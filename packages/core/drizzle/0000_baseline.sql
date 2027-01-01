@@ -339,6 +339,7 @@ CREATE TABLE "conditions"."federation_grant" (
 	"selection" jsonb NOT NULL,
 	"selection_hash" text NOT NULL,
 	"generation" integer DEFAULT 1 NOT NULL,
+	"since_version" bigint NOT NULL,
 	"rights_digest" text NOT NULL,
 	"epoch" uuid NOT NULL,
 	"issued_at" timestamp with time zone NOT NULL,
@@ -354,15 +355,6 @@ CREATE TABLE "conditions"."federation_settings" (
 	"peers" jsonb NOT NULL,
 	"noted_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "federation_settings_id_check" CHECK ("conditions"."federation_settings"."id" = 1)
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."peer_confirmation" (
-	"grant_ref" bigint NOT NULL,
-	"scope" text NOT NULL,
-	"version" bigint NOT NULL,
-	"polled_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "peer_confirmation_pkey" PRIMARY KEY("grant_ref","scope"),
-	CONSTRAINT "peer_confirmation_scope_check" CHECK ("scope" IN ('situation', 'feature', 'offer', 'state', 'transient'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_event" (
@@ -422,9 +414,9 @@ CREATE TABLE "conditions"."peer_grant" (
 	"missing" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"refused" integer DEFAULT 0 NOT NULL,
 	"polled_at" timestamp with time zone,
-	"cadence_sec" integer NOT NULL,
-	"state_hold_sec" integer NOT NULL,
-	"record_hold_sec" integer NOT NULL,
+	"cadence_sec" integer DEFAULT 0 NOT NULL,
+	"states_until" timestamp with time zone,
+	"records_until" timestamp with time zone,
 	"expires_at" timestamp with time zone NOT NULL,
 	"event_version" bigint,
 	"event_ordinal" integer,
@@ -523,21 +515,13 @@ CREATE TABLE "conditions"."source_authority" (
 	"origin" text,
 	"generation" bigint DEFAULT 1 NOT NULL,
 	"chosen_at" timestamp with time zone NOT NULL,
-	"chosen_by" text NOT NULL
+	"chosen_by" text NOT NULL,
+	CONSTRAINT "source_authority_source_id_check" CHECK (source_id NOT IN ('crowd', '@fused', '@fused-public'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."event_publication" (
 	"record_class" text PRIMARY KEY NOT NULL,
 	CONSTRAINT "event_publication_record_class_check" CHECK ("record_class" IN ('situation', 'feature', 'offer'))
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."source_confirmation" (
-	"source_id" text NOT NULL,
-	"scope" text NOT NULL,
-	"version" bigint NOT NULL,
-	"polled_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "source_confirmation_pkey" PRIMARY KEY("source_id","scope"),
-	CONSTRAINT "source_confirmation_scope_check" CHECK ("scope" IN ('situation', 'feature', 'offer', 'state', 'transient'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."source_publication" (
@@ -1495,7 +1479,6 @@ ALTER TABLE "conditions"."report_refusal" ADD CONSTRAINT "report_refusal_actor_k
 ALTER TABLE "conditions"."sub_claim" ADD CONSTRAINT "sub_claim_key_id_fkey" FOREIGN KEY ("key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."observation_rollup_daily" ADD CONSTRAINT "observation_rollup_daily_series_id_fkey" FOREIGN KEY ("series_id") REFERENCES "conditions"."observation_latest"("series_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."observation_rollup_hourly" ADD CONSTRAINT "observation_rollup_hourly_series_id_fkey" FOREIGN KEY ("series_id") REFERENCES "conditions"."observation_latest"("series_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conditions"."peer_confirmation" ADD CONSTRAINT "peer_confirmation_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_event" ADD CONSTRAINT "peer_event_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_event_gap" ADD CONSTRAINT "peer_event_gap_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_reading" ADD CONSTRAINT "peer_reading_series_fkey" FOREIGN KEY ("series") REFERENCES "conditions"."peer_series"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

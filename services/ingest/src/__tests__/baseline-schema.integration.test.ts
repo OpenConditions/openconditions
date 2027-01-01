@@ -129,10 +129,6 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
     table: "federation_outbox",
     values: ["situation", "feature", "offer"],
   },
-  source_confirmation_scope_check: {
-    table: "source_confirmation",
-    values: ["situation", "feature", "offer", "state", "transient"],
-  },
   ingest_role_lease_role_check: {
     table: "ingest_role_lease",
     values: ["primary", "heavy", "operator"],

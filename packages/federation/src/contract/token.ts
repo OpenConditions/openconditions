@@ -1,6 +1,7 @@
 import { SECRET_IV_BYTES, SECRET_TAG_BYTES, type SecretsKey } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
 import { z } from "zod";
+import { Evidence } from "./messages.js";
 
 /**
  * The publisher's own notes on a walk, handed to the subscriber to bring back:
@@ -14,8 +15,6 @@ const Position = z.int().min(0);
 /** The highest row position of each class walked: rows past it came later. */
 const Fence = z.partialRecord(z.enum(["feature", "situation", "observation", "offer"]), Position);
 export type Fence = Partial<Record<RecordClass, number>>;
-
-const Confirmed = z.array(z.tuple([z.string(), z.int().min(0), z.string()]));
 
 const Base = z.strictObject({
   /** The version the finished walk began at. */
@@ -40,9 +39,8 @@ const Next = z.strictObject({
     version: z.int().min(0),
     fence: Fence,
     at: z.string(),
-    /** What was confirmed when the walk began: later polls are not covered by it. */
-    polledAt: z.string().nullable(),
-    confirmed: Confirmed,
+    /** What the last poll carried when the walk began: later polls are not covered by it. */
+    evidence: Evidence.nullable(),
   }),
   class: z.enum(["feature", "situation", "observation", "offer"]),
   after: Position,

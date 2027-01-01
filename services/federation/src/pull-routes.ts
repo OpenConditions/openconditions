@@ -48,33 +48,54 @@ export const PULL_ROUTES = {
   events: "/peer/events",
 } as const;
 
-/** Pages waiting for their turn before the next is asked to come back. */
-const MAX_WAITING_PAGES = 20;
+/** Pages of one peer waiting for their turn before the next is asked to come back. */
+const MAX_WAITING_PAGES = 4;
 
-/** Lets so many pages be made at once, and so many more wait. */
+/**
+ * Whose page is made next. So many are made at once, one of them for any one
+ * peer, and the peers waiting take turns: whoever asks for many at once waits
+ * for itself and for nobody longer than one page.
+ */
 export class PageLane {
-  #running = 0;
-  readonly #waiting: (() => void)[] = [];
+  readonly #running = new Set<string>();
+  /** By peer, the one whose turn is next first. */
+  readonly #waiting = new Map<string, (() => void)[]>();
 
   constructor(
     readonly atOnce: number,
     readonly maxWaiting = MAX_WAITING_PAGES,
   ) {}
 
-  /** Runs `make` in turn; undefined when too many wait already. */
-  async run<T>(make: () => Promise<T>): Promise<T | undefined> {
-    if (this.#running >= this.atOnce) {
-      if (this.#waiting.length >= this.maxWaiting) return undefined;
-      await new Promise<void>((resolve) => this.#waiting.push(resolve));
+  /** Runs `make` in the peer's turn; undefined when too many of its own wait already. */
+  async run<T>(peerId: string, make: () => Promise<T>): Promise<T | undefined> {
+    if (this.#running.size >= this.atOnce || this.#running.has(peerId)) {
+      const queue = this.#waiting.get(peerId) ?? [];
+      if (queue.length >= this.maxWaiting) return undefined;
+      await new Promise<void>((resolve) => {
+        queue.push(resolve);
+        this.#waiting.set(peerId, queue);
+      });
     } else {
-      this.#running += 1;
+      this.#running.add(peerId);
     }
     try {
       return await make();
     } finally {
-      const next = this.#waiting.shift();
-      if (next === undefined) this.#running -= 1;
-      else next();
+      this.#running.delete(peerId);
+      this.#next();
+    }
+  }
+
+  /** Starts what may start now, and puts a peer that had its turn behind the others. */
+  #next(): void {
+    for (const [peerId, queue] of [...this.#waiting]) {
+      if (this.#running.size >= this.atOnce) return;
+      if (this.#running.has(peerId)) continue;
+      const start = queue.shift();
+      this.#waiting.delete(peerId);
+      if (queue.length > 0) this.#waiting.set(peerId, queue);
+      this.#running.add(peerId);
+      start?.();
     }
   }
 }
@@ -181,14 +202,15 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
   async function inTurn(
     req: FastifyRequest,
     reply: FastifyReply,
+    peer: PeerRecord,
     make: () => Promise<Answered<unknown>>,
   ) {
-    const answered = await ctx.lane.run(make);
+    const answered = await ctx.lane.run(peer.instanceId, make);
     if (answered === undefined) {
       return reply
         .status(503)
         .header("Retry-After", "5")
-        .send({ error: "too many pages are being read; retry later" });
+        .send({ error: "too many of your pages are waiting; retry later" });
     }
     return send(req, reply, answered);
   }
@@ -247,7 +269,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
       m.page === 1 && m.base === undefined ? "walk" : undefined,
     );
     if (asked === null) return reply;
-    return inTurn(req, reply, async () => {
+    return inTurn(req, reply, asked.peer, async () => {
       const read = await readCurrentPage(ctx.publisher, asked.peer.instanceId, asked.message);
       if (!read.ok) return read;
       warnWithheld(read.value.withheld);
@@ -258,7 +280,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
   app.post(PULL_ROUTES.events, route, async (req, reply) => {
     const asked = await admit(req, reply, EventsRequest, "read");
     if (asked === null) return reply;
-    return inTurn(req, reply, () =>
+    return inTurn(req, reply, asked.peer, () =>
       readEvents(ctx.publisher, asked.peer.instanceId, asked.message),
     );
   });

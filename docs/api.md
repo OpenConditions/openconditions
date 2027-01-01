@@ -67,7 +67,7 @@ if [ -n "$id" ]; then curl -fsS "$base/situations/$id"; fi
 
 ### Records from peers
 
-If this instance [reads sources from a peer](federation-onboarding.md), collections return its own records first and the received ones after them, under the same cursor. `provenance.instanceId` names the instance a record comes from, and `freshness.expiresAt` says until when it holds without another confirmation. `/observations` and `/history` cover only what this instance collected itself.
+If this instance [reads sources from a peer](federation-onboarding.md), collections return its own records first and the received ones after them, under the same cursor. `provenance.instanceId` names the instance a record comes from, and `freshness.expiresAt` says until when it holds without another confirmation. `/observations`, `/history`, [TraFF](traff.md) and [CIFS](cifs.md) cover only what this instance collected itself. A received crowd report always has `evidence.routingEligible: false`.
 
 ## Find facilities and readings
 

@@ -442,8 +442,6 @@ export async function publishSituations(
       ...writeContext(input),
       atomicCandidate: input.atomicCandidate === true,
       complete: window ? false : { feature: true, situation: whole, offer: true },
-      // Restated from a state, they are no word of the publisher's that they still hold.
-      rebuilt: session !== undefined && whole,
     };
     const summary = await writeSnapshotIn(publication, src.id, { situations }, context);
     if (session && !whole) {

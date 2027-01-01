@@ -1,9 +1,21 @@
-import { MIN_POLLED_VALIDITY_SEC, type SourceExit } from "@openconditions/core";
-import type { ConfirmedScope, RevisionedClass, SecretsKey } from "@openconditions/core/server";
+import { polledStateSec, type SourceExit } from "@openconditions/core";
+import {
+  ENDED_GRANT_TOLD_SEC,
+  GRANT_TTL_SEC,
+  type RevisionedClass,
+  type SecretsKey,
+} from "@openconditions/core/server";
 import { isPublicLicense } from "@openconditions/ingest-framework";
 import { isFusedSourceId, type RecordClass, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
-import type { Grant, GrantRefusal, GrantsAnswer, ProductsPage } from "../contract/messages.js";
+import {
+  type Evidence,
+  type Grant,
+  type GrantRefusal,
+  type GrantsAnswer,
+  PAGE_MAX_BODY_BYTES,
+  type ProductsPage,
+} from "../contract/messages.js";
 import {
   classesOf,
   PROTOCOL_VERSION,
@@ -26,14 +38,8 @@ export type Sql = postgres.Sql | postgres.TransactionSql;
 /** The source of each instance's crowd reports. */
 export const CROWD_SOURCE_ID = "crowd";
 
-/** How long a grant lasts unless asked for again. */
-export const GRANT_TTL_SEC = 7 * 86_400;
-
-/** How long a closed grant is still told of erasures: past the longest event window, so past what its holder keeps. */
-const CLOSED_GRANT_KEPT_SEC = 60 * 86_400;
-
-/** Grants one instance may hold at once. */
-const MAX_GRANTS_PER_AUDIENCE = 500;
+/** What a grant takes in an answer beside its selection and the texts of its source, with room to spare. */
+const GRANT_FRAME_BYTES = 800;
 
 /** How far back a peer reads events unless its trust tier says less. */
 export const EVENT_WINDOW_SEC = 30 * 86_400;
@@ -66,7 +72,7 @@ export const eventWindowOf = (ctx: PublisherContext, audience: string): number =
 /** What a source is published as, read in one statement with where its publication stands. */
 export interface PublishedSource {
   id: string;
-  /** Other ids this instance holds the same source under. */
+  /** Other sources of this instance, each open to peers, that the operator said are the same one. */
   aliases: string[];
   product: string;
   operator: string;
@@ -75,8 +81,6 @@ export interface PublishedSource {
   license: string;
   attribution: string;
   cadenceSec: number;
-  slowestCadenceSec: number;
-  freshnessSec: number;
   extrasFederate: boolean;
   /** The exits its policy closes, among them those of records derived from it. */
   withheld: readonly SourceExit[];
@@ -91,24 +95,28 @@ export interface PublishedSource {
   eventsSince: Partial<Record<RevisionedClass, number>>;
   /** Its rows and journal are being brought to its current rights. */
   rebuilding: boolean;
-  polledAt: string | null;
-  confirmed: { scope: ConfirmedScope; version: number; polledAt: string }[];
+  /** What its last accepted poll carries; null before the first. */
+  evidence: Evidence | null;
 }
 
-interface SourceRow {
+/** What decides whether a source may be passed on. */
+interface SourceTerms {
   id: string;
-  aliases: string[];
+  license: string | null;
+  access_mode: string | null;
+  withheld: SourceExit[] | null;
+}
+
+interface SourceRow extends SourceTerms {
+  aliases: SourceTerms[] | null;
   product: string | null;
   operator: string | null;
   credit_name: string | null;
   country: string | null;
-  license: string | null;
   attribution: string | null;
   cadence_sec: number | null;
   slowest_cadence_sec: number | null;
   freshness_window_sec: number | null;
-  withheld: SourceExit[] | null;
-  access_mode: string | null;
   rights: unknown;
   extras_federate: boolean | null;
   epoch: string | null;
@@ -120,7 +128,6 @@ interface SourceRow {
   reflected: boolean | null;
   polled_at: Date | null;
   restored: boolean;
-  confirmed: { scope: ConfirmedScope; version: number; polledAt: string }[] | null;
 }
 
 /**
@@ -135,9 +142,12 @@ async function loadPublishedSources(
   if (ids.length === 0) return new Map();
   const rows = await sql<SourceRow[]>`
     SELECT q.id,
-           ARRAY(SELECT o.source_id FROM conditions.source_authority a
-                   JOIN conditions.source_authority o ON o.logical_id = a.logical_id
-                  WHERE a.source_id = q.id AND o.source_id <> q.id ORDER BY 1) AS aliases,
+           (SELECT jsonb_agg(jsonb_build_object('id', o.source_id, 'license', x.license,
+                     'access_mode', x.access_mode, 'withheld', x.withheld) ORDER BY o.source_id)
+              FROM conditions.source_authority a
+              JOIN conditions.source_authority o ON o.logical_id = a.logical_id
+              JOIN conditions.source x ON x.id = o.source_id
+             WHERE a.source_id = q.id AND o.source_id <> q.id) AS aliases,
            s.product, s.operator, s.credit_name, s.country, s.license, s.attribution,
            COALESCE(ss.accepted_cadence_sec, s.cadence_sec) AS cadence_sec,
            COALESCE(ss.accepted_slowest_cadence_sec, s.cadence_sec) AS slowest_cadence_sec,
@@ -147,10 +157,7 @@ async function loadPublishedSources(
            p.repair_floor::text AS repair_floor, p.event_floor::text AS event_floor,
            p.events_since, p.pending, p.withheld AS reflected,
            ss.accepted_finished_at AS polled_at,
-           EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored,
-           (SELECT jsonb_agg(jsonb_build_object('scope', c.scope, 'version', c.version,
-                      'polledAt', conditions.iso_instant(c.polled_at)) ORDER BY c.scope)
-              FROM conditions.source_confirmation c WHERE c.source_id = q.id) AS confirmed
+           EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored
       FROM unnest(${ids as string[]}::text[]) AS q(id)
       LEFT JOIN conditions.source s ON s.id = q.id
       LEFT JOIN conditions.source_publication p ON p.source_id = q.id
@@ -159,12 +166,19 @@ async function loadPublishedSources(
   return new Map(rows.map((row) => [row.id, sourceOf(row)]));
 }
 
+/** Whether a source's terms let it leave this instance at all. */
+const mayLeave = ({ id, license, access_mode: mode, withheld }: SourceTerms): boolean =>
+  withheld?.includes("copy") !== true &&
+  mode === "bulk" &&
+  !isFusedSourceId(id) &&
+  isPublicLicense(license ?? "");
+
 function sourceOf(row: SourceRow): PublishedSource {
   const crowd = row.id === CROWD_SOURCE_ID;
   const withheld = row.withheld?.includes("copy") === true;
   return {
     id: row.id,
-    aliases: row.aliases,
+    aliases: (row.aliases ?? []).filter(mayLeave).map((alias) => alias.id),
     product: row.product ?? "reports",
     operator: row.operator ?? "",
     name: row.credit_name,
@@ -173,16 +187,9 @@ function sourceOf(row: SourceRow): PublishedSource {
     license: row.license ?? "NOASSERTION",
     attribution: row.attribution ?? "",
     cadenceSec: row.cadence_sec ?? 0,
-    slowestCadenceSec: row.slowest_cadence_sec ?? 0,
-    freshnessSec: row.freshness_window_sec ?? 0,
     extrasFederate: row.extras_federate === true,
     withheld: row.withheld ?? [],
-    open:
-      crowd ||
-      (!withheld &&
-        row.access_mode === "bulk" &&
-        !isFusedSourceId(row.id) &&
-        isPublicLicense(row.license ?? "")),
+    open: crowd || mayLeave(row),
     rightsDigest: sha256Hex(
       JSON.stringify([row.withheld, row.license, row.rights, row.access_mode, row.extras_federate]),
     ).slice(0, 32),
@@ -196,13 +203,16 @@ function sourceOf(row: SourceRow): PublishedSource {
       (row.reflected !== null && row.reflected !== withheld) ||
       // After a restore, what a source has here is a part of it until one poll read it whole.
       (row.restored && !crowd && row.polled_at === null),
-    polledAt: row.polled_at?.toISOString() ?? null,
-    confirmed: row.confirmed ?? [],
+    evidence: evidenceOf(row),
   };
 }
 
 const offered = (offer: PeerOffer | undefined, source: string): boolean =>
   offer !== undefined && (offer.sources === undefined || offer.sources.includes(source));
+
+/** The source's other names a peer may hear: those of sources it is offered too. */
+const aliasesFor = (offer: PeerOffer | undefined, source: PublishedSource): string[] =>
+  source.aliases.filter((id) => offered(offer, id));
 
 /** The classes whose events are journalled, as the operator configured them. */
 async function journalledClasses(sql: Sql): Promise<Set<RecordClass>> {
@@ -219,17 +229,25 @@ export async function readHistory(sql: Sql): Promise<{ epoch: string; startedAt:
   return { epoch: row.epoch, startedAt: row.started_at.toISOString() };
 }
 
-/** How long a polled state and a record without a deadline stand after the poll that speaks for them. */
-function holdsOf(
-  source: Pick<PublishedSource, "cadenceSec" | "slowestCadenceSec" | "freshnessSec">,
-) {
+/** What a source's last accepted poll carries, by the intervals it was accepted at. */
+function evidenceOf(row: SourceRow): Evidence | null {
+  if (row.polled_at === null) return null;
+  const cadenceSec = row.cadence_sec ?? 0;
+  const until = (sec: number) =>
+    new Date((row.polled_at as Date).getTime() + sec * 1000).toISOString();
   return {
-    stateSec: Math.max(MIN_POLLED_VALIDITY_SEC, 2 * source.cadenceSec),
-    recordSec: Math.max(
-      7200,
-      4 * source.cadenceSec,
-      2 * source.slowestCadenceSec,
-      source.freshnessSec,
+    polledAt: row.polled_at.toISOString(),
+    cadenceSec,
+    // As this instance's own readers take a state: the two show the same at any instant.
+    statesUntil: until(polledStateSec(cadenceSec)),
+    // Never less than this instance waits before it ends the records of a silent source.
+    recordsUntil: until(
+      Math.max(
+        7200,
+        4 * cadenceSec,
+        2 * (row.slowest_cadence_sec ?? 0),
+        row.freshness_window_sec ?? 0,
+      ),
     ),
   };
 }
@@ -241,6 +259,8 @@ export interface GrantRow {
   selection: Selection;
   selection_hash: string;
   generation: number;
+  /** The source's version when its holder was first given this selection: what ended by then it never had. */
+  since_version: string;
   rights_digest: string;
   epoch: string;
   issued_at: Date;
@@ -266,14 +286,12 @@ function termsOf(ctx: PublisherContext, row: GrantRow, source: PublishedSource):
     origin: ctx.origin,
     audience: row.audience,
     source: source.id,
-    aliases: source.aliases,
+    aliases: aliasesFor(ctx.offerTo(row.audience), source),
     product: source.product,
     operator: source.operator,
     selection: row.selection,
     uses,
     projection: "public",
-    cadenceSec: source.cadenceSec,
-    holds: holdsOf(source),
     eventWindowSec: eventWindowOf(ctx, row.audience),
     rights: {
       digest: source.rightsDigest,
@@ -361,6 +379,7 @@ export async function requestGrants(
     );
     const kept = new Set<string>();
     const answers: GrantsAnswer["results"] = [];
+    let bytes = 0;
     for (const [i, parsed] of selections.entries()) {
       if (!parsed.success) {
         const source = (asked[i] as { source?: unknown } | null)?.source;
@@ -383,11 +402,15 @@ export async function requestGrants(
       }
       const hash = selectionHash(selection);
       const row = held.get(hash);
-      if (row === undefined && kept.size >= MAX_GRANTS_PER_AUDIENCE) {
+      bytes += Buffer.byteLength(
+        JSON.stringify([selection, ...source.aliases, source.operator, source.attribution]),
+      );
+      bytes += GRANT_FRAME_BYTES;
+      if (bytes > PAGE_MAX_BODY_BYTES) {
         answers.push({
           refused: "too_many_grants",
           source: selection.source,
-          detail: `an instance may hold ${MAX_GRANTS_PER_AUDIENCE} grants here`,
+          detail: "the grants asked for make an answer larger than a message may be",
         });
         continue;
       }
@@ -396,8 +419,13 @@ export async function requestGrants(
         row === undefined
           ? await tx<GrantRow[]>`
               INSERT INTO conditions.federation_grant
-                (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
+                (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch,
+                 issued_at, expires_at)
               VALUES (${audience}, ${selection.source}, ${tx.json(selection as never)}, ${hash},
+                      -- One that lapsed and is asked for again goes on from where it was.
+                      COALESCE((SELECT min(g.since_version) FROM conditions.federation_grant g
+                                 WHERE g.audience = ${audience} AND g.source_id = ${selection.source}
+                                   AND g.selection_hash = ${hash}), ${source.version}),
                       ${source.rightsDigest}, ${source.epoch}, ${now}, ${expiresAt})
               RETURNING *`
           : row.rights_digest !== source.rightsDigest || row.epoch !== source.epoch
@@ -576,12 +604,14 @@ export async function closeLapsedGrants(ctx: PublisherContext): Promise<number> 
     if (judged.ok || judged.status !== "ended") continue;
     const done = await ctx.sql`
       UPDATE conditions.federation_grant SET closed_at = ${now}, closed_reason = ${judged.reason as string}
-       WHERE id = ${row.id} AND closed_at IS NULL`;
+       WHERE id = ${row.id} AND closed_at IS NULL
+         -- Asked for again since it was judged, it is another grant.
+         AND generation = ${row.generation} AND expires_at = ${row.expires_at}`;
     closed += done.count;
   }
   await ctx.sql`
     DELETE FROM conditions.federation_grant
-     WHERE closed_at < ${new Date(Date.parse(now) - CLOSED_GRANT_KEPT_SEC * 1000)}`;
+     WHERE closed_at < ${new Date(Date.parse(now) - ENDED_GRANT_TOLD_SEC * 1000)}`;
   return closed;
 }
 
@@ -626,7 +656,7 @@ export async function readProducts(
         const classes = held.filter((h) => h.source_id === s.id).map((h) => h.class);
         return {
           source: s.id,
-          aliases: s.aliases,
+          aliases: aliasesFor(offer, s),
           product: s.product,
           operator: s.operator,
           ...(s.name === null ? {} : { name: s.name }),

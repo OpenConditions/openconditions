@@ -40,7 +40,7 @@
       ]
     },
     "results": {
-      "maxItems": 50,
+      "maxItems": 500,
       "type": "array",
       "items": {
         "anyOf": [
@@ -217,30 +217,6 @@
                     "type": "string",
                     "const": "public"
                   },
-                  "cadenceSec": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "holds": {
-                    "type": "object",
-                    "properties": {
-                      "stateSec": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "recordSec": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      }
-                    },
-                    "required": [
-                      "stateSec",
-                      "recordSec"
-                    ]
-                  },
                   "eventWindowSec": {
                     "type": "integer",
                     "minimum": 0,
@@ -291,8 +267,6 @@
                   "selection",
                   "uses",
                   "projection",
-                  "cadenceSec",
-                  "holds",
                   "eventWindowSec",
                   "rights",
                   "issuedAt",

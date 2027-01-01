@@ -152,8 +152,9 @@ describe("the federation admin command", () => {
     expect(await run("granted")).toEqual({ code: 0, lines: ["no peer holds a grant"] });
     await sql`
       INSERT INTO conditions.federation_grant
-        (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
-      VALUES (${PEER}, 'nl-ndw-events', ${sql.json({ source: "nl-ndw-events" })}, 'x', '',
+        (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch, issued_at,
+         expires_at)
+      VALUES (${PEER}, 'nl-ndw-events', ${sql.json({ source: "nl-ndw-events" })}, 'x', 0, '',
               gen_random_uuid(), ${NOW}, '2026-11-24T12:00:00Z')`;
     expect((await run("granted")).lines).toEqual([
       'peer.example.net: nl-ndw-events until 2026-11-24T12:00:00.000Z {"source":"nl-ndw-events"}',

@@ -101,7 +101,15 @@ export function admitItem(
   }
   // The receipt is stored beside the record, not in it: it is this instance's word, not the peer's.
   const { originChain: _receipt, ...provenance } = admission.record["provenance"] as Rec;
-  const record: Rec = { ...admission.record, provenance };
+  const { evidence } = admission.record as Rec;
+  const record: Rec = {
+    ...admission.record,
+    provenance,
+    // Whether a report may steer traffic is decided where its evidence was weighed, for there only.
+    ...(evidence === undefined
+      ? {}
+      : { evidence: { ...(evidence as Rec), routingEligible: false } }),
+  };
   if (provenance["sourceId"] !== from.sourceId) return refuse("the record is of another source");
   const shown = projectRecord(record as unknown as PublishedRecord, from.selection, {
     federateExtras: true,

@@ -5,12 +5,14 @@ import {
   type Control,
   type ControlsPage,
   type ControlsRequest,
+  type EventPosition,
   LAST_ORDINAL,
 } from "../contract/messages.js";
 import { admittedEvidence, PROTOCOL_VERSION, type Selection } from "../contract/selection.js";
 import {
   type Answered,
   CROWD_SOURCE_ID,
+  type GrantRow,
   type PublisherContext,
   refusal,
   resolveGrant,
@@ -18,19 +20,22 @@ import {
 
 /** Who could see a record at one moment, as its events keep it. */
 export interface RecordFacts {
+  kind: string;
   bbox: [number, number, number, number] | null;
   evidence?: string;
 }
 
 /**
- * Whether a record with these facts was in a selection by its place and
- * evidence: `in`, `out`, or `unclear` when only the record itself would tell.
+ * Whether a record of the class with these facts was in a selection: `in`,
+ * `out`, or `unclear` when only the record itself would tell.
  */
 export function factsStanding(
+  cls: RecordClass,
   facts: RecordFacts | null,
   selection: Selection,
 ): "in" | "out" | "unclear" {
-  if (facts === null) return "out";
+  if (facts === null || selection.coverage[cls] === undefined) return "out";
+  if (selection.kinds !== undefined && !selection.kinds.includes(facts.kind)) return "out";
   if (
     selection.source === CROWD_SOURCE_ID &&
     !(admittedEvidence(selection) as string[]).includes(facts.evidence ?? "")
@@ -41,9 +46,16 @@ export function factsStanding(
   return standing === "within" ? "in" : standing === "apart" ? "out" : "unclear";
 }
 
-/** Whether a selection covers a record of the class and kind at all. */
-export const coversKind = (selection: Selection, cls: RecordClass, kind: string): boolean =>
-  selection.coverage[cls] !== undefined && (selection.kinds?.includes(kind) ?? true);
+/**
+ * Where a grant's holder goes on reading erasures. Whatever was erased by the
+ * time the grant was first made was never given under it, and is not said.
+ */
+export const controlsFrom = (grant: GrantRow, read: EventPosition | undefined): EventPosition => {
+  const since = Number(grant.since_version);
+  return read !== undefined && read.version > since
+    ? read
+    : { version: since, ordinal: LAST_ORDINAL };
+};
 
 /**
  * The erasures of a grant's source that concern its holder, in order. They
@@ -75,22 +87,18 @@ export async function readControls(
     }
     // Positions of an earlier history say nothing in this one.
     const epoch = resolved.source?.epoch ?? grant.epoch;
-    const after =
-      request.after !== undefined && request.epoch === epoch
-        ? request.after
-        : { version: 0, ordinal: 0 };
+    const after = controlsFrom(grant, request.epoch === epoch ? request.after : undefined);
     const rows = await tx<
       {
         version: string;
         ordinal: number;
         record_class: RecordClass;
         record_id: string;
-        kind: string;
         before: (RecordFacts & { past?: RecordFacts[] }) | null;
         created_at: Date;
       }[]
     >`
-      SELECT version::text AS version, ordinal, record_class, record_id, kind, before, created_at
+      SELECT version::text AS version, ordinal, record_class, record_id, before, created_at
         FROM conditions.federation_outbox
        WHERE source_id = ${grant.source_id} AND tombstone_reason = 'rights_revoked'
          AND (version, ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
@@ -98,10 +106,9 @@ export async function readControls(
     const page = rows.slice(0, limit);
     const controls: Control[] = [];
     for (const row of page) {
-      if (!coversKind(grant.selection, row.record_class, row.kind)) continue;
       const at = { version: Number(row.version), ordinal: row.ordinal };
       const standings = (row.before === null ? [] : [row.before, ...(row.before.past ?? [])]).map(
-        (facts) => factsStanding(facts, grant.selection),
+        (facts) => factsStanding(row.record_class, facts, grant.selection),
       );
       if (standings.includes("in")) {
         controls.push({

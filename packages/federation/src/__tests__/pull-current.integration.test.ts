@@ -1,6 +1,7 @@
-import { publishSources, tombstoneRecords } from "@openconditions/storage";
+import { publishSources, tombstoneRecords, writeSnapshotIn } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
+import { reclaimReceived } from "../receive/index.js";
 import {
   A,
   B,
@@ -16,6 +17,7 @@ import {
   poll,
   publishCatalogue,
   publisherOf,
+  type Rec,
   receiverOf,
   registry,
   shown,
@@ -230,6 +232,42 @@ describe("what holds now", () => {
       `oc:situation:${EVENTS}:through`,
     ]);
     await sameAs("situation", EVENTS, { area: AMSTERDAM });
+  });
+
+  it("takes over no word that a crowd report may steer traffic", async () => {
+    const draft = closure("seen", clock.now);
+    const report = {
+      ...draft,
+      id: `oc:situation:${A}:seen`,
+      provenance: {
+        ...(draft["provenance"] as Rec),
+        sourceId: "crowd",
+        origin: "crowd",
+        privacy: { class: "crowd_pseudonym" },
+      },
+    };
+    await publishSources(a.sql, ["crowd"], (publication) =>
+      writeSnapshotIn(
+        publication,
+        "crowd",
+        { situations: [report] },
+        { registry, instanceId: A, now: clock.now, complete: false },
+      ),
+    );
+    await a.sql`
+      UPDATE conditions.situation SET evidence_state = 'corroborated', confidence_score = 0.9,
+        corroborations = 3, routing_eligible = true`;
+    await exchange.ask([{ source: "crowd", coverage: { situation: "current" } }]);
+    const { pages } = await exchange.walk("crowd");
+    const sent = pages.flatMap((p) => p.intervals.flatMap((i) => i.items));
+    expect(sent[0]?.record).toMatchObject({ evidence: { routingEligible: true } });
+    const [record] = [...(await shown(b, "situation", clock.now)).values()];
+    expect(record?.["evidence"]).toEqual({
+      state: "corroborated",
+      confidenceScore: 0.9,
+      corroborations: 3,
+      routingEligible: false,
+    });
   });
 
   it("tells evidence apart at one revision", async () => {
@@ -465,7 +503,49 @@ describe("time", () => {
     expect((await shown(b, "situation", clock.now)).size).toBe(0);
   });
 
-  it("holds a parking state only while the source's own polls confirm it", async () => {
+  it("deletes what lapsed a day ago, and has it sent again if it is renewed after all", async () => {
+    const until = (hours: number) =>
+      new Date(Date.parse(clock.now) + hours * 3_600_000).toISOString();
+    const drafts = (hours: number) => ({
+      situations: [
+        closure("lasting", START),
+        closure("short", START, { expiresAt: until(hours) }),
+        closure("renewed", START, { expiresAt: until(1) }),
+      ],
+    });
+    const reading = (i: number): Rec => {
+      const draft = speed(`s${i}`, 50, clock.now);
+      return { ...draft, freshness: { fetchedAt: clock.now, expiresAt: until(1) } };
+    };
+    const held = async () => {
+      const [row] = await b.sql<{ records: number; series: number; readings: number }[]>`
+        SELECT (SELECT count(*)::int FROM conditions.peer_record) AS records,
+               (SELECT count(*)::int FROM conditions.peer_series) AS series,
+               (SELECT count(*)::int FROM conditions.peer_reading) AS readings`;
+      return row;
+    };
+    await poll(a, EVENTS, clock.now, drafts(1));
+    await poll(a, FLOW, clock.now, { observations: [reading(0)] }, { complete: false });
+    await exchange.ask([closures(), speeds()]);
+    await exchange.round();
+    // Each reading is of a place of its own, as a detection is: nothing ever replaces it.
+    for (let hour = 1; hour <= 30; hour += 1) {
+      clock.advance(3600);
+      await poll(a, FLOW, clock.now, { observations: [reading(hour)] }, { complete: false });
+      await exchange.round();
+      await reclaimReceived(b.sql, { now: clock.now, batch: 2 });
+      if (hour === 20) expect(await held()).toEqual({ records: 3, series: 21, readings: 21 });
+    }
+    expect(await held()).toEqual({ records: 1, series: 26, readings: 26 });
+    await poll(a, EVENTS, clock.now, drafts(2));
+    await exchange.round();
+    await exchange.round();
+    clock.advance(60);
+    expect(await held()).toMatchObject({ records: 3 });
+    expect((await shown(b, "situation", clock.now)).size).toBe(3);
+  });
+
+  it("holds a parking state only while the source's own polls carry it", async () => {
     const car = (value1: number, value2: number) => ({
       observations: [spaces("p1", value1, START), spaces("p2", value2, START)],
     });
@@ -484,12 +564,12 @@ describe("time", () => {
     clock.advance(5400);
     await exchange.check();
     expect(await upTo()).toEqual([]);
-    // One poll confirms both, by one row each side.
+    // One poll carries both, and no reading is written on either side.
     await poll(a, PARKING, clock.now, car(10, 20), { statesComplete: true });
     const { answer } = await exchange.check();
     expect(answer.results[0]?.status).toBe("unchanged");
     expect(await upTo()).toEqual(Array(2).fill("2026-10-01T12:00:00.000Z"));
-    // A poll that stated only one of them confirms neither, and renews the one it changed.
+    // Any accepted poll carries them all, as it does at the publisher: one of changes states one.
     clock.advance(1200);
     await poll(
       a,
@@ -499,6 +579,6 @@ describe("time", () => {
       { complete: false },
     );
     await exchange.round();
-    expect(await upTo()).toEqual(["2026-10-01T12:20:00.000Z", "2026-10-01T12:00:00.000Z"]);
+    expect(await upTo()).toEqual(Array(2).fill("2026-10-01T12:20:00.000Z"));
   });
 });

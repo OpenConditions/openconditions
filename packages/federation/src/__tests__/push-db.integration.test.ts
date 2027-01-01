@@ -2,7 +2,7 @@ import { SecretsKey } from "@openconditions/core/server";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryNonceStore, verifyMessage } from "../http-signature.js";
 import { type InstanceKey, loadActiveKeys, maintainInstanceKey } from "../keys.js";
 import { encodeOutboxCursor, OUTBOX_PAGE_MAX_ENTRY_BYTES, readOutbox } from "../outbox.js";
@@ -124,13 +124,15 @@ async function webhookSubFromNow(opts: {
   priorityOnly: boolean;
   bbox: [number, number, number, number];
   kinds?: string[];
+  peerId?: string;
+  inboxUrl?: string;
 }): Promise<FederationSubscription> {
   const sub = await createSubscription(
     sql,
-    PEER_ID,
+    opts.peerId ?? PEER_ID,
     {
       deliveryMode: "webhook",
-      inboxUrl: INBOX_URL,
+      inboxUrl: opts.inboxUrl ?? INBOX_URL,
       priorityOnly: opts.priorityOnly,
       filter: { bbox: opts.bbox, ...(opts.kinds ? { kinds: opts.kinds } : {}) },
     },
@@ -606,6 +608,46 @@ describe("subscription edits during delivery", () => {
     expect(outcome.status).toBe("obsolete");
     expect(await getSubscription(sql, sub.id, NOW)).toEqual(current);
   });
+});
+
+describe("runWebhookDeliveryCycle — an inbox that does not answer", () => {
+  it("delays no other peer, and is asked once at a time", async () => {
+    const all = { priorityOnly: false, bbox: [4, 50, 6, 54] as [number, number, number, number] };
+    const of = (peerId: string, path: string) =>
+      webhookSubFromNow({ ...all, peerId, inboxUrl: `https://${peerId}/${path}` });
+    await of("dead.example.org", "one");
+    await of("dead.example.org", "two");
+    await of("live.example.org", "one");
+    await insertEvent("unanswered-1");
+    const asked: string[] = [];
+    let giveUp = () => {};
+    const fetchImpl = async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      asked.push(`${url.hostname}${url.pathname}`);
+      if (url.hostname === "dead.example.org") {
+        await new Promise<void>((_, reject) => {
+          giveUp = () => reject(new Error("timed out"));
+        });
+      }
+      return new Response(null, { status: 200 });
+    };
+    const busy = new Set<string>();
+    const cycle = () =>
+      runWebhookDeliveryCycle(sql, { signingKey, fetchImpl, partOf: PARTOF, now: NOW, busy });
+    const first = cycle();
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked.sort()).toEqual(["dead.example.org/one", "live.example.org/one"]);
+    await vi.waitFor(() => expect([...busy]).toEqual(["dead.example.org"]));
+    // The next cycle reaches the peer that answers while the first still waits for the other.
+    await insertEvent("unanswered-2");
+    expect(await cycle()).toMatchObject({ attempted: 1, delivered: 1 });
+    expect(asked.filter((url) => url.startsWith("dead"))).toEqual(["dead.example.org/one"]);
+    giveUp();
+    await vi.waitFor(() => expect(asked).toContain("dead.example.org/two"));
+    giveUp();
+    expect(await first).toMatchObject({ attempted: 3, delivered: 1, failed: 2 });
+    expect(busy.size).toBe(0);
+  }, 30_000);
 });
 
 describe("runWebhookDeliveryCycle — who is pushed what", () => {

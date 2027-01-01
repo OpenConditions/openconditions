@@ -1,6 +1,5 @@
-import type { ConfirmedScope } from "@openconditions/core/server";
 import type { SkipCounts } from "@openconditions/ingest-framework";
-import { clearShrink, confirmUnchanged } from "@openconditions/storage";
+import { clearShrink } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { RoleOwner } from "../authority/lease.js";
 import { type AttemptTerminal, guardRole } from "../authority/permit.js";
@@ -48,11 +47,6 @@ export interface SourceStatusUpdate {
   payloadHashes?: readonly string[];
   /** The attempt that came to this: the one a success is accepted from. */
   attemptId?: number;
-  /**
-   * What a `validated_unchanged` answer covered of the source: the scopes the
-   * last accepted poll confirmed among these stand again. Absent, none does.
-   */
-  confirms?: readonly ConfirmedScope[];
 }
 
 export interface SourceOperationalStatus {
@@ -239,7 +233,6 @@ export async function upsertSourceStatus(
   }
   if (outcome === "validated_unchanged") {
     await clearShrink(sql, sourceId, "series");
-    await confirmUnchanged(sql, sourceId, update.confirms ?? [], attemptedAt);
   }
   return {
     outcome,

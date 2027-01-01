@@ -17,6 +17,7 @@ export {
   type ReceiverContext,
   ReplacedInstallation,
   releaseUnwanted,
+  restartWalk,
   takeChecks,
   takeGrants,
   takeHistory,

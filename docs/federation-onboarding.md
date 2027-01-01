@@ -140,13 +140,15 @@ Each entry of `receive` names one source of the peer and what you want of it. As
 | `minEvidenceTier` | For the source `crowd`, the weakest evidence to accept. Default `corroborated`.                                   |
 | `aliases`         | Other IDs the same source has here. They share its origin.                                                        |
 
+One peer can have up to 500 entries under `receive`, 400,000 bytes together. The service refuses to start with more.
+
 To limit what a peer can read from you, add `"offer": {"sources": ["nl-ndw-flow"]}` to its record. Without `offer` it can ask for every source whose terms allow redistribution. Restricted sources are never offered.
 
 ### Know what is guaranteed
 
 - **`current`** gives you what holds now. You may never see a value that came and went between two reads.
 - **`events`** also gives you each change the publisher keeps, in order. Situations have them by default. The publisher can [add features and offers](configuration.md#storage-and-retention). Readings have no events.
-- **Live routing isn't offered.** Received records appear in the [read API](api.md) and in the SQL functions below. They stay out of traffic tiles, segment speeds and road closures for routing.
+- **Live routing isn't offered.** Received records appear in the [read API](api.md) and in the SQL functions below. They stay out of traffic tiles, segment speeds, road closures for routing and the [TraFF](traff.md) and [CIFS](cifs.md) feeds.
 
 A publisher refuses what it can't keep, and the log names the reason. Received records stay separate from your own. They don't enter your readings' history, averages, fused values, crowd evidence or archive, and you never pass them on.
 
@@ -182,7 +184,7 @@ A source has one origin at a time, either your own collection or one named peer.
 
 What the previous origin sent disappears with the command. The new peer's records appear after its first complete read, so expect a gap. **The service never switches by itself.** If the chosen peer fails, withdraws the source or denies it, the source stays empty. Your own stored records and their history stay in the database whichever origin you choose.
 
-One publisher's data can arrive under two different source IDs. `received` and the log name pairs that `may be one source`. Choose one origin for both, with `--alias`, or the same event can appear twice. Crowd reports are each instance's own and need no choice, so you can receive `crowd` from several peers.
+One publisher's data can arrive under two different source IDs. `received` and the log name pairs that `may be one source`, because they share a product and operator or because the peer says so. What a peer calls its source never changes an origin here. Choose one origin for both, with `--alias`, or the same event can appear twice. Crowd reports are each instance's own and need no choice, so you can receive `crowd` from several peers. Neither `crowd` nor your fused records can be an alias.
 
 ### Add push
 
@@ -208,9 +210,10 @@ The [read API](api.md) includes received records beside your own. In SQL, use th
 ## When a peer falls behind
 
 - **The peer doesn't answer.** The service waits 10 seconds and doubles the wait up to ten minutes. It goes on from the page it had reached. Other peers aren't affected.
-- **Records disappear.** A received record lasts only while the publisher confirms it. Once the publisher stops reaching its source, a record without an end of its own lapses after two hours, or four polling intervals if that is longer. States such as free parking spaces lapse after 30 minutes or two intervals. `source polled` in `received` shows the last confirmed poll. Contact with the peer alone doesn't extend anything.
+- **Records disappear.** A received record lasts only while the publisher's polls of its source carry it. Once the publisher stops reaching its source, a record without an end of its own lapses after two hours, or four polling intervals if that is longer. States such as free parking spaces lapse after 30 minutes or two intervals. `source polled` in `received` shows the last accepted poll. Contact with the peer alone doesn't extend anything.
 - **Events are missing.** `gaps in its events` counts the stretches the publisher named. The reasons are in [the protocol](federation-protocol.md#events). Missing events don't affect what is shown now.
-- **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them.
+- **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them. Records `too large for it to send` exceed 900,000 bytes, and only the publisher can change that. `received` counts both as `not taken`.
+- **The peer doesn't know what it gave out.** It lost the key or the state its page tokens depend on. The service reads the source whole again, and waits longer each time it happens in a row. Tell the peer's operator.
 - **Two installations answer as one peer.** The log says `two installations run as <peer>, and this one is the earlier`. The publisher was restored or moved and its old installation still runs. The service keeps what the newer one sent and refuses the older. Ask the operator to stop it.
 - **The source's terms changed.** The publisher issues a new grant and the source is read again from the start. If it withdrew its rights, the received records and events are deleted.
 

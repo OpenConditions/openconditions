@@ -1,4 +1,9 @@
-import { enumCheckSql, RECORD_CLASSES, TOMBSTONE_REASONS } from "@openconditions/model";
+import {
+  enumCheckSql,
+  FUSED_SOURCE_IDS,
+  RECORD_CLASSES,
+  TOMBSTONE_REASONS,
+} from "@openconditions/model";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -17,7 +22,6 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { conditionsSchema, geometry, tstz } from "./columns.js";
-import { CONFIRMED_SCOPES, type ConfirmedScope } from "./publication-schema.js";
 
 /**
  * What this instance lets each peer have of its sources: one row per
@@ -38,6 +42,8 @@ export const federationGrant = conditionsSchema.table(
     selection: jsonb("selection").notNull(),
     selectionHash: text("selection_hash").notNull(),
     generation: integer("generation").notNull().default(1),
+    /** The source's version when the audience was first given the selection: it is told of no erasure up to it. */
+    sinceVersion: bigint("since_version", { mode: "number" }).notNull(),
     rightsDigest: text("rights_digest").notNull(),
     epoch: uuid("epoch").notNull(),
     issuedAt: tstz("issued_at").notNull(),
@@ -65,8 +71,8 @@ export const federationGrant = conditionsSchema.table(
  * without a row is this instance's own. Every id the source is known by has a
  * row, under the id it was chosen by (`logical_id`), and all of them change
  * together. `generation` rises with every change: what was received under an
- * earlier one is never shown again. The crowd's reports are each instance's
- * own and have no row.
+ * earlier one is never shown again. What every instance makes for itself, its
+ * crowd's reports and its fused records, can have no row.
  */
 export const sourceAuthority = conditionsSchema.table(
   "source_authority",
@@ -78,7 +84,15 @@ export const sourceAuthority = conditionsSchema.table(
     chosenAt: tstz("chosen_at").notNull(),
     chosenBy: text("chosen_by").notNull(),
   },
-  (t) => [index("source_authority_logical_id_idx").on(t.logicalId)],
+  (t) => [
+    index("source_authority_logical_id_idx").on(t.logicalId),
+    check(
+      "source_authority_source_id_check",
+      sql.raw(
+        `source_id NOT IN (${["crowd", ...FUSED_SOURCE_IDS].map((id) => `'${id}'`).join(", ")})`,
+      ),
+    ),
+  ],
 );
 
 /**
@@ -122,9 +136,10 @@ export type PeerGrantState = (typeof PEER_GRANT_STATES)[number];
  * member of an earlier one is not shown, and is deleted in batches.
  *
  * `base_version` is the source version the last finished walk covers and
- * `base` the publisher's own note of it. `walk` is the walk under way. A
- * source's polls (`polled_at`, `peer_confirmation`) are taken over only from
- * an answer the base covers.
+ * `base` the publisher's own note of it. `walk` is the walk under way.
+ * `polled_at` is the publisher's last poll of the source, taken over only from
+ * an answer the base covers; `states_until` and `records_until` are how long
+ * that poll carries a state and any other record, by the publisher's word.
  */
 export const peerGrant = conditionsSchema.table(
   "peer_grant",
@@ -154,14 +169,14 @@ export const peerGrant = conditionsSchema.table(
     walk: jsonb("walk"),
     /** Something was received at a version past the base's: a push, or a page read after the walk began. */
     ahead: boolean("ahead").notNull().default(false),
-    /** Positions the publisher extended whose records are not held, by class, to be asked for by name. */
+    /** Positions the publisher extended whose records are not held, by class, asked for by name until it answered for each. */
     missing: jsonb("missing").$type<Record<string, number[]>>().notNull().default(sql`'{}'::jsonb`),
-    /** Records of the last finished walk this instance could not take. */
+    /** Records of the last finished walk this instance could not take, or its publisher could not send. */
     refused: integer("refused").notNull().default(0),
     polledAt: tstz("polled_at"),
-    cadenceSec: integer("cadence_sec").notNull(),
-    stateHoldSec: integer("state_hold_sec").notNull(),
-    recordHoldSec: integer("record_hold_sec").notNull(),
+    cadenceSec: integer("cadence_sec").notNull().default(0),
+    statesUntil: tstz("states_until"),
+    recordsUntil: tstz("records_until"),
     expiresAt: tstz("expires_at").notNull(),
     /** The last event read, and the last control applied. */
     eventVersion: bigint("event_version", { mode: "number" }),
@@ -190,26 +205,6 @@ export const peerGrant = conditionsSchema.table(
       "peer_grant_control_check",
       sql`(${t.controlVersion} IS NULL) = (${t.controlOrdinal} IS NULL)`,
     ),
-  ],
-);
-
-/** The last poll of the peer's that confirmed a scope, as far as the grant's base covers it. */
-export const peerConfirmation = conditionsSchema.table(
-  "peer_confirmation",
-  {
-    grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
-    scope: text("scope").$type<ConfirmedScope>().notNull(),
-    version: bigint("version", { mode: "number" }).notNull(),
-    polledAt: tstz("polled_at").notNull(),
-  },
-  (t) => [
-    primaryKey({ name: "peer_confirmation_pkey", columns: [t.grantRef, t.scope] }),
-    foreignKey({
-      name: "peer_confirmation_grant_ref_fkey",
-      columns: [t.grantRef],
-      foreignColumns: [peerGrant.ref],
-    }).onDelete("cascade"),
-    check("peer_confirmation_scope_check", sql.raw(enumCheckSql("scope", CONFIRMED_SCOPES))),
   ],
 );
 

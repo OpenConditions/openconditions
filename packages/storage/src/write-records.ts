@@ -1,4 +1,4 @@
-import type { ConfirmedScope, RevisionedClass } from "@openconditions/core/server";
+import type { RevisionedClass } from "@openconditions/core/server";
 import {
   computeChangeKinds,
   contentHash,
@@ -14,7 +14,7 @@ import { capRows, maxObservationsPerPollFromEnv } from "./caps.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
 import { applyObservationRevisions, guardRetainedRights } from "./observation-revisions.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
-import { confirmSource, publishSources, type SourcePublication } from "./publication.js";
+import { publishSources, type SourcePublication } from "./publication.js";
 import { type Deadline, endRecords, moveDeadlines, upsertRecords } from "./published-rows.js";
 import { ERASURE_REASON, type RecordChange } from "./record-events.js";
 import { foreignDraft } from "./record-ownership.js";
@@ -86,12 +86,6 @@ export interface WriteContext extends PollRef {
    * The caller commits or discards it with the transaction.
    */
   latestCache?: LatestCacheWrite;
-  /**
-   * The drafts are rebuilt from what this instance stored of earlier answers,
-   * so writing them again is no word of the source's that they still hold:
-   * nothing is confirmed (`source_confirmation`).
-   */
-  rebuilt?: boolean;
 }
 
 /** Whether a write holds every record of a class its source publishes. */
@@ -263,7 +257,7 @@ export async function writeSnapshot(
  * new revision. A poll holding more records of one class than a source may
  * publish is refused as a whole. The features that changed are relinked and
  * the fused rows they and the written readings feed are recomputed, in the
- * same transaction. What the poll stated in full is confirmed as of it.
+ * same transaction.
  */
 export async function writeSnapshotIn(
   publication: SourcePublication,
@@ -378,36 +372,8 @@ export async function writeSnapshotIn(
     },
     ctx,
   );
-  if (ctx.rebuilt !== true) {
-    await confirmSource(tx, sourceId, confirmedScopes(drafts, ctx, summary), ctx.now);
-  }
   lap("canonical");
   return summary;
-}
-
-/**
- * What a poll said everything about: the classes it held in full, and the
- * polled states or transient readings when it stated them all. A scope of
- * which a draft was rejected or a stored record kept unstated is not one.
- */
-function confirmedScopes(
-  drafts: SnapshotDrafts,
-  ctx: WriteContext,
-  summary: WriteSummary,
-): ConfirmedScope[] {
-  const rejected = new Set(summary.rejected.map((r) => r.class));
-  const scopes: ConfirmedScope[] = [];
-  for (const cls of ["feature", "situation", "offer"] as const) {
-    if (drafts[DRAFTS_OF[cls]] === undefined || !completeFor(ctx, cls) || rejected.has(cls)) {
-      continue;
-    }
-    if (cls !== "situation" && (ctx.retained?.size ?? 0) > 0) continue;
-    scopes.push(cls);
-  }
-  if (rejected.has("observation")) return scopes;
-  if (ctx.statesComplete && summary.observations.withheld === undefined) scopes.push("state");
-  if (ctx.restatesTransient) scopes.push("transient");
-  return scopes;
 }
 
 interface Stored {

@@ -1,0 +1,186 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CurrentPage, type Selection } from "../contract/index.js";
+import { PAGE_BUDGET } from "../publish/index.js";
+import {
+  A,
+  B,
+  type Clock,
+  clear,
+  clockAt,
+  closure,
+  EVENTS,
+  Exchange,
+  type Instance,
+  poll,
+  publishCatalogue,
+  publisherOf,
+  type Rec,
+  receiverOf,
+  shown,
+  startInstance,
+} from "./pull-fixtures.integration.js";
+
+/** Records a subscriber was told of and does not have: nothing is said to be complete without them. */
+
+const START = "2026-10-01T10:00:00.000Z";
+
+let a: Instance;
+let b: Instance;
+let clock: Clock;
+let exchange: Exchange;
+
+beforeAll(async () => {
+  clock = clockAt(START);
+  [a, b] = await Promise.all([startInstance(A, clock), startInstance(B, clock)]);
+}, 120_000);
+afterAll(async () => {
+  await a?.db.close();
+  await b?.db.close();
+});
+beforeEach(async () => {
+  clock.now = START;
+  await clear(a);
+  await clear(b);
+  await publishCatalogue(a);
+  exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+});
+
+const closures: Selection = { source: EVENTS, coverage: { situation: "current" } };
+
+const text = (bytes: number) => [{ lang: "en", text: "x".repeat(bytes) }];
+
+/** Closures that lapse ten minutes after the poll that states them. */
+const lapsing = (count: number, bytes: number): Rec[] =>
+  Array.from({ length: count }, (_, i) =>
+    closure(`c${i}`, START, {
+      lon: 4 + i / 1000,
+      description: text(bytes),
+      expiresAt: new Date(Date.parse(clock.now) + 600_000).toISOString(),
+    }),
+  );
+
+const state = async () => {
+  const grant = await exchange.grant(EVENTS);
+  return {
+    shown: (await shown(b, "situation", clock.now)).size,
+    missing: Object.values(grant.missing).flat().length,
+    refused: grant.refused,
+  };
+};
+
+/** Has the subscriber read the source while every record of it has lapsed, then renews them all. */
+async function renewedAfterLapse(count: number, bytes: number): Promise<void> {
+  await poll(a, EVENTS, clock.now, { situations: lapsing(count, bytes) });
+  clock.advance(1200);
+  await exchange.ask([closures]);
+  await exchange.round();
+  expect(await state()).toEqual({ shown: 0, missing: 0, refused: 0 });
+  clock.advance(60);
+  await poll(a, EVENTS, clock.now, { situations: lapsing(count, bytes) });
+}
+
+describe("records renewed that the subscriber never had", () => {
+  it("are all fetched, however many pages that takes, and nothing is said to be unchanged before", async () => {
+    await renewedAfterLapse(150, 9_000);
+    const counts: number[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      const { answer } = await exchange.check();
+      const { missing, shown } = await state();
+      if (answer.results[0]?.status === "unchanged") {
+        expect({ shown, missing }).toEqual({ shown: 150, missing: 0 });
+        break;
+      }
+      counts.push(shown);
+      await exchange.walk(EVENTS);
+      expect((await state()).shown + (await state()).missing).toBe(150);
+    }
+    // No page carries them all.
+    expect(counts.length).toBeGreaterThan(2);
+    expect(await state()).toEqual({ shown: 150, missing: 0, refused: 0 });
+  });
+
+  it("are asked for on the pages a walk already needs", async () => {
+    await renewedAfterLapse(12, 100);
+    const few = { ...PAGE_BUDGET, rows: 4, items: 4 };
+    const first = await exchange.walk(EVENTS, { budget: few });
+    const named = first.pages.map((page) => page.bodies?.length ?? 0);
+    expect(named.slice(0, 1)).toEqual([0]);
+    expect(named.reduce((sum, n) => sum + n, 0)).toBeGreaterThan(0);
+    await exchange.round();
+    expect(await state()).toEqual({ shown: 12, missing: 0, refused: 0 });
+  });
+
+  it("are dropped only once the publisher says they are gone", async () => {
+    await renewedAfterLapse(3, 100);
+    await exchange.walk(EVENTS);
+    expect(await state()).toMatchObject({ shown: 0, missing: 3 });
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, { situations: lapsing(2, 100) });
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages.flatMap((p) => p.gone ?? [])).toMatchObject([{ class: "situation" }]);
+    expect(await state()).toEqual({ shown: 2, missing: 0, refused: 0 });
+  });
+
+  it("stay asked for when a page leaves them out, and a page that leaves out all is no answer", async () => {
+    await renewedAfterLapse(3, 100);
+    await exchange.walk(EVENTS);
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    const { bodies = [], ...page } = answer.value;
+    expect(bodies).toHaveLength(3);
+    expect(await exchange.land(held, request, CurrentPage.parse({ ...page, gone: [] }))).toEqual({
+      status: "malformed",
+      reason: "the page says nothing of the records asked for by name",
+    });
+    await exchange.land(held, request, CurrentPage.parse({ ...page, bodies: bodies.slice(0, 1) }));
+    expect(await state()).toMatchObject({ shown: 1, missing: 2 });
+  });
+});
+
+describe("a record no page can carry", () => {
+  const big = (over: Rec = {}) =>
+    closure("big", START, { description: text(PAGE_BUDGET.bytes), ...over });
+
+  it("is withheld by name from a first read, and comes once it fits", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("one", START), big()] });
+    await exchange.ask([closures]);
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages.flatMap((p) => p.withheld ?? [])).toMatchObject([{ class: "situation" }]);
+    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, {
+      situations: [closure("one", START), closure("big", START)],
+    });
+    await exchange.round();
+    expect(await state()).toEqual({ shown: 2, missing: 0, refused: 0 });
+  });
+
+  it("is withheld by name when it grew, and no longer shown as it was", async () => {
+    await poll(a, EVENTS, clock.now, {
+      situations: [closure("one", START), closure("big", START)],
+    });
+    await exchange.ask([closures]);
+    await exchange.walk(EVENTS);
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, { situations: [closure("one", START), big()] });
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages.flatMap((p) => p.withheld ?? [])).toHaveLength(1);
+    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+  });
+
+  it("is withheld by name when asked for, and not asked for again", async () => {
+    const until = () => new Date(Date.parse(clock.now) + 600_000).toISOString();
+    await poll(a, EVENTS, clock.now, { situations: [big({ expiresAt: until() })] });
+    clock.advance(1200);
+    await exchange.ask([closures]);
+    await exchange.round();
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, { situations: [big({ expiresAt: until() })] });
+    await exchange.walk(EVENTS);
+    expect(await state()).toMatchObject({ missing: 1 });
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages.flatMap((p) => p.withheld ?? [])).toHaveLength(1);
+    expect(await state()).toEqual({ shown: 0, missing: 0, refused: 1 });
+    expect((await exchange.check()).answer.results[0]?.status).toBe("unchanged");
+  });
+});

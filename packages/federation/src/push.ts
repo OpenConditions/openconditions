@@ -76,7 +76,16 @@ export interface WebhookCycleOptions extends Omit<DeliverWebhookOptions, "minCre
    * waited out.
    */
   backoff?: Map<string, number>;
+  /**
+   * The peers being pushed to now; kept by the caller across cycles, which
+   * may then overlap: a later one leaves these to the earlier. Absent: the
+   * caller runs one cycle at a time.
+   */
+  busy?: Set<string>;
 }
+
+/** Peers pushed to at once. One that does not answer holds its own place and delays no other. */
+const PEERS_AT_ONCE = 16;
 
 // Keep the caller's subscription-id to deadline map intact. A lease renewal
 // changes the revision, but only a different inbox invalidates its wait.
@@ -271,7 +280,8 @@ export interface WebhookCycleResult {
 }
 
 /**
- * Runs one delivery pass over every active webhook subscription (the cron body).
+ * Runs one delivery pass over every active webhook subscription (the cron
+ * body): several peers at once, and each peer's subscriptions in turn.
  * A `push_disabled` row is skipped — that peer is on pull now — and so is one
  * whose lease ran out (it no longer acts; the expiry deletes it), and the
  * row of a peer blocked or no longer pinned here: transport to a peer this
@@ -285,12 +295,12 @@ export async function runWebhookDeliveryCycle(
   sql: postgres.Sql,
   opts: WebhookCycleOptions,
 ): Promise<WebhookCycleResult> {
-  const { floorFor, backoff, ...deliver } = opts;
+  const { floorFor, backoff, busy = new Set(), ...deliver } = opts;
   const now = opts.now ?? new Date().toISOString();
   const nowMs = Date.parse(now);
   const at = new Date(nowMs);
-  const rows = await sql<{ id: string }[]>`
-    SELECT id FROM conditions.federation_subscription
+  const rows = await sql<{ id: string; peer_id: string }[]>`
+    SELECT id, peer_id FROM conditions.federation_subscription
     WHERE delivery_mode = 'webhook' AND status = 'active' AND expires_at > ${at}
     ORDER BY created_at ASC`;
 
@@ -317,17 +327,17 @@ export async function runWebhookDeliveryCycle(
     deferred: 0,
     withheld: [],
   };
-  for (const { id } of rows) {
+  const push = async (id: string): Promise<void> => {
     const subscription = await getSubscription(sql, id, now);
-    if (subscription?.deliveryMode !== "webhook" || subscription.status !== "active") continue;
+    if (subscription?.deliveryMode !== "webhook" || subscription.status !== "active") return;
     if (backoff?.has(id)) {
       const target = inboxes?.get(id);
-      if (target === undefined || target === subscription.inboxUrl) continue;
+      if (target === undefined || target === subscription.inboxUrl) return;
       backoff.delete(id);
       inboxes?.delete(id);
     }
     const floor = floorFor?.(subscription.peerId);
-    if (floor === null || (await isPeerBlocked(sql, subscription.peerId))) continue;
+    if (floor === null || (await isPeerBlocked(sql, subscription.peerId))) return;
     result.attempted += 1;
     const outcome = await deliverWebhook(sql, subscription, {
       ...deliver,
@@ -337,7 +347,7 @@ export async function runWebhookDeliveryCycle(
       backoff?.set(id, nowMs + outcome.retryAfterSec * 1000);
       inboxes?.set(id, subscription.inboxUrl);
       result.deferred += 1;
-      continue;
+      return;
     }
     backoff?.delete(id);
     inboxes?.delete(id);
@@ -353,6 +363,19 @@ export async function runWebhookDeliveryCycle(
         ...(outcome.httpStatus !== undefined ? { httpStatus: outcome.httpStatus } : {}),
       });
     }
-  }
+  };
+  const peers = [...new Set(rows.map((row) => row.peer_id))];
+  const inTurn = async (): Promise<void> => {
+    for (let peerId = peers.shift(); peerId !== undefined; peerId = peers.shift()) {
+      if (busy.has(peerId)) continue;
+      busy.add(peerId);
+      try {
+        for (const row of rows) if (row.peer_id === peerId) await push(row.id);
+      } finally {
+        busy.delete(peerId);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(0, PEERS_AT_ONCE - busy.size) }, inTurn));
   return result;
 }

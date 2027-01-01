@@ -46,7 +46,7 @@ Crowd evidence can change confidence, eligibility and expiry without creating a 
 
 Each source has a publication version in `source_publication`. A transaction that changes anything a reader can see locks the source, raises its version by one and stamps the changed situations, features, offers and latest readings with it. A poll that changes nothing visible leaves the version alone. A row also keeps the number it got when it was first stored. A record or series that returns after its removal gets a higher one.
 
-An accepted poll separately records in `source_confirmation` which classes it covered completely, at which version and when. That is how unchanged records stay current without being rewritten. A partial poll confirms nothing it left out.
+Unchanged records stay current without being rewritten. What was in effect stands for as long as the source's last accepted poll in `source_status` carries it, here and [at a peer](federation-protocol.md#checks) alike.
 
 Cleanup can remove the last trace of a withdrawn record. The source's `repair_floor` then rises to the version that ended it. Someone who last read the source at a lower version has to compare everything it holds. The same applies when the source's `epoch` changes after a database is restored.
 
@@ -68,7 +68,7 @@ Rollup work waits six hours after a period ends. A reading that arrives later ca
 
 ### Speeds on road segments
 
-Every five minutes ingest derives the speeds for maps and routing from the latest readings into `segment_speed`. It writes only the intervals that changed, including those with just a newer observation time, credit or permission, and removes the ones that ended. `segment_speed_publication` says when the last refresh completed, on which road graph and whether it includes travel times. The speeds and this record commit together. Use `published_at` to judge how current unchanged speeds are.
+Every five minutes ingest derives the speeds for maps and routing from the latest readings into `segment_speed`. It writes only the intervals that changed, including those with just a newer observation time, credit or permission, and removes the ones that ended. `segment_speed_publication` says when the last refresh completed, on which road graph and whether it includes travel times. The speeds and this record commit together. Use `published_at` to judge how current unchanged speeds are. If no refresh completes for 15 minutes, as long as a reading counts, the traffic tile, `/segments.geojson` and `/segments/speed.csv` show no speeds until one does.
 
 ### Write batches
 

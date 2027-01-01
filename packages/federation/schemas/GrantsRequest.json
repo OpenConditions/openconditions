@@ -21,7 +21,7 @@
       "maxLength": 253
     },
     "selections": {
-      "maxItems": 50,
+      "maxItems": 500,
       "type": "array",
       "items": {
         "type": "object",

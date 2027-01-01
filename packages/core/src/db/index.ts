@@ -26,7 +26,13 @@ export {
   providerCredential,
   providerCredentialValue,
 } from "./credential-schema.js";
-export { erasureKeptUntil, recordErasure } from "./erasures.js";
+export {
+  ENDED_GRANT_TOLD_SEC,
+  ERASURE_TOLD_SEC,
+  erasureKeptUntil,
+  GRANT_TTL_SEC,
+  recordErasure,
+} from "./erasures.js";
 export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
 export {
   observationLatest,
@@ -34,7 +40,6 @@ export {
   observationRollupHourly,
   observationRollupProgress,
 } from "./observation-schema.js";
-export { CONFIRMED_SCOPES, type ConfirmedScope } from "./publication-schema.js";
 export { RAW_TIERS, type RawTier, rawPayload } from "./raw-schema.js";
 export {
   feature,

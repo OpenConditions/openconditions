@@ -27,6 +27,8 @@ Each response is one feed. `cursor`, `limit`, `simplify`, `from` and `to` return
 
 An absent incident does not establish that the road is open. Compare `/situations` with the same filters. For a captured input, use the [feed inspector](feed-inspection.md) to identify omitted fields, incidents and whole situations.
 
+Records [received from a peer](api.md#records-from-peers) are never in this feed, because no instance vouches for using its data in live routing at another. Use the feed of the instance that collects the source.
+
 Check three requirements for `ROAD_CLOSED`.
 
 - A complete, mandatory closure for all vehicles across a road, carriageway, ramp, bridge or tunnel. A closure classification alone or a lane restriction, even `all_lanes_closed`, cannot produce it.

@@ -29,8 +29,9 @@ const preview = (options: object) => t.operations.preview({ feeds: { [TMS]: { op
 const approval = async () => (await readApprovals(t.sql)).get(TMS);
 const grant = (selection: object) => t.sql`
   INSERT INTO conditions.federation_grant
-    (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
-  VALUES ('peer.example.org', ${TMS}, ${t.sql.json(selection as never)}, 'h', 'r',
+    (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch, issued_at,
+         expires_at)
+  VALUES ('peer.example.org', ${TMS}, ${t.sql.json(selection as never)}, 'h', 0, 'r',
           gen_random_uuid(), now(), now() + interval '7 days')`;
 
 describe("selecting what is kept of a feed", () => {

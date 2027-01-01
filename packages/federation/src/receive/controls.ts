@@ -1,10 +1,10 @@
-import { recordErasure } from "@openconditions/core/server";
+import { ENDED_GRANT_TOLD_SEC, recordErasure } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
 import { type HeldGrant, lockGrant, type ReceiverContext, voidBaseline } from "./grants.js";
-import { lockReceived } from "./landing.js";
+import { lockErasures, lockReceived } from "./landing.js";
 
 /**
  * Erasures a peer tells of, applied before anything else it sends. They bind
@@ -28,7 +28,7 @@ export function controlsRequest(ctx: ReceiverContext, grant: HeldGrant): Control
   };
 }
 
-/** Deletes a peer's record wherever it was received, and keeps the peer's out from now on. */
+/** Deletes a peer's record wherever it was received, and keeps the peer's out from now on. Called under {@link lockErasures}. */
 export async function eraseReceived(
   tx: Tx,
   origin: string,
@@ -51,19 +51,17 @@ export async function eraseReceivedHere(
   now: string,
 ): Promise<string[]> {
   return sql.begin(async (tx) => {
-    const held = await tx<{ origin: string; source_id: string }[]>`
-      SELECT origin, source_id FROM conditions.peer_record WHERE class = ${cls} AND record_id = ${id}
+    await lockErasures(tx);
+    const held = await tx<{ origin: string }[]>`
+      SELECT origin FROM conditions.peer_record WHERE class = ${cls} AND record_id = ${id}
       UNION
-      SELECT g.origin, g.source_id FROM conditions.peer_event e
+      SELECT g.origin FROM conditions.peer_event e
         JOIN conditions.peer_grant g ON g.ref = e.grant_ref
        WHERE e.class = ${cls} AND e.record_id = ${id}
-      ORDER BY 1, 2`;
-    for (const { origin, source_id: sourceId } of held) {
-      await lockReceived(tx, origin, sourceId);
-      await deleteReceived(tx, origin, cls, id);
-    }
+      ORDER BY 1`;
+    for (const { origin } of held) await deleteReceived(tx, origin, cls, id);
     if (held.length > 0) await recordErasure(tx, id, now);
-    return [...new Set(held.map((row) => row.origin))];
+    return held.map((row) => row.origin);
   }) as Promise<string[]>;
 }
 
@@ -116,7 +114,7 @@ export async function landControlsPage(
     ) {
       return { status: "stale" };
     }
-    await lockReceived(tx, held.origin, held.source_id);
+    await lockErasures(tx);
     let erased = 0;
     let repaired = false;
     for (const control of page.controls) {
@@ -145,6 +143,7 @@ export async function landControlsPage(
 }
 
 export interface Reclaimed {
+  /** Places in a grant: of one closed or begun anew, or of what lapsed a day ago. */
   members: number;
   records: number;
   events: number;
@@ -154,13 +153,24 @@ export interface Reclaimed {
 /** How long a peer's events are kept here: the window they are served in, and a week to notice. */
 const EVENTS_KEPT_DAYS = 37;
 
-/** How long a closed grant is remembered, to ask for the erasures of what it gave. */
-const CLOSED_KEPT_DAYS = 60;
+/**
+ * How long a record stays after its own deadline. Its publisher says nothing
+ * of it then, not even that it deleted it. One it renews after all is asked
+ * for again.
+ */
+const LAPSED_KEPT_SEC = 86_400;
+
+/** When a member's own deadline passes, by the later of its record and its last renewal. */
+const DEADLINE_OF = {
+  peer_record: "CASE WHEN m.renewed_version > t.version THEN m.expires_at ELSE t.expires_at END",
+  peer_reading:
+    "LEAST(t.valid_until, CASE WHEN m.renewed_version > t.version THEN m.expires_at ELSE t.expires_at END)",
+} as const;
 
 /**
  * Deletes, at most `batch` rows of a kind at a time, what no reader sees any
- * more: members of closed grants and of earlier baselines, records in no
- * grant, the events of a source whose rights are gone, and events past their
+ * more: members of closed grants and of earlier baselines, those whose
+ * records lapsed a day ago, records in no grant, the events of a source whose rights are gone, and events past their
  * keep. It runs beside landings and never waits long for one.
  */
 export async function reclaimReceived(
@@ -188,9 +198,30 @@ export async function reclaimReceived(
             ON g.ref = m.grant_ref AND g.state <> 'closed' AND g.baseline = m.baseline
          WHERE g.ref IS NULL LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
   );
+  const lapsedBefore = new Date(Date.parse(opts.now) - LAPSED_KEPT_SEC * 1000).toISOString();
   const sources = await sql<{ origin: string; source_id: string }[]>`
     SELECT DISTINCT origin, source_id FROM conditions.peer_grant`;
   for (const { origin, source_id: sourceId } of sources) {
+    for (const [table, from] of [
+      ["peer_record", "peer_record t ON t.class = m.class AND t.ref = m.item"],
+      [
+        "peer_reading",
+        `peer_series s ON m.class = 'observation' AND s.ref = m.item
+           JOIN conditions.peer_reading t ON t.series = s.ref`,
+      ],
+    ] as const) {
+      const owner = table === "peer_record" ? "t" : "s";
+      await inBatches("members", async (tx) => {
+        await lockReceived(tx, origin, sourceId);
+        return tx.unsafe(
+          `DELETE FROM conditions.peer_member WHERE ctid = ANY(ARRAY(
+             SELECT m.ctid FROM conditions.peer_member m JOIN conditions.${from}
+              WHERE ${owner}.origin = $1 AND ${owner}.source_id = $2
+                AND ${DEADLINE_OF[table]} < $3::timestamptz LIMIT ${batch}))`,
+          [origin, sourceId, lapsedBefore],
+        );
+      });
+    }
     for (const [table, classes] of [
       ["peer_record", "m.class = t.class"],
       ["peer_series", "m.class = 'observation'"],
@@ -218,7 +249,8 @@ export async function reclaimReceived(
          WHERE e.journalled_at < ${eventsBefore} OR (g.state = 'closed' AND g.reason = 'withdrawn')
          LIMIT ${batch}))`,
   );
-  const closedBefore = new Date(Date.parse(opts.now) - CLOSED_KEPT_DAYS * 86_400_000).toISOString();
+  // Remembered as long as its publisher still tells of erasures under it.
+  const closedBefore = new Date(Date.parse(opts.now) - ENDED_GRANT_TOLD_SEC * 1000).toISOString();
   await inBatches(
     "grants",
     (tx) => tx`

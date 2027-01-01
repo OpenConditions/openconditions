@@ -1,0 +1,226 @@
+import { listLatestObservations, listSituations } from "@openconditions/core";
+import { publishSources, writeSnapshotIn } from "@openconditions/storage";
+import type postgres from "postgres";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Selection } from "../contract/index.js";
+import {
+  A,
+  B,
+  type Clock,
+  clear,
+  clockAt,
+  closure,
+  EVENTS,
+  Exchange,
+  type Instance,
+  PARKING,
+  publishCatalogue,
+  publisherOf,
+  type Rec,
+  receiverOf,
+  registry,
+  spaces,
+  startInstance,
+} from "./pull-fixtures.integration.js";
+
+/**
+ * What the publisher's own readers show and what its subscriber shows, asked
+ * of both at the same instants, whatever kind of polls led up to them.
+ */
+
+const START = "2026-10-01T10:00:00.000Z";
+
+let a: Instance;
+let b: Instance;
+let clock: Clock;
+let exchange: Exchange;
+
+beforeAll(async () => {
+  clock = clockAt(START);
+  [a, b] = await Promise.all([startInstance(A, clock), startInstance(B, clock)]);
+}, 120_000);
+afterAll(async () => {
+  await a?.db.close();
+  await b?.db.close();
+});
+beforeEach(async () => {
+  clock.now = START;
+  await clear(a);
+  await clear(b);
+  await publishCatalogue(a);
+  exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+});
+
+const reader = ({ sql }: Instance) => ({
+  execute: async <T>(q: string, params: unknown[] = []) =>
+    (await (sql as postgres.Sql).unsafe(q, params as never[])) as unknown as T,
+});
+
+const later = (sec: number) => new Date(Date.parse(clock.now) + sec * 1000).toISOString();
+
+/** The states an instance's own API gives as holding at `at`, each with until when. */
+async function states(instance: Instance, at: string): Promise<[string, unknown][]> {
+  const { records } = await listLatestObservations(reader(instance) as never, registry, {
+    scope: "public",
+    at: new Date(at),
+    limit: 1000,
+  });
+  return records
+    .filter(
+      (r) =>
+        r["validUntil"] === undefined || Date.parse(r["validUntil"] as string) > Date.parse(at),
+    )
+    .map((r): [string, unknown] => [r["id"] as string, r["validUntil"]])
+    .sort(([x], [y]) => (x < y ? -1 : 1));
+}
+
+async function situations(instance: Instance, at: string): Promise<string[]> {
+  const { records } = await listSituations(
+    reader(instance) as never,
+    {
+      scope: "public",
+      at: new Date(at),
+      limit: 1000,
+    } as never,
+  );
+  return records.map((r) => (r as Rec)["id"] as string).sort();
+}
+
+/** Both show the same states now and at every later instant nothing more is heard. */
+async function sameStates(count: number): Promise<void> {
+  expect(await states(a, clock.now)).toHaveLength(count);
+  for (const sec of [0, 600, 1799, 1801, 3600, 7199, 7201]) {
+    const at = later(sec);
+    expect(await states(b, at), `${sec} s later`).toEqual(await states(a, at));
+  }
+}
+
+const parking: Selection = {
+  source: PARKING,
+  coverage: { observation: "current" },
+  properties: ["parking.available"],
+};
+
+/** A poll the ingest accepted though it could not take everything in it. */
+async function accepted(
+  drafts: Rec[],
+  opts: { statesComplete?: boolean; cadenceSec?: number } = {},
+): Promise<number> {
+  return publishSources(a.sql, [PARKING], async (publication) => {
+    const { rejected } = await writeSnapshotIn(
+      publication,
+      PARKING,
+      { observations: drafts },
+      {
+        registry,
+        instanceId: A,
+        now: clock.now,
+        complete: false,
+        statesComplete: opts.statesComplete ?? true,
+      },
+    );
+    await publication.tx`
+      INSERT INTO conditions.source_status
+        (source, last_success_at, last_publication_at, accepted_finished_at, accepted_cadence_sec,
+         accepted_slowest_cadence_sec, accepted_freshness_window_sec, updated_at)
+      SELECT ${PARKING}, t.at, t.at, t.at, c.sec, c.sec, 600, t.at
+        FROM (SELECT ${clock.now}::timestamptz AS at) t, (SELECT ${opts.cadenceSec ?? 120}::int AS sec) c
+      ON CONFLICT (source) DO UPDATE
+        SET last_success_at = excluded.last_success_at,
+            last_publication_at = excluded.last_publication_at,
+            accepted_finished_at = excluded.accepted_finished_at,
+            accepted_cadence_sec = excluded.accepted_cadence_sec,
+            accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec`;
+    return rejected.length;
+  }) as Promise<number>;
+}
+
+const parks = (n: number) => Array.from({ length: n }, (_, i) => spaces(`p${i}`, 5, START));
+const broken = () => ({ ...spaces("broken", 1, START), result: { type: "count", value: -3.5 } });
+
+describe("a state that does not change", () => {
+  it.each([
+    ["every poll states them all", () => accepted(parks(10)), 0],
+    ["one reading of every poll is rejected", () => accepted([...parks(10), broken()]), 1],
+    [
+      "the polls are of a list of changes, and nothing changed",
+      () => accepted([], { statesComplete: false }),
+      0,
+    ],
+  ])("holds as long here as at its publisher while %s", async (_when, next, rejects) => {
+    await accepted(parks(10));
+    await exchange.ask([parking]);
+    await exchange.round();
+    for (let i = 0; i < 30; i += 1) {
+      clock.advance(120);
+      expect(await next()).toBe(rejects);
+      await exchange.round();
+    }
+    expect((await exchange.check()).answer.results[0]?.status).toBe("unchanged");
+    await sameStates(10);
+  });
+
+  it("ends here as there when a whole list leaves it out", async () => {
+    await accepted(parks(10));
+    await exchange.ask([parking]);
+    await exchange.round();
+    clock.advance(120);
+    await accepted(parks(8));
+    await exchange.round();
+    await sameStates(8);
+  });
+
+  it("follows a cadence that changed with the first poll made at it", async () => {
+    await accepted(parks(3));
+    await exchange.ask([parking]);
+    await exchange.round();
+    clock.advance(120);
+    await accepted(parks(3), { cadenceSec: 3600 });
+    await exchange.round();
+    expect((await states(b, later(7100))).length).toBe(3);
+    await sameStates(3);
+    // And back: what an hourly poll carried for two hours, one every two minutes does not.
+    clock.advance(3600);
+    await accepted(parks(3), { cadenceSec: 120 });
+    await exchange.round();
+    expect(await states(b, later(1801))).toEqual([]);
+    await sameStates(3);
+  });
+});
+
+it("shows the same situations at every instant up to the publisher's next word", async () => {
+  const at = clock.now;
+  await publishSources(a.sql, [EVENTS], async (publication) => {
+    await writeSnapshotIn(
+      publication,
+      EVENTS,
+      {
+        situations: [
+          closure("lasting", at),
+          closure("short", at, { expiresAt: later(600) }),
+          closure("long", at, { expiresAt: later(5400) }),
+        ],
+      },
+      { registry, instanceId: A, now: at, complete: true },
+    );
+    await publication.tx`
+      INSERT INTO conditions.source_status (source, last_success_at, last_publication_at,
+        accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec,
+        accepted_freshness_window_sec, updated_at)
+      VALUES (${EVENTS}, ${at}, ${at}, ${at}, 120, 120, 600, ${at})`;
+  });
+  await exchange.ask([{ source: EVENTS, coverage: { situation: "current" } }]);
+  await exchange.round();
+  for (const [sec, count] of [
+    [0, 3],
+    [599, 3],
+    [601, 2],
+    [5399, 2],
+    [5401, 1],
+    [7199, 1],
+  ] as const) {
+    const shownThere = await situations(a, later(sec));
+    expect(shownThere, `${sec} s later`).toHaveLength(count);
+    expect(await situations(b, later(sec)), `${sec} s later`).toEqual(shownThere);
+  }
+});

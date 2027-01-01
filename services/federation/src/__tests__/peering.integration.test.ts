@@ -15,7 +15,7 @@ import {
 import { setPermissions } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PageLane, PULL_ROUTES } from "../pull-routes.js";
+import { PULL_ROUTES } from "../pull-routes.js";
 import caltrans from "./fixtures/caltrans-closure.json" with { type: "json" };
 import { situationDraft } from "./ndw-fixtures.js";
 import {
@@ -301,6 +301,62 @@ describe("two services", () => {
     expect(await situations(b)).toEqual(["forged", "lasting"]);
   });
 
+  it("read a source whole when its publisher does not know its own notes, ever later if it never does", async () => {
+    const pull = await b.settle(A);
+    const shownBefore = await situations(b);
+    const forgotten = () => b.sql`
+      UPDATE conditions.peer_grant SET base = 'AAAA' WHERE source_id = ${EVENTS} AND state = 'current'`;
+    const wholeReads = async (later: number) => {
+      net.seen.length = 0;
+      ahead += later;
+      await b.settle(A, pull);
+      return net.take(B, A, PULL_ROUTES.current).filter(({ status, body }) => {
+        const page = JSON.parse(body);
+        return (
+          status === 200 && page.source === EVENTS && page.page === 1 && page.baseVersion === null
+        );
+      }).length;
+    };
+    b.log.length = 0;
+    await forgotten();
+    expect(await wholeReads(305)).toBe(1);
+    expect(b.log.join()).not.toContain("did not know");
+    // It happens again at once: the next whole read waits, and the one after it longer.
+    for (const [times, wait] of [
+      [2, 20],
+      [3, 40],
+    ] as const) {
+      await forgotten();
+      expect(await wholeReads(305)).toBe(0);
+      expect(b.log.join()).toContain(`${times} times in a row`);
+      expect(await wholeReads(wait - 5)).toBe(0);
+      expect(await wholeReads(10)).toBe(1);
+    }
+    // Once it knows them again, that is over.
+    expect(await wholeReads(305)).toBe(0);
+    await forgotten();
+    expect(await wholeReads(305)).toBe(1);
+
+    // The same for the note a walk under way goes on by.
+    expect(await wholeReads(305)).toBe(0);
+    await b.sql`
+      UPDATE conditions.peer_grant SET walk = ${b.sql.json({
+        id: crypto.randomUUID(),
+        page: 2,
+        next: "AAAA",
+        base: null,
+        baseVersion: null,
+        startVersion: null,
+        class: null,
+        through: 0,
+        refused: 0,
+        ahead: false,
+        deadline: null,
+      })} WHERE source_id = ${EVENTS} AND state = 'current'`;
+    expect(await wholeReads(305)).toBe(1);
+    expect(await situations(b)).toEqual(shownBefore);
+  });
+
   it("never pass on what they were given", async () => {
     expect((await situations(b)).length).toBeGreaterThan(0);
     await c.settle(B);
@@ -384,21 +440,4 @@ describe("two services", () => {
     expect(await speeds(b)).toEqual([62]);
     await setPermissions(a.sql, EVENTS);
   });
-});
-
-it("a lane lets so many pages be made at once, and turns away more than may wait", async () => {
-  const lane = new PageLane(1, 1);
-  let finish = () => {};
-  const first = lane.run(
-    () =>
-      new Promise<string>((resolve) => {
-        finish = () => resolve("first");
-      }),
-  );
-  const second = lane.run(async () => "second");
-  expect(await lane.run(async () => "third")).toBeUndefined();
-  finish();
-  expect(await Promise.all([first, second])).toEqual(["first", "second"]);
-  await expect(lane.run(() => Promise.reject(new Error("no")))).rejects.toThrow("no");
-  expect(await lane.run(async () => "after")).toBe("after");
 });

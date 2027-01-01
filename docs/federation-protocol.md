@@ -226,6 +226,8 @@ A selection names one `source` and, under `coverage`, the guarantee wanted for e
 | `minEvidenceTier` | Weakest crowd evidence. Default `corroborated`.                                                                                |
 | `uses`            | `display`, `alerts` or `routing`                                                                                               |
 
+A granted object's `aliases` are other sources the publisher offers you and holds for the same one. They're a hint for your operator. Never let them claim, rename or replace a source on your side.
+
 Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection with a `granted` object or with `refused` and a `detail`.
 
 | Refusal                 | Cause                                                                                            |
@@ -236,7 +238,7 @@ Name everything wanted in each request. The publisher releases a grant that no s
 | `events_not_journalled` | The publisher keeps no events of that class                                                      |
 | `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading. |
 | `invalid_selection`     | The selection contradicts itself or the source                                                   |
-| `too_many_grants`       | The peer already holds 500                                                                       |
+| `too_many_grants`       | The grants asked for don't fit one answer. Ask for fewer, or for shorter selections.             |
 
 A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`.
 
@@ -244,14 +246,25 @@ The answers to grants and checks carry `history`, with the `epoch` of the publis
 
 ### Checks
 
-Send the `base` from the last finished read of each grant, plus the last control and event positions. The publisher answers without building a page.
+Send the `base` from the last finished read of each grant, plus the last control and event positions. Leave `base` out while you still lack a record you were told of, or while a read is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
 
-- `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which is what the publisher's own polls of the source prove.
+- `unchanged` means the base still describes the present, until the optional `boundary`. If the answer carries a `base`, keep it in place of yours. It also carries `evidence`, which says until when the publisher's last accepted poll of the source lets records stand.
 - `changed` means a read would say something new.
-- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once.
+- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once. For `stale` ask for the grant again. For `invalid` the publisher doesn't know the `base` or `next` you sent. Forget both and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.
 - `controls` and `events` say that erasures or events are waiting.
 
-Date received records by `evidence.polledAt` alone. A successful exchange between two instances says nothing about whether the publisher still reaches its source. A record without a deadline of its own stands for `holds.recordSec` after the last accepted poll. A state such as free parking spaces stands for `holds.stateSec` after the poll that confirmed it. When the source falls silent, its records lapse at the subscriber as they do at the publisher.
+`evidence` is the only thing that keeps received records alive. It comes with an `unchanged` answer and with the last page of a read, where it speaks for the source as it was when the read began. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
+
+| Field          | Meaning                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `polledAt`     | When the last accepted poll finished                                                                                                   |
+| `cadenceSec`   | How often the source was polled then, in seconds. The next poll is due that long after `polledAt`.                                     |
+| `statesUntil`  | Until when a reading of a [change-only property](registry.md) from a feed stands, if it has no `validUntil` of its own                 |
+| `recordsUntil` | Until when anything else stands at most, a situation, feature, offer or measurement alike. Crowd reports only have their own deadline. |
+
+A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, or the `validUntil` of a reading. When the source falls silent, records end here without another word from the publisher.
+
+The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. A state the source did end is a change, and arrives with a `validUntil`. Replace the evidence you hold when `polledAt` is later. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
 
 ### Current state
 
@@ -259,10 +272,20 @@ A read of a source is a walk over its records in the order they were first store
 
 Each page holds `intervals`, which are stretches of one class from `after` to `through`.
 
-- `whole` states every record of the grant in the stretch. Drop any held record it doesn't list.
-- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`. Drop a held record that arrived after the base and isn't stated again.
+- `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any held record it doesn't list.
+- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base that isn't stated again.
 
-`at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold. If a renewal names a position you hold no record for, ask for it in `bodies` on the next request.
+`at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold.
+
+A record past its own deadline isn't stated, and its source can renew it later. So a renewal can name a position you hold no record for. Keep such positions and ask for them in `bodies`, a list of `class` and `at`, on the next request for any page. The publisher goes through the list in order until the page is full. Each position it reaches is in exactly one of these fields.
+
+| Field      | Meaning                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| `bodies`   | The record                                                                                                   |
+| `gone`     | It isn't in the grant any more. Drop it.                                                                     |
+| `withheld` | It stands, but is larger than a page can be. Drop what you hold of it, since you can't have it as it is now. |
+
+Ask again for a position in none of them. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
 
 Apply a page and its progress in one transaction. Before storing anything, compare the grant, generation, epoch, walk and page again and discard an answer that no longer matches. A lost page can be asked for again. Don't show a source until its first walk finishes. Keep `done.base` for the next check.
 
@@ -272,7 +295,7 @@ The publisher examines at most 8192 rows, states at most 2000 records and sends 
 
 Events carry each change of a class granted as `events`, ordered by source version and then `ordinal`. Save `through` and continue after it. Situations have events by default. [Features and offers](configuration.md#storage-and-retention) have them if the publisher enables it.
 
-`create` and `update` carry the public record at that change. `delete` carries its reason. `exit` means the record left the selection and continues elsewhere. What became of it isn't said.
+`create` and `update` carry the public record at that change. `delete` carries its reason. `exit` means the record left the selection and continues elsewhere, because it moved, became another kind or lost the evidence asked for. What became of it isn't said. A record that enters the selection arrives as a `create`, whatever it was before. An [erasure](#erasures-and-denial) is never an event, and the events of the erased record are gone with it.
 
 The publisher names every stretch it can't give in `gaps`.
 
@@ -289,14 +312,18 @@ Keep events as history. They never change what holds now, which comes from the c
 
 ### Erasures and denial
 
-Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days.
+Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days. Controls begin at the source version at which you were first given the selection, so you learn nothing of what was erased before. A grant that lapsed and that you ask for again goes on from where the earlier one began, and you can keep your position.
 
-- `erase` names one record. Delete its content and its events and never take it again.
+The publisher judges an erasure by what the record was in each of its events, not only by what it was last. You're told of a record you received as an incident even if it was erased as roadworks.
+
+Save `through` and send it as `after`, with the `epoch` it came with. A position from another epoch starts over.
+
+- `erase` names one record. Delete its content and its events and never take it again. Compare every later page, of events too, with the erasures you hold, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
 - `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant and read the source again.
 
 When a grant ends, hide what was received at once. For `withdrawn` also delete it, events included. `denied`, `expired`, `released` and `unknown` only end its use.
 
-A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`. `503` with `Retry-After` means too many pages are being read.
+A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`. `503` with `Retry-After` means too many of your own pages are waiting. The reference service makes one page per peer at a time and gives the peers turns, so ask for the next page once you have the last.
 
 ### When to ask
 
@@ -328,7 +355,7 @@ A replay misses records created and then lost in a rollback. Use a grant to lear
 
 ### Retention
 
-The reference service removes entries older than 37 days at startup and daily. The [archive](archive.md) supplies snapshots for older gaps.
+The reference service removes entries older than 37 days at startup and daily. An erasure stays for 67 days, as long as anyone who held a grant when it happened can still ask for it. The [archive](archive.md) supplies snapshots for older gaps.
 
 ### Read the outbox
 
@@ -401,7 +428,7 @@ These rules apply to every record a peer sends, under a grant or pushed. Reject 
 
 A situation, feature or offer ID MUST fit in 512 UTF-8 bytes including class and namespace. This also applies to references. Treat IDs as opaque and URL-encode them in paths and queries. The publisher escapes literal percent signs and line breaks once in raw local IDs. For oversized source IDs it uses a stable digest and preserves the original in provenance.
 
-Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Refuse an [erased](federation-gdpr.md) record under its full ID.
+Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Set `evidence.routingEligible` to false, since a publisher decides only for itself whether a crowd report may steer traffic. Refuse an [erased](federation-gdpr.md) record under its full ID.
 
 ## 7. Subscriptions
 
@@ -458,7 +485,7 @@ At expiry the subscription disappears from listings and no longer drives deliver
 
 ### Webhooks
 
-Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filtered entries without sending empty pages.
+Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It pushes to several peers at once and to each of them one page at a time. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filtered entries without sending empty pages.
 
 A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and every delete. Push is an early word and never the whole of a source. Read the source under a grant to receive everything. The publisher stops pushing to blocked or untrusted peers.
 
@@ -513,12 +540,11 @@ Changes including renewals, deletion, expiry, a block or loss of key trust close
 | Limit                                  | Value                                                     |
 | -------------------------------------- | --------------------------------------------------------- |
 | Message of a pull route, either way    | 1 MiB                                                     |
-| Selections in one grants request       | 50                                                        |
+| Selections in one grants request       | 500, which is all a peer can hold                         |
 | Grants in one check                    | 200                                                       |
-| Grants one peer can hold               | 500                                                       |
 | Grant lifetime                         | 7 days, extended by asking again                          |
 | A page of current state                | 8192 rows, 2000 records, 900,000 bytes, 2 seconds         |
-| Records asked for by position          | 200 in one request                                        |
+| Records asked for by position          | 200 in one request, all classes together                  |
 | Outbox page size (`limit`)             | default 100, at most 500                                  |
 | Entries of one outbox page             | 900,000 bytes total. Skip individually oversized entries. |
 | Request body (inbox, subscriptions)    | 1 MiB (the server answers `413` above)                    |

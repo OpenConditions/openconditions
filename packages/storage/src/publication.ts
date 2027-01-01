@@ -1,11 +1,7 @@
 import { type SourceExit, withheldFrom } from "@openconditions/core";
-import {
-  type ConfirmedScope,
-  REVISIONED_CLASSES,
-  type RevisionedClass,
-} from "@openconditions/core/server";
+import { REVISIONED_CLASSES, type RevisionedClass } from "@openconditions/core/server";
 import type postgres from "postgres";
-import { insertRows, type Sql } from "./bulk.js";
+import { insertRows } from "./bulk.js";
 import {
   ERASURE_REASON,
   EVENT_COLUMNS,
@@ -238,19 +234,17 @@ export class SourcePublication {
     const erased = events.filter((e) => e.tombstone_reason === ERASURE_REASON);
     if (erased.length > 0) {
       const ids = erased.map((e) => e.record_id);
-      const places = await this.tx<{ record_id: string; past: SelectionFacts["past"] }[]>`
-        SELECT o.record_id, jsonb_agg(DISTINCT f.facts - 'priority') AS past
+      const places = await this.tx<{ record_id: string; past: SelectionFacts[] }[]>`
+        SELECT o.record_id, jsonb_agg(DISTINCT f.facts) AS past
           FROM conditions.federation_outbox o
          CROSS JOIN LATERAL (VALUES (o.before), (o.after)) AS f(facts)
          WHERE o.record_class = ${cls} AND o.record_id = ANY(${ids}::text[])
            AND f.facts IS NOT NULL
          GROUP BY o.record_id`;
-      const pastOf = new Map(places.map((row) => [row.record_id, row.past ?? []]));
+      const pastOf = new Map(places.map((row) => [row.record_id, row.past]));
       for (const event of erased) {
-        const past = pastOf.get(event.record_id) ?? [];
-        if (past.length > 0) {
-          event.before = { bbox: null, priority: false, ...event.before, past };
-        }
+        const [last, ...past] = [event.before ?? [], pastOf.get(event.record_id) ?? []].flat();
+        if (last !== undefined) event.before = { ...last, past };
       }
     }
     await this.#append(sourceId, state, cls, events);
@@ -321,52 +315,6 @@ export function publishSources<T>(
   work: (publication: SourcePublication) => Promise<T>,
 ): Promise<T> {
   return sql.begin(async (tx) => work(await openSourcePublication(tx, sourceIds))) as Promise<T>;
-}
-
-/**
- * Notes that the poll of `polledAt` stated everything the source has in each
- * scope: what the source had at its present version still stands, without a
- * row written. A poll older than the one noted changes nothing.
- */
-export async function confirmSource(
-  db: Sql,
-  sourceId: string,
-  scopes: readonly ConfirmedScope[],
-  polledAt: string,
-): Promise<void> {
-  if (scopes.length === 0) return;
-  await db`
-    INSERT INTO conditions.source_confirmation (source_id, scope, version, polled_at)
-    SELECT ${sourceId}, s.scope,
-           COALESCE((SELECT version FROM conditions.source_publication WHERE source_id = ${sourceId}), 0),
-           ${polledAt}::timestamptz
-      FROM unnest(${scopes as string[]}::text[]) AS s(scope)
-    ON CONFLICT (source_id, scope) DO UPDATE
-      SET version = excluded.version, polled_at = excluded.polled_at
-      WHERE source_confirmation.polled_at <= excluded.polled_at`;
-}
-
-/**
- * Notes that the source answered at `polledAt` with what it had already said
- * of `scopes`: those its last accepted poll confirmed are confirmed again. A
- * scope that poll covered in part, or only an earlier poll confirmed, is not.
- */
-export async function confirmUnchanged(
-  db: Sql,
-  sourceId: string,
-  scopes: readonly ConfirmedScope[],
-  polledAt: string,
-): Promise<void> {
-  if (scopes.length === 0) return;
-  await db`
-    UPDATE conditions.source_confirmation c
-       SET polled_at = ${polledAt}::timestamptz,
-           version = COALESCE(
-             (SELECT version FROM conditions.source_publication WHERE source_id = ${sourceId}), 0)
-      FROM conditions.source_status s
-     WHERE c.source_id = ${sourceId} AND s.source = c.source_id
-       AND c.scope = ANY(${scopes as string[]}::text[])
-       AND c.polled_at >= s.last_publication_at AND c.polled_at < ${polledAt}::timestamptz`;
 }
 
 const EVENT_CLASSES = "OPENCONDITIONS_EVENT_CLASSES";

@@ -7,9 +7,10 @@ import {
 } from "@openconditions/storage";
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Selection } from "../contract/index.js";
+import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
+import { requestGrants } from "../publish/index.js";
 import { reclaimReceived, suspectedOverlaps, switchAuthority } from "../receive/index.js";
 import {
   A,
@@ -22,6 +23,7 @@ import {
   expected,
   FLOW,
   type Instance,
+  PARKING,
   poll,
   publishCatalogue,
   publisherOf,
@@ -65,6 +67,14 @@ const end = (at: Instance, local: string, reason: string) =>
       now: clock.now,
     }),
   );
+
+/** What makes a closure of the fixtures another kind of situation. */
+const roadworks: Rec = {
+  kind: "roadworks",
+  type: "works",
+  planned: true,
+  details: { kind: "roadworks", v: 1 },
+};
 
 const told = async (instance: Instance) =>
   (
@@ -173,7 +183,7 @@ describe("ordered events", () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("elsewhere", clock.now, away)] });
     const pages = await exchange.events(EVENTS);
     expect(JSON.stringify(pages)).not.toContain("elsewhere");
-    expect(JSON.stringify(pages)).not.toContain("6.5");
+    expect(JSON.stringify(pages)).not.toMatch(/[[,]6\.5,/);
     expect(await told(b)).toEqual([
       ["create", "m", 1],
       ["exit", "m", 2],
@@ -191,6 +201,27 @@ describe("ordered events", () => {
       ["create", "elsewhere", 1],
       ["delete", "m", 3],
     ]);
+  });
+
+  it("tells a reader of one kind that a record became another, and came back", async () => {
+    const as = (over: Rec = {}) =>
+      poll(a, EVENTS, clock.now, { situations: [closure("one", clock.now, over)] });
+    await as();
+    await exchange.ask([{ ...HISTORY, kinds: ["incident"] }]);
+    await exchange.round();
+    clock.advance(60);
+    await as(roadworks);
+    await exchange.round();
+    expect(await told(b)).toEqual([
+      ["create", "one", 1],
+      ["exit", "one", 2],
+    ]);
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    clock.advance(60);
+    await as();
+    await exchange.round();
+    expect((await told(b)).at(-1)).toEqual(["create", "one", 3]);
+    expect(await count(b, "peer_event_gap")).toBe(0);
   });
 
   it("says where events are missing, even once all of them have aged out", async () => {
@@ -293,6 +324,51 @@ describe("erasure", () => {
     expect(await count(b, "peer_event", `record_id = '${id("was")}'`)).toBe(0);
   });
 
+  it("names a record erased after it had become of a kind its holder does not follow", async () => {
+    await poll(a, EVENTS, clock.now, {
+      situations: [closure("was", clock.now), closure("always", clock.now, roadworks)],
+    });
+    await exchange.ask([{ ...HISTORY, kinds: ["incident"] }]);
+    await exchange.round();
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, {
+      situations: [closure("was", clock.now, roadworks), closure("always", clock.now, roadworks)],
+    });
+    await exchange.round();
+    await end(a, "was", "rights_revoked");
+    await end(a, "always", "rights_revoked");
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(true);
+    const [read] = await exchange.controls();
+    expect(read?.page.controls).toMatchObject([{ kind: "erase", id: id("was") }]);
+    expect(await count(b, "peer_event", `record_id = '${id("was")}'`)).toBe(0);
+  });
+
+  it("says nothing of what was erased before a grant was first made, and all of it since", async () => {
+    const all = () => ({
+      situations: ["old", "mid", "late"].map((local) => closure(local, clock.now)),
+    });
+    await poll(a, EVENTS, clock.now, all());
+    await end(a, "old", "rights_revoked");
+    await exchange.ask([HISTORY]);
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(false);
+    const [first] = await exchange.controls();
+    expect(first?.page.controls).toEqual([]);
+    await exchange.round();
+
+    // Its holder is away until the grant lapsed, and asks for it again: it is told what it missed.
+    clock.advance(86_400);
+    await end(a, "mid", "rights_revoked");
+    clock.advance(9 * 86_400);
+    await end(a, "late", "rights_revoked");
+    const before = (await exchange.grant(EVENTS)).grant_id;
+    await exchange.ask([HISTORY]);
+    expect((await exchange.grant(EVENTS)).grant_id).not.toBe(before);
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(true);
+    const [again] = await exchange.controls();
+    expect(again?.page.controls).toMatchObject([{ id: id("mid") }, { id: id("late") }]);
+    expect(await count(b, "peer_event")).toBe(0);
+  });
+
   it("still reaches a grant that ended", async () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("late", clock.now)] });
     await exchange.ask([HISTORY]);
@@ -331,6 +407,26 @@ describe("the grant", () => {
       "events_not_journalled",
       "unknown_source",
     ]);
+  });
+
+  it("gives as many as one request may ask for, in one answer either side accepts", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("x", clock.now)] });
+    const selections = (count: number, kinds: string[]): Selection[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ...CLOSURES,
+        kinds,
+        area: [i / 10, 50, i / 10 + 5, 54],
+      }));
+    const taken = await exchange.ask(selections(500, ["incident", "roadworks"]));
+    expect(taken.filter((outcome) => outcome.status === "taken")).toHaveLength(500);
+    await expect(exchange.ask(selections(501, ["incident"]))).rejects.toThrow();
+    // What does not fit an answer is refused by name.
+    const wordy = Array.from({ length: 100 }, (_, i) => `a_rather_long_kind_of_situation_${i}`);
+    const answer = await requestGrants(exchange.publisher, B, selections(500, wordy));
+    expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThan(MESSAGE_MAX_BYTES);
+    const refused = answer.results.flatMap((r) => ("refused" in r ? [r.refused] : []));
+    expect(new Set(refused)).toEqual(new Set(["too_many_grants"]));
+    expect(refused.length).toBeLessThan(500);
   });
 
   it("does nothing when asked again for the same, and starts over under changed rights", async () => {
@@ -541,6 +637,69 @@ describe("the choice of origin", () => {
     expect(await suspectedOverlaps(b.sql)).toEqual([
       { sourceId: EVENTS, origin: A, otherId: FLOW, otherOrigin: null },
     ]);
+  });
+
+  it("lets a peer's names for a source claim nothing here, and shows them as a hint", async () => {
+    await publishCatalogue(b);
+    await b.sql`UPDATE conditions.source SET active = (id = ${FLOW})`;
+    await poll(a, EVENTS, clock.now, { situations: [closure("e", clock.now)] });
+    await poll(
+      b,
+      FLOW,
+      clock.now,
+      { observations: [speed("s1", 1, clock.now)] },
+      { complete: false },
+    );
+    // The publisher holds three of its sources for one, of which this instance collects one itself.
+    await switchAuthority(a.sql, {
+      sourceId: EVENTS,
+      aliases: [FLOW, PARKING],
+      origin: null,
+      by: "test",
+      now: clock.now,
+    });
+    expect(await exchange.ask([CLOSURES])).toMatchObject([{ status: "taken" }]);
+    expect((await exchange.grant(EVENTS)).terms.aliases).toEqual([FLOW, PARKING].sort());
+    const chosen = () =>
+      b.sql`SELECT source_id, origin FROM conditions.source_authority ORDER BY source_id`;
+    expect(await chosen()).toEqual([{ source_id: EVENTS, origin: A }]);
+    expect(await suspectedOverlaps(b.sql)).toEqual([
+      { sourceId: EVENTS, origin: A, otherId: FLOW, otherOrigin: null },
+    ]);
+    // One the peer's source is offered without is not named to it.
+    const narrow = new Exchange(
+      publisherOf(a, clock, { [B]: { sources: [EVENTS, FLOW] } }),
+      receiverOf(b, clock),
+    );
+    await narrow.ask([CLOSURES]);
+    expect((await exchange.grant(EVENTS)).terms.aliases).toEqual([FLOW]);
+    await a.sql`UPDATE conditions.source SET license = 'LicenseRef-internal' WHERE id = ${FLOW}`;
+    await exchange.ask([CLOSURES]);
+    expect((await exchange.grant(EVENTS)).terms.aliases).toEqual([PARKING]);
+  });
+
+  it("claims the names its own configuration gives, and gives all of them up at the operator's word", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("e", clock.now)] });
+    await exchange.ask([{ selection: CLOSURES, aliases: ["other-name"] }]);
+    const chosen = () =>
+      b.sql`SELECT source_id, origin FROM conditions.source_authority ORDER BY source_id`;
+    expect(await chosen()).toEqual([
+      { source_id: EVENTS, origin: A },
+      { source_id: "other-name", origin: A },
+    ]);
+    const undo = { sourceId: "other-name", origin: null, by: "test", now: clock.now };
+    await switchAuthority(b.sql, undo);
+    expect((await chosen()).map((row) => row["origin"])).toEqual([null, null]);
+    // What each instance makes for itself can be nobody's choice, so there is nothing to undo.
+    for (const reserved of ["crowd", "@fused", "@fused-public"]) {
+      await expect(switchAuthority(b.sql, { ...undo, aliases: [reserved] })).rejects.toThrow(
+        `${reserved} is each instance's own`,
+      );
+      await expect(
+        b.sql`INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
+              VALUES (${reserved}, 'x', ${A}, now(), 'test')`,
+      ).rejects.toMatchObject({ constraint_name: "source_authority_source_id_check" });
+    }
   });
 
   it("passes on nothing it was given", async () => {

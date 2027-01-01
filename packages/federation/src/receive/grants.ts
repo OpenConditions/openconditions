@@ -1,4 +1,4 @@
-import type { Registry } from "@openconditions/model";
+import { jcs, type RecordClass, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import {
   type ChecksAnswer,
@@ -10,6 +10,7 @@ import {
   type Grant,
   type GrantsAnswer,
   MAX_NAMED_BODIES,
+  type Place,
 } from "../contract/messages.js";
 import {
   eventClassesOf,
@@ -82,10 +83,9 @@ export interface HeldGrant {
   ahead: boolean;
   missing: Record<string, number[]>;
   refused: number;
+  /** The publisher's last poll the base covers, and how often it polled then; 0 while none is known. */
   polled_at: Date | null;
   cadence_sec: number;
-  state_hold_sec: number;
-  record_hold_sec: number;
   expires_at: Date;
   event_version: number | null;
   event_ordinal: number | null;
@@ -101,7 +101,7 @@ const COLUMNS = [
   "origin, source_id, selection, selection_hash, grant_id::text AS grant_id, generation",
   "epoch::text AS epoch, terms, authority_generation::float8 AS authority_generation, state, reason",
   "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk, ahead, missing, refused",
-  "polled_at, cadence_sec, state_hold_sec, record_hold_sec, expires_at",
+  "polled_at, cadence_sec, expires_at",
   "event_version::float8 AS event_version, event_ordinal",
   "control_version::float8 AS control_version, control_ordinal, walked_at, answered_at, closed_at",
 ].join(", ");
@@ -167,10 +167,9 @@ export async function voidBaseline(tx: Tx, ref: number, reason: string): Promise
     UPDATE conditions.peer_grant
        SET state = 'pending', reason = ${reason}, baseline = baseline + 1, base = NULL,
            base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
-           polled_at = NULL,
+           polled_at = NULL, cadence_sec = 0, states_until = NULL, records_until = NULL,
            ahead = false, missing = '{}'::jsonb
      WHERE ref = ${ref} AND state <> 'closed'`;
-  await tx`DELETE FROM conditions.peer_confirmation WHERE grant_ref = ${ref}`;
 }
 
 /** An answer of an installation that another one of the same instance has replaced. */
@@ -271,7 +270,8 @@ function mismatchOf(
  * Takes over a peer's answer to what this instance wants of it, all of it: a
  * grant no longer wanted, or refused now, is closed, which hides what it
  * holds. A grant under another generation or epoch than the one held voids
- * everything read before. The same grant again changes nothing but its end.
+ * everything read before. The same grant again changes nothing but what it says
+ * of itself: its end, its credit, how the publisher knows the source.
  */
 export async function takeGrants(
   ctx: ReceiverContext,
@@ -307,7 +307,7 @@ export async function takeGrants(
       const claim = await claimSource(
         tx,
         origin,
-        [selection.source, ...new Set([...aliases, ...grant.aliases])],
+        [selection.source, ...aliases.filter((id) => id !== selection.source)],
         now,
       );
       if (!claim.ok) {
@@ -342,11 +342,10 @@ async function insertGrant(
   const [row] = await tx<{ ref: string }[]>`
     INSERT INTO conditions.peer_grant
       (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
-       authority_generation, cadence_sec, state_hold_sec, record_hold_sec, expires_at)
+       authority_generation, expires_at)
     VALUES (${origin}, ${selection.source}, ${tx.json(selection as never)}, ${selectionHash(selection)},
             ${grant.grant}, ${grant.generation}, ${grant.epoch}, ${tx.json(grant as never)},
-            ${authorityGeneration}, ${grant.cadenceSec}, ${grant.holds.stateSec},
-            ${grant.holds.recordSec}, ${grant.expiresAt})
+            ${authorityGeneration}, ${grant.expiresAt})
     RETURNING ref::text AS ref`;
   return { status: "taken", ref: Number(row?.ref) };
 }
@@ -364,14 +363,10 @@ async function renewGrant(
     row.epoch === grant.epoch &&
     row.authority_generation === authorityGeneration;
   if (same) {
-    if (row.expires_at.getTime() === Date.parse(grant.expiresAt)) {
-      return { status: "held", ref: row.ref };
-    }
+    if (jcs(row.terms) === jcs(grant)) return { status: "held", ref: row.ref };
     await tx`
       UPDATE conditions.peer_grant
-         SET expires_at = ${grant.expiresAt}, terms = ${tx.json(grant as never)},
-             cadence_sec = ${grant.cadenceSec}, state_hold_sec = ${grant.holds.stateSec},
-             record_hold_sec = ${grant.holds.recordSec}
+         SET expires_at = ${grant.expiresAt}, terms = ${tx.json(grant as never)}
        WHERE ref = ${row.ref}`;
     return { status: "renewed", ref: row.ref };
   }
@@ -381,8 +376,7 @@ async function renewGrant(
     UPDATE conditions.peer_grant
        SET grant_id = ${grant.grant}, generation = ${grant.generation}, epoch = ${grant.epoch},
            terms = ${tx.json(grant as never)}, authority_generation = ${authorityGeneration},
-           cadence_sec = ${grant.cadenceSec}, state_hold_sec = ${grant.holds.stateSec},
-           record_hold_sec = ${grant.holds.recordSec}, expires_at = ${grant.expiresAt}
+           expires_at = ${grant.expiresAt}
      WHERE ref = ${row.ref}`;
   return { status: "replaced", ref: row.ref };
 }
@@ -428,6 +422,19 @@ export async function readWhole(tx: Tx, ref: number): Promise<void> {
      WHERE ref = ${ref} AND state <> 'closed'`;
 }
 
+/**
+ * Gives up a walk whose publisher does not know its own notes of it any more,
+ * and begins one of everything, unless another was begun or landed meanwhile.
+ */
+export async function restartWalk(ctx: ReceiverContext, grant: HeldGrant): Promise<void> {
+  await ctx.sql.begin(async (tx) => {
+    const held = await stillHeld(tx, grant);
+    if (held?.walk?.id === grant.walk?.id && held?.walk?.page === grant.walk?.page) {
+      await readWhole(tx, grant.ref);
+    }
+  });
+}
+
 /** The request that goes on with a grant's walk, or begins one, noted before it is sent. */
 export async function nextPageRequest(
   ctx: ReceiverContext,
@@ -443,7 +450,7 @@ export async function nextPageRequest(
   })) as HeldGrant | undefined;
   if (held?.walk == null) return undefined;
   const { walk } = held;
-  const bodies = walk.page === 1 ? namedMissing(held.missing) : [];
+  const bodies = namedMissing(held.missing);
   return {
     grant: held,
     request: {
@@ -464,22 +471,23 @@ export async function nextPageRequest(
 }
 
 /** As many missing records as one request may name. */
-function namedMissing(missing: Record<string, number[]>): NonNullable<CurrentRequest["bodies"]> {
-  let room = MAX_NAMED_BODIES;
-  const named: NonNullable<CurrentRequest["bodies"]> = [];
-  for (const [cls, positions] of Object.entries(missing)) {
-    const at = positions.slice(0, room);
-    if (at.length === 0) continue;
-    room -= at.length;
-    named.push({ class: cls as NonNullable<CurrentRequest["bodies"]>[number]["class"], at });
-  }
-  return named;
-}
+const namedMissing = (missing: HeldGrant["missing"]): Place[] =>
+  Object.entries(missing)
+    .flatMap(([cls, positions]) => positions.map((at) => ({ class: cls as RecordClass, at })))
+    .slice(0, MAX_NAMED_BODIES);
+
+/** Whether the grant still lacks something its base speaks for: a record to ask for, or a walk to finish. */
+const lacking = (g: Pick<HeldGrant, "walk" | "missing">): boolean =>
+  g.walk !== null || Object.keys(g.missing).length > 0;
 
 const positionOf = (version: number | null, ordinal: number | null): EventPosition | undefined =>
   version === null || ordinal === null ? undefined : { version, ordinal };
 
-/** One check for each grant given, as far as each has been read. */
+/**
+ * One check for each grant given, as far as each has been read. The base is
+ * sent only for a grant that has all of it: nothing that is missing here is
+ * ever said to be unchanged.
+ */
 export function checksRequest(
   ctx: ReceiverContext,
   origin: string,
@@ -497,7 +505,7 @@ export function checksRequest(
         grant: g.grant_id,
         generation: g.generation,
         epoch: g.epoch,
-        ...(g.base === null ? {} : { base: g.base }),
+        ...(g.base === null || lacking(g) ? {} : { base: g.base }),
         ...(controls === undefined ? {} : { controls }),
         ...(eventClassesOf(g.selection).length === 0
           ? {}
@@ -515,29 +523,23 @@ export interface Due {
   events: boolean;
   /** The grant is to be asked for again. */
   grant: boolean;
+  /** Its publisher did not know the base it was sent, which the walk then begins without. */
+  invalid: boolean;
 }
 
-/** Takes over what the publisher's polls prove, as far as the version covered. */
+/** Takes over what the publisher's last poll carries: given only with an answer the base covers. */
 export async function takeEvidence(
   tx: Tx,
   ref: number,
-  covered: number,
-  evidence: Evidence,
+  evidence: Evidence | null | undefined,
 ): Promise<void> {
-  if (evidence.polledAt !== null) {
-    await tx`
-      UPDATE conditions.peer_grant SET polled_at = ${evidence.polledAt}
-       WHERE ref = ${ref} AND (polled_at IS NULL OR polled_at < ${evidence.polledAt})`;
-  }
-  const confirmed = evidence.confirmed.filter((c) => c.version <= covered);
-  for (const { scope, version, polledAt } of confirmed) {
-    await tx`
-      INSERT INTO conditions.peer_confirmation AS held (grant_ref, scope, version, polled_at)
-      VALUES (${ref}, ${scope}, ${version}, ${polledAt})
-      ON CONFLICT (grant_ref, scope) DO UPDATE
-        SET version = excluded.version, polled_at = excluded.polled_at
-        WHERE held.polled_at < excluded.polled_at`;
-  }
+  if (evidence == null) return;
+  const { polledAt, cadenceSec, statesUntil, recordsUntil } = evidence;
+  await tx`
+    UPDATE conditions.peer_grant
+       SET polled_at = ${polledAt}, cadence_sec = ${cadenceSec}, states_until = ${statesUntil},
+           records_until = ${recordsUntil}
+     WHERE ref = ${ref} AND (polled_at IS NULL OR polled_at < ${polledAt})`;
 }
 
 /**
@@ -575,6 +577,7 @@ export async function takeChecks(
       events: result.events,
       walk: false,
       grant: false,
+      invalid: false,
     };
     if (grant.state === "closed") {
       if (todo.controls) due.push({ ...todo, events: false });
@@ -600,6 +603,7 @@ export async function takeChecks(
         case "invalid":
           await readWhole(tx, held.ref);
           todo.walk = true;
+          todo.invalid = true;
           return;
         case "changed":
           todo.walk = true;
@@ -607,6 +611,10 @@ export async function takeChecks(
         case "pending":
           return;
         case "unchanged": {
+          if (lacking(held)) {
+            todo.walk = true;
+            return;
+          }
           if (held.base !== grant.base || held.base_version === null) return;
           const covered = result.version ?? held.base_version;
           if (result.base !== undefined && covered > held.base_version) {
@@ -614,10 +622,7 @@ export async function takeChecks(
               UPDATE conditions.peer_grant SET base = ${result.base}, base_version = ${covered}
                WHERE ref = ${held.ref}`;
           }
-          if (result.evidence !== undefined) {
-            await takeEvidence(tx, held.ref, covered, result.evidence);
-          }
-          todo.walk = Object.keys(held.missing).length > 0;
+          await takeEvidence(tx, held.ref, result.evidence);
         }
       }
     });

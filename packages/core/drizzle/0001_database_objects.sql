@@ -311,13 +311,24 @@ RETURNS text[] LANGUAGE sql STABLE PARALLEL SAFE AS $$
   LEFT JOIN conditions.contributor_receipt r ON r.id=ids.receipt_id AND r.version=receipt_version;
 $$;
 --> statement-breakpoint
+-- Whether the speeds of the road segments are of now. A refresh that stopped
+-- leaves its rows as they were, so what it wrote counts only as long as the
+-- readings it was made of: a quarter of an hour.
+CREATE FUNCTION conditions.segment_speeds_current()
+RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT EXISTS (SELECT 1 FROM conditions.segment_speed_publication
+                  WHERE published_at > now() - interval '15 minutes');
+$$;
+--> statement-breakpoint
 -- The traffic-flow vector tile OpenMapX serves through Martin; its signature
--- is the contract. Measurements are shown only where every licence the
--- measurement depends on is public and every contributing source lets products
--- of its data be passed on; the OpenStreetMap geometry is always shown.
+-- is the contract. Measurements are shown only while they are current, where
+-- every licence the measurement depends on is public and every contributing
+-- source lets products of its data be passed on; the OpenStreetMap geometry
+-- is always shown.
 CREATE FUNCTION conditions.segment_flow(z integer, x integer, y integer, query_params json)
 RETURNS bytea AS $$
 DECLARE bounds geometry := ST_TileEnvelope(z, x, y); mvt bytea;
+  speeds_current boolean := conditions.segment_speeds_current();
 BEGIN
   SELECT ST_AsMVT(t, 'segment_flow', 4096, 'geom') INTO mvt FROM (
     SELECT s.segment_id, s.dir, s.highway,
@@ -328,7 +339,7 @@ BEGIN
       COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL))::text AS field_lineage_complete,
       ST_AsMVTGeom(ST_Transform(CASE WHEN sp.segment_id IS NULL THEN s.geom ELSE ST_LineSubstring(s.geom, sp.from_fraction, sp.to_fraction) END, 3857), bounds, 4096, 64, true) AS geom
     FROM conditions.road_segment s
-    LEFT JOIN conditions.segment_speed sp ON sp.segment_id = s.segment_id
+    LEFT JOIN conditions.segment_speed sp ON speeds_current AND sp.segment_id = s.segment_id
       AND conditions.flow_public_licenses(sp.permission_licenses)
       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
         WHERE scope_source.id = ANY(sp.contributing) AND scope_source.withheld @> '{share_derived}')
@@ -388,19 +399,15 @@ $$;
 -- The grants whose records may be shown at `at`: read whole at least once,
 -- not run out, their peer not blocked here, and still the origin chosen for
 -- the source, by the same choice. The crowd's reports are each instance's own,
--- so no choice is made between them. `polled_until` is how long the
--- publisher's last accepted poll of the source carries a record that states
--- no deadline; null for a source nobody polls.
+-- so no choice is made between them. `states_until` and `records_until` are how
+-- long the publisher's last accepted poll of the source carries a state and any
+-- other record; null for a source nobody polls.
 CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz)
 RETURNS TABLE (ref bigint, origin text, source_id text, baseline integer,
-  expires_at timestamptz, polled_until timestamptz, state_hold interval,
-  state_version bigint, state_polled_at timestamptz)
+  expires_at timestamptz, states_until timestamptz, records_until timestamptz)
 LANGUAGE sql STABLE AS $$
-  SELECT g.ref, g.origin, g.source_id, g.baseline, g.expires_at,
-         g.polled_at + make_interval(secs => g.record_hold_sec),
-         make_interval(secs => g.state_hold_sec), c.version, c.polled_at
+  SELECT g.ref, g.origin, g.source_id, g.baseline, g.expires_at, g.states_until, g.records_until
     FROM "conditions".peer_grant g
-    LEFT JOIN "conditions".peer_confirmation c ON c.grant_ref = g.ref AND c.scope = 'state'
    WHERE g.state = 'current' AND g.expires_at > at
      AND NOT EXISTS (SELECT 1 FROM "conditions".federation_blocklist b WHERE b.peer_id = g.origin)
      AND (g.source_id = 'crowd' OR EXISTS (
@@ -447,7 +454,7 @@ LANGUAGE sql STABLE AS $$
    CROSS JOIN LATERAL (
      SELECT max(LEAST(
               CASE WHEN m.renewed_version > r.version THEN m.expires_at ELSE r.expires_at END,
-              CASE WHEN r.record_origin <> 'crowd' THEN g.polled_until END,
+              CASE WHEN r.record_origin <> 'crowd' THEN g.records_until END,
               g.expires_at)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at) g
@@ -457,9 +464,8 @@ LANGUAGE sql STABLE AS $$
 $$;
 --> statement-breakpoint
 -- The received readings that hold at `at`. A state without an end of its own
--- stands from the later of its own fetch and the last poll that confirmed the
--- source's states, if that poll came after it; a measurement is dated by
--- itself, and no poll renews it.
+-- stands as long as the source's last poll carries one, as it does at its
+-- publisher; a measurement is dated by itself, and no poll renews it.
 CREATE FUNCTION "conditions".peer_readings(at timestamptz)
 RETURNS TABLE (ref bigint, instance_id text, source_id text, origin text, subject_key text,
   property text, qualifier_key text, subject_kind text, feature_id text, component_key text,
@@ -476,9 +482,8 @@ LANGUAGE sql STABLE AS $$
    CROSS JOIN LATERAL (
      SELECT max(LEAST(d.valid_until,
               CASE WHEN m.renewed_version > d.version THEN m.expires_at ELSE d.expires_at END,
-              CASE WHEN s.polled_state AND d.valid_until IS NULL THEN g.state_hold + GREATEST(
-                d.fetched_at, CASE WHEN g.state_version >= d.version THEN g.state_polled_at END) END,
-              g.polled_until, g.expires_at)) AS until
+              CASE WHEN s.polled_state AND d.valid_until IS NULL THEN g.states_until END,
+              g.records_until, g.expires_at)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
@@ -550,9 +555,11 @@ BEGIN
   IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'openmapx_tiles_owner') THEN
     GRANT USAGE ON SCHEMA "conditions" TO openmapx_tiles_owner;
     GRANT SELECT ON "conditions"."road_segment", "conditions"."segment_speed",
-      "conditions"."source", "conditions"."public_license_policy" TO openmapx_tiles_owner;
+      "conditions"."segment_speed_publication", "conditions"."source",
+      "conditions"."public_license_policy" TO openmapx_tiles_owner;
     GRANT EXECUTE ON FUNCTION "conditions".segment_flow(integer, integer, integer, json),
-      "conditions".flow_public_licenses(text[]), "conditions".flow_osm_credit()
+      "conditions".segment_speeds_current(), "conditions".flow_public_licenses(text[]),
+      "conditions".flow_osm_credit()
       TO openmapx_tiles_owner;
   END IF;
   -- The contributions service's own role gets what its queries use. It reads
@@ -611,12 +618,12 @@ BEGIN
     -- What it grants peers, and all it receives of them. A walk ends at the last
     -- position given out in each class, which only the sequence knows.
     GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_grant, conditions.peer_grant,
-      conditions.peer_confirmation, conditions.peer_member, conditions.peer_record,
-      conditions.peer_series, conditions.peer_reading, conditions.peer_event,
-      conditions.peer_event_gap TO openconditions_federation;
-    GRANT SELECT ON conditions.source_confirmation, conditions.situation_position_seq,
-      conditions.feature_position_seq, conditions.offer_position_seq,
-      conditions.observation_latest_series_id_seq TO openconditions_federation;
+      conditions.peer_member, conditions.peer_record, conditions.peer_series,
+      conditions.peer_reading, conditions.peer_event, conditions.peer_event_gap
+      TO openconditions_federation;
+    GRANT SELECT ON conditions.situation_position_seq, conditions.feature_position_seq,
+      conditions.offer_position_seq, conditions.observation_latest_series_id_seq
+      TO openconditions_federation;
     -- What this instance publishes it only reads. The operator's erasure of a
     -- record of its own is what it writes: the record's end, and the canonical
     -- view and fused rows without it, crowd readings re-keyed with them.

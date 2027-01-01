@@ -193,9 +193,10 @@ async function receiveFromPeer(
       INSERT INTO conditions.peer_grant
         (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
          authority_generation, state, base, base_version, base_at, polled_at, cadence_sec,
-         state_hold_sec, record_hold_sec, expires_at)
+         states_until, records_until, expires_at)
       VALUES (${PEER}, ${source}, '{}', ${record.id}, gen_random_uuid(), 1, gen_random_uuid(), '{}',
-              1, 'current', 'base', 1, ${now}, ${now}, 60, 1800, 7200,
+              1, 'current', 'base', 1, ${now}, ${now}, 60, ${now}::timestamptz + interval '30 minutes',
+              ${now}::timestamptz + interval '2 hours',
               ${now}::timestamptz + interval '7 days')
       RETURNING ref, epoch
     ), records AS (

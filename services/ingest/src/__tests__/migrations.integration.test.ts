@@ -138,6 +138,7 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       "peer_situations",
       "reporter_strip_key",
       "segment_flow",
+      "segment_speeds_current",
       "source_is_received",
     ]);
     // OpenMapX renders traffic tiles through this signature.

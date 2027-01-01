@@ -126,7 +126,6 @@ export async function removeLeftOut(
             instanceId: opts.instanceId,
             now: opts.now(),
             complete: false,
-            rebuilt: true,
           },
         );
         if (rejected.length > 0) {

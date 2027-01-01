@@ -9,6 +9,21 @@ import type postgres from "postgres";
  */
 const ERASURE_KEPT_DAYS = 400;
 
+/** How long a grant to a peer lasts unless asked for again. */
+export const GRANT_TTL_SEC = 7 * 86_400;
+
+/**
+ * How long a peer is still told of erasures under a grant that ended: past the
+ * longest window it can read events in, so past what it keeps of them.
+ */
+export const ENDED_GRANT_TOLD_SEC = 60 * 86_400;
+
+/**
+ * How long the journal keeps an erasure: until no grant that stood when the
+ * record was erased is answered any more, whenever its holder last asked.
+ */
+export const ERASURE_TOLD_SEC = GRANT_TTL_SEC + ENDED_GRANT_TOLD_SEC;
+
 /** When a fact recorded or used at `now` runs out. */
 export const erasureKeptUntil = (now: string): string =>
   new Date(Date.parse(now) + ERASURE_KEPT_DAYS * 86_400_000).toISOString();

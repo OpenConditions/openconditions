@@ -3,9 +3,9 @@ import type postgres from "postgres";
 import {
   type CurrentPage,
   type CurrentRequest,
-  type Evidence,
   type Interval,
   PAGE_MAX_BODY_BYTES,
+  type Place,
   REPAIR_UNIT_ROWS,
 } from "../contract/messages.js";
 import { projectRecord } from "../contract/project.js";
@@ -59,9 +59,10 @@ export const PAGE_BUDGET: PageBudget = {
 /** Records read at once: a page that fills up has read at most this many in vain. */
 const LOAD_ROWS = 64;
 
-/** A record too large for any page, left out and to be reported by the caller. */
+/** A record too large for any page, withheld by name and to be reported by the caller. */
 export interface OversizeRecord {
-  recordClass: string;
+  recordClass: RecordClass;
+  at: number;
   recordId: string;
   bytes: number;
 }
@@ -73,12 +74,6 @@ export interface CurrentRead {
 }
 
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
-
-/** What the source's polls prove at this snapshot of what it holds. */
-const evidenceOf = (source: PublishedSource): Evidence => ({
-  polledAt: source.polledAt,
-  confirmed: source.confirmed.map(({ scope, version, polledAt }) => ({ scope, version, polledAt })),
-});
 
 const earlier = (a: string | null, b: string | null): string | null =>
   a === null || (b !== null && Date.parse(b) < Date.parse(a)) ? b : a;
@@ -106,16 +101,9 @@ async function beginWalk(
 ): Promise<Walk> {
   const fence: Fence = {};
   for (const cls of classes) fence[cls] = await readFence(tx, cls);
-  const evidence = evidenceOf(source);
   return {
     base,
-    start: {
-      version: source.version,
-      fence,
-      at,
-      polledAt: evidence.polledAt,
-      confirmed: evidence.confirmed.map((c) => [c.scope, c.version, c.polledAt]),
-    },
+    start: { version: source.version, fence, at, evidence: source.evidence },
     cls: classes[0] as RecordClass,
     after: 0,
     boundary: null,
@@ -187,7 +175,9 @@ async function buildPage(
   const spent = { rows: 0, items: 0, bytes: 0 };
   // Below the repair floor nothing says how a row ended, so nothing is told as a change.
   const since = walk.base !== null && tellsChanges(walk.base, source) ? walk.base : null;
-  const bodies = await namedBodies(tx, grant, source, request, spent);
+  const asked = request.bodies ?? [];
+  const named = await answerNamed(tx, { grant, source, asked, at }, spent, budget, deadline);
+  withheld.push(...named.withheld);
   const full = () =>
     spent.rows >= budget.rows ||
     spent.items >= budget.items ||
@@ -198,7 +188,7 @@ async function buildPage(
   let index = classes.indexOf(walk.cls);
   let after = walk.after;
   let { boundary, empty } = walk;
-  while (index < classes.length) {
+  while (index < classes.length && !full()) {
     const cls = classes[index] as RecordClass;
     const fence = walk.start.fence[cls] ?? 0;
     if (after === 0 && (walk.base?.empty ?? true) && (await provenApart(tx, cls, selection))) {
@@ -224,7 +214,7 @@ async function buildPage(
     const held = since?.fence[cls] ?? 0;
     const stated = await stateRows(
       tx,
-      { cls, grant, source, scan, from: after, held },
+      { cls, grant, source, scan, from: after, held, at },
       spent,
       budget,
       deadline,
@@ -237,7 +227,6 @@ async function buildPage(
       index += 1;
       after = 0;
     }
-    if (full()) break;
   }
   // Told as changes, silence about a row says it is as it was: a grant that held some still may.
   if (since !== null && !since.empty) empty = false;
@@ -259,7 +248,10 @@ async function buildPage(
     version: source.version,
     at,
     intervals,
-    ...(bodies === undefined ? {} : { bodies }),
+    ...(asked.length === 0 ? {} : { bodies: named.bodies, gone: named.gone }),
+    ...(withheld.length === 0
+      ? {}
+      : { withheld: withheld.map(({ recordClass, at }) => ({ class: recordClass, at })) }),
     ...(cls === undefined
       ? {
           done: {
@@ -271,14 +263,7 @@ async function buildPage(
               empty,
             }),
             boundary,
-            evidence: {
-              polledAt: walk.start.polledAt,
-              confirmed: walk.start.confirmed.map(([scope, version, polledAt]) => ({
-                scope: scope as Evidence["confirmed"][number]["scope"],
-                version,
-                polledAt,
-              })),
-            },
+            evidence: walk.start.evidence,
           },
         }
       : {
@@ -297,32 +282,56 @@ async function buildPage(
   return { page, withheld, examined: spent.rows };
 }
 
-/** The records asked for by position that are in the grant now. */
-async function namedBodies(
+/**
+ * Answers for the records asked for by position, in the order asked, until the
+ * page is full. Each is sent, gone or withheld; the rest is left unanswered,
+ * for the requester to ask again. The first always is answered.
+ */
+async function answerNamed(
   tx: postgres.TransactionSql,
-  grant: GrantRow,
-  source: PublishedSource,
-  request: CurrentRequest,
+  {
+    grant,
+    source,
+    asked,
+    at: now,
+  }: { grant: GrantRow; source: PublishedSource; asked: readonly Place[]; at: string },
   spent: { items: number; bytes: number },
-): Promise<CurrentPage["bodies"]> {
-  if (request.bodies === undefined) return undefined;
+  budget: PageBudget,
+  deadline: number,
+) {
   const bodies: NonNullable<CurrentPage["bodies"]> = [];
-  for (const { class: cls, at } of request.bodies) {
-    if (grant.selection.coverage[cls] === undefined) continue;
-    const rows = await loadRows(tx, cls, source.id, at);
-    for (const [position, { version, record }] of rows) {
-      const shown = projectRecord(record, grant.selection, {
-        federateExtras: source.extrasFederate,
-      });
-      if (shown === undefined) continue;
+  const gone: Place[] = [];
+  const withheld: OversizeRecord[] = [];
+  const answered = { bodies, gone, withheld };
+  for (let i = 0; i < asked.length; i += LOAD_ROWS) {
+    if (i > 0 && performance.now() >= deadline) return answered;
+    const batch = asked.slice(i, i + LOAD_ROWS);
+    const rows = new Map<RecordClass, Awaited<ReturnType<typeof loadRows>>>();
+    for (const cls of new Set(batch.map((place) => place.class))) {
+      const positions = batch.filter((place) => place.class === cls).map((place) => place.at);
+      rows.set(cls, await loadRows(tx, cls, source.id, positions, now));
+    }
+    for (const { class: cls, at } of batch) {
+      const row = rows.get(cls)?.get(at);
+      const shown =
+        row &&
+        projectRecord(row.record, grant.selection, { federateExtras: source.extrasFederate });
+      if (row === undefined || shown === undefined) {
+        gone.push({ class: cls, at });
+        continue;
+      }
       const size = bytesOf(shown);
-      if (spent.bytes + size > PAGE_MAX_BODY_BYTES) continue;
+      if (size > budget.bytes) {
+        withheld.push({ recordClass: cls, at, recordId: shown.id, bytes: size });
+        continue;
+      }
+      if (spent.items >= budget.items || spent.bytes + size > budget.bytes) return answered;
       spent.bytes += size;
       spent.items += 1;
-      bodies.push({ class: cls, at: position, version, record: shown as never });
+      bodies.push({ class: cls, at, version: row.version, record: shown as never });
     }
   }
-  return bodies;
+  return answered;
 }
 
 interface Stated {
@@ -346,6 +355,7 @@ async function stateRows(
     scan,
     from,
     held,
+    at: now,
   }: {
     cls: RecordClass;
     grant: GrantRow;
@@ -355,6 +365,8 @@ async function stateRows(
     from: number;
     /** The last position the subscriber can have been told of. */
     held: number;
+    /** The instant the page is read at. */
+    at: string;
   },
   spent: { items: number; bytes: number },
   budget: PageBudget,
@@ -377,6 +389,7 @@ async function stateRows(
       cls,
       source.id,
       batch.map((row) => row.at),
+      now,
     );
     for (const { at } of batch) {
       const row = rows.get(at);
@@ -390,8 +403,7 @@ async function stateRows(
       }
       const size = bytesOf(shown);
       if (size > budget.bytes) {
-        withheld.push({ recordClass: cls, recordId: shown.id, bytes: size });
-        refused.add(at);
+        withheld.push({ recordClass: cls, at, recordId: shown.id, bytes: size });
         continue;
       }
       if (spent.items >= budget.items || spent.bytes + size > budget.bytes) {

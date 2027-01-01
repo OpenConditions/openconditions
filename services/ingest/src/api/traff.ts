@@ -12,9 +12,13 @@ export class CompleteFeedTooLargeError extends Error {
   }
 }
 
-type CompleteQuery = Omit<SituationQuery, "scope" | "cursor" | "limit"> & { at: Date };
+type CompleteQuery = Omit<SituationQuery, "scope" | "cursor" | "limit" | "ownOnly"> & { at: Date };
 
-/** Read a bounded, consistent public snapshot; never return a successful partial feed. */
+/**
+ * Read a bounded, consistent public snapshot; never return a successful partial feed.
+ * Both formats are read by navigation that routes by them, which no peer vouches
+ * for what it sends, so nothing received from one is in them.
+ */
 export async function readCompletePublicSnapshot(
   sql: postgres.Sql,
   ...[feedName, query]:
@@ -29,6 +33,7 @@ export async function readCompletePublicSnapshot(
       const read: Awaited<ReturnType<typeof listSituations>> = await listSituations(db, {
         ...query,
         scope: "public",
+        ownOnly: true,
         limit: Math.min(PAGE_SIZE, MAX_SITUATIONS - out.length),
         ...(cursor === null ? {} : { cursor }),
       });

@@ -30,7 +30,6 @@ import {
   type RoleState,
   type RunDeps,
   type RunResult,
-  unchangedScopes,
 } from "./run-types.js";
 import type { SourceStatusUpdate } from "./source-status.js";
 
@@ -564,7 +563,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         outcome: "validated_unchanged",
         attemptAt,
         networkValidated: true,
-        confirms: unchangedScopes(src, renewed),
         durationMs: Date.now() - start,
         ...(warnings.length > 0 ? { error: warnings.join("; ") } : {}),
       });

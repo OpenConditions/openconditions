@@ -22,11 +22,14 @@ export const PAGE_MAX_BODY_BYTES = 900_000;
 /** The largest message either side accepts. */
 export const MESSAGE_MAX_BYTES = 1_048_576;
 
-/** Grants one request may ask for, and grants one check may name. */
-export const MAX_SELECTIONS = 50;
+/** Grants one request may ask for, which is all an instance holds of another, and grants one check may name. */
+export const MAX_SELECTIONS = 500;
 export const MAX_CHECKS = 200;
 
-/** Bodies a request may name by position. */
+/** Bytes the selections of one instance should take together: each comes back in its grant, with the rest of its terms. */
+export const SELECTIONS_MAX_BYTES = 400_000;
+
+/** Records a request may ask for by their position. */
 export const MAX_NAMED_BODIES = 200;
 
 /** Controls one page carries at most. */
@@ -88,6 +91,10 @@ const answer = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
  */
 const History = z.object({ epoch: Epoch, startedAt: Instant });
 
+/** One row of a source: the position its publisher gave it when it was stored. */
+const Place = z.object({ class: Class, at: RowPosition });
+export type Place = z.output<typeof Place>;
+
 /** What every request about a grant binds: another generation or epoch is refused. */
 const grantRef = { grant: GrantId, generation: z.int().min(1), epoch: Epoch };
 
@@ -101,7 +108,10 @@ export const Grant = z.object({
   origin: InstanceId,
   audience: InstanceId,
   source: SourceId,
-  /** Other ids the publisher knows the same source by. */
+  /**
+   * Other sources it offers this instance that it holds for the same one. A
+   * hint for the operator: it gives the publisher no say over those ids.
+   */
   aliases: z.array(SourceId).max(50),
   product: z.string().min(1).max(100),
   operator: z.string().max(500),
@@ -109,14 +119,6 @@ export const Grant = z.object({
   uses: z.array(z.enum(USES)).min(1),
   /** The form records are sent in: what the public scope of the publisher shows. */
   projection: z.literal("public"),
-  /** How often the publisher asks the source, in seconds; 0 for one it never polls. */
-  cadenceSec: Count,
-  holds: z.object({
-    /** How long a polled state stands after the poll that confirmed it. */
-    stateSec: Count,
-    /** How long a record without a deadline of its own stands after the source's last accepted poll. */
-    recordSec: Count,
-  }),
   /** How far back events are served. */
   eventWindowSec: Count,
   rights: z.object({
@@ -195,21 +197,21 @@ export const GrantRefusal = answer("GrantRefusal", {
 });
 export type GrantRefusal = z.output<typeof GrantRefusal>;
 
-/** What one accepted poll can say about a source as a whole. */
-export const CONFIRMED_SCOPES = ["situation", "feature", "offer", "state", "transient"] as const;
-
 /**
- * What the publisher's own polls prove. A poll that stated a scope in full
- * confirms what the source had in it at `version`; a reader that has read
- * that far takes it over, and no other. `polledAt` of the source is its last
- * accepted poll, whatever it covered. Contact between the two instances
- * proves nothing, so nothing here is dated by it.
+ * What the publisher's last accepted poll of the source carries, and until
+ * when: the instants its own readers go by, for a reader that has read as far
+ * as the answer covers. Contact between the two instances proves nothing, so
+ * nothing here is dated by it. Without a poll there is none, and nothing
+ * lapses for want of one.
  */
 export const Evidence = z.object({
-  polledAt: Instant.nullable(),
-  confirmed: z
-    .array(z.object({ scope: z.enum(CONFIRMED_SCOPES), version: Version, polledAt: Instant }))
-    .max(CONFIRMED_SCOPES.length),
+  polledAt: Instant,
+  /** How often the source was polled then, in seconds: when the next poll is due. */
+  cadenceSec: Count,
+  /** Until when a polled state that names no end of its own stands. */
+  statesUntil: Instant,
+  /** Until when any other record, except a crowd report, stands at most. */
+  recordsUntil: Instant,
 });
 export type Evidence = z.output<typeof Evidence>;
 
@@ -246,8 +248,8 @@ export const CheckResult = z.object({
   base: Token.optional(),
   /** When an unchanged answer stops being one though nothing is written. */
   boundary: Instant.nullable().optional(),
-  /** Given with an unchanged answer only: any other base does not cover it. */
-  evidence: Evidence.optional(),
+  /** Given with an unchanged answer only: any other base does not cover it. Null before the first poll. */
+  evidence: Evidence.nullable().optional(),
   /** Controls wait to be read; they come before anything else. */
   controls: z.boolean(),
   /** Events wait to be read. */
@@ -273,11 +275,8 @@ export const CurrentRequest = request("CurrentRequest", {
   base: Token.optional(),
   /** On every later page: the `next` of the page before. */
   next: Token.optional(),
-  /** Bodies the requester lacks though a page extended them, by position. */
-  bodies: z
-    .array(z.strictObject({ class: Class, at: z.array(RowPosition).min(1) }))
-    .max(RECORD_CLASSES.length)
-    .optional(),
+  /** On any page: records the requester lacks though a page extended them. */
+  bodies: z.array(z.strictObject(Place.shape)).min(1).max(MAX_NAMED_BODIES).optional(),
 });
 export type CurrentRequest = z.output<typeof CurrentRequest>;
 
@@ -285,8 +284,8 @@ const Item = z.object({ at: RowPosition, version: Version, record: RecordBody })
 
 /**
  * A stretch of a source's rows in the order they were inserted, after `after`
- * and up to `through`. `whole` states every record of the grant in it, so one
- * held and not listed is gone. `changes` states what became of it since the
+ * and up to `through`. `whole` states every record of the grant in it but
+ * those the page withholds, so one held and not listed is gone. `changes` states what became of it since the
  * base: records created or changed, the positions that ended, and those whose
  * deadline alone moved. A record held there at a version after the base that
  * is not restated is gone too.
@@ -326,15 +325,30 @@ export const CurrentPage = answer("CurrentPage", {
   /** The publisher's clock this page was read at. */
   at: Instant,
   intervals: z.array(Interval),
-  /** The bodies asked for by position, of the records still in the grant. */
-  bodies: z.array(Item.extend({ class: Class })).optional(),
+  /**
+   * The records asked for by position, as many as fit, the first asked for
+   * first. One that is neither here nor in `gone` nor in `withheld` was not
+   * answered, and is to be asked for again. Some are, on every page asked for any.
+   */
+  bodies: z
+    .array(Item.extend({ class: Class }))
+    .max(MAX_NAMED_BODIES)
+    .optional(),
+  /** What was asked for by position and is not in the grant any more. */
+  gone: z.array(Place).max(MAX_NAMED_BODIES).optional(),
+  /**
+   * Records in the grant that no page can carry, asked for or in an interval
+   * of this page: they stand, and the requester cannot have them as they are.
+   */
+  withheld: z.array(Place).optional(),
   next: Token.optional(),
   /** On the last page only. */
   done: z
     .object({
       base: Token,
       boundary: Instant.nullable(),
-      evidence: Evidence,
+      /** As of the walk's beginning: a later poll may have said something it does not cover. */
+      evidence: Evidence.nullable(),
     })
     .optional(),
 }).refine((p) => (p.next === undefined) !== (p.done === undefined), {

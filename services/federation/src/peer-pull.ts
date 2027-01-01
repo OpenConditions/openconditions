@@ -47,6 +47,7 @@ import {
   peerRouteUrl,
   recordAvailability,
   recordPeerFailure,
+  restartWalk,
   selectionHash,
   signedPeerRequest,
   takeChecks,
@@ -140,6 +141,8 @@ export class PeerPull {
   /** When each grant is checked next (epoch ms); one not named is due. */
   readonly #due = new Map<number, number>();
   readonly #work = new Map<number, Due>();
+  /** How often in a row a grant's publisher did not know what it had given out itself. */
+  readonly #invalid = new Map<number, number>();
   /** When grants were last asked for, and how long to leave one not held since. */
   #askedAt = Number.NEGATIVE_INFINITY;
   #retryMs = UNHELD_RETRY_MS;
@@ -291,7 +294,8 @@ export class PeerPull {
     if (!answer.ok) throw new PeerFault("schema", "a check was refused as a grant");
     await takeHistory(ctx.sql, peer.instanceId, answer.value.history, ctx.now());
     const results = new Map(answer.value.results.map((r) => [r.grant, r]));
-    for (const todo of await takeChecks(ctx, grants, answer.value)) {
+    const todos = await takeChecks(ctx, grants, answer.value);
+    for (const todo of todos) {
       this.#work.set(todo.ref, todo);
       if (todo.grant) this.#askedAt = Number.NEGATIVE_INFINITY;
     }
@@ -299,6 +303,34 @@ export class PeerPull {
       (await heldGrants(ctx.sql, peer.instanceId, { closed: true })).map((g) => [g.ref, g]),
     );
     for (const grant of grants) this.#schedule(held.get(grant.ref), results.get(grant.grant_id));
+    for (const grant of grants) {
+      const status = results.get(grant.grant_id)?.status;
+      if (todos.some((todo) => todo.ref === grant.ref && todo.invalid)) {
+        await this.#notKnown(ctx, peer, grant);
+      } else if (grant.walk === null && (status === "unchanged" || status === "changed")) {
+        this.#invalid.delete(grant.ref);
+      }
+    }
+  }
+
+  /**
+   * A publisher that does not know its own notes of a walk has the grant read
+   * whole, at once the first time. One that never knows them would have that
+   * done for ever, so it is a fault then, and each time waits longer.
+   */
+  async #notKnown(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<void> {
+    const times = (this.#invalid.get(grant.ref) ?? 0) + 1;
+    this.#invalid.set(grant.ref, times);
+    if (times === 1) return;
+    await recordPeerFailure(ctx.sql, peer.instanceId, "schema", ctx.now());
+    this.deps.log.warn(
+      `${peer.instanceId} did not know what it gave out for ${grant.source_id}, ${times} times in a row: ` +
+        "the source is read whole each time, and ever later",
+    );
+    const todo = this.#work.get(grant.ref);
+    this.#work.delete(grant.ref);
+    if (todo?.controls || todo?.events) this.#work.set(grant.ref, { ...todo, walk: false });
+    this.#due.set(grant.ref, this.#clock() + backoffSec(times) * 1000);
   }
 
   #schedule(grant: HeldGrant | undefined, result?: CheckResult): void {
@@ -308,11 +340,12 @@ export class PeerPull {
       this.#due.set(grant.ref, now + CLOSED_CHECK_MS);
       return;
     }
-    const polledAt = result?.evidence?.polledAt;
+    const polled = result?.evidence;
     const next = nextCheck(
       {
-        polledAt: polledAt == null ? (grant.polled_at?.getTime() ?? null) : Date.parse(polledAt),
-        cadenceSec: grant.cadence_sec,
+        polledAt:
+          polled == null ? (grant.polled_at?.getTime() ?? null) : Date.parse(polled.polledAt),
+        cadenceSec: polled?.cadenceSec ?? grant.cadence_sec,
         deadline: grant.deadline_at?.getTime() ?? null,
         boundary: grant.boundary_at?.getTime() ?? null,
       },
@@ -354,7 +387,7 @@ export class PeerPull {
   async #controls(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {
     const request = controlsRequest(ctx, grant);
     const answer = await this.#ask(peer, PULL_ROUTES.controls, ControlsPage, request);
-    if (!answer.ok) return this.#refused(ctx, grant, answer.refusal);
+    if (!answer.ok) return this.#refused(ctx, peer, grant, answer.refusal);
     const landed = await landControlsPage(ctx, grant, request, answer.value);
     if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
     if (landed.status === "landed") {
@@ -372,7 +405,7 @@ export class PeerPull {
     const next = await nextPageRequest(ctx, grant);
     if (next === undefined) return false;
     const answer = await this.#ask(peer, PULL_ROUTES.current, CurrentPage, next.request);
-    if (!answer.ok) return this.#refused(ctx, grant, answer.refusal);
+    if (!answer.ok) return this.#refused(ctx, peer, next.grant, answer.refusal);
     const landed = await landCurrentPage(ctx, next.grant, next.request, answer.value);
     if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
     if (landed.status === "stale") return false;
@@ -382,6 +415,11 @@ export class PeerPull {
       this.deps.log.warn(
         `${landed.refused.length} records of ${grant.source_id} of ${peer.instanceId} not taken, ` +
           `among them ${first.id}: ${first.reason}`,
+      );
+    }
+    if (landed.withheld > 0) {
+      this.deps.log.warn(
+        `${landed.withheld} records of ${grant.source_id} of ${peer.instanceId} are too large for it to send`,
       );
     }
     if (!landed.done) return true;
@@ -404,7 +442,7 @@ export class PeerPull {
         : { after: { version: grant.event_version, ordinal: grant.event_ordinal } }),
     };
     const answer = await this.#ask(peer, PULL_ROUTES.events, EventsPage, request);
-    if (!answer.ok) return this.#refused(ctx, grant, answer.refusal);
+    if (!answer.ok) return this.#refused(ctx, peer, grant, answer.refusal);
     const landed = await landEventsPage(ctx, grant, request, answer.value);
     if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
     if (landed.status === "landed" && landed.gaps > 0) {
@@ -416,7 +454,12 @@ export class PeerPull {
   }
 
   /** Acts on a grant the peer does not answer under any more: the next check says the rest. */
-  async #refused(ctx: PageContext, grant: HeldGrant, refusal: GrantRefusal): Promise<false> {
+  async #refused(
+    ctx: PageContext,
+    peer: PeerRecord,
+    grant: HeldGrant,
+    refusal: GrantRefusal,
+  ): Promise<false> {
     if (refusal.grant !== grant.grant_id) {
       throw new PeerFault("schema", "a refusal names another grant");
     }
@@ -424,6 +467,10 @@ export class PeerPull {
       await endGrant(ctx, grant.ref, refusal.reason as Parameters<typeof endGrant>[2]);
     }
     this.#due.set(grant.ref, refusal.status === "pending" ? this.#clock() + 60_000 : 0);
+    if (refusal.status === "invalid") {
+      await restartWalk(ctx, grant);
+      await this.#notKnown(ctx, peer, grant);
+    }
     return false;
   }
 

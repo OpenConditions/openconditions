@@ -145,6 +145,24 @@ describe("loadPeers", () => {
     }
   });
 
+  it("refuses at start what one request for grants could not carry", async () => {
+    const valid = peer([(await generateInstanceKey(NOW)).publicKeyMultibase]);
+    const receive = (count: number, kinds?: string[]) =>
+      Array.from({ length: count }, (_, i) => ({
+        source: `source-${i}`,
+        coverage: { situation: "current" },
+        ...(kinds === undefined ? {} : { kinds }),
+      }));
+    expect(loadPeers([{ ...valid, receive: receive(500) }])[0]!.receive).toHaveLength(500);
+    expect(() => loadPeers([{ ...valid, receive: receive(501) }])).toThrow(
+      /names 501 selections; a peer grants 500/,
+    );
+    const kinds = Array.from({ length: 200 }, (_, i) => `kind_${i}`);
+    expect(() => loadPeers([{ ...valid, receive: receive(500, kinds) }])).toThrow(
+      /one request carries all of it and may take 400000/,
+    );
+  });
+
   it("refuses a source read from two peers, under any of its names", async () => {
     const [a, b] = await Promise.all([generateInstanceKey(NOW), generateInstanceKey(NOW)]);
     const events = (source: string, aliases?: string[]) => ({
@@ -163,6 +181,18 @@ describe("loadPeers", () => {
     expect(() => both(events("nl-ndw-events", ["ndw"]), events("ndw"))).toThrow(/one origin/);
     // Each instance has its own reports, so several peers may send theirs.
     expect(both(events("crowd"), events("crowd"))).toHaveLength(2);
+    // So no source goes by their name, nor they by another's.
+    const other = events("nl-ndw-flow");
+    for (const reserved of [
+      events("nl-ndw-events", ["crowd"]),
+      events("nl-ndw-events", ["ndw", "@fused"]),
+      events("crowd", ["ndw"]),
+      events("@fused-public"),
+    ]) {
+      expect(() => both(reserved, other), JSON.stringify(reserved)).toThrow(
+        /is each instance's own and no other source's name/,
+      );
+    }
   });
 
   it("parses what a peer may be granted, refusing anything but source ids", async () => {

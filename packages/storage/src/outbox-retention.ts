@@ -3,9 +3,11 @@
  *
  * Keep at least 37 days, even if the caller requests less. The extra seven days protect readers mid-page and keep the rows that `lastPreFloorEntry` in `services/federation/src/outbox-window.ts` needs to detect a stale cursor. Pruning at the 30-day boundary would hide that gap from a Tier 1 peer and suppress the `beyondWindow` archive redirect.
  *
- * The time floor is `now - max(retentionSec, DEFAULT_OUTBOX_RETENTION_SEC, governanceWindowSec ?? 0)`. Without an archive high-water mark, pruning deletes every row whose `created_at` is strictly before that floor.
+ * The time floor is `now - max(retentionSec, DEFAULT_OUTBOX_RETENTION_SEC, governanceWindowSec ?? 0)`. Without an archive high-water mark, pruning deletes every row whose `created_at` is strictly before that floor, except an erasure, which stays as long as a grant that stood then may still be told of it.
  */
+import { ERASURE_TOLD_SEC } from "@openconditions/core/server";
 import type postgres from "postgres";
+import { ERASURE_REASON } from "./record-events.js";
 
 /**
  * The Tier-1 (peered) live-serve window in seconds — 30 days. The retention
@@ -127,10 +129,14 @@ export async function pruneOutbox(
       ? Math.max(1, Math.floor(opts.batchSize))
       : DEFAULT_OUTBOX_PRUNE_BATCH_SIZE;
 
+  const told = new Date(nowMs - ERASURE_TOLD_SEC * 1000).toISOString();
+  const due = (db: postgres.Sql | postgres.TransactionSql) => db`
+    created_at < ${cutoffIso}::timestamptz
+      AND (tombstone_reason IS DISTINCT FROM ${ERASURE_REASON} OR created_at < ${told}::timestamptz)`;
+
   let deleted = 0;
   const sources = await sql<{ source_id: string }[]>`
-    SELECT DISTINCT source_id FROM conditions.federation_outbox
-     WHERE created_at < ${cutoffIso}::timestamptz ORDER BY source_id`;
+    SELECT DISTINCT source_id FROM conditions.federation_outbox WHERE ${due(sql)} ORDER BY source_id`;
   for (const { source_id } of sources) {
     let count: number;
     do {
@@ -142,7 +148,7 @@ export async function pruneOutbox(
           DELETE FROM conditions.federation_outbox
            WHERE seq IN (
              SELECT seq FROM conditions.federation_outbox
-              WHERE source_id = ${source_id} AND created_at < ${cutoffIso}::timestamptz
+              WHERE source_id = ${source_id} AND ${due(tx)}
               ORDER BY created_at LIMIT ${batchSize})
           RETURNING version::text AS version`;
         const floor = gone.reduce((max, row) => Math.max(max, Number(row.version ?? 0)), 0);
