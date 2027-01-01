@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { decodersOf, slotFacts } from "@openconditions/importer-contract";
 import { type DecodedRecords, PUN_BUDGET } from "@openconditions/ingest-framework";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { INGEST_DOMAINS } from "../domains.js";
-import { releaseArtifacts } from "../importers/artifacts.js";
+import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { confine } from "../importers/confine.js";
 import type { DecodeResult } from "../importers/decode.js";
 import { listGeneration } from "../importers/generation.js";
 import { AUXILIARY, SLOTS } from "../importers/registry.js";
-import { createImporterRunner } from "../importers/runner.js";
+import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
 import { tryRelease } from "../instance/preflight.js";
 import { attributionStamp } from "../pipeline/publish.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
@@ -63,6 +66,46 @@ if (release)
     expect(await tryRelease(runner, release, families)).toBeUndefined();
   }, 180000);
 afterAll(() => runner.close());
+
+// Leave the real release and its warm children intact. A new process must
+// depend on the selected file even with the original digest and cached inputs.
+let directory: string;
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), "oc-ledger-"));
+  await writeFile(join(directory, "damaged"), "x");
+  return () => rm(directory, { recursive: true, force: true });
+});
+
+async function selectedDigest(key: string) {
+  const family = `${key.split("/")[0]}/${slots.get(key)!.family}`;
+  return release
+    ? artifactFor(release.manifest.artifacts, family).digest
+    : (await runner.artifact(family)).digest;
+}
+
+async function requireReader(invoke: (cold: ImporterRunner) => Promise<unknown>) {
+  for (const [file, refusal] of [
+    ["absent", "has no file"],
+    ["damaged", "is not the bytes it is listed by"],
+  ] as const) {
+    const cold = createImporterRunner({
+      artifacts: {
+        current: async (family) => {
+          const selected = await runner.artifact(family);
+          const path = join(directory, file);
+          // Keep the advertised size so the digest has to catch the change.
+          if (file === "damaged") await truncate(path, selected.bytes);
+          return { ...selected, path };
+        },
+      },
+    });
+    try {
+      await expect(invoke(cold)).rejects.toThrow(refusal);
+    } finally {
+      await cold.close();
+    }
+  }
+}
 
 const entries = Object.entries(SLOT_LEDGER);
 const callable = entries.filter((e): e is [string, SlotEntry & { full: Call }] => !!e[1].full);
@@ -188,13 +231,19 @@ describe("a built importer", { timeout: 60_000 }, () => {
     async (key, entry) => {
       const { full, status, stream } = entry;
       const run = await ledgerRun(runner, key, entry, feeds);
+      const digest = await selectedDigest(key);
       const whole = await run.full();
+      expect(whole.importer).toBe(digest);
       expect(given(whole.output)).toEqual(full.gives);
       expectPublishable(key, entry, whole.output, full);
+      await requireReader((cold) => run.withReader(cold).full());
       await expectNothing(run.full(refused(full.payloads)));
 
       if (stream) {
-        expect((await run.stream()).output).toEqual(whole.output);
+        const streamed = await run.stream();
+        expect(streamed.importer).toBe(digest);
+        expect(streamed.output).toEqual(whole.output);
+        await requireReader((cold) => run.withReader(cold).stream());
         await expectNothing(run.stream(SIGN_IN));
         const document = bodyOf(full.payloads["main"] as string);
         const half = document.subarray(0, document.length / 2);
@@ -203,7 +252,10 @@ describe("a built importer", { timeout: 60_000 }, () => {
       if (status) {
         const index = whole.statusIndex;
         if (index === undefined) throw new Error(`${key} gave no index to place its states`);
+        expect(index.importer).toBe(digest);
         const live = await run.status(index);
+        expect(live.importer).toBe(digest);
+        await requireReader((cold) => run.withReader(cold).status(index));
         expect(given(live.output)).toEqual(status.gives);
         expect(live.output.features).toEqual([]);
         expectPublishable(key, entry, live.output, full);
@@ -237,7 +289,10 @@ describe("a built importer", { timeout: 60_000 }, () => {
           expect((await run.status(index, { status: header })).output.observations).toEqual([]);
         } else await expectNothing(run.status(index, refused(status.payloads)));
       }
-      for (const [role, { decoder }] of Object.entries(full.tables ?? {})) {
+      for (const [role, input] of Object.entries(full.tables ?? {})) {
+        const { decoder } = input;
+        expect(run.tables[role]?.table.importer).toBe(digest);
+        await requireReader((cold) => readTable(cold, run.feed, full.at, role, input));
         const garbage = readTable(runner, run.feed, full.at, role, { decoder, document: SIGN_IN });
         // A table nothing can be placed by is as good as none.
         const table = await garbage.catch(() => undefined);
@@ -248,10 +303,14 @@ describe("a built importer", { timeout: 60_000 }, () => {
 
   it.each(Object.entries(OTHER_DECODERS))("%s reads a table", async (name, { feed, document }) => {
     const [key, decoder] = name.split(" ") as [string, string];
-    const table = await readTable(runner, feedOf(key, feed), "2026-07-31T12:00:00Z", "sites", {
-      decoder,
-      document,
-    });
+    const read = (reader: ImporterRunner) =>
+      readTable(reader, feedOf(key, feed), "2026-07-31T12:00:00Z", "sites", {
+        decoder,
+        document,
+      });
+    const table = await read(runner);
+    expect(table.importer).toBe(await selectedDigest(key));
+    await requireReader(read);
     // A native reader's table is in a form of its own, which its own tests read.
     if (
       slots.get(key)?.target === "native" &&
@@ -265,7 +324,10 @@ describe("a built importer", { timeout: 60_000 }, () => {
 
   it.each([...auxiliary])("$id is served, and refuses a sign-in page", async (operation, key) => {
     const { body, arguments: args = {}, gives } = AUXILIARY_LEDGER[key]!;
-    const items = await runAuxiliary(runner, operation, { body: bodyOf(body), arguments: args });
+    const read = (reader: ImporterRunner) =>
+      runAuxiliary(reader, operation, { body: bodyOf(body), arguments: args });
+    const items = await read(runner);
+    await requireReader(read);
     expect(items).toHaveLength(gives);
     const none = await runAuxiliary(runner, operation, { body: SIGN_IN, arguments: args }).catch(
       () => [],
@@ -278,6 +340,8 @@ describe("a built importer", { timeout: 60_000 }, () => {
     async (key, entry) => {
       const { planned } = entry;
       const { asked, result } = await plannedRun(runner, key, planned!, feeds);
+      await requireReader((cold) => plannedRun(cold, key, planned!, feeds));
+      expect(result.importer).toBe(await selectedDigest(key));
       expect(asked).toEqual(planned!.asks);
       expect(given(result.output)).toEqual(planned!.gives);
       expectPublishable(key, entry, result.output, planned!);
@@ -307,6 +371,7 @@ describe("a built importer", { timeout: 60_000 }, () => {
           },
         },
       ]);
+      await requireReader((cold) => listGeneration(cold, feed, index!, full!.at));
       await expect(list(SIGN_IN)).rejects.toThrow();
       const listing = JSON.parse(index!.toString()) as {
         sources: { pun: { files: { key: string; size: number; md5: string }[] } };

@@ -113,6 +113,8 @@ const requestOf = (feed: CatalogFeed, at: string, bodies: Record<string, Buffer[
 
 /** The entry of one slot run through its built importer. */
 export interface LedgerRun {
+  /** Reuse already compiled reference tables when testing a cold reader. */
+  withReader(reader: ImporterRunner): LedgerRun;
   feed: CatalogFeed;
   tables: Record<string, { decoder: string; table: Compiled }>;
   full(payloads?: Call["payloads"]): Promise<DecodeResult>;
@@ -155,29 +157,33 @@ export async function ledgerRun(
   }
   const slot = slotOf(feed);
   const cells = slotFacts(slot).footprint === "cell";
-  const run = (request: Omit<DecodeRequest, "reference">) =>
-    decode(runner, { ...request, reference: tables });
-  const stream = (document = entry.full.payloads["main"] as Body) => {
-    const { payloads: _, ...request } = requestOf(feed, at, {});
-    const body = bodyOf(document);
-    return run({ ...request, mode: "stream", document: { body, gzip: false, url: "x" } });
+  const forReader = (reader: ImporterRunner): LedgerRun => {
+    const run = (request: Omit<DecodeRequest, "reference">) =>
+      decode(reader, { ...request, reference: tables });
+    const stream = (document = entry.full.payloads["main"] as Body) => {
+      const { payloads: _, ...request } = requestOf(feed, at, {});
+      const body = bodyOf(document);
+      return run({ ...request, mode: "stream", document: { body, gzip: false, url: "x" } });
+    };
+    return {
+      withReader: forReader,
+      feed,
+      tables,
+      stream,
+      // A slot that is only ever streamed has no other way to read a whole answer.
+      full: (payloads = entry.full.payloads) =>
+        cells || slot.modes.includes("full")
+          ? run({ ...requestOf(feed, at, bodiesOf(payloads)), mode: cells ? "cell" : "full" })
+          : stream(payloads["main"] as Body),
+      status: (statusIndex, payloads = entry.status?.payloads ?? {}) =>
+        decode(reader, {
+          ...requestOf(feed, at, bodiesOf(payloads)),
+          mode: "status",
+          statusIndex,
+        }),
+    };
   };
-  return {
-    feed,
-    tables,
-    stream,
-    // A slot that is only ever streamed has no other way to read a whole answer.
-    full: (payloads = entry.full.payloads) =>
-      cells || slot.modes.includes("full")
-        ? run({ ...requestOf(feed, at, bodiesOf(payloads)), mode: cells ? "cell" : "full" })
-        : stream(payloads["main"] as Body),
-    status: (statusIndex, payloads = entry.status?.payloads ?? {}) =>
-      decode(runner, {
-        ...requestOf(feed, at, bodiesOf(payloads)),
-        mode: "status",
-        statusIndex,
-      }),
-  };
+  return forReader(runner);
 }
 
 /** Runs a planned entry: every request its reader asks for, answered, and the decode of the answers. */
