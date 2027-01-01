@@ -294,23 +294,31 @@ export interface RecoveryStatus {
 /** One feed that never comes back keeps the others' archives waiting no longer than this. */
 const ARCHIVE_WAIT_DAYS = 7;
 
-/** Whether a restored instance still has an approved feed it has not read once. */
-export async function stillRebuilding(sql: postgres.Sql): Promise<boolean> {
-  const [row] = await sql<{ rebuilding: boolean }[]>`
-    SELECT EXISTS (
-      SELECT 1 FROM conditions.instance_recovery r
-        JOIN conditions.source_approval a ON a.review IS NOT NULL AND a.blocked IS DISTINCT FROM 'paused'
-        JOIN conditions.source s ON s.id = a.source_id AND s.access_mode = 'bulk'
-       WHERE (r.resumed_at IS NULL
-              OR r.resumed_at > now() - make_interval(days => ${ARCHIVE_WAIT_DAYS}))
-         AND NOT EXISTS (SELECT 1 FROM conditions.source_status t
-                          WHERE t.source = a.source_id AND t.accepted_finished_at IS NOT NULL)
-    ) AS rebuilding`;
-  return row?.rebuilding === true;
-}
+/** Setup brings no successes. A database backup carries successes from the previous installation. */
+const acceptedAfterRestore = (sql: postgres.Sql) => sql`
+  SELECT t.source FROM conditions.source_status t CROSS JOIN conditions.instance_recovery r
+   WHERE r.resumed_at IS NOT NULL AND t.accepted_finished_at IS NOT NULL
+     AND (r.origin = 'setup' OR t.accepted_finished_at > r.restored_at)`;
 
-/** How long profiles by weekday and hour need to rest on as much as before. */
-const PROFILE_DAYS = 28;
+type ArchiveReadiness = "waiting" | "partial" | "ready";
+
+/** Wait for the selected bulk feeds, then report a partial archive if any are still missing. */
+export async function archiveReadiness(sql: postgres.Sql): Promise<ArchiveReadiness> {
+  const [row] = await sql<{ state: ArchiveReadiness }[]>`
+    SELECT CASE
+      WHEN conditions.instance_is_held() THEN 'waiting'
+      WHEN NOT EXISTS (
+        SELECT 1 FROM conditions.source_approval a
+          JOIN conditions.source s ON s.id = a.source_id AND s.access_mode = 'bulk'
+         WHERE a.review IS NOT NULL AND (a.blocked IS NULL OR a.blocked = 'recovering')
+           AND NOT EXISTS (SELECT 1 FROM (${acceptedAfterRestore(sql)}) fresh
+                            WHERE fresh.source = a.source_id)
+      ) THEN 'ready'
+      WHEN r.resumed_at <= now() - make_interval(days => ${ARCHIVE_WAIT_DAYS}) THEN 'partial'
+      ELSE 'waiting'
+    END AS state FROM conditions.instance_recovery r`;
+  return row?.state ?? "ready";
+}
 
 function lostOf(
   { origin, exportedAt, restoredAt }: InstanceRecovery,
@@ -346,8 +354,7 @@ function lostOf(
   return [
     { what: `readings, rollups, revisions and archives of before ${before}` },
     {
-      what: "speed profiles, which build up again from new readings",
-      until: new Date(restoredAt.getTime() + PROFILE_DAYS * 86_400_000).toISOString(),
+      what: "speed profiles, which depend on enough new readings for each weekday and hour after resuming",
     },
     {
       what: "crowd reports, votes, reviews and reputations, and contributors' tokens issued before",
@@ -402,12 +409,9 @@ export async function recoveryStatus(
     };
   }
   const accepted = new Set(
-    (
-      await ctx.sql<{ source: string }[]>`
-        SELECT source FROM conditions.source_status
-         -- A backup brings back when a feed was last read, and that was before.
-         WHERE accepted_finished_at > ${recovery.origin === "database" ? recovery.restoredAt : new Date(0)}`
-    ).map(({ source }) => source),
+    (await ctx.sql<{ source: string }[]>`${acceptedAfterRestore(ctx.sql)}`).map(
+      ({ source }) => source,
+    ),
   );
   const selection = selectUnder(ctx, "primary", installed, configuration, basis);
   const plan = planAcquisition(selection, stored.approvals, policiesOf(stored));

@@ -9,6 +9,7 @@ import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { databaseMarker, holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
+import { archiveReadiness } from "../setup/recovery.js";
 import {
   GEONET,
   INSTANCE,
@@ -82,6 +83,30 @@ describe("a database that was restored from a backup", () => {
     expect(after.plan.bulk.map(({ id }) => id)).toEqual([GEONET]);
     // And it is this database's from now on: the next start finds nothing to hold.
     expect(await unnotedRestore(restored.sql, INSTANCE, env)).toBeUndefined();
+  }, 60_000);
+
+  it("keeps the archive waiting for fresh successes after a database restore", async () => {
+    await t.approve(IRVE, GEONET);
+    await t.sql`
+      INSERT INTO conditions.source_status (source, accepted_finished_at, accepted_cadence_sec,
+        accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+      SELECT unnest(${[IRVE, GEONET]}::text[]), now() - interval '30 days', 60, 60, 900`;
+    const { ctx, operations, sql } = await backup();
+    await start(ctx);
+    expect(await archiveReadiness(sql)).toBe("waiting");
+    await operations.resume({ ...WHO, ...CONFIRMED });
+    expect((await operations.status()).recovery?.state).toBe("rebuilding");
+    expect(await archiveReadiness(sql)).toBe("waiting");
+    await sql`UPDATE conditions.source_status SET accepted_finished_at = now() WHERE source = ${IRVE}`;
+    expect(await archiveReadiness(sql)).toBe("waiting");
+    await settleInstance(ctx);
+    expect(await archiveReadiness(sql)).toBe("waiting");
+    await sql`UPDATE conditions.instance_recovery SET restored_at = now() - interval '9 days',
+              resumed_at = now() - interval '8 days'`;
+    expect(await archiveReadiness(sql)).toBe("partial");
+    await sql`UPDATE conditions.source_status SET accepted_finished_at = now() WHERE source = ${GEONET}`;
+    expect(await archiveReadiness(sql)).toBe("ready");
+    expect((await operations.status()).recovery?.state).toBe("complete");
   }, 60_000);
 
   it("counts every budget of before as spent, whatever the backup says of it", async () => {

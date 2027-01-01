@@ -49,7 +49,7 @@ import {
 import { bindTravelTimeRoutes, travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { collectReleases } from "./releases/store.js";
-import { stillRebuilding } from "./setup/recovery.js";
+import { archiveReadiness } from "./setup/recovery.js";
 import type { InFlight } from "./shutdown.js";
 import { singleFlight } from "./single-flight.js";
 
@@ -586,19 +586,24 @@ export function startScheduler(
   if (archiveCron) {
     const archiveJob: Cron = schedulerJob(archiveCron, "archive build", async () => {
       // A night's files stand for all there is: not while a restored instance still reads its feeds.
-      const rebuilding = await stillRebuilding(maintenanceSql);
-      if (rebuilding) {
+      const readiness = await archiveReadiness(maintenanceSql);
+      if (readiness === "waiting") {
         coreLog.info(
           "[scheduler] no archive tonight: feeds of the restored instance are not back yet",
         );
       }
       // Withdrawn records leave the kept files whether or not a new one is built.
       if (
-        rebuilding ||
+        readiness === "waiting" ||
         !(await hasRoom("archive build", archiveJob, "export", "archive", await lastArchiveBytes()))
       ) {
         await pruneWithdrawnArchives(maintenanceSql, archiveDir());
         return;
+      }
+      if (readiness === "partial") {
+        coreLog.warn(
+          "[scheduler] building a partial archive: some feeds have not returned seven days after resume",
+        );
       }
       // buildDailyArchive is itself best-effort (swallows an unwritable dir);
       // this guard covers a read/serialize failure so it never crashes cron.
