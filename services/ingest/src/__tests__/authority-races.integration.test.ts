@@ -22,8 +22,6 @@ import {
   type WorkPermit,
   WorkSuperseded,
 } from "../authority/permit.js";
-import { Retirements } from "../authority/retirements.js";
-import { createRevisionWatch } from "../authority/revision.js";
 import * as publish from "../pipeline/publish.js";
 import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
@@ -144,7 +142,12 @@ const subscribeAll = () => sql`
   VALUES ('sub-races', 'peer-races', 'pull', ${sql.json({ sourceLiveness: true })}, now(), now())`;
 
 const deny = (feed: CatalogFeed) =>
-  denySources(other, INSTANCE, { ids: [feed.id], uses: ["redistribute"] });
+  denySources(other, INSTANCE, {
+    ids: [feed.id],
+    uses: ["redistribute"],
+    actor: "cli:test",
+    reason: "a race",
+  });
 
 /** The primary's lease lapses, by the database's clock. */
 const lapse = () => other`
@@ -398,12 +401,12 @@ describe("a poll whose authority ends while it runs", () => {
   it("stops at once when its process follows the change", async () => {
     const feed = polledFeed("race-retired");
     await approveFeed(sql, feed);
-    const retirements = new Retirements();
+    const retired = new AbortController();
     const held = heldBack();
     const p = await poller(feed, held.respond);
-    const running = p.poll(at(0), { retired: retirements.signalFor(feed.id) });
+    const running = p.poll(at(0), { retired: retired.signal });
     await held.out;
-    retirements.retire(feed.id);
+    retired.abort(new Error("read another way now"));
     expect(await running).toMatchObject({ superseded: true });
     await expectNothingOf(feed, p);
   });
@@ -670,54 +673,5 @@ describe("work beside the polls", () => {
       }),
     ).rejects.toThrow(WorkSuperseded);
     expect(await outcomes("race-skip")).toEqual([]);
-  });
-});
-
-describe("a process that follows the instance's revision", () => {
-  it("stops the feeds that moved on, leaves the others, and says so once it did", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const [kept, edited, taken, dropped] = ["kept", "edited", "taken", "dropped"].map((name) =>
-      polledFeed(`watch-${name}`),
-    ) as [CatalogFeed, CatalogFeed, CatalogFeed, CatalogFeed];
-    const feeds = [kept, edited, taken, dropped];
-    await syncSources(sql, feeds);
-    for (const feed of feeds) await approveFeed(sql, feed);
-    const retirements = new Retirements();
-    const adopted: number[] = [];
-    let restricted = 0;
-    let failing = false;
-    const watched = new Proxy(sql, {
-      apply: (target, self, args) =>
-        failing
-          ? Promise.reject(new Error("the database is away"))
-          : Reflect.apply(target as never, self, args),
-    });
-    const follow = createRevisionWatch({
-      sql: watched,
-      role: "primary",
-      feeds,
-      retirements,
-      onRestricted: () => restricted++,
-      adopted: (revision) => adopted.push(revision),
-    });
-    const stopped = () => feeds.filter((f) => retirements.signalFor(f.id).aborted);
-    follow({ revision: 1, restrictedRevision: 0 });
-    await vi.waitFor(() => expect(adopted).toEqual([1]));
-    expect(stopped()).toEqual([]);
-
-    await approveFeed(other, polledFeed("watch-edited", { cadenceSec: 300 }));
-    await approveFeed(other, taken, "heavy");
-    await deny(dropped);
-    failing = true;
-    follow({ revision: 2, restrictedRevision: 2 });
-    await vi.waitFor(() => expect(errors).toHaveBeenCalled());
-    expect([adopted, stopped()]).toEqual([[1], []]);
-    // Told again by the next renewal, it catches up.
-    failing = false;
-    follow({ revision: 2, restrictedRevision: 2 });
-    await vi.waitFor(() => expect(adopted).toEqual([1, 2]));
-    expect(stopped()).toEqual([edited, taken, dropped]);
-    expect(restricted).toBe(1);
   });
 });

@@ -38,6 +38,24 @@ export interface RoleHolder extends RoleOwner {
   freeInMs: number;
   expiresAt: Date;
   adoptedRevision: number;
+  /** The importer release it runs. */
+  release: string | null;
+  report: RoleReport;
+}
+
+/** What a process says of itself beside the revision it acts on. */
+export interface RoleReport {
+  /** The feeds it is to work for and does not, each with the reason. */
+  problems?: Record<string, string>;
+  /** Why it works for none at all. */
+  halted?: string;
+}
+
+/** What a process has taken up: the revision, the release and what is wrong with them here. */
+export interface Adoption {
+  revision: number;
+  release: string | null;
+  report: RoleReport;
 }
 
 /** The holder of every role that ever ran. */
@@ -55,9 +73,11 @@ export async function readRoleHolders(
       free_in_ms: number;
       expires_at: Date;
       adopted_revision: string;
+      release: string | null;
+      report: RoleReport;
     }[]
   >`
-    SELECT role, incarnation, holder, compatibility, expires_at, adopted_revision,
+    SELECT role, incarnation, holder, compatibility, expires_at, adopted_revision, release, report,
            released_at IS NULL AND expires_at > clock_timestamp() AS live,
            CASE WHEN released_at IS NOT NULL THEN 0
                 ELSE extract(epoch FROM expires_at - clock_timestamp())::float8 * 1000
@@ -75,6 +95,8 @@ export async function readRoleHolders(
         freeInMs: r.free_in_ms,
         expiresAt: r.expires_at,
         adoptedRevision: Number(r.adopted_revision),
+        release: r.release,
+        report: r.report,
       },
     ]),
   );
@@ -105,7 +127,7 @@ export async function claimRole(
             clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}))
     ON CONFLICT (role) DO UPDATE SET
       incarnation = l.incarnation + 1, holder = excluded.holder,
-      compatibility = excluded.compatibility, adopted_revision = 0,
+      compatibility = excluded.compatibility, adopted_revision = 0, release = NULL, report = '{}',
       acquired_at = clock_timestamp(),
       expires_at = clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}),
       released_at = NULL, candidate = NULL, candidate_expires_at = NULL
@@ -123,13 +145,13 @@ export async function claimRole(
 export async function renewRole(
   sql: Sql,
   owner: RoleOwner,
-  adoptedRevision: number,
+  { revision, release, report }: Adoption,
   timing: LeaseTiming = LEASE_TIMING,
 ): Promise<InstanceRevision | undefined> {
   const renewed = await sql`
     UPDATE conditions.ingest_role_lease SET
       expires_at = clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}),
-      adopted_revision = ${adoptedRevision}
+      adopted_revision = ${revision}, release = ${release}, report = ${sql.json(report as never)}
      WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
        AND holder = ${owner.holder} AND released_at IS NULL AND expires_at > clock_timestamp()`;
   return renewed.count === 1 ? readInstanceRevision(sql) : undefined;
@@ -173,7 +195,12 @@ export interface RoleLeaseOptions {
   startWithinMs?: number;
   /** Called by every renewal that reads a revision other than the last one adopted. */
   onRevision?: (revision: InstanceRevision) => void;
+  /** Called by every renewal that held: when to look for what else is asked of the role. */
+  onRenewed?: () => void;
 }
+
+/** What a process that only just took a role has taken up. */
+const NOTHING_ADOPTED: Adoption = { revision: 0, release: null, report: {} };
 
 /** A start takes as long as the migrations and the partitions do, and no longer than this. */
 const START_WITHIN_MS = 15 * 60_000;
@@ -193,7 +220,7 @@ export class RoleLease implements WorkAuthority {
   readonly #startBy: number;
   #assuredUntil: number;
   #started = false;
-  #adopted: number | undefined;
+  #adopted: Adoption = NOTHING_ADOPTED;
   #renewal: NodeJS.Timeout | undefined;
   #watchdog: NodeJS.Timeout | undefined;
 
@@ -228,9 +255,9 @@ export class RoleLease implements WorkAuthority {
     this.#started = true;
   }
 
-  /** The process acts on `revision` from now on; the next renewal says so. */
-  adopted(revision: number): void {
-    this.#adopted = revision;
+  /** What the process acts on from now on; the next renewal says so. */
+  adopted(adoption: Adoption): void {
+    this.#adopted = adoption;
   }
 
   /** One renewal. A failure is no loss yet: the next one may succeed within the deadline. */
@@ -242,7 +269,7 @@ export class RoleLease implements WorkAuthority {
     }
     const sent = this.#clock();
     try {
-      const revision = await renewRole(this.sql, this.owner, this.#adopted ?? 0, this.#timing);
+      const revision = await renewRole(this.sql, this.owner, this.#adopted, this.#timing);
       if (this.signal.aborted) return;
       if (revision === undefined) {
         this.lose("the lease lapsed or another process took it");
@@ -252,7 +279,8 @@ export class RoleLease implements WorkAuthority {
         this.#assuredUntil,
         sent + this.#timing.durationMs - this.#timing.safetyMs,
       );
-      if (revision.revision !== this.#adopted) this.options.onRevision?.(revision);
+      if (revision.revision !== this.#adopted.revision) this.options.onRevision?.(revision);
+      this.options.onRenewed?.();
     } catch (err) {
       coreLog.warn(`[ingest] could not renew the ${this.owner.role} lease:`, err);
     }

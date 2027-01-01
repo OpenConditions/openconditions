@@ -1,6 +1,7 @@
 import { Cron } from "croner";
 import { describe, expect, it } from "vitest";
-import { feedCron, SEGMENT_SPEED_CRON } from "../scheduler.js";
+import { feedCron } from "../feed-cron.js";
+import { SEGMENT_SPEED_CRON } from "../scheduler.js";
 
 /** The next `n` ticks of a pattern after `from`, as epoch ms. */
 function ticks(pattern: string, from: Date, n: number): number[] {

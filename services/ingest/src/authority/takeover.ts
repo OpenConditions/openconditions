@@ -7,7 +7,6 @@ import {
   type IngestRole,
 } from "@openconditions/core/server";
 import type postgres from "postgres";
-import type { AcquisitionPlan } from "../acquisition/plan.js";
 import {
   claimRole,
   LEASE_TIMING,
@@ -48,19 +47,16 @@ export async function assertHandoverSchema(sql: postgres.Sql): Promise<void> {
 
 /**
  * What a replacement has to share with the process it takes over from while
- * that still runs: the schema, the authority the instance gave and the
- * catalogue. Catalogue paths are local to the image or mount.
+ * that still runs: the schema, and the jobs of the role that the deployment and not
+ * the instance sets. What the instance decides both read from the database.
  */
-export function handoverCompatibility({
-  role,
-  catalog,
-  authority,
-}: Pick<AcquisitionPlan, "role" | "catalog" | "authority">): string {
-  const shared = JSON.stringify(
-    [expectedSchemaVersion(), role, authority, catalog],
-    (key, value) => (key === "file" ? undefined : value),
-  );
-  return createHash("sha256").update(shared).digest("hex");
+export function handoverCompatibility(shared: {
+  role: IngestRole;
+  networkJobs: object | null;
+}): string {
+  return createHash("sha256")
+    .update(JSON.stringify([expectedSchemaVersion(), shared.role, shared.networkJobs]))
+    .digest("hex");
 }
 
 export interface TakeoverOptions {
@@ -71,6 +67,7 @@ export interface TakeoverOptions {
   timeoutMs?: number;
   timing?: LeaseTiming;
   onRevision?: RoleLeaseOptions["onRevision"];
+  onRenewed?: RoleLeaseOptions["onRenewed"];
 }
 
 /** The role, or the wait for it. */
@@ -91,7 +88,7 @@ export type Takeover =
  * since a dead connection is no proof that its work ended.
  */
 export async function takeRole(sql: postgres.Sql, options: TakeoverOptions): Promise<Takeover> {
-  const { role, timeoutMs = 0, timing = LEASE_TIMING, onRevision } = options;
+  const { role, timeoutMs = 0, timing = LEASE_TIMING, onRevision, onRenewed } = options;
   const compatibility = options.compatibility ?? NO_HANDOVER;
   const holder = randomBytes(8).toString("hex");
   const claim = async () => {
@@ -103,6 +100,7 @@ export async function takeRole(sql: postgres.Sql, options: TakeoverOptions): Pro
         timing,
         claimedAt,
         ...(onRevision ? { onRevision } : {}),
+        ...(onRenewed ? { onRenewed } : {}),
       }).keep()
     );
   };
@@ -134,7 +132,7 @@ export async function takeRole(sql: postgres.Sql, options: TakeoverOptions): Pro
   const current = await holderNow();
   if (current && current.compatibility !== compatibility) {
     throw new RoleTaken(
-      `the running ${role} ingest process has a different catalogue, feed selection, review, assignment or handover setting; use a stop-first deployment`,
+      `the running ${role} ingest process has another schema, other network jobs or no handover setting; use a stop-first deployment`,
     );
   }
   if (!(await stand(sql, role, holder, timing))) {

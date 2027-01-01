@@ -102,7 +102,7 @@ export async function admitWorkIn(
               WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
                 AND holder = ${owner.holder} AND released_at IS NULL
                 AND expires_at > clock_timestamp()) AS owned,
-           COALESCE(p.review IS NOT NULL
+           COALESCE(p.review IS NOT NULL AND p.blocked IS NULL
              AND (${purpose === "baseline"} OR p.delegated = (${owner.role} = 'heavy')), false)
              AS approved,
            COALESCE(p.execution = ${executionDigest(feed)} AND p.schedule = ${scheduleKey(feed)},
@@ -330,7 +330,7 @@ export async function guardEffects(
   if (permit.approvalEpoch !== null) {
     const approval = await tx`
       SELECT 1 FROM conditions.source_approval
-       WHERE source_id = ${permit.sourceId} AND review IS NOT NULL
+       WHERE source_id = ${permit.sourceId} AND review IS NOT NULL AND blocked IS NULL
          AND epoch = ${permit.approvalEpoch} AND generation = ${permit.generation}
          AND (${permit.purpose === "baseline"} OR delegated = (${permit.role} = 'heavy'))
          FOR SHARE`;

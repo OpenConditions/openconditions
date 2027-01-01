@@ -545,7 +545,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
 
     statusState.sourceClockNetworkValidated = renewed.size > 0 && warnings.length === 0;
-    if (fetched.length === 0 && !slot.sourceClock && !slot.reparseUnchanged) {
+    const unread = keptRoles?.reparse === true;
+    if (fetched.length === 0 && !slot.sourceClock && !slot.reparseUnchanged && !unread) {
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "validated_unchanged",

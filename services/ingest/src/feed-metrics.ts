@@ -88,6 +88,20 @@ export class FeedMetrics {
     this.#inProgress.set(labels, 0);
   }
 
+  /** Reports `feed` no longer: another process polls it now, or nobody does. Its counters stay. */
+  unschedule(feed: MeteredFeed): void {
+    if (!this.#scheduled.delete(feed.id)) return;
+    const labels = labelsOf(feed);
+    for (const gauge of [
+      this.#inProgress,
+      this.#lastSuccess,
+      this.#freshnessDeadline,
+      this.#consecutiveFailures,
+    ]) {
+      gauge.remove(labels);
+    }
+  }
+
   /** Marks a poll as running until the returned function is first given its result. */
   startPoll(feed: MeteredFeed): (result: RunResult | { error: string }) => void {
     const labels = labelsOf(feed);

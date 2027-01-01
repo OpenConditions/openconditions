@@ -2,18 +2,17 @@ import { SecretsKey } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { feedCron, feedOffsetSec } from "../feed-cron.js";
+import { scheduleFeed } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
 import type { SourceOperationalStatus } from "../pipeline/source-status.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
 import {
-  feedCron,
   feedHost,
-  feedOffsetSec,
   needsCatchUp,
   planCatchUps,
   type SchedulerOptions,
   scheduleCatchUp,
-  scheduleFeed,
   startScheduler,
 } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
@@ -347,7 +346,7 @@ describe("startScheduler startup catch-up", () => {
       return { count: 3, durationMs: 25 };
     });
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica],
       readStatus: async () => new Map(),
       runSource,
@@ -371,7 +370,7 @@ describe("startScheduler startup catch-up", () => {
       const firstRegularMs = Date.parse("2026-10-15T00:16:30.000Z") - START_MS;
       expect(runTimes[1]).toBe(firstRegularMs);
     } finally {
-      stop();
+      scheduler.stop();
     }
   });
 
@@ -380,7 +379,7 @@ describe("startScheduler startup catch-up", () => {
     const offsetSec = feedOffsetSec(granica.id);
     const runSource = vi.fn(async () => ({ count: 2, durationMs: 10 }));
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica],
       readStatus: async () =>
         new Map([
@@ -402,7 +401,7 @@ describe("startScheduler startup catch-up", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(runSource).toHaveBeenCalledTimes(1);
     } finally {
-      stop();
+      scheduler.stop();
     }
   });
 
@@ -410,7 +409,7 @@ describe("startScheduler startup catch-up", () => {
     const granica = repoFeed("pl-granica-waits");
     const runSource = vi.fn(async () => ({ count: 2, durationMs: 10 }));
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica],
       readStatus: async () =>
         new Map([
@@ -433,7 +432,7 @@ describe("startScheduler startup catch-up", () => {
       await vi.advanceTimersByTimeAsync(5 * 60_000);
       expect(runSource).toHaveBeenCalledTimes(1);
     } finally {
-      stop();
+      scheduler.stop();
     }
   });
 
@@ -446,7 +445,7 @@ describe("startScheduler startup catch-up", () => {
       return { count: 0, durationMs: 10 };
     });
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [recentFail, staleFail],
       readStatus: async () =>
         new Map([
@@ -470,7 +469,7 @@ describe("startScheduler startup catch-up", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(called).toEqual([staleFail.id]);
     } finally {
-      stop();
+      scheduler.stop();
     }
   });
 
@@ -480,7 +479,7 @@ describe("startScheduler startup catch-up", () => {
     vi.setSystemTime(new Date("2026-10-15T00:16:10.000Z"));
     const runSource = vi.fn(async () => ({ count: 2, durationMs: 10 }));
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica],
       readStatus: async () => new Map(),
       runSource,
@@ -494,7 +493,7 @@ describe("startScheduler startup catch-up", () => {
       await vi.advanceTimersByTimeAsync(40_000);
       expect(runSource).toHaveBeenCalledTimes(1);
     } finally {
-      stop();
+      scheduler.stop();
     }
   });
 
@@ -509,7 +508,7 @@ describe("startScheduler startup catch-up", () => {
       return { count: 1, durationMs: 500 };
     });
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [cameras],
       readStatus: async () => new Map(),
       runSource,
@@ -532,7 +531,7 @@ describe("startScheduler startup catch-up", () => {
       releaseFirst();
       await vi.advanceTimersByTimeAsync(0);
     } finally {
-      stop();
+      scheduler.stop();
     }
   });
 
@@ -608,7 +607,7 @@ describe("startScheduler startup catch-up", () => {
       return { count: 1, durationMs: 10 };
     });
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica, hostA1, hostA2, fresh],
       inFlight,
       readStatus,
@@ -638,7 +637,7 @@ describe("startScheduler startup catch-up", () => {
       expect(calls.find((c) => c.id === orderedShared[1]!.id)?.elapsedMs).toBe(sharedSecondMs);
       expect(calls.some((c) => c.id === fresh.id)).toBe(false);
     } finally {
-      stop();
+      scheduler.stop();
     }
   });
 
@@ -653,13 +652,13 @@ describe("startScheduler startup catch-up", () => {
     );
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica],
       readStatus,
       runSource,
     });
 
-    stop();
+    scheduler.stop();
     resolveStatus(new Map());
     await vi.advanceTimersByTimeAsync(60_000);
     expect(runSource).not.toHaveBeenCalled();
@@ -671,7 +670,7 @@ describe("startScheduler startup catch-up", () => {
     const baselineTimers = vi.getTimerCount();
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica],
       readStatus: async () => new Map(),
       runSource,
@@ -683,7 +682,7 @@ describe("startScheduler startup catch-up", () => {
     expect(runSource).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBeGreaterThan(baselineTimers + 1);
 
-    stop();
+    scheduler.stop();
     expect(vi.getTimerCount()).toBe(baselineTimers);
 
     await vi.advanceTimersByTimeAsync(60_000);
@@ -695,7 +694,7 @@ describe("startScheduler startup catch-up", () => {
     const readStatus = vi.fn(async () => new Map<string, SourceOperationalStatus>());
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stopEmpty = startScheduler(sql, maintenanceSql, new FeedStatusStore(), testPlan([]), {
+    const empty = startScheduler(sql, maintenanceSql, new FeedStatusStore(), testPlan([]), {
       authority: stubAuthority(),
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus,
@@ -706,10 +705,10 @@ describe("startScheduler startup catch-up", () => {
       expect(readStatus).not.toHaveBeenCalled();
       expect(runSource).not.toHaveBeenCalled();
     } finally {
-      stopEmpty();
+      empty.stop();
     }
 
-    const stopPrimary = startScheduler(
+    const primary = startScheduler(
       sql,
       maintenanceSql,
       new FeedStatusStore(),
@@ -727,7 +726,7 @@ describe("startScheduler startup catch-up", () => {
       expect(runSource).toHaveBeenCalledTimes(1);
       expect(runSource).toHaveBeenCalledWith(granica, expect.anything());
     } finally {
-      stopPrimary();
+      primary.stop();
     }
   });
 
@@ -739,7 +738,7 @@ describe("startScheduler startup catch-up", () => {
     });
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
-    const stop = startFeedScheduler({
+    const scheduler = startFeedScheduler({
       feeds: [granica],
       readStatus,
       runSource,
@@ -757,7 +756,7 @@ describe("startScheduler startup catch-up", () => {
       await vi.advanceTimersByTimeAsync(14 * 60_000);
       expect(runSource).toHaveBeenCalledTimes(1);
     } finally {
-      stop();
+      scheduler.stop();
       warn.mockRestore();
     }
   });

@@ -212,6 +212,12 @@ export interface RoleState {
    * stored one and a list read through it may end those it does not state.
    */
   statusIndexWhole?: boolean;
+  /**
+   * The reader was replaced since the last decode: what is held is decoded
+   * again, also when its publisher answers that nothing changed, which says
+   * nothing of what the new reader makes of it.
+   */
+  reparse?: true;
 }
 
 /** A poll's open attempt row, and whether a status update has closed it yet. */
