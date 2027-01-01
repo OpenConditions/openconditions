@@ -5,9 +5,10 @@ export function entryOf<T>(
   return key != null && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-export function jsonOf(body: Buffer, what: string): unknown {
+/** The document of a JSON body, whose byte order mark some publishers write. */
+export function jsonOf(body: Buffer | string, what: string): unknown {
   try {
-    return JSON.parse(body.toString("utf8"));
+    return JSON.parse(body.toString("utf8").replace(/^\uFEFF/, ""));
   } catch (error) {
     throw new Error(`${what} is not JSON: ${(error as Error).message}`);
   }

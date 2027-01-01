@@ -1,3 +1,4 @@
+import { listAt, readAnswer } from "../answers.js";
 import type { RecordSkipReason } from "../skips.js";
 
 /**
@@ -38,20 +39,16 @@ export function decodeOverpass(
   payload: Buffer,
   onSkip?: (reason: RecordSkipReason) => void,
 ): OverpassElement[] {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(payload.toString("utf8"));
-  } catch {
-    throw new Error("overpass: body is not valid JSON");
-  }
-  const root = (doc ?? {}) as { remark?: unknown; elements?: unknown };
-  if (typeof root.remark === "string" && root.remark.startsWith("runtime error")) {
-    throw new Error(`overpass: ${root.remark}`);
-  }
-  if (!Array.isArray(root.elements)) throw new Error("overpass: body has no elements array");
+  const elements = readAnswer(payload, "overpass: the body", (doc) => {
+    const { remark } = (doc ?? {}) as { remark?: unknown };
+    if (typeof remark === "string" && remark.startsWith("runtime error")) {
+      throw new Error(`overpass: ${remark}`);
+    }
+    return listAt(doc, "overpass: the body", "elements");
+  });
 
   const out: OverpassElement[] = [];
-  for (const item of root.elements as unknown[]) {
+  for (const item of elements) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       onSkip?.("malformed");
       continue;

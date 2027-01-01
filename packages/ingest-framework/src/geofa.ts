@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readAnswer } from "./answers.js";
 
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -18,15 +19,13 @@ export function geofaDigest(features: readonly unknown[]): string {
     .digest("hex");
 }
 
-export function collectionFeatures(doc: {
-  type?: unknown;
-  features?: unknown;
-}): Record<string, unknown>[] {
-  if (doc?.type !== "FeatureCollection" || !Array.isArray(doc.features))
+export function collectionFeatures(doc: unknown): Record<string, unknown>[] {
+  const { type, features } = (doc ?? {}) as { type?: unknown; features?: unknown };
+  if (type !== "FeatureCollection" || !Array.isArray(features))
     throw new Error("GeoFA: invalid collection");
-  return doc.features;
+  return features;
 }
 
 export function geofaFeatures(buffers: readonly Buffer[]): Record<string, unknown>[] {
-  return buffers.flatMap((buffer) => collectionFeatures(JSON.parse(buffer.toString("utf8"))));
+  return buffers.flatMap((buffer) => readAnswer(buffer, "the GeoFA page", collectionFeatures));
 }

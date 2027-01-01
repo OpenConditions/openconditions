@@ -18,6 +18,14 @@ export type {
   StateDescriptor,
 } from "@openconditions/importer-contract";
 export { instantMs } from "@openconditions/importer-contract";
+export {
+  accountFor,
+  accountForTable,
+  listAt,
+  readAnswer,
+  readList,
+  setAside,
+} from "./answers.js";
 export * from "./attribution.js";
 export * from "./catalog/cells.js";
 export * from "./catalog/domain.js";

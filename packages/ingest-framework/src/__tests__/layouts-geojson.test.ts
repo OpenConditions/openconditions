@@ -116,8 +116,8 @@ describe("decodeLayout geojson", () => {
     expect(rows[3]?.point).toEqual([8, 47]);
   });
 
-  test("a body that is not JSON yields no rows", () => {
-    expect(decodeLayout("geojson", Buffer.from("nope"), {})).toEqual([]);
+  test("a body that is not JSON is refused", () => {
+    expect(() => decodeLayout("geojson", Buffer.from("nope"), {})).toThrow("is not JSON");
   });
 });
 

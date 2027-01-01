@@ -1,8 +1,8 @@
 import type { Geometry } from "geojson";
+import { listAt, readAnswer } from "../answers.js";
 import { reprojectorFor } from "../reproject.js";
 import type { LayoutBlock } from "./block.js";
 import {
-  getPath,
   type LayoutRow,
   layoutRow,
   namesPosition,
@@ -76,23 +76,15 @@ function withoutCrs(geometry: Geometry): Geometry {
     : (geom as Geometry);
 }
 
-/** The FeatureCollection members of a GeoJSON text, or undefined when it is not JSON. */
+/** The features of a GeoJSON answer, at `records` where they lie elsewhere, and its CRS. Throws without them. */
 export function readFeatureCollection(
-  text: string,
-  records?: string,
-): { features: unknown[]; crs: string | undefined } | undefined {
-  let doc: { features?: unknown; crs?: unknown };
-  try {
-    doc = JSON.parse(text) as { features?: unknown; crs?: unknown };
-  } catch {
-    return undefined;
-  }
-  if (!doc || typeof doc !== "object") return undefined;
-  const list = records ? getPath(doc, records) : doc.features;
-  return {
-    features: Array.isArray(list) ? list : [],
-    crs: crsName(doc.crs),
-  };
+  payload: Buffer | string,
+  records = "features",
+): { features: unknown[]; crs: string | undefined } {
+  return readAnswer(payload, "the GeoJSON answer", (doc) => ({
+    features: listAt(doc, "the GeoJSON answer", records),
+    crs: crsName((doc as { crs?: unknown }).crs),
+  }));
 }
 
 function vertices(geometry: Geometry): [number, number][] {
@@ -148,9 +140,8 @@ export function geometryRow(
  * The rows of a FeatureCollection: `properties` as fields, a point from the
  * block or the geometry. A feature with neither names no position.
  */
-export function decodeGeoJson(text: string, block: LayoutBlock): LayoutRow[] {
-  const collection = readFeatureCollection(text, block.records);
-  if (!collection) return [];
+export function decodeGeoJson(payload: Buffer, block: LayoutBlock): LayoutRow[] {
+  const collection = readFeatureCollection(payload, block.records);
   const rows: LayoutRow[] = [];
   for (const feature of collection.features) {
     const f = (feature ?? {}) as { geometry?: unknown; properties?: unknown };
