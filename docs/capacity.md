@@ -77,7 +77,7 @@ instance preview --limit database=200GB --limit downloads=50GB
 | `maintenance`     | Room in `database` for checkpoints, vacuum and repair. Five percent by default.           |
 | `cpu-ms`          | Ingest CPU time in milliseconds per day, as a whole number.                               |
 | `peak-memory`     | Combined peak memory of the ingest roles.                                                 |
-| `peer-egress`     | Bytes sent to peers in a day. Active grants make this cost unknown.                       |
+| `peer-egress`     | Federation payload bytes per UTC day.                                                     |
 | `database-writes` | Write-ahead log in a day.                                                                 |
 | `device-writes`   | Writes to the disk in a day. Needs `device-factor`.                                       |
 | `device-factor`   | Bytes the disk receives for each byte of log, as you measured it.                         |
@@ -125,7 +125,11 @@ Ingest keeps deleting expired data, applying withdrawals and answering reads fro
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
 
-Daily budgets compare projected costs with declared limits. High-volume polls need enough room for other qualified feeds too. If you declare a CPU, memory, peer or device budget, the corresponding measurement must be available. Ingest cannot measure what peers transfer under active grants, so a peer budget then holds high-volume work. Keep separate allowances for PostgreSQL, other services and full recovery. Check actual disk and network counters on the host. A projection cannot enforce a daily limit on all activity.
+Daily budgets compare projected costs with declared limits. High-volume polls need enough room for other qualified feeds too. If you declare a CPU, memory or device budget, the corresponding measurement must be available. Keep separate allowances for PostgreSQL, other services and full recovery. Check actual disk and network counters on the host. A projection cannot enforce a daily limit on all activity.
+
+The peer budget applies at delivery. An unused grant does not stop local polls. Each signed data response, public journal page, stream batch of records or webhook reserves its payload bytes before sending. Retries count again, and a disconnected client can leave part of a reservation unused. When a page no longer fits, requests return HTTP 429, streams close and webhooks wait. A page larger than the daily limit needs a smaller request or a higher limit.
+
+The total resets at midnight UTC. Checks, refusals and erasure controls still go through and count toward the total. After a restore, a configured limit pauses data delivery until the next UTC day. The count excludes headers, connection traffic, static archive downloads and traffic added by a proxy. Use host counters for your full network bill.
 
 To make room, narrow outputs, deselect feeds or shorten [retention](configuration.md#storage-and-retention). PostgreSQL reuses the space of deleted rows and rarely gives it back to the disk, so the reported size may stay the same. Raise the limit if the disk has room. For alerts, see [storage pressure](monitoring.md#metrics).
 

@@ -24,7 +24,6 @@ export interface FeedMeasured {
   /** The polls it rests on. */
   polls: number;
   qualification?: Qualification;
-  peerGrants?: number;
   /** Per poll. */
   requests?: Spread;
   receivedBytes?: Spread;
@@ -53,6 +52,7 @@ export interface InstanceMeasured {
   rows: RowBytes;
   databaseBytes: number;
   reservedBytes?: number;
+  peerBytesToday?: number;
   rollupLagSec?: number;
 }
 
@@ -92,10 +92,9 @@ export async function readMeasured(
 ): Promise<InstanceMeasured> {
   const list = [...new Set(ids)];
   const trials = await qualifications(sql, list);
-  const grants = await sql<{ source_id: string; n: number }[]>`SELECT source_id,count(*)::int AS n
-    FROM conditions.federation_grant WHERE source_id=ANY(${list}::text[]) AND closed_at IS NULL
-      AND expires_at>now() GROUP BY source_id`;
-  const peers = new Map(grants.map((row) => [row.source_id, row.n]));
+  const [delivery] = await sql<{ bytes: string }[]>`
+    SELECT bytes FROM conditions.federation_egress
+     WHERE day >= date_trunc('day', statement_timestamp(), 'UTC')`;
   const spread = (column: string, where = "true") =>
     sql.unsafe(
       `json_build_array(min(a.${column}) FILTER (WHERE ${where}),
@@ -167,7 +166,6 @@ export async function readMeasured(
       id,
       {
         polls,
-        peerGrants: peers.get(id) ?? 0,
         ...(qualification ? { qualification } : {}),
         ...part("requests", row.requests),
         ...part("receivedBytes", row.received),
@@ -187,5 +185,10 @@ export async function readMeasured(
       sizes?.[kind] == null ? [] : [[kind, Number(sizes[kind])]],
     ),
   );
-  return { feeds: new Map(feeds), rows, ...(await databaseLoad(sql)) };
+  return {
+    feeds: new Map(feeds),
+    peerBytesToday: Number(delivery?.bytes ?? 0),
+    rows,
+    ...(await databaseLoad(sql)),
+  };
 }

@@ -77,7 +77,8 @@ it("holds an already qualified feed when a new budget cannot be verified", async
     (audience,source_id,selection,selection_hash,since_version,rights_digest,epoch,issued_at,expires_at)
     VALUES ('peer.example.org',${FLOW},'{}','h',0,'r',gen_random_uuid(),now(),now()+interval '1 day')`;
   await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"peerEgressPerDay":100}'`;
-  expect((await poll(at(3), sites)).error).toContain("peer egress");
+  // Replication is metered on delivery. A grant alone costs no bytes.
+  expect((await poll(at(3), sites)).outcome).not.toBe("held");
   expect(await sql`SELECT 1 FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
 

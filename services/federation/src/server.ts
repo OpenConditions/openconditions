@@ -38,6 +38,7 @@ import {
   type RateLimiter,
   readJournalLag,
   recordPeerFailure,
+  reserveDelivery,
   signingKeyOf,
   signMessage,
   wirePage,
@@ -399,6 +400,12 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       status: 200,
       request: answered,
     });
+    if (!(await reserveDelivery(sql, body.byteLength))) {
+      return reply
+        .status(429)
+        .header("Retry-After", "300")
+        .send({ error: "peer delivery budget reached" });
+    }
     if (!(await valid())) return retry();
     return reply.status(200).headers(signed.headers).send(body);
   });

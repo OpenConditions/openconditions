@@ -1,6 +1,6 @@
 {
-  "id": "75742bcc-3743-40a5-be48-058c06665fa6",
-  "prevId": "7710b354-18b6-4b4b-b10e-b5b58bca2211",
+  "id": "85f3f6bc-0e3f-44b8-a139-56b9f0541edb",
+  "prevId": "afd457a9-0615-45de-acd8-1436e13a5d88",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2989,6 +2989,47 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.federation_egress": {
+      "name": "federation_egress",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "day": {
+          "name": "day",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "federation_egress_id_check": {
+          "name": "federation_egress_id_check",
+          "value": "\"conditions\".\"federation_egress\".\"id\" = 1"
+        },
+        "federation_egress_bytes_check": {
+          "name": "federation_egress_bytes_check",
+          "value": "\"conditions\".\"federation_egress\".\"bytes\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.federation_grant": {

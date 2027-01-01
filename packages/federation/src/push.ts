@@ -32,6 +32,7 @@
  */
 import type postgres from "postgres";
 import { FEDERATION_JSON } from "./actor.js";
+import { reserveDelivery } from "./delivery.js";
 import { signMessage } from "./http-signature.js";
 import type { InstanceKey } from "./keys.js";
 import { type OutboxPage, readOutbox, type WithheldEntry } from "./outbox.js";
@@ -214,6 +215,9 @@ export async function deliverWebhook(
         keyId: opts.signingKey.keyId,
         privateKey: opts.signingKey.privateKey,
       });
+      if (!(await reserveDelivery(sql, body.byteLength))) {
+        return { status: "deferred", retryAfterSec: 300, httpStatus: 429 };
+      }
       const current = await getSubscription(
         sql,
         subscription.id,

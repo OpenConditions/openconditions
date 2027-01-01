@@ -3,6 +3,7 @@ import {
   FEDERATION_JSON,
   type InstanceKey,
   MESSAGE_MAX_BYTES,
+  reserveDelivery,
   signMessage,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -46,6 +47,13 @@ export async function sendSigned(
     status,
     request: answered,
   });
+  const control = ["ChecksAnswer", "GrantRefusal", "ControlsPage"].includes(message.type);
+  if (!(await reserveDelivery(ctx.sql, body.byteLength, control ? "control" : "data"))) {
+    return reply
+      .status(429)
+      .header("Retry-After", "300")
+      .send({ error: "peer delivery budget reached" });
+  }
   if (!(await valid()))
     return reply
       .status(503)

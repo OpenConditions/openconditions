@@ -397,6 +397,14 @@ CREATE TABLE "conditions"."observation_rollup_progress" (
 	"finalized_before" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."federation_egress" (
+	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
+	"day" timestamp with time zone NOT NULL,
+	"bytes" bigint NOT NULL,
+	CONSTRAINT "federation_egress_id_check" CHECK ("conditions"."federation_egress"."id" = 1),
+	CONSTRAINT "federation_egress_bytes_check" CHECK ("conditions"."federation_egress"."bytes" >= 0)
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."federation_grant" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"audience" text NOT NULL,

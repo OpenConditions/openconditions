@@ -394,7 +394,7 @@ export function feedCost(
     cpuMsPerDay: point(sample?.cpuMs === undefined ? undefined : sample.cpuMs * pollsPerDay(feed)),
     peakMemoryBytes: point(sample?.peakMemoryBytes),
     // A grant is not evidence that a peer downloaded anything.
-    peerEgressPerDay: measured?.peerGrants === 0 ? { low: 0, high: 0, basis: "declared" } : UNKNOWN,
+    peerEgressPerDay: UNKNOWN,
     bytesPerOutput: point(
       sample && sample.outputs > 0 ? sample.coldBytes / sample.outputs : undefined,
     ),
@@ -438,6 +438,13 @@ const totalsOf = (feeds: readonly FeedCost[], measured: InstanceMeasured) => {
       peaks.set(key, feed.peakMemoryBytes);
   }
   totals.peakMemoryBytes = totalOf([...peaks.values()]);
+  // A page can mix sources or be anonymous. Count delivered bytes once,
+  // even without any grants, and make no prediction about future requests.
+  totals.peerEgressPerDay = totalOf([
+    measured.peerBytesToday === undefined
+      ? UNKNOWN
+      : { low: measured.peerBytesToday, basis: "measured" },
+  ]);
   return totals;
 };
 

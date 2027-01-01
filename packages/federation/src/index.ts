@@ -32,6 +32,7 @@ export {
   negotiateCapabilities,
 } from "./capabilities.js";
 export * from "./contract/index.js";
+export { reserveDelivery } from "./delivery.js";
 export type {
   AnsweredRequest,
   FederationFailureReason,

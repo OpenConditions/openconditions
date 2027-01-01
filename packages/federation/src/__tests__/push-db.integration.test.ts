@@ -163,6 +163,28 @@ beforeEach(async () => {
 });
 
 describe("deliverWebhook — signed page, cursor advance, priority gating", () => {
+  it("defers a page over budget without contacting the peer or losing its position", async () => {
+    const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [10, 51, 11, 53] });
+    await insertEvent("push-budget", { lon: 10.5 });
+    const { fetchImpl, captured } = mockInbox(200);
+    const attempt = () =>
+      deliverWebhook(sql, sub, { signingKey, fetchImpl, partOf: PARTOF, now: NOW });
+    await sql`INSERT INTO conditions.instance_state (revision, capacity)
+      VALUES (1,'{"peerEgressPerDay":1}') ON CONFLICT (id) DO UPDATE SET capacity=excluded.capacity`;
+    try {
+      expect(await attempt()).toMatchObject({ status: "deferred", httpStatus: 429 });
+      expect(captured).toHaveLength(0);
+      expect(await getSubscription(sql, sub.id, NOW)).toMatchObject({
+        cursor: sub.cursor,
+        pushFailures: 0,
+      });
+    } finally {
+      await sql`UPDATE conditions.instance_state SET capacity='{}'`;
+    }
+    expect((await attempt()).status).toBe("delivered");
+    expect(captured[0]!.items.map(localOf)).toEqual(["push-budget"]);
+  });
+
   it("POSTs a signed page and advances the cursor to the page frontier on 2xx", async () => {
     const bbox: [number, number, number, number] = [10.0, 51.0, 11.0, 53.0];
     const sub = await webhookSubFromNow({ priorityOnly: true, bbox });

@@ -276,6 +276,8 @@ node dist/raw.js forget-missing nl-ndw-events --apply
 
 Restore the latest trusted registry cache or [re-establish trust](federation-onboarding.md#restoring-or-moving-the-database). After a physical rollback, run `DELETE FROM conditions.federation_journal;` on the restored database before starting federation to request a new epoch. A logical restore to a fresh database normally triggers `database-replaced` automatically. If you cannot rely on detection, request the new epoch explicitly. Keep the outbox, including its deletes.
 
+If you set a [peer delivery budget](capacity.md), federation data delivery waits until midnight UTC after a restore. The backup cannot tell you how many bytes the original instance sent after the snapshot. Checks and erasure controls can still go through.
+
 ### 4. Verify privately before reopening
 
 #### Have the instance go on

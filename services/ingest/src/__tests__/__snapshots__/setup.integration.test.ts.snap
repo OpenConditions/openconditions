@@ -19,6 +19,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "feature_component",
   "feature_link",
   "feature_revision",
+  "federation_egress",
   "federation_erasure",
   "federation_grant",
   "federation_journal",

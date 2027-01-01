@@ -143,6 +143,21 @@ export const federationSettings = conditionsSchema.table(
   (t) => [check("federation_settings_id_check", sql`${t.id} = 1`)],
 );
 
+/** One UTC day's response bodies across all publishers on this database.
+ * Control messages are counted even when delivery has to wait. */
+export const federationEgress = conditionsSchema.table(
+  "federation_egress",
+  {
+    id: smallint("id").primaryKey().default(1),
+    day: tstz("day").notNull(),
+    bytes: bigint("bytes", { mode: "bigint" }).notNull(),
+  },
+  (t) => [
+    check("federation_egress_id_check", sql`${t.id} = 1`),
+    check("federation_egress_bytes_check", sql`${t.bytes} >= 0`),
+  ],
+);
+
 /** What a received grant is at. Only a `current` one shows anything. */
 export const PEER_GRANT_STATES = ["pending", "current", "closed"] as const;
 export type PeerGrantState = (typeof PEER_GRANT_STATES)[number];

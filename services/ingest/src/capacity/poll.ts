@@ -101,11 +101,6 @@ async function checkBudgets(
     throw held("CPU exceeds its budget or cgroup telemetry is missing");
   if (limits.peakMemoryBytes !== undefined && memory > limits.peakMemoryBytes)
     throw held("memory exceeds its budget or cgroup telemetry is missing");
-  if (limits.peerEgressPerDay !== undefined) {
-    const [grant] =
-      await tx`SELECT 1 FROM conditions.federation_grant WHERE closed_at IS NULL AND expires_at>clock_timestamp() LIMIT 1`;
-    if (grant) throw held("peer egress cannot be verified against its declared budget");
-  }
   return growth;
 }
 

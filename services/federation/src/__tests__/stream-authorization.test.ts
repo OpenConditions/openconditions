@@ -5,6 +5,7 @@ import {
   InMemoryNonceStore,
   isPeerBlocked,
   readOutbox,
+  reserveDelivery,
 } from "@openconditions/federation";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -24,6 +25,7 @@ vi.mock("@openconditions/federation", async (importOriginal) => ({
   }),
   readCursorStanding: async () => ({ epoch: "journal", cursorAhead: false }),
   readOutbox: vi.fn(),
+  reserveDelivery: vi.fn(),
 }));
 
 const start = "2026-07-01T00:00:00.000Z";
@@ -44,7 +46,8 @@ const sub: FederationSubscription = {
 };
 const baseUrl = "https://local.example.org";
 const path = "/peer/stream?subscriptionId=sub";
-type Change = "unbounded" | "lease expiry" | "deletion" | "filter change" | "pin removal" | "block";
+type Change =
+  "budget" | "unbounded" | "lease expiry" | "deletion" | "filter change" | "pin removal" | "block";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -72,6 +75,7 @@ async function stream(change: Change, resume: "poll" | "drain" = "poll") {
     current && Date.parse(current.expiresAt) > Date.parse(at) ? current : null,
   );
   vi.mocked(isPeerBlocked).mockResolvedValue(false);
+  vi.mocked(reserveDelivery).mockResolvedValue(change !== "budget");
   let seq = 0;
   vi.mocked(readOutbox).mockImplementation(async () => {
     if (++seq === 2) {
@@ -182,4 +186,11 @@ it("checks the signing pin again when a full socket drains", async () => {
     ["nl-ndw-events"],
     ["nl-ndw-events"],
   ]);
+});
+
+it("ends the stream without a partial page when the delivery limit is reached", async () => {
+  const response = await stream("budget");
+  expect(response.body).not.toContain("event: record");
+  expect(vi.mocked(reserveDelivery).mock.calls[0]?.[1]).toBeGreaterThan(0);
+  expect(vi.getTimerCount()).toBe(0);
 });

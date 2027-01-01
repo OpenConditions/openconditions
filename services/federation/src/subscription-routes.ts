@@ -28,9 +28,11 @@ import {
   type InboxHosts,
   listSubscriptions,
   OUTBOX_CURSOR_START,
+  type OutboxEntry,
   publicationPermit,
   readCursorStanding,
   readOutbox,
+  reserveDelivery,
   SubscriptionConflictError,
   SubscriptionValidationError,
   type UpdateSubscriptionInput,
@@ -312,6 +314,10 @@ export function registerSubscriptionRoutes(
     };
     reply.raw.write(`event: journal\ndata: ${JSON.stringify(journal)}\n\n`);
 
+    const formatEntry = (entry: OutboxEntry) => {
+      const id = encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
+      return `event: record\nid: ${id}\ndata: ${JSON.stringify({ cursor: id, entry })}\n\n`;
+    };
     const activePump = new SseStreamPump(
       {
         readPage: async (after) => {
@@ -335,6 +341,19 @@ export function registerSubscriptionRoutes(
           if (isDisconnected()) {
             cleanup();
             return read;
+          }
+          // Reserve the bounded page before writing even its first frame.
+          // A disconnect or pause can leave part of that reservation unused.
+          if (read) {
+            const bytes = read.orderedItems.reduce(
+              (sum, entry) => sum + Buffer.byteLength(formatEntry(entry)),
+              0,
+            );
+            if (!(await reserveDelivery(ctx.sql, bytes))) {
+              cleanup();
+              reply.raw.end();
+              return undefined;
+            }
           }
           // Recheck after the scan, including on drain. Every PATCH bumps the
           // revision. Stop the pump before it can write a stale page, leaving
@@ -363,10 +382,7 @@ export function registerSubscriptionRoutes(
           write: (frame) => reply.raw.write(frame),
           onceDrain: (listener) => reply.raw.once("drain", listener),
         },
-        formatEntry: (entry) => {
-          const id = encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
-          return `event: record\nid: ${id}\ndata: ${JSON.stringify({ cursor: id, entry })}\n\n`;
-        },
+        formatEntry,
         onError: (err) => req.log.error(err, "[peer/stream] poll failed"),
       },
       start,

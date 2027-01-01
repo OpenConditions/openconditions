@@ -73,6 +73,21 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("GET /peer/outbox", () => {
+  it("holds an anonymous page over budget without charging a denied transfer", async () => {
+    const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
+    try {
+      await sql`INSERT INTO conditions.instance_state (revision, capacity)
+        VALUES (0,'{"peerEgressPerDay":1}') ON CONFLICT (id) DO UPDATE SET capacity=excluded.capacity`;
+      const res = await app.inject({ method: "GET", url: "/peer/outbox" });
+      expect(res.statusCode).toBe(429);
+      expect(res.headers["retry-after"]).toBeDefined();
+      expect(await sql`SELECT 1 FROM conditions.federation_egress`).toHaveLength(0);
+    } finally {
+      await sql`UPDATE conditions.instance_state SET capacity = '{}'`;
+      await app.close();
+    }
+  });
+
   it("serves a signed OrderedCollectionPage of record entries with a strong ETag", async () => {
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
     try {
