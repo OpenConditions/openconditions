@@ -189,13 +189,6 @@ const EVENTS_KEPT_DAYS = 37;
  */
 const LAPSED_KEPT_SEC = 86_400;
 
-/** When a member's own deadline passes, by the later of its record and its last renewal. */
-const DEADLINE_OF = {
-  peer_record: "CASE WHEN m.renewed_version > t.version THEN m.expires_at ELSE t.expires_at END",
-  peer_reading:
-    "LEAST(t.valid_until, CASE WHEN m.renewed_version > t.version THEN m.expires_at ELSE t.expires_at END)",
-} as const;
-
 /**
  * Deletes, at most `batch` rows of a kind at a time, what no reader sees any
  * more: what closed grants held and what earlier baselines did, records that
@@ -210,86 +203,69 @@ export async function reclaimReceived(
 ): Promise<Reclaimed> {
   const batch = opts.batch ?? 1000;
   const total: Reclaimed = { members: 0, records: 0, events: 0, grants: 0 };
-  const inBatches = async (key: keyof Reclaimed, statement: (tx: Tx) => Promise<number>) => {
-    let count: number;
-    do {
-      count = (await sql.begin(statement)) as number;
-      total[key] += count;
-    } while (count === batch);
-  };
   const lapsedBefore = new Date(Date.parse(opts.now) - LAPSED_KEPT_SEC * 1000).toISOString();
+  // Find only sources with reclaimable rows. Recheck under the source lock:
+  // a walk or renewal may have made this membership current in the meantime.
+  const candidates = (db: postgres.Sql | Tx, origin: string | null, source: string | null) => db`
+    SELECT g.origin, g.source_id, m.ctid AS place
+      FROM conditions.peer_member m
+      JOIN conditions.peer_grant g ON g.ref = m.grant_ref
+      LEFT JOIN conditions.peer_record r ON r.class = m.class AND r.ref = m.item
+      LEFT JOIN conditions.peer_reading d ON m.class = 'observation' AND d.series = m.item
+     WHERE (${origin}::text IS NULL OR g.origin = ${origin})
+       AND (${source}::text IS NULL OR g.source_id = ${source})
+       AND (g.state = 'closed' OR (g.baseline <> m.baseline AND g.reason IS DISTINCT FROM 'rebuilding')
+         OR LEAST(d.valid_until,
+              CASE WHEN m.renewed_version > COALESCE(r.version, d.version)
+                THEN m.expires_at ELSE COALESCE(r.expires_at, d.expires_at) END) < ${lapsedBefore}::timestamptz)
+     LIMIT ${batch - total.members}`;
   const sources = await sql<{ origin: string; source_id: string }[]>`
-    SELECT DISTINCT origin, source_id FROM conditions.peer_grant
-     WHERE ${opts.origin ?? null}::text IS NULL OR origin = ${opts.origin ?? null}`;
+    SELECT DISTINCT origin, source_id FROM (${candidates(sql, opts.origin ?? null, null)}) c`;
   for (const { origin, source_id: sourceId } of sources) {
-    const leave = (members: string, params: unknown[]) =>
-      inBatches("members", async (tx) => {
-        await lockReceived(tx, origin, sourceId);
-        const rows = await tx.unsafe<{ class: RecordClass; item: string }[]>(
-          `DELETE FROM conditions.peer_member WHERE ctid = ANY(ARRAY(${members} LIMIT ${batch}))
-           RETURNING class, item::text AS item`,
-          [origin, sourceId, ...params] as never[],
-        );
-        const left = new Map<RecordClass, number[]>();
-        for (const row of rows) {
-          left.set(row.class, [...(left.get(row.class) ?? []), Number(row.item)]);
-        }
-        total.records += await dropOrphans(tx, left);
-        return rows.length;
-      });
-    await leave(
-      `SELECT m.ctid FROM conditions.peer_grant g
-         JOIN conditions.peer_member m ON m.grant_ref = g.ref
-        WHERE g.origin = $1 AND g.source_id = $2
-          AND (g.state = 'closed' OR (g.baseline <> m.baseline AND g.reason IS DISTINCT FROM 'rebuilding'))`,
-      [],
-    );
-    await leave(
-      `SELECT m.ctid FROM conditions.peer_record t
-         JOIN conditions.peer_member m ON m.class = t.class AND m.item = t.ref
-        WHERE t.origin = $1 AND t.source_id = $2
-          AND ${DEADLINE_OF.peer_record} < $3::timestamptz`,
-      [lapsedBefore],
-    );
-    await leave(
-      `SELECT m.ctid FROM conditions.peer_series s
-         JOIN conditions.peer_reading t ON t.series = s.ref
-         JOIN conditions.peer_member m ON m.class = 'observation' AND m.item = s.ref
-        WHERE s.origin = $1 AND s.source_id = $2
-          AND ${DEADLINE_OF.peer_reading} < $3::timestamptz`,
-      [lapsedBefore],
-    );
+    if (total.members >= batch) break;
+    await sql.begin(async (tx) => {
+      await lockReceived(tx, origin, sourceId);
+      const rows = await tx<{ class: RecordClass; item: string }[]>`
+        DELETE FROM conditions.peer_member WHERE ctid IN (
+          SELECT place FROM (${candidates(tx, origin, sourceId)}) c)
+        RETURNING class, item::text AS item`;
+      const left = new Map<RecordClass, number[]>();
+      for (const row of rows) {
+        const items = left.get(row.class) ?? [];
+        items.push(Number(row.item));
+        left.set(row.class, items);
+      }
+      total.records += await dropOrphans(tx, left);
+      total.members += rows.length;
+    });
   }
   const eventsBefore = new Date(Date.parse(opts.now) - EVENTS_KEPT_DAYS * 86_400_000).toISOString();
-  await inBatches(
-    "events",
-    async (tx) =>
-      (
-        await tx`
-          DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
-            SELECT e.ctid FROM conditions.peer_event e
-              JOIN conditions.peer_grant g ON g.ref = e.grant_ref
-             WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
-               AND (e.journalled_at < ${eventsBefore} OR e.epoch <> g.epoch
-                 OR (g.state = 'closed' AND g.reason = ANY(${[...PURGED_REASONS]}::text[])))
-             LIMIT ${batch}))`
-      ).count,
-  );
-  // Remembered as long as anything of it is held and its publisher still tells of erasures under it.
   const closedBefore = new Date(Date.parse(opts.now) - ENDED_GRANT_TOLD_SEC * 1000).toISOString();
-  await inBatches(
-    "grants",
-    async (tx) =>
-      (
-        await tx`
-          DELETE FROM conditions.peer_grant WHERE ref = ANY(ARRAY(
-            SELECT ref FROM conditions.peer_grant g
-             WHERE g.state = 'closed'
-               AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = g.ref)
-               AND (g.closed_at < ${closedBefore}
-                 OR NOT EXISTS (SELECT 1 FROM conditions.peer_event e WHERE e.grant_ref = g.ref))
-             LIMIT ${batch}))`
-      ).count,
-  );
+  const events = await sql`
+    DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
+      SELECT e.ctid FROM conditions.peer_event e
+        JOIN conditions.peer_grant g ON g.ref = e.grant_ref
+       WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
+         AND (e.journalled_at < ${eventsBefore} OR e.epoch <> g.epoch
+           OR (g.state = 'closed' AND (g.reason = ANY(${[...PURGED_REASONS]}::text[])
+             OR g.closed_at < ${closedBefore})))
+       LIMIT ${batch}))`;
+  total.events = events.count;
+  await sql`
+    DELETE FROM conditions.peer_mark WHERE ctid IN (
+      SELECT m.ctid FROM conditions.peer_mark m JOIN conditions.peer_grant g ON g.ref = m.grant_ref
+       WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
+         AND (g.state = 'closed' OR m.version <= g.base_version)
+       LIMIT ${batch})`;
+  // Do not turn a bounded grant deletion into an unbounded cascade.
+  const grants = await sql`
+    DELETE FROM conditions.peer_grant WHERE ref = ANY(ARRAY(
+      SELECT ref FROM conditions.peer_grant g
+       WHERE g.state = 'closed' AND (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
+         AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = g.ref)
+         AND NOT EXISTS (SELECT 1 FROM conditions.peer_mark m WHERE m.grant_ref = g.ref)
+         AND NOT EXISTS (SELECT 1 FROM conditions.peer_event e WHERE e.grant_ref = g.ref)
+       LIMIT ${batch}))`;
+  total.grants = grants.count;
   return total;
 }

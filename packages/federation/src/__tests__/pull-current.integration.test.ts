@@ -406,6 +406,46 @@ describe("a walk", () => {
     expect(await sameAs("situation", EVENTS)).toBe(1);
   });
 
+  it("hides a large interval difference without updating its tail and reclaims it in bounded calls", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", clock.now)] });
+    await exchange.ask([closures()]);
+    const initial = (await exchange.walk(EVENTS)).pages[0]!.intervals[0]!;
+    // Seed a long stretch the publisher no longer has, beyond the one remaining record.
+    await b.sql`
+      WITH extra AS (
+        INSERT INTO conditions.peer_record
+          (class,origin,source_id,projection,record_id,epoch,version,digest,received_at,kind,domain,record_origin,record)
+        SELECT class,origin,source_id,projection,record_id || n,epoch,version,digest,received_at,kind,domain,record_origin,
+               jsonb_set(record,'{id}',to_jsonb(record_id || n))
+          FROM conditions.peer_record CROSS JOIN generate_series(1,5001) n
+        RETURNING ref
+      )
+      INSERT INTO conditions.peer_member(grant_ref,item,position,body_version,baseline,class)
+      SELECT grant_ref,extra.ref,position + row_number() OVER (),body_version,baseline,class
+        FROM conditions.peer_member CROSS JOIN extra`;
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    const page = answer.value;
+    const interval = page.intervals[0]!;
+    const whole = { ...initial, through: interval.through + 5001 };
+    const landed = await exchange.land(held, request, { ...page, intervals: [whole] });
+    expect(landed).toMatchObject({ status: "landed", done: false });
+    expect((await exchange.grant(EVENTS)).state).toBe("pending");
+    expect(await count(b, "peer_member")).toBe(5002);
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    expect(await reclaimReceived(b.sql, { now: clock.now, batch: 100 })).toMatchObject({
+      members: 100,
+      records: 100,
+    });
+    await exchange.walk(EVENTS);
+    expect(await sameAs("situation", EVENTS)).toBe(1);
+    expect(await reclaimReceived(b.sql, { now: clock.now, batch: 100 })).toMatchObject({
+      members: 100,
+      records: 100,
+    });
+    expect(await sameAs("situation", EVENTS)).toBe(1);
+  });
+
   it("hides a scope that became empty at once", async () => {
     await poll(a, EVENTS, clock.now, {
       situations: [closure("z1", clock.now), closure("z2", clock.now)],
