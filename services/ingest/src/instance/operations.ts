@@ -35,6 +35,7 @@ import {
   grantImportSchema,
   importGrant,
   type LoginAnswer,
+  type LoginSnapshot,
   type LoginStart,
   loginAnswerSchema,
   revokeCredentials,
@@ -350,9 +351,9 @@ export class InstanceOperations {
     return completeLogin(this.ctx, checked(loginAnswerSchema, answer), who);
   }
 
-  async importGrant(given: GrantImport & Actor): Promise<Decision> {
+  async importGrant(given: GrantImport & Actor, pending?: LoginSnapshot): Promise<Decision> {
     const [who, grant] = apart(given);
-    return importGrant(this.ctx, checked(grantImportSchema, grant), who);
+    return importGrant(this.ctx, checked(grantImportSchema, grant), who, pending);
   }
 
   /** What a preview that was applied is answered with from then on; undefined while it may be applied. */

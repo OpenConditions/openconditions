@@ -15,6 +15,7 @@ import {
   advanceInstanceRevision,
   endManualWork,
   lockInstanceRevision,
+  readInstanceRevision,
   StaleRevisionError,
 } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -465,7 +466,7 @@ const LOGIN_MS = 30 * 60_000;
 const LOGIN_PLACE = { table: "oauth_grant", column: "login", row: "pending" };
 
 /** What the login's own start remembers until the answer comes, kept by whoever asked and sealed from them. */
-interface PendingLogin {
+interface PendingLogin extends LoginSnapshot {
   instance: string;
   account: string;
   verifier: string;
@@ -483,12 +484,20 @@ export interface LoginStart {
   expiresAt: string;
 }
 
+/** What must still match when the operator answers and when the grant is stored. */
+export interface LoginSnapshot {
+  seen: AccountSeen;
+  declaration: string;
+}
+
+const noRequest: typeof fetch = () => Promise.reject(new Error("nothing is asked yet"));
+
 /** The feed a login's requests are sent for, and how its provider wants them. */
 function loginOf(
   ctx: CredentialContext,
   basis: Basis,
   account: string,
-): { feed: CatalogFeed; request: (fetchFn: typeof fetch) => GrantRequest } {
+): { feed: CatalogFeed; request: GrantRequest; snapshot: LoginSnapshot } {
   requirementOf(basis, account);
   const catalog = basis.installed?.catalog;
   const feeds = [...(catalog?.feeds ?? []), ...(catalog?.disabled ?? [])].filter(
@@ -500,26 +509,42 @@ function loginOf(
   }
   const resolved = fieldsFor(ctx, feed, basis.credentials, "login");
   if ("gap" in resolved) throw new InvalidChange(resolved.gap.message);
+  const request = feedGrantRequest(feed, noRequest, resolved.values);
+  if (request === undefined) throw new InvalidChange(`${account} is no account one logs in to`);
+  const declaration = ctx.secretsKey.fingerprint(
+    JSON.stringify([feed.id, request.auth, request.clientId]),
+    "provider login declaration",
+  );
   return {
     feed,
-    request: (fetchFn) => {
-      const request = feedGrantRequest(feed, fetchFn, resolved.values);
-      if (request === undefined) throw new InvalidChange(`${account} is no account one logs in to`);
-      return request;
-    },
+    request,
+    snapshot: { seen: seenOf(basis.credentials.sets.get(account)), declaration },
   };
 }
 
-const noRequest: typeof fetch = () => Promise.reject(new Error("nothing is asked yet"));
+/** The account and client before the CLI prompts for a refresh token. */
+export async function loginSnapshot(ctx: InstanceContext, account: string): Promise<LoginSnapshot> {
+  return loginOf(ctx, await readBasis(ctx), account).snapshot;
+}
 
 /** Begins the login of an account. It stores and sends nothing. */
 export async function beginLogin(ctx: InstanceContext, account: string): Promise<LoginStart> {
   const basis = await readBasis(ctx);
-  const { auth, clientId } = loginOf(ctx, basis, account).request(noRequest);
+  const {
+    request: { auth, clientId },
+    snapshot,
+  } = loginOf(ctx, basis, account);
   const { verifier, challenge } = pkcePair();
   const state = oauthState();
   const at = Date.now();
-  const pending: PendingLogin = { instance: ctx.instanceId, account, verifier, state, at };
+  const pending: PendingLogin = {
+    ...snapshot,
+    instance: ctx.instanceId,
+    account,
+    verifier,
+    state,
+    at,
+  };
   const { ciphertext, iv, tag } = loginKey(ctx).seal(JSON.stringify(pending), LOGIN_PLACE);
   return {
     account,
@@ -565,7 +590,7 @@ export async function completeLogin(
   if (pasted.state !== undefined && pasted.state !== pending.state) {
     throw new InvalidChange("the answer belongs to another login: begin it again");
   }
-  return takeLogin(ctx, given, who, (grants, request) =>
+  return takeLogin(ctx, given, who, pending, (grants, request) =>
     grants.login(request, pasted.code, pending.verifier),
   );
 }
@@ -575,30 +600,59 @@ export const importGrant = (
   ctx: InstanceContext,
   given: GrantImport,
   who: Actor,
+  pending?: LoginSnapshot,
 ): Promise<Decision> =>
-  takeLogin(ctx, given, who, (grants, request) => grants.import(request, given.refreshToken));
+  takeLogin(ctx, given, who, pending, (grants, request) =>
+    grants.import(request, given.refreshToken),
+  );
 
 /** Has the provider give a grant, as admitted work of a feed, and only then stores it with the decision. */
 async function takeLogin(
   ctx: InstanceContext,
   { account, seen, access: given }: Pick<GrantImport, "account" | "seen" | "access">,
   who: Actor,
+  pending: LoginSnapshot | undefined,
   obtain: (grants: OAuthGrants, request: GrantRequest) => Promise<StoredGrant>,
 ): Promise<Decision> {
   const basis = await readBasis(ctx);
-  const { feed, request } = loginOf(ctx, basis, account);
+  const check = (current: Basis, original?: LoginSnapshot) => {
+    const set = current.credentials.sets.get(account);
+    if (original) assertSeen(account, set, original.seen);
+    if (seen) assertSeen(account, set, seen);
+    const login = loginOf(ctx, current, account);
+    if (original && login.snapshot.declaration !== original.declaration) {
+      throw new StaleRevisionError(`the login of ${account} changed meanwhile: begin it again`);
+    }
+    return login;
+  };
+  const { feed, request, snapshot } = check(basis, pending);
   const access = accessOf(basis, account, given);
-  // Before the provider is asked: what it gives is spent by that.
-  if (seen !== undefined) assertSeen(account, basis.credentials.sets.get(account), seen);
+  // A concurrent decision can leave this login untouched. Check its actual declaration
+  // on a fresh basis outside the write transaction if the revision moved.
+  const currentBasis = async () => {
+    if ((await readInstanceRevision(ctx.sql)).revision === basis.revision.revision) return basis;
+    const current = await readBasis(ctx);
+    check(current, snapshot);
+    return current;
+  };
   // Kept back until the decision commits: a poll never finds another account's login under an approval of this one's.
   const held = new OAuthGrants({
     read: async () => undefined,
     locked: (_key, fn) => fn(undefined, async () => {}),
   });
   const work = commandWork(ctx.sql, ctx.instanceId, "login", ctx.fetch);
-  const grant = await work(feed, ({ fetch }) => obtain(held, request(fetch)));
+  const grant = await work(feed, async ({ fetch }) => {
+    await currentBasis();
+    return obtain(held, { ...request, fetch });
+  });
+  const current = await currentBasis();
   return knownCommit(ctx.sql, async (tx) => {
-    const { revision } = await lockAccount(tx, basis, account, seen);
+    const { revision } = await lockAccount(tx, current, account, snapshot.seen);
+    if (revision !== current.revision.revision) {
+      throw new StaleRevisionError(
+        `the instance changed during the login of ${account}: begin it again`,
+      );
+    }
     await writeGrant(tx, ctx.secretsKey, account, grant);
     const identity = identityOf(basis, account, access);
     await tx`

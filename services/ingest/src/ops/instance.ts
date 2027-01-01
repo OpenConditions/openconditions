@@ -14,7 +14,7 @@ import postgres from "postgres";
 import { DENIED_BY_DEFAULT, DenialRefused, denySources } from "../acquisition/deny.js";
 import type { Capacity } from "../capacity/limits.js";
 import { closeImporters } from "../importers/installed.js";
-import { revokeCredentials } from "../instance/accounts.js";
+import { loginSnapshot, revokeCredentials } from "../instance/accounts.js";
 import { readBasis } from "../instance/basis.js";
 import {
   type Change,
@@ -706,8 +706,11 @@ async function dispatch(call: Invocation): Promise<number> {
       const access = accessFrom(values);
       const ask = deps.ask ?? askTerminal;
       if (importing) {
+        const pending = await loginSnapshot(ctx, account);
         const refreshToken = (await ask("Refresh token: ", { secret: true })).trim();
-        return decided(await operations.importGrant({ ...who, account, refreshToken, ...access }));
+        return decided(
+          await operations.importGrant({ ...who, account, refreshToken, ...access }, pending),
+        );
       }
       const { url, login } = await operations.beginLogin(account);
       deps.err("Open this address, log in, and paste the authorization code it shows:");
