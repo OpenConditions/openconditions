@@ -42,14 +42,7 @@ import {
   type TakenEvent,
   type TakenItem,
 } from "./items.js";
-import {
-  canLand,
-  canRepair,
-  canServe,
-  grantClock,
-  nextCheck,
-  withinOverlapBudget,
-} from "./schedule.js";
+import { canBegin, canLand, withinOverlapBudget } from "./schedule.js";
 
 /**
  * Landing a page of what holds now. The records, the positions that ended and
@@ -568,33 +561,26 @@ async function finishWalk(
   const completed =
     transferring.find((g) => g.ref === held.ref) ??
     (state.ctx.scheduled ? await lockGrant(tx, held.ref, now) : undefined);
-  // What is shown already may lose one overdue record. What is not must first keep them all.
-  const serving = held.state === "current" && !transferring.length;
-  const fits = (grant: HeldGrant) => (serving ? canServe(grant, at) : canBegin(grant, at));
-  const lands = serving ? canRepair : canLand;
-  // An active reader covers the previous change as its base advances. A
-  // handover still owes the original quiet cut, even through a restart.
-  const progress = !transferring.length && page.startVersion > (held.base_version ?? -1);
-  // An exit may have arrived after the publisher made even a single-page answer.
+  // Only before it is shown, here or in place of another origin, is a selection
+  // given up because it cannot be kept. After that each record ends by itself.
+  const shown = held.base !== null && !transferring.length;
+  // A later page or an exit already told of changes behind the scan. What is not
+  // shown yet owes a quiet cut since its first scan, even through a restart.
   const overlap =
     Math.max(page.version, state.received) > page.startVersion
       ? {
           ...newWalk({ base: done.base, base_version: page.startVersion }, now),
-          overlapSince: progress
-            ? state.walk.startedAt
-            : (state.walk.overlapSince ?? state.walk.startedAt),
+          ...(shown ? {} : { overlapSince: state.walk.overlapSince ?? state.walk.startedAt }),
         }
       : null;
-  // An existing reader may need one overlap to recover a proof that
-  // already lapsed. Further changes cannot keep deferring admission.
-  const repair = serving && overlap !== null && state.walk.overlapSince === undefined;
   if (
     completed &&
+    !shown &&
     (!withinOverlapBudget(held, at) ||
-      (overlap !== null && !lands({ ...completed, walk: overlap }, at)) ||
-      (!repair && !fits(completed)))
+      (overlap !== null && !canLand({ ...completed, walk: overlap }, at)) ||
+      !canBegin(completed, at))
   ) {
-    await closeGrants(tx, [held.ref], "released", now);
+    await closeGrants(tx, [held.ref], "too_late", now);
     return true;
   }
   if (overlap !== null) {
@@ -605,9 +591,6 @@ async function finishWalk(
   await settleTransfer(tx, held.source_id, transferring, now);
   return false;
 }
-
-/** Whether a selection can be shown from now on and lose no record to one lost answer. */
-const canBegin = (grant: HeldGrant, at: number) => nextCheck(grantClock(grant), at).keepsDeadline;
 
 /** Shows the chosen origin once all that is read for it, under any name of the source, can be kept. */
 async function settleTransfer(

@@ -13,6 +13,7 @@ import {
   switchAuthority,
 } from "@openconditions/federation";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
+import { trustedClock } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
 import { runAdminCommand } from "../ops/admin.js";
@@ -395,7 +396,7 @@ it("releases a selection that cannot survive a single lost check", async () => {
   await b.pull(A).round(known());
   expect(await walked()).toBe(0);
   expect(
-    await b.sql`SELECT ref FROM conditions.peer_grant WHERE state='closed' AND reason='released'`,
+    await b.sql`SELECT ref FROM conditions.peer_grant WHERE state='closed' AND reason='too_late'`,
   ).toHaveLength(WALKS);
   expect(b.log.some((line) => line.includes("cannot survive one lost answer"))).toBe(true);
 });
@@ -595,96 +596,182 @@ describe("a reader that missed a renewal", () => {
     expect(await shown()).toMatchObject({ busy14: at(3720), warning: at(300) });
   });
 
-  it("gives up once even a poll on time would renew too late", async () => {
+  it("loses only the record that even a poll on time renews too late", async () => {
     await publish(0, [situationDraft("lasting")]);
     await b.settle(A, b.pull(A, wanted));
     await publish(120, [situationDraft("lasting")], 265);
     ahead = 146;
     const pull = b.pull(A, wanted);
-    expect(await pull.round(known())).toBe(300_000);
-    expect(await grants()).toMatchObject([{ state: "closed", reason: "released" }]);
-    expect(await shown()).toEqual({});
-    expect(b.log.some((line) => line.includes("cannot survive one lost answer"))).toBe(true);
     asked.length = 0;
-    ahead += 599;
     await pull.round(known());
-    expect(count("/peer/grants")).toBe(0);
-    ahead += 1;
+    expect(await shown()).toEqual({ lasting: at(3720), warning: at(265) });
+    ahead = 266;
     await pull.round(known());
+    expect(await shown()).toEqual({ lasting: at(3720) });
+    await publish(270, [situationDraft("lasting")], 450);
+    // Nothing ends soon any more, so an overdue poll is asked about every half minute.
+    ahead = 296;
+    await b.settle(A, pull);
+    expect(await shown()).toEqual({ lasting: at(3870), warning: at(450) });
     expect(count("/peer/grants")).toBe(1);
+    expect(await grants()).toMatchObject([{ state: "current", generation: 1 }]);
   });
-});
 
-it("suspends coverage when the peer paces controls past the quiet limit", async () => {
-  const pull = b.pull(A);
-  await pull.round(known());
-  expect(await walked()).toBe(WALKS);
-  ahead += 130;
-  pull.deps.controlFetch = async () =>
-    new Response(null, { status: 429, headers: { "retry-after": "600" } });
-  await pull.controlRound(known());
-  expect(await walked()).toBe(0);
-  expect(await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now()})`).toEqual([]);
-  expect(b.log.some((line) => line.includes("control") && line.includes("600"))).toBe(true);
+  it.each([3570, 3900])(
+    "misses no more of a feed that was silent until %i than its publisher's own readers",
+    async (back) => {
+      const both = [situationDraft("one"), situationDraft("two")];
+      const publisherShows = async () =>
+        (
+          await a.sql`
+            SELECT 1 FROM conditions.source_evidence e JOIN conditions.situation s ON s.source_id = e.source
+             WHERE e.source = ${EVENTS} AND e.records_until > ${clock.now()} AND s.tombstoned_at IS NULL`
+        ).length;
+      await poll(a, EVENTS, at(0), { situations: both });
+      const pull = b.pull(A, wanted);
+      await b.settle(A, pull);
+      asked.length = 0;
+      let next = 0;
+      let missed = 0;
+      for (let published = false; ahead < back + 300; ahead += 5) {
+        if (!published && ahead >= back) {
+          published = true;
+          await poll(a, EVENTS, at(back), { situations: both });
+        }
+        if (ahead >= next) next = ahead + (await pull.round(known())) / 1000;
+        const shows = Object.keys(await shown()).length;
+        if ((await publisherShows()) > shows) missed += 5;
+        else expect(shows, `${ahead} s`).toBe(await publisherShows());
+      }
+      // A source polled every two minutes is asked twice a minute while its poll is overdue.
+      expect(missed).toBeLessThanOrEqual(35);
+      expect(count("/peer/grants")).toBe(0);
+      expect(await grants()).toMatchObject([{ state: "current", generation: 1 }]);
+    },
+  );
 });
 
 describe("without an answer to its checks", () => {
   const wanted = [{ selection: { source: EVENTS, coverage: { situation: "current" as const } } }];
-  const visible = async () =>
-    (await b.sql`SELECT id FROM conditions.peer_situations(${clock.now()})`).length;
-  const reasons = () => b.sql`SELECT state, reason FROM conditions.peer_grant`;
+  /** What a reader sees at the simulated time, whichever process is still running. */
+  let tell: Awaited<ReturnType<typeof trustedClock>>;
+  const visible = async () => {
+    await tell(clock.now());
+    return (await b.sql`SELECT id FROM conditions.peer_situations(${clock.now()})`).length;
+  };
+  const standing = () => b.sql`SELECT state, reason, generation FROM conditions.peer_grant`;
+  const KEPT = [{ state: "current", reason: null, generation: 1 }];
+  const answered = async ({ path, status }: { path: string; status: number }) => {
+    asked.push({ path, status });
+    return undefined;
+  };
 
   beforeEach(async () => {
     startAt = Date.now();
-    const pull = b.pull(A, wanted);
-    ahead += (await pull.round(known())) / 1000;
-    expect(ahead).toBeGreaterThan(100);
-  });
-
-  it.each([
-    { process: "kept running", restarts: [] },
-    { process: "restarted before the outage", restarts: [0] },
-    { process: "restarted during it", restarts: [0, 200] },
-  ])("hides a selection five minutes after the last one, its process $process", async (run) => {
-    let pull = b.pull(A, wanted);
-    await b.settle(A, pull);
-    const checked = ahead;
-    ahead += 8;
-    net.tamper = async () => {
-      throw new Error("connection refused");
-    };
-    const restarts = [...run.restarts];
-    while (ahead < checked + 300) {
-      if (ahead - checked >= (restarts[0] ?? Infinity)) {
-        restarts.shift();
-        pull = b.pull(A, wanted);
-      }
-      const wait = (await pull.round(known())) / 1000;
-      // The last retry that could still answer in time is 10 seconds before.
-      if (ahead < checked + 288) expect(await visible(), `${ahead - checked} s`).toBe(2);
-      ahead += wait;
-    }
-    expect(restarts).toEqual([]);
-    expect(await visible()).toBe(0);
-    expect(await reasons()).toEqual([{ state: "closed", reason: "paced" }]);
-
-    // It takes a new grant, a check and everything read again.
-    net.tamper = async ({ path, status }) => {
-      asked.push({ path, status });
-      return undefined;
-    };
-    asked.length = 0;
-    await b.settle(A, b.pull(A, wanted));
-    expect(asked.map((e) => e.path)).toEqual(["/peer/grants", "/peer/checks", "/peer/current"]);
-    expect(await visible()).toBe(2);
-  });
-
-  it("asks again for one lost check of a quiet source and hides nothing", async () => {
+    tell = await trustedClock(b.sql);
+    // Polled once a day, so that only the silence between the two can hide it.
     await a.sql`UPDATE conditions.source SET cadence_sec = 86400 WHERE id = ${EVENTS}`;
     await a.sql`
       UPDATE conditions.source_status
          SET accepted_cadence_sec = 86400, accepted_slowest_cadence_sec = 86400
        WHERE source = ${EVENTS}`;
+    await b.settle(A, b.pull(A, wanted));
+  });
+
+  it.each([
+    { process: "kept running", restarts: [] },
+    { process: "restarted before the outage", restarts: [0] },
+    { process: "restarted during it", restarts: [0, 1800] },
+  ])("shows a selection for an hour after the last one, its process $process", async (run) => {
+    let pull = b.pull(A, wanted);
+    await b.settle(A, pull);
+    const checked = ahead;
+    net.tamper = async () => {
+      throw new Error("connection refused");
+    };
+    const restarts = [...run.restarts];
+    while (ahead < checked + 3600) {
+      if (ahead - checked >= (restarts[0] ?? Infinity)) {
+        restarts.shift();
+        pull = b.pull(A, wanted);
+      }
+      expect(await visible(), `${ahead - checked} s`).toBe(2);
+      ahead += Math.max(1, (await pull.round(known())) / 1000);
+    }
+    expect(restarts).toEqual([]);
+    ahead = Math.max(ahead, checked + 3601);
+    expect(await visible()).toBe(0);
+    expect(await standing()).toEqual(KEPT);
+
+    // The first answer brings all of it back: nothing changed, so nothing is read again.
+    net.tamper = answered;
+    asked.length = 0;
+    ahead += 60;
+    await pull.round(known());
+    expect(await visible()).toBe(2);
+    expect(asked.map((e) => e.path)).toContain("/peer/checks");
+    expect(asked.map((e) => e.path)).not.toContain("/peer/current");
+  });
+
+  it("reads only what changed after an outage, and shows nothing that was erased during it", async () => {
+    ahead += 4000;
+    expect(await visible()).toBe(0);
+    await erase();
+    net.tamper = async (exchanged) => {
+      if (exchanged.path === "/peer/controls") throw new Error("connection lost");
+      return answered(exchanged);
+    };
+    const pull = b.pull(A, wanted);
+    asked.length = 0;
+    net.seen.length = 0;
+    await pull.round(known());
+    // The check announces an erasure that could not be read yet.
+    expect(asked.map((e) => e.path)).toContain("/peer/checks");
+    expect(await visible()).toBe(0);
+    net.tamper = answered;
+    ahead += 10;
+    await b.settle(A, pull);
+    expect(await visible()).toBe(1);
+    expect(await holdsErased()).toBe(false);
+    const pages = net.seen.filter((e) => e.path === "/peer/current");
+    expect(pages.map((e) => JSON.parse(e.body).baseVersion)).not.toContain(null);
+  });
+
+  it("hides by itself when the process is gone, with what was erased meanwhile", async () => {
+    await erase();
+    ahead += 3590;
+    expect(await visible()).toBe(2);
+    ahead += 20;
+    expect(await visible()).toBe(0);
+  });
+
+  it.each([
+    { status: 503, retry: "10" },
+    { status: 429, retry: "600" },
+  ])("waits out a $status for $retry seconds and keeps what it holds", async (paced) => {
+    const pull = b.pull(A, wanted);
+    await b.settle(A, pull);
+    // A source polled daily is asked about every four minutes.
+    ahead += 240;
+    let calls = 0;
+    pull.deps.controlFetch = async () => {
+      calls++;
+      return new Response(null, {
+        status: paced.status,
+        headers: { "retry-after": paced.retry },
+      });
+    };
+    await pull.controlRound(known());
+    ahead += Number(paced.retry) - 1;
+    await pull.controlRound(known());
+    expect(calls).toBe(1);
+    expect(await visible()).toBe(2);
+    ahead += 1;
+    await pull.controlRound(known());
+    expect(calls).toBe(2);
+  });
+
+  it("asks again for one lost check of a quiet source and hides nothing", async () => {
     const pull = b.pull(A, wanted);
     await b.settle(A, pull);
     const wait = (await pull.round(known())) / 1000;
@@ -701,34 +788,9 @@ describe("without an answer to its checks", () => {
     ahead += retry;
     await pull.round(known());
     expect(await visible()).toBe(2);
-    expect(await reasons()).toEqual([{ state: "current", reason: null }]);
+    expect(await standing()).toEqual(KEPT);
     expect(net.take(B, A, "/peer/grants")).toEqual([]);
   });
-
-  it("gives a process that was away longer than that no time of its own", async () => {
-    ahead += 300;
-    expect(await visible()).toBe(2);
-    const pull = b.pull(A, wanted);
-    pull.deps.controlFetch = async () => {
-      throw new Error("connection refused");
-    };
-    await pull.controlRound(known());
-    expect(await visible()).toBe(0);
-  });
-
-  it.each([
-    { status: 503, retry: "10", left: 2 },
-    { status: 429, retry: "600", left: 0 },
-  ])(
-    "keeps a restarted reader to a $status for $retry seconds",
-    async ({ status, retry, left }) => {
-      const pull = b.pull(A, wanted);
-      pull.deps.controlFetch = async () =>
-        new Response(null, { status, headers: { "retry-after": retry } });
-      await pull.controlRound(known());
-      expect(await visible()).toBe(left);
-    },
-  );
 });
 
 it("keeps retained events hidden through a short controls retry and a restart while a sibling lands", async () => {
@@ -779,22 +841,6 @@ it("keeps retained events hidden through a short controls retry and a restart wh
   expect(await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:erased'`).toEqual(
     [],
   );
-});
-
-it("releases on a shorter confirmation alone and counts its retry from the release", async () => {
-  const pull = b.pull(A, [{ selection: { source: EVENTS, coverage: { situation: "current" } } }]);
-  await pull.round(known());
-  expect(await walked()).toBe(1);
-  ahead += 700;
-  await a.sql`UPDATE conditions.source_status SET accepted_records_at=${clock.now()}::timestamptz-interval '3550 seconds' WHERE source=${EVENTS}`;
-  asked.length = 0;
-  await pull.round(known());
-  expect(asked.map((e) => e.path)).toEqual(["/peer/checks"]);
-  expect(await walked()).toBe(0);
-  expect(await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now()})`).toEqual([]);
-  ahead += 299;
-  await pull.round(known());
-  expect(asked.some((e) => e.path === "/peer/grants")).toBe(false);
 });
 
 it("checks existing grants and lands changes even when renewal fails", async () => {

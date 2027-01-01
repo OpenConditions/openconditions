@@ -40,11 +40,11 @@ export async function holdGrant(sql: postgres.Sql, origin: string, source: strin
     INSERT INTO conditions.peer_grant
       (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
        authority_generation, state, base, base_version, base_at, polled_at, cadence_sec,
-       readings_until, offers_until, records_until, expires_at)
+       readings_until, offers_until, records_until, expires_at, shown_until)
     VALUES (${origin}, ${source}, ${sql.json(selection)}, 'test', gen_random_uuid(), 1, ${PEER_EPOCH},
             ${sql.json(terms)}, 1, 'current', 'base', 0, now(), now(), 60,
             now() + interval '30 minutes', now() + interval '1 hour', now() + interval '1 hour',
-            now() + interval '7 days')`;
+            now() + interval '7 days', now() + interval '1 hour')`;
 }
 
 /** The situations shown of what peers sent, by record id. */

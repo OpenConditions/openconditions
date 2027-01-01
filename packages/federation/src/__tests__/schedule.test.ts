@@ -3,14 +3,13 @@ import { cappedEvidence } from "../contract/evidence.js";
 import { Evidence } from "../contract/messages.js";
 import {
   backoffSec,
+  canBegin,
   canLand,
-  canRepair,
-  canServe,
   grantClock,
-  MAX_QUIET_SEC,
   nextCheck,
   OVERHEADS,
   QUIET_CHECK_SEC,
+  shownUntil,
   worstDelaySec,
 } from "../receive/schedule.js";
 
@@ -98,8 +97,8 @@ describe("the next check", () => {
   it("of a source polled once a day comes within minutes, for the denial that may be waiting", () => {
     const daily = { polledAt: NOW, cadenceSec: 86_400, deadline: null, boundary: null };
     expect(nextCheck(daily, sec(1)).at).toBe(sec(1 + QUIET_CHECK_SEC));
-    // A lost answer and its first repeats still fit before the grant is suspended.
-    expect(MAX_QUIET_SEC - QUIET_CHECK_SEC).toBeGreaterThanOrEqual(2 + 4 + 8 + 8);
+    // With a lost answer and its repeats it is still known within the five minutes the guides name.
+    expect(300 - QUIET_CHECK_SEC).toBeGreaterThanOrEqual(2 + 4 + 8 + 16);
   });
 
   it("comes when what was read changes by itself", () => {
@@ -195,70 +194,38 @@ it("bounds an overlapping walk of an unpolled source even with a long grant", ()
   expect(canLand(grant, sec(295))).toBe(false);
 });
 
-describe("a selection already shown", () => {
+it("shows what it holds for an hour after the last answer", () => {
+  expect(shownUntil(new Date(NOW).toISOString())).toBe(new Date(sec(3600)).toISOString());
+});
+
+describe("a selection not shown yet", () => {
   /** Polled at 0 every 120 s. Its first record needs the poll at 120 by 180, the source itself by 3600. */
-  const shown = {
+  const read = {
     walk: null,
     polled_at: new Date(NOW),
     poll_started_at: null,
     cadence_sec: 120,
     boundary_at: null,
     deadline_at: new Date(sec(180)) as Date | null,
-    confirmation_until: new Date(sec(3600)),
+    confirmation_until: new Date(sec(3600)) as Date | null,
     expires_at: new Date(sec(86_400)),
   };
 
-  it.each([123, 131, 146, 179, 181, 3700])(
-    "reads what changed at %i, whatever became of the last proof",
-    (elapsed) => {
-      expect(canRepair(shown, sec(elapsed))).toBe(true);
-    },
-  );
-
-  it("reads nothing past its grant or the age of an overlap", () => {
-    const expiring = { ...shown, expires_at: new Date(sec(181)) };
-    expect(canRepair(expiring, sec(145))).toBe(true);
-    expect(canRepair(expiring, sec(146))).toBe(false);
-    const overlapping = { ...shown, walk: { overlapSince: NOW } };
-    expect(canRepair(overlapping, sec(114))).toBe(true);
-    expect(canRepair(overlapping, sec(115))).toBe(false);
+  it("begins where every record outlasts one lost answer", () => {
+    expect(canBegin(read, sec(7))).toBe(true);
+    expect(canBegin({ ...read, deadline_at: null }, sec(7))).toBe(true);
   });
 
-  it.each([123, 131, 139, 179])("goes on at %i while one renewal is late", (elapsed) => {
-    expect(canServe(shown, sec(elapsed))).toBe(true);
-  });
-
-  it("is not held to a record its publisher ends before it polls again", () => {
-    expect(canServe({ ...shown, deadline_at: new Date(sec(110)) }, sec(7))).toBe(true);
-    expect(canServe({ ...shown, deadline_at: null }, sec(7))).toBe(true);
-  });
-
-  it("ends where even a poll on time would come too late for one of its records", () => {
-    for (const elapsed of [7, 123, 140]) {
-      expect(canServe({ ...shown, deadline_at: new Date(sec(145)) }, sec(elapsed))).toBe(false);
-      expect(canServe({ ...shown, deadline_at: new Date(sec(179)) }, sec(elapsed))).toBe(false);
-    }
+  it.each([145, 179])("does not begin where one has to be renewed by %i", (limit) => {
+    expect(canBegin({ ...read, deadline_at: new Date(sec(limit)) }, sec(7))).toBe(false);
   });
 
   it.each(["confirmation_until", "expires_at"] as const)(
-    "ends before its own %s when nothing renewed that in time",
+    "does not begin close to its %s",
     (limit) => {
-      const late = { ...shown, deadline_at: null, [limit]: new Date(sec(750)) };
-      expect(canServe(late, sec(600))).toBe(true);
-      expect(canServe(late, sec(700))).toBe(false);
-      expect(canServe(late, sec(750))).toBe(false);
+      const late = { ...read, deadline_at: null, [limit]: new Date(sec(750)) };
+      expect(canBegin(late, sec(600))).toBe(true);
+      expect(canBegin(late, sec(700))).toBe(false);
     },
   );
-
-  it("of a source nobody polls lasts as long as its grant", () => {
-    const crowd = {
-      ...shown,
-      polled_at: null,
-      cadence_sec: 0,
-      confirmation_until: null,
-      expires_at: new Date(sec(600)),
-    };
-    expect(canServe(crowd, sec(599))).toBe(true);
-    expect(canServe(crowd, sec(600))).toBe(false);
-  });
 });

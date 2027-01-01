@@ -229,12 +229,11 @@ describe("two services", () => {
     expect(await situations(b)).toEqual([]);
     await b.settle(A, pull);
     expect(await situations(b)).toEqual(["lasting"]);
-    // Nobody polled the other source meanwhile, so nothing proves it.
-    expect(b.log.join()).not.toContain(`${EVENTS} of ${A} was released`);
-    expect(b.log.join()).toContain(`${FLOW} of ${A} was released`);
+    // Nobody polled the other source meanwhile, so its readings ended. Neither is given up for that.
+    expect(await speeds(b)).toEqual([]);
+    expect(b.log.join()).not.toContain("was released");
 
-    // Let the refusal retry interval elapse, then supply current evidence.
-    ahead += 601;
+    ahead += 125;
     await poll(a, EVENTS, clock.now(), { situations: [situationDraft("lasting")] });
     await poll(
       a,
@@ -245,6 +244,7 @@ describe("two services", () => {
     );
     await b.settle(A, pull);
     expect(await situations(b)).toEqual(["lasting"]);
+    expect(await speeds(b)).toEqual([80]);
     const events = await b.sql<{ operation: string }[]>`
       SELECT operation FROM conditions.peer_event WHERE record_id = ${`oc:situation:${EVENTS}:hour-away`}
        ORDER BY version, ordinal`;

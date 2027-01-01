@@ -274,8 +274,13 @@ export const peerGrant = conditionsSchema.table(
     /** Fences data and older control requests even after the backlog drains. */
     controlRevision: bigint("control_revision", { mode: "number" }).notNull().default(0),
     walkedAt: tstz("walked_at"),
-    /** When the publisher last answered a check: how long the grant still stands without another. */
-    checkedAt: tstz("checked_at"),
+    /**
+     * Until when anything of the grant is shown without another word of its
+     * publisher: an hour after it last answered a check and told of every
+     * erasure by then. What was denied or erased while the two were apart is
+     * hidden by then at the latest, whichever process is down.
+     */
+    shownUntil: tstz("shown_until").notNull(),
     createdAt: tstz("created_at").notNull().defaultNow(),
     closedAt: tstz("closed_at"),
   },

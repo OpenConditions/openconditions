@@ -15,6 +15,7 @@ import {
   voidBaseline,
 } from "./grants.js";
 import { dropOrphans, later, lockErasures, lockReceived } from "./landing.js";
+import { shownUntil } from "./schedule.js";
 
 /**
  * Erasures a peer tells of, applied before anything else it sends. They bind
@@ -175,7 +176,8 @@ export async function landControlsPage(
     await tx`
       UPDATE conditions.peer_grant
          SET control_version = ${page.through.version}, control_ordinal = ${page.through.ordinal},
-             controls_pending = ${page.more}, control_revision = control_revision + 1
+             controls_pending = ${page.more}, control_revision = control_revision + 1,
+             shown_until = CASE WHEN ${page.more} THEN shown_until ELSE ${shownUntil(now)}::timestamptz END
        WHERE ref = ${held.ref}`;
     return { status: "landed", erased };
   });

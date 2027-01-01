@@ -23,8 +23,6 @@ import {
   CONTROL_TIMEOUT_MS,
   ControlsPage,
   CurrentPage,
-  canRepair,
-  canServe,
   checksRequest,
   completeChecks,
   controlsRequest,
@@ -49,7 +47,6 @@ import {
   landEventsPage,
   loadPeerVersions,
   MAX_CHECKS,
-  MAX_QUIET_SEC,
   MESSAGE_MAX_BYTES,
   type NonceStore,
   needsCurrentWalk,
@@ -63,11 +60,9 @@ import {
   reclaimReceived,
   recordAvailability,
   recordPeerFailure,
-  releaseUnserviceable,
   selectionHash,
   settleChecked,
   signedPeerRequest,
-  suspendPacedGrants,
   takeChecks,
   takeGrants,
   takeHistory,
@@ -85,6 +80,9 @@ import { PullTurns } from "./pull-turns.js";
 const ROUND_MS = 20_000;
 /** The longest a peer can ask to be left alone: no check or erasure waits on its word alone for longer. */
 const MAX_RETRY_SEC = 3600;
+
+/** The longest between two attempts at a check while the peer does not answer. */
+const MAX_CHECK_RETRY_SEC = 60;
 
 /** How long a peer's answer may take. */
 const ANSWER_TIMEOUT_MS = 30_000;
@@ -223,7 +221,6 @@ export class PeerPull {
   /** A retry of one selection must not reopen a different one released locally. */
   #renewAt = 0;
   #started = false;
-  #suspendedUntil = 0;
   readonly #retryAt = new Map<string, number>();
   readonly #backoff = new Map<string, { at: number; failures: number; delivery?: DeliveryDelay }>();
   readonly #urgent = new Set<number>();
@@ -253,7 +250,7 @@ export class PeerPull {
   async round(peer: PeerRecord): Promise<number> {
     const { sql, now, log } = this.deps;
     try {
-      if (await isPeerBlocked(sql, peer.instanceId)) return MAX_QUIET_SEC * 1000;
+      if (await isPeerBlocked(sql, peer.instanceId)) return QUIET_CHECK_SEC * 1000;
       const peerVersions = await loadPeerVersions(sql, peer.instanceId);
       if (peerVersions === undefined) return 60_000;
       const wait = await this.#run(peer, peerVersions);
@@ -376,30 +373,7 @@ export class PeerPull {
         error instanceof PeerPaced || error instanceof PeerUnavailable ? error.retryAfterSec : 0;
       this.#controlFailures++;
       this.#controlRetry =
-        this.#clock() + (retry || Math.min(8, 2 ** this.#controlFailures)) * 1000;
-      if (retry >= MAX_QUIET_SEC) this.#suspendedUntil = this.#controlRetry;
-      // The last answer may be one an earlier process had. A grant without any
-      // since it was taken shows nothing, so its time only begins now.
-      const unanswered = this.#controlRetry + CONTROL_TIMEOUT_MS - MAX_QUIET_SEC * 1000;
-      const suspended = (await heldGrants(sql, peer.instanceId)).filter(
-        (g) => (g.checked_at?.getTime() ?? this.#clock()) < unanswered,
-      );
-      if (suspended.length) {
-        this.#renewAt = this.#controlRetry;
-        for (const grant of suspended) {
-          this.#retryAt.set(grant.selection_hash, this.#controlRetry);
-          this.#cancelData(grant.ref);
-        }
-        await suspendPacedGrants(
-          sql,
-          peer.instanceId,
-          suspended.map((g) => g.ref),
-          this.deps.now(),
-        );
-        this.deps.log.warn(
-          `Suspended ${suspended.length} grants of ${peer.instanceId} while controls must wait ${retry || 8} seconds`,
-        );
-      }
+        this.#clock() + (retry || Math.min(MAX_CHECK_RETRY_SEC, 2 ** this.#controlFailures)) * 1000;
       if (error instanceof PeerUnavailable)
         await recordAvailability(sql, peer.instanceId, false, this.deps.now());
       if (error instanceof PeerFault)
@@ -428,7 +402,6 @@ export class PeerPull {
       const held = await heldGrants(sql, peer.instanceId, { closed: true, now: this.deps.now() });
       if (this.#checking) break;
       const now = this.#clock();
-      if (now < this.#suspendedUntil) break;
       if (
         this.#started &&
         this.#controlRetry <= now &&
@@ -471,7 +444,7 @@ export class PeerPull {
         ),
       ),
     );
-    return Math.max(this.#checking ? 250 : 0, Math.max(this.#suspendedUntil, next) - this.#clock());
+    return Math.max(this.#checking ? 250 : 0, next - this.#clock());
   }
 
   /** Start one cleanup batch promptly. Periodic upkeep drains any remainder. */
@@ -516,14 +489,6 @@ export class PeerPull {
       },
     );
     if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
-    // A control pacing decision may have suspended selections while the request was in flight.
-    if (
-      this.#suspendedUntil > this.#clock() ||
-      wanted.some(
-        ({ selection }) => (this.#retryAt.get(selectionHash(selection)) ?? 0) > this.#clock(),
-      )
-    )
-      return;
     this.#pages.allow(answer.value.budget.pages);
     this.#wholeWalks.allow(answer.value.budget.walks);
     const outcomes = await takeGrants(
@@ -614,7 +579,7 @@ export class PeerPull {
       }
       if (current?.transferring && result?.status === "unchanged")
         await settleChecked(ctx, current);
-      await this.#schedule(ctx, current, result);
+      await this.#schedule(current, result);
     }
     if (this.#urgentReady() && this.#flight) {
       // A slow history page or renewal gets at most one more round trip.
@@ -654,19 +619,15 @@ export class PeerPull {
     this.#work.delete(grant.ref);
     this.#urgent.delete(grant.ref);
     if (todo?.controls || todo?.events) this.#work.set(grant.ref, { ...todo, walk: false });
-    this.#due.set(grant.ref, this.#clock() + Math.min(MAX_QUIET_SEC, backoffSec(times)) * 1000);
+    this.#due.set(grant.ref, this.#clock() + Math.min(QUIET_CHECK_SEC, backoffSec(times)) * 1000);
   }
 
-  async #schedule(
-    ctx: PageContext,
-    grant: HeldGrant | undefined,
-    result?: CheckResult,
-  ): Promise<void> {
+  async #schedule(grant: HeldGrant | undefined, result?: CheckResult): Promise<void> {
     if (grant === undefined) return;
     const now = this.#clock();
     if (grant.state === "closed") {
       this.#cancelData(grant.ref);
-      this.#due.set(grant.ref, now + MAX_QUIET_SEC * 1000);
+      this.#due.set(grant.ref, now + QUIET_CHECK_SEC * 1000);
       return;
     }
     const clock = grantClock(grant);
@@ -678,15 +639,6 @@ export class PeerPull {
       clock.cadenceSec = result.evidence.cadenceSec;
     }
     const next = nextCheck(clock, now);
-    const changing = result?.status === "changed" || needsCurrentWalk(grant);
-    const fits = changing
-      ? canRepair(grant, Math.max(now, this.#mayTake("walk", grant)))
-      : canServe(grant, now);
-    if (!fits && grant.state === "current") {
-      if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
-      else this.#due.set(grant.ref, 0);
-      return;
-    }
     this.#due.set(
       grant.ref,
       Math.min(next.at + this.#random() * next.jitterSec * 1000, now + QUIET_CHECK_SEC * 1000),
@@ -723,7 +675,7 @@ export class PeerPull {
     this.#said.set(`deadline ${grant.ref}`, line);
     this.#cancelData(grant.ref);
     this.#retryAt.set(grant.selection_hash, this.#clock() + REFUSED_RETRY_MS);
-    this.#due.set(grant.ref, this.#clock() + MAX_QUIET_SEC * 1000);
+    this.#due.set(grant.ref, this.#clock() + QUIET_CHECK_SEC * 1000);
   }
 
   /** When a step for a grant may be taken: erasures at once, pages as the peer's budget lets them. */
@@ -778,14 +730,6 @@ export class PeerPull {
         if (step !== "controls" && (todo.controls || (grant && grant.controls_pending !== false)))
           continue;
         const mayTake = this.#mayTake(step, grant);
-        if (
-          step === "walk" &&
-          grant?.state === "current" &&
-          !canRepair(grant, Math.max(this.#clock(), mayTake))
-        ) {
-          if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
-          return true;
-        }
         if (mayTake > this.#clock()) continue;
         // A failed or interrupted request also used its turn.
         if (mode === "urgent") this.#turns.priority(ref);
@@ -896,7 +840,7 @@ export class PeerPull {
     const done = held.find((g) => g.ref === grant.ref);
     // Resolve known changes and missing positions before scheduling another quiet check.
     if (done && needsCurrentWalk(done)) return true;
-    await this.#schedule(ctx, done);
+    await this.#schedule(done);
     return false;
   }
 

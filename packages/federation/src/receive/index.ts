@@ -26,7 +26,6 @@ export {
   type Reconciled,
   ReplacedInstallation,
   reconcileGrants,
-  suspendPacedGrants,
   takeChecks,
   takeGrants,
   takeHistory,
@@ -43,13 +42,10 @@ export { landPushedPage, PushedPageError, type PushLanded } from "./push.js";
 export {
   backoffSec,
   CONTROL_TIMEOUT_MS,
-  canRepair,
-  canServe,
   type GrantClock,
   grantClock,
-  MAX_QUIET_SEC,
   MIN_SLOT_SEC,
   nextCheck,
   QUIET_CHECK_SEC,
-  releaseUnserviceable,
+  shownUntil,
 } from "./schedule.js";

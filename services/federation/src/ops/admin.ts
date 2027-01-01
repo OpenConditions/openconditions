@@ -251,12 +251,14 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
       gaps: number;
       members: number;
       expired: boolean;
+      silent: boolean;
       no_history: boolean;
       transferring: boolean;
     }[]
   >`
     SELECT g.source_id, g.origin, g.state, g.reason, g.walked_at, g.polled_at, g.refused,
            g.expires_at <= conditions.trusted_now() AS expired,
+           g.shown_until <= conditions.trusted_now() AS silent,
            NOT conditions.peer_source_allows(g.source_id, 'keep') AND EXISTS (
              SELECT 1 FROM jsonb_each_text(g.selection->'coverage') WHERE value='events') AS no_history,
            EXISTS (SELECT FROM conditions.source_authority a WHERE a.source_id=g.source_id AND a.origin=g.origin
@@ -274,11 +276,12 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
                  WHERE w.origin=g.origin AND CASE WHEN m.class='observation'
                    THEN conditions.peer_reading_erased(w.digests, s.feature_id, s.template, d.reading)
                    ELSE conditions.peer_record_erased(w.digests, r.record_id, r.record) END)) AS members
-      FROM conditions.peer_grant g WHERE g.state <> 'closed' OR g.reason='paced' ORDER BY g.source_id, g.origin`;
+      FROM conditions.peer_grant g WHERE g.state <> 'closed' OR g.reason='too_late' ORDER BY g.source_id, g.origin`;
   const at = (t: Date | null) => t?.toISOString() ?? "never";
   const lines = grants.map(
     (g) =>
       `${g.source_id} from ${g.origin}: ${g.expired ? "expired" : g.state}${g.reason === null ? "" : ` (${g.reason})`}, ` +
+      (g.silent && g.state === "current" ? "hidden until the peer answers a check again, " : "") +
       (g.transferring ? "waiting for all selected scopes before display, " : "") +
       (g.no_history ? "local policy excludes event history, " : "") +
       `${g.members} records, read ${at(g.walked_at)}, source polled ${at(g.polled_at)}` +

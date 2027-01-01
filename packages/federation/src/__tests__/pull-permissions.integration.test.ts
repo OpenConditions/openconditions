@@ -612,7 +612,7 @@ it.each(["quiet", "churning", "late"] as const)(
         clock.advance(31);
         await exchange.walk(EVENTS, { budget });
       }
-      expect(await exchange.grants(true)).toMatchObject([{ state: "closed", reason: "released" }]);
+      expect(await exchange.grants(true)).toMatchObject([{ state: "closed", reason: "too_late" }]);
       expect(await direct()).toEqual([`oc:situation:${EVENTS}:direct`]);
     }
   },

@@ -260,6 +260,8 @@ The answer's `budget` says how many `pages` the publisher serves you in any one 
 
 A grant lasts seven days. Asking again extends it when less than half its lifetime remains. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself by your own current clock, whatever the publisher states and whatever instant one of your readers asks about.
 
+Show nothing of a grant for more than an hour after the publisher last answered a check of it. An answer that announces erasures counts from when you have read the last of them. Apply this limit when you read your records, so that it holds even if the process that asks is down. Keep what you hold and its base. The next answer shows the records again, each until its own deadline, and says whether anything changed. An erasure or a denial made while you couldn't reach each other arrives with that answer, and this hour is the longest it can wait unseen.
+
 There is one grant for each selection. Its `grant` ID stays the same when it ends and you ask for it again. The `generation` rises then, and whenever the source's rights change. Everything read under another generation is void, except for events and the positions you read events and erasures to, which can stay while the epoch is the same and retention is allowed. A subscriber that restores its database must get fresh grants, read each selection in full and start its history requests again. Keep the erasure digests.
 
 A `granted` object or a refusal can include `withdrawnThrough`, the last generation whose copies the publisher withdrew. Compare it with the generation you held for that selection, even if the grant ended. If yours is at or below it, delete the copies, events, event gaps and event position before using the new grant. Keep erasure digests and continue from the control position while the grant ID and epoch still match. This covers a withdrawal and restoration between checks, even if the refusal never arrived. Reject a new grant whose generation is at or below its own `withdrawnThrough`.
@@ -274,6 +276,7 @@ Keep these for each grant. Everything in this section is stated in terms of them
 | ---------------------------- | -------- | ------------------------------------------------------------------------------------------- |
 | `grant`, `generation`, epoch | granted  | With another generation or epoch the grant begins anew                                      |
 | state                        | pending  | `current` once a walk finished. Show nothing while it is pending.                           |
+| last answer                  | granted  | When a check was answered, and the erasures it announced were read                          |
 | `base` and its version       | none     | From the last page of a finished walk, or from an `unchanged` check                         |
 | walk under way               | none     | Its ID, page number, `next`, and the class and position read to                             |
 | records by class, position   | empty    | From pages and pushes, each with its version and deadline                                   |
@@ -412,7 +415,7 @@ Compare every later page, of events too, with the erasures you remember, in the 
 
 Erasures begin at the version at which you were first given the selection, so you learn nothing of what was erased before. Send `through` as `after`, with the epoch it came with. A grant that ended and that you ask for again goes on from where it was.
 
-Keep asking under a grant that ended, every five minutes, for as long as you hold anything of it. The publisher answers for 60 days. What ended differs by reason.
+Keep asking under a grant that ended, at least every five minutes, for as long as you hold anything of it. The publisher answers for 60 days. What ended differs by reason.
 
 | `reason`    | Cause                                            | What to do                                                     |
 | ----------- | ------------------------------------------------ | -------------------------------------------------------------- |
@@ -430,11 +433,11 @@ End a grant on your side without waiting for the publisher when you no longer wa
 
 ### When to ask
 
-Batch the checks due for each peer. Check a few seconds after the source's next poll is due and repeat until the poll shows. The reference subscriber schedules ordinary checks 8 seconds to four minutes apart, so it can repeat a lost check before its five-minute limit. It retries a lost check after two seconds, then four, then eight. Checks and erasures can proceed during a slow data request. A changed answer wakes the data reader so it can update current records before fetching more history.
+Batch the checks due for each peer. Check a few seconds after the source's next poll is due and repeat until the poll shows. The reference subscriber schedules ordinary checks 8 seconds to four minutes apart. The four minutes bound how long an erasure or a denial waits while the two instances reach each other. It retries a lost check after two seconds, then four, and so on up to a minute. Checks and erasures can proceed during a slow data request. A changed answer wakes the data reader so it can update current records before fetching more history.
 
-Allow time for clock skew, a lost answer and the page that carries the change. Use the earliest deadline of the grant, the selected products and the records that need renewal, including records requested by position. If a situation or offer reaches `validity.end` or a reading reaches `validUntil` by the time its freshness expires, let it end without requiring the whole selection to renew by then. Check again when a walk finishes or a check shortens a deadline.
+Judge whether a selection can be kept current before you first show it and before you switch a source to it. Allow time for clock skew, a lost answer and the page that carries the change. Use the earliest deadline of the grant, the selected products and the records that need renewal, including records requested by position. If a situation or offer reaches `validity.end` or a reading reaches `validUntil` by the time its freshness expires, let it end without requiring the whole selection to renew by then. The reference subscriber gives up a selection that fails this test, tells its operator and waits ten minutes before asking for it again.
 
-If a source is late or you were away, each record still ends at its own deadline. Don't extend it before a complete read covers it. Keep the rest of the selection and keep checking. When a check says `changed`, read the changes even if earlier deadlines have passed. Take the earliest deadline from the records you still hold, so a record that was deleted or has lapsed doesn't delay the others.
+Once a selection is shown, don't give it up for time. If a source is late or you were away, each record ends at its own deadline and the rest stays. Don't extend a record before a complete read covers it. Keep checking, also when nothing is left to show. When a check says `changed`, read the changes even if earlier deadlines have passed.
 
 The reference subscriber releases a selection it can't keep current. It does so when even a poll on time would renew a record too late to survive one lost answer, or when the source hasn't confirmed the whole selection and that limit is about to pass. A record that ends before the next poll is due needs no renewal and is no reason to release anything. The subscriber waits ten minutes before asking for the selection again.
 

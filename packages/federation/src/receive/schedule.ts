@@ -6,11 +6,13 @@
  * is lost must both still leave time. A quiet or slow source is asked at least
  * every few minutes all the same, so that a denial or an erasure never waits
  * for its next poll.
+ *
+ * Whether a source can be kept at all is judged before it is first shown and
+ * at a switch of origin. What is shown is never given up for time: each record
+ * ends by itself, and the next answer that reaches it brings it back.
  */
 
-import type postgres from "postgres";
-import { closeGrants } from "./authority.js";
-import { type HeldGrant, lockGrant } from "./grants.js";
+import type { HeldGrant } from "./grants.js";
 
 type DatedGrant = Pick<
   HeldGrant,
@@ -38,39 +40,29 @@ export function grantClock(g: DatedGrant): GrantClock {
   };
 }
 
-/** A decision about the old walk or its evidence cannot close a grant repaired in the meantime. */
-export async function releaseUnserviceable(sql: postgres.Sql, grant: HeldGrant, now: string) {
-  return sql.begin(async (tx) => {
-    const held = await lockGrant(tx, grant.ref, now);
-    if (
-      held?.state !== "current" ||
-      held.grant_id !== grant.grant_id ||
-      held.generation !== grant.generation ||
-      held.epoch !== grant.epoch ||
-      held.baseline !== grant.baseline ||
-      held.base !== grant.base ||
-      held.walk?.id !== grant.walk?.id ||
-      held.walk?.page !== grant.walk?.page ||
-      held.polled_at?.getTime() !== grant.polled_at?.getTime() ||
-      held.poll_started_at?.getTime() !== grant.poll_started_at?.getTime() ||
-      held.cadence_sec !== grant.cadence_sec ||
-      grantClock(held).deadline !== grantClock(grant).deadline
-    )
-      return false;
-    await closeGrants(tx, [grant.ref], "released", now);
-    return true;
-  }) as Promise<boolean>;
-}
-
 /** Never more often than this for one grant. */
 export const MIN_SLOT_SEC = 8;
 export const CONTROL_TIMEOUT_MS = 2000;
 
-/** How long a grant stands without an answered check, however slow the source: how long a denial may wait. */
-export const MAX_QUIET_SEC = 300;
+/**
+ * How long what a peer sent is shown without an answered check (`shown_until`),
+ * each record until its own deadline at most: how long an erasure or a denial
+ * can stay unknown here while the two do not reach each other.
+ */
+const SILENCE_SEC = 3600;
 
-/** Never less often than this, so that lost answers can be asked for again before that limit. */
+/** Until when a grant is shown after its publisher was heard at `now`. */
+export const shownUntil = (now: string): string =>
+  new Date(Date.parse(now) + SILENCE_SEC * 1000).toISOString();
+
+/**
+ * Never less often than this, however slow the source, so that an erasure or a
+ * denial is known within minutes while the two do reach each other.
+ */
 export const QUIET_CHECK_SEC = 240;
+
+/** How old the changes may be that a selection not shown yet still has to read. */
+const MAX_OVERLAP_SEC = 300;
 
 /** How often a source nobody polls is asked: the crowd reports at any time. */
 const UNPOLLED_SEC = 60;
@@ -117,40 +109,32 @@ export const worstDelaySec = (slotSec: number, o: Overheads = OVERHEADS): number
 
 type WalkingGrant = DatedGrant & { walk: { overlapSince?: number } | null };
 
-/** Leave at most one poll interval of outstanding changes, capped by the
- * quiet check interval even for unpolled sources. Both times are local. */
+/** Leave at most one poll interval of outstanding changes, capped even for
+ * slow and unpolled sources. Both times are local. */
 export function withinOverlapBudget(grant: WalkingGrant, at: number): boolean {
   const since = grant.walk?.overlapSince;
-  const seconds = Math.min(grant.cadence_sec || MAX_QUIET_SEC, MAX_QUIET_SEC);
+  const seconds = Math.min(grant.cadence_sec || MAX_OVERLAP_SEC, MAX_OVERLAP_SEC);
   return since === undefined || at < since + seconds * 1000;
 }
 
 const landedAt = (at: number, o: Overheads) => at + 1000 * (o.serviceSec + o.roundTripSec);
 
-/**
- * Whether a selection already shown may read what changed. The answer brings a
- * proof of its own, so no deadline of the last one holds it back, lapsed or
- * about to: each record still ends at its own until the page that renews it
- * lands. The grant's end and the age of an overlap bound the repair.
- */
-export function canRepair(grant: WalkingGrant, at: number, o: Overheads = OVERHEADS): boolean {
-  const finished = landedAt(at, o);
-  return (
-    withinOverlapBudget(grant, finished) && finished + 1000 * o.skewSec < grant.expires_at.getTime()
-  );
-}
-
 /** Before a selection is first shown, a repair can recover evidence already
  * lapsed before the scan. Live limits, grant expiry and the local age bound
  * still apply to that repair. */
 export function canLand(grant: WalkingGrant, at: number, o: Overheads = OVERHEADS) {
-  if (!canRepair(grant, at, o)) return false;
+  const finished = landedAt(at, o);
   const since = grant.walk?.overlapSince;
   const limit = (date: Date | null) =>
     date === null || (since !== undefined && date.getTime() <= since) ? Infinity : date.getTime();
   return (
-    landedAt(at, o) + 1000 * o.skewSec <
-    Math.min(limit(grant.deadline_at), limit(grant.confirmation_until))
+    withinOverlapBudget(grant, finished) &&
+    finished + 1000 * o.skewSec <
+      Math.min(
+        grant.expires_at.getTime(),
+        limit(grant.deadline_at),
+        limit(grant.confirmation_until),
+      )
   );
 }
 
@@ -227,21 +211,9 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
   };
 }
 
-/**
- * Whether a selection already shown can go on as it is. The limits it has as a
- * whole must leave time for their renewal. A record whose renewal is late ends
- * at its own deadline and takes nothing else with it. It counts only if the
- * source renews it too close to that deadline for a reader here, which no later
- * poll improves. One that ends before the next poll ends at its publisher too.
- */
-export function canServe(grant: DatedGrant, now: number, o: Overheads = OVERHEADS): boolean {
-  const whole = grantClock({ ...grant, deadline_at: null });
-  if (!nextCheck(whole, now, o).keepsDeadline) return false;
-  const started = whole.pollStartedAt ?? whole.polledAt;
-  if (grant.deadline_at === null || started === null || whole.cadenceSec <= 0) return true;
-  const { margin, slotSec } = cycleOf(started, whole.cadenceSec, grant.deadline_at.getTime(), o);
-  return margin <= 0 || worstDelaySec(slotSec, o) < margin;
-}
+/** Whether a selection can be shown from now on and lose no record to one lost answer. */
+export const canBegin = (grant: DatedGrant, now: number): boolean =>
+  nextCheck(grantClock(grant), now).keepsDeadline;
 
 /** How long to leave a peer alone after its `failures`th failure in a row, before jitter. */
 export const backoffSec = (failures: number): number =>

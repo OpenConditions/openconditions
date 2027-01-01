@@ -71,7 +71,7 @@ LANGUAGE sql AS $$
   ), grants AS (
     SELECT count(*) > 0 AND bool_and(g.ref IS NOT NULL AND g.state = 'current' AND g.controls_pending IS FALSE
            AND g.walk IS NULL AND g.missing = '{}' AND g.received_version <= g.base_version AND g.refused = 0
-           AND g.expires_at > GREATEST(at, "conditions".trusted_now())) AS read_whole
+           AND LEAST(g.expires_at, g.shown_until) > GREATEST(at, "conditions".trusted_now())) AS read_whole
       FROM required r LEFT JOIN "conditions".peer_grant g
         ON g.source_id = r.source_id AND g.origin = r.origin
        AND g.authority_generation = r.generation AND g.selection_hash = r.selection_hash
@@ -670,8 +670,9 @@ CREATE TRIGGER reconsider_received_alias AFTER INSERT OR UPDATE OF logical_id ON
   FOR EACH ROW EXECUTE FUNCTION "conditions".reconsider_received();
 --> statement-breakpoint
 -- The grants whose records may be shown at `at`: read whole at least once,
--- not run out, neither now nor by then, their peer not blocked here, and the
--- origin that is shown of the source, by the same choice. The crowd's reports
+-- not run out, neither now nor by then, heard of their peer lately enough
+-- (`shown_until`), the peer not blocked here, and the origin that is shown of
+-- the source, by the same choice. The crowd's reports
 -- are each instance's own, so no choice is made between them. `readings_until`,
 -- `offers_until` and `records_until` are how long the publisher's polls of the
 -- source carry each (`source_evidence` there); null for a source nobody polls.
@@ -683,6 +684,7 @@ LANGUAGE sql STABLE AS $$
          g.records_until
     FROM "conditions".peer_grant g
    WHERE g.state = 'current' AND g.expires_at > GREATEST(at, "conditions".trusted_now())
+     AND g.shown_until > "conditions".trusted_now()
      AND NOT "conditions".instance_is_held()
      AND "conditions".peer_source_allows(g.source_id, purpose)
      AND COALESCE(g.terms -> 'uses', '["display"]') ? use

@@ -26,6 +26,7 @@ import {
 } from "../contract/selection.js";
 import { isPeerBlocked } from "../peer-blocklist.js";
 import { claimSource, closeGrants, heldAuthority, PURGED_REASONS } from "./authority.js";
+import { shownUntil } from "./schedule.js";
 
 /**
  * The grants this instance holds of its peers. A grant's row is the fence of
@@ -110,8 +111,6 @@ export interface HeldGrant {
   controls_pending: boolean | null;
   control_revision: number;
   walked_at: Date | null;
-  /** When its publisher last answered a check of it; null until the first since it was taken. */
-  checked_at: Date | null;
   closed_at: Date | null;
   /** Read for a choice of origin that is not shown yet. */
   transferring: boolean;
@@ -142,7 +141,7 @@ const columns = (now: `$${number}`) =>
     "history_revision::float8 AS history_revision, dependency_revision::float8 AS dependency_revision",
     "event_version::float8 AS event_version, event_ordinal",
     "control_version::float8 AS control_version, control_ordinal, controls_pending",
-    "control_revision::float8 AS control_revision, walked_at, checked_at, closed_at",
+    "control_revision::float8 AS control_revision, walked_at, closed_at",
     `EXISTS (SELECT FROM conditions.source_authority a
      WHERE a.source_id = g.source_id AND a.origin = g.origin AND a.generation = g.authority_generation
        AND a.shown_generation < a.generation) AS transferring`,
@@ -343,28 +342,6 @@ async function requireSelections(tx: Tx, origin: string, wanted: readonly Wanted
     )
     UPDATE conditions.source_authority a SET required_selections = r.hashes
       FROM required r WHERE a.source_id = r.source_id AND a.required_selections <> r.hashes`;
-}
-
-/** Stop serving grants whose next control request has to wait past its safe limit. */
-export async function suspendPacedGrants(
-  sql: postgres.Sql,
-  origin: string,
-  refs: readonly number[],
-  now: string,
-) {
-  if (!refs.length) return;
-  await sql.begin(async (tx) => {
-    await lockPeer(tx, origin);
-    const rows = await tx<{ ref: number }[]>`
-      SELECT ref::float8 AS ref FROM conditions.peer_grant
-      WHERE origin=${origin} AND state<>'closed' AND ref=ANY(${[...refs]}::bigint[]) ORDER BY ref FOR UPDATE`;
-    await closeGrants(
-      tx,
-      rows.map((row) => row.ref),
-      "paced",
-      now,
-    );
-  });
 }
 
 /** What an instance asks a peer for of one source, with the ids it is known by here. */
@@ -650,10 +627,10 @@ async function beginGrant(
   const [row] = await tx<{ ref: string }[]>`
     INSERT INTO conditions.peer_grant AS held
       (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
-       authority_generation, expires_at)
+       authority_generation, expires_at, shown_until)
     VALUES (${origin}, ${selection.source}, ${tx.json(selection as never)}, ${selectionHash(selection)},
             ${grant.grant}, ${grant.generation}, ${grant.epoch}, ${tx.json(grant as never)},
-            ${authorityGeneration}, ${endOf(grant, now)})
+            ${authorityGeneration}, ${endOf(grant, now)}, ${shownUntil(now)})
     ON CONFLICT (origin, source_id, selection_hash) DO UPDATE
       SET grant_id = excluded.grant_id, generation = excluded.generation, epoch = excluded.epoch,
           terms = excluded.terms, authority_generation = excluded.authority_generation,
@@ -666,7 +643,8 @@ async function beginGrant(
                                     SELECT FROM conditions.peer_event e WHERE e.grant_ref = held.ref
                                       AND e.history_revision = held.history_revision))
                                     THEN NULL ELSE false END,
-          expires_at = excluded.expires_at, state = 'pending', closed_at = NULL, checked_at = NULL
+          expires_at = excluded.expires_at, shown_until = excluded.shown_until,
+          state = 'pending', closed_at = NULL
     RETURNING ref::text AS ref`;
   const ref = Number(row?.ref);
   if (before !== undefined) await voidBaseline(tx, ref, "replaced");
@@ -922,11 +900,13 @@ export async function takeChecks(
       const held = active
         ? await stillHeld(tx, grant, () => ctx.now(), { checking: true })
         : await lockGrant(tx, grant.ref);
-      // How long the grant stands without another answer, also across a restart.
-      await tx`
-        UPDATE conditions.peer_grant SET checked_at = ${now}
-         WHERE ref = ${grant.ref} AND grant_id = ${grant.grant_id}
-           AND generation = ${grant.generation} AND epoch = ${grant.epoch}`;
+      // An answer that announces erasures counts once the last of them was read.
+      if (!result.controls && held?.controls_pending !== true) {
+        await tx`
+          UPDATE conditions.peer_grant SET shown_until = ${shownUntil(now)}
+           WHERE ref = ${grant.ref} AND grant_id = ${grant.grant_id}
+             AND generation = ${grant.generation} AND epoch = ${grant.epoch}`;
+      }
       // Erasures outlive a baseline and a generation. Fence even a check
       // crossing a release. Only a final control page can clear a backlog.
       if (result.controls) {

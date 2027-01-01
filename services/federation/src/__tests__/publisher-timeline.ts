@@ -44,14 +44,12 @@ export interface Stated {
 
 /** Whether the subscriber has to show a source now, and if not, what outside it is the reason. */
 export type Verdict =
-  /** All of it, for as long as each record lasts. */
+  /** All of it, for as long as each record lasts. Once shown, a source is not given up for time. */
   | { kind: "held" }
   /**
-   * What is selected cannot be kept current through one lost answer. The
-   * subscriber may refuse the whole selection then, and has to say so. Of a
-   * source it shows, that is only so where no poll on time could help either,
-   * or where nothing of the source is confirmed for much longer. A record
-   * whose renewal is late ends by itself.
+   * It is not shown yet, and what is selected cannot be kept current through
+   * one lost answer. The subscriber may refuse the whole selection then, and
+   * has to say so.
    */
   | { kind: "strained"; deadline: number; because: string; next: number }
   /** The publisher's last poll carries none of it any more. */
@@ -112,7 +110,7 @@ const nameOf = (cls: RecordClass, record: Rec): string =>
     : String(record["id"]);
 
 /** The part of a record that a draft already has: what it says, where, and the credit it needs. */
-export function statementOf(cls: RecordClass, record: Rec): Rec {
+function statementOf(cls: RecordClass, record: Rec): Rec {
   const provenance = ["origin", "sourceId", "recordId"].map((key) => [
     key,
     get(record, "provenance", key),
@@ -183,12 +181,10 @@ export class PublisherTimeline {
 
   /**
    * The record is gone at once, with what was measured at it, without waiting
-   * for a poll. A subscriber that was never given it cannot tell what went with
-   * it, so it hides the source and reads it whole.
+   * for a poll. That ends nothing else, whether the subscriber had it or not.
    */
   erased(source: string, id: string): void {
     const stated = this.#polls.get(source)?.stated;
-    if (!this.#selected(source).some((one) => one.name === id)) this.readAnew(source);
     for (const name of stated?.keys() ?? [])
       if (name === id || name.startsWith(`${id} `)) stated?.delete(name);
   }
@@ -209,12 +205,6 @@ export class PublisherTimeline {
   readAnew(source?: string): void {
     if (source === undefined) this.#shown.clear();
     else this.#shown.delete(source);
-  }
-
-  /** The subscriber may have acted at this instant, and given up what it may give up now. */
-  acted(now: number): void {
-    for (const source of [...this.#shown])
-      if (this.judge(source, now).kind !== "held") this.readAnew(source);
   }
 
   #selection(source: string): Selected {
@@ -264,6 +254,7 @@ export class PublisherTimeline {
   judge(source: string, now: number): Verdict {
     const because = this.#denied.get(source);
     if (because !== undefined) return { kind: "denied", because };
+    if (this.#shown.has(source)) return { kind: "held" };
     const { at, cadenceSec } = this.#poll(source);
     const classes = CLASSES.filter((cls) => this.#selection(source).coverage[cls] !== undefined);
     const limits = classes.map((cls) => ({
@@ -273,11 +264,6 @@ export class PublisherTimeline {
     const last = Math.max(...limits.map((l) => l.deadline));
     if (last <= now) return { kind: "lapsed", since: last };
     const next = at + cadenceSec * 1000;
-    const strained = (first: { deadline: number; because: string }): Verdict => ({
-      kind: "strained",
-      ...first,
-      next,
-    });
     const records: { deadline: number; because: string }[] = [];
     for (const { name, ownUntil, endsAt } of this.#selected(source)) {
       // One that is over has no renewal to wait for, and neither has one that ends by then anyway.
@@ -285,24 +271,12 @@ export class PublisherTimeline {
       if (endsAt !== undefined && endsAt <= ownUntil) continue;
       records.push({ deadline: ownUntil, because: `${name} has to be renewed` });
     }
-    const shown = this.#shown.has(source);
-    const first = (shown ? limits : [...limits, ...records]).reduce((x, y) =>
-      y.deadline < x.deadline ? y : x,
-    );
+    const first = [...limits, ...records].reduce((x, y) => (y.deadline < x.deadline ? y : x));
     const room =
       now < next
         ? first.deadline - next - ONE_LOST_ANSWER_SEC * 1000
         : first.deadline - now - (checksApartSec(cadenceSec) + OVERDUE_SEC) * 1000;
-    if (room <= 0) return strained(first);
-    // What is shown already stays when the source is late. It is another matter when the source
-    // itself renews a record so late that one lost answer ends it here and not at the publisher.
-    // One that ends before the next poll ends there as well.
-    const late = shown
-      ? records.find(
-          ({ deadline }) => deadline > next && deadline <= next + ONE_LOST_ANSWER_SEC * 1000,
-        )
-      : undefined;
-    return late === undefined ? { kind: "held" } : strained(late);
+    return room <= 0 ? { kind: "strained", ...first, next } : { kind: "held" };
   }
 
   /** The instants at which something selected ends next, each with the millisecond before it. */
@@ -344,7 +318,7 @@ export class PublisherTimeline {
     return {
       refused,
       wrong: [
-        ...(standing.reason === "released" || standing.state === undefined
+        ...(standing.reason === "too_late" || standing.state === undefined
           ? []
           : [`${about}, and refused for another reason (${standing.reason})`]),
         ...(released.length > 0 ? [] : [`${about}, and refused without telling the operator`]),

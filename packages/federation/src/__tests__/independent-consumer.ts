@@ -20,6 +20,8 @@ const WEEK_MS = 7 * 86_400_000;
  * grant is renewed or the event is read again.
  */
 const HISTORY_MS = 37 * 86_400_000;
+/** How long a grant is shown after the publisher last answered a check of it. */
+const SILENCE_MS = 3_600_000;
 /** Every instance has a source of this name, so its records are named after the instance. */
 const CROWD = "crowd";
 /** Weakest first. */
@@ -118,6 +120,8 @@ interface Grant {
   baseline: number;
   controlRevision: number;
   until: number;
+  /** When a check was last answered, and the erasures it announced were read. */
+  answered: number;
   state: "pending" | "current" | "ended";
   reason?: string;
   base?: string;
@@ -518,7 +522,7 @@ export class Subscriber {
         this.#happened(request, answer, now);
         return;
       case "ControlsPage":
-        this.#erase(request, answer);
+        this.#erase(request, answer, now);
         return;
       case "GrantRefusal": {
         const g = this.#byId(answer["grant"]);
@@ -597,6 +601,7 @@ export class Subscriber {
         this.grants.set(name, {
           selection,
           ...terms,
+          answered: ms(now),
           controls: "clear",
           baseline: 1,
           controlRevision: 0,
@@ -622,6 +627,7 @@ export class Subscriber {
         if (replay) this.#forgetHistory(g);
         if (g.controls !== "drain") g.controls = g.eventsTo || g.events.length ? "check" : "clear";
         this.#void(g);
+        g.answered = ms(now);
         delete g.reason;
       }
       Object.assign(g, terms);
@@ -664,6 +670,7 @@ export class Subscriber {
         g.controlRevision++;
       }
       if (g.generation !== asked.generation) continue;
+      if (g.controls !== "drain") g.answered = ms(now);
       if (result["status"] !== "unchanged" && result["status"] !== "changed") {
         this.#standing(g, result["status"], result["reason"]);
         continue;
@@ -949,7 +956,7 @@ export class Subscriber {
     g.eventsTo = page["through"];
   }
 
-  #erase(request: Json, page: Json): void {
+  #erase(request: Json, page: Json, now: string): void {
     const asked = this.#byId(request["grant"]);
     if (asked === undefined || this.#issued.get(request)?.controls !== asked.controlRevision)
       return;
@@ -968,6 +975,7 @@ export class Subscriber {
       this.#eraseAt(asked, control["class"], control["position"]);
     asked.controlsTo = page["through"];
     asked.controls = page["more"] ? "drain" : "clear";
+    if (!page["more"]) asked.answered = ms(now);
     asked.controlRevision++;
   }
 
@@ -1120,7 +1128,7 @@ export class Subscriber {
       g.state === "current" &&
       !this.#switching.has(g.selection["source"]) &&
       g.uses.includes(use) &&
-      g.until > ms(now)
+      Math.min(g.until, g.answered + SILENCE_MS) > ms(now)
     );
   }
 

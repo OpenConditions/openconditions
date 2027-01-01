@@ -162,11 +162,8 @@ async function inspect(
         tally.refused += 1;
         refusedBefore.add(source);
       }
-      // What it shows now it may give up later only for the narrower reasons.
-      two.timeline.shows(
-        source,
-        verdict.kind !== "denied" && verdict.kind !== "lapsed" && !refused,
-      );
+      // What it shows now it gives up later for no reason of time.
+      two.timeline.shows(source, verdict.kind !== "denied" && !refused);
       const instants = [
         ...LATER.map((seconds) => now + seconds * 1000),
         ...two.timeline.turns(source, now),
@@ -294,14 +291,9 @@ it("lets a record that is not renewed end by itself, and keeps the rest", async 
   expect(two.timeline.expected(EVENTS, "situation", two.nowMs())).toHaveLength(1);
 }, 120_000);
 
-it("refuses a source only while a renewal cannot come in time, says so, and shows it again", async () => {
-  const renew = await twoIncidents(181);
-  await two.settle();
-  await inspect(two);
-  two.elapse(120);
+it("does not begin with a source whose renewal cannot come in time, says so, and begins once it can", async () => {
   // Due 30 s after the poll that would renew it: less than one lost answer takes.
-  renew(270);
-  await two.report(EVENTS);
+  const renew = await twoIncidents(150);
   expect(two.timeline.judge(EVENTS, two.nowMs())).toEqual({
     kind: "strained",
     deadline: two.nowMs() + 150_000,
@@ -310,6 +302,7 @@ it("refuses a source only while a renewal cannot come in time, says so, and show
   });
   await two.settle();
   await inspect(two);
+  expect((await two.standing(EVENTS)).state).not.toBe("current");
   // The other sources have no part in it.
   for (const source of [FLOW, PARKING] as const) {
     const { state, log } = await two.standing(source);
@@ -323,6 +316,23 @@ it("refuses a source only while a renewal cannot come in time, says so, and show
   await two.settle();
   await inspect(two);
   expect((await two.standing(EVENTS)).state).toBe("current");
+}, 120_000);
+
+it("keeps a source it shows though a renewal of one record cannot come in time", async () => {
+  const renew = await twoIncidents(181);
+  await two.settle();
+  await inspect(two);
+  two.elapse(120);
+  renew(270);
+  await two.report(EVENTS);
+  for (const seconds of [0, 149, 2]) {
+    two.elapse(seconds);
+    expect(two.timeline.judge(EVENTS, two.nowMs())).toEqual({ kind: "held" });
+    await two.settle();
+    await inspect(two);
+    expect((await two.standing(EVENTS)).state).toBe("current");
+  }
+  expect(two.timeline.expected(EVENTS, "situation", two.nowMs())).toHaveLength(1);
 }, 120_000);
 
 it("notices a receiver whose tables are wrong in one place", async () => {

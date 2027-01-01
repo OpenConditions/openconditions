@@ -49,12 +49,6 @@ const C = "c.example.org";
 /** What a peer may ask for is not what these runs are about. */
 const LIMITS = { policyForTier: () => ({ inbox: 1e6, read: 1e6, walk: 1e6, control: 1e6 }) };
 
-/**
- * How long a grant stands without an answered check, less the wait before the
- * next attempt (eight seconds at most) and that attempt's own two.
- */
-const UNANSWERED_SEC = 300 - 10;
-
 /** How often both catalogues have a source polled before an operator says otherwise. */
 const CADENCE_SEC = 120;
 
@@ -97,7 +91,6 @@ export class TwoInstances {
   /** The pages of the journal as they could be pushed, and how far they go. */
   #pages: unknown[] = [];
   /** When a check of the receiver's was last answered, which a restart does not change. */
-  #answeredMs = 0;
   #journalled: OutboxCursor | undefined;
 
   readonly #clock = { now: () => new Date(this.nowMs()).toISOString() };
@@ -233,9 +226,7 @@ export class TwoInstances {
   async settle(): Promise<void> {
     this.#net.tamper = undefined;
     this.receiver.log.length = 0;
-    this.timeline.acted(this.nowMs());
     this.#pull = await this.receiver.settle(A);
-    this.#answeredMs = this.nowMs();
     this.#note(`settled${this.receiver.log.length > 0 ? `: ${this.receiver.log.join("; ")}` : ""}`);
   }
 
@@ -501,19 +492,9 @@ export class TwoInstances {
   async #overABadNetwork(): Promise<void> {
     const random = this.#random;
     let lost = 0;
-    const note = (path: string, answered: boolean) => {
-      if (path !== "/peer/checks" && path !== "/peer/controls") return;
-      if (answered) {
-        if (path === "/peer/checks") this.#answeredMs = this.nowMs();
-        return;
-      }
-      // Unanswered for too long, the receiver gives up every grant and begins anew.
-      if (this.nowMs() - this.#answeredMs > UNANSWERED_SEC * 1000) this.timeline.readAnew();
-    };
-    this.#net.tamper = async ({ from, path, body }) => {
+    this.#net.tamper = async ({ from, body }) => {
       if (from !== B) return undefined;
       const fate = random.next();
-      note(path, fate >= 0.4);
       if (fate < 0.3) {
         lost += 1;
         throw new TypeError("the connection was reset");
@@ -526,7 +507,6 @@ export class TwoInstances {
     };
     for (let i = random.int(1, 4); i > 0; i -= 1) {
       const [known] = [...this.receiver.peers.forExchange("all")];
-      this.timeline.acted(this.nowMs());
       await this.#pull.round(known as never);
       this.#ahead += random.int(1, 90);
       const source = random.pick(SOURCES);
