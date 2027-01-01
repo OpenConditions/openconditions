@@ -356,9 +356,10 @@ describe("Ireland's national feed in storage", () => {
     expect(await live("offer", "IE*ESB")).toEqual(prices);
     expect(await named("IE*ESB")).toEqual(prices);
 
-    // Another successful site poll still cannot renew the missing tariffs.
+    // Another successful site poll still cannot renew the missing tariffs. They stand for
+    // two days and the twenty minutes their file may come late.
     await poll(8.5 * DAY);
-    await sweep(8.5 * DAY + 1000);
+    await sweep(8.5 * DAY + 21 * 60_000);
     expect(await live("feature", "IE*ESB")).toHaveLength(2);
     expect(await live("offer", "IE*ESB")).toEqual([]);
   });
