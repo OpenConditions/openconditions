@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { createAdminServer } from "../admin/server.js";
 import { StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
@@ -244,6 +245,53 @@ describe("what a selection takes to run", () => {
     ).toMatchObject({ uncertainCost: now.capacity?.uncertain });
   }, 60_000);
 
+  it("lets a host approve a bounded trial but never treats consent as qualification", async () => {
+    t = await instance();
+    const token = "test-admin-".padEnd(40, "t");
+    const app = createAdminServer({
+      operations: t.operations,
+      instanceId: t.ctx.instanceId,
+      token,
+      limits: { requests: 20, guesses: 10 },
+    });
+    const headers = {
+      authorization: `Bearer ${token}`,
+      "openconditions-instance": t.ctx.instanceId,
+    };
+    const post = async (path: string, payload: object) => {
+      const result = await app.inject({
+        method: "POST",
+        url: `/admin/v1/${path}`,
+        headers,
+        payload,
+      });
+      expect(result.statusCode, result.body).toBe(200);
+      return result.json();
+    };
+    try {
+      const change = {
+        feeds: { [TMS]: {} },
+        capacity: { databaseBytes: 2e11, maintenanceBytes: 4e9 },
+      };
+      const { revision, digest, capacity } = await post("preview", { change });
+      expect(capacity.feeds[0].qualification).toBe("required");
+      expect(capacity.headroom.maintenanceBytes).toBe(4e9);
+      const decision = await post("apply", {
+        change,
+        expected: { revision, digest },
+        uncertainCost: true,
+        actor: "test",
+        reason: "approved trial",
+      });
+      expect(decision.outcome).toBe("committed");
+      const costs = await app.inject({ method: "GET", url: "/admin/v1/costs", headers });
+      expect(costs.json().capacity.feeds[0].qualification).toBe("required");
+      expect(await t.sql`SELECT 1 FROM conditions.storage_qualification`).toHaveLength(0);
+    } finally {
+      await app.close();
+    }
+  }, 60000);
+
   it("checks a wider selection even if neither selection is measured, including on resume", async () => {
     t = await instance();
     await t.approve(TMS);
@@ -255,6 +303,9 @@ describe("what a selection takes to run", () => {
     ]);
     expect((await t.apply(change, { cost: "none" })).outcome).toBe("refused");
     await t.apply({ feeds: { [TMS]: { paused: true } } });
+    expect(
+      (await t.apply({ feeds: { [TMS]: { ...wider, paused: true } } }, { cost: "none" })).outcome,
+    ).toBe("refused");
     const resume = { feeds: { [TMS]: { ...wider, paused: false } } };
     expect((await t.apply(resume, { cost: "none" })).outcome).toBe("refused");
     await t.apply({ capacity: { databaseBytes: 1_000_000 } });

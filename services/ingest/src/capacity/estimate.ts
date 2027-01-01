@@ -216,9 +216,13 @@ const rowsPerPoll = (registry: Registry, series: readonly SeriesCount[], left?: 
 /** The outputs `feed` has and `now`, the feed as it is stored from, has not. */
 const adds = (feed: CatalogFeed, now: CatalogFeed | undefined) => {
   const offered = Object.keys(factsOf(feed).outputs);
-  const had = now?.outputs ?? offered;
+  const had = now?.outputs ?? (now ? Object.keys(factsOf(now).outputs) : offered);
   return (feed.outputs ?? offered).some((name) => !had.includes(name));
 };
+
+export const expandsSelection = (feed: CatalogFeed, prior: CatalogFeed | undefined) =>
+  prior !== undefined &&
+  (adds(feed, prior) || (prior.keepsRawFiles === false && feed.keepsRawFiles !== false));
 
 function writesPerDay(
   feed: CatalogFeed,
@@ -384,9 +388,7 @@ export function feedCost(
     acquires: acquiresOf(feed, facts.footprint, measured, capacity.area),
     lane,
     large,
-    expands:
-      now !== undefined &&
-      (adds(feed, now) || (now.keepsRawFiles === false && feed.keepsRawFiles !== false)),
+    expands: expandsSelection(feed, now),
     ...(polled && large ? { qualification: trial?.state ?? "required" } : {}),
     cpuMs: point(sample?.cpuMs),
     cpuMsPerDay: point(sample?.cpuMs === undefined ? undefined : sample.cpuMs * pollsPerDay(feed)),

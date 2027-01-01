@@ -23,7 +23,7 @@ export const capacitySchema = z.strictObject({
     ])
     .refine(([w, s, e, n]) => w < e && s < n, { message: "an area is west,south,east,north" })
     .optional(),
-  /** The size the database may grow to, its write-ahead log and free space apart. */
+  /** Space for the database, overlapping writes, maintenance and the safety reserve. */
   databaseBytes: bytes.optional(),
   /** Outbound bytes to peers per day. */
   peerEgressPerDay: bytes.optional(),
