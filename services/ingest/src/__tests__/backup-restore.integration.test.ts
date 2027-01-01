@@ -293,10 +293,9 @@ it("restores a populated instance with the guide's commands", async () => {
   expect(
     await restored`SELECT 1 FROM conditions.situation_revision WHERE situation_id = ${later}`,
   ).toHaveLength(0);
-  // Only the later erasure would run without resetting the restored archive's markers.
-  expect(await restored`SELECT key FROM conditions.archive_erasure`).toHaveLength(1);
+  // The restored notes are of other files than the one put back from before both erasures.
+  expect(await restored`SELECT key FROM conditions.archive_erasure`).not.toHaveLength(0);
   await writeFile(dated, olderFile);
-  await restored.unsafe(block("sql", "DELETE FROM conditions.archive_erasure"));
   expect(await pruneWithdrawnArchives(restored, dir)).toBe(2);
   await checkVolumes(restored);
 

@@ -29,6 +29,7 @@ import { runner } from "../query-runner.js";
 import {
   ARCHIVE_CLASSES,
   alignLatest,
+  archiveStates,
   datedName,
   exclusively,
   freeArchives,
@@ -103,8 +104,8 @@ export async function lastArchiveBytes(dir = archiveDir()): Promise<number> {
 
 /** What may be in no archive file now. */
 interface Withdrawn {
-  /** What `archive_erasure` notes each withdrawal by: an erasure's is the record id's digest. */
-  keys: readonly string[];
+  /** All of it in one digest, which any withdrawal changes, and the end of one; undefined for nothing. */
+  digest: string | undefined;
   erasures: Erasures;
   /** The sources withheld from copies, and those of which only what was derived is. */
   sources: ReadonlySet<string>;
@@ -131,11 +132,12 @@ async function withdrawnNow(sql: Sql): Promise<Withdrawn> {
       : {
           id,
           derived,
-          key: sha256Hex(`${derived ? "derived" : "source"} ${id} ${since.toISOString()}`),
+          key: `${derived ? "derived" : "source"} ${id} ${since.toISOString()}`,
         },
   );
+  const keys = [...erasures.keys, ...sources.map(({ key }) => key)];
   return {
-    keys: [...erasures.keys, ...sources.map(({ key }) => key)],
+    digest: keys.length === 0 ? undefined : sha256Hex(keys.sort().join("\n")),
     erasures,
     sources: new Set(sources.filter((s) => !s.derived).map((s) => s.id)),
     derived: new Set(sources.filter((s) => s.derived).map((s) => s.id)),
@@ -160,40 +162,61 @@ const RECONCILE_ATTEMPTS = 3;
 /**
  * Takes what was withdrawn (see {@link withdrawnNow}) out of the archive files
  * kept in `dir`, and brings the stable names and the listing peers go by
- * (`archive_file`) to what is there. A withdrawal is noted as applied last, in
- * the transaction that lists the files again, once every name a file is served
- * under, its contents and the listing were checked, and only if nothing else was
- * withdrawn since: a run cut short at any point is begun again by the next one.
- * Once noted it costs no later run a look into the files. Returns how many
- * rows went.
+ * (`archive_file`) to what is there. Each file is noted last (`archive_erasure`),
+ * with all that was withdrawn by then, in the transaction that lists the files
+ * again, once every name it is served under, its contents and the listing were
+ * checked, and only if nothing else was withdrawn since: a run cut short at any
+ * point is begun again by the next one. A file so noted costs no later run a look
+ * into it until more is withdrawn, and one that is not, as after a backup of the
+ * directory or of the database was restored, is looked into. Returns how many rows
+ * went.
  */
 export function pruneWithdrawnArchives(sql: Sql, dir: string): Promise<number> {
   return exclusively(dir, () => reconcileArchives(sql, dir));
 }
 
-async function reconcileArchives(sql: Sql, dir: string): Promise<number> {
+/** The files of a build, which hold nothing that was withdrawn at `restrictedRevision`. */
+interface Built {
+  names: readonly string[];
+  restrictedRevision: number;
+}
+
+async function reconcileArchives(sql: Sql, dir: string, built?: Built): Promise<number> {
   await removeLeftovers(dir);
   let rows = 0;
   for (let attempt = 1; attempt <= RECONCILE_ATTEMPTS; attempt++) {
     const { restrictedRevision } = await readInstanceRevision(sql);
     const withdrawn = await withdrawnNow(sql);
-    const noted = new Set(
-      (await sql<{ key: string }[]>`SELECT key FROM conditions.archive_erasure`).map((r) => r.key),
-    );
-    if (withdrawn.keys.some((key) => !noted.has(key))) {
-      const freed = await freeArchives(dir, fateOf(withdrawn));
+    const noteOf = (state = "") => sha256Hex(`${withdrawn.digest} ${state}`);
+    if (withdrawn.digest !== undefined) {
+      const noted = new Set(
+        (await sql<{ key: string }[]>`SELECT key FROM conditions.archive_erasure`).map(
+          (row) => row.key,
+        ),
+      );
+      const states = await archiveStates(dir);
+      const clean = built?.restrictedRevision === restrictedRevision ? built.names : [];
+      const freed = await freeArchives(
+        dir,
+        fateOf(withdrawn),
+        (names) =>
+          names.some((name) => clean.includes(name)) ||
+          names.every((name) => noted.has(noteOf(states.get(name)))),
+      );
       rows += freed.rows;
       if (!freed.whole) return rows;
     }
     await alignLatest(dir);
     const files = await listingOf(dir);
+    const states = withdrawn.digest === undefined ? [] : (await archiveStates(dir)).values();
+    const notes = [...states].map(noteOf);
     const settled = await sql.begin(async (tx) => {
       if (!(await stillAt(tx, restrictedRevision))) return false;
       await list(tx, files);
-      await tx`DELETE FROM conditions.archive_erasure WHERE key <> ALL(${withdrawn.keys as string[]})`;
+      await tx`DELETE FROM conditions.archive_erasure WHERE key <> ALL(${notes}::text[])`;
       await tx`
         INSERT INTO conditions.archive_erasure (key)
-        SELECT unnest(${withdrawn.keys as string[]}::text[]) ON CONFLICT DO NOTHING`;
+        SELECT unnest(${notes}::text[]) ON CONFLICT DO NOTHING`;
       return true;
     });
     if (settled) return rows;
@@ -328,7 +351,7 @@ export async function buildDailyArchive(
   const registry = deps.registry ?? productionRegistry();
   const build = async () => {
     await mkdir(dir, { recursive: true });
-    const result = await buildCurrent(sql, dir, registry, nowIso);
+    const { result, built } = await buildCurrent(sql, dir, registry, nowIso);
     for (const cls of ARCHIVE_CLASSES) {
       coreLog.info(`[archive] wrote ${result[cls].path} (${result[cls].bytes} bytes)`);
     }
@@ -338,7 +361,7 @@ export async function buildDailyArchive(
       coreLog.error(`[archive] failed to remove old nights from ${dir}`, err);
     }
     try {
-      await reconcileArchives(sql, dir);
+      await reconcileArchives(sql, dir, built);
     } catch (err) {
       coreLog.error(`[archive] failed to take withdrawn records out of ${dir}`, err);
     }
@@ -361,7 +384,7 @@ async function buildCurrent(
   dir: string,
   registry: Registry,
   now: string,
-): Promise<ArchiveBuildResult> {
+): Promise<{ result: ArchiveBuildResult; built: Built }> {
   for (let attempt = 1; ; attempt++) {
     const temporary: string[] = [];
     try {
@@ -395,12 +418,13 @@ async function buildCurrent(
         }
       });
       await putInPlace(sql, dir, files, restrictedRevision);
-      return Object.fromEntries(
+      const result = Object.fromEntries(
         files.map(({ recordClass, fileName, bytes }) => [
           recordClass,
           { path: path.join(dir, fileName), bytes },
         ]),
       ) as ArchiveBuildResult;
+      return { result, built: { names: files.map((f) => f.fileName), restrictedRevision } };
     } catch (err) {
       await Promise.all(temporary.map((t) => rm(t, { force: true }).catch(() => {})));
       if (!(err instanceof ArchiveOutdated) || attempt === BUILD_ATTEMPTS) throw err;

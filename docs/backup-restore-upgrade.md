@@ -195,7 +195,7 @@ SELECT conditions.grant_consumer_roles();
 docker compose run --rm --no-deps federation node dist/admin.js blocked
 ```
 
-Replace `blocked` with `block <instanceId>`, `unblock <instanceId>` or `erase <situation|feature|offer> <recordId>` for each decision. Check `blocked` again. Expect `erased` or `already erased` for each [erasure](federation-gdpr.md), or the peers whose copies were erased. Choose the [origin of a source](federation-onboarding.md#choose-or-switch-the-origin-of-a-source) again if it changed after the backup. Resolve `not found` against the log and retained copies.
+Replace `blocked` with `block <instanceId>`, `unblock <instanceId>` or `erase <situation|feature|offer> <recordId>` for each decision. Check `blocked` again. Each [erasure](federation-gdpr.md#erase-and-verify) answers what was deleted, or that nothing was held and the record is kept out from now on. Replay each `lift <recordId>` too. Choose the [origin of a source](federation-onboarding.md#choose-or-switch-the-origin-of-a-source) again if it changed after the backup. Check the ID against the log when nothing was held.
 
 **Reporter keys.** Repeat [manual reporter deletions](crowd-reporting-limitations.md#retention-and-deletion) separately. Deleting a reporter leaves any block in place. To replay a block or unblock, enter `\prompt 'Reporter key ID: ' reporter_id` in interactive `psql` and supply the verified key ID. Repeat this for each decision.
 
@@ -228,15 +228,9 @@ Check the returned key and status before issuing `COMMIT;`. An absent reporter n
 
 Federation advertises files from `conditions.archive_file` without checking the disk. Restoring the database also restores that index, even if you lost every file. Keep the files private and [compare the four dated files with the index](archive.md#nightly-build).
 
-If files are missing, you cannot verify the set or you plan to run without an archive, run `DELETE FROM conditions.archive_file;` as `openconditions_ingest` on the **restored target only**. This withdraws the manifest until a successful build replaces it. It does nothing to copies on disk or at mirrors. With `ARCHIVE_CRON=off`, no build will run. Erasures still rewrite the files that are there.
+If files are missing, you cannot verify the set or you plan to run without an archive, run `DELETE FROM conditions.archive_file;` as `openconditions_ingest` on the **restored target only**. This withdraws the manifest until a successful build replaces it. It does nothing to copies on disk or at mirrors. With `ARCHIVE_CRON=off`, no build will run.
 
-The database can also mark an erasure complete while an older file still contains the record. Clear the rewrite markers on the restored target so the next build checks again.
-
-```sql
-DELETE FROM conditions.archive_erasure;
-```
-
-The [nightly build](archive.md#nightly-build) checks only erasures still in force and dated files up to each erasure's day. Check retained nights, aliases and mirrors against your log. Withhold any copy that still contains erased data.
+When ingest starts, it looks into every file it has not checked in this state, and takes out the [erased records](archive.md#erasures) the restored database knows of. So replay the later erasures first. It lists the files again afterwards. Mirrors are yours to check against your log. Withhold any copy that still contains erased data.
 
 #### Restore local state and check the provider cooldown
 
@@ -278,7 +272,7 @@ Restore the latest trusted registry cache or [re-establish trust](federation-onb
 ### 4. Verify privately before reopening
 
 1. Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). Wait for `GET /status` to report healthy. Ingest runs migrations and refreshes the other roles' grants. Check the provider accounts with `instance credentials`. A provider may have replaced a refresh token since the backup. [Log in again](credentials.md#log-in-to-an-account) where needed.
-2. Start the heavy-feeds process and contributions if used, still privately. Check a known record and a successful poll as in [the rehearsal](#rehearsing-a-restore). Check that erased content and reporter data have not returned. A read by ID may still serve a tombstone without the erased content.
+2. Start the heavy-feeds process and contributions if used, still privately. Check a known record and a successful poll as in [the rehearsal](#rehearsing-a-restore). Check that erased content and reporter data have not returned. A read by ID answers 404 for an erased record.
 3. Before starting federation, [verify the four indexed files](archive.md#nightly-build) and all erasures in private. If rebuilding, wait for the job and check its logs for failed writes or erasure rewrites. To run without an archive, disable the job, confirm `conditions.archive_file` is empty and keep distribution off. Readers of the public outbox then have no snapshot for older changes.
 4. Once these checks pass, start federation if used. Verify the new journal epoch in the logs before allowing peer traffic. Restore the public routes and archive distribution only for verified data. Check that peers read your sources again as described in the [federation guide](federation-onboarding.md#restoring-or-moving-the-database).
 
@@ -300,7 +294,7 @@ Take the steps in this order. Until you resume the instance, it contacts no publ
    The command refuses a database or volume that holds anything, a damaged file, another instance's file and a wrong key. It prints what to supply again. If the instance had pinned an importer release that the image does not carry, add `--bundle` with [its bundle](importer-releases.md#get-a-release).
 
 4. **Start primary ingest.** `GET /status` answers with `"recovery": "held"` and every other request with HTTP 503. Contributions and federation wait and report no health yet.
-5. **Repeat what was decided after the export**, from your log. Use `instance deny <feed>` and `instance credentials revoke <account>`. For each erased record run `instance setup erased <record id>`, which keeps copies of it from coming back through peers. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
+5. **Repeat what was decided after the export**, from your log. Use `instance deny <feed>` and `instance credentials revoke <account>`. For each erased record run `instance setup erased <record id>`, which keeps it out whether a feed or a peer brings it. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
 6. **Supply what the export could not hold.** Log in to the accounts it listed and set the deployment's credentials, tokens and federation peers again.
 7. **Resume.** The two options are your confirmation of steps 1 and 5, which nothing else can check.
 

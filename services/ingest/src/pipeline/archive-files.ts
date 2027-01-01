@@ -122,14 +122,29 @@ export interface FreedFiles {
 }
 
 /**
- * Has `fate` decide of every row of every archive file in `dir`, whatever name
- * it goes by: each file is read once for all its names, and a rewritten one is
- * read back before it takes them over one by one. One that cannot be read or
- * rewritten may hold what has to go, and is served as it is, so it goes whole.
+ * Each archive file in `dir` by its name, with what tells its contents from any
+ * it had under that name before: a file put back from a backup is another one.
+ */
+export async function archiveStates(dir: string): Promise<Map<string, string>> {
+  const states = new Map<string, string>();
+  for (const { name } of await archiveNames(dir)) {
+    const { size, mtimeMs } = await stat(path.join(dir, name));
+    states.set(name, `${name} ${size} ${mtimeMs}`);
+  }
+  return states;
+}
+
+/**
+ * Has `fate` decide of every row of the archive files in `dir`, whatever name
+ * each goes by, but of those known to be `free`: each file is read once for all
+ * its names, and a rewritten one is read back before it takes them over one by
+ * one. One that cannot be read or rewritten may hold what has to go, and is
+ * served as it is, so it goes whole.
  */
 export async function freeArchives(
   dir: string,
   fate: (row: ArchiveRow) => ArchiveRowFate,
+  free: (names: readonly string[]) => boolean,
 ): Promise<FreedFiles> {
   const files = new Map<string, { cls: RecordClass; names: string[] }>();
   for (const { name, cls } of await archiveNames(dir)) {
@@ -141,6 +156,7 @@ export async function freeArchives(
   }
   const freed: FreedFiles = { rows: 0, whole: true };
   for (const { cls, names } of files.values()) {
+    if (free(names.map((file) => path.basename(file)))) continue;
     const [file, ...others] = names as [string, ...string[]];
     const temp = temporaryName(file);
     try {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { recordErasure, scanRecords } from "@openconditions/core/server";
@@ -258,7 +258,7 @@ describe("nightly static archive", () => {
     }
   }, 60_000);
 
-  it("applies each erasure to the kept files once, not every night it stays in force", async () => {
+  it("looks into a kept file once for what was erased, and again only when it is another file", async () => {
     await writeSituations(sql, "de-autobahn-events", [
       situationDraft("kept"),
       situationDraft("erased"),
@@ -274,12 +274,19 @@ describe("nightly static archive", () => {
       await erase("erased", "2026-09-07T09:00:00Z");
       expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);
 
-      // Noted as applied, it is not looked for again: a file that holds it all the same stays as it is.
+      // Nobody reads what was noted: one spoilt without a trace would be removed.
       const pruned = await readFile(dated);
-      await writeFile(dated, unpruned);
+      const second = new Date("2026-09-07T10:00:00Z");
+      await utimes(dated, second, second);
       expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
-      expect(await readIds(dated)).toHaveLength(3);
-      await writeFile(dated, pruned);
+      await writeFile(dated, Buffer.alloc(pruned.length));
+      await utimes(dated, second, second);
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
+      expect(await readFile(dated)).toHaveLength(pruned.length);
+
+      await writeFile(dated, unpruned);
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);
+      expect(await readIds(dated)).toHaveLength(2);
 
       await erase("later", "2026-09-08T11:00:00Z");
       expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);

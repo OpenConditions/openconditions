@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRecordArchive } from "@openconditions/publishers";
@@ -99,7 +99,8 @@ async function expectFreed(): Promise<void> {
       bytes: file.length,
     });
   }
-  expect(await sql`SELECT 1 FROM conditions.archive_erasure`).toHaveLength(1);
+  // Two nights and the latest of each class.
+  expect(await sql`SELECT 1 FROM conditions.archive_erasure`).toHaveLength(12);
 }
 
 describe("an erasure and the archive files kept from earlier nights", () => {
@@ -140,6 +141,23 @@ describe("an erasure and the archive files kept from earlier nights", () => {
     // Two nights' files and the stable name of one of them, which takes a link and a rename.
     expect(changes).toBe(4);
   }, 120_000);
+
+  it("looks again into a file put back from a backup, and into no other", async () => {
+    await night("2026-09-07");
+    const name = join(dir, "archive-situation-2026-09-07.parquet");
+    const older = await readFile(name);
+    await erase();
+    await night("2026-09-08");
+    await expectFreed();
+    const before = disk.changes;
+    await pruneWithdrawnArchives(sql, dir);
+    expect(disk.changes).toBe(before);
+
+    await writeFile(name, older);
+    expect(await pruneWithdrawnArchives(sql, dir)).toBe(2);
+    expect(disk.changes).toBe(before + 1);
+    await expectFreed();
+  });
 
   it("keeps an archive that was being built from being installed with the record", async () => {
     await night("2026-09-07");

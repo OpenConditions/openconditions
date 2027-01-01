@@ -818,12 +818,12 @@ export const federationTombstone = conditionsSchema.table(
 );
 
 /**
- * The withdrawals every kept archive file was verified to be free of, each
- * keyed by a digest (an erased record's id, a withheld source and when it was
- * withheld), so a night reads the files again only for one that is not noted.
- * Noted last, once every name a file is served under was checked. Kept in the
- * database, not beside the files, because the archive directory is served as it
- * is.
+ * The archive files that were verified to be free of everything withdrawn, each
+ * keyed by a digest of the file (its name, size and time) and of what had been
+ * withdrawn by then, so a file is read again only once more is, or another took
+ * its place. Noted last, once every name a file is served under was checked. Kept
+ * in the database, not beside the files, because the archive directory is served
+ * as it is.
  */
 export const archiveErasure = conditionsSchema.table("archive_erasure", {
   key: text("key").primaryKey(),
