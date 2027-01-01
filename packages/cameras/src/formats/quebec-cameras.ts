@@ -65,7 +65,8 @@ export function parseQuebecCameras(
       const value = text(key);
       return value === undefined ? [] : [{ lang, text: value }];
     });
-    const road = text("NumeroRoute");
+    // Five digits with leading zeros: autoroute 540 is written 00540.
+    const road = text("NumeroRoute")?.replace(/^0+(?=\d)/, "");
     const draft = cameraDraft(
       feed,
       { fetchedAt: ctx.fetchedAt, out },

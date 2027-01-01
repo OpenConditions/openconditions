@@ -24,7 +24,7 @@ describe("Québec metadata inventory", () => {
       location: {
         geometry: { coordinates: [-71.35488, 46.78853] },
         geometryOrigin: "source",
-        roads: [{ ref: "00540" }],
+        roads: [{ ref: "540" }],
       },
       provenance: { recordId: "3998", sourceFormat: "quebec-cameras" },
       description: [
