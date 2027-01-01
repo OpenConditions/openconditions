@@ -236,7 +236,7 @@ export interface SiteInput {
   hubOperatorId?: string;
   images?: ImageInput[];
   /** A tariff as the publisher wrote it, where it is not broken into priced elements. */
-  tariffText?: string;
+  tariffText?: string | readonly TextInput[];
   notes?: string;
   /** The language of `notes`, where the source states it apart from the site's. */
   notesLang?: string;
@@ -640,7 +640,8 @@ export function siteDraft(feed: ChargingFeed, input: SiteInput, fetchedAt: strin
   const images = imagesOf(input.images);
   const brand = clean(input.brand);
   const website = webUrl(input.website);
-  const tariffText = text(input.tariffText);
+  const tariffText =
+    typeof input.tariffText === "string" ? text(input.tariffText) : namesOf(input.tariffText);
   const openingHoursText = text(input.openingHoursText);
   const hotline = clean(input.hotline);
   const directions = texts(input.directions);

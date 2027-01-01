@@ -192,6 +192,32 @@ export function unreadableTariff(tariff: OcpiTariff): boolean {
   return elementsOf(tariff) === null;
 }
 
+/** A number in a text, with what stands right before and after it. */
+const NUMBER = /(?:([€£$]|\p{L}{2,3}) ?)?(\d+(?:[.,]\d+)?)(?: ?([€£$]|\p{L}{2,3})(?!\p{L}))?/gu;
+const CURRENCY_SIGNS: ReadonlySet<string> = new Set(["€", "£", "$", "kr", "zł"]);
+
+/**
+ * Whether a tariff prices everything at nothing while its text names an
+ * amount ("0.23 EUR + spot"): the price stands in the text alone, and an
+ * offer of the elements would call the charge free.
+ */
+export function pricedInText(tariff: OcpiTariff): boolean {
+  const money = (sign: string | undefined) =>
+    sign !== undefined &&
+    (CURRENCY_SIGNS.has(sign.toLowerCase()) || sign.toUpperCase() === tariff.currency);
+  const prices = tariff.elements.flatMap((e) => e.price_components.map(({ price }) => price));
+  return (
+    prices.length > 0 &&
+    prices.every((price) => price === 0) &&
+    (tariff.tariff_alt_text ?? []).some(({ text }) =>
+      [...(text ?? "").matchAll(NUMBER)].some(
+        ([, before, amount, after]) =>
+          Number(amount?.replace(",", ".")) > 0 && (money(before) || money(after)),
+      ),
+    )
+  );
+}
+
 /** What `tax_included` says of the prices: they include tax, exclude it, or no tax applies. */
 const TAX_INCLUDED: ReadonlyMap<string, boolean | null> = new Map([
   ["YES", true],

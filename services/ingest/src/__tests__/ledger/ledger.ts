@@ -778,7 +778,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
         status: "ocpi/digitraffic-statuses.json",
         tariffs: "ocpi/digitraffic-tariffs.json",
       },
-      gives: { features: 5, observations: 8, offers: 2 },
+      // A third tariff has its price in its text alone.
+      gives: { features: 5, observations: 8, offers: 1 },
     },
     status: { payloads: { status: "ocpi/digitraffic-statuses.json" }, gives: { observations: 8 } },
   },

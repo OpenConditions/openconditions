@@ -67,7 +67,7 @@ import {
   statusIsLive,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader } from "../status.js";
-import { tariffDraft, tariffUnreadValues, unreadableTariff } from "../tariff.js";
+import { pricedInText, tariffDraft, tariffUnreadValues, unreadableTariff } from "../tariff.js";
 
 /** The live state a status payload gives an EVSE, by uid. */
 export interface EvseState {
@@ -558,6 +558,8 @@ export function mapOcpi(
     for (const capability of connectorCapabilities) if (!PLUG_AND_CHARGE.has(capability)) unread();
 
     const offered = new Set<string>();
+    // The prices only a text gives, by its language: no offer can state them.
+    const priceTexts = new Map<string, Set<string>>();
     for (const source of tariffs.values()) {
       const tariff = source.read();
       const barred = withheld(tariff.source, input.sources);
@@ -569,6 +571,11 @@ export function mapOcpi(
       if (barred) continue;
       if (unreadableTariff(tariff)) {
         unreadable.add(source);
+        continue;
+      }
+      if (pricedInText(tariff)) {
+        for (const { lang, text } of displayTexts(tariff.tariff_alt_text))
+          priceTexts.set(lang, (priceTexts.get(lang) ?? new Set()).add(text));
         continue;
       }
       const offer = tariffDraft(feed, stationId, zonedTariff(tariff, zone), {
@@ -661,6 +668,7 @@ export function mapOcpi(
       ...(amenities.length === 0 ? {} : { amenities }),
       ...(images.length === 0 ? {} : { images }),
       ...(energyMix === undefined ? {} : { energyMix }),
+      tariffText: [...priceTexts].map(([lang, texts]) => ({ lang, text: [...texts].join("\n") })),
       ...(loc.help_phone === undefined ? {} : { hotline: loc.help_phone }),
       ...(directions.length === 0 ? {} : { directions }),
       ...(relatedLocations.length === 0 ? {} : { relatedLocations }),

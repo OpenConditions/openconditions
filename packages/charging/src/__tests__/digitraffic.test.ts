@@ -14,10 +14,10 @@ const digitrafficPayloads = () => ({
   tariffs: [ocpiFixture("digitraffic-tariffs.json")],
 });
 
-function parse(): ParseOutput {
+function parse(over: Partial<ReturnType<typeof digitrafficPayloads>> = {}): ParseOutput {
   const out = chargingReaders["digitraffic"]!.parse(
     catalogFeed("fi-digitraffic-charging"),
-    digitrafficPayloads(),
+    { ...digitrafficPayloads(), ...over },
     parseContext(FETCHED),
   );
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
@@ -59,9 +59,29 @@ describe("digitraffic", () => {
     ).toEqual([
       "oc:offer:fi-digitraffic-charging:FI*TSL*1d7c95f5-5924-461e-9d99-ae5396eab63c:e81d652e-a5c7-439c-b0ff-e12fb621e0ce",
     ]);
-    expect(out.offers.map((o) => o["id"])).toContain(
-      "oc:offer:fi-digitraffic-charging:FI*WTY*347:FI%2AWTY%2AE13355%2A1-tariff",
-    );
+  });
+
+  test("Digitraffic: a tariff of nothing whose text names an amount is no free charge", () => {
+    const wattery = (text: string) => {
+      const doc = JSON.parse(ocpiFixture("digitraffic-tariffs.json").toString("utf8"));
+      const tariff = JSON.stringify(doc).replace("Price: 0.23 EUR + spot", text);
+      const out = parse({ tariffs: [Buffer.from(tariff)] });
+      const site = out.features.find((f) => String(f["id"]).endsWith(":FI*WTY*347"));
+      return {
+        tariffText: (site?.["details"] as { tariffText?: unknown } | undefined)?.tariffText,
+        offers: out.offers.filter((o) => String(o["id"]).includes(":FI*WTY*347:")).length,
+        refs: components(site).some((c) => "tariffRefs" in c.details),
+      };
+    };
+    for (const text of ["Price: 0.23 EUR + spot", "0,23 €/kWh", "EUR 12 per session"])
+      expect(wattery(text), text).toEqual({
+        tariffText: [{ lang: "fi", text }],
+        offers: 0,
+        refs: false,
+      });
+    // No amount beside a currency, or an amount of nothing.
+    for (const text of ["Ilmainen", "Free for 30 min", "0.00 EUR"])
+      expect(wattery(text), text).toEqual({ tariffText: undefined, offers: 1, refs: true });
   });
 
   test("Digitraffic: Tesla's congestion fee, whose conditions this feed leaves out, claims none", () => {
