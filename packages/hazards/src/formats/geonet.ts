@@ -289,15 +289,19 @@ export function geonetFeatures(body: Buffer): Rec[] {
     return raw;
   });
 }
-const featureKey = (f: Rec): string => {
-  const p = obj(f["properties"]);
-  return JSON.stringify([
-    pointGeometry(f["geometry"])?.coordinates ?? null,
-    ...["publicID", "time", "depth", "magnitude", "mmi", "locality", "quality"].map(
-      (k) => p[k] ?? null,
-    ),
-  ]);
-};
+// Compare parsed instants at source precision. Detail and history can spell
+// the same instant with a different number of trailing fractional zeroes.
+function featureDifferences(a: Rec, b: Rec): string[] {
+  const x = obj(a["properties"]);
+  const y = obj(b["properties"]);
+  const fields = ["publicID", "depth", "magnitude", "mmi", "locality", "quality"].filter(
+    (k) => (x[k] ?? null) !== (y[k] ?? null),
+  );
+  if (ticks(String(x["time"])) !== ticks(String(y["time"]))) fields.push("time");
+  const point = (f: Rec) => JSON.stringify(pointGeometry(f["geometry"])?.coordinates ?? null);
+  if (point(a) !== point(b)) fields.push("geometry");
+  return fields;
+}
 const millisecondBucket = (t: string) => /\.\d{3}Z$/.test(t);
 
 /** Undated current detail must match the newest history solution before inheriting its clock. */
@@ -322,29 +326,27 @@ export function geonetRevision(detail: Rec, history: readonly Rec[], fetchedAt: 
   });
   const newest = dated[0];
   if (!newest) {
-    if (applicable.some((f) => featureKey(f) !== featureKey(detail)))
+    if (applicable.some((f) => featureDifferences(f, detail).length > 0))
       throw new Error("Incomparable GeoNet history");
     return detail;
   }
   const t = obj(newest["properties"])["modificationTime"];
-  if (
-    dated.some(
-      (f) =>
-        ticks(String(obj(f["properties"])["modificationTime"])) === ticks(String(t)) &&
-        featureKey(f) !== featureKey(newest),
-    )
-  )
-    throw new Error("Conflicting GeoNet history clock");
+  for (const f of dated) {
+    if (ticks(String(obj(f["properties"])["modificationTime"])) !== ticks(String(t))) break;
+    const differences = featureDifferences(f, newest);
+    if (differences.length > 0)
+      throw new Error(`Conflicting GeoNet history clock (${differences.join(", ")})`);
+  }
   if (
     obj(detail["properties"])["modificationTime"] === undefined &&
-    featureKey(detail) !== featureKey(newest)
+    featureDifferences(detail, newest).length > 0
   )
     throw new Error("Current GeoNet detail/history conflict");
   if (
     applicable.some(
       (f) =>
         obj(f["properties"])["modificationTime"] === undefined &&
-        featureKey(f) !== featureKey(newest),
+        featureDifferences(f, newest).length > 0,
     )
   )
     throw new Error("Incomparable GeoNet history");

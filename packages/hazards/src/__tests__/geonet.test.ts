@@ -409,6 +409,15 @@ it("omits a magnitude with absent type but rejects a supplied invalid type", () 
   ).toThrow();
 });
 
+it("compares origin instants without discarding submillisecond disagreements", () => {
+  const detail = newest();
+  const copy = newest();
+  props(copy)["time"] = "2026-11-06T20:03:41.541000Z";
+  expect(geonetRevision(detail, [copy], AT)).toEqual(detail);
+  props(copy)["time"] = "2026-11-06T20:03:41.541001Z";
+  expect(() => geonetRevision(detail, [copy], AT)).toThrow("Conflicting GeoNet history clock");
+});
+
 it("rejects conflicting history ties with equivalent clock spellings", () => {
   const a = newest(),
     b = newest();
