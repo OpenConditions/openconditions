@@ -305,6 +305,7 @@ export const feedLine = ({ id, state, role, credentials, disabled }: FeedView): 
 export const feedDetailLines = (feed: FeedDetail): string[] => [
   feedLine(feed),
   ...line("name", feed.name),
+  ...line("version", feed.version),
   ...line("review", feed.review),
   ...(feed.changes ?? []).flatMap(({ field, was, now }) =>
     line("changed", `${field}: ${text(was)} -> ${text(now)}`),

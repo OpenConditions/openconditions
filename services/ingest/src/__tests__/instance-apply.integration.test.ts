@@ -257,7 +257,19 @@ describe("what a change takes away", () => {
         FROM conditions.source WHERE id = ${IRVE}`;
     expect(source?.["redistribute"]).toBe("no");
     // Repeating the request repeats nothing: it is told what came of it, as is whoever asks later.
-    expect(await t.operations.apply({ ...WHO, change, expected: preview })).toEqual(decision);
+    const consent = {
+      code: {
+        publisher: "Test importers",
+        digests: preview.release!.code.map(({ digest }) => digest),
+      },
+      ...(preview.capacity?.uncertain.length ? { uncertainCost: true as const } : {}),
+    };
+    await expect(t.operations.apply({ ...WHO, change, expected: preview })).rejects.toThrow(
+      /cannot be repeated/,
+    );
+    expect(await t.operations.apply({ ...WHO, change, expected: preview, ...consent })).toEqual(
+      decision,
+    );
     expect(await t.operations.decision(preview.digest)).toEqual(decision);
   });
 
@@ -268,18 +280,23 @@ describe("what a change takes away", () => {
     await t.operations.import(await t.publisher.publish(release), WHO);
     const change = { release: { digest: release.digest }, feeds: { [MINETUR]: null } };
     const expected = await t.operations.preview(change);
-    const request = { ...WHO, change, expected };
-    let found: [Decision | undefined, Decision] | undefined;
+    const request = {
+      ...WHO,
+      change,
+      expected,
+      code: {
+        publisher: "Test importers",
+        digests: expected.release!.code.map(({ digest }) => digest),
+      },
+    };
+    let meanwhile: Decision | undefined;
     t.ctx.importers = tryingRunner(new Map(), async () => {
       // As another command, or the same one sent again, sees it meanwhile.
-      found ??= [
-        await t.operations.decision(expected.digest),
-        await t.operations.apply({ ...request }),
-      ];
+      meanwhile = await t.operations.decision(expected.digest);
+      await expect(t.operations.apply(request)).rejects.toThrow(/cannot be repeated/);
     });
     const decision = await t.apply(change);
     expect(decision).toMatchObject({ outcome: "committed", baseRevision: 2, revision: 4 });
-    const [meanwhile, repeated] = found!;
     expect(meanwhile).toMatchObject({
       ...WHO,
       outcome: "restricted",
@@ -287,7 +304,6 @@ describe("what a change takes away", () => {
       result: { restricted: [{ id: MINETUR }] },
     });
     expect(blockersOf(meanwhile!)).toMatchObject([{ code: "undecided" }]);
-    expect(repeated).toEqual(meanwhile);
     // One decision, one record.
     expect(
       await t.sql`SELECT outcome FROM conditions.instance_decision WHERE preview = ${expected.digest}`,

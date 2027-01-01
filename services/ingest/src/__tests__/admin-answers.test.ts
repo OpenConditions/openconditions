@@ -87,8 +87,6 @@ it("passes explicit cost acceptance to apply and reports which costs were accept
   const uncertainCost = ["No measurement for this feed"];
   const call = serve({
     requestFingerprint: sha256Hex,
-    applied: async () => undefined,
-    rememberApply: async () => {},
     apply: async (request: { uncertainCost?: true }) => ({
       ...decision,
       action: "apply",

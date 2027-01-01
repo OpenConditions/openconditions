@@ -109,6 +109,8 @@ export interface CommitRecord extends Actor {
   baseRevision: number;
   /** The digest of the preview that was decided on. */
   preview?: string;
+  /** Keyed proof of the original apply inputs. Kept out of the decision response. */
+  binding?: string;
   review: unknown;
   result: Readonly<Record<string, unknown>>;
 }

@@ -30,7 +30,7 @@ import type { Intake } from "../instance/intake.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
-import { readPlainFile } from "../releases/release.js";
+import { readPlainFile, sha256 } from "../releases/release.js";
 import { holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
 import { type Ask, askTerminal, readPipe } from "./ask.js";
 import { capacityLines } from "./capacity-text.js";
@@ -67,8 +67,9 @@ const USAGE = `usage: instance status
                       [--code-publisher <name> --code <digest>...]
                       [--accept-uncertain-cost]
        instance decision <token>
+       instance interrupt <token> --reason <text>
        instance pause <feed>... --reason <text>
-       instance resume <feed>... --reason <text>
+       instance resume <feed>=<version>... --reason <text>
        instance deny [--use <use>]... <feed>... --reason <text>
        instance repair --reason <text>
        instance export
@@ -237,8 +238,10 @@ function wholeNumber(option: string, value: string): number {
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
-async function readJson(path: string): Promise<unknown> {
-  const text = (await readPlainFile(path, MAX_FILE_BYTES)).toString("utf8");
+async function readJson(path: string, files: string[]): Promise<unknown> {
+  const bytes = await readPlainFile(path, MAX_FILE_BYTES);
+  files.push(sha256(bytes));
+  const text = bytes.toString("utf8");
   const errors: Parameters<typeof parseJsonc>[1] = [];
   const value: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
   if (errors.length > 0) throw new UsageError(`${path} is no JSON`);
@@ -302,13 +305,14 @@ async function changeFrom(
   values: Values,
   ctx: Awaited<ReturnType<typeof openInstance>>,
   operations: InstanceOperations,
-): Promise<{ change: Change; options: string[] }> {
+): Promise<{ change: Change; options: string[]; files: string[] }> {
+  const files: string[] = [];
   const basis = await readBasis(ctx);
   const offered = basis.installed?.catalog.feeds.map(({ id }) => id) ?? [];
   const base: Change =
     values.file === undefined
       ? {}
-      : await operations.changeOf((await readJson(values.file)) as ConfigurationFile);
+      : await operations.changeOf((await readJson(values.file, files)) as ConfigurationFile);
   const feeds: Record<string, FeedChange | null> = { ...base.feeds };
   const set = (id: string, part: FeedChange) => {
     // Settings alone accept no terms: an approval that ended stays ended.
@@ -370,7 +374,7 @@ async function changeFrom(
 
   const local: NonNullable<Change["local"]> = { ...base.local };
   for (const path of values.define ?? []) {
-    const feed = (await readJson(path)) as NonNullable<NonNullable<Change["local"]>[string]>;
+    const feed = (await readJson(path, files)) as NonNullable<NonNullable<Change["local"]>[string]>;
     local[operations.localId(feed)] = feed;
   }
   for (const id of values.undefine ?? []) local[id] = null;
@@ -392,7 +396,7 @@ async function changeFrom(
   };
   if (Object.keys(change).length === 0) throw new UsageError("name a change");
   const explicit: Values = { ...values, approve, retained, ...(digest ? { release: digest } : {}) };
-  return { change: retaining(change, retained), options: optionsOf(explicit) };
+  return { change: retaining(change, retained), options: optionsOf(explicit), files };
 }
 
 const quoted = (value: string) =>
@@ -636,20 +640,26 @@ async function dispatch(call: Invocation): Promise<number> {
         throw new UsageError("--preview takes the token a preview printed");
       const expected = expectedFrom(values.preview);
       const who = actorOf(values);
-      // Asked first: a request whose answer was lost must find it, whatever changed since.
-      const earlier = await operations.made(expected.digest);
-      if (earlier !== undefined) return decided(earlier);
-      const { change } = await changeFrom(values, ctx, operations);
+      const { change, files } = await changeFrom(values, ctx, operations);
+      if (values.code && !values["code-publisher"])
+        throw new UsageError("--code needs --code-publisher");
       const publisher = values["code-publisher"];
       return decided(
         await operations.apply({
           ...who,
           change,
+          intent: { cli: optionsOf(values), files },
           expected,
           ...(publisher === undefined ? {} : { code: { publisher, digests: values.code ?? [] } }),
           ...(values["accept-uncertain-cost"] ? { uncertainCost: true as const } : {}),
         }),
       );
+    }
+    case "interrupt": {
+      if (rest.length !== 1) throw new UsageError("interrupt takes one preview token");
+      const interrupted = await operations.interrupt(expectedFrom(rest[0] ?? ""), actorOf(values));
+      say(interrupted, () => verdictLines(interrupted));
+      return 0;
     }
     case "decision": {
       const found = await operations.decision(expectedFrom(rest[0] ?? "").digest);
@@ -662,7 +672,12 @@ async function dispatch(call: Invocation): Promise<number> {
     case "resume":
       return decided(
         await operations.resumeFeeds(
-          named(rest).map((id) => ({ id })),
+          named(rest).map((arg) => {
+            const match = /^([a-z0-9-]+)=(\d+\.\d+)$/.exec(arg);
+            if (!match?.[1] || !match[2])
+              throw new UsageError("resume takes <feed>=<version> from instance feeds <feed>");
+            return { id: match[1], version: match[2] };
+          }),
           actorOf(values),
         ),
       );

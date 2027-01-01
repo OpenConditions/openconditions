@@ -1,5 +1,6 @@
 import { coreLog, holdRestored, type SecretsKey } from "@openconditions/core/server";
 import type { DataUse, LocalFeed } from "@openconditions/ingest-framework";
+import { jcs, wellFormed } from "@openconditions/model";
 import {
   advanceInstanceRevision,
   lockInstanceRevision,
@@ -73,6 +74,7 @@ import {
   findDecision,
   findRequest,
   isInForce,
+  pendingActivation,
   RequestConflict,
   readDecisions,
   recordDecision,
@@ -87,6 +89,8 @@ import { type InstanceStatus, readInstanceStatus } from "./status.js";
 /** What an apply names: exactly what was previewed, and what is accepted with it. */
 export interface ApplyRequest extends Actor, Acceptance {
   change: Change;
+  /** Original inputs where the applied difference depends on current configuration. */
+  intent?: { cli: readonly string[]; files: readonly string[] } | { api: unknown };
   /** The preview's revision and digest. */
   expected: { revision: number; digest: string };
 }
@@ -115,18 +119,6 @@ export class InstanceOperations {
 
   claimRequest(name: string, fingerprint: string) {
     return claimRequest(this.ctx.sql, name, fingerprint);
-  }
-
-  /** An unnamed apply can be retried by preview only after it took effect. */
-  async applied(preview: string, fingerprint: string) {
-    const earlier = await this.made(preview);
-    if (earlier) await checkRequest(this.ctx.sql, preview, fingerprint);
-    return earlier;
-  }
-
-  async rememberApply(preview: string, fingerprint: string) {
-    await this.ctx.sql`
-      INSERT INTO conditions.instance_request (name, fingerprint) VALUES (${preview}, ${fingerprint})`;
   }
 
   status(): Promise<InstanceStatus> {
@@ -188,14 +180,17 @@ export class InstanceOperations {
   }
 
   /**
-   * Has paused feeds go on. That gives something back, so each may name the
+   * Has paused feeds go on. That gives something back, so each must name the
    * {@link FeedView.version} it was seen at: one that was paused again meanwhile,
    * or otherwise decided about, stays as it is, and {@link StalePreview} is thrown.
    */
-  resumeFeeds(feeds: readonly { id: string; version?: string }[], who: Actor): Promise<Decision> {
-    const seen = new Map(
-      feeds.flatMap(({ id, version }) => (version === undefined ? [] : [[id, version] as const])),
-    );
+  async resumeFeeds(
+    feeds: readonly { id: string; version: string }[],
+    who: Actor,
+  ): Promise<Decision> {
+    const seen = new Map(feeds.map(({ id, version }) => [id, version]));
+    if (!seen.size || seen.size !== feeds.length)
+      throw new InvalidChange("name each feed once with the version you saw");
     return this.#setPaused(
       feeds.map(({ id }) => id),
       false,
@@ -289,11 +284,23 @@ export class InstanceOperations {
     const { sql } = this.ctx;
     const change = parsed(request.change);
     const { digest, revision } = request.expected;
-    const earlier = await this.made(digest);
-    if (earlier !== undefined) {
-      // The API checks the full request before calling apply. A preview
-      // committed by a different attempt in the meantime is not its answer.
-      if (request.actor.startsWith("api:")) throw new RequestConflict();
+    const input = [
+      "apply",
+      request.actor,
+      request.reason,
+      request.request ?? null,
+      revision,
+      digest,
+      request.intent ?? change,
+      request.code ?? null,
+      request.uncertainCost ?? false,
+    ];
+    if (wellFormed(input) !== input) throw new InvalidChange("expected valid Unicode");
+    const binding = this.requestFingerprint(jcs(input));
+    const earlier = await findDecision(sql, digest);
+    if (earlier && isInForce(earlier)) {
+      if (pendingActivation(earlier)) throw new RequestConflict();
+      await checkRequest(sql, digest, binding);
       return earlier;
     }
 
@@ -318,6 +325,7 @@ export class InstanceOperations {
       action: actionOf(change),
       baseRevision: revision,
       preview: digest,
+      binding,
       review: reviewOfChange(first.preview),
     };
     const activated = await activate(this.ctx, {
@@ -393,10 +401,25 @@ export class InstanceOperations {
     return importGrant(this.ctx, checked(grantImportSchema, grant), who, pending);
   }
 
-  /** What a preview that was applied is answered with from then on; undefined while it may be applied. */
-  async made(preview: string): Promise<Decision | undefined> {
-    const decision = await findDecision(this.ctx.sql, preview);
-    return decision && isInForce(decision) ? decision : undefined;
+  /** Settle an interrupted activation. The original owner can no longer commit over it. */
+  async interrupt({ digest, revision }: ApplyRequest["expected"], who: Actor): Promise<Decision> {
+    return knownCommit(this.ctx.sql, async (tx) => {
+      const prior = await findDecision(tx, digest);
+      if (!prior || prior.baseRevision !== revision || !pendingActivation(prior))
+        throw new RequestConflict();
+      const result = prior.result as { blockers: { code: string }[] };
+      const blockers = result.blockers.map((blocker) =>
+        blocker.code === "undecided"
+          ? {
+              code: "preflight",
+              message: "An operator ended this activation. The restrictions remain in force.",
+              remedy: "Preview the remaining change again.",
+            }
+          : blocker,
+      );
+      const interruption = { actor: who.actor, reason: who.reason, at: new Date().toISOString() };
+      return recordDecision(tx, { ...prior, result: { ...result, blockers, interruption } }, prior);
+    });
   }
 
   /** What became of a preview that was applied, for whoever did not get the answer. */

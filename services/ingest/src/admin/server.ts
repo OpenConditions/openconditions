@@ -273,18 +273,12 @@ export function createAdminServer({
             if (request && binding) {
               const earlier = await operations.claimRequest(request, binding);
               if (earlier) return replay(route, earlier);
-            } else if (preview && binding) {
-              const earlier = await operations.applied(preview, binding);
-              if (earlier) return replay(route, earlier);
             }
             const result = await route.run(
               operations,
               { ...given, file, ...(signal ? { signal } : {}) },
               attempts,
             );
-            if (preview && !request && binding && (result as Decision).outcome !== "refused") {
-              await operations.rememberApply(preview, binding);
-            }
             return described(route, result);
           };
           if (route.response !== intakeSchema) return answer("");

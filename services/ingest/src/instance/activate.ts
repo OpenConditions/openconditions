@@ -60,7 +60,8 @@ export type Activated =
 const UNDECIDED: Blocker = {
   code: "undecided",
   message: "the rest of it was not decided: it was being tried, or whoever asked for it stopped",
-  remedy: "look again in a minute, then preview the change again",
+  remedy:
+    "check the decision again. If the owner stopped, use instance interrupt with the preview token",
 };
 
 /**

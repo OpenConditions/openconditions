@@ -329,7 +329,7 @@ export const attemptSchema = z
     state: z
       .enum(["decided", "running", "none"])
       .describe(
-        "decided: the recorded decision. running: work is under way here and any decision shown is already in force. none: no decision or local work is visible. The outcome is unknown. A delayed request can still arrive.",
+        "decided: the recorded decision. running: local work or an unsettled activation. Any restriction shown is in force. If the owner stopped, settle the activation on the host. none: no decision or local work is visible. The outcome is unknown. A delayed request can still arrive.",
       ),
     decision: decisionSchema.optional(),
   })
