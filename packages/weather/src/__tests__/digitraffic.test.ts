@@ -440,6 +440,14 @@ describe("digitraffic-weather", () => {
     expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
+  test("a station only its values describe is missing, and not gone, where they do not read", () => {
+    const answers = { ...payloads(), details: [] };
+    expect(parse(answers).featuresComplete).not.toBe(false);
+    const out = parse({ ...answers, status: [Buffer.from("<html>Service unavailable</html>")] });
+    expect(out.features.length).toBeLessThan(parse(answers).features.length);
+    expect(out.featuresComplete).toBe(false);
+  });
+
   test("the status-only parse writes the full parse's readings through its index", () => {
     const full = parse();
     expect(full.statusIndex?.get("1001")).toEqual([

@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -105,7 +106,7 @@ function normalizeXml(n: Node, inherited: Record<string, string>): Node {
       continue;
     }
     if (key.startsWith("@_")) {
-      const name = "@_" + expanded(key.slice(2), scope, true);
+      const name = `@_${expanded(key.slice(2), scope, true)}`;
       if (name in result) fail("duplicate expanded attribute");
       result[name] = value;
       continue;
@@ -253,6 +254,7 @@ function collection(body: Buffer): Node[] {
     matched = attr(root, "numberMatched");
   if (!/^\d+$/.test(returned) || returned !== matched || Number(returned) !== members.length)
     return fail("incomplete coverage member count");
+  accountFor(body);
   return members;
 }
 function point(n: Node, finnish = true): [number, number] {

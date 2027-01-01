@@ -5,10 +5,13 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readAnswer,
+  readList,
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
+  setAside,
 } from "@openconditions/ingest-framework/importer";
 import type { LIFECYCLES, LocalizedText } from "@openconditions/model";
 import { WEATHER_PROPERTIES } from "@openconditions/model-weather";
@@ -16,7 +19,6 @@ import type { WeatherReaderFeed } from "../feed-schema.js";
 import {
   instantOf,
   isRecord,
-  jsonOf,
   listOf,
   lonLat,
   numberOf,
@@ -148,11 +150,8 @@ interface Sample {
  * a position as unplaced, and one whose position is off the globe as malformed.
  */
 function stationsOf(feed: WeatherReaderFeed, body: Buffer, listed: Set<string>): Station[] {
-  const doc = jsonOf(body, "the weather station list");
-  if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-    throw new Error("the weather station list carries no features");
-  }
-  return doc["features"].flatMap((feature): Station[] => {
+  const features = readList(body, "the weather station list", "features");
+  return features.flatMap((feature): Station[] => {
     const props = isRecord(feature) ? feature["properties"] : undefined;
     const geometry = isRecord(feature) ? feature["geometry"] : undefined;
     const coordinates = isRecord(geometry) ? listOf(geometry["coordinates"]) : [];
@@ -253,22 +252,21 @@ function subdivisionOf(feed: WeatherReaderFeed, province: string | undefined): s
 function detailsOf(
   feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
+  unread: (body: Buffer) => void,
 ): Map<string, StationDetails> {
   const details = new Map<string, StationDetails>();
   for (const body of bodies) {
-    let doc: unknown;
+    let props: Record<string, unknown> | undefined;
     try {
-      doc = JSON.parse(body.toString("utf8"));
+      props = readAnswer(body, "the station", (doc) => {
+        const stated = isRecord(doc) ? doc["properties"] : undefined;
+        return isRecord(stated) && textOf(stated["id"]) !== undefined ? stated : undefined;
+      });
     } catch {
-      recordSkipped(feed.id, "malformed");
+      unread(body);
       continue;
     }
-    const props = isRecord(doc) ? doc["properties"] : undefined;
-    const id = isRecord(props) ? textOf(props["id"]) : undefined;
-    if (!isRecord(props) || id === undefined) {
-      recordSkipped(feed.id, "malformed");
-      continue;
-    }
+    const id = String(textOf(props["id"]));
     const names = isRecord(props["names"]) ? props["names"] : {};
     const road = roadAddressOf(props["roadAddress"]);
     const subdivision = subdivisionOf(feed, textOf(props["province"]));
@@ -299,29 +297,26 @@ function detailsOf(
  * station entry that is not an object or has no id is skipped as malformed;
  * a value without a sensor id or a numeric value is not one, and one with no
  * time it was measured at is skipped as malformed. A malformed
- * document fails the read, unless `tolerant`: the hourly full parse still has
- * its stations to write, so there the document is skipped as malformed and
- * the stations are read without values.
+ * document fails the read, unless `unread` takes it: the hourly full parse
+ * still has its stations to write, so there the document is skipped as
+ * malformed and the stations are read without values.
  */
 function samplesOf(
   feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
-  tolerant = false,
+  unread?: (body: Buffer) => void,
 ): Map<string, Sample[]> {
   const samples = new Map<string, Sample[]>();
   for (const body of bodies) {
-    let doc: unknown;
+    let stations: unknown[];
     try {
-      doc = jsonOf(body, "the weather station data document");
-      if (!isRecord(doc) || !Array.isArray(doc["stations"])) {
-        throw new Error("the weather station data document carries no stations");
-      }
+      stations = readList(body, "the weather station data document", "stations");
     } catch (error) {
-      if (!tolerant) throw error;
-      recordSkipped(feed.id, "malformed");
+      if (unread === undefined) throw error;
+      unread(body);
       continue;
     }
-    for (const station of doc["stations"]) {
+    for (const station of stations) {
       const id = isRecord(station) ? textOf(station["id"]) : undefined;
       if (!isRecord(station) || id === undefined) {
         recordSkipped(feed.id, "malformed");
@@ -580,19 +575,25 @@ export function parseDigitrafficWeather(
   const out = emptyParseOutput();
   const sites = payloads["sites"] ?? [];
   if (sites.length === 0) return out;
-  const details = detailsOf(feed, payloads["details"] ?? []);
-  const samples = samplesOf(feed, payloads["status"] ?? [], true);
+  // A station is written for what its details or its values say it measures, so
+  // one whose answer cannot be read may be missing without being gone.
+  const unread = (body: Buffer) => {
+    setAside(feed.id, body);
+    out.featuresComplete = false;
+  };
+  const details = detailsOf(feed, payloads["details"] ?? [], unread);
+  const samples = samplesOf(feed, payloads["status"] ?? [], unread);
   const index = new Map<string, StationSubject[]>();
   const listed = new Set<string>();
   const featureIds = new Set<string>();
   for (const station of sites.flatMap((body) => stationsOf(feed, body, listed))) {
     if (station.collectionStatus === RETIRED || index.has(station.id)) continue;
-    const unread =
+    const unknown =
       (station.state !== undefined && !Object.hasOwn(DEVICE_STATUS, station.state) ? 1 : 0) +
       (station.collectionStatus !== undefined && !Object.hasOwn(LIFECYCLE, station.collectionStatus)
         ? 1
         : 0);
-    recordSkipped(feed.id, "unknown_value", unread);
+    recordSkipped(feed.id, "unknown_value", unknown);
     const detail = details.get(station.id);
     const sensors = sensorsOf(detail, samples.get(station.id) ?? []);
     // A well-formed, placed station that nothing says what it measures: no

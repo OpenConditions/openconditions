@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ObservationRevision,
@@ -47,6 +48,7 @@ function collection(bodies: readonly Buffer[] | undefined): Record<string, unkno
   ) {
     throw new Error("SWOB incomplete collection");
   }
+  accountFor(body);
   const ids = new Set<string>();
   return doc["features"].map((f: unknown) => {
     if (

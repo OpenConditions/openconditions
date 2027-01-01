@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -40,12 +41,13 @@ interface Site {
 }
 /** The body is Latin-1; name and state occupy fixed forty-character columns. */
 export function dwdSites(body: Buffer): Map<string, Site> {
-  const lines = body
-    .toString("latin1")
-    .split(/\r?\n/)
-    .filter((s) => s.trim());
+  const text = body.toString("latin1");
+  const lines = text.split(/\r?\n/).filter((s) => s.trim());
   if (!lines[0]?.startsWith("Stations_id von_datum bis_datum"))
     throw new Error("DWD station header missing");
+  // Every row is as long as the one before, its last column padded with blanks.
+  if (!text.endsWith("\n") && (lines.at(-1)?.length ?? 0) < (lines.at(-2)?.length ?? 0))
+    throw new Error("DWD station table cut inside a row");
   const sites = new Map<string, Site>();
   for (const line of lines.slice(2)) {
     const m =
@@ -126,7 +128,10 @@ export function parseDwd(
     const metaBody = meta?.[0];
     if (meta?.length !== 1 || metaBody === undefined || !archives?.length)
       throw new Error(`DWD missing required ${role} role`);
+    // The host has walked the listings to the archives.
+    for (const listing of payloads[`${role}_listing`] ?? []) accountFor(listing);
     const sites = dwdSites(metaBody);
+    accountFor(metaBody);
     const fields = Object.entries(DWD_PRODUCTS[role].fields);
     for (const { id, from, until, free } of sites.values()) {
       if (!free) notFree.push(id);
@@ -163,6 +168,7 @@ export function parseDwd(
       const [entry] = entries;
       if (entries.length !== 1 || entry === undefined)
         throw new Error("DWD expected one measurement member");
+      accountFor(zip);
       const fileId = identity(/_(\d{5})\.txt$/.exec(entry.name)?.[1] ?? "");
       if (seen.has(fileId)) throw new Error("DWD duplicate station archive");
       seen.add(fileId);

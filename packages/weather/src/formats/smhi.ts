@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -55,6 +56,7 @@ function envelopes(bodies: readonly Buffer[], status: boolean): Map<string, Obj>
         throw new Error("SMHI invalid period");
     } else if (doc["valueType"] !== "SAMPLING") throw new Error("SMHI unsupported value type");
     docs.set(key, doc);
+    accountFor(body);
   }
   if (docs.size !== SMHI_PARAMETERS.length) throw new Error("SMHI requires all eight parameters");
   return docs;
