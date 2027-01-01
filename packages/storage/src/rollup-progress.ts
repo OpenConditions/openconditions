@@ -35,7 +35,7 @@ const lockOf = (sql: postgres.ISql, period: RollupPeriod, epoch: number) =>
   sql`hashtext(${`conditions.observation_rollup ${period}`}), ${epoch}::int`;
 
 /** How far each period is; one never closed has no entry. */
-export async function readProgress(
+async function readProgress(
   sql: postgres.ISql,
   { lock }: { lock?: RollupPeriod } = {},
 ): Promise<Map<string, Progress>> {
