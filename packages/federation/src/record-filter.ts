@@ -2,12 +2,12 @@
  * Federation of model records: the subscriber filter applied at source to every page of records before it
  * leaves the instance. Federation is always public scope: only records whose
  * licence is public leave, whatever the subscriber asks. Crowd records pass
- * once corroborated by default, and a delete tombstone always passes,
- * because a retraction must reach every subscriber that might still hold
- * the record. So does an erasure, which names a place and no record.
+ * once corroborated by default, and identifying ends require a prior match.
+ * An erasure names a place and no record.
  */
 import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
+import type { SelectionFacts } from "@openconditions/storage";
 import type { Geometry } from "geojson";
 import { intersectsBbox } from "./bbox.js";
 import { DEFAULT_MIN_EVIDENCE_TIER, EVIDENCE_TIERS } from "./contract/selection.js";
@@ -71,7 +71,7 @@ export interface RecordFilter {
   privacyClasses?: string[];
   /**
    * Weakest crowd evidence to pass (default "corroborated"); feed records are
-   * never gated by it, and neither is a negated or expired crowd record.
+   * never gated by it. A withdrawal needs a match before the change.
    */
   minEvidenceTier?: string;
   /** Drop records last stated more than this many seconds ago. */
@@ -100,21 +100,40 @@ export const RECORD_FILTER_KEYS = Object.freeze(
   Object.keys(RECORD_FILTER_KEY_SET) as (keyof RecordFilter)[],
 );
 
-/**
- * Crowd states that withdraw a report. They have no tier rank, yet must pass
- * the tier gate: the filter cannot know whether the subscriber holds the
- * corroborated copy, and a subscriber that does would otherwise keep showing
- * it until the origin's delete arrives. A withdrawn report claims nothing a
- * subscriber could act on, so passing it to one that never held it is harmless.
- */
-const WITHDRAWN_STATES = new Set(["negated", "expired"]);
-
 const TIER_RANK = new Map<string, number>(EVIDENCE_TIERS.map((tier, rank) => [tier, rank]));
 const DEFAULT_MIN_EVIDENCE_RANK = EVIDENCE_TIERS.indexOf(DEFAULT_MIN_EVIDENCE_TIER);
 
 /** When a record was last stated: by its publisher, or else fetched. */
 function statedAt(record: FederatedRecord): number {
   return Date.parse(record.provenance.sourceUpdatedAt ?? record.freshness.fetchedAt);
+}
+
+/** Identifying ends use the last visible side, even once its body has aged out of the journal. */
+export function matchedBefore(
+  before: SelectionFacts | null,
+  cls: RecordClass,
+  filter: RecordFilter | undefined,
+  now: string,
+): boolean {
+  if (!before) return false;
+  if (filter?.classes && !filter.classes.includes(cls)) return false;
+  if (filter?.kinds && !filter.kinds.includes(before.kind)) return false;
+  if (filter?.domains && !filter.domains.includes(before.domain)) return false;
+  if (filter?.privacyClasses && !filter.privacyClasses.includes(before.privacy ?? "")) return false;
+  if (filter?.maxAgeSec !== undefined) {
+    const at = Date.parse(before.statedAt ?? "");
+    if (!Number.isFinite(at) || Date.parse(now) - at > filter.maxAgeSec * 1000) return false;
+  }
+  if (before.origin === "crowd" || before.privacy === "crowd_pseudonym") {
+    const min =
+      TIER_RANK.get(filter?.minEvidenceTier ?? DEFAULT_MIN_EVIDENCE_TIER) ??
+      DEFAULT_MIN_EVIDENCE_RANK;
+    if ((TIER_RANK.get(before.evidence ?? "") ?? -1) < min) return false;
+  }
+  if (!filter?.bbox) return true;
+  const [west, south, east, north] = filter.bbox;
+  const box = before.bbox;
+  return box !== null && box[2] >= west && box[0] <= east && box[3] >= south && box[1] <= north;
 }
 
 const isCrowd = (record: FederatedRecord) =>
@@ -138,27 +157,15 @@ export function applyRecordFilter<E extends OutboxEntry>(
   for (const item of entries) {
     const entry = item as OutboxEntry;
     const record = entry.record;
-    if (entry.operation === "delete" || entry.operation === "erase" || record === undefined) {
+    if (entry.operation === "erase") {
       out.push(item);
       continue;
     }
+    // An identifying end needs its before facts. Only the journal reader has those.
+    if (entry.operation === "delete" || record === undefined) continue;
     if (filter?.classes !== undefined && !filter.classes.includes(entry.recordClass)) continue;
     if (filter?.domains !== undefined && !filter.domains.includes(entry.domain ?? "")) continue;
     if (filter?.kinds !== undefined && !filter.kinds.includes(entry.kind ?? "")) continue;
-    if (isCrowd(record) && WITHDRAWN_STATES.has(record.evidence?.state ?? "")) {
-      // A report the crowd withdrew goes out as a retraction: a subscriber
-      // holding it ends its copy, and one the tier kept it from learns
-      // nothing of what it said.
-      const { record: _content, ...ref } = entry;
-      out.push({
-        ...ref,
-        operation: "delete",
-        tombstone: true,
-        reason: record.evidence?.state === "expired" ? "expired" : "withdrawn",
-        ...(record.revision === undefined ? {} : { revision: record.revision }),
-      } as E);
-      continue;
-    }
     if (isCrowd(record)) {
       const rank = TIER_RANK.get(record.evidence?.state ?? "");
       if (rank === undefined || rank < minRank) continue;

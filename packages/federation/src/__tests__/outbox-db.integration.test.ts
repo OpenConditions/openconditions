@@ -433,6 +433,18 @@ describe("readOutbox maps journal rows to record entries", () => {
     expect(byDefault.highWaterMark).toBe(asked.highWaterMark);
   });
 
+  it("retracts a crowd report only from the evidence tiers that could have received it", async () => {
+    const { id } = await writeOwn(sql, crowdReportDraft("lost"));
+    await setEvidence(sql, id, "self_reported", 0);
+    await setEvidence(sql, id, "negated", 0);
+    const query = { after: base, now: NOW };
+    expect((await readOutbox(sql, query)).orderedItems).toEqual([]);
+    const asked = await readOutbox(sql, { ...query, filter: { minEvidenceTier: "self_reported" } });
+    expect(asked.orderedItems.map((e) => e.operation)).toEqual(["create", "delete"]);
+    expect(asked.orderedItems[1]).toMatchObject({ recordId: id, reason: "withdrawn" });
+    expect(asked.orderedItems[1]).not.toHaveProperty("record");
+  });
+
   it("carries a record's extras only from a source that federates them", async () => {
     await syncSources(sql, [
       source("nl-ndw-events", "events", { extrasFederate: false }),
@@ -450,7 +462,7 @@ describe("readOutbox maps journal rows to record entries", () => {
     });
   });
 
-  it("withholds a restricted source's changes journalled before it turned restricted, but not their deletes", async () => {
+  it("withholds a restricted source's changes journalled before it turned restricted, including identifying deletes", async () => {
     const sync = (restricted: boolean) =>
       syncSources(sql, [
         source("nl-ndw-events", "events", { restricted }),
@@ -467,7 +479,6 @@ describe("readOutbox maps journal rows to record entries", () => {
       const page = await readOutbox(sql, { after: base, now: NOW });
       expect(page.orderedItems.map((e) => [e.operation, e.recordId])).toEqual([
         ["create", situationId("public", "nl-rws")],
-        ["delete", situationId("ended-before")],
       ]);
       // The cursor still passes every withheld entry. It may run past the
       // newest entry, as other transactions in the container move the fence.
@@ -544,9 +555,9 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
     await sql`
       INSERT INTO conditions.federation_outbox
         (seq, source_id, version, ordinal, position, operation, record_class, record_id, kind, domain,
-         revision, tombstone_reason)
+         revision, tombstone_reason,before)
       SELECT ${offset}::bigint + n, 'nl-ndw-events', 1, n, n, 'delete', 'situation', 'row-' || n,
-             'incident', 'roads', 1, 'withdrawn'
+             'incident', 'roads', 1, 'withdrawn', '{"kind":"incident","domain":"roads","bbox":null}'::jsonb
       FROM generate_series(1, 5000) n`;
     await sql`ANALYZE conditions.federation_outbox`;
     const { txid } = await journalFrontier(sql);

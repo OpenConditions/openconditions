@@ -34,6 +34,7 @@ vi.mock("@openconditions/federation", async (importOriginal) => {
     authenticatePeerRequest: (...args: unknown[]) => mockAuthenticatePeerRequest(...args),
     isPeerBlocked: (...args: unknown[]) => mockIsPeerBlocked(...args),
     getSubscription: (...args: unknown[]) => mockGetSubscription(...args),
+    publicationPermit: async () => ({ valid: async () => true }),
     readCursorStanding: (...args: unknown[]) => mockReadCursorStanding(...args),
     readOutbox: (...args: unknown[]) => mockReadOutbox(...args),
   };

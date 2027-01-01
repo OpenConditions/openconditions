@@ -18,6 +18,10 @@ vi.mock("@openconditions/federation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@openconditions/federation")>()),
   getSubscription: vi.fn(),
   isPeerBlocked: vi.fn(),
+  publicationPermit: async (sql: postgres.Sql, peer: () => { offer?: { sources?: string[] } }) => ({
+    offeredSources: peer()?.offer?.sources,
+    valid: async () => !(await vi.mocked(isPeerBlocked)(sql, sub.peerId)),
+  }),
   readCursorStanding: async () => ({ epoch: "journal", cursorAhead: false }),
   readOutbox: vi.fn(),
 }));
@@ -57,6 +61,7 @@ async function stream(change: Change, resume: "poll" | "drain" = "poll") {
     actorUrl: "https://peer.example.org/actor",
     trustTier: 1 as const,
     pinnedKeys: ["configured"],
+    offer: { sources: ["nl-ndw-events"] },
   };
   const peers = new PeerBook([peer]);
   peers.discover([{ ...peer, pinnedKeys: [key.keyId] }], "local.example.org");
@@ -173,4 +178,8 @@ it("checks the signing pin again when a full socket drains", async () => {
   const response = await stream("pin removal", "drain");
   expect(response.body).toContain("id: 10.1");
   expect(response.body).not.toContain("id: 10.2");
+  expect(vi.mocked(readOutbox).mock.calls.map(([, q]) => q.offeredSources)).toEqual([
+    ["nl-ndw-events"],
+    ["nl-ndw-events"],
+  ]);
 });

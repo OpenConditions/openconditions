@@ -24,6 +24,10 @@ export interface RecordChange {
 export interface SelectionFacts {
   /** What it was then: a record can become of another kind. */
   kind: string;
+  domain: string;
+  privacy?: string;
+  statedAt?: string;
+  origin?: string;
   /** `[west, south, east, north]`; null for a record that is nowhere. */
   bbox: [number, number, number, number] | null;
   /** It closes a road or all its lanes, or is an incident. */
@@ -85,8 +89,20 @@ function selectionOf(
   const evidence = (record["evidence"] as { state?: string } | undefined)?.state;
   // A crowd report claims nothing until its evidence is weighed.
   if (origin === "crowd" && evidence === undefined) return null;
+  const provenance = stated.provenance as {
+    privacy?: { class?: string };
+    sourceUpdatedAt?: string;
+  };
+  const privacy = provenance.privacy?.class;
+  const statedAt =
+    provenance.sourceUpdatedAt ??
+    (record["freshness"] as { fetchedAt?: string } | undefined)?.fetchedAt;
   return {
     kind: record["kind"] as string,
+    domain: record["domain"] as string,
+    ...(origin === undefined ? {} : { origin }),
+    ...(privacy === undefined ? {} : { privacy }),
+    ...(statedAt === undefined ? {} : { statedAt }),
     bbox: bboxOf((record["location"] as { geometry?: unknown } | undefined)?.geometry),
     priority: cls === "situation" && isUrgent(record),
     ...(evidence === undefined ? {} : { evidence }),
