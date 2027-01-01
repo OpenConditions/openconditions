@@ -1,3 +1,4 @@
+import { listSituations, type QueryRunner } from "@openconditions/core";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
@@ -5,7 +6,7 @@ import { generateInstanceKey } from "../keys.js";
 import { readOutbox, wirePage } from "../outbox.js";
 import { readChecks } from "../publish/index.js";
 import { deliverWebhook } from "../push.js";
-import { checksRequest, landPushedPage, takeChecks } from "../receive/index.js";
+import { checksRequest, landPushedPage, switchAuthority, takeChecks } from "../receive/index.js";
 import { createSubscription, getSubscription } from "../subscriptions.js";
 import {
   A,
@@ -418,6 +419,88 @@ it("resolves a subscription exit independently for narrow and broad current gran
   expect((await exchange.check()).due).toEqual([]);
   expect(await alerts()).toEqual([{ id: id("n1") }]);
 });
+
+it.each(["in flight", "finished"] as const)(
+  "keeps local display when a webhook exit overtakes a replacement whose broad walk is %s",
+  async (when) => {
+    await clear(b);
+    await publishCatalogue(b);
+    await poll(b, EVENTS, clock.now, { situations: [closure("local", clock.now)] });
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: A, by: "test", now: clock.now });
+    const reader: QueryRunner = {
+      execute: async <T>(query: string, params: unknown[] = []) =>
+        (await b.sql.unsafe(query, params as never[])) as unknown as T,
+    };
+    const display = async () =>
+      (
+        await listSituations(reader, { limit: 10, scope: "operator", at: new Date(clock.now) })
+      ).records.map((r) => r["id"]);
+    const broad: Selection = { source: EVENTS, coverage: { situation: "current" } };
+    await exchange.ask(when === "finished" ? [broad, { ...AMSTERDAM, uses: ["alerts"] }] : [broad]);
+    const { held: asked, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok || !answer.value.done) throw new Error("expected a single page");
+    const { startVersion, done } = answer.value;
+    expect(answer.value.version).toBe(startVersion);
+    if (when === "finished") await exchange.land(asked, request, answer.value);
+    expect(await display()).toEqual([id("local")]);
+
+    const filter = { bbox: AMSTERDAM.area };
+    const { highWaterMark: after } = await readOutbox(a.sql, { filter, now: clock.now });
+    await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 6 })] });
+    const exit = wirePage(await readOutbox(a.sql, { after, filter, now: clock.now }));
+    expect(exit.orderedItems).toMatchObject([{ operation: "exit", version: startVersion + 1 }]);
+    await push(exit);
+
+    // Reconstruct the receiver from committed state, including the outstanding request.
+    exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+    if (when === "in flight") {
+      const resumed = await exchange.grant(EVENTS);
+      expect(resumed.walk?.id).toBe(request.walk);
+      expect(await exchange.land(resumed, request, answer.value)).toMatchObject({
+        status: "landed",
+        written: 0,
+        done: true,
+      });
+      expect((await exchange.grant(EVENTS)).walk).toMatchObject({
+        base: done.base,
+        baseVersion: startVersion,
+        overlapSince: Date.parse(START),
+      });
+    } else {
+      const narrow = new Exchange(exchange.publisher, exchange.receiver);
+      narrow.grant = async () => (await narrow.grants()).find((g) => g.selection.area)!;
+      await narrow.walk(EVENTS);
+      expect(await narrow.grant(EVENTS)).toMatchObject({
+        base_version: startVersion + 1,
+        walk: null,
+      });
+    }
+    expect(await exchange.grant(EVENTS)).toMatchObject({
+      base: done.base,
+      base_version: startVersion,
+      received_version: startVersion + 1,
+    });
+    expect(await display()).toEqual([id("local")]);
+    // A separate settlement attempt also has to reject the outstanding sibling.
+    await b.sql`SELECT conditions.settle_authority(${EVENTS}, ${clock.now})`;
+    expect(await display()).toEqual([id("local")]);
+    expect(await held()).toEqual([]);
+    expect((await exchange.check()).due).toMatchObject([{ ref: asked.ref, walk: true }]);
+    const repaired = await exchange.walk(EVENTS);
+    expect(repaired.pages).toMatchObject([
+      { baseVersion: startVersion, startVersion: startVersion + 1 },
+    ]);
+    expect(await display()).toEqual([id("n1")]);
+    expect(await shown(b, "situation", clock.now)).toEqual(
+      await expected(a, "situation", EVENTS, clock.now),
+    );
+    expect(await b.sql`SELECT id FROM conditions.peer_situations(${clock.now},'alerts')`).toEqual(
+      [],
+    );
+    await exchange.ask([]);
+    expect(await display()).toEqual([]);
+  },
+);
 
 it("takes the new kind from a grant after a webhook stops following it", async () => {
   await exchange.walk(EVENTS);

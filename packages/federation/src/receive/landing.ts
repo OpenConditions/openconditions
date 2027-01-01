@@ -21,6 +21,7 @@ import { erasedAmong, landWithErasures } from "./erasures.js";
 import {
   type HeldGrant,
   lockGrant,
+  needsCurrentWalk,
   newWalk,
   type ReceiverContext,
   stillHeld,
@@ -565,8 +566,9 @@ async function finishWalk(
   // An active reader covers the previous change as its base advances. A
   // handover still owes the original quiet cut, even through a restart.
   const progress = !transferring.length && page.startVersion > (held.base_version ?? -1);
+  // An exit may have arrived after the publisher made even a single-page answer.
   const overlap =
-    page.version > page.startVersion
+    Math.max(page.version, state.received) > page.startVersion
       ? {
           ...newWalk({ base: done.base, base_version: page.startVersion }, now),
           overlapSince: progress
@@ -599,7 +601,7 @@ async function finishWalk(
     transferring.length &&
     transferring.every(
       (g) =>
-        g.walk === null &&
+        !needsCurrentWalk(g) &&
         g.readable &&
         feasible(g) &&
         (g.keep_events || !eventClassesOf(g.selection).length),

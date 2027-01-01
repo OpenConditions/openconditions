@@ -49,6 +49,7 @@ import {
   MAX_QUIET_SEC,
   MESSAGE_MAX_BYTES,
   type NonceStore,
+  needsCurrentWalk,
   nextCheck,
   nextPageRequest,
   type PageContext,
@@ -656,8 +657,7 @@ export class PeerPull {
       clock.cadenceSec = result.evidence.cadenceSec;
     }
     const next = nextCheck(clock, now);
-    const changing =
-      result?.status === "changed" || grant.walk !== null || Object.keys(grant.missing).length > 0;
+    const changing = result?.status === "changed" || needsCurrentWalk(grant);
     const fits = changing
       ? canLand(grant, Math.max(now, this.#mayTake("walk", grant)))
       : next.keepsDeadline;
@@ -844,9 +844,22 @@ export class PeerPull {
     }
     if (first !== undefined || landed.withheld > 0) return false;
     if (!landed.done) return true;
-    const [done] = (await heldGrants(ctx.sql, peer.instanceId)).filter((g) => g.ref === grant.ref);
+    const held = await heldGrants(ctx.sql, peer.instanceId);
+    // A push can overtake a sibling whose walk already finished this round.
+    // Check it now, preserving any outstanding page, backoff or control work.
+    for (const sibling of held) {
+      if (
+        sibling.ref !== grant.ref &&
+        sibling.state === "current" &&
+        sibling.walk === null &&
+        needsCurrentWalk(sibling) &&
+        !this.#work.get(sibling.ref)?.walk
+      )
+        this.#due.set(sibling.ref, 0);
+    }
+    const done = held.find((g) => g.ref === grant.ref);
     // Resolve known changes and missing positions before scheduling another quiet check.
-    if (done?.walk != null || Object.keys(done?.missing ?? {}).length > 0) return true;
+    if (done && needsCurrentWalk(done)) return true;
     await this.#schedule(ctx, done);
     return false;
   }

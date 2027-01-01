@@ -70,7 +70,7 @@ LANGUAGE sql AS $$
      WHERE a.source_id = src AND a.origin IS NOT NULL
   ), grants AS (
     SELECT count(*) > 0 AND bool_and(g.ref IS NOT NULL AND g.state = 'current' AND g.controls_pending IS FALSE
-           AND g.walk IS NULL AND g.missing = '{}' AND g.refused = 0
+           AND g.walk IS NULL AND g.missing = '{}' AND g.received_version <= g.base_version AND g.refused = 0
            AND g.expires_at > GREATEST(at, "conditions".trusted_now())) AS read_whole
       FROM required r LEFT JOIN "conditions".peer_grant g
         ON g.source_id = r.source_id AND g.origin = r.origin

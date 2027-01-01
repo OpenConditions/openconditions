@@ -731,8 +731,8 @@ const namedMissing = (missing: HeldGrant["missing"]): Place[] =>
     .flatMap(([cls, positions]) => positions.map((at) => ({ class: cls as RecordClass, at })))
     .slice(0, MAX_NAMED_BODIES);
 
-/** A check cannot reconcile records received beyond the base, even when the area is empty again. */
-const lacking = (g: HeldGrant): boolean =>
+/** Neither a quiet check nor a handover can cover a push ahead of the last complete walk. */
+export const needsCurrentWalk = (g: HeldGrant): boolean =>
   g.walk !== null ||
   Object.keys(g.missing).length > 0 ||
   g.received_version > (g.base_version ?? 0);
@@ -762,7 +762,7 @@ export function checksRequest(
         grant: g.grant_id,
         generation: g.generation,
         epoch: g.epoch,
-        ...(g.base === null || lacking(g) ? {} : { base: g.base }),
+        ...(g.base === null || needsCurrentWalk(g) ? {} : { base: g.base }),
         ...(controls === undefined ? {} : { controls }),
         ...(!g.keep_events || eventClassesOf(g.selection).length === 0 || events === undefined
           ? {}
@@ -944,7 +944,7 @@ export async function takeChecks(
       todo.events &&= held.keep_events && eventClassesOf(held.selection).length > 0;
       // An erasure can invalidate even an empty baseline or delay a handover.
       // Keep the walk queued behind controls instead of advancing the base.
-      if (todo.controls || result.status === "changed" || lacking(held)) {
+      if (todo.controls || result.status === "changed" || needsCurrentWalk(held)) {
         if (held.walk !== null && result.evidence != null) {
           const evidence = cappedEvidence(held.walk.evidence, result.evidence);
           await tx`

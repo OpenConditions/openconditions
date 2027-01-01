@@ -4,6 +4,7 @@
  */
 
 import { listSituations, type QueryRunner } from "@openconditions/core";
+import { type CurrentPage, switchAuthority } from "@openconditions/federation";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
@@ -477,6 +478,56 @@ it("retries an unpublished selection without reopening a refused product", async
   ahead += 61;
   await pull.round(known());
   expect(counts).toEqual([2, 1]);
+});
+
+it("revisits a finished sibling hit by an exit before the second selection lands", async () => {
+  await switchAuthority(b.sql, { sourceId: EVENTS, origin: A, by: "test", now: clock.now() });
+  const pull = b.pull(A, [
+    { selection: { source: EVENTS, coverage: { situation: "current" } } },
+    { selection: { source: EVENTS, coverage: { situation: "current" }, kinds: ["incident"] } },
+  ]);
+  const fetchPage = pull.deps.fetchImpl;
+  const pages: CurrentPage[] = [];
+  let inboxStatus: number | undefined;
+  pull.deps.fetchImpl = async (input, init) => {
+    if (!String(input).endsWith("/peer/current")) return fetchPage(input, init);
+    if (pages.length === 1) {
+      const first = pages[0]!;
+      const changed = situationDraft("stays", { kind: "roadworks" });
+      await poll(a, EVENTS, clock.now(), { situations: [changed, situationDraft("erased")] });
+      const position = first.intervals
+        .flatMap((i) => i.items)
+        .find((i) => i.record.id === changed.id)!.at;
+      const exit = {
+        operation: "exit",
+        sourceId: EVENTS,
+        sourceEpoch: first.epoch,
+        recordClass: "situation",
+        recordId: changed.id,
+        position,
+        version: first.version + 1,
+      };
+      const url = "/peer/inbox";
+      const request = await signed(a.key, "POST", url, { orderedItems: [exit] }, `https://${B}`);
+      inboxStatus = (await b.app.inject({ method: "POST", url, ...request })).statusCode;
+    }
+    const response = await fetchPage(input, init);
+    pages.push((await response.clone().json()) as CurrentPage);
+    return response;
+  };
+  await b.settle(A, pull);
+  expect(inboxStatus).toBe(200);
+  expect(pages).toHaveLength(3);
+  const first = pages[0]!;
+  expect(pages[2]).toMatchObject({
+    grant: first.grant,
+    baseVersion: first.startVersion,
+    startVersion: first.version + 1,
+  });
+  expect(
+    await b.sql`SELECT record #>> '{kind}' AS kind FROM conditions.peer_situations(${clock.now()})
+    WHERE id = ${situationDraft("stays").id}`,
+  ).toEqual([{ kind: "roadworks" }]);
 });
 
 it("services a sibling, history and grant retries while an urgent walk keeps overlapping", async () => {

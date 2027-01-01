@@ -19,6 +19,7 @@ export {
   grantsMismatch,
   type HeldGrant,
   heldGrants,
+  needsCurrentWalk,
   nextPageRequest,
   type ReceiverContext,
   type Reconciled,
