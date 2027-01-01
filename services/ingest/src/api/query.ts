@@ -1,4 +1,10 @@
-import { CONFIDENCE_LEVELS, gridCellCount, MAX_GRID_CELLS } from "@openconditions/core";
+import {
+  CONFIDENCE_LEVELS,
+  gridCellCount,
+  isReadingCursor,
+  isRecordCursor,
+  MAX_GRID_CELLS,
+} from "@openconditions/core";
 import { z } from "zod";
 
 type BBox = [number, number, number, number];
@@ -50,6 +56,20 @@ const bbox = z
     return parsed;
   });
 
+/**
+ * Where the next page begins, as the page before gave it out. What is in it is no
+ * part of the API: anything that cannot be one is refused here, and never reaches
+ * the database.
+ */
+const cursorOf = (isOne: (cursor: string) => boolean) =>
+  z
+    .string()
+    .min(1)
+    .refine(isOne, "cursor is not the `next` of a page")
+    .describe("opaque: the `next` of the previous page, sent back as it was")
+    .optional();
+const recordCursor = cursorOf(isRecordCursor);
+
 /** The longest time window a situation read may span. */
 const MAX_WINDOW_DAYS = 400;
 
@@ -73,7 +93,7 @@ const SituationFilters = z.strictObject({
     .max(366)
     .describe("only situations starting within this many days after `at`")
     .optional(),
-  cursor: z.string().min(1).describe("the `next` of the previous page").optional(),
+  cursor: recordCursor,
   limit: z.coerce.number().int().min(1).max(5000).default(500),
   dedupe: z
     .enum(["0", "1"])
@@ -204,7 +224,6 @@ export type StreamQuery = z.output<typeof StreamQuery>;
 
 const at = (what: string) =>
   z.iso.datetime({ offset: true }).describe(`the instant ${what} are current at`).optional();
-const cursor = z.string().min(1).describe("the `next` of the previous page").optional();
 const limit = z.coerce.number().int().min(1).max(5000).default(500);
 const canonical = (what: string) => z.enum(["0", "1"]).describe(`1 serves ${what}`).optional();
 
@@ -237,7 +256,7 @@ export const FeatureListQuery = z.strictObject({
     "components includes each feature's components, which collections leave out. " +
       "The GeoJSON and JSON-LD collections take components only and ignore latest and offers.",
   ),
-  cursor,
+  cursor: recordCursor,
   limit,
 });
 
@@ -263,7 +282,7 @@ export const OfferListQuery = z.strictObject({
     horizonDays: true,
   }).shape,
   at: at("offers"),
-  cursor,
+  cursor: recordCursor,
   limit,
 });
 
@@ -298,11 +317,7 @@ export const LatestObservationQuery = z.strictObject({
   canonical: canonical(
     "the canonical view: a feature's fused reading of each property several sources or the crowd may report (for the operator source @fused, fused from every source; in public scope fused from public sources only, source @fused when every contributor is public, else @fused-public), and the per-source readings of the rest; a place's readings, crowd ones included, as they are (nothing fuses a place)",
   ),
-  cursor: z
-    .string()
-    .regex(/^(\d+|received:\d*)$/, "cursor is the `next` of the previous page")
-    .describe("the `next` of the previous page")
-    .optional(),
+  cursor: cursorOf(isReadingCursor),
   limit,
 });
 
@@ -385,7 +400,8 @@ export const SeriesQuery = z
         "raw readings or rollups; default raw within the property's raw retention, its rollup beyond",
       )
       .optional(),
-    cursor,
+    // Which form it has depends on the resolution, so the read judges it.
+    cursor: cursorOf(() => true),
     limit,
   })
   .refine(

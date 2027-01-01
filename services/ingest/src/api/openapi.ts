@@ -53,14 +53,14 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/situations",
     operationId: "listSituations",
     summary:
-      "Live situations as records, one keyset page ordered by id: those current at `at`, or with `from` (and `to`) those whose validity overlaps the window, ended ones included. `simplify` thins each returned geometry for drawing.",
+      "Live situations as records, one page: those current at `at`, or with `from` (and `to`) those whose validity overlaps the window, ended ones included. `simplify` thins each returned geometry for drawing.",
     query: SituationListQuery,
     produces: ["application/json"],
   },
   {
     path: "/situations.geojson",
     operationId: "listSituationsGeoJson",
-    summary: "Live situations as a GeoJSON FeatureCollection, one keyset page.",
+    summary: "Live situations as a GeoJSON FeatureCollection, one page.",
     query: SituationListQuery,
     produces: ["application/geo+json"],
     alwaysPublic: true,
@@ -69,7 +69,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/situations.jsonld",
     operationId: "listSituationsJsonLd",
     summary:
-      "Live situations as GeoJSON-LD (schema.org and SOSA context), one keyset page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`.",
+      "Live situations as GeoJSON-LD (schema.org and SOSA context), one page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`.",
     query: SituationListQuery,
     produces: ["application/ld+json"],
     alwaysPublic: true,
@@ -122,7 +122,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/datex2/situations.xml",
     operationId: "listSituationsDatex",
     summary:
-      'Live situations as a DATEX II v3 SituationPublication, one record per effect, one keyset page; `Link: rel="next"` names the next. Not SRTI-profile-conformant.',
+      'Live situations as a DATEX II v3 SituationPublication, one record per effect, one page; `Link: rel="next"` names the next. Not SRTI-profile-conformant.',
     query: SituationListQuery,
     produces: ["application/xml"],
     alwaysPublic: true,
@@ -152,7 +152,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/features",
     operationId: "listFeatures",
     summary:
-      "Live features as records, one keyset page ordered by id (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public." +
+      "Live features as records, one page (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public." +
       ON_DEMAND,
     query: FeatureListQuery,
     produces: ["application/json"],
@@ -161,7 +161,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/features.geojson",
     operationId: "listFeaturesGeoJson",
     summary:
-      "Live features as a GeoJSON FeatureCollection, one keyset page. `expand` takes components only: latest and offers are ignored.",
+      "Live features as a GeoJSON FeatureCollection, one page. `expand` takes components only: latest and offers are ignored.",
     query: FeatureListQuery,
     produces: ["application/geo+json"],
     alwaysPublic: true,
@@ -170,7 +170,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/features.jsonld",
     operationId: "listFeaturesJsonLd",
     summary:
-      "Live features as GeoJSON-LD (schema.org and SOSA context), one keyset page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`. `expand` takes components only: latest and offers are ignored.",
+      "Live features as GeoJSON-LD (schema.org and SOSA context), one page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`. `expand` takes components only: latest and offers are ignored.",
     query: FeatureListQuery,
     produces: ["application/ld+json"],
     alwaysPublic: true,
@@ -188,7 +188,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   {
     path: "/offers",
     operationId: "listOffers",
-    summary: `Live offers (tariffs) as records, one keyset page ordered by id.${ON_DEMAND}`,
+    summary: `Live offers (tariffs) as records, one page.${ON_DEMAND}`,
     query: OfferListQuery,
     produces: ["application/json"],
   },
@@ -204,7 +204,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/observations/latest",
     operationId: "listLatestObservations",
     summary:
-      "The reading in effect of every matching series, one keyset page ordered by series (the cursor is a series id); `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way." +
+      "The reading in effect of every matching series, one page; `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way." +
       ON_DEMAND,
     query: LatestObservationQuery,
     produces: ["application/json"],
@@ -503,7 +503,7 @@ export function openApiDocument() {
       title: "OpenConditions",
       version: API_VERSION,
       description:
-        "Road conditions as model records, and the routing, speed and status products built from them. Collections are paginated by a keyset cursor: a walk is complete when `next` is null. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds only what may not be displayed or, for products of several sources, derived. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract.",
+        "Road conditions as model records, and the routing, speed and status products built from them. Collections come in pages: send `next` back as `cursor`, as it was, until it is null. What a cursor says is no part of this API. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds only what may not be displayed or, for products of several sources, derived. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract.",
     },
     components: {
       securitySchemes: {

@@ -3,7 +3,7 @@ import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it, vi } from "vitest";
 import type { ExportDiagnostic } from "../export-diagnostics.js";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
-import { effectStatesAt, nextEffectTransition } from "../situation-geojson.js";
+import { effectStatesAt } from "../situation-geojson.js";
 import { situationsToTraff } from "../situation-traff.js";
 
 type Rec = Record<string, unknown>;
@@ -56,24 +56,9 @@ it("evaluates inherited phase validity and explicit overrides for GeoJSON transi
     closure: { state: "scheduled", nextTransitionAt: phaseStart },
     override: { state: "active", nextTransitionAt: "2026-10-27T00:00:00.000Z" },
   });
-  expect(nextEffectTransition([s], at)).toBe(phaseStart);
 });
 
-it("chooses the earliest transition by instant and retains its offset", () => {
-  const scheduled = (start: string) => situation({ validity: { ...parent, start } });
-  const early = "2026-10-24T12:00:15+02:00";
-  const later = "2026-10-24T10:00:45Z";
-  expect(nextEffectTransition([scheduled(later), scheduled(early)], at)).toBe(early);
-  expect(
-    nextEffectTransition(
-      [scheduled("2026-10-24T10:00:15.500Z"), scheduled("2026-10-24T10:00:15Z")],
-      at,
-    ),
-  ).toBe("2026-10-24T10:00:15Z");
-  expect(nextEffectTransition([situation({ effects: [] })], at)).toBeNull();
-});
-
-it("limits cache lookups without truncating later GeoJSON transitions", () => {
+it("states the next transition of every effect, however far off, with the offset it was given in", () => {
   const start = "2026-11-02T12:00:00+02:00";
   const s = situation({
     validity: {
@@ -86,9 +71,6 @@ it("limits cache lookups without truncating later GeoJSON transitions", () => {
       effect({ id: "ending", validity: { status: "active", end: "2026-11-04T00:00:00Z" } }),
     ],
   });
-  expect(nextEffectTransition([s], at, Date.parse(start) - 1)).toBeNull();
-  expect(nextEffectTransition([s], at, Date.parse(start))).toBe(start);
-  expect(nextEffectTransition([s], at)).toBe(start);
   expect(effectStatesAt(s, at)).toEqual({
     closure: { state: "active", nextTransitionAt: "2026-11-03T00:00:00.000Z" },
     future: { state: "scheduled", nextTransitionAt: start },

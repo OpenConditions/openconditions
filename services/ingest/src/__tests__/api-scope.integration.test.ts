@@ -376,7 +376,7 @@ describe("the request scope", () => {
         expect(operator.headers["cache-control"], url).toBe("private, no-store");
         expect(operator.headers["vary"], url).toMatch(/\bAuthorization\b/);
         const anonymous = await get(url);
-        expect(anonymous.headers["cache-control"], url).toMatch(/^public, max-age=\d+$/);
+        expect(anonymous.headers["cache-control"], url).toBe("public, no-cache");
         expect(anonymous.headers["vary"], url).toMatch(/\bAuthorization\b/);
       }
       const rejected = await get(SITUATIONS, { authorization: "Bearer nope" });

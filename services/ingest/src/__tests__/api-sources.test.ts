@@ -98,7 +98,7 @@ describe("GET /sources", () => {
   it("lists active and on-demand feeds by id, skipping disabled feeds and catalogue children", async () => {
     const res = await app.inject({ method: "GET", url: "/sources" });
     expect(res.statusCode).toBe(200);
-    expect(res.headers["cache-control"]).toBe("no-cache");
+    expect(res.headers["cache-control"]).toBe("public, no-cache");
     const body = res.json() as Body;
     expect(Date.parse(body.generatedAt)).not.toBeNaN();
     expect(body.sources.map((s) => s["id"])).toEqual(
@@ -199,7 +199,7 @@ describe("GET /sources", () => {
     const anonymous = await app.inject({ method: "GET", url: "/sources" });
     expect((anonymous.json() as Body).scope).toBe("public");
     expect(anonymous.headers["vary"]).toContain("Authorization");
-    expect(anonymous.headers["cache-control"]).toBe("no-cache");
+    expect(anonymous.headers["cache-control"]).toBe("public, no-cache");
     const operator = await app.inject({
       method: "GET",
       url: "/sources",
@@ -259,7 +259,7 @@ describe("GET /sources without an operator token configured", () => {
     });
     expect(res.statusCode).toBe(200);
     expect((res.json() as Body).scope).toBe("public");
-    expect(res.headers["cache-control"]).toBe("no-cache");
+    expect(res.headers["cache-control"]).toBe("public, no-cache");
   });
 
   it("states no crowd credit when none is configured", async () => {

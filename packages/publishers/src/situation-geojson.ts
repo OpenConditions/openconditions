@@ -15,39 +15,14 @@ export interface EffectStateAt {
   nextTransitionAt: string | null;
 }
 
-/** State by effect id at `at`, optionally limiting transitions to `throughMs` inclusive. */
-export function effectStatesAt(
-  situation: Rec,
-  at: Date,
-  throughMs = Infinity,
-): Record<string, EffectStateAt> {
+/** State by effect id at `at`. */
+export function effectStatesAt(situation: Rec, at: Date): Record<string, EffectStateAt> {
   return Object.fromEntries(
     projectionEffects(situation).map(({ effect, validity }) => [
       effect.id,
-      effectStateAt(effect, validity, at, throughMs),
+      effectStateAt(effect, validity, at),
     ]),
   );
-}
-
-/** The earliest effect change after `at`, optionally through `throughMs` inclusive. */
-export function nextEffectTransition(
-  situations: readonly Rec[],
-  at: Date,
-  throughMs = Infinity,
-): string | null {
-  let best: string | null = null;
-  let earliest = Infinity;
-  for (const situation of situations) {
-    for (const { nextTransitionAt } of Object.values(effectStatesAt(situation, at, throughMs))) {
-      if (nextTransitionAt === null) continue;
-      const instant = Date.parse(nextTransitionAt);
-      if (instant < earliest) {
-        earliest = instant;
-        best = nextTransitionAt;
-      }
-    }
-  }
-  return best;
 }
 
 export type { SituationFeatureCollection };

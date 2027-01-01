@@ -21,16 +21,15 @@ import {
   TraffQuery,
   windowIssue,
 } from "./query.js";
+import { mustRevalidate } from "./revalidation.js";
 import {
   type ApiContext,
-  cacheFor,
   currentAt,
   egress,
   FEED_INFO,
   filtersOf,
   licensesOf,
   linkNext,
-  MAX_CACHE_SECONDS,
   parse,
   type Rec,
   sourceIdOf,
@@ -127,8 +126,8 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
   app.get("/situations", async (req, reply) => {
     const q = parseSituations(req, reply);
     if (!q) return reply;
-    const { at, records, next } = await page(q, scopeOf(req));
-    cacheFor(reply, records, at);
+    const { records, next } = await page(q, scopeOf(req));
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));
     return reply.send({ records, next });
   });
@@ -141,7 +140,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       const q = parseSituations(req, reply);
       if (!q) return reply;
       const { at, records, next } = await page(q, "public");
-      cacheFor(reply, records, at);
+      mustRevalidate(reply);
       reply.header("Content-Type", mediaType);
       reply.header("X-Data-License", licensesOf(records));
       const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
@@ -181,7 +180,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       });
       if (Buffer.byteLength(xml, "utf8") > MAX_COMPLETE_FEED_BYTES)
         throw new CompleteFeedTooLargeError("TraFF");
-      cacheFor(reply, records, at);
+      mustRevalidate(reply);
       reply.header("Content-Type", "application/xml; charset=utf-8");
       reply.header("X-Data-License", licensesOf(records));
       return reply.send(xml);
@@ -212,7 +211,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
           : JSON.stringify(situationsToCifsJson(records, at, info));
       if (Buffer.byteLength(body, "utf8") > MAX_COMPLETE_FEED_BYTES)
         throw new CompleteFeedTooLargeError("CIFS");
-      cacheFor(reply, records, at);
+      mustRevalidate(reply);
       reply.header(
         "Content-Type",
         wire === "xml" ? "application/xml; charset=utf-8" : "application/json; charset=utf-8",
@@ -233,7 +232,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     const q = parseSituations(req, reply);
     if (!q) return reply;
     const { at, records, next } = await page(q, "public");
-    cacheFor(reply, records, at);
+    mustRevalidate(reply);
     linkNext(reply, req.url, next);
     reply.header("Content-Type", "application/xml; charset=utf-8");
     reply.header("X-Data-License", licensesOf(records));
@@ -309,7 +308,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       boundAt: b.bound_at.toISOString(),
     });
     const situationBinding = bindings.find((b) => b.effect_id === "");
-    cacheFor(reply, [record], at);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([record]));
     return reply.send({
       record,
@@ -339,7 +338,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       return record === undefined ? [] : [{ ...r, record }];
     });
     if (revisions.length === 0) return reply.status(404).send({ error: "no such record" });
-    reply.header("Cache-Control", `public, max-age=${MAX_CACHE_SECONDS}`);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(revisions.map((r) => r.record)));
     return reply.send({ class: cls, id, revisions });
   });
