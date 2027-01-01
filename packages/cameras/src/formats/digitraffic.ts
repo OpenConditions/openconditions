@@ -13,7 +13,7 @@ import {
   type StatusSubject,
   setAside,
 } from "@openconditions/ingest-framework/importer";
-import type { DirectionRef, LocalizedText } from "@openconditions/model";
+import type { DirectionRef, LIFECYCLES, LocalizedText } from "@openconditions/model";
 import {
   cameraDraft,
   type DraftContext,
@@ -100,11 +100,11 @@ const NO_DIRECTION: ReadonlySet<string> = new Set([
 ]);
 
 /** The documented collection statuses: gathering, or removed for a while or for good. */
-const COLLECTION_STATUSES: ReadonlySet<string> = new Set([
-  "GATHERING",
-  "REMOVED_TEMPORARILY",
-  "REMOVED_PERMANENTLY",
-]);
+const COLLECTION_STATUSES: Readonly<Record<string, (typeof LIFECYCLES)[number]>> = {
+  GATHERING: "operational",
+  REMOVED_TEMPORARILY: "temporarily_closed",
+  REMOVED_PERMANENTLY: "decommissioned",
+};
 
 /**
  * Where a preset's image readings belong, as the full parse found the preset:
@@ -408,10 +408,8 @@ export function parseDigitraffic(
     }
     owners.set(featureId, station.id);
     const detail = details.get(station.id);
-    if (
-      station.collectionStatus !== undefined &&
-      !COLLECTION_STATUSES.has(station.collectionStatus)
-    ) {
+    const lifecycle = entryOf(COLLECTION_STATUSES, station.collectionStatus);
+    if (station.collectionStatus !== undefined && lifecycle === undefined) {
       recordSkipped(feed.id, "unknown_value");
     }
     if (
@@ -463,6 +461,7 @@ export function parseDigitraffic(
         point: station.point,
         names,
         type: entryOf(PURPOSES, detail?.purpose) ?? "weather",
+        ...(lifecycle === undefined ? {} : { lifecycle }),
         ...(detail?.roadNumber === undefined ? {} : { road: { ref: detail.roadNumber } }),
         ...(detail?.roadNumber === undefined ||
         detail.roadSection === undefined ||

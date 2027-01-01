@@ -121,7 +121,10 @@ describe("digitraffic", () => {
     // Removed for now: offline, though no details were fetched for it.
     expect(value(reading(out, "C0153900"))?.["status"]).toBe("offline");
     // A station without details keeps its list name, in no stated language.
-    expect(camera(out, "C01539")).toMatchObject({ name: [{ lang: "und", text: "VUO_SAT" }] });
+    expect(camera(out, "C01539")).toMatchObject({
+      name: [{ lang: "und", text: "VUO_SAT" }],
+      lifecycle: "temporarily_closed",
+    });
     expect(camera(out, "C01539")?.["details"]).not.toHaveProperty("refreshSec");
 
     // Three collection intervals after the last image, it is stale.

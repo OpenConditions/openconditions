@@ -145,7 +145,17 @@ describe("Digitraffic weather cameras against the road OpenAPI", () => {
             station["collectionStatus"] = v;
           });
           const expected = v === "GATHERING" ? "online" : "offline";
-          return (skips.unknown_value ?? 0) === 0 && statusOf(out, "C0150301") === expected;
+          const lifecycle = {
+            GATHERING: "operational",
+            REMOVED_TEMPORARILY: "temporarily_closed",
+            REMOVED_PERMANENTLY: "decommissioned",
+          }[v];
+          return (
+            (skips.unknown_value ?? 0) === 0 &&
+            statusOf(out, "C0150301") === expected &&
+            lifecycle !== undefined &&
+            out.features[0]?.["lifecycle"] === lifecycle
+          );
         },
       });
     }
