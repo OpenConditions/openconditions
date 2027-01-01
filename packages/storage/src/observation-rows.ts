@@ -8,6 +8,7 @@ import {
 } from "@openconditions/core";
 import { jcs, type PropertyEntry, type ValidationResult } from "@openconditions/model";
 import type { ColumnSpec } from "./bulk.js";
+import type { Population } from "./observation-turnover.js";
 import type { WriteContext } from "./write-records.js";
 
 export type Rec = Record<string, unknown>;
@@ -15,9 +16,10 @@ export type Rec = Record<string, unknown>;
 export interface SeriesTurnover {
   births: number;
   overlap: number;
+  products: Record<string, Population>;
   descriptors: number;
   receipts: number;
-  /** PostgreSQL row bytes for new series, immutable descriptors and receipts, excluding indexes and WAL. */
+  /** PostgreSQL row bytes for new and revised series, immutable descriptors and receipts, excluding indexes and WAL. */
   bytes: number;
 }
 

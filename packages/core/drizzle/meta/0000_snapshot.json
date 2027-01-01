@@ -1,5 +1,5 @@
 {
-  "id": "47c0095d-2d10-4505-bca4-25090e5829b2",
+  "id": "b16faf1e-8c3d-41c3-a456-62efb6fbb2f4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2204,6 +2204,16 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "md5((template->'location')::text)",
+            "type": "stored"
+          }
         }
       },
       "indexes": {
@@ -2885,6 +2895,12 @@
           "type": "integer[]",
           "primaryKey": false,
           "notNull": false
+        },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -2979,6 +2995,31 @@
         "finalized_before": {
           "name": "finalized_before",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.observation_turnover": {
+      "name": "observation_turnover",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": true
         }
@@ -9384,6 +9425,12 @@
           "primaryKey": true,
           "notNull": true,
           "default": true
+        },
+        "profile_generation": {
+          "name": "profile_generation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "generation": {
           "name": "generation",

@@ -314,6 +314,7 @@ CREATE TABLE "conditions"."observation_descriptor" (
 	"template_hash" text NOT NULL,
 	"receipt_id" text NOT NULL,
 	"template" jsonb NOT NULL,
+	"location_hash" text GENERATED ALWAYS AS (md5((template->'location')::text)) STORED,
 	CONSTRAINT "observation_descriptor_series_id_template_hash_receipt_id_key" UNIQUE("series_id","template_hash","receipt_id")
 );
 --> statement-breakpoint
@@ -389,12 +390,18 @@ CREATE TABLE "conditions"."observation_rollup_hourly" (
 	"contributor_receipt_ids" text[],
 	"bins" smallint[],
 	"counts" integer[],
+	"location_hash" text,
 	CONSTRAINT "observation_rollup_hourly_pkey" PRIMARY KEY("series_id","hour_utc")
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."observation_rollup_progress" (
 	"period" text PRIMARY KEY NOT NULL,
 	"finalized_before" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."observation_turnover" (
+	"source_id" text PRIMARY KEY NOT NULL,
+	"state" jsonb NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."federation_egress" (
@@ -1246,6 +1253,7 @@ CREATE TABLE "conditions"."reporter" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."road_graph_state" (
 	"singleton" boolean PRIMARY KEY DEFAULT true NOT NULL,
+	"profile_generation" text,
 	"generation" text NOT NULL,
 	"status" text DEFAULT 'ready' NOT NULL,
 	"regions" jsonb NOT NULL,

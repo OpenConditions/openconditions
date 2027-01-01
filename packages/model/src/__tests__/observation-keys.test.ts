@@ -133,6 +133,41 @@ describe("observation ids", () => {
     expect(forecast("2026-09-18T06:00:00Z")).not.toBe(observationLocalId(speed));
   });
 
+  it("rejects submillisecond targets and issues before naming, sealing or accepting a stored reading", () => {
+    const target = "2026-09-18T09:59:00.123Z";
+    const issue = "2026-09-18T08:00:00.123Z";
+    const valid = withObservationId({
+      ...draftBase("observation", "x"),
+      ...speed,
+      location: draftBase("observation", "x").location,
+      class: "observation",
+      kind: "observation",
+      result: { type: "quantity", value: 87, unit: "km/h" },
+      aggregation: "mean",
+      phenomenonTime: { instant: target },
+      temporality: "forecast",
+      forecast: { issuedAt: issue, leadTime: { value: 7140, unit: "s" } },
+    });
+    const check = registry.observationDraftValidator();
+    expect(check(valid).ok).toBe(true);
+    expect(
+      observationLocalId({
+        ...valid,
+        phenomenonTime: { instant: "2026-09-18T11:59:00.123000+02:00" },
+      }),
+    ).toBe(observationLocalId(valid));
+    for (const invalid of [
+      { ...valid, phenomenonTime: { instant: "2026-09-18T09:59:00.123400Z" } },
+      { ...valid, phenomenonTime: { start: target, end: "2026-09-18T09:59:00.123401Z" } },
+      { ...valid, forecast: { ...valid.forecast, issuedAt: "2026-09-18T10:00:00.123001+02:00" } },
+    ]) {
+      expect(() => observationLocalId(invalid)).toThrow(/millisecond/);
+      expect(registry.validateDraft(invalid).ok).toBe(false);
+      expect(check(invalid).ok).toBe(false);
+      expect(registry.validate(stored(invalid)).ok).toBe(false);
+    }
+  });
+
   it("is enforced by validation", () => {
     const draft = {
       ...draftBase("observation", "x"),

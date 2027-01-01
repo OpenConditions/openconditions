@@ -53,7 +53,7 @@ async function graphWide(
 /** Makes old bindings ineligible before any mutable graph table changes. */
 export async function beginRoadGraphRebuild(sql: Sql): Promise<void> {
   await graphWide(sql, async (tx) => {
-    await tx`UPDATE conditions.road_graph_state SET status='rebuilding' WHERE singleton`;
+    await tx`UPDATE conditions.road_graph_state SET status='rebuilding', profile_generation=NULL WHERE singleton`;
     await tx`UPDATE conditions.record_binding SET status='obsolete'`;
     await enqueueLiveSituations(tx);
   });
@@ -118,7 +118,7 @@ export async function activateRoadGraph(
       VALUES (true, ${generation}, 'ready', ${tx.json(regions as unknown as postgres.JSONValue)}, ${tx.json(highwayClasses)},
               ${tx.json(pbfProvenance)}, ${imported_at}, ${activatedAt})
       ON CONFLICT (singleton) DO UPDATE SET
-        generation = excluded.generation, status = 'ready',
+        generation = excluded.generation, status = 'ready', profile_generation = NULL,
         regions = excluded.regions,
         highway_classes = excluded.highway_classes,
         pbf_provenance = excluded.pbf_provenance,

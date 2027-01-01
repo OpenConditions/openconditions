@@ -229,6 +229,37 @@ describe("observation writes", () => {
     expect((await history()).map((r) => r["value_num"])).toEqual([60, 80, 70]);
   });
 
+  it.each([false, true])(
+    "rejects finer instants in either order before comparison (separate polls %s)",
+    async (separate) => {
+      const write = (observations: Record<string, unknown>[]) =>
+        writeSnapshot(sql, "nl-ndw-flow", { observations }, { ...ctx, complete: false });
+      const earlier = speed(55, "2026-10-01T10:00:00.123Z");
+      const later = speed(57, "2026-10-01T10:00:00.124Z");
+      const invalid = ["400", "401"].map((digits, i) => ({
+        ...speed(55 + i, "2026-10-01T10:00:00.123Z"),
+        phenomenonTime: { instant: `2026-10-01T10:00:00.123${digits}Z` },
+      }));
+      for (const pair of [invalid, [...invalid].reverse()]) {
+        for (const batch of separate ? pair.map((d) => [d]) : [pair]) {
+          const summary = await write(batch);
+          expect(summary.rejected).toHaveLength(batch.length);
+          expect(summary.observations.kept).toBe(0);
+        }
+      }
+      expect(await history()).toEqual([]);
+      expect(await sql`SELECT 1 FROM conditions.observation_latest`).toEqual([]);
+      for (const batch of separate ? [[later], [earlier]] : [[later, earlier]]) await write(batch);
+      const correction = speed(59, "2026-10-01T12:00:00.123000+02:00");
+      expect(correction["id"]).toBe(earlier["id"]);
+      expect((await write([correction])).observations).toMatchObject({ latest: 0, history: 1 });
+      expect((await history()).map((r) => r["value_num"])).toEqual([59, 57]);
+      expect(await sql`SELECT value_num FROM conditions.observation_latest`).toEqual([
+        { value_num: 57 },
+      ]);
+    },
+  );
+
   it("replace the reading in effect with a correction of the same instant", async () => {
     await writeSnapshot(
       sql,
@@ -1111,8 +1142,15 @@ describe("observation writes", () => {
         },
       },
     );
-    const summary = await writeSnapshot(sql, "nl-ndw-flow", { observations: [far] }, ctx);
+    const summary = await writeSnapshot(
+      sql,
+      "nl-ndw-flow",
+      { observations: [far] },
+      { ...ctx, stableSeries: true, completeSeries: true },
+    );
     expect(summary.observations).toMatchObject({ latest: 1, history: 0, outsideRetention: 1 });
+    expect(summary.observations.turnover).toMatchObject({ births: 0, overlap: 0, products: {} });
+    expect(await sql`SELECT source_id FROM conditions.observation_turnover`).toHaveLength(0);
   });
 
   it("keep no history of a reading about a component when the property keeps none", async () => {

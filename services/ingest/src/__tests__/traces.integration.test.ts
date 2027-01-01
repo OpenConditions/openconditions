@@ -58,6 +58,7 @@ import { maintainPartitions } from "../record-jobs.js";
 import { catalogueSources } from "../sources.js";
 import { REPO_CATALOG, testPlan } from "./helpers/catalog.js";
 import { FLOW, flowFeed, flowPoller, MODEL_INSTANCE, type Site } from "./helpers/flow-poll.js";
+import { seedProfileGraph } from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
 import { readWholeOutbox } from "./helpers/read-outbox.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
@@ -434,9 +435,7 @@ async function startInstance(): Promise<Instance> {
     },
   ]);
   for (const id of [FLOW, EVENTS]) await setPermissions(sql, id, {});
-  await sql`INSERT INTO conditions.road_graph_state
-    (singleton, generation, status, regions, highway_classes, pbf_provenance, imported_at, activated_at)
-    VALUES (true, 'g1', 'ready', '["nl"]', '["motorway"]', '[]', now(), now())`;
+  await seedProfileGraph(sql, "g1");
   for (const [way, lat] of [
     [1, 52],
     [2, 52.1],

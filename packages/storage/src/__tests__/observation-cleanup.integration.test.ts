@@ -9,7 +9,7 @@ import {
 } from "../observation-partitions.js";
 import { pruneRollups, rollupObservations } from "../observation-rollup.js";
 import { writeSnapshot } from "../write-records.js";
-import { observationDraft } from "./drafts.js";
+import { featureDraft, observationDraft } from "./drafts.js";
 import { useStorageDatabase } from "./storage-database.integration.js";
 
 const registry = productionRegistry();
@@ -26,7 +26,7 @@ beforeEach(async () => {
     now: new Date(now),
   });
   await sql`TRUNCATE conditions.observation_latest, conditions.observation_descriptor,
-   conditions.observation, conditions.observation_rollup_progress, conditions.observation_cleanup,
+   conditions.observation, conditions.observation_rollup_progress, conditions.observation_cleanup, conditions.observation_turnover,
    conditions.contributor_receipt, conditions.sensor_baseline, conditions.segment_profile CASCADE`;
 });
 
@@ -142,4 +142,117 @@ it("reclaims a vanished speed site without an explicit expiry and retains a refe
   expect(await credits()).toEqual(["B"]);
   await sql`DELETE FROM conditions.segment_observation`;
   expect(await sweep()).toMatchObject({ series: 1, receipts: 1 });
+});
+
+it("retires only removed channel definitions of a restated site, even after a partial update", async () => {
+  const site = "stable";
+  const put = async (keys: string[], at: string, completeSeries: boolean, read = keys) => {
+    const feature = featureDraft(site, 0, {
+      components: keys.map((key) => ({
+        key,
+        kind: "sensor_channel",
+        details: { kind: "sensor_channel", v: 1, property: "traffic.speed" },
+      })),
+    });
+    const observations = read.map((key) =>
+      observationDraft(
+        "traffic.speed",
+        { type: "quantity", value: 55, unit: "km/h" },
+        {
+          at,
+          aggregation: "mean",
+          subject: { kind: "feature", featureId: feature["id"], componentKey: key },
+          provenance: {
+            ...(feature["provenance"] as object),
+            attribution: { provider: key, license: "CC0-1.0" },
+          },
+          freshness: { fetchedAt: at },
+        },
+      ),
+    );
+    const result = await writeSnapshot(
+      sql,
+      source,
+      { features: [feature], observations },
+      {
+        registry,
+        instanceId: "test.local",
+        complete: false,
+        stableSeries: true,
+        completeSeries,
+        now: at,
+      },
+    );
+    expect(result.rejected).toEqual([]);
+    return result.observations.ended;
+  };
+  const live = async () =>
+    (
+      await sql`SELECT component_key FROM conditions.observation_latest
+    WHERE expires_at IS NULL ORDER BY component_key`
+    ).map((r) => r.component_key);
+  await put(["a", "b", "c"], now, true);
+  expect(await put(["b", "c"], "2026-10-01T10:01:00Z", false, ["b"])).toBe(0);
+  expect(await live()).toEqual(["a", "b", "c"]);
+  expect(await put(["b", "c"], "2026-10-01T10:02:00Z", true, ["b"])).toBe(1);
+  expect(await live()).toEqual(["b", "c"]);
+  expect(await credits()).toEqual(["a", "b", "c"]);
+  expect(await sweep()).toMatchObject({ series: 1, receipts: 1 });
+  expect(await credits()).toEqual(["b", "c"]);
+  expect(await live()).toEqual(["b", "c"]);
+
+  // One new name at a time must still trip the rolling majority guard.
+  await put(["b", "d"], "2026-10-01T10:03:00Z", true);
+  const ledger = await sql`SELECT state FROM conditions.observation_turnover`;
+  await expect(put(["d", "e"], "2026-10-01T10:04:00Z", true)).rejects.toThrow(
+    /traffic.speed\/channel.*turnover/,
+  );
+  expect(await sql`SELECT state FROM conditions.observation_turnover`).toEqual(ledger);
+  expect(await live()).toEqual(["b", "d"]);
+  expect(
+    await sql`SELECT key FROM conditions.feature_component WHERE feature_id=${`oc:feature:${source}:${site}`} ORDER BY key`,
+  ).toEqual([{ key: "b" }, { key: "d" }]);
+  expect(await sweep()).toMatchObject({ series: 1, receipts: 1 });
+  expect(await credits()).toEqual(["b", "d"]);
+});
+
+it("reclaims orphaned traffic channels but respects the deadlines of live and future readings", async () => {
+  const feature = featureDraft("remaining", 1);
+  const channel = (site: string, key: string, over: Record<string, unknown> = {}) =>
+    observationDraft(
+      "traffic.volume",
+      { type: "quantity", value: 123, unit: "1/h" },
+      {
+        subject: { kind: "feature", featureId: `oc:feature:${source}:${site}`, componentKey: key },
+        ...over,
+      },
+    );
+  const first = await writeSnapshot(
+    sql,
+    source,
+    {
+      features: [feature],
+      observations: [
+        channel("gone", "orphan"),
+        channel("remaining", "expiry", {
+          freshness: { fetchedAt: now, expiresAt: "2026-12-01T10:00:00Z" },
+        }),
+        channel("remaining", "valid", { validUntil: "2026-12-01T10:00:00Z" }),
+        channel("remaining", "future", { at: "2026-12-01T10:00:00Z" }),
+      ],
+    },
+    { registry, instanceId: "test.local", complete: false, now },
+  );
+  expect(first.rejected).toEqual([]);
+  const result = await writeSnapshot(
+    sql,
+    source,
+    { features: [feature] },
+    { registry, instanceId: "test.local", complete: false, completeSeries: true, now },
+  );
+  expect(result.observations.ended).toBe(0);
+  expect(await sweep()).toMatchObject({ series: 1 });
+  expect(
+    await sql`SELECT component_key FROM conditions.observation_latest ORDER BY component_key`,
+  ).toEqual([{ component_key: "expiry" }, { component_key: "future" }, { component_key: "valid" }]);
 });

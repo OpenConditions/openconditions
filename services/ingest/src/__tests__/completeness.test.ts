@@ -1,6 +1,6 @@
 import type { CompletenessFacts, SlotDescriptor } from "@openconditions/importer-contract";
 import { describe, expect, it } from "vitest";
-import { NOTHING_WHOLE, wholeOf } from "../pipeline/completeness.js";
+import { completeFlowSeries, NOTHING_WHOLE, wholeOf } from "../pipeline/completeness.js";
 
 const slot = (absence?: CompletenessFacts["absence"]): SlotDescriptor => ({
   id: "x",
@@ -111,4 +111,21 @@ describe("what ends by being absent", () => {
     expect(wholeOf(measured, {}, acquired).features).toBe(false);
     expect(wholeOf(measured, { featuresComplete: true }, acquired).features).toBe(true);
   });
+});
+
+it("uses a reporting site's inventory only when every required answer arrived intact", () => {
+  const full = { feed, statesComplete: true };
+  expect(completeFlowSeries({}, full)).toBe(true);
+  expect(completeFlowSeries({ truncated: true }, full)).toBe(false);
+  expect(completeFlowSeries({ featuresComplete: false }, full)).toBe(false);
+  expect(
+    completeFlowSeries(
+      { publication: { featuresComplete: true, statesComplete: false, offersComplete: true } },
+      full,
+    ),
+  ).toBe(false);
+  expect(completeFlowSeries({}, { ...full, statesComplete: false })).toBe(false);
+  expect(completeFlowSeries({}, { ...full, incomplete: "missing reference" })).toBe(false);
+  const partial = { ...feed, snapshot: { completeness: "partial", csv: true } } as typeof feed;
+  expect(completeFlowSeries({}, { ...full, feed: partial })).toBe(false);
 });

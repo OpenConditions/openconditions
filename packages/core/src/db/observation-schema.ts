@@ -46,6 +46,9 @@ export const observationDescriptor = conditionsSchema.table(
     templateHash: text("template_hash").notNull(),
     receiptId: text("receipt_id").notNull(),
     template: jsonb("template").notNull(),
+    // Same location key as sensor_segment. Compute it once per descriptor,
+    // not once per measurement when closing an hour.
+    locationHash: text("location_hash").generatedAlwaysAs(sql`md5((template->'location')::text)`),
   },
   (t) => [
     index("observation_descriptor_receipt_hash_idx").on(sql`hashtext(${t.receiptId})`),
@@ -204,6 +207,8 @@ export const observationRollupHourly = conditionsSchema.table(
     contributorReceiptIds: text("contributor_receipt_ids").array(),
     bins: smallint("bins").array(),
     counts: integer("counts").array(),
+    /** Null when the samples do not all establish the same site location. */
+    locationHash: text("location_hash"),
   },
   (t) => [
     ...receiptIndexes("observation_rollup_hourly", t.contributorReceiptIds),
@@ -248,6 +253,12 @@ export const observationCleanup = conditionsSchema.table("observation_cleanup", 
   kind: text("kind").primaryKey(),
   afterId: text("after_id"),
   throughId: text("through_id"),
+});
+
+/** One bounded set of rolling flow counters per source, with no station IDs or readings. */
+export const observationTurnover = conditionsSchema.table("observation_turnover", {
+  sourceId: text("source_id").primaryKey(),
+  state: jsonb("state").notNull(),
 });
 
 /** Where each rollup period has been aggregated up to (exclusive). */

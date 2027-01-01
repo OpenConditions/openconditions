@@ -261,8 +261,16 @@ export function observationSchema(
         )
       )
         return;
+      const path = precisionIssue(o);
+      if (path) {
+        ctx.addIssue({ code: "custom", path, message: precisionMessage });
+        return;
+      }
       const parts = parseRecordId(o.id);
-      if (parts !== null && parts.localId !== observationLocalId(o as Keyable)) {
+      if (
+        parts !== null &&
+        parts.localId !== localIdForSubject(o as Keyable, subjectKey(o as Keyable))
+      ) {
         ctx.addIssue({
           code: "custom",
           path: ["id"],
@@ -341,6 +349,28 @@ type Keyable = Parameters<typeof subjectKey>[0] & {
   forecast?: { issuedAt: string };
 };
 
+// IDs, validity comparisons and the PostgreSQL reader use JS Date. Extra
+// zeroes are harmless, but truncating a nonzero digit would alias two keys.
+const submillisecond = /\.\d{3}\d*[1-9]/;
+const precisionMessage = "Observation times must be representable in whole milliseconds";
+
+function precisionIssue(record: Record<string, unknown>) {
+  const time = record["phenomenonTime"] as Record<string, unknown> | undefined;
+  const forecast = record["forecast"] as Record<string, unknown> | undefined;
+  for (const key of ["instant", "start", "end"]) {
+    const value = time?.[key];
+    if (typeof value === "string" && submillisecond.test(value)) return ["phenomenonTime", key];
+  }
+  const issued = forecast?.["issuedAt"];
+  if (typeof issued === "string" && submillisecond.test(issued)) return ["forecast", "issuedAt"];
+  return undefined;
+}
+
+/** Check even drafts that a cache or a restated result might skip before sealing. */
+export function assertObservationPrecision(record: Record<string, unknown>): void {
+  if (precisionIssue(record)) throw new RangeError(precisionMessage);
+}
+
 /**
  * The local id of an observation: one point of one series. The series is
  * (subject key, property, qualifier key); the point is the phenomenon start,
@@ -348,6 +378,7 @@ type Keyable = Parameters<typeof subjectKey>[0] & {
  * issue time for a forecast (several forecasts target the same time).
  */
 export function observationLocalId(o: Keyable): string {
+  assertObservationPrecision(o);
   return localIdForSubject(o, subjectKey(o));
 }
 

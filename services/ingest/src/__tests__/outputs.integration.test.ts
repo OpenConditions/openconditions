@@ -25,6 +25,7 @@ import {
   type Site,
   stationResults,
 } from "./helpers/flow-poll.js";
+import { seedProfileGraph } from "./helpers/flow-series.js";
 
 const registry = productionRegistry();
 const HOUR = 3_600_000;
@@ -67,6 +68,7 @@ async function polled(outputs?: readonly string[]) {
   open.push(db);
   const { sql } = db;
   await ensureObservationPartitions(sql, { classes: retentionClasses(registry), now: new Date() });
+  await seedProfileGraph(sql);
   await syncSources(sql, catalogueSources({ ...testPlan([]).catalog, feeds: [flowFeed()] }));
   await sql`
     INSERT INTO conditions.osm_road (way_id, geom, highway, oneway, region, imported_at)

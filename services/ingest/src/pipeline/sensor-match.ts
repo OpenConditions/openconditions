@@ -163,8 +163,18 @@ export async function matchSensors(
       DELETE FROM conditions.segment_observation o USING stale s
       WHERE o.segment_id=s.segment_id AND o.source_tier='sensor'
         AND (s.source_id IS NULL OR s.source_id=o.source)
+    ), changed_stretches AS (
+      -- A newly contributing sensor changes the median just as a lost
+      -- sensor does. This statement sees the pre-swap bindings.
+      SELECT segment_id,from_fraction,to_fraction FROM retired
+      UNION ALL
+      SELECT m.segment_id,m.from_fraction,m.to_fraction FROM sensor_matches m
+       WHERE m.from_fraction < m.to_fraction AND NOT EXISTS (
+         SELECT FROM conditions.sensor_segment old WHERE old.subject_key=m.subject_key
+          AND old.segment_id=m.segment_id AND old.location_hash=m.location_hash
+          AND old.from_fraction=m.from_fraction AND old.to_fraction=m.to_fraction)
     ), profiles AS (
-      DELETE FROM conditions.segment_profile p USING retired r
+      DELETE FROM conditions.segment_profile p USING changed_stretches r
       WHERE (p.segment_id,p.from_fraction,p.to_fraction)=(r.segment_id,r.from_fraction,r.to_fraction)
     )
     DELETE FROM conditions.segment_speed v

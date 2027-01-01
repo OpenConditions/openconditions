@@ -84,9 +84,16 @@ export function rollupStatement(period: RollupPeriod): string {
        count(*) AS c, min(x.v) AS mn, max(x.v) AS mx, sum(x.v ORDER BY o.phenomenon_start, o.retention_days) AS s,
        COALESCE(array_agg(DISTINCT x.receipt_id) FILTER (WHERE x.receipt_id IS NOT NULL),
          '{}') AS receipt_ids,
+       ${
+         histogram
+           ? `min(d.location_hash) AS first_location, max(d.location_hash) AS last_location,
+       bool_and(d.location_hash IS NOT NULL) AS located,`
+           : ""
+       }
        bool_and(x.receipt_id IS NOT NULL) AS complete
      FROM conditions.observation o
      JOIN conditions.observation_latest l ON l.series_id = o.series_id
+     ${histogram ? "LEFT JOIN conditions.observation_descriptor d ON d.id=o.descriptor_id AND d.series_id=o.series_id" : ""}
      JOIN jsonb_to_recordset($1::text::jsonb) AS w(property text, bin_width double precision)
        ON w.property = l.property
      CROSS JOIN LATERAL (
@@ -97,11 +104,13 @@ export function rollupStatement(period: RollupPeriod): string {
      GROUP BY o.series_id, bucket, bin
    )
    INSERT INTO conditions.${table} (series_id, ${column}, sample_count,
-     ${histogram ? "bins, counts, " : ""}min, max, mean, contributor_receipt_ids, lineage_complete)
+     ${histogram ? "location_hash, bins, counts, " : ""}min, max, mean, contributor_receipt_ids, lineage_complete)
    SELECT b.series_id, b.bucket, sum(b.c)::int,
      ${
        histogram
-         ? `array_agg(b.bin ORDER BY b.bin) FILTER (WHERE b.bin IS NOT NULL),
+         ? `CASE WHEN bool_and(b.located) AND min(b.first_location) = max(b.last_location)
+               THEN min(b.first_location) END,
+          array_agg(b.bin ORDER BY b.bin) FILTER (WHERE b.bin IS NOT NULL),
           array_agg(b.c ORDER BY b.bin) FILTER (WHERE b.bin IS NOT NULL),`
          : ""
      }
@@ -113,7 +122,7 @@ export function rollupStatement(period: RollupPeriod): string {
    GROUP BY b.series_id, b.bucket
    ON CONFLICT (series_id, ${column}) DO UPDATE SET
      sample_count = excluded.sample_count,
-     ${histogram ? "bins = excluded.bins, counts = excluded.counts," : ""}
+     ${histogram ? "location_hash = excluded.location_hash, bins = excluded.bins, counts = excluded.counts," : ""}
      min = excluded.min, max = excluded.max, mean = excluded.mean,
      contributor_receipt_ids = excluded.contributor_receipt_ids,
      lineage_complete = excluded.lineage_complete`;
