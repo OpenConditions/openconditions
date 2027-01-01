@@ -24,6 +24,7 @@
       "OPENCONDITIONS_FEDERATION_REGISTRY_CACHE": "/data/registry"
     },
     "memory": "512m",
+    "capDrop": ["ALL"],
     "restart": "unless-stopped",
     "dependsOn": [
       {

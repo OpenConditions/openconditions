@@ -114,6 +114,10 @@ secrets:
 
 A secret source can also use `file: /absolute/path/to/key.pem` in place of `environment`. Check that the container's UID 1001 can read the file. Do not also put the raw value in a service's env file. After changing a secret, recreate the affected containers, for example with `docker compose up --detach --wait --force-recreate --no-deps ingest` for an already prepared instance. Compose may reuse a container when only the secret contents change. Changing an existing database password also requires [updating the login](database-migrations.md#preparing-a-standalone-database).
 
+## Container restrictions
+
+The files drop every Linux capability, forbid gaining privileges and limit each container to 512 processes and threads. The bundled database keeps the few capabilities it needs to hand its volume to its own user when it starts. Keep these entries in your own variant. The [importers' containment](importer-releases.md#install-it) needs no capability and works with them. Don't set `read_only`: Compose can't place secrets from `.env` in such a container.
+
 ## Ports and data
 
 The published host ports bind to loopback by default. Ingest uses 4100, contributions 4200 and federation 4300. The database, heavy process, OpenLR resolver and the optional [administration API](administration-api.md) have no host ports. For public access, [put a TLS proxy in front of the API](reverse-proxies.md) and trust only the actual proxy addresses.

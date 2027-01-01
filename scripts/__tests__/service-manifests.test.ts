@@ -458,7 +458,7 @@ describe("service manifests on OpenMapX's config model", () => {
       STREAM_MAX_CONNECTIONS: "100",
       OPENCONDITIONS_METRICS_PORT: "",
       OPENCONDITIONS_METRICS_HOST: "",
-      TRUST_PROXY_CIDRS: "loopback,linklocal,uniquelocal",
+      TRUST_PROXY_CIDRS: "",
       TRUST_PROXY_CHAIN_CIDRS: "",
       OPENCONDITIONS_RAW_MAX_BYTES: "",
       OPENCONDITIONS_HISTORY_DAYS: "",

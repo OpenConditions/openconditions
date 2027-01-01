@@ -30,6 +30,21 @@ const POSTGRES_SETTINGS = [
   { name: "max_wal_size", variable: "OPENCONDITIONS_POSTGRES_MAX_WAL_SIZE", value: "4GB" },
 ];
 
+/**
+ * What a service is held to beyond its image's own user, who owns none of the files it
+ * runs. None of them needs a capability or gains a privilege. The importers'
+ * containment asks the kernel for a filter of its own, which takes the lock on privileges
+ * and no capability. The root file system stays writable: Compose puts secrets that come from the
+ * environment there, and refuses them in a service where it is not.
+ */
+const hardening = (capDrop) => [
+  "    cap_drop:",
+  ...capDrop.map((capability) => `      - ${capability}`),
+  "    security_opt:",
+  "      - no-new-privileges:true",
+  "    pids_limit: 512",
+];
+
 // An image from before the instance decided its feeds in the database polls every
 // feed when nothing selects one. Check both roles even with an external database,
 // where no bootstrap command runs. Keep tini's signal forwarding to Node.
@@ -139,6 +154,9 @@ function renderService(service, manifest) {
   ) {
     throw new Error(`${service}: expected at most one volume with explicit permissions`);
   }
+  if (container.capDrop?.join() !== "ALL") {
+    throw new Error(`${service}: drop every capability`);
+  }
   const required = manifest.configSchema.required ?? [];
   for (const name of required) {
     if (name !== "OPENCONDITIONS_INSTANCE_ID" && !(name in environment) && !(name in secrets)) {
@@ -176,6 +194,7 @@ function renderService(service, manifest) {
     ...(command ? [command] : []),
     `    restart: ${container.restart}`,
     `    mem_limit: \${${memoryVariable(service)}:-${container.memory}}`,
+    ...hardening(container.capDrop),
     "    env_file:",
     `      - path: ./${envFile}.env`,
     "        required: false",
@@ -243,6 +262,7 @@ ${COMPOSE_SERVICES.map((service) => renderService(service, manifests[service])).
     image: ${resolver.repository}:${release.version}@${resolver.digest}
     profiles: [openlr]
     restart: unless-stopped
+${hardening(["ALL"]).join("\n")}
     # The resolver only accepts DATABASE_URL. Read it inside the container.
     command:
       - sh
@@ -276,6 +296,17 @@ services:
     image: ${POSTGIS_IMAGE}
     restart: unless-stopped
     shm_size: 256m
+    # Its entry point starts as root, hands the volume to the database's user and becomes that.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
     # How often and how large pages are logged. Commits stay as durable as by default.
     command:
       - postgres
@@ -299,6 +330,7 @@ ${POSTGRES_SETTINGS.map(({ name, variable, value }) => `      - -c\n      - ${na
     image: ${image(manifests.ingest)}
     restart: "no"
     command: [node, dist/bootstrap.js]
+${hardening(["ALL"]).join("\n")}
     environment:
       OPENCONDITIONS_ADMIN_DATABASE_URL_FILE: "${secretFile("OPENCONDITIONS_ADMIN_DATABASE_URL")}"
       DATABASE_URL_FILE: "${secretFile("OPENCONDITIONS_INGEST_DATABASE_URL")}"

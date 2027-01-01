@@ -16,6 +16,11 @@ services:
         exec node dist/index.js
     restart: unless-stopped
     mem_limit: ${OPENCONDITIONS_INGEST_MEMORY:-8g}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     env_file:
       - path: ./ingest.env
         required: false
@@ -58,6 +63,11 @@ services:
         exec node dist/index.js
     restart: unless-stopped
     mem_limit: ${OPENCONDITIONS_INGEST_HEAVY_MEMORY:-6g}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     env_file:
       - path: ./ingest.env
         required: false
@@ -91,6 +101,11 @@ services:
     profiles: [contributions]
     restart: unless-stopped
     mem_limit: ${OPENCONDITIONS_CONTRIBUTIONS_API_MEMORY:-1g}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     env_file:
       - path: ./contributions-api.env
         required: false
@@ -124,6 +139,11 @@ services:
     profiles: [federation]
     restart: unless-stopped
     mem_limit: ${OPENCONDITIONS_FEDERATION_MEMORY:-512m}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     env_file:
       - path: ./federation.env
         required: false
@@ -155,6 +175,11 @@ services:
     image: ghcr.io/openconditions/openlr-resolver:0.12.0@sha256:4b250d915e30ecc6eccaf52917a380e388f875901432db2f9105b147fe22d0ea
     profiles: [openlr]
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     # The resolver only accepts DATABASE_URL. Read it inside the container.
     command:
       - sh

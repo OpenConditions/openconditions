@@ -23,6 +23,7 @@
       "HOST": "0.0.0.0"
     },
     "memory": "1g",
+    "capDrop": ["ALL"],
     "restart": "unless-stopped",
     "dependsOn": [
       {

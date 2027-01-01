@@ -68,6 +68,32 @@ describe("the standalone Compose files", () => {
     expect(ingest.healthcheck.test).toContain("http://localhost:4999/ready");
   });
 
+  it("leaves no container a capability, a way to gain one or processes without end", () => {
+    const { postgis, ...own } = {
+      ...parse(read(COMPOSE_FILE)).services,
+      bootstrap: parse(read(BUNDLED_FILE)).services.bootstrap,
+      postgis: parse(read(BUNDLED_FILE)).services.postgis,
+    };
+    expect(Object.keys(own)).toHaveLength(COMPOSE_SERVICES.length + 2);
+    for (const [name, service] of Object.entries(own)) {
+      expect(service, name).toMatchObject({
+        cap_drop: ["ALL"],
+        security_opt: ["no-new-privileges:true"],
+        pids_limit: 512,
+      });
+      expect(service, name).not.toHaveProperty("cap_add");
+      // Compose puts no secret of the environment into a service whose root is read-only.
+      expect(service, name).not.toHaveProperty("read_only");
+    }
+    // It starts as root to hand its volume over, and keeps nothing that reaches beyond that.
+    expect(postgis.cap_drop).toEqual(["ALL"]);
+    expect(postgis.cap_add).toEqual(["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]);
+    expect(postgis.security_opt).toEqual(["no-new-privileges:true"]);
+    const changed = manifests();
+    delete changed["ingest"].container.capDrop;
+    expect(() => render(changed)).toThrow("ingest: drop every capability");
+  });
+
   it("refuses a newly required setting it does not know", () => {
     const changed = manifests();
     changed["federation"].configSchema.required.push("OPENCONDITIONS_NEW");
