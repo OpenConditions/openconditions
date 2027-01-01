@@ -259,7 +259,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
 
   // The roles whose fetch failed: a role of changes failing past its
   // window has missed some, and its snapshot falls due again.
-  const failed: string[] = [];
+  const failed = new Map<string, unknown>();
   /** The roles the network answered this poll, fetched or not modified. */
   const renewed = new Set<string>();
 
@@ -322,7 +322,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       } catch (err) {
         deps.acquisitionCheck?.();
         const reason = feedErrorMessage(src, err, credentials);
-        failed.push(role);
+        failed.set(role, err);
         // A tolerant `urls` role whose every URL failed stands in URL by URL,
         // each held answer judged by its own age: the role's held copy may
         // carry answers older than the poll that kept it.
@@ -492,10 +492,21 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       renewed.add(role);
     }
 
-    for (const role of failed) {
+    for (const [role, error] of failed) {
       const spec = slot.roles[role];
       const since = spec?.accumulatesSince;
-      if (since === undefined || renewed.has(since)) continue;
+      if (since === undefined) continue;
+      if (renewed.has(since)) {
+        // A new list would discard the changes accumulated since the old
+        // one. Do not advance past a failed catch-up in the same poll.
+        if (
+          src.endpoints[role]?.changesSince &&
+          src.endpoints[since]?.pagination &&
+          deps.roles?.lastFetchedAt[since] !== undefined
+        )
+          throw error;
+        continue;
+      }
       // A role that asks for the changes since its last answer misses none
       // however long it fails.
       if (src.endpoints[role]?.changesSince !== undefined) continue;
@@ -620,7 +631,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       // Answers held address by address stand in only for as long as each of them may.
       standIn: asked.some(
         (role) =>
-          failed.includes(role) &&
+          failed.has(role) &&
           !fetched.includes(role) &&
           (keptRoles?.payloads[role]?.length ?? 0) > 0,
       ),

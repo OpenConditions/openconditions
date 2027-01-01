@@ -51,7 +51,7 @@ afterEach(async () => {
   await db?.close();
 }, 30_000);
 
-function harness() {
+function harness(live?: (since: string | null) => Response) {
   const answers: Record<string, readonly unknown[]> = {
     locations: fixture("locations"),
     tariffs: fixture("tariffs"),
@@ -67,7 +67,10 @@ function harness() {
       roles,
       fetchState,
       fetch: async (input) => {
-        const items = answers[new URL(String(input)).pathname.split("/").pop()!]!;
+        const url = new URL(String(input));
+        if (live && url.pathname.endsWith("/evses"))
+          return live(url.searchParams.get("last_updated_since"));
+        const items = answers[url.pathname.split("/").pop()!]!;
         return Response.json({ items, total_count: items.length });
       },
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -110,4 +113,71 @@ it("withdraws no location that a repeated one took the place of, and says why", 
   answers["locations"] = [first, third];
   expect((await poll(START + 2 * DAY)).error).toBeUndefined();
   expect([await count("feature"), await lastError()]).toEqual([2, null]);
+}, 60_000);
+
+it("recovers a station change inside the gap left by a partial hourly list", async () => {
+  const at = (minute: number) => START + minute * 60_000;
+  const state = (uid: string, status: string, minute: number) => ({
+    uid,
+    status,
+    status_last_updated: new Date(at(minute)).toISOString(),
+  });
+  const a = state("259994190", "AVAILABLE", -5);
+  const b = state("259994189", "AVAILABLE", -5);
+  const earlier = state(b.uid, "CHARGING", 4);
+  const missed = state(b.uid, "OUTOFORDER", 30);
+  const latest = async () => {
+    const [row] = await db.sql<{ value: string }[]>`
+      SELECT value_text AS value FROM conditions.observation_latest
+       WHERE source_id = ${feed.id} AND template #>> '{subject,componentKey}' = ${b.uid}
+         AND NOT (reading ? 'validUntil')`;
+    return row?.value;
+  };
+  const bounds: string[] = [];
+  let minute = 0;
+  const { poll, roles } = harness((since) => {
+    if (minute === 61) return new Response(null, { status: 304 });
+    if (minute === 62) return new Response(null, { status: 503 });
+    if (since) bounds.push(since);
+    const changes = [earlier, missed].filter(
+      ({ status_last_updated }) =>
+        since &&
+        Date.parse(status_last_updated) >= Date.parse(since) &&
+        Date.parse(status_last_updated) <= at(minute),
+    );
+    // The changes endpoint reports the latest state of each EVSE once.
+    // At 63 a bad answer instead counts both states of the same EVSE.
+    const items = since
+      ? minute === 63
+        ? changes
+        : changes.slice(-1)
+      : minute === 60
+        ? [a, a]
+        : [a, b];
+    return Response.json({ items, total_count: items.length });
+  });
+  const run = (when: number) => {
+    minute = when;
+    return poll(at(when));
+  };
+  expect((await run(0)).error).toBeUndefined();
+  expect(await latest()).toBe("available");
+  expect((await run(5)).error).toBeUndefined();
+  expect(await latest()).toBe("charging");
+  const { statusIndex, payloads, lastFetchedAt } = roles;
+  expect((await run(60)).outcome).toBe("partial");
+  expect((await run(61)).outcome).toBe("failed");
+  expect((await run(62)).outcome).toBe("failed");
+  expect((await run(63)).error).toMatch(/received 1 of the 2 records/);
+  expect((await lastAttempt(db.sql, feed.id)).outcome).toBe("failed");
+  expect(await latest()).toBe("charging");
+  expect(roles.payloads).toBe(payloads);
+  expect(roles.lastFetchedAt).toBe(lastFetchedAt);
+  expect(roles.statusIndex).toBe(statusIndex);
+  expect((await run(65)).error).toBeUndefined();
+  expect(bounds.at(-1)).toBe("2026-10-06T03:04:00Z");
+  expect(await latest()).toBe("out_of_order");
+  expect(roles.lastFetchedAt.status).toBe(at(65));
+  expect(roles.lastFetchedAt.changes).toBe(at(65));
+  expect(roles.payloads.changes).toHaveLength(1);
 }, 60_000);
