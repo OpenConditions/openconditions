@@ -721,7 +721,8 @@ export function trendDraft(
  * The count readings a source's free, taken and total spaces give: the free
  * count as published, else `capacity − occupied` (at least 0) when both are
  * known; the occupied count only when the source gives it. Counts are never
- * invented: an impossible one gives no reading.
+ * invented: more free than there are spaces is impossible, and counted as a
+ * value not read.
  */
 export function occupancyDrafts(
   feed: ParkingFeed,
@@ -735,6 +736,7 @@ export function occupancyDrafts(
   // count derived from the same publication's occupied spaces is not one either.
   const impossible =
     validCount(counts.available) && capacity !== undefined && counts.available > capacity;
+  if (impossible) recordSkipped(feed.id, "unknown_value");
   let available = validCount(counts.available) && !impossible ? counts.available : undefined;
   if (available === undefined && !impossible && occupied !== undefined && capacity !== undefined) {
     available = Math.max(0, capacity - occupied);

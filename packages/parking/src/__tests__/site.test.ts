@@ -271,7 +271,9 @@ describe("readings", () => {
         ctx,
       ),
     ).toEqual([]);
-    // An impossible free count is not replaced by one derived from the same publication.
+    // An impossible free count is not replaced by one derived from the same publication,
+    // and is counted as a value not read.
+    __resetSkips();
     expect(
       occupancyDrafts(
         baselFeed(),
@@ -280,6 +282,7 @@ describe("readings", () => {
         ctx,
       ).map((o) => [o["property"], (o["result"] as { value: number }).value]),
     ).toEqual([["parking.occupied", 0]]);
+    expect(drainSkipped(baselFeed().id)).toEqual({ unknown_value: 1 });
     // A free count of 0 is a reading of 0.
     expect(
       occupancyDrafts(baselFeed(), { stationId: "1", at: AT }, { available: 0 }, ctx).map((o) => [

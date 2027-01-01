@@ -92,7 +92,10 @@ describe("datex2", () => {
   });
 
   test("DATEX: without a stated total, a site free count above its groups' spaces is no reading", () => {
+    __resetSkips();
     const venlo = readings(ndw(), "NL-12_421");
+    // Beside the lorry park the table lacks, the count is a value not read.
+    expect(drainSkipped("nl-ndw-truck-parking")).toEqual({ no_geometry: 1, unknown_value: 1 });
     // The table states no total; its groups hold 390 + 12 + 0 = 402 spaces,
     // and the status reports 702 free.
     expect(venlo["site parking.available"]).toBeUndefined();

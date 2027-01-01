@@ -596,16 +596,14 @@ function readingsOf(
   // Without a stated total, the groups' spaces bound the free count: a count
   // above them is impossible. They only bound it; nothing is derived from them.
   const bound = capacity === undefined ? groupSpaces(site.record) : undefined;
-  const vacant =
-    bound !== undefined && status.vacant !== undefined && status.vacant > bound
-      ? undefined
-      : status.vacant;
+  const impossible = bound !== undefined && status.vacant !== undefined && status.vacant > bound;
+  if (impossible) recordSkipped(feed.id, "unknown_value");
   const out: (RecordDraft | undefined)[] = [
     ...occupancyDrafts(
       feed,
       reading,
       {
-        available: vacant,
+        available: impossible ? undefined : status.vacant,
         occupied: status.occupied,
         capacity,
       },

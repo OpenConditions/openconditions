@@ -912,10 +912,11 @@ describe("what the DATEX parking parsers leave unread is counted", () => {
     expect(drainSkipped(feed)).toEqual({ no_geometry: 2, unknown_value: 3 });
   });
 
-  test("the fixtures lose only the statuses the kept table does not hold", () => {
+  test("the fixtures lose a status the kept table does not hold, and an impossible count", () => {
     parse(fixture("ndw-truck-table.xml"), fixture("ndw-truck-status.xml"));
-    // NL-12_408's status, of a record the trimmed table does not keep.
-    expect(drainSkipped(feed)).toEqual({ no_geometry: 1 });
+    // NL-12_408's status, of a record the trimmed table does not keep, and
+    // NL-12_421's 702 free spaces of 402.
+    expect(drainSkipped(feed)).toEqual({ no_geometry: 1, unknown_value: 1 });
   });
 
   test("a group of sites and its status are left out by design; its embedded site is read", () => {
