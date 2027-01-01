@@ -24,7 +24,7 @@ import { singleFlight } from "./single-flight.js";
 
 /** How often expired and orphaned records are tombstoned, old tombstones purged and old revisions pruned. */
 const RECORD_SWEEP_CRON = "*/5 * * * *";
-/** Fusions are refreshed for the sources whose freshness flipped, every five minutes. */
+/** Every five minutes fusions follow the sources that lapsed or came back. */
 const FUSION_FLIP_CRON = "2-59/5 * * * *";
 /** History partitions are created ahead and dropped behind every hour. */
 const PARTITION_CRON = "5 * * * *";
@@ -114,28 +114,6 @@ export async function maintainPartitionsHourly(
   }
   const analyzed = await analyzeClosedObservationPartitions(sql, { now });
   if (analyzed.length > 0) coreLog.info(`[records] analyzed ${analyzed.join(", ")}`);
-}
-
-/**
- * A job that hands `refresh` the windows its runs cover, one after the
- * other: each run takes the time since the previous run (the first, the
- * hour before it), so a freshness flip between two runs is seen once.
- */
-export function windowedRuns(
-  refresh: (window: { from: string; to: string }) => Promise<number>,
-  now: () => Date,
-): () => Promise<number> {
-  let from: Date | undefined;
-  return async () => {
-    const to = now();
-    const window = {
-      from: (from ?? new Date(to.getTime() - 3_600_000)).toISOString(),
-      to: to.toISOString(),
-    };
-    const flipped = await refresh(window);
-    from = to;
-    return flipped;
-  };
 }
 
 /**
@@ -258,13 +236,11 @@ export function startRecordJobs(
   });
   jobs.push(every(RECORD_SWEEP_CRON, sweep));
 
-  const flips = windowedRuns(
-    (window) =>
-      refreshFlippedFusions(sql, opts.registry, { ...window, instanceId: opts.instanceId }),
-    now,
-  );
   const fusionFlips = singleFlight("[records] fusion freshness", async () => {
-    const flipped = await flips();
+    const flipped = await refreshFlippedFusions(sql, opts.registry, {
+      now: now().toISOString(),
+      instanceId: opts.instanceId,
+    });
     if (flipped > 0) coreLog.info(`[records] refreshed the fusions of ${flipped} source(s)`);
   });
   jobs.push(every(FUSION_FLIP_CRON, fusionFlips));

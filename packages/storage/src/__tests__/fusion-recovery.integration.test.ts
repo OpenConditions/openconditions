@@ -232,9 +232,10 @@ it("switches from a feed to a crowd price at the exact end of the freshness wind
     refreshFused(tx, registry, [{ featureId: canonical }], { ...ctx, now: from }),
   );
   expect(await contributors()).toEqual([{ fused_sources: [source] }]);
-  expect(
-    await refreshFlippedFusions(sql, registry, { from, to: ctx.now, instanceId: ctx.instanceId }),
-  ).toBe(1);
+  const flips = (now: string) =>
+    refreshFlippedFusions(sql, registry, { now, instanceId: ctx.instanceId });
+  expect(await flips(from)).toBe(0);
+  expect(await flips(ctx.now)).toBe(1);
   expect(await contributors()).toEqual([{ fused_sources: ["crowd"] }]);
 });
 

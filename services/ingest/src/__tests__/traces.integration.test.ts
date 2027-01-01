@@ -231,7 +231,7 @@ class Instance {
     await pruneOutbox(sql, { now: clock() });
     await reconcileFederation(sql);
     await refreshOutdatedFusions(sql, { ...ctx, now: clock });
-    await refreshFlippedFusions(sql, registry, { from: ago(60), to: clock(), ...ctx });
+    await refreshFlippedFusions(sql, registry, { ...ctx, now: clock() });
     await buildDailyArchive(sql, {
       outputDir: this.archives,
       now: () => new Date(`${night}T03:30:00Z`),

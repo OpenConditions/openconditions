@@ -193,8 +193,9 @@ const fusedOf = async (grade: string) =>
 const amountOf = (row: FusedDbRow) => (row.record["result"] as Rec)["amount"];
 
 const fullE5 = async () => (await fusedOf("e5")).find((r) => r.source_id === FUSED_SOURCE_ID)!;
-const flips = (from: string, to: string) =>
-  refreshFlippedFusions(sql, registry, { from, to, instanceId: INSTANCE });
+/** Brings the fusions in step with who is fresh at `now`; how many sources they were not with. */
+const flips = (now: string, client = sql) =>
+  refreshFlippedFusions(client, registry, { now, instanceId: INSTANCE });
 
 const refreshOutdated = (opts: Partial<OutdatedRefreshOptions> = {}) =>
   refreshOutdatedFusions(sql, { registry, instanceId: INSTANCE, now: () => LATER, ...opts });
@@ -252,14 +253,14 @@ describe("a contributor's source going stale, or fresh again", () => {
           accepted_readings_freshness_window_sec = 900, accepted_freshness_window_sec = 3600
       WHERE source = ${RESTRICTED}`;
     try {
-      expect(await flips("2026-09-22T11:50:00Z", NOW)).toBe(1);
+      expect(await flips(NOW)).toBe(1);
       expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
     } finally {
       await sql`UPDATE conditions.source_status
         SET accepted_readings_at = NULL, accepted_readings_cadence_sec = NULL,
             accepted_readings_freshness_window_sec = NULL, accepted_freshness_window_sec = 900
         WHERE source = ${RESTRICTED}`;
-      await refresh();
+      await flips(LATER);
     }
   });
 
@@ -284,13 +285,7 @@ describe("a contributor's source going stale, or fresh again", () => {
         return stats!.fetched;
       };
       const before = await visits();
-      expect(
-        await refreshFlippedFusions(reader, registry, {
-          from: NOW,
-          to: "2026-09-22T12:06:00Z",
-          instanceId: INSTANCE,
-        }),
-      ).toBe(0);
+      expect(await flips("2026-09-22T12:06:00Z", reader)).toBe(0);
       expect((await visits()) - before).toBe(0);
     } finally {
       await reader`ROLLBACK`;
@@ -299,13 +294,14 @@ describe("a contributor's source going stale, or fresh again", () => {
   });
 
   test("counts a source's return once, and a first or an unbroken success as none", async () => {
-    expect(await flips(NOW, LATER)).toBe(0);
+    expect(await flips(LATER)).toBe(0);
     try {
       await polled(sql, RESTRICTED, LATER, LATER);
-      expect(await flips(NOW, LATER)).toBe(1);
-      expect(await flips(LATER, "2026-09-22T12:10:00Z")).toBe(0);
+      expect(await flips(LATER)).toBe(1);
+      expect(await flips("2026-09-22T12:10:00Z")).toBe(0);
     } finally {
       await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
     }
   });
 
@@ -316,18 +312,52 @@ describe("a contributor's source going stale, or fresh again", () => {
     // writes says so, yet the register's fresh price takes over.
     await polled(sql, RESTRICTED, "2026-09-22T11:40:00Z");
     try {
-      expect(await flips("2026-09-22T11:50:00Z", "2026-09-22T12:00:00Z")).toBe(1);
+      expect(await flips("2026-09-22T12:00:00Z")).toBe(1);
       expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
       // Polled again at 12:20 after its 11:40 success: fresh again, it wins again.
       await polled(sql, RESTRICTED, "2026-09-22T12:21:00Z", "2026-09-22T12:21:00Z");
       // The register and the relay, last polled at 12:05, go stale at 12:20 too.
-      expect(await flips("2026-09-22T12:15:00Z", "2026-09-22T12:25:00Z")).toBe(3);
+      expect(await flips("2026-09-22T12:25:00Z")).toBe(3);
       expect(amountOf(await fullE5())).toBe("1.999");
       // Nothing flipped since: nothing is refreshed.
-      expect(await flips("2026-09-22T12:25:00Z", "2026-09-22T12:30:00Z")).toBe(0);
+      expect(await flips("2026-09-22T12:30:00Z")).toBe(0);
     } finally {
       await polled(sql, RESTRICTED, LATER);
-      await refresh();
+      await flips(LATER);
+    }
+  });
+
+  test("finds what lapsed however long nobody looked, and heals once a clock is right again", async () => {
+    // Down since before the mirror's last success lapsed, days ago.
+    await polled(sql, RESTRICTED, "2026-09-19T05:00:00Z");
+    try {
+      expect(await flips(LATER)).toBe(1);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+      // A day ahead every source has lapsed, and the stale ones rank among themselves.
+      expect(await flips("2026-09-23T12:05:00Z")).toBe(2);
+      expect(amountOf(await fullE5())).toBe("1.999");
+      expect(await flips(LATER)).toBe(2);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+    } finally {
+      await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
+    }
+    expect(amountOf(await fullE5())).toBe("1.999");
+  });
+
+  test("is due again where a run was cut short", async () => {
+    await polled(sql, RESTRICTED, "2026-09-22T11:40:00Z");
+    try {
+      const cut = new Proxy(sql, {
+        get: (target, key) =>
+          key === "begin" ? () => Promise.reject(new Error("cut short")) : Reflect.get(target, key),
+      });
+      await expect(flips(LATER, cut)).rejects.toThrow("cut short");
+      expect(await flips(LATER)).toBe(1);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+    } finally {
+      await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
     }
   });
 });
@@ -342,12 +372,13 @@ describe("a contributor's poll that ran long", () => {
       await refresh();
       expect(amountOf(await fullE5())).toBe("1.999");
       // Back fresh when the 12:03 finish landed.
-      expect(await flips("2026-09-22T12:00:00Z", "2026-09-22T12:05:00Z")).toBe(1);
+      expect(await flips("2026-09-22T12:05:00Z")).toBe(1);
       // Stale fifteen minutes after that finish, not after the start.
-      expect(await flips("2026-09-22T11:40:00Z", "2026-09-22T11:50:00Z")).toBe(0);
+      expect(await flips("2026-09-22T12:17:59Z")).toBe(0);
+      expect(await flips("2026-09-22T12:18:00Z")).toBe(1);
     } finally {
       await polled(sql, RESTRICTED, LATER);
-      await refresh();
+      await flips(LATER);
     }
   });
 });

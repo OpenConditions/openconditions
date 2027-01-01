@@ -284,6 +284,13 @@ async function lockCanonical(
   }
 }
 
+/** Whether the readings of the source whose status row is `ss` were last confirmed too long before `now`. */
+const staleAt = (sql: Sql, now: string) => sql`
+  (ss.accepted_finished_at IS NULL
+    OR COALESCE(ss.accepted_readings_at, ss.accepted_finished_at) <= ${now}::timestamptz
+         - make_interval(secs => COALESCE(ss.accepted_readings_freshness_window_sec,
+                                         ss.accepted_freshness_window_sec)))`;
+
 /** Canonical features {@link refreshFused} reads and writes at a time. */
 const FUSED_SLICE = 500;
 
@@ -361,10 +368,7 @@ async function refreshCanonical(
            l.qualifier_key, conditions.observation_record(l.template, l.reading) AS record,
            l.evidence_state, s.tier, s.withheld,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
-             AND (ss.accepted_finished_at IS NULL
-               OR COALESCE(ss.accepted_readings_at, ss.accepted_finished_at) <= ${ctx.now}::timestamptz
-                    - make_interval(secs => COALESCE(ss.accepted_readings_freshness_window_sec,
-                                                    ss.accepted_freshness_window_sec))), false) AS stale
+             AND ${staleAt(tx, ctx.now)}, false) AS stale
       FROM conditions.observation_latest l
       LEFT JOIN conditions.source s ON s.id = l.source_id
       LEFT JOIN conditions.source_status ss ON ss.source = l.source_id
@@ -752,56 +756,62 @@ export async function refreshOutdatedFusions(
 }
 
 /**
- * Refreshes the fusions of the sources whose freshness flipped in
- * (`from`, `to`]: a source whose last success passed the freshness window it was
- * admitted with then went stale, and a source whose success then followed none within its
- * window before it came back fresh (`source_status.fresh_since`). A polled feed restating its readings
- * writes nothing, so nothing else would refuse a stale winner, or give a
- * returning source its fusions back. Every canonical feature with a member
- * reading of a flipped source is refreshed as of `to`, 500 a transaction.
- * Returns the number of flipped sources.
+ * Brings fusions in step with the sources that lapsed or came back: a source is
+ * stale once its last accepted poll is older than the freshness window it was
+ * admitted with ({@link staleAt}). A polled feed restating its readings writes
+ * nothing, so nothing else would refuse a stale winner, or give a returning source
+ * its fusions back. Each source keeps what its fusions were last brought in step
+ * with (`fusion_stale`, `fusion_fresh_since`), and is due while that is not how it
+ * stands at `now`. So it makes no difference how long nobody looked, or what the
+ * clock did meanwhile, and a run cut short leaves the rest due. Every canonical
+ * feature with a member reading of a due source is refreshed, 500 a transaction.
+ * Returns the number of sources that were due.
  */
 export async function refreshFlippedFusions(
   sql: postgres.Sql,
   registry: Registry,
-  opts: { from: string; to: string; instanceId: string },
+  opts: { now: string; instanceId: string },
 ): Promise<number> {
-  // Each source dated by its last accepted success, as fusion and read validity date it.
-  const flipped = await sql<{ source: string }[]>`
-    SELECT source FROM (
-      SELECT source, COALESCE(accepted_readings_at, accepted_finished_at)
-          + make_interval(secs => COALESCE(accepted_readings_freshness_window_sec,
-                                           accepted_freshness_window_sec)) AS deadline
-        FROM conditions.source_status
-    ) timings WHERE deadline > ${opts.from}::timestamptz AND deadline <= ${opts.to}::timestamptz
-    UNION
-    SELECT source FROM conditions.source_status
-     WHERE fresh_since > ${opts.from}::timestamptz AND fresh_since <= ${opts.to}::timestamptz`;
-  if (flipped.length === 0) return 0;
+  const due = await sql<{ source: string; stale: boolean; fresh_since: string | null }[]>`
+    SELECT s.id AS source, t.stale, t.fresh_since::text AS fresh_since
+      FROM conditions.source s
+      JOIN (SELECT ss.source, ss.fresh_since, ${staleAt(sql, opts.now)} AS stale
+              FROM conditions.source_status ss) t ON t.source = s.id
+     WHERE (t.stale, t.fresh_since)
+           IS DISTINCT FROM (COALESCE(s.fusion_stale, false), s.fusion_fresh_since)
+     ORDER BY s.id`;
   const fusable = [...fusableProperties(registry)];
-  const features = await sql<{ feature_id: string }[]>`
-    SELECT DISTINCT l.feature_id FROM conditions.observation_latest l
-     WHERE l.source_id = ANY(${flipped.map((f) => f.source)}::text[])
-       AND l.feature_id IS NOT NULL AND l.property = ANY(${fusable}::text[])`;
-  const members = await sql<{ canonical_feature_id: string }[]>`
-    WITH held AS MATERIALIZED (${clustersHolding(
-      sql,
-      features.map((f) => f.feature_id),
-    )})
-    SELECT canonical_feature_id FROM held ORDER BY canonical_feature_id`;
-  const ids = members.map((m) => m.canonical_feature_id);
-  for (let i = 0; i < ids.length; i += 500) {
-    const batch = ids.slice(i, i + 500);
-    await sql.begin((tx) =>
-      refreshFused(
-        tx,
-        registry,
-        batch.map((featureId) => ({ featureId })),
-        { instanceId: opts.instanceId, now: opts.to },
-      ),
+  for (const { source, stale, fresh_since } of due) {
+    const features = await sql<{ feature_id: string }[]>`
+      SELECT DISTINCT l.feature_id FROM conditions.observation_latest l
+       WHERE l.source_id = ${source}
+         AND l.feature_id IS NOT NULL AND l.property = ANY(${fusable}::text[])`;
+    const members = await sql<{ canonical_feature_id: string }[]>`
+      WITH held AS MATERIALIZED (${clustersHolding(
+        sql,
+        features.map((f) => f.feature_id),
+      )})
+      SELECT canonical_feature_id FROM held ORDER BY canonical_feature_id`;
+    const ids = members.map((m) => m.canonical_feature_id);
+    for (let i = 0; i < ids.length; i += FUSED_SLICE) {
+      await sql.begin((tx) =>
+        refreshFused(
+          tx,
+          registry,
+          ids.slice(i, i + FUSED_SLICE).map((featureId) => ({ featureId })),
+          { instanceId: opts.instanceId, now: opts.now },
+        ),
+      );
+    }
+    // As it was listed: what changed since is another step to take.
+    await sql.begin(
+      (tx) => tx`
+        UPDATE conditions.source SET fusion_stale = ${stale},
+               fusion_fresh_since = ${fresh_since}::timestamptz
+         WHERE id = ${source}`,
     );
   }
-  return flipped.length;
+  return due.length;
 }
 
 /** Deletes the fused rows, full and public, of canonical features that no longer exist. */
