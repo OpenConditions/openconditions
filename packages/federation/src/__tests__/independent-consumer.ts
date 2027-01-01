@@ -454,7 +454,10 @@ export class Subscriber {
       .filter((place) => asked.has(place));
     must(asked.size === 0 || answered.length > 0, "nothing said of what was asked for");
 
-    const gone = walk.gone?.version === version ? walk.gone.places : new Set<string>();
+    const gone =
+      walk.gone !== undefined && walk.gone.version === version
+        ? walk.gone.places
+        : new Set<string>();
     for (const p of page["gone"] ?? []) gone.add(key(p.class, p.at));
     for (const body of page["bodies"] ?? []) {
       if (asked.has(key(body.class, body.at))) this.#store(g, body.class, body);
