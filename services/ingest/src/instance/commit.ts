@@ -49,18 +49,32 @@ async function lockAt(tx: postgres.TransactionSql, revision: number): Promise<vo
   }
 }
 
+/** What a commit records beside what it changes. */
+export interface CommitRecord extends Actor {
+  action: string;
+  baseRevision: number;
+  /** The digest of the preview that was decided on. */
+  preview?: string;
+  review: unknown;
+  result: Readonly<Record<string, unknown>>;
+}
+
 /**
  * The part of a change that only takes away, in a transaction of its own
  * before anything that can fail: feeds deselected or paused, readers taken back,
  * and what a trusted catalogue allows no longer. It waits for no other process,
  * no reader and no provider, and nothing that fails afterwards undoes it.
- * Returns the revision it is in force from, or undefined when there was nothing.
+ * Returns the decision as far as it is in force by that, which whatever follows
+ * completes, or undefined when there was nothing.
  */
 export async function commitRestrictions(
   sql: postgres.Sql,
-  { revision: { revision }, stored, configuration: before }: Basis,
+  basis: Basis,
   prepared: Prepared,
-): Promise<number | undefined> {
+  record: CommitRecord,
+): Promise<Decision | undefined> {
+  const { stored, configuration: before } = basis;
+  const { revision } = basis.revision;
   const { next, configuration, preview } = prepared;
   const tightened = isTrusted(preview)
     ? new Map(changedPolicies(stored, next).filter(([, step]) => step.tightened))
@@ -101,24 +115,19 @@ export async function commitRestrictions(
     await applySourcePolicies(tx, tightened);
     await writeApprovals(tx, approvals);
     await writeConfiguration(tx, before, reduced);
-    return advanceInstanceRevision(tx, { expected: revision, restricts: tightened.size > 0 });
-  }) as Promise<number>;
-}
-
-/** What a commit records beside what it changes. */
-export interface CommitRecord extends Actor {
-  action: string;
-  baseRevision: number;
-  /** The digest of the preview that was decided on. */
-  preview?: string;
-  review: unknown;
-  result: Readonly<Record<string, unknown>>;
+    const advanced = await advanceInstanceRevision(tx, {
+      expected: revision,
+      restricts: tightened.size > 0,
+    });
+    return recordDecision(tx, { ...record, revision: advanced, outcome: "restricted" });
+  }) as Promise<Decision>;
 }
 
 /**
  * Puts a prepared change in force in one transaction: the release with its
  * content, the sources as its catalogue describes them, settings, approvals, the
- * next revision and the record of the decision. Throws, leaving all of it as it
+ * next revision and the record of the decision, which completes that of what was
+ * taken away for it (`opened`). Throws, leaving all of it as it
  * was, when the instance moved on since the basis was read, or a state the
  * target could read has been replaced by one it cannot. Returns undefined when there
  * was nothing to change, which is not recorded either.
@@ -128,6 +137,7 @@ export async function commitPrepared(
   basis: Basis,
   prepared: Prepared,
   record: CommitRecord,
+  opened?: Decision,
 ): Promise<Decision | undefined> {
   const { stored, revision, configuration: before } = basis;
   const { next, configuration, target, selection } = prepared;
@@ -152,12 +162,17 @@ export async function commitPrepared(
       !replaced &&
       approvals.length + policies.length === 0 &&
       sameConfiguration(before, configuration);
-    if (settled) return undefined;
+    if (settled) {
+      const { revision: since } = opened ?? {};
+      return since === undefined
+        ? undefined
+        : recordDecision(tx, { ...record, revision: since, outcome: "committed" }, opened);
+    }
     const advanced = await advanceInstanceRevision(tx, {
       expected: revision.revision,
       restricts: policies.some(([, step]) => step.tightened),
     });
-    return recordDecision(tx, { ...record, revision: advanced, outcome: "committed" });
+    return recordDecision(tx, { ...record, revision: advanced, outcome: "committed" }, opened);
   }) as Promise<Decision | undefined>;
 }
 

@@ -82,19 +82,20 @@ export async function commitChange(
   who: { actor: string; reason: string },
 ): Promise<Decision | undefined> {
   const { restricts, release } = prepared.preview;
-  const restricted = await commitRestrictions(ctx.sql, basis, prepared);
-  const after = restricted === undefined ? basis : await readDecisionBasis(ctx);
-  const last =
-    restricted === undefined
-      ? prepared
-      : prepare(ctx, after, change, target, { accepted: prepared.accepted });
-  return commitPrepared(ctx, after, last, {
+  const record = {
     ...who,
     action,
     baseRevision: basis.revision.revision,
     review: { change, ...(release ? { release } : {}) },
     result: { restricted: restricts },
-  });
+  };
+  const restricted = await commitRestrictions(ctx.sql, basis, prepared, record);
+  const after = restricted === undefined ? basis : await readDecisionBasis(ctx);
+  const last =
+    restricted === undefined
+      ? prepared
+      : prepare(ctx, after, change, target, { accepted: prepared.accepted });
+  return commitPrepared(ctx, after, last, record, restricted);
 }
 
 /** Notes once that an image's release stayed out, not at every start. */

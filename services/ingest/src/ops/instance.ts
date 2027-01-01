@@ -610,8 +610,8 @@ async function dispatch(call: Invocation): Promise<number> {
       const expected = expectedFrom(values.preview);
       const who = actorOf(values);
       // Asked first: a request whose answer was lost must find it, whatever changed since.
-      const earlier = await operations.decision(expected.digest);
-      if (earlier?.outcome === "committed") return decided(earlier);
+      const earlier = await operations.made(expected.digest);
+      if (earlier !== undefined) return decided(earlier);
       const { change } = await changeFrom(values, ctx, operations);
       const publisher = values["code-publisher"];
       return decided(

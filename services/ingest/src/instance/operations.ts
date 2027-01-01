@@ -62,6 +62,7 @@ import {
   type Actor,
   type Decision,
   findDecision,
+  isInForce,
   readDecisions,
   recordDecision,
 } from "./decisions.js";
@@ -87,6 +88,13 @@ export interface ApplyRequest extends Actor {
 
 /** An apply that was refused before anything was decided. */
 export class StalePreview extends Error {}
+
+/** Stands in the record of what was taken away while the rest of its change is being tried. */
+const UNDECIDED: Blocker = {
+  code: "preflight",
+  message: "the rest of it was not decided: it was being tried, or whoever asked for it stopped",
+  remedy: "look again in a minute, then preview the change again",
+};
 
 /**
  * Every operation on the instance, each once: the command line calls it, and
@@ -200,16 +208,17 @@ export class InstanceOperations {
    * Applies what was previewed. What it takes away is committed first and stays.
    * Then the readers it brings are tried here and by every process at work, and
    * only then the rest is committed at once. Asked again with the same preview it
-   * returns the decision already made, so a caller that lost the answer repeats the
-   * request. Throws {@link StalePreview}, with nothing done, when the instance
-   * or what the change comes to is not what was previewed.
+   * returns the decision already made where anything of that is in force, so a caller
+   * that lost the answer repeats the request. Throws {@link StalePreview}, with
+   * nothing done, when the instance or what the change comes to is not what was
+   * previewed.
    */
   async apply(request: ApplyRequest): Promise<Decision> {
     const { sql } = this.ctx;
     const change = parsed(request.change);
     const { digest, revision } = request.expected;
-    const earlier = await findDecision(sql, digest);
-    if (earlier?.outcome === "committed") return earlier;
+    const earlier = await this.made(digest);
+    if (earlier !== undefined) return earlier;
 
     const first = await this.#prepare(change);
     if (first.preview.revision !== revision || first.preview.digest !== digest) {
@@ -219,7 +228,6 @@ export class InstanceOperations {
           : `the instance is at revision ${first.preview.revision}, not ${revision}: preview the change again`,
       );
     }
-    const restricted = await commitRestrictions(sql, first.basis, first.prepared);
     const record = {
       actor: request.actor,
       reason: request.reason,
@@ -228,13 +236,20 @@ export class InstanceOperations {
       preview: digest,
       review: reviewOfChange(first.preview),
     };
+    const failed = (blockers: readonly Blocker[]) => ({
+      blockers,
+      restricted: first.preview.restricts,
+    });
+    const restricted = await commitRestrictions(sql, first.basis, first.prepared, {
+      ...record,
+      result: failed([UNDECIDED]),
+    });
     const refuse = (blockers: readonly Blocker[]) =>
-      recordDecision(sql, {
-        ...record,
-        ...(restricted === undefined ? {} : { revision: restricted }),
-        outcome: restricted === undefined ? "refused" : "restricted",
-        result: { blockers, restricted: first.preview.restricts },
-      });
+      recordDecision(
+        sql,
+        { ...(restricted ?? { ...record, outcome: "refused" }), result: failed(blockers) },
+        restricted,
+      );
 
     const missing = unapprovedCode(first.preview, request.code);
     const { blockers } = await withCapacity(this.ctx, first.prepared);
@@ -245,27 +260,27 @@ export class InstanceOperations {
       // What was taken away moved the instance on by itself, and by nothing else.
       const { basis, prepared } =
         restricted === undefined ? first : await this.#prepare(change, first.prepared.accepted);
-      if (basis.revision.revision !== (restricted ?? revision)) {
+      if (basis.revision.revision !== (restricted?.revision ?? revision)) {
         throw new StalePreview("the instance changed while the change was being tried");
       }
-      const committed = await commitPrepared(this.ctx, basis, prepared, {
-        ...record,
-        result: {
-          waiting: preflight.waiting,
-          restricted: first.preview.restricts,
-          ...(request.code ? { code: request.code } : {}),
-        },
-      });
-      if (committed !== undefined) await this.#collect();
-      return (
-        committed ??
-        (await recordDecision(sql, {
-          ...record,
-          ...(restricted === undefined ? {} : { revision: restricted }),
-          outcome: "committed",
-          result: { unchanged: restricted === undefined },
-        }))
+      const result = {
+        waiting: preflight.waiting,
+        restricted: first.preview.restricts,
+        ...(request.code ? { code: request.code } : {}),
+      };
+      const committed = await commitPrepared(
+        this.ctx,
+        basis,
+        prepared,
+        { ...record, result },
+        restricted,
       );
+      if (committed === undefined) {
+        const outcome = "committed" as const;
+        return await recordDecision(sql, { ...record, outcome, result: { unchanged: true } });
+      }
+      await this.#collect();
+      return committed;
     } catch (err) {
       // Whoever decided in between goes first. What was taken away above stays taken away.
       return refuse([
@@ -369,6 +384,12 @@ export class InstanceOperations {
 
   async importGrant({ actor, reason, ...given }: GrantImport & Actor): Promise<Decision> {
     return importGrant(this.ctx, checked(grantImportSchema, given), { actor, reason });
+  }
+
+  /** What a preview that was applied is answered with from then on; undefined while it may be applied. */
+  async made(preview: string): Promise<Decision | undefined> {
+    const decision = await findDecision(this.ctx.sql, preview);
+    return decision && isInForce(decision) ? decision : undefined;
   }
 
   /** What became of a preview that was applied, for whoever did not get the answer. */
