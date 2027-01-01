@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -451,6 +451,44 @@ describe("a restore", () => {
     await writeFile(join(raw, "a.zst"), gzipSync("old"));
     await expect(old.restore(file)).rejects.toThrow(/still hold files of before the loss/);
   }, 60_000);
+
+  it("takes a volume it cannot look into for none that is empty, and touches no database then", async () => {
+    await setUp();
+    const file = await exported();
+    const places: [string, (path: string) => Promise<unknown>][] = [
+      ["a file in its place", (path) => writeFile(path, "old data")],
+      ["a path that leads through a file", (path) => writeFile(join(path, ".."), "old data")],
+      ["a directory of somebody else", (path) => mkdir(path, { mode: 0o000 })],
+      [
+        "a hidden file",
+        async (path) => {
+          await mkdir(path);
+          await writeFile(join(path, ".a.zst"), "old data");
+        },
+      ],
+    ];
+    for (const [what, put] of places) {
+      for (const variable of ["OPENCONDITIONS_RAW_DIR", "OPENCONDITIONS_ARCHIVE_DIR"]) {
+        const target = await blank();
+        const path = join(await mkdtemp(join(directory, "odd-")), "below", "volume");
+        if (!what.includes("leads through")) await mkdir(join(path, ".."));
+        await put(path);
+        target.ctx.env[variable] = path;
+        await expect(target.restore(file), `${what}, ${variable}`).rejects.toThrow(
+          /cannot be looked into|still hold files of before the loss/,
+        );
+        const [schema] = await target.sql`SELECT to_regnamespace('conditions') AS name`;
+        expect(schema, what).toEqual({ name: null });
+        if (what.includes("somebody")) await chmod(path, 0o700);
+      }
+    }
+    // What a filesystem puts there by itself is no leftover.
+    const fresh = await blank();
+    await mkdir(join(fresh.ctx.env["OPENCONDITIONS_RAW_DIR"] as string, "lost+found"), {
+      recursive: true,
+    });
+    await fresh.restore(file);
+  }, 120_000);
 
   it("judges the release anew: a pinned one has to be at hand, and a withdrawn one stays out", async () => {
     await setUp();
