@@ -32,12 +32,12 @@ export async function writeTraffExchange(
     },
   };
   let rows: Record<string, unknown>[] = [first, east];
-  // A read asks for this instance's own situations and then for those of its
-  // peers, which this one has none of.
+  // The bounded reader consumes the query through forEach before awaiting completion.
+  // TraFF only reads this instance's own situations.
   const sql = {
     begin: (_mode: string, run: (tx: unknown) => unknown) =>
       run({
-        unsafe: async (query: string) =>
+        unsafe: (query: string) =>
           query.includes("FROM conditions.situation s") ? rows.map((record) => ({ record })) : [],
       }),
   } as unknown as postgres.Sql;
