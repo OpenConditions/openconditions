@@ -114,6 +114,8 @@ export interface Blocker {
     | "requalify"
     | "code_approval"
     | "over_capacity"
+    /** It may take more than there is, or nobody can tell, and its operator did not accept that. */
+    | "uncertain_cost"
     | "preflight"
     /** The rest of a change that took something away is still being tried, or never was. */
     | "undecided";

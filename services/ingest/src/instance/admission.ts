@@ -3,7 +3,7 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { rollupRetentionDaysFromEnv } from "@openconditions/storage";
 import type { AcquisitionPlan } from "../acquisition/plan.js";
-import { estimateCapacity, overCapacity } from "../capacity/estimate.js";
+import { estimateCapacity, overCapacity, uncertainCosts } from "../capacity/estimate.js";
 import { type InstanceMeasured, readMeasured } from "../capacity/measured.js";
 import { factsOf } from "../domains.js";
 import { importerMemoryMb, laneLayout } from "../importers/lanes.js";
@@ -32,9 +32,9 @@ function withStored(
 }
 
 /**
- * A prepared change with what it takes to run, and refused where that cannot
- * fit what the operator declared. It reads what this instance measured of its
- * own work, and contacts nobody.
+ * A prepared change with what it takes to run, refused where that cannot fit
+ * what the operator declared, and with what of it somebody has to accept because nobody
+ * can tell. It reads what this instance measured of its own work, and contacts nobody.
  */
 export async function withCapacity(
   { sql, env }: Pick<InstanceContext, "sql" | "env">,
@@ -54,6 +54,9 @@ export async function withCapacity(
   const cost = estimateCapacity(after, now, measured, ctx);
   const standing = estimateCapacity([...now.values()], now, measured, ctx);
   const feeds = new Map(after.map((feed) => [feed.id, feed]));
+  const approved = new Set(
+    [...(before?.approvals ?? [])].flatMap(([id, { review }]) => (review === null ? [] : [id])),
+  );
   return {
     ...preview,
     feeds: preview.feeds.map((feed) => withStored(feed, feeds, measured)),
@@ -61,6 +64,6 @@ export async function withCapacity(
       ...preview.blockers,
       ...overCapacity(cost, standing).map((over) => ({ code: "over_capacity" as const, ...over })),
     ],
-    capacity: cost,
+    capacity: { ...cost, uncertain: uncertainCosts(cost, standing, approved) },
   };
 }

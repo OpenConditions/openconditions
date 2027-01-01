@@ -227,7 +227,7 @@ export class InstanceOperations {
     const activated = await activate(this.ctx, {
       ...first,
       record,
-      accepts: { code: request.code },
+      accepts: { code: request.code, uncertainCost: request.uncertainCost },
       again: (accepted) => this.#prepare(change, accepted),
     });
     if ("blockers" in activated) {

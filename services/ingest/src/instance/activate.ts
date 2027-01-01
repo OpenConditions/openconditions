@@ -16,6 +16,11 @@ export interface Acceptance {
    * A release that brings any is refused without all of them.
    */
   code?: { publisher: string; digests: readonly string[] } | undefined;
+  /**
+   * Accepts that nobody can tell whether there is room for what the change adds.
+   * The record of the decision says what was accepted by it.
+   */
+  uncertainCost?: true | undefined;
 }
 
 /** A change about to be put in force, whoever asked for it. */
@@ -75,11 +80,13 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
     stale,
   });
   try {
-    const { blockers } = await withCapacity(ctx, prepared);
+    const { blockers, capacity } = await withCapacity(ctx, prepared);
+    const uncertain = capacity?.uncertain ?? [];
     const open = [
       ...(change.blockers ?? []),
       ...blockers,
       ...unapprovedCode(preview, accepts.code),
+      ...(accepts.uncertainCost ? [] : uncertain.map(unacceptedCost)),
     ];
     if (open.length > 0) return await refuse(open);
     const trial = await tryOut(ctx, prepared, change.self);
@@ -96,6 +103,7 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
       waiting: trial.waiting,
       restricted: preview.restricts,
       ...(accepts.code ? { code: accepts.code } : {}),
+      ...(uncertain.length > 0 ? { uncertainCost: uncertain } : {}),
     };
     const record = { ...change.record, result };
     return { decision: await commitPrepared(ctx, last.basis, last.prepared, record, restricted) };
@@ -106,6 +114,14 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
     return refuse([failure(err)], err instanceof StaleRevisionError);
   }
 }
+
+/** What a change may cost, while nobody took it upon themselves. */
+const unacceptedCost = (message: string): Blocker => ({
+  code: "uncertain_cost",
+  message,
+  remedy:
+    "start with fewer feeds or outputs and look at the costs after a day, or accept that nobody can tell",
+});
 
 /** What kept a change out that nobody foresaw. */
 const failure = (err: unknown): Blocker => ({

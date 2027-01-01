@@ -157,6 +157,7 @@ const blockerSchema = z.object({
     "requalify",
     "code_approval",
     "over_capacity",
+    "uncertain_cost",
     "preflight",
     "undecided",
   ]),
@@ -214,6 +215,9 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
           insideArea: z.number().optional(),
         }),
         lane: laneSchema,
+        large: z
+          .boolean()
+          .describe("Its answers are large, or each poll writes the readings of a whole network"),
         ageSec: amountSchema,
         recoverySec: amountSchema,
         historyDays: z.number().optional(),
@@ -238,6 +242,9 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
         message: z.string(),
       }),
     ),
+    uncertain: z
+      .array(z.string())
+      .describe("What an apply goes through with only where it says uncertainCost"),
   }),
 );
 export const costsSchema = z.object({
@@ -561,6 +568,10 @@ export const applyRequest = z
       .strictObject({ publisher: z.string().max(200), digests: z.array(digest).max(1_000) })
       .optional()
       .describe("Accepts the importers the preview lists under release.code"),
+    uncertainCost: z
+      .literal(true)
+      .optional()
+      .describe("Accepts what the preview lists under capacity.uncertain, which the record keeps"),
     ...whoFields,
   })
   .refine(oneChange, ONE_CHANGE);

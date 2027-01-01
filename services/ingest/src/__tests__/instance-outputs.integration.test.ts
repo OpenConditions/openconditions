@@ -186,6 +186,48 @@ describe("what a selection takes to run", () => {
     expect(again.digest).toBe(shown.digest);
   }, 60_000);
 
+  it("that nobody can tell is taken on by its operator, on the record, or not at all", async () => {
+    t = await instance();
+    const change = { feeds: { [TMS]: {} } };
+    const shown = await t.operations.preview(change);
+    expect(shown.blockers).toEqual([]);
+    expect(shown.capacity?.uncertain).toEqual([expect.stringContaining(TMS)]);
+    const refused = await t.apply(change, { cost: "none" });
+    expect(refused).toMatchObject({
+      outcome: "refused",
+      result: { blockers: [{ code: "uncertain_cost", message: expect.stringContaining(TMS) }] },
+    });
+    expect((await t.apply(change)).result).toMatchObject({
+      uncertainCost: shown.capacity?.uncertain,
+    });
+    // It was decided then: standing still and going on, or another interval, asks for no more.
+    await t.apply({ feeds: { [TMS]: { paused: true } } }, { cost: "none" });
+    for (const feed of [{ paused: false }, { cadence: { main: 900 } }]) {
+      const again = await t.apply({ feeds: { [TMS]: feed } }, { cost: "none" });
+      expect(again.outcome).toBe("committed");
+    }
+  }, 60_000);
+
+  it("is taken on as well where it may pass a declared limit", async () => {
+    t = await instance();
+    await t.approve(TMS);
+    // What the feed's polls downloaded here: between one and a hundred bytes each.
+    await t.sql`
+      INSERT INTO conditions.source_poll_attempt (source, attempted_at, finished_at, outcome,
+        network_validated, published, received_bytes, wal_bytes, requests)
+      SELECT ${TMS}, now(), now(), 'changed', true, true, bytes, 1, 1
+        FROM unnest(ARRAY[1, 100]) AS bytes`;
+    const faster = { feeds: { [TMS]: {} }, capacity: { downloadPerDay: 1000 } };
+    await t.apply({ feeds: { [TMS]: { cadence: { main: 86_400 } } } });
+    const shown = await t.operations.preview({
+      ...faster,
+      feeds: { [TMS]: { cadence: { main: null } } },
+    });
+    expect(shown.capacity?.uncertain).toEqual([
+      expect.stringMatching(/^downloads in a day may come to \d+ of 1000 bytes$/),
+    ]);
+  }, 60_000);
+
   it("refuses another feed where the database is at its declared size, and lets any go", async () => {
     t = await instance();
     await t.approve(IRVE);

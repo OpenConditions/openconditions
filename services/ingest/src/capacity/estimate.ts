@@ -3,7 +3,7 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { scheduleOf } from "../acquisition/execution.js";
 import { factsOf, slotOf } from "../domains.js";
-import { type LaneLayout, laneOf } from "../importers/lanes.js";
+import { LARGE_BYTES, type LaneLayout, laneOf } from "../importers/lanes.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } from "./measured.js";
 
@@ -62,6 +62,8 @@ export interface FeedCost extends Record<Dimension, Amount> {
   };
   /** Where its answers are decoded. */
   lane: Lane;
+  /** Its answers are large, or each poll writes the readings of a whole network. */
+  large: boolean;
   /** How old its data may be before the next poll brings newer. */
   ageSec: Amount;
   /** From a start with nothing until its current data is there; its history fills at the pace it is made. */
@@ -86,6 +88,11 @@ export interface CapacityPreview {
   limits: Capacity;
   /** What may not fit, or cannot be told to fit: it holds nothing up by itself. */
   warnings: CapacityWarning[];
+  /**
+   * What a change adds without anybody being able to say that there is room for
+   * it: it goes through only where its operator accepts that.
+   */
+  uncertain: string[];
 }
 
 /** A limit a selection is measured against. */
@@ -263,6 +270,15 @@ function acquiresOf(
   };
 }
 
+/** Whether a feed's definition and format say, before its first poll, that it is a lot of work. */
+function isLargeWork(feed: CatalogFeed): boolean {
+  const most = Math.max(
+    plannedBy(slotOf(feed), feed)?.totalBytes ?? feed.acquisitionLimits?.bytes ?? 0,
+    ...Object.values(feed.endpoints).map(({ maxResponseBytes = 0 }) => maxResponseBytes),
+  );
+  return slotOf(feed).kind === "measurements" || most >= LARGE_BYTES;
+}
+
 /**
  * The cost of one feed as it is to be read. `now` is the feed as it is read
  * here today, which what was measured of it belongs to.
@@ -294,6 +310,7 @@ export function feedCost(
             basis: "declared",
           }).filter(([, value]) => value !== undefined),
         ) as unknown as Amount);
+  const lane = laneOf(slotOf(feed).lane ?? "small", measured?.receivedBytes?.high ?? 0, lanes);
   const took = measured?.durationMs;
   const seconds = (ms: number) => Math.ceil(ms / 1000);
   const { perMinute, perDay: daily } = feed.requestLimits ?? {};
@@ -313,7 +330,8 @@ export function feedCost(
     storedBytes: storedBytes(feed, now, measured, rows, ctx),
     ...(Object.keys(budget).length > 0 ? { budget } : {}),
     acquires: acquiresOf(feed, facts.footprint, measured, capacity.area),
-    lane: laneOf(slotOf(feed).lane ?? "small", measured?.receivedBytes?.high ?? 0, lanes),
+    lane,
+    large: lane !== "small" || isLargeWork(feed),
     ageSec: took
       ? {
           low: 0,
@@ -373,6 +391,7 @@ export function estimateCapacity(
     databaseBytes: measured.databaseBytes,
     limits: ctx.capacity,
     warnings: [],
+    uncertain: [],
   };
   return { ...preview, warnings: warningsOf(preview) };
 }
@@ -452,6 +471,54 @@ export function overCapacity(after: CapacityPreview, before: CapacityPreview): O
     });
   }
   return found;
+}
+
+/** So many new feeds at once weigh as much as a large one, though each may be small. */
+const MANY_FEEDS = 10;
+
+/** Whether nobody can say what a polled feed writes or keeps. What a cell costs, its reader asks for. */
+const isUntold = ({ acquires, databaseWritesPerDay, storedBytes }: FeedCost): boolean =>
+  acquires.what === "source" &&
+  (databaseWritesPerDay.high === undefined || storedBytes.high === undefined);
+
+/**
+ * What a change adds that may not fit, or that nobody can tell to: a feed of much
+ * data that was never stored here, or so much more of it as its new
+ * outputs bring; many feeds at once, each unknown; and whatever may take the whole
+ * past a declared limit. What stays as it was, or becomes less, is none of it, nor is
+ * one of `approved` that only stood still: that was decided when it was approved.
+ */
+export function uncertainCosts(
+  after: CapacityPreview,
+  before: CapacityPreview,
+  approved: ReadonlySet<string>,
+): string[] {
+  const prior = new Map(before.feeds.map((feed) => [feed.id, feed]));
+  const added = after.feeds.filter((feed) => {
+    const was = prior.get(feed.id);
+    return isUntold(feed) && (was === undefined ? !approved.has(feed.id) : !isUntold(was));
+  });
+  const large = added.filter((feed) => feed.large).map(({ id }) => id);
+  const limits = new Map(
+    measuresOf({ ...before, limits: after.limits }).map(({ what, total }) => [what, total]),
+  );
+  const over = measuresOf(after).flatMap(({ what, limit, total: { low, high } }) => {
+    const was = limits.get(what)?.high;
+    return high !== undefined && high > limit && low <= limit && (was === undefined || high > was)
+      ? [`${what} may come to ${high} of ${limit} bytes`]
+      : [];
+  });
+  return [
+    ...(large.length > 0
+      ? [
+          `nobody can tell yet what ${large.join(", ")} will write and keep here, and it is a lot of data`,
+        ]
+      : []),
+    ...(large.length === 0 && added.length >= MANY_FEEDS
+      ? [`nobody can tell yet what ${added.length} new feeds will write and keep here`]
+      : []),
+    ...over,
+  ];
 }
 
 function warningsOf(preview: CapacityPreview): CapacityWarning[] {

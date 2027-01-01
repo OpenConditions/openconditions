@@ -289,6 +289,10 @@
                             "type": "string",
                             "enum": ["paused", "withdrawn", "recovering", "unused"]
                           },
+                          "unused": {
+                            "description": "Why what is selected of it serves nothing, which is why it is not asked",
+                            "type": "string"
+                          },
                           "running": {
                             "type": "object",
                             "properties": {
@@ -2858,6 +2862,7 @@
                               "requalify",
                               "code_approval",
                               "over_capacity",
+                              "uncertain_cost",
                               "preflight",
                               "undecided"
                             ]
@@ -2950,6 +2955,10 @@
                               "lane": {
                                 "type": "string",
                                 "enum": ["small", "large", "stream"]
+                              },
+                              "large": {
+                                "type": "boolean",
+                                "description": "Its answers are large, or each poll writes the readings of a whole network"
                               },
                               "ageSec": {
                                 "type": "object",
@@ -3114,6 +3123,7 @@
                               "polls",
                               "acquires",
                               "lane",
+                              "large",
                               "ageSec",
                               "recoverySec",
                               "requestsPerDay",
@@ -3388,6 +3398,13 @@
                             },
                             "required": ["code", "message"]
                           }
+                        },
+                        "uncertain": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "What an apply goes through with only where it says uncertainCost"
                         }
                       },
                       "required": [
@@ -3396,7 +3413,8 @@
                         "memory",
                         "databaseBytes",
                         "limits",
-                        "warnings"
+                        "warnings",
+                        "uncertain"
                       ]
                     }
                   },
@@ -4007,6 +4025,11 @@
                     "required": ["publisher", "digests"],
                     "additionalProperties": false
                   },
+                  "uncertainCost": {
+                    "description": "Accepts what the preview lists under capacity.uncertain, which the record keeps",
+                    "type": "boolean",
+                    "const": true
+                  },
                   "actor": {
                     "type": "string",
                     "minLength": 1,
@@ -4254,6 +4277,10 @@
                                     "type": "string",
                                     "enum": ["small", "large", "stream"]
                                   },
+                                  "large": {
+                                    "type": "boolean",
+                                    "description": "Its answers are large, or each poll writes the readings of a whole network"
+                                  },
                                   "ageSec": {
                                     "type": "object",
                                     "properties": {
@@ -4417,6 +4444,7 @@
                                   "polls",
                                   "acquires",
                                   "lane",
+                                  "large",
                                   "ageSec",
                                   "recoverySec",
                                   "requestsPerDay",
@@ -4691,6 +4719,13 @@
                                 },
                                 "required": ["code", "message"]
                               }
+                            },
+                            "uncertain": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "What an apply goes through with only where it says uncertainCost"
                             }
                           },
                           "required": [
@@ -4699,7 +4734,8 @@
                             "memory",
                             "databaseBytes",
                             "limits",
-                            "warnings"
+                            "warnings",
+                            "uncertain"
                           ]
                         },
                         {
