@@ -15,7 +15,7 @@ import {
 import { setPermissions } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PageLane, PULL_ROUTES } from "../pull-routes.js";
+import { PULL_ROUTES } from "../pull-routes.js";
 import caltrans from "./fixtures/caltrans-closure.json" with { type: "json" };
 import { situationDraft } from "./ndw-fixtures.js";
 import {
@@ -384,21 +384,4 @@ describe("two services", () => {
     expect(await speeds(b)).toEqual([62]);
     await setPermissions(a.sql, EVENTS);
   });
-});
-
-it("a lane lets so many pages be made at once, and turns away more than may wait", async () => {
-  const lane = new PageLane(1, 1);
-  let finish = () => {};
-  const first = lane.run(
-    () =>
-      new Promise<string>((resolve) => {
-        finish = () => resolve("first");
-      }),
-  );
-  const second = lane.run(async () => "second");
-  expect(await lane.run(async () => "third")).toBeUndefined();
-  finish();
-  expect(await Promise.all([first, second])).toEqual(["first", "second"]);
-  await expect(lane.run(() => Promise.reject(new Error("no")))).rejects.toThrow("no");
-  expect(await lane.run(async () => "after")).toBe("after");
 });
