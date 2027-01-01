@@ -8,7 +8,6 @@ import {
   type Place,
   REPAIR_UNIT_ROWS,
 } from "../contract/messages.js";
-import { projectRecord } from "../contract/project.js";
 import { classesOf, PROTOCOL_VERSION } from "../contract/selection.js";
 import {
   type Fence,
@@ -26,7 +25,7 @@ import {
   type PublisherContext,
   refusal,
 } from "./grants.js";
-import { loadRows, provenApart, readFence, type Scan, type ScannedRow, scanRows } from "./rows.js";
+import { loadGiven, provenApart, readFence, type Scan, type ScannedRow, scanRows } from "./rows.js";
 
 /**
  * What holds now of a source, for one grant, a page at a time. A walk goes
@@ -306,29 +305,29 @@ async function answerNamed(
   for (let i = 0; i < asked.length; i += LOAD_ROWS) {
     if (i > 0 && performance.now() >= deadline) return answered;
     const batch = asked.slice(i, i + LOAD_ROWS);
-    const rows = new Map<RecordClass, Awaited<ReturnType<typeof loadRows>>>();
+    const rows = new Map<RecordClass, Awaited<ReturnType<typeof loadGiven>>>();
     for (const cls of new Set(batch.map((place) => place.class))) {
       const positions = batch.filter((place) => place.class === cls).map((place) => place.at);
-      rows.set(cls, await loadRows(tx, cls, source.id, positions, now));
+      rows.set(
+        cls,
+        await loadGiven(tx, cls, { selection: grant.selection, source }, positions, now),
+      );
     }
     for (const { class: cls, at } of batch) {
       const row = rows.get(cls)?.get(at);
-      const shown =
-        row &&
-        projectRecord(row.record, grant.selection, { federateExtras: source.extrasFederate });
-      if (row === undefined || shown === undefined) {
+      if (row === undefined) {
         gone.push({ class: cls, at });
         continue;
       }
-      const size = bytesOf(shown);
+      const size = bytesOf(row.record);
       if (size > budget.bytes) {
-        withheld.push({ recordClass: cls, at, recordId: shown.id, bytes: size });
+        withheld.push({ recordClass: cls, at, recordId: row.record.id, bytes: size });
         continue;
       }
       if (spent.items >= budget.items || spent.bytes + size > budget.bytes) return answered;
       spent.bytes += size;
       spent.items += 1;
-      bodies.push({ class: cls, at, version: row.version, record: shown as never });
+      bodies.push({ class: cls, at, version: row.version, record: row.record as never });
     }
   }
   return answered;
@@ -384,26 +383,22 @@ async function stateRows(
       through = (batch[0] as ScannedRow).at - 1;
       break;
     }
-    const rows = await loadRows(
+    const rows = await loadGiven(
       tx,
       cls,
-      source.id,
+      { selection: grant.selection, source },
       batch.map((row) => row.at),
       now,
     );
     for (const { at } of batch) {
       const row = rows.get(at);
-      const shown =
-        row === undefined
-          ? undefined
-          : projectRecord(row.record, grant.selection, { federateExtras: source.extrasFederate });
-      if (row === undefined || shown === undefined) {
+      if (row === undefined) {
         refused.add(at);
         continue;
       }
-      const size = bytesOf(shown);
+      const size = bytesOf(row.record);
       if (size > budget.bytes) {
-        withheld.push({ recordClass: cls, at, recordId: shown.id, bytes: size });
+        withheld.push({ recordClass: cls, at, recordId: row.record.id, bytes: size });
         continue;
       }
       if (spent.items >= budget.items || spent.bytes + size > budget.bytes) {
@@ -412,7 +407,7 @@ async function stateRows(
       }
       spent.items += 1;
       spent.bytes += size;
-      items.set(at, { at, version: row.version, record: shown as never });
+      items.set(at, { at, version: row.version, record: row.record as never });
     }
   }
 

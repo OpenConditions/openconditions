@@ -1,0 +1,103 @@
+/**
+ * What a grant's holder may have is one question, whether a walk comes to a
+ * record or the holder asks for it by its position.
+ */
+import { setPermissions } from "@openconditions/test-database";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Place } from "../contract/index.js";
+import { readCurrentPage } from "../publish/index.js";
+import {
+  A,
+  B,
+  clear,
+  clockAt,
+  closure,
+  EVENTS,
+  Exchange,
+  type Instance,
+  poll,
+  publishCatalogue,
+  publisherOf,
+  type Rec,
+  receiverOf,
+  startInstance,
+} from "./pull-fixtures.integration.js";
+
+const START = "2026-10-01T10:00:00.000Z";
+const clock = clockAt(START);
+let publisher: Instance;
+let receiver: Instance;
+let exchange: Exchange;
+
+beforeAll(async () => {
+  [publisher, receiver] = await Promise.all([startInstance(A, clock), startInstance(B, clock)]);
+}, 120_000);
+afterAll(async () => {
+  await Promise.all([publisher?.db.close(), receiver?.db.close()]);
+});
+beforeEach(async () => {
+  clock.now = START;
+  await publishCatalogue(publisher);
+  exchange = new Exchange(publisherOf(publisher, clock), receiverOf(receiver, clock));
+});
+afterEach(async () => {
+  await Promise.all([clear(publisher), clear(receiver)]);
+});
+
+const derived = (local: string): Rec => {
+  const draft = closure(local, clock.now);
+  return { ...draft, provenance: { ...(draft["provenance"] as Rec), origin: "derived" } };
+};
+
+const placeOf = async (local: string): Promise<Place> => {
+  const [row] = await publisher.sql<{ at: string }[]>`
+    SELECT position::text AS at FROM conditions.situation
+     WHERE id = ${`oc:situation:${EVENTS}:${local}`}`;
+  return { class: "situation", at: Number(row?.at) };
+};
+
+/** A first page that also asks for the records at `bodies`. */
+async function askFor(bodies: Place[]) {
+  const { request } = await exchange.fetchPage(EVENTS);
+  const read = await readCurrentPage(exchange.publisher, B, { ...request, bodies });
+  if (!read.ok) throw new Error(JSON.stringify(read.refusal));
+  return read.value.page;
+}
+
+const ids = (items: readonly { record: Record<string, unknown> }[]) =>
+  items.map((i) => i.record["id"]);
+
+describe("a record asked for by its position", () => {
+  it("is gone when its source keeps what is derived from it to itself, as it is for a walk", async () => {
+    await setPermissions(publisher.sql, EVENTS, { derive: "no" });
+    await poll(publisher, EVENTS, clock.now, {
+      situations: [closure("stated", clock.now), derived("worked-out")],
+    });
+    await exchange.ask([{ source: EVENTS, coverage: { situation: "current" } }]);
+    const places = [await placeOf("stated"), await placeOf("worked-out")];
+    const page = await askFor(places);
+    const stated = [`oc:situation:${EVENTS}:stated`];
+    expect(ids(page.intervals.flatMap((i) => i.items))).toEqual(stated);
+    expect(ids(page.bodies ?? [])).toEqual(stated);
+    expect(page.gone).toEqual([places[1]]);
+  });
+
+  it("is gone once its own deadline passed, or outside what was asked for", async () => {
+    const expiresAt = new Date(Date.parse(START) + 60_000).toISOString();
+    await poll(publisher, EVENTS, clock.now, {
+      situations: [
+        closure("brief", clock.now, { expiresAt }),
+        closure("far", clock.now, { lon: 6.9, lat: 53.2 }),
+        closure("near", clock.now),
+      ],
+    });
+    await exchange.ask([
+      { source: EVENTS, coverage: { situation: "current" }, area: [4, 52, 5.5, 52.9] },
+    ]);
+    clock.advance(61);
+    const places = await Promise.all(["brief", "far", "near"].map(placeOf));
+    const page = await askFor(places);
+    expect(ids(page.bodies ?? [])).toEqual([`oc:situation:${EVENTS}:near`]);
+    expect(page.gone).toEqual(places.slice(0, 2));
+  });
+});

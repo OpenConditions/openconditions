@@ -1,4 +1,3 @@
-import { recordWithheld } from "@openconditions/core";
 import type { RecordClass, TOMBSTONE_REASONS } from "@openconditions/model";
 import type postgres from "postgres";
 import {
@@ -10,7 +9,7 @@ import {
   PAGE_MAX_BODY_BYTES,
   type PeerEvent,
 } from "../contract/messages.js";
-import { type PublishedRecord, projectRecord } from "../contract/project.js";
+import type { PublishedRecord } from "../contract/project.js";
 import { eventClassesOf, PROTOCOL_VERSION } from "../contract/selection.js";
 import { factsStanding, type RecordFacts } from "./controls.js";
 import {
@@ -21,6 +20,7 @@ import {
   type PublishedSource,
   type PublisherContext,
 } from "./grants.js";
+import { given } from "./rows.js";
 
 /**
  * The ordered events of one source, for one grant. Within a source they come
@@ -266,9 +266,7 @@ async function tell(
     journalledAt: row.created_at.toISOString(),
   };
   const shown = (record: PublishedRecord | null | undefined) =>
-    record == null || recordWithheld(source.withheld, record.provenance.origin, "copy")
-      ? undefined
-      : projectRecord(record, grant.selection, { federateExtras: source.extrasFederate });
+    record == null ? undefined : given(record, grant.selection, source);
   if (meaning === "state") {
     const record = shown(await records.of(row));
     const was = factsStanding(row.record_class, row.before, grant.selection);
