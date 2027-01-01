@@ -79,6 +79,20 @@ export class SseStreamPump {
     this.stopped = true;
   }
 
+  /** A false write still buffered the frame. Resume after it on drain. */
+  private write(frame: string, cursor: string): boolean {
+    const ok = this.deps.writer.write(frame);
+    this.cursor = cursor;
+    if (!ok) {
+      this.paused = true;
+      this.deps.writer.onceDrain(() => {
+        this.paused = false;
+        void this.tick();
+      });
+    }
+    return ok;
+  }
+
   /**
    * Polls one page and writes it, honouring backpressure. A no-op while paused
    * (the drain listener owns resumption), while stopped, or while a prior tick is
@@ -99,18 +113,15 @@ export class SseStreamPump {
       if (this.stopped || page === undefined) return; // closed while the read was in flight, or nothing read
 
       for (const entry of page.orderedItems) {
-        const ok = this.deps.writer.write(this.deps.formatEntry(entry));
-        // The frame was buffered regardless of `ok` (false only signals the buffer
-        // is now over its high-water mark), so the cursor includes this entry.
-        this.cursor = encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
-        if (!ok) {
-          this.paused = true;
-          this.deps.writer.onceDrain(() => {
-            this.paused = false;
-            void this.tick(); // catch up from the un-advanced remainder
-          });
-          return;
-        }
+        const cursor = encodeOutboxCursor(entry);
+        if (!this.write(this.deps.formatEntry(entry), cursor)) return;
+      }
+
+      if (page.gap) {
+        const cursor = page.highWaterMark;
+        const data = JSON.stringify({ cursor, ...page.gap });
+        this.write(`event: gap\nid: ${cursor}\ndata: ${data}\n\n`, cursor);
+        return;
       }
 
       // Every scanned entry was written: step over the scan frontier too, so a

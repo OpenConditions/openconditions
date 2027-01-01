@@ -20,10 +20,12 @@ import type { ArchiveManifest } from "../archive.js";
 import { build } from "../server.js";
 import { routeActor } from "./actor-fixtures.js";
 import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
+import { syncNdwSource } from "./ndw-fixtures.js";
 import {
   noteArchive,
   type OwnSituationOptions,
   ownSituation,
+  publishThenCancel,
   setOutboxAge,
   situationId,
   storeSituation,
@@ -68,6 +70,7 @@ function anonymousGet(path: string) {
 
 beforeAll(async () => {
   sql = await dedicatedDatabase(resources, "outbox-route.integration.test", { max: 3 });
+  await syncNdwSource(sql);
   await seed("route-a");
   await seed("route-b");
 }, 120_000);
@@ -498,6 +501,56 @@ describe("GET /peer/outbox — the tier-bounded public snapshot", () => {
       await app.close();
     }
   }, 30_000);
+
+  it.each([false, true])(
+    "replaces a cached delete with a signed reset when held (signed request %s)",
+    async (authenticated) => {
+      const local = `held-${authenticated}`;
+      const [start] = await sql<{ cursor: string }[]>`
+        SELECT txid::text || '.' || seq::text AS cursor FROM conditions.federation_outbox AS o
+        ORDER BY o.txid DESC, o.seq DESC LIMIT 1`;
+      await publishThenCancel(sql, local, 5.2);
+      let path = `/peer/outbox?after=${start!.cursor}&limit=1`;
+      const peer = await generateInstanceKey(new Date().toISOString());
+      const app = await build({ sql, env: peersEnv(peer, 1), logger: false, now: () => NOW });
+      const read = async (etag?: string) => {
+        const headers = authenticated ? await signedGet(peer, path) : {};
+        return app.inject({
+          method: "GET",
+          url: path,
+          headers: { ...headers, ...(etag ? { "if-none-match": etag } : {}) },
+        });
+      };
+      try {
+        const first = await read();
+        expect(first.json().orderedItems).toMatchObject([
+          { operation: "create", recordId: situationId(local) },
+        ]);
+        path = `/peer/outbox?after=${first.json().highWaterMark}&limit=1`;
+        const allowed = await read();
+        expect(allowed.json().orderedItems).toMatchObject([
+          { operation: "delete", reason: "cancelled", recordId: situationId(local) },
+        ]);
+        await sql`UPDATE conditions.source_publication SET pending=true WHERE source_id='nl-ndw-events'`;
+        const reset = await read(String(allowed.headers["etag"]));
+        expect(reset.statusCode).toBe(200);
+        expect(reset.headers["signature"]).toBeTruthy();
+        expect(reset.json()).toMatchObject({
+          highWaterMark: allowed.json().highWaterMark,
+          orderedItems: [],
+          gap: { reason: "restricted", reset: true },
+        });
+        expect(reset.body).not.toContain(local);
+        const cached = await read(String(reset.headers["etag"]));
+        expect(cached.statusCode).toBe(304);
+        expect(cached.headers["signature"]).toBeTruthy();
+        expect(cached.body).toBe("");
+      } finally {
+        await sql`UPDATE conditions.source_publication SET pending=false WHERE source_id='nl-ndw-events'`;
+        await app.close();
+      }
+    },
+  );
 
   it("applies the peer's source offer to the signed journal only", async () => {
     await seed("anonymous-only");

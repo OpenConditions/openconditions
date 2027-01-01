@@ -1,5 +1,5 @@
 import { SecretsKey } from "@openconditions/core/server";
-import { publishSources, tombstoneRecords } from "@openconditions/storage";
+import { openSourcePublication, publishSources, tombstoneRecords } from "@openconditions/storage";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -186,6 +186,62 @@ describe("deliverWebhook — signed page, cursor advance, priority gating", () =
     expect(after!.cursor).toBe(captured[0]!.cursor);
     expect(after!.pushFailures).toBe(0);
   }, 30_000);
+
+  it("retries a closure before the cancellation whose transaction started first", async () => {
+    const sub = await webhookSubFromNow({ priorityOnly: true, bbox: [4, 50, 6, 54] });
+    const source = "nl-ndw-events";
+    const local = "inverted";
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_current_xact_id()`;
+      await insertEvent(local);
+      const publication = await openSourcePublication(tx, [source]);
+      await tombstoneRecords(
+        publication,
+        source,
+        "situation",
+        [situationId(local)],
+        "cancelled",
+        writeCtx(NOW),
+      );
+    });
+    const send = async (status: number) => {
+      const current = (await getSubscription(sql, sub.id, NOW))!;
+      const { fetchImpl, captured } = mockInbox(status);
+      await deliverWebhook(sql, current, {
+        signingKey,
+        fetchImpl,
+        partOf: PARTOF,
+        now: NOW,
+        limit: 1,
+      });
+      expect(captured[0]?.signatureOk).toBe(true);
+      return captured[0]!;
+    };
+    const lost = await send(502);
+    expect(lost.items).toMatchObject([{ operation: "create" }]);
+    expect((await getSubscription(sql, sub.id, NOW))?.cursor).toBe(sub.cursor);
+    expect((await send(200)).body).toEqual(lost.body);
+    const end = await send(200);
+    expect(end.items).toMatchObject([{ operation: "delete", reason: "cancelled" }]);
+    expect((await getSubscription(sql, sub.id, NOW))?.cursor).toBe(end.cursor);
+  });
+
+  it("exits the priority channel without declaring an authoritative withdrawal", async () => {
+    const sub = await webhookSubFromNow({ priorityOnly: true, bbox: [4, 50, 6, 54] });
+    await insertEvent("changing-priority");
+    await insertEvent("changing-priority", { kind: "roadworks" });
+    const { fetchImpl, captured } = mockInbox(200);
+    await deliverWebhook(sql, sub, { signingKey, fetchImpl, partOf: PARTOF, now: NOW });
+    const entries = captured[0]!.items;
+    expect(entries.map((e) => e.operation)).toEqual(["create", "exit"]);
+    expect(entries[1]).toMatchObject({
+      recordId: situationId("changing-priority"),
+      kind: "incident",
+    });
+    expect(entries[1]).not.toHaveProperty("record");
+    expect(entries[1]).not.toHaveProperty("tombstone");
+    expect(captured[0]!.body.toString()).not.toContain("roadworks");
+  });
 
   it("under priorityOnly, a non-priority matching event is NOT pushed and the cursor never advances past it", async () => {
     // The exact skip the review caught: the filter's kinds allow BOTH, priorityOnly
@@ -787,6 +843,9 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
       "after-oversized",
     ]);
     expect(withheld).toEqual([situationId("oversized")]);
+    const reset = inbox.captured.find((page) => JSON.parse(page.body.toString()).gap);
+    expect(reset?.cursor).toBe(await cursorOfObject("oversized"));
+    expect(reset?.body.toString()).not.toContain("oversized");
     // Each cycle moved the cursor to the page it delivered, and no further.
     expect(cursors.slice(0, inbox.captured.length)).toEqual(inbox.captured.map((p) => p.cursor));
   }, 60_000);
@@ -918,6 +977,43 @@ it("does not send a signed webhook across a narrowing of the source offer", asyn
   const opts = { signingKey, fetchImpl, partOf: PARTOF, now: NOW, findPeer };
   expect((await deliverWebhook(sql, sub, opts)).status).toBe("obsolete");
   expect((await getSubscription(sql, sub.id, NOW))?.cursor).toBe(sub.cursor);
-  expect((await deliverWebhook(sql, sub, opts)).status).toBe("empty");
   expect(captured).toHaveLength(0);
+  expect((await deliverWebhook(sql, sub, opts)).status).toBe("delivered");
+  expect(JSON.parse(captured[0]!.body.toString())).toMatchObject({
+    orderedItems: [],
+    gap: { reason: "restricted", reset: true },
+  });
+  expect(captured[0]!.body.toString()).not.toContain("nl-ndw-events");
+});
+
+it("waits for acknowledgement of an empty reset page before advancing push", async () => {
+  const sub = await webhookSubFromNow({ priorityOnly: false, bbox: [4, 50, 6, 54] });
+  await insertEvent("held-back");
+  await sql`UPDATE conditions.source_publication SET pending=true WHERE source_id='nl-ndw-events'`;
+  try {
+    const deliver = async (status: number) => {
+      const current = (await getSubscription(sql, sub.id, NOW))!;
+      const inbox = mockInbox(status);
+      await deliverWebhook(sql, current, {
+        signingKey,
+        fetchImpl: inbox.fetchImpl,
+        partOf: PARTOF,
+        now: NOW,
+      });
+      const [sent] = inbox.captured;
+      expect(sent?.signatureOk).toBe(true);
+      expect(sent?.items).toEqual([]);
+      expect(sent!.body.toString()).not.toContain("held-back");
+      expect(JSON.parse(sent!.body.toString())).toMatchObject({ gap: { reset: true } });
+      return sent!.cursor;
+    };
+    const attempted = await deliver(500);
+    expect((await getSubscription(sql, sub.id, NOW))?.cursor).toBe(sub.cursor);
+    expect(await deliver(200)).toBe(attempted);
+    expect((await getSubscription(sql, sub.id, NOW))?.cursor).toBe(
+      await cursorOfObject("held-back"),
+    );
+  } finally {
+    await sql`UPDATE conditions.source_publication SET pending=false WHERE source_id='nl-ndw-events'`;
+  }
 });

@@ -15,6 +15,7 @@ import {
   readOutboxWindow,
 } from "../outbox-window.js";
 import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
+import { syncNdwSource } from "./ndw-fixtures.js";
 import { ownSituation, setOutboxAge, situationId, storeSituation } from "./record-fixtures.js";
 
 let sql: postgres.Sql;
@@ -64,6 +65,7 @@ const ids = (page: OutboxPage) => page.orderedItems.map((e) => e.recordId);
 beforeAll(async () => {
   // Keep reads and the flush of their per-backend statistics on one connection.
   sql = await dedicatedDatabase(resources, "outbox-window.integration.test", { max: 1 });
+  await syncNdwSource(sql);
   // Reserve sequence numbers 9 and 10 for the digit-boundary case regardless of test order.
   await sql`ALTER TABLE conditions.federation_outbox ALTER COLUMN seq RESTART WITH 11`;
 }, 120_000);
