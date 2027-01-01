@@ -62,9 +62,7 @@ afterEach(async () => {
   await sql`TRUNCATE conditions.observation_latest CASCADE`;
 });
 
-const approvals = new Map(
-  ["src", "former", "active", "changed"].map((id) => [id, { epoch: 1, generation: 1 }]),
-);
+const approvals = new Map(["src", "former"].map((id) => [id, { epoch: 1, generation: 1 }]));
 function fixture(transport: typeof fetch) {
   return {
     approvals,
@@ -195,18 +193,24 @@ describe("resolveOsmMaxspeed", () => {
   }, 30_000);
 });
 
-it.each(["before", "pending", "retry", "decoded", "reapproved", "generation"] as const)(
+it.each(["before", "pending", "retry", "decoded", "reapproved", "generation", "private"] as const)(
   "checks each location independently when a source changes (%s)",
   async (phase) => {
     const first = "changed";
     const control = "zz-control";
     const ids = [first, control];
     const approvals = new Map(ids.map((id) => [id, { epoch: 1, generation: 1 }]));
+    await setPermissions(sql, first, {});
     await seedSample("1", first);
     await seedSample("2", first);
     await seedSample("3", control);
-    await setPermissions(sql, first, {});
     const deny = async () => {
+      if (phase === "private") {
+        // The approval still stands. Deriving locally remains allowed,
+        // disclosing either site to the interpreter does not.
+        await setPermissions(sql, first, { redistribute: "no" });
+        return;
+      }
       if (phase === "generation") {
         await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${first}`;
         return;

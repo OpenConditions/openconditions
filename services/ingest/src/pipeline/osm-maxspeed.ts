@@ -79,12 +79,13 @@ export async function resolveOsmMaxspeed(
     const approval = deps.approvals.get(id);
     return approval ? [{ id, epoch: approval.epoch, generation: approval.generation }] : [];
   });
+  if (!selected.length) return { updated: 0 };
   let targets: Target[];
   try {
     // Sites with a rolled-up speed hour in the last week: raw history keeps
     // only a few days, so a 7-day lookback over it would quietly shrink to
     // that. A line site is located on the line.
-    targets = await sql`
+    targets = await sql<Target[]>`
       SELECT DISTINCT ON (l.subject_key)
         l.subject_key, l.source_id AS source, p.epoch, p.generation, md5((l.template->'location')::text) AS location_hash,
         l.location_changed_at::text AS moved,
