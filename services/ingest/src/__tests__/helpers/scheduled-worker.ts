@@ -38,6 +38,8 @@ export async function scheduledWorker(
     storage?: StorageGuard;
     /** Throws where there is no room for what a decode writes. */
     room?: RunDeps["room"];
+    /** Where the process keeps the answers of slower endpoints for its next start. */
+    volume?: string;
   },
 ) {
   let now = options.start;
@@ -82,6 +84,12 @@ export async function scheduledWorker(
       result = await runSource(source, deps);
       return result;
     },
+    ...(options.volume
+      ? {
+          keepsAnswers: true as const,
+          env: { ...process.env, OPENCONDITIONS_RAW_DIR: options.volume },
+        }
+      : {}),
   });
   onTestFinished(() => job.stop());
   return {

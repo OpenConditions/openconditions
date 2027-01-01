@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
@@ -191,9 +194,10 @@ describe("the monthly shapes of the German coast", () => {
       method: 0,
     },
   ]);
-  async function start(options: { shapes?: () => boolean } = {}) {
+  async function start(options: { volume?: string; shapes?: () => boolean } = {}) {
     return scheduledWorker(instance.sql, dwd, {
       start: Date.now() - 30 * 60_000,
+      ...(options.volume ? { volume: options.volume } : {}),
       answer(role, { etag, url }) {
         if (role === "alerts") return new Response(new Uint8Array(warning));
         if (options.shapes?.() === false) return new Response("busy", { status: 503 });
@@ -228,6 +232,30 @@ describe("the monthly shapes of the German coast", () => {
     up = true;
     expect((await w.tick(5)).error).toBeUndefined();
     expect(w.asked).toEqual(["alerts", "areas", "areas"]);
+    expect(await shown()).toEqual({ stored: [true], served: [true] });
+  }, 60_000);
+
+  it("stay on the map through a restart with the process's volume", async () => {
+    const volume = await mkdtemp(join(tmpdir(), "oc-shapes-"));
+    onTestFinished(() => rm(volume, { recursive: true, force: true }));
+    const first = await start({ volume });
+    expect((await first.tick(0)).error).toBeUndefined();
+    expect(await shown()).toEqual({ stored: [true], served: [true] });
+    first.job.stop();
+
+    const next = await start({ volume });
+    expect((await next.tick(5)).error).toBeUndefined();
+    expect(next.asked).toEqual(["alerts"]);
+    expect(await shown()).toEqual({ stored: [true], served: [true] });
+    next.job.stop();
+
+    // Without it they come back within the hour, and the status says what is missing.
+    const lost = await start();
+    await lost.tick(10);
+    expect(lost.asked).toEqual(["alerts"]);
+    expect(await said(dwd)).toMatch(/areas: no retained answer .*, from /);
+    expect((await lost.tick(60)).error).toBeUndefined();
+    expect(lost.asked).toEqual(["alerts", "areas", "areas"]);
     expect(await shown()).toEqual({ stored: [true], served: [true] });
   }, 60_000);
 });

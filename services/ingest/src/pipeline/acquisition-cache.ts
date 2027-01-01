@@ -1,19 +1,101 @@
 import { mkdir, open, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { deserialize, serialize } from "node:v8";
-import { createFetchState, type FetchState } from "@openconditions/ingest-framework";
-import type { RoleState } from "./run.js";
+import {
+  type CatalogFeed,
+  createFetchState,
+  type FeedEndpoint,
+  type FetchState,
+} from "@openconditions/ingest-framework";
+import {
+  acceptedRoles,
+  createRoleState,
+  dataRoles,
+  keepsAnswers,
+  LOST_ANSWER_SEC,
+  type RoleState,
+} from "./run-types.js";
 
 const MAX_BYTES = 32 * 1024 * 1024;
-/** Disposable local cache: publication authority remains in PostgreSQL. */
-export async function loadAcquisitionCache(path: string, config: string) {
+const DAY_MS = 86_400_000;
+
+/** The endpoints that would be asked sooner than their interval once their answer was lost. */
+export const slowRoles = (feed: CatalogFeed): string[] =>
+  dataRoles(feed).filter((role) => (feed.endpoints[role]?.cadenceSec ?? 0) > LOST_ANSWER_SEC);
+
+/** Whether an endpoint's address is made with a credential, which its held answers are filed under. */
+const namesSecret = ({ url, urls = [], expand }: FeedEndpoint): boolean =>
+  expand !== undefined || [url, ...urls].some((address) => address?.includes("${"));
+
+interface Answers {
+  roles: RoleState;
+  state: FetchState;
+}
+
+/**
+ * What a later process can go on with: what the slower endpoints were last accepted
+ * with, and its validators beside a body alone. Without one, "not modified" says nothing.
+ * An address with a credential in it is not written to the volume, nor what came from it.
+ */
+export function slowAnswers(feed: CatalogFeed, roles: RoleState, state: FetchState): Answers {
+  const accepted = acceptedRoles(roles);
+  const kept = { roles: createRoleState(), state: createFetchState() };
+  for (const role of slowRoles(feed)) {
+    const endpoint = feed.endpoints[role];
+    if (endpoint === undefined) continue;
+    if (keepsAnswers(feed) && (!accepted.payloads[role] || namesSecret(endpoint))) continue;
+    take(kept, { roles: accepted, state }, feed, role);
+  }
+  return kept;
+}
+
+/** Takes up what an earlier process left, but for what this one was answered itself. */
+export function recall(
+  roles: RoleState,
+  state: FetchState,
+  feed: CatalogFeed,
+  kept: Answers,
+): void {
+  for (const role of slowRoles(feed)) {
+    if (roles.lastFetchedAt[role] === undefined) take({ roles, state }, kept, feed, role);
+  }
+}
+
+function take(to: Answers, from: Answers, feed: CatalogFeed, role: string): void {
+  const copy = <T>(into: Record<string, T>, of: Readonly<Record<string, T>>) => {
+    if (of[role] !== undefined) into[role] = of[role];
+  };
+  copy(to.roles.lastFetchedAt, from.roles.lastFetchedAt);
+  copy(to.roles.acceptedRevision, from.roles.acceptedRevision);
+  if (!keepsAnswers(feed) || from.roles.payloads[role] === undefined) return;
+  copy(to.roles.payloads, from.roles.payloads);
+  copy(to.roles.urls, from.roles.urls);
+  copy(to.roles.items, from.roles.items);
+  copy(to.roles.answers, from.roles.answers);
+  copy(to.roles.incomplete, from.roles.incomplete);
+  const config = from.state.sourceConfig.get(`${feed.id}#${role}`);
+  if (config !== undefined) to.state.sourceConfig.set(`${feed.id}#${role}`, config);
+  for (const [key, validator] of from.state.conditional) {
+    if (key.startsWith(`${feed.id}#${role}\0`)) to.state.conditional.set(key, validator);
+  }
+}
+
+/**
+ * Disposable local cache: publication authority remains in PostgreSQL. One from before
+ * `notBefore` may know more than a database that was put back since, and is not read.
+ */
+export async function loadAcquisitionCache(
+  path: string,
+  config: string,
+  { maxAgeMs = DAY_MS, notBefore = 0 }: { maxAgeMs?: number; notBefore?: number } = {},
+) {
   try {
     const file = await open(path, "r");
     let bytes: Buffer;
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > MAX_BYTES || Date.now() - info.mtimeMs > 86400_000)
-        return undefined;
+      if (!info.isFile() || info.size > MAX_BYTES || info.mtimeMs < notBefore) return undefined;
+      if (Date.now() - info.mtimeMs > maxAgeMs) return undefined;
       // Read the checked descriptor, with one byte to detect growth, never an unbounded path read.
       bytes = Buffer.alloc(info.size + 1);
       let offset = 0;
@@ -51,7 +133,11 @@ export async function saveAcquisitionCache(
   config: string,
   roles: RoleState,
   state: FetchState,
-) {
+): Promise<number> {
+  // Counted first, so that a national file is not copied only to be refused.
+  const bodies = Object.values(roles.payloads).flat();
+  const least = bodies.reduce((sum, { data }) => sum + data.length, 0);
+  if (least > MAX_BYTES) throw new Error("acquisition cache size budget exceeded");
   const bytes = serialize({
     version: 3,
     config,
@@ -64,4 +150,5 @@ export async function saveAcquisitionCache(
   const temporary = `${path}.${process.pid}.tmp`;
   await writeFile(temporary, bytes, { mode: 0o600 });
   await rename(temporary, path);
+  return bytes.length;
 }

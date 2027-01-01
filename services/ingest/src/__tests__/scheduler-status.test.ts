@@ -16,7 +16,7 @@ vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
 
 vi.mock("../pipeline/acquisition-cache.js", () => ({
   loadAcquisitionCache: vi.fn(async () => undefined),
-  saveAcquisitionCache: vi.fn(async () => {}),
+  saveAcquisitionCache: vi.fn(async () => 0),
 }));
 
 const feed = testFeed({ id: "demo" });
@@ -24,14 +24,18 @@ const feed = testFeed({ id: "demo" });
 describe("scheduleFeed", () => {
   it("tracks the DWD cache save through shutdown", async () => {
     let finish!: () => void;
-    const writing = new Promise<void>((resolve) => {
-      finish = resolve;
+    const writing = new Promise<number>((resolve) => {
+      finish = () => resolve(0);
     });
     vi.mocked(saveAcquisitionCache).mockReturnValueOnce(writing);
     // Nothing forbids to keep what the source sent: the save runs within that answer.
-    const tx = Object.assign(async () => [{ generation: null, cacheGeneration: null }], {
-      unsafe: () => "",
-    });
+    const tx = Object.assign(
+      async (query: TemplateStringsArray) =>
+        query.join("").includes("instance_recovery")
+          ? []
+          : [{ generation: null, cacheGeneration: null }],
+      { unsafe: () => "" },
+    );
     const sql = { begin: (work: (tx: unknown) => unknown) => work(tx) } as never;
     const inFlight = new InFlight();
     const job = scheduleFeed(

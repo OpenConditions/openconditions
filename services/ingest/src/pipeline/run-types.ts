@@ -314,12 +314,17 @@ export const keepsAnswers = (src: CatalogFeed): boolean =>
 export function acceptedRoles(roles: RoleState): RoleState {
   const accepted = {
     ...roles,
+    lastFetchedAt: { ...roles.lastFetchedAt },
     payloads: { ...roles.payloads },
     urls: { ...roles.urls },
     incomplete: { ...roles.incomplete },
     unaccepted: { ...roles.unaccepted },
   };
-  for (const role of Object.keys(roles.unaccepted)) returnToAccepted(accepted, role);
+  for (const role of Object.keys(roles.unaccepted)) {
+    returnToAccepted(accepted, role);
+    // One that never was accepted was never answered either, as far as the next one knows.
+    if (accepted.payloads[role] === undefined) delete accepted.lastFetchedAt[role];
+  }
   return accepted;
 }
 
@@ -515,7 +520,7 @@ export const tickAllowanceMs = (src: CatalogFeed) =>
   Math.min(pollTickSec(src.cadenceSec) * 500, TICK_JITTER_MS);
 
 /** The longest an endpoint is left alone while an answer of it is missing. */
-const LOST_ANSWER_SEC = 3600;
+export const LOST_ANSWER_SEC = 3600;
 
 /**
  * The seconds from one request of an endpoint to its next. An interval is spent by an

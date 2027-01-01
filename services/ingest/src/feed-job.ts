@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { coreLog } from "@openconditions/core/server";
+import { coreLog, readRecovery } from "@openconditions/core/server";
 import { createFetchState, forgetAnswers } from "@openconditions/ingest-framework";
 import { Cron } from "croner";
 import type postgres from "postgres";
@@ -13,7 +13,13 @@ import type { FeedMetrics } from "./feed-metrics.js";
 import { type BindingDrain, runFeedOnce } from "./feed-poll.js";
 import type { FeedStatusStore } from "./feed-status.js";
 import type { ImporterRunner } from "./importers/runner.js";
-import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
+import {
+  loadAcquisitionCache,
+  recall,
+  saveAcquisitionCache,
+  slowAnswers,
+  slowRoles,
+} from "./pipeline/acquisition-cache.js";
 import { discardRole } from "./pipeline/poll-schedule.js";
 import { forgetReferences } from "./pipeline/reference.js";
 import {
@@ -51,6 +57,8 @@ export interface FeedJobContext {
    * poll did not fit; absent, it always may.
    */
   held?: (bytes: number, feed: PermittedFeed) => Hold | undefined;
+  /** Keeps what the slower endpoints answered on this process's volume, for its next start. */
+  keepsAnswers?: true;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -103,6 +111,8 @@ export class FeedJob {
   #heldFor: HoldReason | undefined;
   #qualificationHold: Hold | undefined;
   #ended = new AbortController();
+  /** The answers last written to the volume, by their clocks and revisions; undefined before the first look. */
+  #written: string | undefined;
   /** What the next poll goes on from, where the feed is read another way since the last one. */
   #moved: FeedMemory | undefined;
   readonly #ctx: FeedJobContext;
@@ -229,6 +239,7 @@ export class FeedJob {
         this.#moved = undefined;
       }
       await this.#loadCache(feed);
+      await this.#recallAnswers(feed);
       const deps: RunDeps = {
         ...this.#ctx.deps,
         ...(this.#fetchState ? { fetchState: this.#fetchState } : {}),
@@ -257,6 +268,7 @@ export class FeedJob {
       // A poll that lost its authority or never came to an end leaves nothing behind, on disk neither.
       if (result !== undefined && !result.superseded && !retired.aborted) {
         await this.#saveCache(feed);
+        await this.#writeAnswers(feed);
       }
       this.#running = false;
     }
@@ -303,11 +315,12 @@ export class FeedJob {
 
   async #loadCache(feed: PermittedFeed): Promise<void> {
     if (factsOf(feed).retention.acquisition !== "disk") return;
-    const allowed = await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }) => {
+    const allowed = await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }, tx) => {
       if (this.#cacheGeneration === cacheGeneration) return true;
       const cache = await loadAcquisitionCache(
         this.#cachePath(feed, cacheGeneration),
         requestDigest(feed),
+        { notBefore: await restoredAt(tx) },
       );
       this.#fetchState = cache?.state ?? createFetchState();
       if (cacheGeneration || cache) this.#roles = { ...createRoleState(), ...cache?.roles };
@@ -339,7 +352,92 @@ export class FeedJob {
       );
     }).catch((error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error));
   }
+
+  /** Whether slower endpoints are worth a copy on the volume. A slot that works from files there has its own. */
+  #keepsSlow(feed: PermittedFeed): boolean {
+    return (
+      this.#ctx.keepsAnswers === true &&
+      factsOf(feed).retention.acquisition !== "disk" &&
+      feed.rawRetention !== "none" &&
+      slowRoles(feed).length > 0
+    );
+  }
+
+  /** Looks once, before its first poll, what the process before this one was answered. */
+  async #recallAnswers(feed: PermittedFeed): Promise<void> {
+    if (this.#written !== undefined || this.#fetchState === undefined || !this.#keepsSlow(feed))
+      return;
+    const state = this.#fetchState;
+    const intervals = slowRoles(feed).map((role) => feed.endpoints[role]?.cadenceSec ?? 0);
+    try {
+      await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }, tx) => {
+        this.#cacheGeneration = cacheGeneration;
+        const cache = await loadAcquisitionCache(
+          this.#cachePath(feed, cacheGeneration),
+          requestDigest(feed),
+          { notBefore: await restoredAt(tx), maxAgeMs: 2000 * Math.max(...intervals) },
+        );
+        if (cache) recall(this.#roles, state, feed, cache);
+      });
+    } catch (error) {
+      coreLog.warn(`[scheduler] ${feed.id}: answers not read back:`, error);
+    }
+    this.#written = this.#answersOf(feed);
+  }
+
+  /** Which answers of slower endpoints were accepted, as one comparable text. */
+  #answersOf(feed: PermittedFeed): string {
+    const { lastFetchedAt, acceptedRevision } = acceptedRoles(this.#roles);
+    const held = slowRoles(feed).filter((role) => lastFetchedAt[role] !== undefined);
+    return JSON.stringify([
+      requestDigest(feed),
+      ...held.map((role) => [role, lastFetchedAt[role], acceptedRevision[role]]),
+    ]);
+  }
+
+  /**
+   * Writes them once they changed, a few times a day at most. They are a convenience: one
+   * that does not fit, or finds no room, is asked for again after a start.
+   */
+  async #writeAnswers(feed: PermittedFeed): Promise<void> {
+    const answers = this.#answersOf(feed);
+    if (this.#fetchState === undefined || !this.#keepsSlow(feed) || this.#written === answers)
+      return;
+    const { storage } = this.#ctx.deps;
+    const { roles, state } = slowAnswers(feed, this.#roles, this.#fetchState);
+    const bodies = Object.values(roles.payloads).flat();
+    const size = bodies.reduce((sum, { data }) => sum + data.length, 0);
+    if (storage && storage.captureRoom() < size) return;
+    this.#written = answers;
+    try {
+      const written = await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }) => {
+        const erased =
+          this.#cacheGeneration !== undefined && this.#cacheGeneration !== cacheGeneration;
+        this.#cacheGeneration = cacheGeneration;
+        if (erased) {
+          // Records of it were erased since, and what is held may still say them.
+          for (const role of slowRoles(feed)) {
+            discardRole(this.#roles, role);
+            forgetAnswers(feed.id, this.#fetchState, role);
+          }
+          return undefined;
+        }
+        const path = this.#cachePath(feed, cacheGeneration);
+        return saveAcquisitionCache(path, requestDigest(feed), roles, state);
+      });
+      if (written !== undefined) storage?.wrote("raw", written);
+    } catch (error) {
+      coreLog.warn(
+        `[scheduler] ${feed.id}: the answers of ${slowRoles(feed).join(", ")} are not kept for the next start, which asks for them again within the hour:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
 }
+
+/** When the database was last put back from a backup or an export; 0 if it never was. */
+const restoredAt = async (sql: postgres.TransactionSql): Promise<number> =>
+  (await readRecovery(sql))?.restoredAt.getTime() ?? 0;
 
 /**
  * Starts one feed's job. A feed without the credentials it needs gets none (not

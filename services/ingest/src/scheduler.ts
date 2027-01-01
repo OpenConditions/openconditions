@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { coreLog, type SecretsKey } from "@openconditions/core/server";
-import { type CatalogFeed, forgetAnswers } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  createFetchState,
+  forgetAnswers,
+} from "@openconditions/ingest-framework";
 import { lockInstanceRevision } from "@openconditions/storage";
 import { Cron } from "croner";
 import type postgres from "postgres";
@@ -328,6 +332,7 @@ export function startScheduler(
     return new Cron(expression, { catch: true }, () => (authority.assured ? once() : undefined));
   };
   const shutdown = new AbortController();
+  const fetchState = createFetchState();
   const openlrClient = createOpenlrClient();
   const files = createRawArchive(sql, rawArchiveOptionsFromEnv());
   const raw = guard ? guardedArchive(files, guard) : files;
@@ -364,7 +369,9 @@ export function startScheduler(
           ...(importers ? { importers } : {}),
           // A pass over thousands of files may have hours to go: a shutdown does not wait for it.
           ...(factsOf(feed).delivery === "generation" ? { signal: shutdown.signal } : {}),
+          fetchState,
         },
+        keepsAnswers: true,
         ...(inFlight ? { inFlight } : {}),
         ...(bindingDrain ? { bindingDrain } : {}),
         ...(guard ? { held: (bytes, current) => heldPoll(current, guard, bytes) } : {}),
@@ -389,7 +396,7 @@ export function startScheduler(
   /** What a withdrawn feed's publisher sent is not kept, in memory either. */
   const forget = (id: string) => {
     parked.delete(id);
-    forgetAnswers(id);
+    forgetAnswers(id, fetchState);
   };
 
   /** Plans a first poll for the feeds of `ids` that are due for one. */

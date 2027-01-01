@@ -13,6 +13,10 @@ A restart does not force an immediate poll. For each scheduled feed, ingest chec
 
 Ingest staggers catch-up requests by provider host, starting with a feed-specific delay of up to 59 seconds. A feed skips the extra request if its regular slot comes first or the delay reaches its polling interval. Check the log for `scheduling startup catch-up` or wait for the next regular poll.
 
+Some feeds combine a live endpoint with slower files, such as a daily station list or monthly area shapes. Ingest keeps the accepted copy of these files under `OPENCONDITIONS_RAW_DIR/acquisition` where the source's terms permit it, up to 32 MiB per feed. After a restart it reads them from there. Give each process a volume that survives a restart.
+
+If a copy is missing, too large to keep or older than what another process accepted since, ingest [asks for the file again](feeds.md#change-or-stop-a-feed) within the hour. Until then, a feed that cannot work without the file waits, and one that can publishes what it has. For example, MeteoAlarm warnings that name their area only by a code do not appear without the shapes. `lastError` in `/feeds/status` names the file and the earliest time of the next request.
+
 ## A second ingest process
 
 If a large feed keeps missing polls (`skipped_overlap`) or delays others, check [memory and database pressure](configuration.md#memory) first. Each process parses and writes one large poll at a time. A poll counts as large if its documents decode to more than a small importer can hold. That is about 7 MiB with 8 GB of memory and never more than 16 MiB. It includes `nl-ndw-flow` and `nl-ndw-traveltimes`, which are 1 to 2 MB on the wire, and large reference tables. Smaller polls take their turns beside it, four at a time. Feeds found in one registry share a turn, so a registry whose feeds are all due at once doesn't hold up the others. Downloads don't wait, and a place and a small importer are kept free for reads of on-demand sources. A separate worker gives expensive feeds their own queue, importers and memory limit.

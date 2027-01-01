@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { IngestRole } from "@openconditions/core/server";
 import { createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
@@ -71,9 +74,16 @@ beforeEach(async () => {
     conditions.source_poll_attempt, conditions.source_status, conditions.source_approval,
     conditions.ingest_role_lease, conditions.source, conditions.feature, conditions.situation CASCADE`;
 });
-afterEach(() => {
+const volumes: string[] = [];
+afterEach(async () => {
   for (const job of jobs.splice(0)) job.stop();
+  for (const volume of volumes.splice(0)) await rm(volume, { recursive: true, force: true });
 });
+const newVolume = async () => {
+  const volume = await mkdtemp(join(tmpdir(), "oc-restart-"));
+  volumes.push(volume);
+  return volume;
+};
 const partitions = () =>
   ensureObservationPartitions(sql, {
     now: new Date(start),
@@ -100,12 +110,13 @@ const crash = async (job: FeedJob) => {
   await sql`UPDATE conditions.ingest_role_lease SET incarnation = incarnation + 1`;
 };
 
-/** A new process has neither validators nor answers unless it is given memory. */
+/** A new process has neither validators nor answers unless it is given memory, or a volume with them. */
 async function worker(
   feed: PermittedFeed,
   role: IngestRole,
   memory?: FeedMemory,
   fetchState = createFetchState(),
+  volume?: string,
 ) {
   const calls: string[] = [];
   let now = at(0);
@@ -162,6 +173,9 @@ async function worker(
         poll.result = await runSource(src, dying ? { ...deps, sql: gone } : deps);
         return poll.result;
       },
+      ...(volume
+        ? { keepsAnswers: true as const, env: { ...process.env, OPENCONDITIONS_RAW_DIR: volume } }
+        : {}),
     },
     memory,
   );
@@ -473,4 +487,54 @@ it("IRVE moves between workers within the hour, and comes back to what still sta
   expect(back.calls).toEqual([]);
   expect((await back.tick(7200)).error).toBeUndefined();
   expect(back.calls).toEqual(["main", "status", "tariffs"]);
+}, 60_000);
+
+it("IRVE goes on from its volume after a start, with validators and without another download", async () => {
+  await syncSources(sql, [irve]);
+  await partitions();
+  const volume = await newVolume();
+  const onVolume = (role: IngestRole = "primary") =>
+    worker(irve, role, undefined, createFetchState(), volume);
+  const first = await onVolume();
+  expect((await first.tick(0)).error).toBeUndefined();
+  await crash(first.job);
+
+  const next = await onVolume();
+  expect(await next.tick(600)).toMatchObject({ outcome: "changed" });
+  expect(next.calls).toEqual(["status"]);
+  expect((await next.tick(DAY)).error).toBeUndefined();
+  expect(next.calls.slice(1)).toEqual([
+    "main (conditional)",
+    "status (conditional)",
+    "tariffs (conditional)",
+  ]);
+  await crash(next.job);
+
+  // A database that was put back may lack what the volume has. Its answers are not relied on.
+  await sql`INSERT INTO conditions.instance_recovery
+      (origin, exported_at, exported_revision, restored_at, resumed_at)
+    VALUES ('database', now(), 0, now() + interval '1 minute', now() + interval '2 minutes')`;
+  const restored = await onVolume();
+  expect((await restored.tick(DAY + 600)).error).toContain(`from ${at(DAY + 3600)}`);
+  expect(restored.calls).toEqual([]);
+  await sql`DELETE FROM conditions.instance_recovery`;
+  await rm(join(volume, "acquisition"), { recursive: true });
+  const lost = await onVolume();
+  expect((await lost.tick(DAY + 3600)).error).toBeUndefined();
+  expect(lost.calls).toEqual(["main", "status", "tariffs"]);
+}, 60_000);
+
+it("a feed of one daily file needs no second download after a start with its volume", async () => {
+  const single = { ...cameras, requestLimits: undefined };
+  await syncSources(sql, [single]);
+  const volume = await newVolume();
+  const onVolume = () => worker(single, "primary", undefined, createFetchState(), volume);
+  const first = await onVolume();
+  expect((await first.tick(0)).error).toBeUndefined();
+  await crash(first.job);
+  const next = await onVolume();
+  for (const hours of [1, 12, 23]) expect((await next.tick(hours * 3600)).notDue).toBe(true);
+  expect((await next.tick(DAY)).error).toBeUndefined();
+  // It kept when it was answered, not what: no body, so no validator either.
+  expect(next.calls).toEqual(["main"]);
 }, 60_000);
