@@ -1,0 +1,489 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
+import {
+  createTestDatabase,
+  TEST_SECRETS_KEY,
+  type TestDatabase,
+} from "@openconditions/test-database";
+import type { FastifyInstance, InjectOptions } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ADMIN_ROUTES } from "../admin/routes.js";
+import { createAdminServer } from "../admin/server.js";
+import { openInstance } from "../instance/context.js";
+import { InstanceOperations } from "../instance/operations.js";
+import { settleInstance } from "../instance/settle.js";
+import { runInstanceCommand } from "../ops/instance.js";
+import { type Bundle, encodeBundle } from "../releases/bundle.js";
+import { RELEASE_ORIGIN } from "../releases/origin.js";
+import { directoryRelease } from "../releases/release.js";
+import { TRUST_ROOT } from "../releases/trust.js";
+import { derived } from "./helpers/live-service.js";
+import { TestPublisher } from "./helpers/releases.js";
+
+const TOKEN = "management-".padEnd(40, "m");
+const OPERATOR = "operator-".padEnd(40, "o");
+const IRVE = "fr-irve-charging";
+const FUEL = "es-minetur-fuel";
+const GROUP = "hr-hc";
+const SECRETS = { user: "someone-51a9", password: "password-8c32" };
+const REASON = "a test of parity";
+
+const publisher = new TestPublisher();
+let directory: string;
+const closing: (() => Promise<unknown>)[] = [];
+
+/** One instance with the release of the working tree, its API and its command line. */
+async function instance(id: string) {
+  const db: TestDatabase = await createTestDatabase({ pool: { max: 4 } });
+  const env = {
+    NODE_ENV: "test",
+    DATABASE_URL: db.url,
+    OPENCONDITIONS_INSTANCE_ID: id,
+    OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+    OPENCONDITIONS_STATE_DIR: directory,
+    OPENCONDITIONS_EGRESS_ALLOWED_HOSTS: "localhost",
+    [TRUST_ROOT]: join(directory, "root.json"),
+    [RELEASE_ORIGIN]: "https://nowhere.invalid/bundle",
+  };
+  await sealInstanceId(db.sql, id);
+  const ctx = await openInstance(db.sql, id, SecretsKey.parse(TEST_SECRETS_KEY), env);
+  await settleInstance(ctx);
+  const app = createAdminServer({
+    operations: new InstanceOperations(ctx),
+    instanceId: id,
+    token: TOKEN,
+    limits: { requests: 10_000, guesses: 10_000 },
+  });
+  closing.push(async () => {
+    await app.close();
+    await db.close();
+  });
+  return {
+    id,
+    db,
+    app,
+    async cli(...args: string[]) {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runInstanceCommand([...args, "--actor", "someone", "--json"], {
+        env,
+        ask: async () => "code=c&state=another",
+        out: (line) => out.push(line),
+        err: (line) => err.push(line),
+      });
+      return { code, out: out.join("\n"), err: err.join("\n") };
+    },
+  };
+}
+type Instance = Awaited<ReturnType<typeof instance>>;
+
+const call = (
+  app: FastifyInstance,
+  id: string,
+  method: "GET" | "POST" | "PUT",
+  path: string,
+  given: { body?: unknown; headers?: Record<string, string | undefined>; payload?: Buffer } = {},
+) => {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${TOKEN}`,
+    "openconditions-instance": id,
+  };
+  for (const [name, value] of Object.entries(given.headers ?? {})) {
+    if (value === undefined) delete headers[name];
+    else headers[name] = value;
+  }
+  const options: InjectOptions = { method, url: `/admin/v1${path}`, headers };
+  if (given.payload) {
+    headers["content-type"] = "application/octet-stream";
+    options.payload = given.payload;
+  } else if (given.body !== undefined) options.payload = given.body as object;
+  return app.inject(options);
+};
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), "oc-admin-"));
+  await writeFile(join(directory, "root.json"), publisher.trustRoot);
+}, 60_000);
+afterAll(async () => {
+  for (const close of closing) await close();
+  await rm(directory, { recursive: true, force: true });
+}, 60_000);
+
+describe("the command line, a file and the API", () => {
+  /** What is the same for the same operation, whenever and by whomever it is done. */
+  const plain = (value: unknown): unknown =>
+    JSON.parse(
+      JSON.stringify(value, (key, item) => {
+        if (["at", "id"].includes(key) && typeof item !== "string") return undefined;
+        if (key === "token") return undefined;
+        if (key === "actor") return String(item).replace(/^(?:cli|api):/, "");
+        return typeof item === "string"
+          ? item.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<instant>")
+          : item;
+      }),
+    );
+  let one: Instance;
+  let other: Instance;
+  let bundle: Bundle;
+  let bundlePath: string;
+  beforeAll(async () => {
+    one = await instance("parity.example.org");
+    other = await instance("parity.example.org");
+    const image = await directoryRelease(join(import.meta.dirname, "../../dist"));
+    const next = await derived(image, 2, {
+      files: {
+        "feeds/fuel/es.jsonc": (text) => text.replace('"cadenceSec": 1800', '"cadenceSec": 3600'),
+      },
+      readers: { "charging/irve": (code) => `${code}\n` },
+    });
+    bundle = await publisher.publish(next);
+    bundlePath = join(directory, "bundle");
+    await writeFile(bundlePath, await encodeBundle(bundle));
+  }, 120_000);
+
+  const used = new Set<string>();
+  /** Does one thing on both instances, each its way, and says what the API answered. */
+  async function same(
+    operationId: string,
+    cli: string[],
+    api: Parameters<typeof call>[4] & { path?: string } = {},
+  ) {
+    used.add(operationId);
+    const route = ADMIN_ROUTES.find((known) => known.operationId === operationId)!;
+    const answer = await call(other.app, other.id, route.method, api.path ?? route.path, api);
+    const typed = await one.cli(...cli);
+    if (answer.statusCode === 200) {
+      expect(typed.out, typed.err).not.toBe("");
+      const body = answer.json();
+      // The answer is what the contract says it is.
+      const read = route.response.safeParse(body);
+      expect(read.error, operationId).toBeUndefined();
+      const printed = JSON.parse(typed.out);
+      expect(plain(body), operationId).toEqual(
+        plain(Array.isArray(printed) && !Array.isArray(body) ? printed[0] : printed),
+      );
+      return body;
+    }
+    expect([typed.code, typed.out], typed.out).toEqual([1, ""]);
+    expect(answer.json().message).toBe(typed.err.split("\n")[0]);
+    return answer.json();
+  }
+  const why = ["--reason", REASON];
+  const who = { actor: "someone", reason: REASON };
+  const expected = ({ revision, digest }: { revision: number; digest: string }) => ({
+    revision,
+    digest,
+  });
+  const tokenOf = (p: { revision: number; digest: string }) => `${p.revision}.${p.digest}`;
+
+  it("come to the same in every operation", async () => {
+    await same("getStatus", ["status"]);
+    await same("listFeeds", ["feeds"]);
+    await same("getFeed", ["feeds", IRVE], { path: `/feeds/${IRVE}` });
+
+    const change = {
+      feeds: { [IRVE]: { cadence: { status: 900 } }, [FUEL]: { role: "heavy" } },
+    };
+    const options = [
+      ...["--approve", IRVE, "--approve", FUEL, "--role", `${FUEL}=heavy`],
+      ...["--cadence", `${IRVE}.status=900`],
+    ];
+    const preview = await same("previewChange", ["preview", ...options], { body: { change } });
+    const applied = await same(
+      "applyChange",
+      ["apply", ...options, "--preview", tokenOf(preview), ...why],
+      { body: { change, expected: expected(preview), ...who } },
+    );
+    expect(applied.outcome).toBe("committed");
+    // Asked again, both answer with the decision that was made.
+    await same("applyChange", ["apply", ...options, "--preview", tokenOf(preview), ...why], {
+      body: { change, expected: expected(preview), ...who },
+    });
+    await same("getDecision", ["decision", tokenOf(preview)], {
+      path: `/decisions/${preview.digest}`,
+    });
+    const stale = { change: { feeds: { [IRVE]: null } }, expected: expected(preview), ...who };
+    await same("pauseFeeds", ["pause", IRVE, ...why], { body: { ids: [IRVE], ...who } });
+    await same("resumeFeeds", ["resume", IRVE, ...why], { body: { ids: [IRVE], ...who } });
+    const outdated = await call(other.app, other.id, "POST", "/apply", {
+      body: { ...stale, expected: { ...stale.expected, digest: "0".repeat(64) } },
+    });
+    expect([outdated.statusCode, outdated.json().error]).toEqual([409, "stale"]);
+    await same("pauseFeeds", ["pause", "fi-digitraffic-events", ...why], {
+      body: { ids: ["fi-digitraffic-events"], ...who },
+    });
+
+    // A file: what one exports, either takes, by either way.
+    const exported = await same("exportConfiguration", ["export"]);
+    const edited = { ...exported, feeds: { [IRVE]: exported.feeds[IRVE] } };
+    const file = join(directory, "configuration.json");
+    await writeFile(file, JSON.stringify(edited));
+    const byFile = await same("previewChange", ["preview", "--file", file], {
+      body: { configuration: edited },
+    });
+    expect(byFile.restricts).toEqual([{ id: FUEL, what: "it is deselected" }]);
+    await same("applyChange", ["apply", "--file", file, "--preview", tokenOf(byFile), ...why], {
+      body: { configuration: edited, expected: expected(byFile), ...who },
+    });
+
+    await same("listAccounts", ["credentials"]);
+    for (const [field, value] of Object.entries(SECRETS)) {
+      await writeFile(join(directory, field), value);
+    }
+    const values = Object.keys(SECRETS).flatMap((f) => ["--value", `${f}=${join(directory, f)}`]);
+    const set = (access: string[], body: object) =>
+      same("setCredentials", ["credentials", "set", GROUP, ...values, ...access, ...why], {
+        path: `/credentials/${GROUP}`,
+        body: { values: SECRETS, ...who, ...body },
+      });
+    await set([], {});
+    expect((await set([], {})).error).toBe("invalid");
+    await set(["--access", "changed"], { access: "changed" });
+    await same("revokeCredentials", ["credentials", "revoke", GROUP, ...why], {
+      path: `/credentials/${GROUP}/revoke`,
+      body: who,
+    });
+
+    await same("importRelease", ["import", bundlePath, ...why], {
+      path: `/import?actor=someone&reason=${encodeURIComponent(REASON)}`,
+      payload: await encodeBundle(bundle),
+    });
+    const staged = await same("previewChange", ["preview", "--release", "staged"], {
+      body: {
+        change: {
+          release: {
+            digest: (await one.cli("status").then((s) => JSON.parse(s.out))).staged.digest,
+          },
+        },
+      },
+    });
+    expect(staged.release).toMatchObject({ kind: "both", families: ["charging/irve"] });
+    const code = {
+      publisher: staged.release.to.publisher,
+      digests: [staged.release.code[0].digest],
+    };
+    const install = ["apply", "--release", "staged", "--preview", tokenOf(staged), ...why];
+    const unapproved = await same("applyChange", install, {
+      body: { change: staged.change, expected: expected(staged), ...who },
+    });
+    expect(unapproved).toMatchObject({
+      outcome: "refused",
+      result: { blockers: [{ code: "code_approval" }] },
+    });
+    await same(
+      "applyChange",
+      [...install, "--code-publisher", code.publisher, "--code", code.digests[0]],
+      { body: { change: staged.change, expected: expected(staged), code, ...who } },
+    );
+
+    const back = (await call(other.app, other.id, "GET", "/rollback")).json();
+    used.add("getRollback");
+    const undo = await same("previewChange", ["preview", "--release", "previous", "--downgrade"], {
+      body: back,
+    });
+    await same(
+      "applyChange",
+      ["apply", "--release", "previous", "--downgrade", "--preview", tokenOf(undo), ...why],
+      { body: { ...back, expected: expected(undo), ...who } },
+    );
+
+    await same("denyFeeds", ["deny", IRVE, ...why], { body: { ids: [IRVE], ...who } });
+    await same("denyFeeds", ["deny", "no-such-feed", ...why], {
+      body: { ids: ["no-such-feed"], ...who },
+    });
+    await same("repairInstance", ["repair", ...why], { body: who });
+    expect((await same("checkRelease", ["check", ...why], { body: who })).error).toBe("provider");
+
+    const begun = await call(other.app, other.id, "POST", "/logins/eumetsat");
+    used.add("beginLogin");
+    expect(begun.json().url).toContain("https://user.eumetsat.int/cas/");
+    const refused = await one.cli("login", "eumetsat", ...why);
+    const answered = await call(other.app, other.id, "POST", "/logins", {
+      body: { login: begun.json().login, answer: "code=c&state=another", ...who },
+    });
+    used.add("completeLogin");
+    expect(refused.err).toContain(answered.json().message);
+    used.add("importLogin");
+    const imported = await call(other.app, other.id, "POST", `/logins/${GROUP}/import`, {
+      body: { refreshToken: "some-token", ...who },
+    });
+    expect(imported.statusCode).toBe(422);
+    expect(imported.json().message).toContain("is no account one logs in to");
+
+    const decisions = await same("listDecisions", ["decisions"]);
+    expect(decisions.length).toBeGreaterThan(8);
+    await same("getStatus", ["status"]);
+    expect([...used].sort()).toEqual(ADMIN_ROUTES.map(({ operationId }) => operationId).sort());
+
+    // The databases agree as well, down to who decided by which way.
+    const state = async ({ db }: Instance) =>
+      plain({
+        approvals: await db.sql`
+          SELECT source_id, epoch, review, delegated, generation, schedule, blocked, accounts
+            FROM conditions.source_approval ORDER BY 1`,
+        settings: await db.sql`SELECT * FROM conditions.feed_setting ORDER BY 1`,
+        revision:
+          await db.sql`SELECT revision, release, previous_release FROM conditions.instance_state`,
+        accounts:
+          await db.sql`SELECT account, version, identity FROM conditions.provider_credential`,
+      });
+    expect(await state(other)).toEqual(await state(one));
+    const actors = async ({ db }: Instance) =>
+      (await db.sql`SELECT DISTINCT actor FROM conditions.instance_decision ORDER BY 1`).map(
+        (row) => row["actor"],
+      );
+    expect([await actors(one), await actors(other)]).toEqual([
+      ["cli:someone", expect.stringMatching(/^image:/)],
+      ["api:someone", expect.stringMatching(/^image:/)],
+    ]);
+  }, 180_000);
+});
+
+describe("who may administer", () => {
+  let a: Instance;
+  let b: Instance;
+  beforeAll(async () => {
+    // As a copied deployment would have it: the same token and the same keys.
+    a = await instance("one.example.org");
+    b = await instance("two.example.org");
+  }, 120_000);
+  const who = { actor: "someone", reason: "a test" };
+
+  it("is nobody without the token, whatever they ask for", async () => {
+    const paths = [
+      ...ADMIN_ROUTES.map(({ method, path }) => [method, path.replace(/\{\w+\}/g, "x")] as const),
+      ["GET", "/openapi.json"],
+      ["GET", "/nothing"],
+    ] as const;
+    for (const [method, path] of paths) {
+      for (const authorization of [undefined, `Bearer ${OPERATOR}`, "Basic bTpt", "Bearer"]) {
+        const answer = await call(a.app, a.id, method, path, { headers: { authorization } });
+        expect([path, answer.statusCode]).toEqual([path, 401]);
+        expect(answer.headers["www-authenticate"]).toBe("Bearer");
+      }
+    }
+  });
+
+  it("is no browser, even with the token, and no preflight is answered", async () => {
+    for (const headers of [
+      { origin: "https://maps.example.org" },
+      { cookie: "session=1" },
+      { "sec-fetch-site": "same-origin" },
+    ]) {
+      const answer = await call(a.app, a.id, "GET", "/status", { headers });
+      expect([answer.statusCode, answer.json().error]).toEqual([403, "browser"]);
+    }
+    const preflight = await a.app.inject({
+      method: "OPTIONS",
+      url: "/admin/v1/apply",
+      headers: { origin: "https://maps.example.org", "access-control-request-method": "POST" },
+    });
+    expect(preflight.statusCode).toBe(403);
+    expect(Object.keys(preflight.headers).join()).not.toMatch(/access-control/);
+  });
+
+  it("is refused on another instance, as sent and as rewritten", async () => {
+    const change = { feeds: { [IRVE]: {} } };
+    const preview = (await call(a.app, a.id, "POST", "/preview", { body: { change } })).json();
+    const body = {
+      change,
+      expected: { revision: preview.revision, digest: preview.digest },
+      ...who,
+    };
+    for (const [method, path, sent] of [
+      ["POST", "/apply", body],
+      ["POST", "/deny", { ids: [IRVE], ...who }],
+      ["PUT", `/credentials/${GROUP}`, { values: SECRETS, ...who }],
+      ["GET", "/status", undefined],
+    ] as const) {
+      const replayed = await call(b.app, a.id, method, path, { body: sent });
+      expect([path, replayed.statusCode, replayed.json().error]).toEqual([
+        path,
+        421,
+        "other_instance",
+      ]);
+    }
+    // Both stand at one revision; the preview still is the first one's alone.
+    const rewritten = await call(b.app, b.id, "POST", "/apply", { body });
+    expect([rewritten.statusCode, rewritten.json().error]).toEqual([409, "stale"]);
+    expect((await b.db.sql`SELECT 1 FROM conditions.source_approval`).length).toBe(0);
+    expect((await call(a.app, a.id, "POST", "/apply", { body })).json().outcome).toBe("committed");
+  });
+
+  it("gets its requests bounded, and told what is wrong without what was sent", async () => {
+    const secret = "a-secret-4711";
+    const put = (body: unknown) => call(a.app, a.id, "PUT", `/credentials/${GROUP}`, { body });
+    for (const body of [
+      { values: { user: secret, password: { nested: secret } }, ...who },
+      { values: { user: secret }, ...who },
+      { values: { [secret]: "x" }, ...who },
+      { values: { user: secret, password: secret } },
+      { values: SECRETS, actor: "", reason: secret },
+    ]) {
+      const answer = await put(body);
+      expect([400, 422]).toContain(answer.statusCode);
+      if (!("reason" in body && body.reason === secret)) {
+        expect(answer.body, answer.body).not.toContain(secret);
+      }
+    }
+    const large = await put({ values: { user: "x".repeat(300_000) }, ...who });
+    expect([large.statusCode, large.json().error]).toEqual([413, "too_large"]);
+    const garbled = await a.app.inject({
+      method: "POST",
+      url: "/admin/v1/repair",
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        "openconditions-instance": a.id,
+        "content-type": "application/json",
+      },
+      payload: `{"actor": "${secret}`,
+    });
+    expect([garbled.statusCode, garbled.body.includes(secret)]).toEqual([400, false]);
+    const typed = await call(a.app, a.id, "POST", "/import?actor=x&reason=y", {
+      payload: Buffer.from("no bundle"),
+    });
+    expect([typed.statusCode, typed.json().error]).toEqual([422, "invalid"]);
+  });
+
+  it("may send so much a minute, and guess far less", async () => {
+    const limited = createAdminServer({
+      operations: {} as InstanceOperations,
+      instanceId: a.id,
+      token: TOKEN,
+      limits: { requests: 3, guesses: 2 },
+    });
+    try {
+      const guess = () =>
+        call(limited, a.id, "GET", "/nothing", { headers: { authorization: "Bearer x" } });
+      expect([(await guess()).statusCode, (await guess()).statusCode]).toEqual([401, 401]);
+      const spent = await guess();
+      expect([spent.statusCode, Number(spent.headers["retry-after"]) > 0]).toEqual([429, true]);
+      const known = [];
+      for (let i = 0; i < 4; i++)
+        known.push((await call(limited, a.id, "GET", "/nothing")).statusCode);
+      expect(known).toEqual([404, 404, 404, 429]);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  it("hides what this service itself failed at", async () => {
+    const broken = createAdminServer({
+      operations: {
+        status: async () => {
+          throw Object.assign(new Error("connect ECONNREFUSED postgres://u:pw@db"), { code: "X" });
+        },
+      } as unknown as InstanceOperations,
+      instanceId: a.id,
+      token: TOKEN,
+    });
+    try {
+      const answer = await call(broken, a.id, "GET", "/status");
+      expect([answer.statusCode, answer.body.includes("pw@db")]).toEqual([500, false]);
+    } finally {
+      await broken.close();
+    }
+  });
+});

@@ -21,6 +21,8 @@ import { fetch as undiciFetch } from "undici";
 import { logAcquisition } from "./acquisition/log.js";
 import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { networkJobsFromEnv } from "./acquisition/selection.js";
+import { adminListenerFromEnv } from "./admin/listener.js";
+import { createAdminServer } from "./admin/server.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/lease.js";
@@ -40,6 +42,7 @@ import { closeImporters, useArtifacts } from "./importers/installed.js";
 import { ingestRoleFromEnv } from "./ingest-role.js";
 import { createAdoption, createPreflightResponder } from "./instance/adoption.js";
 import { openInstance } from "./instance/context.js";
+import { InstanceOperations } from "./instance/operations.js";
 import { settleInstance } from "./instance/settle.js";
 import { type RoleView, readRoleView } from "./instance/view.js";
 import { startMemTelemetry } from "./mem.js";
@@ -84,6 +87,7 @@ async function boot() {
     TRUST_PROXY_CHAIN_CIDRS,
   );
   const metricsListener = metricsListenerFromEnv(PORT);
+  const adminListener = primary ? adminListenerFromEnv([PORT, metricsListener?.port]) : undefined;
   // The OAuth2 grants' tokens are sealed with it: a missing or malformed key
   // fails boot, and so, after the migrations, does one that is not the key
   // the check row, the stored grants and the stored private keys were sealed
@@ -228,6 +232,14 @@ async function boot() {
   // A standby can serve scrapes but reports no feeds until it owns their polls.
   const metrics = metricsListener && new FeedMetrics();
   const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
+  // Its own listener, and neither the public routes nor the schedule depend on it.
+  const adminApp =
+    adminListener &&
+    createAdminServer({
+      operations: new InstanceOperations(instance),
+      instanceId,
+      token: adminListener.token,
+    });
   const stop = [() => controller.abort(), () => limiter.destroy(), startMemTelemetry()];
   const background: BackgroundJob[] = [inFlight];
 
@@ -312,7 +324,7 @@ async function boot() {
   const close = onceShutdown({
     stop,
     background,
-    app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
+    app: { close: () => Promise.all([app.close(), metricsApp?.close(), adminApp?.close()]) },
     // Free for a successor at once; cut short, the lease has to lapse first.
     drained: async () => held?.release(),
     databases: apiSql ? [sql, apiSql, maintenanceSql, leaseSql] : [sql, maintenanceSql, leaseSql],
@@ -336,6 +348,11 @@ async function boot() {
     await metricsApp.listen({ host, port });
     if (signal.aborted) return;
     coreLog.info(`[ingest] serving metrics on ${host}:${port}`);
+  }
+  if (adminApp && adminListener) {
+    const at = await adminApp.listen({ host: adminListener.host, port: adminListener.port });
+    if (signal.aborted) return;
+    coreLog.info(`[ingest] serving administration at ${at}`);
   }
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
