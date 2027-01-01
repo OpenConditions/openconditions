@@ -41,7 +41,7 @@ function selectsKind(
 
 /**
  * The record a grant's holder may have of a stored one, or undefined when it
- * may have none: the one projection every page, event and push goes through.
+ * may have none: the one projection every page and event goes through.
  * It is what the public scope shows of the record, exactly: only public
  * licences, no reporter, extras only of a source that federates them. An
  * ended record, an on-demand answer, a fused row, a record this instance was

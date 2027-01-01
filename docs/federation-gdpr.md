@@ -60,8 +60,8 @@ This sample covers road and traffic events. Review it for both jurisdictions and
 >
 > 1. **Purpose.** The parties operate OpenConditions instances
 >    (`[instance-id-a]`, `[instance-id-b]`) and agree to exchange road- and
->    traffic-condition events (including signed tombstones and metadata
->    events) to improve coverage for their users. No other data categories are
+>    traffic-condition events (including their withdrawal and erasure) to
+>    improve coverage for their users. No other data categories are
 >    exchanged under this MoU.
 > 2. **Data categories and lawful basis.** Exchanged events describe road
 >    conditions, not persons. Where an event or its provenance chain could
@@ -77,16 +77,16 @@ This sample covers road and traffic events. Review it for both jurisdictions and
 >    corresponding agreement (joint-controller arrangement or DPA) **before**
 >    live exchange.
 > 4. **Retention.** Each party applies its own documented retention schedule
->    to received events; federated TTL (`expiresAt`) and tombstone
->    propagation are technical minimisation measures, not the legal retention
->    decision (see federation-gdpr.md).
+>    to received events; federated TTL (`expiresAt`) and announced erasures
+>    are technical minimisation measures, not the legal retention decision
+>    (see federation-gdpr.md).
 > 5. **Privacy and rights handling.** Each party names a contact
 >    (`[privacy@…]`) for data-subject requests. A rights request affecting
 >    federated data is routed along the provenance chain to the originating
->    instance; the receiving party honours signed `rights_revoked` tombstones
->    from its peer without undue delay and confirms application. Both parties
->    acknowledge tombstone propagation is best-effort evidence of a
->    good-faith technical step, not proof that every copy is gone.
+>    instance; the receiving party applies the erasures its peer announces
+>    without undue delay and confirms application. Both parties acknowledge
+>    that an announced erasure is best-effort evidence of a good-faith
+>    technical step, not proof that every copy is gone.
 > 6. **Security and key exchange.** The parties exchange their instances'
 >    Ed25519 `publicKeyMultibase` fingerprints in Annex 1 over an
 >    authenticated channel and pin them bilaterally. Each instance rotates its
