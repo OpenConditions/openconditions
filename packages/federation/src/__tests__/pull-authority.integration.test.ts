@@ -458,12 +458,21 @@ describe("the grant", () => {
     await exchange.ask([HISTORY]);
     await exchange.round();
     expect(await count(b, "peer_event")).toBe(1);
-    // The clock is read inside the page's snapshot: the restriction commits after it was taken.
+    // The clock is read inside the page's snapshot: the restriction commits after it was
+    // taken, and before the page, once made, is let go.
     const racing = publisherOf(a, clock);
     let raced: Promise<unknown> | undefined;
+    const begin = async (...args: Parameters<typeof a.sql.begin>) => {
+      const made = await a.sql.begin(...args);
+      await raced;
+      return made;
+    };
     const slow = new Exchange(
       {
         ...racing,
+        sql: new Proxy(racing.sql, {
+          get: (sql, name) => (name === "begin" ? begin : Reflect.get(sql, name)),
+        }),
         now: () => {
           raced ??= setPermissions(a.sql, EVENTS, { redistribute: "no" });
           return clock.now;
@@ -472,7 +481,6 @@ describe("the grant", () => {
       receiverOf(b, clock),
     );
     const [one, two] = await Promise.all([slow.fetchPage(EVENTS), exchange.fetchPage(EVENTS)]);
-    await raced;
     // Whichever snapshot each request read, neither is answered with data once the restriction stands.
     expect(one.answer).toMatchObject({
       ok: false,
