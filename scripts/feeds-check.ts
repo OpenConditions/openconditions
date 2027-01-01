@@ -100,7 +100,9 @@ export interface FeedsCheckOptions {
   /** Monitoring excludes every configured credential/auth feed, even if an env value exists. */
   keylessOnly?: boolean;
   onProgress?: (
-    event: { kind: "plan"; feeds: CatalogFeed[] } | { kind: "result"; result: FeedCheck },
+    event:
+      | { kind: "plan"; feeds: CatalogFeed[] }
+      | { kind: "result"; feed: CatalogFeed; result: FeedCheck },
   ) => void;
 }
 
@@ -444,7 +446,7 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
           checkFeed(feed, limited, credentialsFor, opts.keylessOnly),
         );
         results.set(feed, result);
-        opts.onProgress?.({ kind: "result", result });
+        opts.onProgress?.({ kind: "result", feed, result });
       }
     }
   };
@@ -563,12 +565,11 @@ export async function runFeedsCheck(
       onProgress: (event) => {
         if (event.kind === "plan") planned = event.feeds;
         else {
-          const { feedId, level } = event.result;
           results.push(event.result);
           // Of a run that is cut short, this is what is left to see.
           const sinceSec = Math.round((Date.now() - Date.parse(startedAt)) / 1000);
           console.log(
-            `[${results.length}/${planned?.length}] ${feedId}: ${level}, ${sinceSec} s in`,
+            `[${results.length}/${planned?.length}] ${event.feed.id} done, ${sinceSec} s in`,
           );
         }
       },
