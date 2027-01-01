@@ -821,7 +821,11 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
   const install = (into: string, ...artifacts: InstalledArtifact[]): ArtifactSource => {
     for (const { path, file } of artifacts) writeFileSync(join(into, file), readFileSync(path));
     return releaseArtifacts({
-      manifest: { artifacts: artifacts.map(({ path: _, ...artifact }) => artifact) },
+      manifest: {
+        sequence: 1,
+        auxiliary: {},
+        artifacts: artifacts.map(({ path: _, ...artifact }) => artifact),
+      },
       locate: async (artifact) => ({ ...artifact, path: join(into, artifact.file) }),
     });
   };
@@ -901,7 +905,10 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     const locate = vi.fn(async () => probe);
     locate.mockRejectedValueOnce(new Error("no space left"));
     const { path: _, ...listed } = probe;
-    const source = releaseArtifacts({ manifest: { artifacts: [listed] }, locate });
+    const source = releaseArtifacts({
+      manifest: { sequence: 1, auxiliary: {}, artifacts: [listed] },
+      locate,
+    });
     await expect(source.current("fuel/registers")).rejects.toThrow("no space left");
     expect(await source.current("fuel/registers")).toBe(probe);
     expect(await source.current("fuel/registers")).toBe(probe);

@@ -85,6 +85,7 @@ export function memoryRelease(
     slots: Object.fromEntries(
       served.map((key) => [key, slotAgreement(SLOTS.get(key) as SlotDescriptor)]),
     ),
+    auxiliary: {},
     retirements: [],
     provenance: {
       repository: "https://github.com/OpenConditions/openconditions",

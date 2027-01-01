@@ -406,6 +406,22 @@
         }
       }
     },
+    "auxiliary": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/__schema0"
+        }
+      }
+    },
     "retirements": {
       "type": "array",
       "items": {
@@ -493,6 +509,7 @@
     "artifacts",
     "files",
     "slots",
+    "auxiliary",
     "retirements",
     "provenance"
   ],

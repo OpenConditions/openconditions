@@ -212,6 +212,12 @@ export interface StateDescriptor {
   version: number;
   /** The versions it reads, its own included. */
   reads: readonly number[];
+  /**
+   * The service holds each proposed state against the one before it and against
+   * the answers, so it has to read them too: it takes the versions in `reads`
+   * and runs no reader that writes another.
+   */
+  checked?: true;
   maxBytes: number;
   /**
    * The member under which a state written as JSON keeps documents whole, as
@@ -391,10 +397,6 @@ export function plannedBy(
   const planned = Object.values(feed.endpoints).some((endpoint) => Object.hasOwn(endpoint, "plan"));
   return acquisition?.byEndpoint && !planned ? undefined : acquisition;
 }
-
-/** The URLs a plan may ask for that no endpoint of its feed names, as the descriptor writes them. */
-export const plannedUrls = (slot: SlotDescriptor): string[] =>
-  Object.values(slot.operations ?? {}).flatMap(({ url }) => (url === undefined ? [] : [url]));
 
 /** The decoders of a slot's reference roles. */
 export const decodersOf = (slot: SlotDescriptor): string[] => [
