@@ -104,27 +104,18 @@ const needsSchema = z.looseObject({
   model: z.string(),
 });
 
-/** An exact Core patch and the execution and database revisions it was tested with. */
-export const hostPairSchema = z.strictObject({
-  core: z
-    .string()
-    .max(40)
-    .regex(/^\d+\.\d+\.\d+$/),
-  execution: z
-    .string()
-    .max(40)
-    .regex(/^x[1-9]\d*$/),
-  schema: z.int().positive(),
-});
-
-export type HostPair = z.infer<typeof hostPairSchema>;
-
-export const hostKey = ({ core, execution, schema }: HostPair) =>
-  `Core ${core}, execution ${execution}, schema ${schema}`;
+/**
+ * An exact version of Core, which runs the readers. What else a host is made of,
+ * such as its database schema, follows from it and is its own affair.
+ */
+export const coreVersionSchema = z
+  .string()
+  .max(40)
+  .regex(/^\d+\.\d+\.\d+$/);
 
 /** The versions a host offers a release. */
 export interface HostSupport {
-  pair: HostPair;
+  core: string;
   /** Earlier immutable releases requalified by this host after publication. */
   testedPin?(bytes: Uint8Array): boolean;
   /** What this host cannot serve, even for a release tested on this version. */
@@ -144,7 +135,8 @@ export const releaseManifestSchema = z
     format: z.literal(RELEASE_FORMAT),
     /** Counts the importer releases, apart from the versions of the services. */
     sequence: z.int().positive(),
-    testedHosts: z.array(hostPairSchema).min(1).max(32),
+    /** The versions of Core it was tested with. */
+    testedHosts: z.array(coreVersionSchema).min(1).max(32),
     /** The importer protocol its readers speak. */
     protocol: z.literal(PROTOCOL_VERSION),
     /** What a host must be able to do to run all of it. */
@@ -194,8 +186,7 @@ function releaseIssues(release: Omit<ReleaseManifest, "format" | "protocol">): s
   );
   if (new Set(release.feedIds).size !== release.feedIds.length)
     issues.push("the release lists a feed twice");
-  for (const key of repeated(release.testedHosts.map(hostKey)))
-    issues.push(`${key} is listed twice`);
+  for (const core of repeated(release.testedHosts)) issues.push(`Core ${core} is listed twice`);
   for (const key of repeated(release.ordinary.map(({ slot }) => slot)))
     issues.push(`ordinary slot ${key} is listed twice`);
   for (const { slot, products } of release.ordinary) {
@@ -305,12 +296,10 @@ export function parseRelease(bytes: Uint8Array, host: HostSupport): ReleaseManif
   }
   const release = releaseManifestSchema.safeParse(value);
   if (release.success) {
-    const key = hostKey(host.pair);
-    if (
-      !release.data.testedHosts.some((pair) => hostKey(pair) === key) &&
-      !host.testedPin?.(bytes)
-    ) {
-      throw new UnsupportedRelease(`release ${release.data.sequence} was not tested with ${key}`);
+    if (!release.data.testedHosts.includes(host.core) && !host.testedPin?.(bytes)) {
+      throw new UnsupportedRelease(
+        `release ${release.data.sequence} was not tested with Core ${host.core}`,
+      );
     }
     const mismatch = host.readerMismatch?.(release.data);
     if (mismatch) throw new UnsupportedRelease(mismatch);

@@ -8,7 +8,7 @@ import { releaseArtifacts } from "../importers/artifacts.js";
 import { SLOTS } from "../importers/registry.js";
 import { createImporterRunner } from "../importers/runner.js";
 import { releaseCatalog } from "../releases/catalog.js";
-import { HOST_PAIR } from "../releases/host.js";
+import { CORE_VERSION } from "../releases/host.js";
 import { testImporters } from "./helpers/importers.js";
 import { CATALOGUE } from "./helpers/instance.js";
 import { bodyOf, given, ledgerFeeds, ledgerRun } from "./helpers/ledger-run.js";
@@ -74,7 +74,7 @@ it("runs a new ordinary family and a parser backport with the earlier pin's own 
   const open = async (release: typeof first, bundle: typeof published) => {
     const archived = await pinDirectory(
       bundle,
-      { sequence: release.manifest.sequence, digest: release.digest, pair: HOST_PAIR },
+      { sequence: release.manifest.sequence, digest: release.digest, core: CORE_VERSION },
       directory,
     );
     const runner = createImporterRunner({ artifacts: releaseArtifacts(archived) });

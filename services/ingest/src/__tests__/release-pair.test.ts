@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseRelease, UnsupportedRelease } from "@openconditions/importer-contract";
 import { expect, it } from "vitest";
+import journal from "../../../../packages/core/drizzle/meta/_journal.json" with { type: "json" };
+import versions from "../../core-versions.json" with { type: "json" };
 import { verifyArtifact } from "../importers/artifacts.js";
 import { feedIdsOf, releaseCatalog } from "../releases/catalog.js";
-import { assertMatrix, readPins } from "../releases/host.js";
+import { assertMatrix, CORE_VERSION, EXECUTION, readPins } from "../releases/host.js";
 import { HOST_SUPPORT, hostSupport } from "../releases/release.js";
 import { CATALOGUE } from "./helpers/instance.js";
 import {
@@ -24,19 +26,33 @@ it("requalifies a pin by its exact manifest on one later patch, without qualifyi
       ],
     });
   const pin = make("reader");
-  const pair = { ...HOST_SUPPORT.pair, core: "2.0.1" };
-  const pins = [{ pair, digest: pin.digest }];
-  expect(() => parseRelease(pin.bytes, hostSupport(pair, []))).toThrow(UnsupportedRelease);
-  expect(parseRelease(pin.bytes, hostSupport(pair, pins)).sequence).toBe(2);
-  expect(() => parseRelease(make("other").bytes, hostSupport(pair, pins))).toThrow(
+  const core = "2.0.1";
+  const pins = [{ core, digest: pin.digest }];
+  expect(() => parseRelease(pin.bytes, hostSupport(core, []))).toThrow(UnsupportedRelease);
+  expect(parseRelease(pin.bytes, hostSupport(core, pins)).sequence).toBe(2);
+  expect(() => parseRelease(make("other").bytes, hostSupport(core, pins))).toThrow(
     UnsupportedRelease,
   );
-  expect(() => parseRelease(pin.bytes, hostSupport({ ...pair, execution: "x9" }, pins))).toThrow(
-    UnsupportedRelease,
-  );
-  expect(() => parseRelease(pin.bytes, { ...hostSupport(pair, pins), capabilities: [] })).toThrow(
+  expect(() => parseRelease(pin.bytes, hostSupport("2.0.2", pins))).toThrow(UnsupportedRelease);
+  expect(() => parseRelease(pin.bytes, { ...hostSupport(core, pins), capabilities: [] })).toThrow(
     /need status/,
   );
+});
+
+it("gives each version of Core one schema and one set of execution rules", () => {
+  // A release names the version alone, so an entry of a released one never changes:
+  // a migration or other rules take a new version, here and in package.json.
+  const last = versions.at(-1);
+  expect(last).toEqual({
+    version: CORE_VERSION,
+    execution: EXECUTION,
+    schema: journal.entries.at(-1)?.when,
+  });
+  const ordered = versions.map(({ version }) => version.split(".").map(Number));
+  for (const [at, next] of ordered.slice(1).entries()) {
+    const step = next.map((part, i) => part - ordered[at]![i]!).find((by) => by !== 0);
+    expect(step).toBeGreaterThan(0);
+  }
 });
 
 it("qualifies only the supported Core patch and checks catalogue identities against resolved files", async () => {
@@ -46,9 +62,8 @@ it("qualifies only the supported Core patch and checks catalogue identities agai
     ],
     files: CATALOGUE,
   });
-  const pair = HOST_SUPPORT.pair;
   expect(() => assertMatrix(candidate.manifest)).not.toThrow();
-  for (const testedHosts of [[{ ...pair, core: "2.0.0" }], [pair, { ...pair, core: "2.0.0" }]]) {
+  for (const testedHosts of [["2.0.0"], [HOST_SUPPORT.core, "2.0.0"]]) {
     expect(() => assertMatrix({ ...candidate.manifest, testedHosts })).toThrow(/qualification/);
   }
   await expect(checkCatalogue(candidate)).rejects.toThrow(/feed identities/);
@@ -70,9 +85,9 @@ it("checks each supported pin against the archive and the patch that reruns it",
   const bundle = await new TestPublisher().publish(release);
   const directory = await mkdtemp(join(tmpdir(), "oc-pin-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const pin = { sequence: 4, pair: HOST_SUPPORT.pair, digest: release.digest };
+  const pin = { sequence: 4, core: HOST_SUPPORT.core, digest: release.digest };
   expect(() => readPins([pin, pin])).toThrow();
-  expect(() => readPins([{ ...pin, pair: { ...pin.pair, execution: "x2" } }])).toThrow();
+  expect(() => readPins([{ ...pin, core: "2.0.0" }])).toThrow();
   expect(() => readPins([{ ...pin, digest: "*" }])).toThrow();
   for (const other of [
     { ...pin, sequence: 3 },

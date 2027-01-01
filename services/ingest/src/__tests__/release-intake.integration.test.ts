@@ -160,7 +160,7 @@ it("keeps a withdrawal and unsupported host reason together for lookup", async (
     bytes: Buffer.from(
       JSON.stringify({
         ...release.manifest,
-        testedHosts: [{ ...release.manifest.testedHosts[0], core: "99.0.0" }],
+        testedHosts: ["99.0.0"],
       }),
     ),
   };

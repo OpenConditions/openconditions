@@ -3,14 +3,14 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
 import { fingerprint } from "../authority/build.js";
-import { HOST_PAIR } from "../releases/host.js";
+import { CORE_VERSION, EXECUTION } from "../releases/host.js";
 import { type Release, sha256 } from "../releases/release.js";
 import { liveService } from "./helpers/live-service.js";
 
 /** A separate build with the same readers and an explicit retest of the installed pin. */
 async function nextImage(directory: string, image: Release, execution: string) {
   const root = resolve(import.meta.dirname, "../..");
-  const pair = { ...HOST_PAIR, core: "0.1.1", execution };
+  const core = "0.1.1";
   const dist = join(directory, execution);
   await cp(join(root, "dist"), dist, {
     recursive: true,
@@ -30,13 +30,13 @@ async function nextImage(directory: string, image: Release, execution: string) {
           builder.onLoad({ filter: /releases\/host\.ts$/ }, async ({ path }) => ({
             loader: "ts",
             contents: (await readFile(path, "utf8"))
-              .replace("core: service.version", `core: "${pair.core}"`)
-              .replace('execution: "x1"', `execution: "${execution}"`),
+              .replace("string = service.version", `string = "${core}"`)
+              .replace('EXECUTION = "x1"', `EXECUTION = "${execution}"`),
           }));
           builder.onLoad({ filter: /importer-pins\.json$/ }, () => ({
             loader: "json",
             contents: JSON.stringify([
-              { pair, sequence: image.manifest.sequence, digest: image.digest },
+              { core, sequence: image.manifest.sequence, digest: image.digest },
             ]),
           }));
         },
@@ -46,7 +46,7 @@ async function nextImage(directory: string, image: Release, execution: string) {
   const sequence = image.manifest.sequence + 1;
   await writeFile(
     join(dist, "release.json"),
-    JSON.stringify({ ...image.manifest, sequence, testedHosts: [pair] }),
+    JSON.stringify({ ...image.manifest, sequence, testedHosts: [core] }),
   );
   return dist;
 }
@@ -78,7 +78,7 @@ it("starts a fresh installation only on the primary", async () => {
   }
 }, 60_000);
 
-it.each([HOST_PAIR.execution, "x2"])(
+it.each([EXECUTION, "x2"])(
   "checks an admitted heavy poll across the %s patch",
   async (execution) => {
     const live = await liveService();
@@ -117,19 +117,17 @@ it.each([HOST_PAIR.execution, "x2"])(
       expect(admitted).toMatchObject({
         role: "heavy",
         outcome: "running",
-        build: `${HOST_PAIR.core}:sha256:${fingerprint(original)}`,
+        build: `${CORE_VERSION}:sha256:${fingerprint(original)}`,
       });
       expect(fingerprint(patch)).not.toBe(fingerprint(original));
       const replacement = live.launch("primary", {}, patch);
       await replacement.ready();
       expect(worker.child.exitCode).toBeNull();
-      if (execution === HOST_PAIR.execution) expect(await attempt()).toEqual(admitted);
+      if (execution === EXECUTION) expect(await attempt()).toEqual(admitted);
       release();
       await expect
         .poll(async () => (await attempt())?.["outcome"], { timeout: 15_000 })
-        .toMatch(
-          execution === HOST_PAIR.execution ? /^(changed|validated_unchanged)$/ : /^superseded$/,
-        );
+        .toMatch(execution === EXECUTION ? /^(changed|validated_unchanged)$/ : /^superseded$/);
       expect((await attempt())?.["id"]).toEqual(admitted?.["id"]);
     } finally {
       await live.close();
@@ -155,7 +153,7 @@ it("keeps the previous release across a rolling patch until both binaries can re
     await stop(previous);
     const worker = live.launch("heavy");
     await worker.ready();
-    const patch = await nextImage(directory, live.image, HOST_PAIR.execution);
+    const patch = await nextImage(directory, live.image, EXECUTION);
     const first = live.launch("primary", {}, patch);
     await first.ready();
     expect(await selected(), first.log()).toBe(live.image.digest);
@@ -164,12 +162,6 @@ it("keeps the previous release across a rolling patch until both binaries can re
     await stop(worker);
     const upgraded = live.launch("heavy", {}, patch);
     await upgraded.ready();
-    // Now both use the same Core patch. Only their execution revisions differ.
-    const incompatible = live.launch("primary", {}, await nextImage(directory, live.image, "x2"));
-    await incompatible.ready();
-    expect(await selected(), incompatible.log()).toBe(live.image.digest);
-    expect(incompatible.log()).toContain("the heavy process cannot take it up");
-    await stop(incompatible);
     const next = live.launch("primary", {}, patch);
     await next.ready();
     expect(await selected(), next.log()).toBe(sha256(await readFile(join(patch, "release.json"))));

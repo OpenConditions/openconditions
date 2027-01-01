@@ -16,30 +16,9 @@
       "maxItems": 32,
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "core": {
-            "type": "string",
-            "maxLength": 40,
-            "pattern": "^\\d+\\.\\d+\\.\\d+$"
-          },
-          "execution": {
-            "type": "string",
-            "maxLength": 40,
-            "pattern": "^x[1-9]\\d*$"
-          },
-          "schema": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "core",
-          "execution",
-          "schema"
-        ],
-        "additionalProperties": false
+        "type": "string",
+        "maxLength": 40,
+        "pattern": "^\\d+\\.\\d+\\.\\d+$"
       }
     },
     "protocol": {

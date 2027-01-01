@@ -78,7 +78,7 @@ export function memoryRelease(
   const manifest = {
     format: RELEASE_FORMAT,
     sequence,
-    testedHosts: [HOST_SUPPORT.pair],
+    testedHosts: [HOST_SUPPORT.core],
     protocol: PROTOCOL_VERSION,
     capabilities: [...CAPABILITIES],
     model: MODEL_VERSION,

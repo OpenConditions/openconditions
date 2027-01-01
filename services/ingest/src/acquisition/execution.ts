@@ -8,7 +8,7 @@ import {
 import { jcs } from "@openconditions/model";
 import { slotOf } from "../domains.js";
 import { ordinary } from "../importers/ordinary.js";
-import { HOST_PAIR } from "../releases/host.js";
+import { EXECUTION } from "../releases/host.js";
 import { requestsOf } from "./requests.js";
 
 /** Set on a feed by the release it is read under, and kept by a copy of the feed. */
@@ -111,7 +111,7 @@ function digestsOf(feed: CatalogFeed): Digests {
   // A format delivered on its own chooses between host profiles. Bind the same
   // choice on a host that also ships the format itself.
   const profile = slot.id === slot.family && ordinary(slot) ? slotAgreement(slot) : undefined;
-  const reading = `${HOST_PAIR.execution}.${sha256({
+  const reading = `${EXECUTION}.${sha256({
     requests,
     profile,
     importer: importerOf(feed),
@@ -138,10 +138,7 @@ function digestsOf(feed: CatalogFeed): Digests {
   const digest = {
     requests,
     reading,
-    execution:
-      perMinute === undefined
-        ? reading
-        : `${HOST_PAIR.execution}.${sha256({ reading, perMinute })}`,
+    execution: perMinute === undefined ? reading : `${EXECUTION}.${sha256({ reading, perMinute })}`,
     // A held answer also depends on the listing or snapshot it builds on.
     answers: keys((role) => {
       const base = feed.endpoints[role]?.each?.role ?? slot.roles[role]?.accumulatesSince;

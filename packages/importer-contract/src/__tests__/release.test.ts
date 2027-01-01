@@ -14,8 +14,8 @@ import {
   UnsupportedRelease,
 } from "../index.js";
 
-const pair = { core: "1.2.3", execution: "x1", schema: 123 };
-const HOST = { pair, protocol: PROTOCOL_VERSION, capabilities: CAPABILITIES, model: "0.1.0" };
+const core = "1.2.3";
+const HOST = { core, protocol: PROTOCOL_VERSION, capabilities: CAPABILITIES, model: "0.1.0" };
 const digest = (fill: string) => fill.repeat(64);
 
 const artifact = (over: object = {}) => ({
@@ -33,7 +33,7 @@ const artifact = (over: object = {}) => ({
 const manifest = (over: object = {}) => ({
   format: RELEASE_FORMAT,
   sequence: 7,
-  testedHosts: [pair],
+  testedHosts: [core],
   ordinary: [],
   protocol: PROTOCOL_VERSION,
   capabilities: ["status"],
@@ -190,17 +190,12 @@ describe("a release manifest", () => {
     }
   });
 
-  it("requires a tested Core patch, execution and database together, even with compatible protocols", () => {
-    const patches = [
-      { ...pair, core: "1.2.2" },
-      { ...pair, execution: "x2" },
-      { ...pair, schema: 124 },
-    ];
-    const other = manifest({ testedHosts: patches });
+  it("requires the exact version of Core it was tested with, even with compatible protocols", () => {
+    const other = manifest({ testedHosts: ["1.2.2", "1.2.4"] });
     expect(() => read(other)).toThrow(UnsupportedRelease);
-    expect(() => read(other)).toThrow(/not tested.*1.2.3/);
-    expect(read(other, { ...HOST, pair: patches[0]! }).sequence).toBe(7);
-    for (const testedHosts of [[], [pair, pair], [{ ...pair, core: "1.2.*" }], undefined]) {
+    expect(() => read(other)).toThrow("release 7 was not tested with Core 1.2.3");
+    expect(read(other, { ...HOST, core: "1.2.4" }).sequence).toBe(7);
+    for (const testedHosts of [[], [core, core], ["1.2.*"], [{ core }], undefined]) {
       expect(() => read(manifest({ testedHosts }))).toThrow();
     }
   });

@@ -183,7 +183,7 @@ it("runs a separately delivered format and backports a parser on one unchanged s
       JSON.stringify({
         ...manifest,
         ...(index === 0
-          ? { testedHosts: [{ ...manifest.testedHosts[0], core: "99.0.0" }] }
+          ? { testedHosts: ["99.0.0"] }
           : { capabilities: [...manifest.capabilities, "other-capability"] }),
       }),
     );

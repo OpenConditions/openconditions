@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOST_PAIR } from "../releases/host.js";
+import { CORE_VERSION } from "../releases/host.js";
 
 /** The packaged Core entry points and all their shared chunks, apart from the reader release. */
 export function fingerprint(directory: string, source = false) {
@@ -22,5 +22,5 @@ export function fingerprint(directory: string, source = false) {
 // Snapshot once as the process loads, before any admission. In a checkout
 // distinguish the ingest sources from a packaged build of the same version.
 export const CORE_BUILD = import.meta.url.endsWith(".ts")
-  ? `${HOST_PAIR.core}:source:${fingerprint(join(import.meta.dirname, ".."), true)}`
-  : `${HOST_PAIR.core}:sha256:${fingerprint(import.meta.dirname)}`;
+  ? `${CORE_VERSION}:source:${fingerprint(join(import.meta.dirname, ".."), true)}`
+  : `${CORE_VERSION}:sha256:${fingerprint(import.meta.dirname)}`;

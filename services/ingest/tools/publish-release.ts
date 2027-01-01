@@ -6,7 +6,6 @@ import { parseArgs } from "node:util";
 import {
   artifactPath,
   decodeJson,
-  hostKey,
   releaseContents,
   releaseManifestSchema,
   sha256Schema,
@@ -19,7 +18,7 @@ import {
   type Release,
   readDirectory,
 } from "../src/releases/content.js";
-import { assertMatrix, HOST_PAIR } from "../src/releases/host.js";
+import { assertMatrix, CORE_VERSION } from "../src/releases/host.js";
 import { decisionExpiry, verifyTrust } from "../src/releases/trust.js";
 import { assertStands, readRecord, recordOf } from "./published-record.js";
 import { checkRetirements, previousIdentities } from "./retirements.js";
@@ -104,7 +103,7 @@ const publicKey = async (path: string) => createPublicKey(await readFile(path));
 
 /** Throws unless a release's every part is in the directory as its manifest names it. */
 async function whole(directory: string): Promise<Release> {
-  const release = await readDirectory(directory, { ...RELEASE_SUPPORT, pair: HOST_PAIR });
+  const release = await readDirectory(directory, { ...RELEASE_SUPPORT, core: CORE_VERSION });
   assertMatrix(release.manifest);
   for (const { path } of releaseContents(release.manifest)) await release.read(path);
   return release;
@@ -123,7 +122,7 @@ function describe(release: Release, previous: Release["manifest"] | undefined): 
   return [
     `release ${manifest.sequence}`,
     `manifest ${digest}`,
-    ...manifest.testedHosts.map((pair) => `host ${hostKey(pair)}`),
+    ...manifest.testedHosts.map((core) => `host Core ${core}`),
     `commit ${manifest.provenance.commit ?? "none"}`,
     `importers ${manifest.artifacts.length}, files ${manifest.files.length}`,
     `changes since ${previous ? `release ${previous.sequence}` : "nothing published"}:`,
@@ -243,7 +242,7 @@ async function run(): Promise<string[]> {
       return [
         `release ${manifest.sequence}`,
         `manifest ${digest}`,
-        ...manifest.testedHosts.map((pair) => `host ${hostKey(pair)}`),
+        ...manifest.testedHosts.map((core) => `host Core ${core}`),
         ...native.map((artifact) => `native ${artifactPath(artifact)} ${artifact.digest}`),
       ];
     }

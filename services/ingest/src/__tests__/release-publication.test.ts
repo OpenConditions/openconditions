@@ -4,10 +4,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hostKey } from "@openconditions/importer-contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { encodeBundle, readBundleFile } from "../releases/bundle.js";
-import { HOST_PAIR } from "../releases/host.js";
+import { CORE_VERSION } from "../releases/host.js";
 import { RELEASE_MANIFEST } from "../releases/release.js";
 import { verifyTrust } from "../releases/trust.js";
 import { memoryRelease, servedBy } from "./helpers/releases.js";
@@ -110,7 +109,7 @@ describe("publishing an importer release", () => {
     const first = await reviewed(1);
     const description = ok(["describe", at("1")]);
     expect(description).toContain("changes since nothing published");
-    expect(description).toContain(hostKey(HOST_PAIR));
+    expect(description).toContain(`host Core ${CORE_VERSION}`);
     ok(["sign", at("1"), "--out", at("one"), ...roots()], signing());
     expect(ok(["verify", at("one"), "--release", at("1"), ...roots()])).toContain(
       "holds release 1 as it was reviewed",
