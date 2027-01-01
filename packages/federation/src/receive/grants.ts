@@ -1,3 +1,4 @@
+import { GRANT_TTL_SEC } from "@openconditions/core/server";
 import { jcs, type RecordClass, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import {
@@ -317,7 +318,7 @@ export async function takeGrants(
       const row = held.get(`${selection.source} ${named.selectionHash}`);
       const taken =
         row === undefined
-          ? await insertGrant(tx, origin, selection, grant, claim.generation)
+          ? await insertGrant(tx, origin, selection, grant, claim.generation, now)
           : await renewGrant(tx, row, grant, claim.generation, now);
       kept.add(taken.ref);
       outcomes.push({ ...named, ...taken });
@@ -332,12 +333,23 @@ export async function takeGrants(
   }) as Promise<GrantOutcome[]>;
 }
 
+/**
+ * When a grant taken over now ends here: as it says, and never later than any
+ * may last. So nothing stands for longer after the last answer, whatever the
+ * peer states.
+ */
+const endOf = (grant: Grant, now: string): string =>
+  new Date(
+    Math.min(Date.parse(grant.expiresAt), Date.parse(now) + GRANT_TTL_SEC * 1000),
+  ).toISOString();
+
 async function insertGrant(
   tx: Tx,
   origin: string,
   selection: Selection,
   grant: Grant,
   authorityGeneration: number,
+  now: string,
 ): Promise<{ status: "taken"; ref: number }> {
   const [row] = await tx<{ ref: string }[]>`
     INSERT INTO conditions.peer_grant
@@ -345,7 +357,7 @@ async function insertGrant(
        authority_generation, expires_at)
     VALUES (${origin}, ${selection.source}, ${tx.json(selection as never)}, ${selectionHash(selection)},
             ${grant.grant}, ${grant.generation}, ${grant.epoch}, ${tx.json(grant as never)},
-            ${authorityGeneration}, ${grant.expiresAt})
+            ${authorityGeneration}, ${endOf(grant, now)})
     RETURNING ref::text AS ref`;
   return { status: "taken", ref: Number(row?.ref) };
 }
@@ -362,11 +374,14 @@ async function renewGrant(
     row.generation === grant.generation &&
     row.epoch === grant.epoch &&
     row.authority_generation === authorityGeneration;
+  const expiresAt = endOf(grant, now);
   if (same) {
-    if (jcs(row.terms) === jcs(grant)) return { status: "held", ref: row.ref };
+    if (jcs(row.terms) === jcs(grant) && row.expires_at.getTime() === Date.parse(expiresAt)) {
+      return { status: "held", ref: row.ref };
+    }
     await tx`
       UPDATE conditions.peer_grant
-         SET expires_at = ${grant.expiresAt}, terms = ${tx.json(grant as never)}
+         SET expires_at = ${expiresAt}, terms = ${tx.json(grant as never)}
        WHERE ref = ${row.ref}`;
     return { status: "renewed", ref: row.ref };
   }
@@ -376,7 +391,7 @@ async function renewGrant(
     UPDATE conditions.peer_grant
        SET grant_id = ${grant.grant}, generation = ${grant.generation}, epoch = ${grant.epoch},
            terms = ${tx.json(grant as never)}, authority_generation = ${authorityGeneration},
-           expires_at = ${grant.expiresAt}
+           expires_at = ${expiresAt}
      WHERE ref = ${row.ref}`;
   return { status: "replaced", ref: row.ref };
 }
@@ -527,19 +542,24 @@ export interface Due {
   invalid: boolean;
 }
 
-/** Takes over what the publisher's last poll carries: given only with an answer the base covers. */
+/**
+ * Takes over what the publisher's last poll carries: given only with an answer
+ * the base covers. Answers are taken in the order they were asked for, so the
+ * last one stands, whatever its instants: one poll dated by a clock that ran
+ * ahead is corrected by the next.
+ */
 export async function takeEvidence(
   tx: Tx,
   ref: number,
   evidence: Evidence | null | undefined,
 ): Promise<void> {
-  if (evidence == null) return;
-  const { polledAt, cadenceSec, statesUntil, recordsUntil } = evidence;
+  if (evidence === undefined) return;
   await tx`
     UPDATE conditions.peer_grant
-       SET polled_at = ${polledAt}, cadence_sec = ${cadenceSec}, states_until = ${statesUntil},
-           records_until = ${recordsUntil}
-     WHERE ref = ${ref} AND (polled_at IS NULL OR polled_at < ${polledAt})`;
+       SET polled_at = ${evidence?.polledAt ?? null}, cadence_sec = ${evidence?.cadenceSec ?? 0},
+           states_until = ${evidence?.statesUntil ?? null},
+           records_until = ${evidence?.recordsUntil ?? null}
+     WHERE ref = ${ref}`;
 }
 
 /**

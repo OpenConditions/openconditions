@@ -242,7 +242,7 @@ Name everything wanted in each request. The publisher releases a grant that no s
 | `invalid_selection`     | The selection contradicts itself or the source                                                   |
 | `too_many_grants`       | The grants asked for don't fit one answer. Ask for fewer, or for shorter selections.             |
 
-A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`.
+A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself, whatever the publisher states.
 
 The answers to grants and checks carry `history`, with the `epoch` of the publisher's database history and the instant it `startedAt`. Remember both for each peer. A later history replaces an earlier one. Note a `restore` gap for the events you were reading, since nobody can tell any more what came after them. Refuse an answer from a history that began before the one you know. It comes from an installation that was replaced and still runs under the same name and key.
 
@@ -255,7 +255,7 @@ Send the `base` from the last finished read of each grant, plus the last control
 - `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once. For `stale` ask for the grant again. For `invalid` the publisher doesn't know the `base` or `next` you sent. Forget both and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.
 - `controls` and `events` say that erasures or events are waiting.
 
-`evidence` is the only thing that keeps received records alive. It comes with an `unchanged` answer and with the last page of a read, where it speaks for the source as it was when the read began. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
+`evidence` is the only thing that keeps received records alive. It comes with an `unchanged` answer and with the last page of a read, where it speaks for the source as it was when the read began. Use the evidence of the last answer, even if its instants are earlier than those you hold. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
 
 | Field          | Meaning                                                                                                                                |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -266,7 +266,7 @@ Send the `base` from the last finished read of each grant, plus the last control
 
 A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, or the `validUntil` of a reading. When the source falls silent, records end here without another word from the publisher.
 
-The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. A state the source did end is a change, and arrives with a `validUntil`. Replace the evidence you hold when `polledAt` is later. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
+The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. A state the source did end is a change, and arrives with a `validUntil`. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
 
 ### Current state
 
@@ -275,7 +275,7 @@ A read of a source is a walk over its records in the order they were first store
 Each page holds `intervals`, which are stretches of one class from `after` to `through`.
 
 - `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any held record it doesn't list.
-- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base that isn't stated again.
+- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base if its position is in neither `items` nor `renewals`.
 
 `at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold.
 
@@ -288,6 +288,8 @@ A record past its own deadline isn't stated, and its source can renew it later. 
 | `withheld` | It stands, but is larger than a page can be. Drop what you hold of it, since you can't have it as it is now. |
 
 Ask again for a position in none of them. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
+
+A subscriber that lacks very many records can read everything instead. The reference subscriber does above 2,000, so a source that renews more records than that which it refuses is read whole after every poll.
 
 Apply a page and its progress in one transaction. Before storing anything, compare the grant, generation, epoch, walk and page again and discard an answer that no longer matches. A lost page can be asked for again. Don't show a source until its first walk finishes. Keep `done.base` for the next check.
 

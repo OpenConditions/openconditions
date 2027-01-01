@@ -12,7 +12,12 @@ import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch, maintainInstanceKey } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
 import { requestGrants } from "../publish/index.js";
-import { reclaimReceived, suspectedOverlaps, switchAuthority } from "../receive/index.js";
+import {
+  reclaimReceived,
+  suspectedOverlaps,
+  switchAuthority,
+  takeGrants,
+} from "../receive/index.js";
 import {
   A,
   B,
@@ -476,6 +481,30 @@ describe("the grant", () => {
     const refused = answer.results.flatMap((r) => ("refused" in r ? [r.refused] : []));
     expect(new Set(refused)).toEqual(new Set(["too_many_grants"]));
     expect(refused.length).toBeLessThan(500);
+  });
+
+  it("lets nothing stand longer than a grant may last, whatever its peer states", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("x", clock.now)] });
+    const far = new Date(Date.parse(clock.now) + 400 * 86_400_000).toISOString();
+    const ask = async () => {
+      const answer = await requestGrants(exchange.publisher, B, [CLOSURES]);
+      for (const result of answer.results) if ("granted" in result) result.granted.expiresAt = far;
+      return takeGrants(exchange.receiver, A, [{ selection: CLOSURES }], answer);
+    };
+    await ask();
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok || answer.value.done?.evidence == null) throw new Error("not read at once");
+    Object.assign(answer.value.done.evidence, { statesUntil: far, recordsUntil: far });
+    await exchange.land(held, request, answer.value);
+    const standsAfter = async (days: number) => {
+      const at = new Date(Date.parse(clock.now) + days * 86_400_000 + 1000).toISOString();
+      return (await shown(b, "situation", at)).size;
+    };
+    expect([await standsAfter(6.9), await standsAfter(7)]).toEqual([1, 0]);
+    // Every answer counts anew, and the last one is the last word.
+    clock.advance(86_400);
+    await ask();
+    expect([await standsAfter(6.9), await standsAfter(7)]).toEqual([1, 0]);
   });
 
   it("does nothing when asked again for the same, and starts over under changed rights", async () => {

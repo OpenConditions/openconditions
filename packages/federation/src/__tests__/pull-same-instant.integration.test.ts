@@ -170,6 +170,25 @@ describe("a state that does not change", () => {
     await sameStates(8);
   });
 
+  it("is not held past the next poll by one dated by a clock that ran ahead", async () => {
+    await accepted(parks(3));
+    await exchange.ask([parking]);
+    await exchange.round();
+    clock.advance(120);
+    const now = clock.now;
+    clock.advance(10 * 3600);
+    await accepted(parks(3));
+    clock.now = now;
+    await exchange.round();
+    await sameStates(3);
+    clock.advance(120);
+    await accepted(parks(3));
+    await exchange.round();
+    // The source falls silent: nothing of the clock that ran ahead is left.
+    expect(await states(b, later(1801))).toEqual([]);
+    await sameStates(3);
+  });
+
   it("follows a cadence that changed with the first poll made at it", async () => {
     await accepted(parks(3));
     await exchange.ask([parking]);
