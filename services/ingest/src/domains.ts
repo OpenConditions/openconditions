@@ -33,10 +33,22 @@ export function domainOf(feed: Pick<CatalogFeed, "id" | "domain">): IngestDomain
   return domain;
 }
 
+/** An ordinary release slot travels with copies of the feed, never in the catalogue JSON or in a global registry. */
+const ORDINARY: unique symbol = Symbol("ordinary slot");
+
+export function bindOrdinary(feed: CatalogFeed, slot: SlotDescriptor): void {
+  Object.assign(feed, { [ORDINARY]: { domain: feed.domain, slot } });
+}
+
 /** What the slot of a feed's format declares; throws for an unknown domain or format. */
 export function slotOf(feed: Pick<CatalogFeed, "id" | "domain" | "format">): SlotDescriptor {
   const { slots } = domainOf(feed);
-  const slot = Object.hasOwn(slots, feed.format) ? slots[feed.format] : undefined;
+  const bound = (feed as { [ORDINARY]?: { domain: string; slot: SlotDescriptor } })[ORDINARY];
+  const slot = Object.hasOwn(slots, feed.format)
+    ? slots[feed.format]
+    : bound?.domain === feed.domain && bound.slot.id === feed.format
+      ? bound.slot
+      : undefined;
   if (!slot) throw new Error(`feed ${feed.id}: unknown ${feed.domain} format ${feed.format}`);
   return slot;
 }

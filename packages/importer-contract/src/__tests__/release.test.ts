@@ -34,6 +34,7 @@ const manifest = (over: object = {}) => ({
   format: RELEASE_FORMAT,
   sequence: 7,
   testedHosts: [pair],
+  ordinary: [],
   protocol: PROTOCOL_VERSION,
   capabilities: ["status"],
   model: "0.1.0",
@@ -154,6 +155,38 @@ describe("a release manifest", () => {
     expect(() => read(manifest({ artifacts: [artifact({ auxiliary })] }))).toThrow(
       "charging/registry is not described",
     );
+  });
+
+  it("bounds ordinary slots to a dedicated full Node reader with no other powers", () => {
+    const named = { slot: "charging/irve", products: ["charging"] };
+    const served = { slot: named.slot, modes: ["full"], plan: false, decoders: [] };
+    const reader = (over: object = {}) => artifact({ slots: [served], capabilities: [], ...over });
+    const valid = {
+      ordinary: [named],
+      artifacts: [reader()],
+      slots: { [named.slot]: { modes: ["full"] } },
+    };
+    expect(read(manifest(valid)).ordinary).toEqual([named]);
+    for (const ordinary of [
+      [named, named],
+      [{ ...named, roles: {} }],
+      [{ ...named, slot: "roads/bad--name" }],
+      [{ ...named, products: [] }],
+      [{ ...named, products: ["charging", "charging"] }],
+    ]) {
+      expect(() => read(manifest({ ...valid, ordinary }))).toThrow();
+    }
+    for (const over of [
+      { family: "charging/other" },
+      { target: "native", platform: "linux-x64-static" },
+      { slots: [{ ...served, modes: ["status"] }] },
+      { slots: [{ ...served, decoders: ["sites"] }] },
+      { capabilities: ["status"] },
+    ]) {
+      expect(() => read(manifest({ ...valid, artifacts: [reader(over)] }))).toThrow(
+        /charging\/irve/,
+      );
+    }
   });
 
   it("requires a tested Core patch, execution and database together, even with compatible protocols", () => {

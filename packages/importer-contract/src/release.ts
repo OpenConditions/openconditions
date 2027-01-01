@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { importerArtifactSchema } from "./artifact.js";
-import { instantSchema, sha256Schema } from "./facts.js";
+import { instantSchema, sha256Schema, slotKeySchema } from "./facts.js";
 import { decodeJson } from "./json.js";
 import { CAPABILITIES } from "./messages.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
@@ -42,7 +42,22 @@ const DIRECTORY_OF: Readonly<Record<(typeof RELEASE_FILE_USES)[number], string>>
   notice: "notices/",
 };
 
-const slotKeySchema = z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/);
+/** The only choices a release can make for a new ordinary snapshot reader. */
+const ordinarySchema = z.strictObject({
+  slot: z
+    .string()
+    .max(105)
+    .regex(/^[a-z][a-z0-9-]{0,39}\/[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  products: z
+    .array(
+      z
+        .string()
+        .max(64)
+        .regex(/^[a-z][a-z0-9-]*$/),
+    )
+    .min(1)
+    .max(16),
+});
 
 /** What a host and a reader have to have alike of one descriptor. */
 const agreementSchema = z.record(z.string(), z.json());
@@ -138,6 +153,7 @@ export const releaseManifestSchema = z
     files: z.array(releaseFileSchema),
     /** What each slot agrees on with the host, as its descriptor says; see {@link slotAgreement}. */
     slots: z.record(slotKeySchema, agreementSchema),
+    ordinary: z.array(ordinarySchema).max(256),
     /** The same of each auxiliary operation; see {@link auxiliaryAgreement}. */
     auxiliary: z.record(slotKeySchema, agreementSchema),
     retirements: z.array(retirementSchema),
@@ -174,6 +190,30 @@ function releaseIssues(release: Omit<ReleaseManifest, "format" | "protocol">): s
   );
   for (const key of repeated(release.testedHosts.map(hostKey)))
     issues.push(`${key} is listed twice`);
+  for (const key of repeated(release.ordinary.map(({ slot }) => slot)))
+    issues.push(`ordinary slot ${key} is listed twice`);
+  for (const { slot, products } of release.ordinary) {
+    const reader = release.artifacts.find((a) => a.family === slot);
+    const served = reader?.slots[0];
+    const modes = served?.modes.join();
+    const status = modes === "full,status";
+    if (
+      slot.slice(slot.indexOf("/") + 1).length > 64 ||
+      repeated(products).length ||
+      reader?.target !== "node" ||
+      reader.auxiliary ||
+      reader.slots.length !== 1 ||
+      reader.capabilities.join() !== (status ? "status" : "") ||
+      served?.slot !== slot ||
+      served.plan ||
+      served.state ||
+      served.decoders.length ||
+      (!status && modes !== "full") ||
+      JSON.stringify(release.slots[slot]?.["modes"]) !== JSON.stringify(served.modes)
+    ) {
+      issues.push(`${slot} needs distinct products and its own ordinary full reader`);
+    }
+  }
   const total = contents.reduce((sum, { bytes }) => sum + bytes, 0);
   if (contents.length > RELEASE_LIMITS.contents) issues.push("it lists too many files");
   if (total > RELEASE_LIMITS.totalBytes) issues.push("its files are too large together");

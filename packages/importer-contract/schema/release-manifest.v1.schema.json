@@ -437,6 +437,35 @@
         }
       }
     },
+    "ordinary": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "type": "string",
+            "maxLength": 105,
+            "pattern": "^[a-z][a-z0-9-]{0,39}\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "products": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            }
+          }
+        },
+        "required": [
+          "slot",
+          "products"
+        ],
+        "additionalProperties": false
+      }
+    },
     "auxiliary": {
       "type": "object",
       "propertyNames": {
@@ -541,6 +570,7 @@
     "artifacts",
     "files",
     "slots",
+    "ordinary",
     "auxiliary",
     "retirements",
     "provenance"

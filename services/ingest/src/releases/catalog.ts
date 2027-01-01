@@ -1,3 +1,4 @@
+import { type SlotDescriptor, slotKey } from "@openconditions/importer-contract";
 import {
   assembleCatalog,
   type Catalog,
@@ -7,14 +8,26 @@ import {
   type LocalFeed,
   readCatalogTexts,
 } from "@openconditions/ingest-framework";
-import { INGEST_DOMAINS } from "../domains.js";
+import { bindOrdinary, INGEST_DOMAINS } from "../domains.js";
+import { ordinarySlot } from "../importers/ordinary.js";
 import type { Release } from "./release.js";
 
 /** The domains with what their registries resolved to for a release, in place of the service's own. */
-async function domainsOf(release: Release): Promise<IngestDomain[]> {
+async function domainsOf(
+  release: Release,
+  added: ReadonlyMap<string, SlotDescriptor>,
+): Promise<IngestDomain[]> {
   return Promise.all(
     INGEST_DOMAINS.map(async (domain) => ({
       ...domain,
+      slots: {
+        ...domain.slots,
+        ...Object.fromEntries(
+          [...added]
+            .filter(([key]) => key.startsWith(`${domain.id}/`))
+            .map(([, slot]) => [slot.id, slot]),
+        ),
+      },
       resolvers: await Promise.all(
         (domain.resolvers ?? []).map(async (resolver) => {
           const path = `snapshots/${resolver.id}.json`;
@@ -43,9 +56,32 @@ export async function releaseCatalog(
     if (use !== "catalogue") continue;
     texts.set(path.replace(/^feeds\//, ""), (await release.read(path)).toString("utf8"));
   }
-  return assembleCatalog(
-    await domainsOf(release),
-    readCatalogTexts(`release ${release.manifest.sequence}`, texts, INGEST_DOMAINS),
+  const { manifest } = release;
+  const added = new Map(
+    manifest.ordinary.map(({ slot, products }) => [
+      slot,
+      ordinarySlot(INGEST_DOMAINS, slot, products, manifest.slots[slot]),
+    ]),
+  );
+  const domains = await domainsOf(release, added);
+  const catalog = assembleCatalog(
+    domains,
+    readCatalogTexts(`release ${manifest.sequence}`, texts, domains),
     { local, now },
   );
+  for (const feed of [
+    ...catalog.feeds,
+    ...catalog.sources,
+    ...catalog.disabled,
+    ...catalog.discovered,
+    ...catalog.retired,
+    ...catalog.overridden,
+  ]) {
+    const slot = added.get(slotKey(feed.domain, feed.format));
+    if (!slot) continue;
+    if (feed.catalog || feed.endpoints["main"]?.plan)
+      throw new InvalidCatalog(`${feed.id} needs an ordinary main endpoint`);
+    if (!INGEST_DOMAINS.some((domain) => domain.slots[slot.id] === slot)) bindOrdinary(feed, slot);
+  }
+  return catalog;
 }

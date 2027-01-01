@@ -3,6 +3,7 @@ import {
   type OperationDescriptor,
   plannedBy,
   type SlotDescriptor,
+  slotAgreement,
 } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
@@ -11,6 +12,7 @@ import {
   listingRoles,
 } from "@openconditions/ingest-framework";
 import { slotOf } from "../domains.js";
+import { ordinary } from "../importers/ordinary.js";
 
 /**
  * Everything a feed asks for, compiled once from its definition and the slot of
@@ -237,7 +239,12 @@ export function requestsOf(feed: CatalogFeed): FeedRequests {
   const searched = listingRoles(feed);
   const { operations: _operations, acquisition: _acquisition, alsoRequests, ...rest } = slot;
   const plan = planOf(slot, feed);
-  const manner = filled(without(rest, SLOT_ASKS_NOTHING_BY));
+  // An independently delivered format can choose between host profiles.
+  // Bind the same choice on a host that also ships the format itself.
+  const manner =
+    slot.id === slot.family && ordinary(slot)
+      ? { ordinary: slotAgreement(slot) }
+      : filled(without(rest, SLOT_ASKS_NOTHING_BY));
   return {
     endpoints: Object.fromEntries(
       Object.entries(feed.endpoints).map(([role, endpoint]) => [
