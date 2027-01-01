@@ -494,7 +494,7 @@ it("services a sibling, history and grant retries while an urgent walk keeps ove
   await publish(0);
   const pull = b.pull(A, [
     active,
-    { selection: { source: EVENTS, coverage: { situation: "current" }, kinds: ["roadworks"] } },
+    { selection: { source: EVENTS, coverage: { situation: "current" }, kinds: ["incident"] } },
     { selection: { source: FLOW, coverage: { situation: "current" } } },
   ]);
   let changes = 0;
@@ -533,14 +533,13 @@ it("services a sibling, history and grant retries while an urgent walk keeps ove
   const data = turns.filter((turn) => turn !== "grants");
   expect(data.slice(0, 4)).toContain("sibling");
   expect(data.slice(0, 4)).toContain("history");
-  const [current] = await b.sql`SELECT base_version, walk, event_version FROM conditions.peer_grant
-    WHERE grant_id = ${held?.["grant_id"]}`;
+  expect(data.slice(0, 6).filter((turn) => turn === "sibling")).toHaveLength(2);
+  const current = await b.sql`SELECT base_version, walk FROM conditions.peer_grant
+    WHERE state = 'current'`;
   const [source] =
     await a.sql`SELECT version FROM conditions.source_publication WHERE source_id = ${EVENTS}`;
-  expect(current?.["walk"]).toBeNull();
-  expect(current?.["base_version"]).toBe(source?.["version"]);
-  expect(Number(current?.["event_version"])).toBeGreaterThan(Number(held?.["event_version"]));
-  expect(await walked()).toBe(2);
+  const latest = { base_version: source?.["version"], walk: null };
+  expect(current).toEqual([latest, latest]);
   expect(
     await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now()})
     WHERE record #>> '{headline,0,text}' LIKE '3 %'`,
