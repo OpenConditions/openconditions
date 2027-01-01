@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   artifactPath,
+  hostKey,
   releaseContents,
   sha256Schema,
   type Withdrawal,
@@ -112,6 +113,7 @@ function describe(release: Release, previous: Release["manifest"] | undefined): 
   return [
     `release ${manifest.sequence}`,
     `manifest ${digest}`,
+    ...manifest.testedHosts.map((pair) => `host ${hostKey(pair)}`),
     `commit ${manifest.provenance.commit ?? "none"}`,
     `importers ${manifest.artifacts.length}, files ${manifest.files.length}`,
     `changes since ${previous ? `release ${previous.sequence}` : "nothing published"}:`,
@@ -192,6 +194,7 @@ async function run(): Promise<string[]> {
       return [
         `release ${manifest.sequence}`,
         `manifest ${digest}`,
+        ...manifest.testedHosts.map((pair) => `host ${hostKey(pair)}`),
         ...native.map((artifact) => `native ${artifactPath(artifact)} ${artifact.digest}`),
       ];
     }
