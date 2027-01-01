@@ -1,7 +1,6 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { realpath } from "node:fs/promises";
 import type { Readable, Writable } from "node:stream";
 import {
   CHUNK_FRAME,
@@ -30,7 +29,7 @@ import {
   weigh,
 } from "@openconditions/importer-contract";
 import { scrubFeedMessage } from "../feed-error.js";
-import type { InstalledArtifact } from "./artifacts.js";
+import { type InstalledArtifact, withExecutable } from "./artifacts.js";
 import { assertFiltered, confine, nodeUnfit } from "./confine.js";
 
 /** How long a child may take from its start to the handshake. */
@@ -92,10 +91,19 @@ type Process = ChildProcessByStdio<Writable, Readable, Readable>;
 function start(
   artifact: InstalledArtifact,
   path: string,
+  fd: number | undefined,
   launcher: string | undefined,
   heapMb: number,
 ): Process {
-  const stdio: ["pipe", "pipe", "pipe"] = ["pipe", "pipe", "pipe"];
+  const stdio: ["pipe", "pipe", "pipe", ...number[]] = [
+    "pipe",
+    "pipe",
+    "pipe",
+    ...(fd === undefined ? [] : [fd]),
+  ];
+  // Node's types only infer non-null pipes for a three-element stdio tuple.
+  const launch = (file: string, args: string[], env: NodeJS.ProcessEnv) =>
+    spawn(file, args, { env, cwd: "/", stdio }) as Process;
   switch (artifact.target) {
     case "node": {
       const unfit = nodeUnfit();
@@ -103,15 +111,16 @@ function start(
       const reader = [
         process.execPath,
         "--permission",
+        ...(fd === undefined ? [] : ["--preserve-symlinks-main"]),
         `--allow-fs-read=${path}`,
         `--max-old-space-size=${heapMb}`,
         path,
       ];
       const [file = process.execPath, ...args] = launcher ? [launcher, ...reader] : reader;
-      return spawn(file, args, { env: { TZ: "UTC" }, cwd: "/", stdio });
+      return launch(file, args, { TZ: "UTC" });
     }
     case "native":
-      return spawn(path, [String(heapMb * 1024 * 1024)], { env: {}, cwd: "/", stdio });
+      return launch(path, [String(heapMb * 1024 * 1024)], {});
   }
 }
 
@@ -153,13 +162,14 @@ export class ImporterChild {
   private constructor(
     artifact: InstalledArtifact,
     path: string,
+    fd: number | undefined,
     launcher: string | undefined,
     heapMb: number,
     log: (line: string) => void,
   ) {
     this.artifact = artifact;
     this.#log = log;
-    this.#process = start(artifact, path, launcher, heapMb);
+    this.#process = start(artifact, path, fd, launcher, heapMb);
     this.#closed = once(this.#process, "close").catch(() => undefined);
     this.#process.on("error", (err) => this.#lose(new Error(`could not run: ${err.message}`)));
     this.#process.on("close", (code, signal) => {
@@ -180,27 +190,29 @@ export class ImporterChild {
   /** Starts the artifact and shakes hands; throws, leaving no process, when it is not the one named. */
   static async start(
     artifact: InstalledArtifact,
-    opts: { heapMb: number; log: (line: string) => void },
+    opts: { heapMb: number; log: (line: string) => void; beforeSpawn?: () => void },
   ): Promise<ImporterChild> {
-    // The permission names the file itself: a path through a link is refused.
-    const path = await realpath(artifact.path);
     const launcher = artifact.target === "node" ? await confine() : undefined;
-    const child = new ImporterChild(artifact, path, launcher, opts.heapMb, opts.log);
+    let child: ImporterChild | undefined;
     try {
-      const ready = await child.#handshake();
-      if (ready.artifact !== artifact.digest) {
-        throw new Error("runs other bytes than the ones verified");
-      }
-      await assertContained(artifact, ready, launcher, child.pid);
-      child.served = ready.slots;
-      child.auxiliary = ready.auxiliary ?? [];
+      return await withExecutable(artifact, async (path, fd) => {
+        opts.beforeSpawn?.();
+        child = new ImporterChild(artifact, path, fd, launcher, opts.heapMb, opts.log);
+        const ready = await child.#handshake();
+        if (ready.artifact !== artifact.digest)
+          throw new Error("runs other bytes than the ones verified");
+        await assertContained(artifact, ready, launcher, child.pid);
+        child.served = ready.slots;
+        child.auxiliary = ready.auxiliary ?? [];
+        return child;
+      });
     } catch (err) {
+      if (!child) throw err;
       await child.kill();
       const reason = child.#named(err);
       if (child.#lastWords !== "") reason.message += `: ${child.#lastWords}`;
       throw reason;
     }
-    return child;
   }
 
   /** Whether the child can take another invocation. */

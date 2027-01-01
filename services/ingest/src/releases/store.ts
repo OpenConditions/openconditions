@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { SecretsKey, TrustMetadata } from "@openconditions/core/server";
 import {
@@ -136,6 +136,25 @@ async function storedContent(sql: Sql, digest: string): Promise<Buffer> {
   return row.data;
 }
 
+const creating = new Set<string>();
+const finalName = /^([a-f0-9]{64})(?:\.mjs)?$/;
+const partialName = /^[a-f0-9]{64}(?:\.mjs)?\.([1-9]\d{0,8})\.[a-z0-9]+$/;
+
+/** Leave a live writer alone, even another cache object in this process. */
+async function abandoned(path: string, pid: number): Promise<boolean> {
+  if (creating.has(path)) return false;
+  const stat = await lstat(path).catch(() => undefined);
+  if (!stat?.isFile() || Date.now() - stat.mtimeMs < 24 * 60 * 60 * 1000) return false;
+  if (pid === process.pid) return true;
+  try {
+    // Signal zero tests for a process without sending it anything.
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
 /**
  * The files readers are started from, one for each artifact by its digest.
  * Everything in it can be made again from the database, and nothing in it is
@@ -180,13 +199,21 @@ export class ExecutionCache {
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
       artifact.target === "node" ? 0o400 : 0o500,
     );
+    creating.add(partial);
     try {
-      await file.writeFile(bytes);
+      try {
+        await file.writeFile(bytes);
+      } finally {
+        await file.close();
+      }
+      await rename(partial, path);
+      return path;
+    } catch (err) {
+      await rm(partial, { force: true });
+      throw err;
     } finally {
-      await file.close();
+      creating.delete(partial);
     }
-    await rename(partial, path);
-    return path;
   }
 
   /**
@@ -203,7 +230,12 @@ export class ExecutionCache {
        WHERE digest = ANY(${names.map((name) => name.slice(0, 64))}::text[])`;
     const needed = new Set(held.map(({ digest }) => digest));
     for (const name of names) {
-      if (!needed.has(name.slice(0, 64))) await rm(join(this.directory, name), { force: true });
+      const path = join(this.directory, name);
+      const digest = finalName.exec(name)?.[1];
+      const pid = partialName.exec(name)?.[1];
+      if ((digest && !needed.has(digest)) || (pid && (await abandoned(path, Number(pid))))) {
+        await rm(path, { force: true });
+      }
     }
   }
 }

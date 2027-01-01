@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { coreLog } from "@openconditions/core/server";
 import type { Invoke, Lane } from "@openconditions/importer-contract";
-import { type ArtifactSource, type InstalledArtifact, verifyArtifact } from "./artifacts.js";
+import type { ArtifactSource, InstalledArtifact } from "./artifacts.js";
 import {
   type ChildAnswer,
   type ChildRequest,
@@ -193,9 +193,8 @@ class LanePool {
       // The memory of those that leave is free before a new one takes its own.
       await Promise.all(this.#ending);
       this.#admit(artifact);
-      await verifyArtifact(artifact);
-      this.#admit(artifact);
       const child = await ImporterChild.start(artifact, {
+        beforeSpawn: () => this.#admit(artifact),
         heapMb: this.#size.heapMb,
         log: (line) => coreLog.warn(`[importer] ${artifact.family}: ${line}`),
       });

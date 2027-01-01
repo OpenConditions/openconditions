@@ -449,6 +449,25 @@ describe("a child that fails", { timeout: 60_000 }, () => {
   });
 });
 
+it("starts the verified reader if the cache name changes just before spawn", async () => {
+  const path = join(directory, "to-launch.mjs");
+  writeFileSync(path, readFileSync(probe.path));
+  const beforeSpawn = vi.fn(() => {
+    rmSync(path);
+    writeFileSync(path, readFileSync(rogue.path));
+  });
+  const child = await ImporterChild.start(
+    { ...probe, path },
+    { heapMb: 96, log: () => {}, beforeSpawn },
+  );
+  try {
+    expect(beforeSpawn).toHaveBeenCalledOnce();
+    expect(child.served).toEqual(probe.slots);
+  } finally {
+    await child.kill();
+  }
+});
+
 describe("a reader on Linux", { timeout: 60_000 }, () => {
   it.skipIf(HOST_PLATFORM === undefined)(
     "is held by the kernel as well, once that is built",
