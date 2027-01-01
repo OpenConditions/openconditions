@@ -89,15 +89,16 @@ maps.example.org {
 		reverse_proxy openconditions-federation:4300
 	}
 	handle /peer/* {
-		reverse_proxy openconditions-federation:4300 {
-			flush_interval -1
-		}
+		encode zstd gzip
+		reverse_proxy openconditions-federation:4300
 	}
 	handle_path /archive/* {
 		reverse_proxy openconditions-archive:8080
 	}
 }
 ```
+
+The `encode` line compresses what peers and readers of the journal get, readings to about an eighth. The service itself doesn't compress. Signatures and digests are of the JSON before compression, so they still hold. With another proxy, turn compression on for `application/json` under `/peer/` and leave the request uncompressed.
 
 ## Pin the peer and choose what to read
 
@@ -287,6 +288,8 @@ A subscriber needs no command after its publisher was restored. It deletes what 
 
 The [public journal](federation-protocol.md#6-the-public-journal) waits for every open write transaction on the PostgreSQL server. What peers read under their grants doesn't. Check `GET /status/journal` on the internal listener. `heldSince` is null when no entries are held back. The service checks once a minute and warns when `lagSec` exceeds five minutes. Look for a long-running write transaction anywhere on the server. The log names the application when permissions allow. `/status` can stay healthy throughout.
 
+## Database connections
+
 For a dedicated deployment, `OPENCONDITIONS_DB_POOL_MAX` defaults to four connections, plus one separate lock connection. Allow room for the admin command. `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` defaults to 300000 per startup wait. It makes two fewer pages at a time than it has connections, so small requests always find one. If you receive anything from a peer, or hold something of one, one of the connections is kept for asking them. **With many subscribers, raise `OPENCONDITIONS_DB_POOL_MAX`**, for example to 10 for eight pages at a time. Subscribers of a source ask for its changes at the same moment, and with two pages at a time the last of them waits longest. Leave the role enough connections, and the host a processor core for every page or two. OpenMapX keeps the number at four.
 
 ## Peers on a private network
@@ -317,9 +320,9 @@ maps.example.org {
 		}
 	}
 	handle /peer/* {
+		encode zstd gzip
 		reverse_proxy federation:4300 {
 			header_up X-Client-Cert-Sha256 {http.request.tls.client.fingerprint}
-			flush_interval -1
 		}
 	}
 }

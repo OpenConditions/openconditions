@@ -508,7 +508,7 @@ The [page vector](https://github.com/OpenConditions/openconditions/blob/main/pac
 
 Entries have a combined budget of 900,000 bytes, measured as UTF-8 JSON. This leaves room for the rest of the page under the receiver's cap of 1,048,576 bytes. Before an entry would exceed the budget, stop and issue `next` at the preceding cursor. If one entry exceeds the whole budget, advance past it with an `oversize` gap. Only the publisher logs its ID.
 
-An outbox ETag uses `"<highWaterMark>-<hash>"`. The hash includes the epoch, requested cursor, limit, filter, archive `builtAt` and serialized page. A record can age out even at an unchanged cursor. Matching `If-None-Match` returns a signed `304` covering `etag` and no body.
+An outbox ETag uses `"<highWaterMark>-<hash>"`. The hash includes the epoch, requested cursor, limit, filter, archive `builtAt` and serialized page. A record can age out even at an unchanged cursor. Matching `If-None-Match` returns a signed `304` covering `etag` and no body. It also matches if a proxy made the tag weak by compressing the page.
 
 ### Journal gaps
 

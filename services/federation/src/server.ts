@@ -64,6 +64,10 @@ const OUTBOX_PATH = "/peer/outbox";
 /** The journal's epoch and fence lag. */
 const JOURNAL_STATUS_PATH = "/status/journal";
 
+/** Whether an `If-None-Match` names `etag`. A proxy that compresses the page makes its tag a weak one. */
+const namesTag = (header: string | undefined, etag: string): boolean =>
+  (header ?? "").split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
+
 export interface BuildOptions {
   sql: postgres.Sql;
   env?: Record<string, string | undefined>;
@@ -321,7 +325,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       body,
     );
 
-    if (req.headers["if-none-match"] === etag) {
+    if (namesTag(req.headers["if-none-match"], etag)) {
       // A 304 has no body (no content-digest), so the ETag is the only thing to
       // authenticate — cover it explicitly so a MITM cannot tamper it.
       const signed = await signMessage({
