@@ -7,6 +7,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { largestPoll, readMeasured } from "../capacity/measured.js";
+import { trialLimits, workingSet } from "../capacity/sizing.js";
 import { counters } from "../capacity/telemetry.js";
 import { catalogueSources } from "../sources.js";
 import { testPlan } from "./helpers/catalog.js";
@@ -136,6 +137,40 @@ it("rolls back what does not fit a limit and asks for nothing more until it does
   expect((await facts())?.qualification?.state).toBe("qualified");
   expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
+
+it("leaves its own working space out of what a trial is measured against, and nobody else's", async () => {
+  const { sql } = db;
+  const poll = await start();
+  const stations = Array.from({ length: 1500 }, (_, i) => ({
+    ...sites[0]!,
+    id: `s${i}`,
+    speedOnly: true,
+  }));
+  // The space one trial holds while it runs, and what the speeds of so many stations grow to.
+  const held = workingSet(trialLimits(flowFeed()).bytes).total;
+  const history = 1500 * 1024 * ((49 * 3600) / 60 + 35 * 24);
+  expect(history).toBeGreaterThan(held);
+  const room = (bytes: number) => sql`
+    UPDATE conditions.instance_state SET capacity = jsonb_build_object('reserveBytes', 1,
+      'maintenanceBytes', 1, 'databaseBytes', pg_database_size(current_database()) + ${Math.ceil(bytes)}::bigint)`;
+
+  const other = history / 2;
+  await sql`INSERT INTO conditions.storage_reservation (id, role, incarnation, holder, volume, bytes)
+    SELECT gen_random_uuid(), role, incarnation, holder, 'database', ${Math.ceil(other)}::bigint
+      FROM conditions.ingest_role_lease WHERE role = 'primary'`;
+  await room(held + other + 1e8);
+  await poll(at(0), stations, ["speeds", "history"]);
+  const { state, overLimit } = (await facts())!.qualification!;
+  expect(state).toBe("over_limit");
+  expect(overLimit!.needs! / (other + history)).toBeCloseTo(1, 1);
+
+  await sql`DELETE FROM conditions.storage_reservation`;
+  await sql`DELETE FROM conditions.storage_qualification`;
+  // Room for the trial, or for the history it leads to, and not for both together.
+  await room(history + 5e8);
+  expect((await poll(at(2), stations, ["speeds", "history"])).outcome).toBe("changed");
+  expect((await facts())?.qualification?.state).toBe("qualified");
+}, 60_000);
 
 describe("a trial beside a memory limit", () => {
   const limit = (capacity: object = { peakMemoryBytes: 4e9 }) =>

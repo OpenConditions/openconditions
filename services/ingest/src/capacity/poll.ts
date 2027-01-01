@@ -138,6 +138,8 @@ async function overLimit(
   limits: Capacity,
   sample: TrialSample,
   role: string,
+  /** What it holds itself while it is measured, which goes back when it ends. */
+  ownClaim = 0,
 ): Promise<OverLimit | undefined> {
   if (limitsDays(limits) && workOf(feed) !== "events") {
     const others = await tx<{ id: string; cadence: number | null; schedule: string | null }[]>`
@@ -193,7 +195,8 @@ async function overLimit(
   const { databaseBytes } = limits;
   if (databaseBytes === undefined) return undefined;
   const load = await databaseLoad(tx);
-  const beside = load.databaseBytes + load.reservedBytes + (await otherGrowth(tx, feed.id));
+  const claims = load.reservedBytes - ownClaim;
+  const beside = load.databaseBytes + claims + (await otherGrowth(tx, feed.id));
   const needs = beside + sample.growthBytes + reserveOf(limits) + maintenanceOf(limits);
   return needs > databaseBytes
     ? { limit: "databaseBytes", allowed: databaseBytes, needs, own: sample.growthBytes }
@@ -451,7 +454,8 @@ export async function pollSpace(
         };
         // Serialize trials, so that two at once cannot both take the last of a limit.
         await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'),hashtext('qualification'))`;
-        const over = await overLimit(tx, feed, await currentLimits(tx), reached, permit.role);
+        const declared = await currentLimits(tx);
+        const over = await overLimit(tx, feed, declared, reached, permit.role, peak.total);
         if (over) {
           stopped = { sample: reached, over };
           throw held(reasonOf(over), trialOver(over));
