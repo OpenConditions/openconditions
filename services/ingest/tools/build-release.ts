@@ -24,8 +24,11 @@ import {
 } from "@openconditions/importer-contract";
 import { MODEL_VERSION } from "@openconditions/model";
 import { version as esbuildVersion } from "esbuild";
-import { INGEST_DOMAINS } from "../src/domains.js";
+import { INGEST_DOMAINS, loadCheckoutCatalog } from "../src/domains.js";
+import { ordinaryDeclarations } from "../src/importers/ordinary.js";
 import { AUXILIARY, SLOTS } from "../src/importers/registry.js";
+import { feedIdsOf } from "../src/releases/catalog.js";
+import { assertMatrix } from "../src/releases/host.js";
 import { HOST_SUPPORT, RELEASE_MANIFEST } from "../src/releases/release.js";
 import { buildImporters } from "./build-importers.js";
 
@@ -112,13 +115,15 @@ export async function buildRelease(
     format: RELEASE_FORMAT,
     ...(JSON.parse(await readFile(DECLARED, "utf8")) as Pick<
       ReleaseManifest,
-      "sequence" | "retirements"
+      "sequence" | "retirements" | "testedHosts"
     >),
     protocol: PROTOCOL_VERSION,
     capabilities: CAPABILITIES.filter((capability) => needed.has(capability)),
     model: MODEL_VERSION,
     artifacts,
     files,
+    feedIds: feedIdsOf(loadCheckoutCatalog()),
+    ordinary: ordinaryDeclarations(artifacts, SLOTS),
     slots: Object.fromEntries(
       served.sort().map((key) => {
         const slot = SLOTS.get(key);
@@ -135,6 +140,7 @@ export async function buildRelease(
   };
   const bytes = Buffer.from(`${JSON.stringify(manifest, null, 1)}\n`);
   const read = parseRelease(bytes, HOST_SUPPORT);
+  assertMatrix(read);
   await writeFile(join(directory, RELEASE_MANIFEST), bytes);
   return { digest: sha256(bytes), manifest: read };
 }

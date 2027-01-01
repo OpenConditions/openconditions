@@ -5,14 +5,17 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   artifactPath,
+  hostKey,
   releaseContents,
   sha256Schema,
   type Withdrawal,
 } from "@openconditions/importer-contract";
 import { type Bundle, encodeBundle, readBundleFile } from "../src/releases/bundle.js";
+import { assertMatrix } from "../src/releases/host.js";
 import { assertContent, directoryRelease, type Release } from "../src/releases/release.js";
 import { decisionExpiry, verifyTrust } from "../src/releases/trust.js";
 import { assertStands, readRecord, recordOf } from "./published-record.js";
+import { checkRetirements, previousIdentities } from "./retirements.js";
 import { assertPublished, createRoot, publish, refresh, signRoot } from "./sign-release.js";
 
 /**
@@ -92,6 +95,7 @@ const publicKey = async (path: string) => createPublicKey(await readFile(path));
 
 /** Throws unless a release's every part is in the directory as its manifest names it. */
 async function whole(release: Release): Promise<Release> {
+  assertMatrix(release.manifest);
   for (const { path } of releaseContents(release.manifest)) await release.read(path);
   return release;
 }
@@ -109,6 +113,7 @@ function describe(release: Release, previous: Release["manifest"] | undefined): 
   return [
     `release ${manifest.sequence}`,
     `manifest ${digest}`,
+    ...manifest.testedHosts.map((pair) => `host ${hostKey(pair)}`),
     `commit ${manifest.provenance.commit ?? "none"}`,
     `importers ${manifest.artifacts.length}, files ${manifest.files.length}`,
     `changes since ${previous ? `release ${previous.sequence}` : "nothing published"}:`,
@@ -189,12 +194,14 @@ async function run(): Promise<string[]> {
       return [
         `release ${manifest.sequence}`,
         `manifest ${digest}`,
+        ...manifest.testedHosts.map((pair) => `host ${hostKey(pair)}`),
         ...native.map((artifact) => `native ${artifactPath(artifact)} ${artifact.digest}`),
       ];
     }
     case "describe": {
       const release = await whole(await directoryRelease(need(subject, "the directory")));
       const { previous } = await standing();
+      checkRetirements(previousIdentities(previous), release.manifest);
       return describe(release, previous && manifestOf(previous));
     }
     case "sign": {

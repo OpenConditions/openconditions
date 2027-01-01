@@ -14,7 +14,8 @@ import {
   UnsupportedRelease,
 } from "../index.js";
 
-const HOST = { protocol: PROTOCOL_VERSION, capabilities: CAPABILITIES, model: "0.1.0" };
+const pair = { core: "1.2.3", execution: "x1", schema: 123 };
+const HOST = { pair, protocol: PROTOCOL_VERSION, capabilities: CAPABILITIES, model: "0.1.0" };
 const digest = (fill: string) => fill.repeat(64);
 
 const artifact = (over: object = {}) => ({
@@ -32,6 +33,8 @@ const artifact = (over: object = {}) => ({
 const manifest = (over: object = {}) => ({
   format: RELEASE_FORMAT,
   sequence: 7,
+  testedHosts: [pair],
+  ordinary: [],
   protocol: PROTOCOL_VERSION,
   capabilities: ["status"],
   model: "0.1.0",
@@ -39,6 +42,7 @@ const manifest = (over: object = {}) => ({
   files: [{ path: "feeds/charging/fr.jsonc", use: "catalogue", digest: digest("b"), bytes: 20 }],
   slots: { "charging/irve": { kind: "features" } },
   auxiliary: {},
+  feedIds: [],
   retirements: [],
   provenance: {
     repository: "https://github.com/OpenConditions/openconditions",
@@ -152,6 +156,60 @@ describe("a release manifest", () => {
     expect(() => read(manifest({ artifacts: [artifact({ auxiliary })] }))).toThrow(
       "charging/registry is not described",
     );
+  });
+
+  it("bounds ordinary slots to a dedicated full Node reader with no other powers", () => {
+    const named = { slot: "charging/irve", products: ["charging"] };
+    const served = { slot: named.slot, modes: ["full"], plan: false, decoders: [] };
+    const reader = (over: object = {}) => artifact({ slots: [served], capabilities: [], ...over });
+    const valid = {
+      ordinary: [named],
+      artifacts: [reader()],
+      slots: { [named.slot]: { modes: ["full"] } },
+    };
+    expect(read(manifest(valid)).ordinary).toEqual([named]);
+    for (const ordinary of [
+      [named, named],
+      [{ ...named, roles: {} }],
+      [{ ...named, slot: "roads/bad--name" }],
+      [{ ...named, products: [] }],
+      [{ ...named, products: ["charging", "charging"] }],
+    ]) {
+      expect(() => read(manifest({ ...valid, ordinary }))).toThrow();
+    }
+    for (const over of [
+      { family: "charging/other" },
+      { target: "native", platform: "linux-x64-static" },
+      { slots: [{ ...served, modes: ["status"] }] },
+      { slots: [{ ...served, decoders: ["sites"] }] },
+      { capabilities: ["status"] },
+    ]) {
+      expect(() => read(manifest({ ...valid, artifacts: [reader(over)] }))).toThrow(
+        /charging\/irve/,
+      );
+    }
+  });
+
+  it("requires a tested Core patch, execution and database together, even with compatible protocols", () => {
+    const patches = [
+      { ...pair, core: "1.2.2" },
+      { ...pair, execution: "x2" },
+      { ...pair, schema: 124 },
+    ];
+    const other = manifest({ testedHosts: patches });
+    expect(() => read(other)).toThrow(UnsupportedRelease);
+    expect(() => read(other)).toThrow(/not tested.*1.2.3/);
+    expect(read(other, { ...HOST, pair: patches[0]! }).sequence).toBe(7);
+    for (const testedHosts of [[], [pair, pair], [{ ...pair, core: "1.2.*" }], undefined]) {
+      expect(() => read(manifest({ testedHosts }))).toThrow();
+    }
+  });
+
+  it("refuses duplicate manifest members even when the last one would be supported", () => {
+    const bytes = Buffer.from(
+      JSON.stringify(manifest()).replace('{"format"', '{"testedHosts":[],"format"'),
+    );
+    expect(() => parseRelease(bytes, HOST)).toThrow();
   });
 
   it("is refused by name where the host lacks what it needs", () => {

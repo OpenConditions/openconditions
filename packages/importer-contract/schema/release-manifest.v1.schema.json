@@ -11,6 +11,37 @@
       "exclusiveMinimum": 0,
       "maximum": 9007199254740991
     },
+    "testedHosts": {
+      "minItems": 1,
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "core": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^\\d+\\.\\d+\\.\\d+$"
+          },
+          "execution": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^x[1-9]\\d*$"
+          },
+          "schema": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "core",
+          "execution",
+          "schema"
+        ],
+        "additionalProperties": false
+      }
+    },
     "protocol": {
       "type": "number",
       "const": 1
@@ -390,6 +421,15 @@
         "additionalProperties": false
       }
     },
+    "feedIds": {
+      "maxItems": 50000,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
     "slots": {
       "type": "object",
       "propertyNames": {
@@ -404,6 +444,35 @@
         "additionalProperties": {
           "$ref": "#/$defs/__schema0"
         }
+      }
+    },
+    "ordinary": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "type": "string",
+            "maxLength": 105,
+            "pattern": "^[a-z][a-z0-9-]{0,39}\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "products": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            }
+          }
+        },
+        "required": [
+          "slot",
+          "products"
+        ],
+        "additionalProperties": false
       }
     },
     "auxiliary": {
@@ -441,8 +510,8 @@
           },
           "reason": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 500
+            "maxLength": 500,
+            "pattern": "\\S"
           },
           "replacement": {
             "type": "string",
@@ -503,12 +572,15 @@
   "required": [
     "format",
     "sequence",
+    "testedHosts",
     "protocol",
     "capabilities",
     "model",
     "artifacts",
     "files",
+    "feedIds",
     "slots",
+    "ordinary",
     "auxiliary",
     "retirements",
     "provenance"

@@ -19,6 +19,8 @@ import { roadsDomain } from "@openconditions/roads/descriptor";
 import { vehiclesDomain } from "@openconditions/vehicles/descriptor";
 import { weatherDomain } from "@openconditions/weather/descriptor";
 
+import { ordinarySlot } from "./ordinary.js";
+
 /** The domains this service ingests, as data. */
 export const DOMAINS: readonly DomainDescriptor[] = [
   roadsDomain,
@@ -57,10 +59,18 @@ const builtAgainstAnother = (sequence: number, key: string) =>
  * where it can run them.
  */
 export function slotMismatch(
-  { sequence, slots, artifacts }: Pick<Described, "sequence" | "slots" | "artifacts">,
+  {
+    sequence,
+    slots,
+    artifacts,
+    ordinary,
+  }: Pick<ReleaseManifest, "sequence" | "slots" | "artifacts" | "ordinary">,
   key: string,
 ): string | undefined {
-  const slot = SLOTS.get(key) as SlotDescriptor;
+  const declared = ordinary.find((entry) => entry.slot === key);
+  const slot =
+    SLOTS.get(key) ?? (declared && ordinarySlot(DOMAINS, key, declared.products, slots[key]));
+  if (!slot) return builtAgainstAnother(sequence, key);
   if (jcs(slots[key] ?? {}) !== jcs(slotAgreement(slot))) return builtAgainstAnother(sequence, key);
   if (!slot.state?.checked) return undefined;
   const written = artifacts.flatMap((artifact) =>

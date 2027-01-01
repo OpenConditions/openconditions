@@ -21,6 +21,7 @@ import {
 import { Role } from "@tufjs/models/dist/role.js";
 import type { Bundle } from "../src/releases/bundle.js";
 import { PUBLISHER_FIELD, TEST_ROOT_MARKER } from "../src/releases/trust.js";
+import { checkRetirements, IDENTITIES, previousIdentities } from "./retirements.js";
 
 /**
  * Makes the signed metadata of importer releases. The layout, the signing input
@@ -197,6 +198,7 @@ export async function publish(publication: Publication): Promise<Bundle> {
   const metadata = new Map<string, Buffer>(
     publication.roots.map((bytes) => [`${versionOf(bytes)}.root.json`, bytes]),
   );
+  let identities = previousIdentities(previous);
   const prior = previous?.metadata.get("targets.json");
   const version = (prior === undefined ? 0 : versionOf(prior)) + 1;
   const listed = new Map<string, TargetFile>();
@@ -221,13 +223,17 @@ export async function publish(publication: Publication): Promise<Bundle> {
   let content = new Map(previous?.content);
   if (release !== undefined) {
     const path = `releases/${release.parsed.sequence}.json`;
-    const highest = Math.max(0, ...[...listed.keys()].map((known) => sequenceOf(known)));
+    const highest = Math.max(
+      identities.sequence,
+      ...[...listed.keys()].map((known) => sequenceOf(known)),
+    );
     if (release.parsed.sequence <= highest) {
       throw new Error(`release ${highest} is published: the next one counts on from there`);
     }
     if (release.parsed.provenance.commit === null) {
       throw new Error("the release names no commit, so nobody could build it again");
     }
+    identities = checkRetirements(identities, release.parsed);
     for (const known of targets.keys()) if (sequenceOf(known) > 0) targets.delete(known);
     targets.set(path, release.manifest);
     content = new Map();
@@ -254,7 +260,11 @@ export async function publish(publication: Publication): Promise<Bundle> {
 
   const common = { version, specVersion: SPEC };
   const signedTargets = new Metadata(
-    new Targets({ ...common, expires: utc(now, EXPIRY_DAYS.targets) }),
+    new Targets({
+      ...common,
+      expires: utc(now, EXPIRY_DAYS.targets),
+      unrecognizedFields: { [IDENTITIES]: identities },
+    }),
   );
   for (const target of listed.values()) signedTargets.signed.addTarget(target);
   signedTargets.sign(signer(releaseKey));

@@ -13,7 +13,7 @@ import { TRUSTED_CHECKS } from "../pipeline/trusted-checks.js";
 function release(
   over: Record<string, Partial<SlotDescriptor>> = {},
   written: Record<string, number> = {},
-): Pick<ReleaseManifest, "sequence" | "slots" | "artifacts"> {
+): Pick<ReleaseManifest, "sequence" | "slots" | "artifacts" | "ordinary"> {
   const slots = [...SLOTS].map(([key, slot]) => [key, slotAgreement({ ...slot, ...over[key] })]);
   const served = [...SLOTS].map(([slot, { state }]) => ({
     slot,
@@ -24,6 +24,7 @@ function release(
   }));
   return {
     sequence: 9,
+    ordinary: [],
     slots: Object.fromEntries(slots),
     artifacts: [{ slots: served }] as unknown as ReleaseManifest["artifacts"],
   };

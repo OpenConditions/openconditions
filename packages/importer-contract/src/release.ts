@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { importerArtifactSchema } from "./artifact.js";
-import { instantSchema, sha256Schema } from "./facts.js";
+import { instantSchema, sha256Schema, slotKeySchema } from "./facts.js";
+import { decodeJson } from "./json.js";
 import { CAPABILITIES } from "./messages.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import type { AuxiliaryDescriptor, SlotDescriptor, StateDescriptor } from "./slots.js";
@@ -41,7 +42,22 @@ const DIRECTORY_OF: Readonly<Record<(typeof RELEASE_FILE_USES)[number], string>>
   notice: "notices/",
 };
 
-const slotKeySchema = z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/);
+/** The only choices a release can make for a new ordinary snapshot reader. */
+const ordinarySchema = z.strictObject({
+  slot: z
+    .string()
+    .max(105)
+    .regex(/^[a-z][a-z0-9-]{0,39}\/[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  products: z
+    .array(
+      z
+        .string()
+        .max(64)
+        .regex(/^[a-z][a-z0-9-]*$/),
+    )
+    .min(1)
+    .max(16),
+});
 
 /** What a host and a reader have to have alike of one descriptor. */
 const agreementSchema = z.record(z.string(), z.json());
@@ -62,7 +78,7 @@ const retirementSchema = z.strictObject({
   /** A feed's id, or a slot's key. */
   id: z.string().min(1).max(200),
   kind: z.enum(["feed", "slot"]),
-  reason: z.string().min(1).max(500),
+  reason: z.string().max(500).regex(/\S/),
   replacement: z.string().max(200).optional(),
 });
 
@@ -88,8 +104,29 @@ const needsSchema = z.looseObject({
   model: z.string(),
 });
 
+/** An exact Core patch and the execution and database revisions it was tested with. */
+export const hostPairSchema = z.strictObject({
+  core: z
+    .string()
+    .max(40)
+    .regex(/^\d+\.\d+\.\d+$/),
+  execution: z
+    .string()
+    .max(40)
+    .regex(/^x[1-9]\d*$/),
+  schema: z.int().positive(),
+});
+
+export type HostPair = z.infer<typeof hostPairSchema>;
+
+export const hostKey = ({ core, execution, schema }: HostPair) =>
+  `Core ${core}, execution ${execution}, schema ${schema}`;
+
 /** The versions a host offers a release. */
 export interface HostSupport {
+  pair: HostPair;
+  /** Earlier immutable releases requalified by this host after publication. */
+  testedPin?(bytes: Uint8Array): boolean;
   protocol: number;
   capabilities: readonly string[];
   model: string;
@@ -105,6 +142,7 @@ export const releaseManifestSchema = z
     format: z.literal(RELEASE_FORMAT),
     /** Counts the importer releases, apart from the versions of the services. */
     sequence: z.int().positive(),
+    testedHosts: z.array(hostPairSchema).min(1).max(32),
     /** The importer protocol its readers speak. */
     protocol: z.literal(PROTOCOL_VERSION),
     /** What a host must be able to do to run all of it. */
@@ -113,8 +151,11 @@ export const releaseManifestSchema = z
     model: z.string().regex(/^\d+\.\d+\.\d+$/),
     artifacts: z.array(importerArtifactSchema).min(1),
     files: z.array(releaseFileSchema),
+    /** All feed identities, including disabled sources and resolved children. */
+    feedIds: z.array(z.string().min(1).max(200)).max(50000),
     /** What each slot agrees on with the host, as its descriptor says; see {@link slotAgreement}. */
     slots: z.record(slotKeySchema, agreementSchema),
+    ordinary: z.array(ordinarySchema).max(256),
     /** The same of each auxiliary operation; see {@link auxiliaryAgreement}. */
     auxiliary: z.record(slotKeySchema, agreementSchema),
     retirements: z.array(retirementSchema),
@@ -149,6 +190,34 @@ function releaseIssues(release: Omit<ReleaseManifest, "format" | "protocol">): s
   const issues = repeated(contents.map(({ path }) => path)).map(
     (path) => `the path ${path} is listed twice`,
   );
+  if (new Set(release.feedIds).size !== release.feedIds.length)
+    issues.push("the release lists a feed twice");
+  for (const key of repeated(release.testedHosts.map(hostKey)))
+    issues.push(`${key} is listed twice`);
+  for (const key of repeated(release.ordinary.map(({ slot }) => slot)))
+    issues.push(`ordinary slot ${key} is listed twice`);
+  for (const { slot, products } of release.ordinary) {
+    const reader = release.artifacts.find((a) => a.family === slot);
+    const served = reader?.slots[0];
+    const modes = served?.modes.join();
+    const status = modes === "full,status";
+    if (
+      slot.slice(slot.indexOf("/") + 1).length > 64 ||
+      repeated(products).length ||
+      reader?.target !== "node" ||
+      reader.auxiliary ||
+      reader.slots.length !== 1 ||
+      reader.capabilities.join() !== (status ? "status" : "") ||
+      served?.slot !== slot ||
+      served.plan ||
+      served.state ||
+      served.decoders.length ||
+      (!status && modes !== "full") ||
+      JSON.stringify(release.slots[slot]?.["modes"]) !== JSON.stringify(served.modes)
+    ) {
+      issues.push(`${slot} needs distinct products and its own ordinary full reader`);
+    }
+  }
   const total = contents.reduce((sum, { bytes }) => sum + bytes, 0);
   if (contents.length > RELEASE_LIMITS.contents) issues.push("it lists too many files");
   if (total > RELEASE_LIMITS.totalBytes) issues.push("its files are too large together");
@@ -223,7 +292,7 @@ export function parseRelease(bytes: Uint8Array, host: HostSupport): ReleaseManif
   }
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    value = decodeJson(bytes);
   } catch {
     throw new Error("the release manifest is no JSON");
   }
@@ -233,7 +302,16 @@ export function parseRelease(bytes: Uint8Array, host: HostSupport): ReleaseManif
     if (lacks !== undefined) throw new UnsupportedRelease(lacks);
   }
   const release = releaseManifestSchema.safeParse(value);
-  if (release.success) return release.data;
+  if (release.success) {
+    const key = hostKey(host.pair);
+    if (
+      !release.data.testedHosts.some((pair) => hostKey(pair) === key) &&
+      !host.testedPin?.(bytes)
+    ) {
+      throw new UnsupportedRelease(`release ${release.data.sequence} was not tested with ${key}`);
+    }
+    return release.data;
+  }
   const [issue] = release.error.issues;
   throw new Error(
     `the release manifest is malformed at ${issue?.path.join(".") || "its root"}: ${issue?.message}`,

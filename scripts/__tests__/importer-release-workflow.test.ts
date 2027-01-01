@@ -125,3 +125,52 @@ describe("the importer release workflow", () => {
     );
   });
 });
+
+it("qualifies each build before upload and propagates a fixture failure", () => {
+  const step = "Qualify the built release";
+  const steps = workflow.jobs.build!.steps;
+  expect(steps.findIndex((s) => s.name === step)).toBeGreaterThan(
+    steps.findIndex((s) => s.name === "Build the release"),
+  );
+  expect(steps.findIndex((s) => s.name === step)).toBeLessThan(
+    steps.findIndex((s) => s.uses?.startsWith("actions/upload-artifact")),
+  );
+  const result = runStep("build", step, {
+    program: "pnpm",
+    script: 'echo "$OPENCONDITIONS_QUALIFY_RELEASE $*"; exit 7',
+  });
+  expect(result.stdout).toContain(
+    "$TEMP/release exec vitest run --project unit --maxWorkers=1 services/ingest/src/__tests__/slot-ledger.test.ts",
+  );
+  expect(result.status).toBe(7);
+});
+
+it("reruns each supported archive on a patch and stops on a failed qualification", () => {
+  const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as { jobs: { native: Job } };
+  const script = ci.jobs.native.steps.find((s) => s.name === "Qualify supported importer pins")!
+    .run!;
+  const temp = testDirectory("importer-pins-");
+  const run = (fail: string) =>
+    spawnSync(
+      "bash",
+      [
+        "-ec",
+        `
+   jq() { printf '8\\n10\\n11\\n'; }
+   gh() { echo "$1 $2 $3"; }
+   pnpm() { echo "$OPENCONDITIONS_QUALIFY_PIN $*"; [ "$OPENCONDITIONS_QUALIFY_PIN" != "$FAIL" ]; }
+   ${script}`,
+      ],
+      { env: { PATH: process.env.PATH, RUNNER_TEMP: temp, FAIL: fail }, encoding: "utf8" },
+    );
+  expect(run("10").status).not.toBe(0);
+  expect(run("10").stdout).not.toContain("importers-11");
+  const all = run("");
+  expect(all.status).toBe(0);
+  for (const sequence of [8, 10, 11]) {
+    expect(all.stdout).toContain(`release download importers-${sequence}`);
+    expect(all.stdout).toContain(
+      `${sequence} exec vitest run --project unit --maxWorkers=1 services/ingest/src/__tests__/slot-ledger.test.ts`,
+    );
+  }
+});

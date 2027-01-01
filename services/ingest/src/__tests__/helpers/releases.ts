@@ -81,15 +81,21 @@ export function memoryRelease(
   const manifest = {
     format: RELEASE_FORMAT,
     sequence,
+    testedHosts: [HOST_SUPPORT.pair],
     protocol: PROTOCOL_VERSION,
     capabilities: [...CAPABILITIES],
     model: MODEL_VERSION,
     artifacts,
     files,
     slots: Object.fromEntries(
-      served.map((key) => [key, slotAgreement(SLOTS.get(key) as SlotDescriptor)]),
+      served.map((key) => [
+        key,
+        parts.over?.slots?.[key] ?? slotAgreement(SLOTS.get(key) as SlotDescriptor),
+      ]),
     ),
     auxiliary: {},
+    ordinary: [],
+    feedIds: [],
     retirements: [],
     provenance: {
       repository: "https://github.com/OpenConditions/openconditions",

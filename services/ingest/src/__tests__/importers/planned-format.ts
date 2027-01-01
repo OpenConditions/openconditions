@@ -15,7 +15,7 @@ interface Closure {
   over?: true;
 }
 
-const closure = (
+export const closure = (
   feed: { id: string; format: string },
   id: string,
   { road, at }: Closure,

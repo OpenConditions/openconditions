@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { coreLog, type SecretsKey } from "@openconditions/core/server";
 import { type CatalogFeed, forgetAnswers } from "@openconditions/ingest-framework";
 import { lockInstanceRevision } from "@openconditions/storage";
@@ -462,7 +463,11 @@ export function startScheduler(
         const feed = wanted.get(id);
         if (feed === undefined) end(id, "is not polled here any more", next.blocked?.has(id));
         // Another format is another feed in all but name.
-        else if (slotOf(feed) !== slotOf(job.feed)) end(id, "changed its format");
+        else if (
+          feed.domain !== job.feed.domain ||
+          !isDeepStrictEqual(slotOf(feed), slotOf(job.feed))
+        )
+          end(id, "changed its format");
         else if (next.unprovided?.has(id)) end(id, "has no credentials to go by", true);
         else job.adopt(feed, importers);
       }

@@ -1,28 +1,60 @@
 import { createHash } from "node:crypto";
 import { decodersOf, slotFacts } from "@openconditions/importer-contract";
 import { type DecodedRecords, PUN_BUDGET } from "@openconditions/ingest-framework";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { INGEST_DOMAINS } from "../domains.js";
+import { releaseArtifacts } from "../importers/artifacts.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
+import { confine } from "../importers/confine.js";
 import type { DecodeResult } from "../importers/decode.js";
 import { listGeneration } from "../importers/generation.js";
-import { AUXILIARY, SLOTS } from "../importers/registry.js";
+import { AUXILIARY, SLOTS, slotMismatch } from "../importers/registry.js";
+import { createImporterRunner } from "../importers/runner.js";
+import { tryRelease } from "../instance/preflight.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { measuredNative, readCompiled, testImporters } from "./helpers/importers.js";
-import { bodyOf, feedOf, given, ledgerRun, plannedRun, readTable } from "./helpers/ledger-run.js";
+import {
+  bodyOf,
+  given,
+  feedOf as ledgerFeed,
+  ledgerFeeds,
+  ledgerRun,
+  plannedRun,
+  readTable,
+} from "./helpers/ledger-run.js";
+import { checkCatalogue, qualificationRelease } from "./helpers/qualify.js";
 import type { Call, SlotEntry } from "./ledger/entry.js";
 import { AUXILIARY_LEDGER, SLOT_LEDGER } from "./ledger/ledger.js";
 
 /**
  * Nothing a source answers with is read outside a built importer, and nothing a
  * built importer serves goes untried. The ledger beside this test says what
- * there is; here every entry is run against the artifact built from the working
- * tree, once with a fixture and once with a sign-in page in place of each body.
+ * there is. Exercise the checkout, a release build or a pinned archive, once
+ * with a fixture and once with a sign-in page in place of each body.
  * What a format does with a record it cannot use is the skip gate's to show.
  */
 
-const runner = testImporters();
+const release = await qualificationRelease(process.env);
+const catalog = release ? await checkCatalogue(release) : REPO_CATALOG;
+const feeds = ledgerFeeds(catalog);
+const feedOf = (key: string, feed: Call["feed"]) => ledgerFeed(key, feed, feeds);
+const runner = release
+  ? createImporterRunner({ artifacts: releaseArtifacts(release) })
+  : testImporters();
+
+if (release)
+  beforeAll(async () => {
+    if (!(await confine())) throw new Error("release qualification requires the Linux launcher");
+    const { manifest } = release;
+    const slots = new Set(manifest.artifacts.flatMap((a) => a.slots.map((s) => s.slot)));
+    const auxiliary = new Set(manifest.artifacts.flatMap((a) => a.auxiliary ?? []));
+    expect([...slots].sort()).toEqual(Object.keys(SLOT_LEDGER).sort());
+    expect([...auxiliary].sort()).toEqual(Object.keys(AUXILIARY_LEDGER).sort());
+    for (const key of slots) expect(slotMismatch(manifest, key), key).toBeUndefined();
+    const families = [...new Set(manifest.artifacts.map((a) => a.family))];
+    expect(await tryRelease(runner, release, families)).toBeUndefined();
+  }, 180000);
 afterAll(() => runner.close());
 
 const entries = Object.entries(SLOT_LEDGER);
@@ -58,6 +90,14 @@ describe("the ledger", () => {
     expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...SLOTS.keys()].sort());
   });
 
+  it("uses a feed of the named slot for each fixture", () => {
+    for (const [key, entry] of entries) {
+      for (const call of [entry.full, entry.planned]) {
+        if (call) expect(feedOf(key, call.feed).format, key).toBe(key.split("/")[1]);
+      }
+    }
+  });
+
   it("says of each slot what its descriptor says", () => {
     const declared = [...SLOTS].map(([key, slot]) => [
       key,
@@ -91,7 +131,7 @@ describe("the ledger", () => {
   });
 
   it("knows the six slots no approved feed uses", () => {
-    const used = new Set(REPO_CATALOG.feeds.map(({ domain, format }) => `${domain}/${format}`));
+    const used = new Set(catalog.feeds.map(({ domain, format }) => `${domain}/${format}`));
     const unused = entries.filter(([, entry]) => entry.candidate === false).map(([key]) => key);
     expect(unused.sort()).toEqual([...SLOTS.keys()].filter((key) => !used.has(key)).sort());
     expect(unused).toHaveLength(6);
@@ -134,7 +174,7 @@ describe("a built importer", { timeout: 60_000 }, () => {
     "%s reads its fixture, and nothing out of a sign-in page",
     async (key, entry) => {
       const { full, status, stream } = entry;
-      const run = await ledgerRun(runner, key, entry);
+      const run = await ledgerRun(runner, key, entry, feeds);
       const whole = await run.full();
       expect(given(whole.output)).toEqual(full.gives);
       expectPublishable(key, entry, whole.output, full);
@@ -171,7 +211,10 @@ describe("a built importer", { timeout: 60_000 }, () => {
       document,
     });
     // A native reader's table is in a form of its own, which its own tests read.
-    if (SLOTS.get(key)?.target === "native" && (await measuredNative()) !== undefined) {
+    if (
+      SLOTS.get(key)?.target === "native" &&
+      (release || (await measuredNative()) !== undefined)
+    ) {
       expect(table.data.length).toBeGreaterThan(0);
     } else {
       expect(readCompiled<Map<string, unknown>>(table).size).toBe(1);
@@ -191,10 +234,10 @@ describe("a built importer", { timeout: 60_000 }, () => {
   it.each(entries.filter(([, entry]) => entry.planned))(
     "%s plans its requests, and gives nothing once each is a sign-in page",
     async (key, { planned }) => {
-      const { asked, result } = await plannedRun(runner, key, planned!);
+      const { asked, result } = await plannedRun(runner, key, planned!, feeds);
       expect(asked).toEqual(planned!.asks);
       expect(given(result.output)).toEqual(planned!.gives);
-      const refusedRun = plannedRun(runner, key, { ...planned!, answer: () => SIGN_IN });
+      const refusedRun = plannedRun(runner, key, { ...planned!, answer: () => SIGN_IN }, feeds);
       await expect(refusedRun).rejects.toThrow();
     },
   );
