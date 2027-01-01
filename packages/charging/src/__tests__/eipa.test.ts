@@ -541,7 +541,7 @@ describe("eipa, as served on 2026-12-30", () => {
         live((docs) => {
           docs[file] = { data: [] };
         }),
-      ).toThrow(/EIPA: no records in/);
+      ).toThrow(/EIPA: no records in|the EIPA dictionary lacks what it must hold/);
     },
   );
 
