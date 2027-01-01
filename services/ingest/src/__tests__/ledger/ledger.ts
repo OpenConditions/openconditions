@@ -692,7 +692,20 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       },
       gives: { features: 3, observations: 9, offers: 3 },
     },
-    status: { payloads: { status: OCPDB_STATES }, gives: { observations: 9 } },
+    status: {
+      payloads: { status: OCPDB_STATES },
+      gives: { observations: 9 },
+      changes: ["262347503", "262347502"].map((componentKey) => ({
+        subject: {
+          kind: "feature",
+          featureId: "oc:feature:de-bw-mobidata-charging:308744",
+          componentKey,
+        },
+        property: "charging.evse_status",
+        phenomenonTime: { instant: "2026-10-06T02:59:00Z" },
+        result: { type: "category", value: "charging", vocabulary: "evse_status" },
+      })),
+    },
   },
   "charging/oicp": {
     kind: "features",

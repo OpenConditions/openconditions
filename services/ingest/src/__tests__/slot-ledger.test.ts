@@ -11,7 +11,7 @@ import { listGeneration } from "../importers/generation.js";
 import { AUXILIARY, SLOTS } from "../importers/registry.js";
 import { createImporterRunner } from "../importers/runner.js";
 import { tryRelease } from "../instance/preflight.js";
-import { stampAttribution } from "../pipeline/publish.js";
+import { attributionStamp } from "../pipeline/publish.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { measuredNative, readCompiled, testImporters } from "./helpers/importers.js";
 import {
@@ -80,15 +80,29 @@ async function expectNothing(run: Promise<DecodeResult>): Promise<void> {
   expect(settled).toEqual({});
 }
 
-/** What a publication does with a decode's records before it writes them: it accepts every one. */
-function expectPublishable(key: string, entry: SlotEntry, output: DecodedRecords, call: Call) {
+/** Check the identity and catalogue credit of every draft before publication. */
+function expectPublishable(
+  key: string,
+  entry: SlotEntry,
+  output: DecodedRecords,
+  call: Pick<Call, "feed" | "at">,
+) {
   const feed = feedOf(key, call.feed);
+  const stamp = attributionStamp(feed, new Date(call.at));
   const classes = Object.keys(given(output));
   if (entry.kind === "situations") expect(classes).toEqual(["situations"]);
   if (entry.kind === "features") expect(classes).not.toContain("situations");
-  for (const draft of [...output.situations, ...output.features, ...output.observations]) {
+  for (const draft of [
+    ...output.situations,
+    ...output.features,
+    ...output.observations,
+    ...output.offers,
+  ]) {
     expect(String(draft["id"])).toContain(feed.id);
-    expect(() => stampAttribution(draft, feed)).not.toThrow();
+    expect(stamp(draft)["provenance"]).toMatchObject({
+      sourceId: feed.id,
+      attribution: { name: feed.name, license: feed.license },
+    });
   }
 }
 
@@ -180,7 +194,7 @@ describe("a built importer", { timeout: 60_000 }, () => {
       await expectNothing(run.full(refused(full.payloads)));
 
       if (stream) {
-        expect(given((await run.stream()).output)).toEqual(full.gives);
+        expect((await run.stream()).output).toEqual(whole.output);
         await expectNothing(run.stream(SIGN_IN));
         const document = bodyOf(full.payloads["main"] as string);
         const half = document.subarray(0, document.length / 2);
@@ -192,6 +206,25 @@ describe("a built importer", { timeout: 60_000 }, () => {
         const live = await run.status(index);
         expect(given(live.output)).toEqual(status.gives);
         expect(live.output.features).toEqual([]);
+        expectPublishable(key, entry, live.output, full);
+        // The full answer can also have static readings. Reusing the index
+        // must preserve every returned reading except for the declared delta.
+        const byId = new Map(whole.output.observations.map((draft) => [draft["id"], draft]));
+        const changes = [];
+        for (const reading of live.output.observations) {
+          const prior = byId.get(reading["id"]);
+          if (prior) {
+            expect(reading).toEqual(prior);
+            byId.delete(reading["id"]);
+          } else changes.push(reading);
+        }
+        expect(changes).toHaveLength(status.changes?.length ?? 0);
+        for (const change of status.changes ?? []) {
+          expect(changes).toContainEqual(expect.objectContaining(change));
+          expect([...byId.values()]).toContainEqual(
+            expect.objectContaining({ subject: change["subject"], property: change["property"] }),
+          );
+        }
         if (key === "charging/irve") {
           // A successful empty status list can end every live reading after confirmation.
           for (const body of [
@@ -242,10 +275,12 @@ describe("a built importer", { timeout: 60_000 }, () => {
 
   it.each(entries.filter(([, entry]) => entry.planned))(
     "%s plans its requests, and gives nothing once each is a sign-in page",
-    async (key, { planned }) => {
+    async (key, entry) => {
+      const { planned } = entry;
       const { asked, result } = await plannedRun(runner, key, planned!, feeds);
       expect(asked).toEqual(planned!.asks);
       expect(given(result.output)).toEqual(planned!.gives);
+      expectPublishable(key, entry, result.output, planned!);
       const refusedRun = plannedRun(runner, key, { ...planned!, answer: () => SIGN_IN }, feeds);
       await expect(refusedRun).rejects.toThrow();
     },

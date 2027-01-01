@@ -47,7 +47,10 @@ export interface SlotEntry {
   /** The whole answer: of a poll, or of one cell. */
   full?: Call;
   /** Live states alone, placed through the index of the `full` call. */
-  status?: Pick<Call, "payloads" | "gives">;
+  status?: Pick<Call, "payloads" | "gives"> & {
+    /** New readings in the status fixture. All others must match the full decode. */
+    changes?: readonly Record<string, unknown>[];
+  };
   /** The `main` document of the `full` call read as it arrives; it gives the same. */
   stream?: true;
   /** The requests its reader plans, for a slot that has any. */
