@@ -116,6 +116,8 @@ In road GeoJSON, `closed` names the values that close the road to all traffic. I
 "closed": [{ "field": "impact", "include": ["Road Closed"] }],
 ```
 
+The end of a road GeoJSON record, from `validToField` or `validityRangeField`, is read as a plan. If the publisher still lists the record after that time, it stays in force and the date becomes `estimatedEnd`. It ends when it leaves the list. Leave the field out if the publisher also gives a date to events without a known end.
+
 Without `closed`, a record of the type `road_closure` keeps that type and publishes no closure for routing. If the publisher closes a slip road alone, `rampField` names the field that says so. `roadField` and `directionField` take a field, or a field and a `pattern` whose first group is the value.
 
 ## Catalogue resolvers

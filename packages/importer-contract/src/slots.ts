@@ -419,7 +419,10 @@ export interface SlotDescriptor {
   transactionalRoles?: true;
   /** Reject the whole candidate if any canonical record fails; retain role state until publication. */
   atomicCandidate?: true;
-  /** Revalidate source-clock freshness even when HTTP confirms held bytes unchanged. */
+  /**
+   * Read the held answer again although HTTP confirms it unchanged, since what it
+   * says depends on the time of the poll: its source clock, or a planned end.
+   */
   reparseUnchanged?: true;
   /** Fail the whole measurement publication on any canonical rejection. */
   atomicMeasurements?: true;

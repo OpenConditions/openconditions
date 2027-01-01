@@ -132,14 +132,15 @@ const SLOTS: SlotDescriptor[] = [
   situations("datex2", "datex2"),
   situations("open511", "us-511"),
   situations("wzdx", "work-zones"),
-  situations("geojson", "layouts"),
+  // A record still listed once its planned end is past has not ended by it.
+  situations("geojson", "layouts", { reparseUnchanged: true }),
   situations("cars", "us-511"),
-  situations("ibi511", "us-511"),
+  situations("ibi511", "us-511", { reparseUnchanged: true }),
   // The same 511 platform's road conditions, whose records name its format.
   situations("ibi511-conditions", "us-511", { sourceFormats: ["ibi511"] }),
   situations("lta", "agencies"),
   situations("gddkia", "agencies"),
-  situations("flatjson", "layouts"),
+  situations("flatjson", "layouts", { reparseUnchanged: true }),
   situations("trafikverket", "agencies"),
   situations("autobahn", "agencies"),
   situations("digitraffic", "agencies"),

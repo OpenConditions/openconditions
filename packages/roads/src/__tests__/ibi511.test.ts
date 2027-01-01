@@ -152,26 +152,25 @@ describe("parseIbi511 — Ontario construction projects", () => {
   it("reads the epoch-seconds validity window and update time", () => {
     const [ev] = parseIbi511([RECORD], CONSTRUCTION_SRC);
     expect(ev!.validFrom).toBe(new Date(1652241600 * 1000).toISOString());
-    expect(ev!.validTo).toBeNull();
-    expect(ev!.situation?.estimatedEnd).toBe(new Date(1782792000 * 1000).toISOString());
+    expect(ev!.validTo).toBe(new Date(1782792000 * 1000).toISOString());
     expect(ev!.dataUpdatedAt).toBe(new Date(1784846059 * 1000).toISOString());
   });
 
-  it("ends a project at its planned end only until the publisher updates it past that", () => {
-    const validity = (over: Partial<typeof RECORD>) => {
-      const events = parseIbi511([{ ...RECORD, ...over }], CONSTRUCTION_SRC);
-      const [draft] = situationDrafts(events, { source: CONSTRUCTION_SRC });
-      return draft!["validity"];
-    };
+  it("ends a project at its planned end only for as long as that lies ahead of the poll", () => {
     const start = "2022-05-11T04:00:00.000Z";
     const planned = "2026-06-30T04:00:00.000Z";
-    // Updated on 23 July and still listed, so the works outlast the plan.
-    expect(validity({})).toEqual({ status: "active", start, estimatedEnd: planned });
-    expect(validity({ LastUpdated: 1782705600 })).toEqual({
-      status: "active",
-      start,
-      end: planned,
-    });
+    // Whether or not the publisher updated it since: it is still on the list.
+    for (const LastUpdated of [RECORD.LastUpdated, 1782705600]) {
+      const validity = (fetchedAt: string) => {
+        const events = parseIbi511([{ ...RECORD, LastUpdated }], CONSTRUCTION_SRC);
+        const [draft] = situationDrafts(events, { source: CONSTRUCTION_SRC, fetchedAt });
+        return draft!["validity"];
+      };
+      const listed = { status: "active", start };
+      expect(validity("2026-06-30T03:59:00Z")).toEqual({ ...listed, end: planned });
+      expect(validity("2026-06-30T04:00:00Z")).toEqual({ ...listed, estimatedEnd: planned });
+      expect(validity("2026-07-24T00:00:00Z")).toEqual({ ...listed, estimatedEnd: planned });
+    }
   });
 
   it("states no direction where the platform says there is none to state", () => {

@@ -182,9 +182,6 @@ export function parseIbi511(input: string | Buffer | unknown, src: SourceDescrip
         : ibi511Classification(ev.EventType ?? "");
     const recordTime = toIsoTimestamp(ev.LastUpdated, src.timeZone);
     const end = validityBound(ev.PlannedEndDate, "end", { timeZone: src.timeZone });
-    // The end is a plan. Works updated after it, and listed still, have outlasted it.
-    const overrun =
-      end !== undefined && recordTime !== undefined && Date.parse(end) < Date.parse(recordTime);
 
     out.push({
       id: `${src.id}:${localId}`,
@@ -197,7 +194,7 @@ export function parseIbi511(input: string | Buffer | unknown, src: SourceDescrip
         ...(recordTime !== undefined ? { sourceUpdatedAt: recordTime } : {}),
         ...(hasDescription ? {} : { headlineFromSource: false as const }),
         ...(ev.Severity?.trim() ? { severityRaw: ev.Severity.trim() } : {}),
-        ...(overrun ? { estimatedEnd: end } : {}),
+        endPlanned: true as const,
       },
       type,
       subtype: ev.EventSubType ?? ev.EventType ?? undefined,
@@ -212,7 +209,7 @@ export function parseIbi511(input: string | Buffer | unknown, src: SourceDescrip
       headline,
       description: typeof ev.Description === "string" ? ev.Description : undefined,
       validFrom: validityBound(ev.StartDate, "start", { timeZone: src.timeZone }) ?? null,
-      validTo: overrun ? null : (end ?? null),
+      validTo: end ?? null,
       sourceRaw: ev as Record<string, unknown>,
       origin: feedOrigin(src),
       dataUpdatedAt: toIsoTimestamp(ev.LastUpdated, src.timeZone) ?? new Date().toISOString(),

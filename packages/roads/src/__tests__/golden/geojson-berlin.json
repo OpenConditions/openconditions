@@ -179,7 +179,7 @@
     "validity": {
       "status": "active",
       "start": "2025-07-23T05:00:00.000Z",
-      "end": "2026-07-30T15:00:00.000Z"
+      "estimatedEnd": "2026-07-30T15:00:00.000Z"
     },
     "effects": [],
     "details": {
@@ -190,7 +190,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "e4f13645007180efddaaab8bd424a433ba071faf4413dd83d38c3b91f9a37da2"
+    "contentHash": "2232d47c4d17aa4bbf2482ad29a13eb0f1457adbf4564d34a3887883bc20e3ca"
   },
   {
     "id": "oc:situation:de-be-berlin-events:105/2025",
@@ -816,7 +816,7 @@
     "validity": {
       "status": "active",
       "start": "2025-07-24T06:00:00.000Z",
-      "end": "2026-08-21T15:00:00.000Z"
+      "estimatedEnd": "2026-08-21T15:00:00.000Z"
     },
     "effects": [
       {
@@ -844,6 +844,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "c8810bb582ca21babd9556e65c7e2e7449761f60aa055cd32e6da42ad21530a9"
+    "contentHash": "cb9d2adc9b93ffccceb5f00e5aa0a5230f34249d4f000d8d5998309f1aa52951"
   }
 ]

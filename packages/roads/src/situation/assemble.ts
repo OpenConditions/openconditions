@@ -168,7 +168,11 @@ function kernelSchedule(s: Schedule): Schedule | undefined {
   return out;
 }
 
-function validityOf(event: SnapshotEvent, timeZone: string | undefined): Validity {
+function validityOf(
+  event: SnapshotEvent,
+  timeZone: string | undefined,
+  polledAt: string | undefined,
+): Validity {
   const start = boundInstant(event.validFrom, "start", timeZone);
   let end = boundInstant(event.validTo, "end", timeZone);
   // An inverted window cannot be evaluated; the declared start is kept, the
@@ -184,7 +188,9 @@ function validityOf(event: SnapshotEvent, timeZone: string | undefined): Validit
   const periods = schedules(event.schedule);
   const exceptions = schedules(event.scheduleExceptions);
   const hints = event.situation;
-  const estimatedEnd = boundInstant(hints?.estimatedEnd, "end", timeZone);
+  const outlasted = hints?.endPlanned && end && polledAt && Date.parse(end) <= Date.parse(polledAt);
+  const estimatedEnd = outlasted ? end : boundInstant(hints?.estimatedEnd, "end", timeZone);
+  if (outlasted) end = undefined;
   return {
     status: hints?.validityStatus ?? STATUS[event.status],
     ...(start !== undefined ? { start } : {}),
@@ -490,13 +496,13 @@ export function situationDrafts(
       const id = situationIdOf(source, localId);
       const c = nature ?? classificationOf(primary);
       const location = locationOf(primary, source);
-      const validity = validityOf(primary, source.timeZone);
+      const validity = validityOf(primary, source.timeZone, opts.fetchedAt);
       const grouped = group.situationId !== undefined;
       opts.members?.set(id, [...(opts.members.get(id) ?? []), ...members.map((m) => m.id)]);
 
       const placed: PlacedEffect[] = members.flatMap((member) => {
         const own = member === primary;
-        const memberValidity = validityOf(member, source.timeZone);
+        const memberValidity = validityOf(member, source.timeZone, opts.fetchedAt);
         const memberLocation = locationOf(member, source);
         const version = versions.get(member.id)?.version;
         return effectsOf(member, {

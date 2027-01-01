@@ -447,6 +447,7 @@ export function featuresToRoadEvents(
         ...(sourceHeadline === undefined ? { headlineFromSource: false as const } : {}),
         ...(severityToken ? { severityRaw: severityToken } : {}),
         ...(slipRoad !== undefined ? { closureScope: "ramp" as const } : {}),
+        endPlanned: true as const,
       },
       type,
       subtype: rawType,

@@ -33,9 +33,9 @@ const feeds = new Map(
 
 const FETCHED = "2026-08-10T10:00:00Z";
 
-function read(feedId: string, body: string | Buffer): SituationDraft[] {
-  const source = feedToSourceDescriptor(feeds.get(feedId) as RoadReaderFeed, new Date(FETCHED));
-  return situationDrafts(parseGeoJson(body, source), { source, fetchedAt: FETCHED });
+function read(feedId: string, body: string | Buffer, fetchedAt = FETCHED): SituationDraft[] {
+  const source = feedToSourceDescriptor(feeds.get(feedId) as RoadReaderFeed, new Date(fetchedAt));
+  return situationDrafts(parseGeoJson(body, source), { source, fetchedAt });
 }
 
 /** The one situation of a record with these properties. */
@@ -225,6 +225,29 @@ describe("Berlin's closures", () => {
     }
     expect(effects(byId("105/2025"))).toEqual([]);
   });
+});
+
+it("keeps a closure the city lists past its planned end, and ends it there until then", () => {
+  const works = {
+    type: "Feature",
+    geometry: { type: "Point", coordinates: [12.37, 51.34] },
+    properties: {
+      objectid: 7,
+      sperrart: "Vollsperrung",
+      beginn: "2026-08-03T07:00:00",
+      ende: "2026-08-07T17:00:00",
+    },
+  };
+  const body = JSON.stringify({ type: "FeatureCollection", features: [works] });
+  const inEffect = (fetchedAt: string, at: string) => {
+    const [draft] = read("de-sn-leipzig-events", body, fetchedAt);
+    expect(closure(draft as SituationDraft)).toBeDefined();
+    return isValidityInEffectAt(draft?.["validity"] as Validity, new Date(at));
+  };
+  const before = "2026-08-07T14:00:00Z";
+  expect(inEffect(before, "2026-08-07T14:30:00Z")).toBe(true);
+  expect(inEffect(before, "2026-08-08T10:00:00Z")).toBe(false);
+  expect(inEffect("2026-08-10T10:00:00Z", "2026-08-10T10:00:00Z")).toBe(true);
 });
 
 describe("New Zealand's road events", () => {

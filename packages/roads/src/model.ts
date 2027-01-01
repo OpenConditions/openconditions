@@ -342,6 +342,12 @@ export interface SituationHints {
    * `planned`, `suspended`, or `unknown` for a status it does not establish).
    */
   validityStatus?: Validity["status"];
+  /**
+   * `validTo` is when the publisher plans to be done. Works outlast their plans,
+   * and one that is over leaves the list: of a record still listed once that time
+   * is past, it is an estimate and ends nothing.
+   */
+  endPlanned?: true;
   /** Whether the source confirmed that the record started (ended) when it says, rather than estimated it. */
   startVerified?: boolean;
   endVerified?: boolean;
