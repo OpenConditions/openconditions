@@ -61,6 +61,10 @@ export function histogramPercentileKph(sql: postgres.Sql, frac: number) {
  * rollup table, for the properties of `$1` ({@link rollupParameters}). It
  * aggregates twice and joins nothing to an aggregate: per series, period and
  * bin first, with the bin's contributor receipts, then per series and period.
+ * The API exposes the mean. Sum live readings in key order within each bin
+ * and bins in order within the period, so changing the scan order cannot
+ * change the last bits of the result.
+ *
  * Joined, an estimate of one row, which a day partition's last hours get when
  * they were written after its last analysis, made a nested loop of two
  * aggregates of every series.
@@ -77,7 +81,7 @@ export function rollupStatement(period: RollupPeriod): string {
      SELECT o.series_id, ${bucket} AS bucket,
        CASE WHEN w.bin_width IS NULL THEN NULL
             ELSE LEAST(32767, GREATEST(0, floor(x.v / w.bin_width)))::smallint END AS bin,
-       count(*) AS c, min(x.v) AS mn, max(x.v) AS mx, sum(x.v) AS s,
+       count(*) AS c, min(x.v) AS mn, max(x.v) AS mx, sum(x.v ORDER BY o.phenomenon_start, o.retention_days) AS s,
        COALESCE(array_agg(DISTINCT x.receipt_id) FILTER (WHERE x.receipt_id IS NOT NULL),
          '{}') AS receipt_ids,
        bool_and(x.receipt_id IS NOT NULL) AS complete
@@ -101,7 +105,7 @@ export function rollupStatement(period: RollupPeriod): string {
           array_agg(b.c ORDER BY b.bin) FILTER (WHERE b.bin IS NOT NULL),`
          : ""
      }
-     min(b.mn), max(b.mx), sum(b.s) / sum(b.c),
+     min(b.mn), max(b.mx), sum(b.s ORDER BY b.bin) / sum(b.c),
      (SELECT array_agg(DISTINCT id ORDER BY id) FROM jsonb_array_elements_text(
         jsonb_path_query_array(jsonb_agg(b.receipt_ids), '$[*][*]')) id),
      bool_and(b.complete)
