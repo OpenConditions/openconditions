@@ -97,6 +97,8 @@ export interface HeldGrant {
   cadence_sec: number;
   expires_at: Date;
   keep_events: boolean;
+  history_revision: number;
+  dependency_revision: number;
   event_version: number | null;
   event_ordinal: number | null;
   control_version: number | null;
@@ -121,6 +123,7 @@ const COLUMNS = [
       CASE WHEN selection->'coverage' ?| ARRAY['feature','situation'] THEN records_until END)
     END AS confirmation_until`,
   "conditions.peer_source_allows(source_id, 'keep') AS keep_events",
+  "history_revision::float8 AS history_revision, dependency_revision::float8 AS dependency_revision",
   "event_version::float8 AS event_version, event_ordinal",
   "control_version::float8 AS control_version, control_ordinal, controls_pending",
   "control_revision::float8 AS control_revision, walked_at, answered_at, closed_at",
@@ -564,6 +567,7 @@ export async function takeGrants(
         row.grant_id === grant.grant &&
         row.generation === grant.generation &&
         row.epoch === grant.epoch &&
+        sameProjection(row.terms, grant) &&
         row.authority_generation === claim.generation;
       const taken = same
         ? await extendGrant(tx, row, grant, now)
@@ -612,12 +616,13 @@ async function extendGrant(tx: Tx, row: HeldGrant, grant: Grant, now: string): P
   return { status: "renewed", grant: { ...row, terms: grant, expires_at: new Date(expiresAt) } };
 }
 
-/**
- * Begins to hold a grant: a new one, or one that ended or goes on under other
- * terms, in the row it had. Nothing read before counts. Its events stay, and the
- * places they and the erasures were read to, unless the source's history is
- * another one or they were to be deleted.
- */
+// A release changes the generation even when the projection stays the same.
+// The signed rights digest covers derived records and federated extras.
+const sameProjection = (before: Grant, after: Grant) =>
+  before.projection === after.projection && before.rights.digest === after.rights.digest;
+
+/** Reuse authorized history across a release. A changed projection must replay
+ * from the start, including any gaps, independently of erasure progress. */
 async function beginGrant(
   tx: Tx,
   origin: string,
@@ -629,16 +634,7 @@ async function beginGrant(
 ): Promise<Taken> {
   if (before !== undefined && (before.epoch !== grant.epoch || before.grant_id !== grant.grant))
     await closeGrants(tx, [before.ref], "restored", now);
-  const emptied =
-    before !== undefined &&
-    (before.epoch !== grant.epoch ||
-      before.grant_id !== grant.grant ||
-      (PURGED_REASONS as readonly (string | null)[]).includes(before.reason));
-  if (emptied) {
-    for (const table of ["peer_event", "peer_event_gap", "peer_mark"]) {
-      await tx.unsafe(`DELETE FROM conditions.${table} WHERE grant_ref = $1`, [before.ref]);
-    }
-  }
+  const replay = before !== undefined && !sameProjection(before.terms, grant);
   const [row] = await tx<{ ref: string }[]>`
     INSERT INTO conditions.peer_grant AS held
       (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
@@ -649,9 +645,15 @@ async function beginGrant(
     ON CONFLICT (origin, source_id, selection_hash) DO UPDATE
       SET grant_id = excluded.grant_id, generation = excluded.generation, epoch = excluded.epoch,
           terms = excluded.terms, authority_generation = excluded.authority_generation,
+          history_revision = held.history_revision + ${replay ? 1 : 0},
+          event_version = CASE WHEN NOT ${replay} THEN held.event_version END,
+          event_ordinal = CASE WHEN NOT ${replay} THEN held.event_ordinal END,
           control_revision = held.control_revision + 1,
           controls_pending = CASE WHEN held.controls_pending THEN true
-                                  WHEN held.event_version IS NOT NULL THEN NULL ELSE false END,
+                                  WHEN NOT ${replay} AND (held.event_version IS NOT NULL OR EXISTS (
+                                    SELECT FROM conditions.peer_event e WHERE e.grant_ref = held.ref
+                                      AND e.history_revision = held.history_revision))
+                                    THEN NULL ELSE false END,
           expires_at = excluded.expires_at, state = 'pending', closed_at = NULL
     RETURNING ref::text AS ref`;
   const ref = Number(row?.ref);
@@ -933,7 +935,9 @@ export async function takeChecks(
         return;
       }
       todo.events &&= held.keep_events && eventClassesOf(held.selection).length > 0;
-      if (result.status === "changed" || lacking(held)) {
+      // An erasure can invalidate even an empty baseline or delay a handover.
+      // Keep the walk queued behind controls instead of advancing the base.
+      if (todo.controls || result.status === "changed" || lacking(held)) {
         if (held.walk !== null && result.evidence != null) {
           const evidence = cappedEvidence(held.walk.evidence, result.evidence);
           await tx`

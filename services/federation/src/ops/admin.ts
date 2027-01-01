@@ -231,7 +231,8 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
            EXISTS (SELECT FROM conditions.source_authority a WHERE a.source_id=g.source_id AND a.origin=g.origin
              AND a.shown_generation<a.generation) AS transferring,
            (SELECT COALESCE(sum(jsonb_array_length(m.value)), 0)::int FROM jsonb_each(g.missing) m) AS missing,
-           (SELECT count(*)::int FROM conditions.peer_event_gap e WHERE e.grant_ref = g.ref) AS gaps,
+           (SELECT count(*)::int FROM conditions.peer_event_gap e
+             WHERE e.grant_ref = g.ref AND e.epoch = g.epoch AND e.history_revision = g.history_revision) AS gaps,
            (SELECT count(*)::int FROM conditions.peer_member m
              WHERE m.grant_ref = g.ref AND m.baseline = g.baseline) AS members
       FROM conditions.peer_grant g WHERE g.state <> 'closed' OR g.reason='paced' ORDER BY g.source_id, g.origin`;

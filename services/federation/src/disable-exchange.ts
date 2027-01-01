@@ -14,5 +14,5 @@ export async function disableExchange(sql: postgres.Sql, now: string) {
   await pruneClosedGrants(sql, now);
   await expireSubscriptions(sql, now);
   await pruneNonces(sql, now);
-  await reclaimReceived(sql, { now });
+  await reclaimReceived(sql, { now, historyBudgetMs: 1000 });
 }

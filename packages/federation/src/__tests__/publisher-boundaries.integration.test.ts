@@ -16,7 +16,7 @@ import { readOutbox } from "../outbox.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
 import { grantsStand, readEvents, requestGrants } from "../publish/index.js";
 import { publicationPermit } from "../publish/permit.js";
-import { nextPageRequest } from "../receive/index.js";
+import { nextPageRequest, reclaimReceived } from "../receive/index.js";
 import {
   A,
   B,
@@ -529,8 +529,10 @@ it.each(["refusal", "lost refusal", "no request", "released"])(
       event_ordinal: null,
       control_version: before.control_version,
     });
-    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(0);
     await exchange.walk(EVENTS);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`).toHaveLength(0);
+    await reclaimReceived(b.sql, { now: clock.now });
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(0);
     expect((await exchange.events(EVENTS))[0]?.gaps).toContainEqual(
       expect.objectContaining({ reason: "window" }),
     );
@@ -540,6 +542,53 @@ it.each(["refusal", "lost refusal", "no request", "released"])(
     expect(
       await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE record_id LIKE '%:fresh'`,
     ).toHaveLength(1);
+  },
+);
+
+it.each(["withdrawal", "replacement"])(
+  "fences old history and marks on %s and drains each in bounded batches across regrant",
+  async (change) => {
+    await write();
+    await exchange.ask([history]);
+    await exchange.round();
+    const stored = () => b.sql`
+      SELECT (SELECT count(*)::int FROM conditions.peer_event) AS events,
+             (SELECT count(*)::int FROM conditions.peer_event_gap) AS gaps,
+             (SELECT count(*)::int FROM conditions.peer_mark) AS marks`;
+    await b.sql`INSERT INTO conditions.peer_event
+      (grant_ref, epoch, version, ordinal, position, operation, class, record_id, revision, journalled_at, received_at, record)
+      SELECT grant_ref, epoch, n + 1000, ordinal, position, operation, class, record_id, revision, journalled_at, received_at, record
+      FROM conditions.peer_event CROSS JOIN generate_series(1,2000) n`;
+    await b.sql`INSERT INTO conditions.peer_event_gap
+      (grant_ref, epoch, after_version, after_ordinal, through_version, through_ordinal, reason, noted_at)
+      SELECT ref, epoch, n, 0, n, 1, 'unproven', ${clock.now} FROM conditions.peer_grant CROSS JOIN generate_series(1,2001) n`;
+    await b.sql`INSERT INTO conditions.peer_mark (grant_ref,class,position,version)
+      SELECT grant_ref, class, position + n, 9000 FROM conditions.peer_member CROSS JOIN generate_series(0,2000) n`;
+    expect(await stored()).toEqual([{ events: 2001, gaps: 2001, marks: 2001 }]);
+    if (change === "withdrawal") {
+      await transition(true);
+      await transition(false);
+    } else {
+      await a.sql`DELETE FROM conditions.federation_grant`;
+    }
+    await exchange.ask([history]);
+    expect((await exchange.grant(EVENTS)).event_version).toBeNull();
+    expect(await stored()).toEqual([{ events: 2001, gaps: 2001, marks: 2001 }]);
+    const reclaim = (historyBudgetMs = 0) =>
+      reclaimReceived(b.sql, { now: clock.now, batch: 1000, historyBudgetMs });
+    expect(await reclaim()).toMatchObject({ events: 1000, gaps: 1000, marks: 1000 });
+    expect(await stored()).toEqual([{ events: 1001, gaps: 1001, marks: 1001 }]);
+    exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+    await exchange.walk(EVENTS);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`).toEqual([]);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event_gaps(${clock.now})`).toEqual([]);
+    expect(await b.sql`SELECT id FROM conditions.peer_situations(${clock.now})`).toEqual([{ id }]);
+    await exchange.events(EVENTS);
+    expect(await reclaim(30_000)).toMatchObject({ events: 1001, gaps: 1001, marks: 1001 });
+    expect(await stored()).toEqual([{ events: 1, gaps: 0, marks: 0 }]);
+    expect(await b.sql`SELECT record_id FROM conditions.peer_events(${clock.now})`).toEqual([
+      { record_id: id },
+    ]);
   },
 );
 

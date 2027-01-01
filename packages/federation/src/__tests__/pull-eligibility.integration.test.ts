@@ -8,6 +8,7 @@ import { type Place, PROTOCOL_VERSION } from "../contract/index.js";
 import { readOutbox, wirePage } from "../outbox.js";
 import { PAGE_BUDGET, readCurrentPage, readEvents } from "../publish/index.js";
 import * as rows from "../publish/rows.js";
+import { reclaimReceived } from "../receive/index.js";
 import {
   A,
   B,
@@ -138,6 +139,103 @@ it("stops a byte-limited page at the first unsent record and resumes there", asy
 });
 
 describe("the two sides of an ordered event", () => {
+  it("keeps a gap-only history and its cursor across ordinary release", async () => {
+    const history = { source: EVENTS, coverage: { situation: "events" } } as const;
+    await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
+    await poll(publisher, EVENTS, clock.now, { situations: [derived("private")] });
+    await setPermissions(publisher.sql, EVENTS, { derive: "no" });
+    await exchange.ask([history]);
+    await exchange.round();
+    const before = await exchange.grant(EVENTS);
+    expect(before.event_version).not.toBeNull();
+    expect(await receiver.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
+    await exchange.ask([]);
+    expect(await reclaimReceived(receiver.sql, { now: clock.now })).toMatchObject({
+      gaps: 0,
+      grants: 0,
+    });
+    await exchange.ask([history]);
+    expect(await exchange.grant(EVENTS)).toMatchObject({
+      event_version: before.event_version,
+      event_ordinal: before.event_ordinal,
+    });
+    await exchange.check();
+    await exchange.walk(EVENTS);
+    expect(await receiver.sql`SELECT reason FROM conditions.peer_event_gaps(${clock.now})`).toEqual(
+      [{ reason: "unproven" }],
+    );
+  });
+
+  it("replays a changed projection without exposing the old bodies, ends or gaps", async () => {
+    const history = { source: EVENTS, coverage: { situation: "events" } } as const;
+    await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
+    const direct = closure("direct", clock.now);
+    await poll(publisher, EVENTS, clock.now, { situations: [derived("private"), direct] });
+    await poll(publisher, EVENTS, clock.advance(10), { situations: [direct] });
+    await exchange.ask([history]);
+    await exchange.round();
+    await exchange.controls();
+    const before = await exchange.grant(EVENTS);
+    const visible = (instance: Instance, purpose: string) => instance.sql`
+      SELECT operation, record_id, record FROM conditions.peer_events(${clock.now},'display',${purpose})
+       ORDER BY version, ordinal`;
+    const gaps = (instance: Instance) => instance.sql`
+      SELECT reason, after_version, after_ordinal, through_version, through_ordinal
+        FROM conditions.peer_event_gaps(${clock.now}) ORDER BY after_version, after_ordinal`;
+    expect(await visible(receiver, "read")).toHaveLength(3);
+    expect(await visible(receiver, "share")).toContainEqual(
+      expect.objectContaining({ operation: "delete", record_id: `oc:situation:${EVENTS}:private` }),
+    );
+    await setPermissions(publisher.sql, EVENTS, { derive: "no" });
+    await exchange.ask([history]);
+    const changed = await exchange.grant(EVENTS);
+    expect(changed).toMatchObject({
+      ref: before.ref,
+      grant_id: before.grant_id,
+      epoch: before.epoch,
+      event_version: null,
+      event_ordinal: null,
+      control_version: before.control_version,
+      control_ordinal: before.control_ordinal,
+    });
+    expect(changed.generation).toBeGreaterThan(before.generation);
+    expect((await exchange.check()).due).toMatchObject([{ events: true }]);
+    await exchange.walk(EVENTS);
+    expect(await visible(receiver, "read")).toEqual([]);
+    expect(await visible(receiver, "share")).toEqual([]);
+    expect(await receiver.sql`SELECT id FROM conditions.peer_situations(${clock.now})`).toEqual([
+      { id: direct["id"] },
+    ]);
+    await exchange.events(EVENTS);
+    const replayed = await exchange.grant(EVENTS);
+    const expected = await visible(receiver, "read");
+    const missing = await gaps(receiver);
+    expect(expected).toMatchObject([{ operation: "create", record_id: direct["id"] }]);
+    expect(missing.map((gap) => gap["reason"])).toEqual(["unproven", "unproven"]);
+    expect(await visible(receiver, "share")).toEqual(expected);
+    expect(replayed.event_version).toBe(before.event_version);
+    // Reclaimed rows cannot delete the replacement at the same event position.
+    expect((await reclaimReceived(receiver.sql, { now: clock.now, batch: 2 })).events).toBe(2);
+    expect((await reclaimReceived(receiver.sql, { now: clock.now, batch: 2 })).events).toBe(1);
+    expect(await visible(receiver, "read")).toEqual(expected);
+    await clear(receiver);
+    const fresh = new Exchange(exchange.publisher, receiverOf(receiver, clock));
+    await fresh.ask([history]);
+    await fresh.round();
+    expect(await fresh.grant(EVENTS)).toMatchObject({
+      event_version: replayed.event_version,
+      event_ordinal: replayed.event_ordinal,
+    });
+    expect(await visible(receiver, "read")).toEqual(expected);
+    expect(await visible(receiver, "share")).toEqual(expected);
+    expect(await gaps(receiver)).toEqual(missing);
+    await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
+    await fresh.ask([history]);
+    await fresh.round();
+    expect(await gaps(receiver)).toEqual([]);
+    expect(await visible(receiver, "read")).toHaveLength(3);
+  });
+
   it("reports gaps without identifying a derived record after permission narrows", async () => {
     await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
     await poll(publisher, EVENTS, clock.now, {

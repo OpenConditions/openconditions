@@ -1,6 +1,7 @@
 import type postgres from "postgres";
 import { expect, it } from "vitest";
-import { type HeldGrant, stillHeld } from "../receive/grants.js";
+import { type HeldGrant, stillHeld, takeChecks } from "../receive/grants.js";
+import { landEventsPage, type PageContext } from "../receive/landing.js";
 
 const asked = {
   ref: 1,
@@ -14,13 +15,18 @@ const asked = {
 const now = () => "2026-10-01T10:00:00Z";
 
 // The row returned by the grant lock, with trust and time checks satisfied.
-function locked(controls_pending: boolean | null, control_revision: number) {
+function locked(
+  controls_pending: boolean | null,
+  control_revision: number,
+  over: Partial<HeldGrant> = {},
+) {
   const row: Partial<HeldGrant> = {
     ...asked,
     state: "pending",
     expires_at: new Date("2026-10-02"),
     controls_pending,
     control_revision,
+    ...over,
   };
   return Object.assign(async () => [{}], {
     unsafe: async () => [row],
@@ -35,4 +41,76 @@ it("admits a data page only after checking retained history and draining control
 
 it("rejects a page sent before a control even after the last erasure landed", async () => {
   expect(await stillHeld(locked(false, 4), asked, now)).toBeUndefined();
+});
+
+it("keeps a walk due when a quiet check crosses an unfinished control page", async () => {
+  const grant = {
+    ...asked,
+    state: "current",
+    walk: null,
+    missing: {},
+    received_version: 1,
+    base_version: 1,
+  } as HeldGrant;
+  const ctx = {
+    now,
+    sql: {
+      begin: async (run: (tx: postgres.TransactionSql) => Promise<unknown>) =>
+        run(locked(true, 3, grant)),
+    },
+  } as unknown as PageContext;
+  const due = await takeChecks(ctx, [grant], {
+    type: "ChecksAnswer",
+    protocol: "0.4",
+    origin: "a.example.org",
+    audience: "b.example.org",
+    history: { epoch: "publisher", startedAt: now() },
+    checkedAt: now(),
+    results: [{ grant: grant.grant_id, status: "unchanged", controls: false, events: false }],
+  });
+  expect(due).toMatchObject([{ controls: true, walk: true }]);
+});
+
+it("does not advance an empty event cursor with a page from before a retention reset", async () => {
+  const grant = {
+    ...asked,
+    origin: "a.example.org",
+    terms: { projection: "public" },
+    selection: { source: "crowd", coverage: { situation: "events" } },
+    keep_events: true,
+    event_version: null,
+    event_ordinal: null,
+    history_revision: 1,
+    dependency_revision: 1,
+  } as HeldGrant;
+  const request = {
+    type: "EventsRequest",
+    protocol: "0.4",
+    grant: grant.grant_id,
+    epoch: grant.epoch,
+    origin: grant.origin,
+    audience: "b.example.org",
+    generation: grant.generation,
+  } as const;
+  const page = {
+    ...request,
+    type: "EventsPage" as const,
+    history: { epoch: "publisher", startedAt: now() },
+    through: { version: 5, ordinal: 1 },
+    after: null,
+    source: grant.source_id,
+    events: [],
+    gaps: [],
+    more: false,
+  };
+  const ctx = {
+    now,
+    localInstanceId: request.audience,
+    peerVersions: [],
+    sql: {
+      begin: async (run: (tx: postgres.TransactionSql) => Promise<unknown>) =>
+        run(locked(false, 3, { ...grant, history_revision: 2 })),
+    },
+  } as unknown as PageContext;
+  expect(await landEventsPage(ctx, grant, request, page)).toEqual({ status: "stale" });
 });

@@ -221,6 +221,12 @@ export const peerGrant = conditionsSchema.table(
     offersUntil: tstz("offers_until"),
     recordsUntil: tstz("records_until"),
     expiresAt: tstz("expires_at").notNull(),
+    /** Retained events and gaps belong to one compatible projection. */
+    historyRevision: bigint("history_revision", { mode: "number" }).notNull().default(1),
+    /** An unidentified erasure invalidates only bodies that can name a parent. */
+    dependencyRevision: bigint("dependency_revision", { mode: "number" }).notNull().default(1),
+    /** End markers survive changes to retention alone. */
+    markRevision: bigint("mark_revision", { mode: "number" }).notNull().default(1),
     /** The last event read, and the last control applied. */
     eventVersion: bigint("event_version", { mode: "number" }),
     eventOrdinal: integer("event_ordinal"),
@@ -296,12 +302,16 @@ export const peerMark = conditionsSchema.table(
   "peer_mark",
   {
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
+    markRevision: bigint("mark_revision", { mode: "number" }).notNull().default(1),
     position: bigint("position", { mode: "number" }).notNull(),
     version: bigint("version", { mode: "number" }).notNull(),
     class: text("class").notNull(),
   },
   (t) => [
-    primaryKey({ name: "peer_mark_pkey", columns: [t.grantRef, t.class, t.position] }),
+    primaryKey({
+      name: "peer_mark_pkey",
+      columns: [t.grantRef, t.markRevision, t.class, t.position],
+    }),
     foreignKey({
       name: "peer_mark_grant_ref_fkey",
       columns: [t.grantRef],
@@ -436,6 +446,9 @@ export const peerEvent = conditionsSchema.table(
   "peer_event",
   {
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
+    historyRevision: bigint("history_revision", { mode: "number" }).notNull().default(1),
+    /** Zero for independent events, including cancellations. */
+    dependencyRevision: bigint("dependency_revision", { mode: "number" }).notNull().default(0),
     epoch: uuid("epoch").notNull(),
     version: bigint("version", { mode: "number" }).notNull(),
     ordinal: integer("ordinal").notNull(),
@@ -453,7 +466,7 @@ export const peerEvent = conditionsSchema.table(
   (t) => [
     primaryKey({
       name: "peer_event_pkey",
-      columns: [t.grantRef, t.epoch, t.version, t.ordinal],
+      columns: [t.grantRef, t.historyRevision, t.dependencyRevision, t.epoch, t.version, t.ordinal],
     }),
     foreignKey({
       name: "peer_event_grant_ref_fkey",
@@ -461,6 +474,7 @@ export const peerEvent = conditionsSchema.table(
       foreignColumns: [peerGrant.ref],
     }).onDelete("cascade"),
     index("peer_event_class_record_id_idx").on(t.class, t.recordId),
+    index("peer_event_place_idx").on(t.grantRef, t.epoch, t.class, t.position),
     index("peer_event_journalled_at_idx").on(t.journalledAt),
     check(
       "peer_event_operation_check",
@@ -483,6 +497,7 @@ export const peerEventGap = conditionsSchema.table(
   "peer_event_gap",
   {
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
+    historyRevision: bigint("history_revision", { mode: "number" }).notNull().default(1),
     epoch: uuid("epoch").notNull(),
     afterVersion: bigint("after_version", { mode: "number" }).notNull(),
     afterOrdinal: integer("after_ordinal").notNull(),
@@ -496,7 +511,15 @@ export const peerEventGap = conditionsSchema.table(
   (t) => [
     primaryKey({
       name: "peer_event_gap_pkey",
-      columns: [t.grantRef, t.epoch, t.afterVersion, t.afterOrdinal, t.reason, t.class],
+      columns: [
+        t.grantRef,
+        t.historyRevision,
+        t.epoch,
+        t.afterVersion,
+        t.afterOrdinal,
+        t.reason,
+        t.class,
+      ],
     }),
     foreignKey({
       name: "peer_event_gap_grant_ref_fkey",

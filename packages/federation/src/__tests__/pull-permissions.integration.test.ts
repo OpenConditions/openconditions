@@ -21,6 +21,7 @@ import {
 import {
   checksRequest,
   landEventsPage,
+  reclaimReceived,
   switchAuthority,
   takeChecks,
   takeGrants,
@@ -278,6 +279,8 @@ it.each(["block", "alias policy", "restore", "journal"] as const)(
     await exchange.walk(EVENTS);
     expect((await visible()).size).toBe(1);
     if (kind === "restore" || kind === "journal") {
+      expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toHaveLength(0);
+      await reclaimReceived(b.sql, { now: clock.now });
       expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(0);
       expect((await exchange.grant(EVENTS)).event_version).toBeNull();
     }
@@ -384,7 +387,8 @@ it.each([false, true])(
     expect(before.event_version).not.toBeNull();
     if (closed) await exchange.ask([]);
     await setPermissions(b.sql, FLOW, { retain: "no" });
-    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(1);
     expect(await exchange.grants(true)).toMatchObject([
       { event_version: null, event_ordinal: null },
     ]);
@@ -393,6 +397,10 @@ it.each([false, true])(
     await exchange.walk(EVENTS);
     expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
     expect((await exchange.check()).due.some((work) => work.events)).toBe(true);
+    await exchange.events(EVENTS);
+    expect((await reclaimReceived(b.sql, { now: clock.now })).events).toBe(1);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(1);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toHaveLength(1);
   },
 );
 

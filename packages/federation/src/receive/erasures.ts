@@ -117,6 +117,8 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
        WHERE origin=${source.origin} AND source_id=${source.source_id} AND record_id=ANY(${ids}::text[])
       UNION SELECT e.record_id FROM conditions.peer_event e JOIN conditions.peer_grant g ON g.ref=e.grant_ref
        WHERE g.origin=${source.origin} AND g.source_id=${source.source_id} AND e.record IS NOT NULL
+         AND e.epoch = g.epoch AND e.history_revision = g.history_revision
+         AND e.dependency_revision IN (0, g.dependency_revision)
          AND e.record_id=ANY(${ids}::text[])`;
     const existing = new Set(rows.map((row) => row.id));
     for (const item of candidates) if (!existing.has(item.id)) erased.add(item);

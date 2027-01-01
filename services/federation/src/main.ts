@@ -619,10 +619,15 @@ async function boot() {
       async () => {
         await reconcile();
         await pruneNonces(sql, now());
-        const gone = await reclaimReceived(sql, { now: now() });
-        const total = gone.members + gone.records + gone.events + gone.grants;
+        const started = performance.now();
+        const gone = await reclaimReceived(sql, { now: now(), historyBudgetMs: 1000 });
+        const total =
+          gone.members + gone.records + gone.events + gone.grants + gone.gaps + gone.marks;
         if (total > 0) {
-          log.info(`reclaimed ${gone.records} received records and ${gone.events} events`);
+          const elapsed = Math.ceil(performance.now() - started);
+          log.info(
+            `reclaimed ${gone.records} received records, ${gone.events} events, ${gone.gaps} gaps and ${gone.marks} marks in ${elapsed} ms`,
+          );
         }
         const overlaps = (await suspectedOverlaps(sql))
           .map(

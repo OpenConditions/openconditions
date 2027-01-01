@@ -231,11 +231,12 @@ export async function markEnded(
 ): Promise<void> {
   if (ends.length === 0) return;
   await tx`
-    INSERT INTO conditions.peer_mark AS held (grant_ref, class, position, version)
-    SELECT ${ref}, ${cls}, e.at, max(e.version)
+    INSERT INTO conditions.peer_mark AS held (grant_ref, mark_revision, class, position, version)
+    SELECT ${ref}, (SELECT mark_revision FROM conditions.peer_grant WHERE ref = ${ref}),
+           ${cls}, e.at, max(e.version)
       FROM jsonb_to_recordset(${JSON.stringify(ends)}::text::jsonb) AS e(at bigint, version bigint)
      GROUP BY e.at
-    ON CONFLICT (grant_ref, class, position) DO UPDATE
+    ON CONFLICT (grant_ref, mark_revision, class, position) DO UPDATE
       SET version = GREATEST(held.version, excluded.version)`;
 }
 
@@ -250,6 +251,7 @@ export async function notEnded<T extends { at: number; version: number }>(
   const rows = await tx<{ position: string; version: string }[]>`
     SELECT m.position::text AS position, m.version::text AS version FROM conditions.peer_mark m
      WHERE m.grant_ref = ${ref} AND m.class = ${cls}
+       AND m.mark_revision = (SELECT mark_revision FROM conditions.peer_grant WHERE ref = ${ref})
        AND m.position = ANY(${items.map((item) => item.at)}::bigint[])`;
   const ended = new Map(rows.map((row) => [Number(row.position), Number(row.version)]));
   return items.filter((item) => item.version > (ended.get(item.at) ?? -1));
@@ -780,6 +782,8 @@ export async function landEventsPage(
     if (
       !held?.keep_events ||
       eventClassesOf(held.selection).length === 0 ||
+      held.history_revision !== grant.history_revision ||
+      held.dependency_revision !== grant.dependency_revision ||
       held.event_version !== grant.event_version ||
       held.event_ordinal !== grant.event_ordinal
     ) {
@@ -790,9 +794,12 @@ export async function landEventsPage(
     const kept = taken.filter((event) => !erased.has(event));
     await tx`
       INSERT INTO conditions.peer_event
-        (grant_ref, epoch, version, ordinal, position, operation, class, record_id, revision,
+        (grant_ref, history_revision, dependency_revision, epoch, version, ordinal, position, operation, class, record_id, revision,
          journalled_at, received_at, reason, record)
-      SELECT ${held.ref}, ${held.epoch}, e.version, e.ordinal, e.position, e.operation, e.class, e.id,
+      SELECT ${held.ref}, ${held.history_revision},
+             CASE WHEN e.record ? 'subject' OR e.record ? 'relations' OR e.record #> '{provenance,derivedFrom}' IS NOT NULL
+               THEN ${held.dependency_revision}::bigint ELSE 0 END,
+             ${held.epoch}, e.version, e.ordinal, e.position, e.operation, e.class, e.id,
              e.revision, e.at, ${receivedAt}, e.reason, e.record
         FROM jsonb_to_recordset(${JSON.stringify(kept)}::text::jsonb)
           AS e(version bigint, ordinal integer, position bigint, operation text, class text, id text,
@@ -802,9 +809,9 @@ export async function landEventsPage(
     for (const gap of gaps) {
       await tx`
         INSERT INTO conditions.peer_event_gap
-          (grant_ref, epoch, after_version, after_ordinal, through_version, through_ordinal,
+          (grant_ref, history_revision, epoch, after_version, after_ordinal, through_version, through_ordinal,
            reason, class, noted_at)
-        VALUES (${held.ref}, ${held.epoch}, ${gap.after.version}, ${gap.after.ordinal},
+        VALUES (${held.ref}, ${held.history_revision}, ${held.epoch}, ${gap.after.version}, ${gap.after.ordinal},
                 ${gap.through.version}, ${gap.through.ordinal}, ${gap.reason}, ${gap.class ?? ""},
                 ${receivedAt})
         ON CONFLICT DO NOTHING`;

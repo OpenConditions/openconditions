@@ -94,16 +94,14 @@ export async function eraseAt(
         !held.some((h) => h.class === p.class && Number(h.position) === p.position),
     )
   ) {
-    // No parent id to compare with a subject, derivation or relation. Re-read
-    // this source from scratch. Drop possibly dependent historical bodies and
-    // rewind their cursor, preserving independent cancellation history.
-    for (const ref of refs) await voidBaseline(tx, ref, "erasure");
-    await tx`WITH gone AS (
-      DELETE FROM conditions.peer_event WHERE grant_ref=ANY(${refs}::bigint[])
-        AND (record ? 'subject' OR record ? 'relations' OR record #> '{provenance,derivedFrom}' IS NOT NULL)
-        RETURNING grant_ref
-    ) UPDATE conditions.peer_grant SET event_version=NULL,event_ordinal=NULL
-      WHERE ref IN (SELECT grant_ref FROM gone)`;
+    // The event key lets us fence possible references without inspecting all
+    // retained bodies. Independent events, including cancellations, survive.
+    await voidBaseline(tx, refs, "erasure");
+    await tx`UPDATE conditions.peer_grant g
+      SET dependency_revision = dependency_revision + 1, event_version = NULL, event_ordinal = NULL
+      WHERE g.ref = ANY(${refs}::bigint[]) AND EXISTS (
+        SELECT FROM conditions.peer_event e WHERE e.grant_ref = g.ref
+          AND e.history_revision = g.history_revision AND e.dependency_revision = g.dependency_revision)`;
   }
   await advanceInstanceRevision(tx, { restricts: true });
   return removed.count;
@@ -178,11 +176,16 @@ export interface Reclaimed {
   members: number;
   records: number;
   events: number;
+  gaps: number;
+  marks: number;
   grants: number;
 }
 
 /** How long a peer's events are kept here: the window they are served in, and a week to notice. */
 const EVENTS_KEPT_DAYS = 37;
+
+/** Cap the number of short transactions per kind even on a fast database. */
+const MAX_HISTORY_BATCHES = 32;
 
 /**
  * How long a record stays after its own deadline. Its publisher says nothing
@@ -201,10 +204,16 @@ const LAPSED_KEPT_SEC = 86_400;
  */
 export async function reclaimReceived(
   sql: postgres.Sql,
-  opts: { now: string; batch?: number; origin?: string },
+  opts: {
+    now: string;
+    batch?: number;
+    origin?: string;
+    /** Background upkeep may start further history batches within this time. */
+    historyBudgetMs?: number;
+  },
 ): Promise<Reclaimed> {
   const batch = opts.batch ?? 1000;
-  const total: Reclaimed = { members: 0, records: 0, events: 0, grants: 0 };
+  const total: Reclaimed = { members: 0, records: 0, events: 0, gaps: 0, marks: 0, grants: 0 };
   const lapsedBefore = new Date(Date.parse(opts.now) - LAPSED_KEPT_SEC * 1000).toISOString();
   // Find only sources with reclaimable rows. Recheck under the source lock:
   // a walk or renewal may have made this membership current in the meantime.
@@ -243,43 +252,62 @@ export async function reclaimReceived(
   }
   const eventsBefore = new Date(Date.parse(opts.now) - EVENTS_KEPT_DAYS * 86_400_000).toISOString();
   const closedBefore = new Date(Date.parse(opts.now) - ENDED_GRANT_TOLD_SEC * 1000).toISOString();
-  const events = await sql`
+  // Each statement commits separately. Give every kind one turn even if
+  // another uses the time allowance, and never rescan an exhausted kind.
+  const until = performance.now() + (opts.historyBudgetMs ?? 0);
+  const drain = async (remove: () => Promise<{ count: number }>) => {
+    let count = 0;
+    for (let turn = 0; turn < MAX_HISTORY_BATCHES; turn++) {
+      const removed = await remove();
+      count += removed.count;
+      if (removed.count < batch || performance.now() >= until) break;
+    }
+    return count;
+  };
+  total.events = await drain(
+    () => sql`
     DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
       SELECT e.ctid FROM conditions.peer_event e
         JOIN conditions.peer_grant g ON g.ref = e.grant_ref
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
          AND (e.journalled_at < ${eventsBefore} OR e.epoch <> g.epoch
+           OR e.history_revision <> g.history_revision OR e.dependency_revision NOT IN (0, g.dependency_revision)
            OR (g.state = 'closed' AND (g.reason = ANY(${[...PURGED_REASONS]}::text[])
              OR g.closed_at < ${closedBefore})))
-       LIMIT ${batch}))`;
-  total.events = events.count;
-  await sql`
-    DELETE FROM conditions.peer_mark WHERE ctid IN (
+       LIMIT ${batch} FOR UPDATE OF e SKIP LOCKED))`,
+  );
+  total.marks = await drain(
+    () => sql`
+    DELETE FROM conditions.peer_mark WHERE ctid = ANY(ARRAY(
       SELECT m.ctid FROM conditions.peer_mark m JOIN conditions.peer_grant g ON g.ref = m.grant_ref
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
-         AND (g.state = 'closed' OR m.version <= g.base_version)
-       LIMIT ${batch})`;
-  // Gaps follow the retained history. A closed grant without events had
-  // its gaps deleted with the grant. Drain them at the same pace as events.
-  await sql`
-    DELETE FROM conditions.peer_event_gap WHERE ctid IN (
+         AND (g.state = 'closed' OR m.mark_revision <> g.mark_revision OR m.version <= g.base_version)
+       LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
+  );
+  // A projection may have only gaps. Keep them with their cursor across
+  // an ordinary release, and drain them at the same pace as events.
+  total.gaps = await drain(
+    () => sql`
+    DELETE FROM conditions.peer_event_gap WHERE ctid = ANY(ARRAY(
       SELECT e.ctid FROM conditions.peer_event_gap e JOIN conditions.peer_grant g ON g.ref = e.grant_ref
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
-         AND (e.noted_at < ${eventsBefore} OR e.epoch <> g.epoch
+         AND (e.noted_at < ${eventsBefore} OR e.epoch <> g.epoch OR e.history_revision <> g.history_revision
            OR (g.state = 'closed' AND (g.reason = ANY(${[...PURGED_REASONS]}::text[])
-             OR g.closed_at < ${closedBefore}
-             OR NOT EXISTS (SELECT 1 FROM conditions.peer_event r WHERE r.grant_ref = g.ref))))
-       LIMIT ${batch})`;
-  // Do not turn a bounded grant deletion into an unbounded cascade.
+             OR g.closed_at < ${closedBefore})))
+       LIMIT ${batch} FOR UPDATE OF e SKIP LOCKED))`,
+  );
+  // Keep the erasure cursor until the last control page, even if an earlier
+  // page erased every body. Never cascade an unbounded set of children.
   const grants = await sql`
     DELETE FROM conditions.peer_grant WHERE ref = ANY(ARRAY(
       SELECT ref FROM conditions.peer_grant g
        WHERE g.state = 'closed' AND (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
+         AND (g.controls_pending IS NOT TRUE OR g.closed_at < ${closedBefore})
          AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = g.ref)
          AND NOT EXISTS (SELECT 1 FROM conditions.peer_mark m WHERE m.grant_ref = g.ref)
          AND NOT EXISTS (SELECT 1 FROM conditions.peer_event e WHERE e.grant_ref = g.ref)
          AND NOT EXISTS (SELECT 1 FROM conditions.peer_event_gap e WHERE e.grant_ref = g.ref)
-       LIMIT ${batch}))`;
+       LIMIT ${batch} FOR UPDATE OF g SKIP LOCKED))`;
   total.grants = grants.count;
   return total;
 }

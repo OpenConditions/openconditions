@@ -454,7 +454,7 @@ export class PeerPull {
     return Math.max(this.#checking ? 250 : 0, Math.max(this.#suspendedUntil, next) - this.#clock());
   }
 
-  /** Deletes at once what nothing may be kept of: a grant whose rights are gone, or that nobody tells of erasures. */
+  /** Start one cleanup batch promptly. Periodic upkeep drains any remainder. */
   #disposal = false;
   async #dispose(peer: PeerRecord): Promise<void> {
     if (!this.#disposal) return;
@@ -514,9 +514,9 @@ export class PeerPull {
       restrictedRevision,
       this.wanted,
     );
-    this.#disposal ||= answer.value.results.some(
-      (r) => "refused" in r && r.withdrawnThrough !== undefined,
-    );
+    this.#disposal ||=
+      outcomes.some((outcome) => outcome.status === "replaced") ||
+      answer.value.results.some((r) => "refused" in r && r.withdrawnThrough !== undefined);
     const now = this.#clock();
     this.#renewAt = now + RENEW_MS;
     // A local revision or history fence can invalidate the whole negotiation.

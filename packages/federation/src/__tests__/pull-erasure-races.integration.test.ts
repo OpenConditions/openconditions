@@ -9,7 +9,9 @@ import {
   landEventsPage,
   landPushedPage,
   nextPageRequest,
+  reclaimReceived,
   switchAuthority,
+  takeChecks,
 } from "../receive/index.js";
 import {
   A,
@@ -143,13 +145,7 @@ const nothingLeft = async () => {
   ).toEqual([]);
 };
 
-it("fences in-flight data through the last control page and resumes from the committed cursor", async () => {
-  await exchange.round();
-  const visible = () => b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`;
-  expect(await visible()).toHaveLength(2);
-  const current = await exchange.fetchPage(EVENTS);
-  if (!current.answer.ok) throw new Error("refused");
-  const events = await fetchEvents();
+async function advertiseErasures() {
   for (const local of ["one", "two"]) {
     await eraseRecordWithOrigins(
       a.sql,
@@ -158,6 +154,29 @@ it("fences in-flight data through the last control page and resumes from the com
     );
   }
   expect((await exchange.check()).due).toMatchObject([{ controls: true, walk: true }]);
+}
+
+async function landFirstErasure() {
+  const grant = await exchange.grant(EVENTS);
+  const request = controlsRequest(exchange.receiver, grant);
+  const first = await readControls(exchange.publisher, B, request, 1);
+  if (!first.ok || !first.value.more) throw new Error("expected two control pages");
+  expect(await landControlsPage(exchange.receiver, grant, request, first.value)).toMatchObject({
+    status: "landed",
+  });
+  return first.value.through;
+}
+
+it("fences in-flight data through the last control page and resumes from the committed cursor", async () => {
+  await exchange.round();
+  const visible = () => b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`;
+  expect(await visible()).toHaveLength(2);
+  const current = await exchange.fetchPage(EVENTS);
+  if (!current.answer.ok) throw new Error("refused");
+  const events = await fetchEvents();
+  await advertiseErasures();
+  // An advertisement does not identify a current record to remove yet.
+  expect((await shown(b, "situation", clock.now)).size).toBe(2);
   const blocked = async () => {
     expect(await visible()).toEqual([]);
     expect(await nextPageRequest(exchange.receiver, await exchange.grant(EVENTS))).toBeUndefined();
@@ -168,20 +187,21 @@ it("fences in-flight data through the last control page and resumes from the com
     });
   };
   await blocked();
-  const grant = await exchange.grant(EVENTS);
-  const request = controlsRequest(exchange.receiver, grant);
-  const first = await readControls(exchange.publisher, B, request, 1);
-  if (!first.ok || !first.value.more) throw new Error("expected two control pages");
-  expect(await landControlsPage(exchange.receiver, grant, request, first.value)).toMatchObject({
-    status: "landed",
-  });
+  const through = await landFirstErasure();
   expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(1);
   exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
   await blocked();
-  expect(controlsRequest(exchange.receiver, await exchange.grant(EVENTS)).after).toEqual(
-    first.value.through,
-  );
-  expect((await exchange.check()).due).toMatchObject([{ controls: true }]);
+  expect(controlsRequest(exchange.receiver, await exchange.grant(EVENTS)).after).toEqual(through);
+  const { due, answer } = await exchange.check();
+  expect(due).toMatchObject([{ controls: true }]);
+  // A second check cannot substitute for landing the end of the backlog.
+  expect(
+    await takeChecks(exchange.receiver, await exchange.grants(), {
+      ...answer,
+      results: answer.results.map((result) => ({ ...result, controls: false })),
+    }),
+  ).toMatchObject([{ controls: true }]);
+  await blocked();
   const [last] = await exchange.controls();
   expect(last?.page.more).toBe(false);
   expect(last?.page.controls).toHaveLength(1);
@@ -194,6 +214,20 @@ it("fences in-flight data through the last control page and resumes from the com
   await exchange.walk(EVENTS);
   expect(await visible()).toEqual([]);
   expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
+});
+
+it("keeps a closed grant's unfinished control cursor when there are no bodies to retain", async () => {
+  await advertiseErasures();
+  const through = await landFirstErasure();
+  await exchange.ask([]);
+  expect((await reclaimReceived(b.sql, { now: clock.now })).grants).toBe(0);
+  exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+  await exchange.ask([{ source: EVENTS, coverage: { situation: "events" } }]);
+  const renewed = await exchange.grant(EVENTS);
+  expect(controlsRequest(exchange.receiver, renewed).after).toEqual(through);
+  expect(await nextPageRequest(exchange.receiver, renewed)).toBeUndefined();
+  expect((await exchange.controls())[0]?.page.controls).toHaveLength(1);
+  await exchange.walk(EVENTS);
 });
 
 it("keeps a record out of a page that lands while it is erased here", async () => {
@@ -473,6 +507,41 @@ it.each(["feature", "observation"] as const)(
     ).toEqual([]);
   },
 );
+
+it("quarantines only dependent event bodies on an unknown erasure until authorized replay", async () => {
+  const link = closure("link", clock.now, {
+    relations: [{ ref: { class: "situation", id: ERASED }, relation: "related" }],
+  });
+  await poll(a, EVENTS, clock.advance(1), { situations: [link] });
+  await exchange.round();
+  const grant = await exchange.grant(EVENTS);
+  const linked = () =>
+    b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE record_id LIKE '%:link'`;
+  expect(await linked()).toHaveLength(1);
+  const entry = {
+    sourceId: EVENTS,
+    sourceEpoch: grant.epoch,
+    version: (grant.event_version ?? 0) + 1,
+    operation: "erase",
+    recordClass: "situation",
+    position: 100001,
+  };
+  await landPushedPage(exchange.receiver, A, { orderedItems: [entry] });
+  expect((await exchange.grant(EVENTS)).event_version).toBeNull();
+  await exchange.walk(EVENTS);
+  expect(await linked()).toEqual([]);
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE operation = 'delete'`,
+  ).toHaveLength(2);
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:link'`,
+  ).toHaveLength(1);
+  await exchange.events(EVENTS);
+  expect(await linked()).toHaveLength(1);
+  expect((await reclaimReceived(b.sql, { now: clock.now, batch: 1 })).events).toBe(1);
+  expect(await linked()).toHaveLength(1);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`).toHaveLength(5);
+});
 
 it("holds a readings-only scope on an unknown feature erase until a fresh baseline", async () => {
   await poll(a, FLOW, clock.now, {

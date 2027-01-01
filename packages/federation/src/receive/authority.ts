@@ -50,8 +50,11 @@ export async function closeGrants(
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'closed', reason = ${reason}, closed_at = COALESCE(closed_at, ${now}), walk = NULL,
+           history_revision = history_revision + ${purge ? 1 : 0},
+           mark_revision = mark_revision + ${purge ? 1 : 0},
            event_version = CASE WHEN NOT ${purge} THEN event_version END,
            event_ordinal = CASE WHEN NOT ${purge} THEN event_ordinal END,
+           control_revision = control_revision + ${resetControls ? 1 : 0},
            controls_pending = CASE WHEN ${resetControls} THEN false ELSE controls_pending END,
            control_version = CASE WHEN NOT ${resetControls} THEN control_version END,
            control_ordinal = CASE WHEN NOT ${resetControls} THEN control_ordinal END

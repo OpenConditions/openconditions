@@ -456,6 +456,7 @@ CREATE FUNCTION "conditions".reset_received(at timestamptz) RETURNS void LANGUAG
     closed_at = COALESCE(closed_at, at), baseline = baseline + 1,
     walk = NULL, base = NULL, base_version = NULL, base_at = NULL, missing = '{}',
     event_version = NULL, event_ordinal = NULL, control_version = NULL, control_ordinal = NULL,
+    history_revision = history_revision + 1, mark_revision = mark_revision + 1,
     controls_pending = false, control_revision = control_revision + 1,
     polled_at = NULL, readings_until = NULL, records_until = NULL, offers_until = NULL,
     received_version = 0, deadline_at = NULL, boundary_at = NULL
@@ -618,22 +619,16 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
          AND s.withheld && ARRAY['read', purpose])
 $$;
 --> statement-breakpoint
--- Retention applies to every name chosen here, including a name added
--- after a release. Lock the grants before removing history so an event page
--- cannot land between clearing the cursor and deleting its bodies.
+-- Fence history under every local name, including aliases added after a
+-- release. Reclamation can continue after a new replay has started.
 CREATE FUNCTION "conditions".discard_forbidden_events(src text) RETURNS void LANGUAGE sql AS $$
-  WITH lost AS (
-    UPDATE conditions.peer_grant g SET event_version = NULL, event_ordinal = NULL
-     WHERE (g.source_id = src OR EXISTS (
-       SELECT FROM conditions.source_authority a
-       JOIN conditions.source_authority b USING (logical_id)
-       WHERE a.source_id = src AND b.source_id = g.source_id))
-       AND NOT conditions.peer_source_allows(g.source_id, 'keep')
-    RETURNING g.ref
-  ), gaps AS (
-    DELETE FROM conditions.peer_event_gap WHERE grant_ref IN (SELECT ref FROM lost)
-  )
-  DELETE FROM conditions.peer_event WHERE grant_ref IN (SELECT ref FROM lost)
+  UPDATE conditions.peer_grant g
+     SET history_revision = history_revision + 1, event_version = NULL, event_ordinal = NULL
+   WHERE (g.source_id = src OR EXISTS (
+     SELECT FROM conditions.source_authority a
+     JOIN conditions.source_authority b USING (logical_id)
+     WHERE a.source_id = src AND b.source_id = g.source_id))
+     AND NOT conditions.peer_source_allows(g.source_id, 'keep')
 $$;
 --> statement-breakpoint
 -- Close the old grant synchronously, including grants under other local
@@ -687,8 +682,7 @@ LANGUAGE sql STABLE AS $$
   SELECT g.ref, g.origin, g.source_id, g.epoch, g.baseline, g.expires_at, g.readings_until, g.offers_until,
          g.records_until
     FROM "conditions".peer_grant g
-   WHERE g.state = 'current' AND g.controls_pending IS FALSE
-     AND g.expires_at > GREATEST(at, "conditions".trusted_now())
+   WHERE g.state = 'current' AND g.expires_at > GREATEST(at, "conditions".trusted_now())
      AND NOT "conditions".instance_is_held()
      AND "conditions".peer_source_allows(g.source_id, purpose)
      AND COALESCE(g.terms -> 'uses', '["display"]') ? use
@@ -804,13 +798,15 @@ LANGUAGE sql STABLE AS $$
     FROM "conditions".peer_records(at, use, purpose) p WHERE p.class = 'offer'
 $$;
 --> statement-breakpoint
--- History has the same current authorization as display, plus retention.
+-- History also needs retention and the end of any advertised erasure backlog.
 -- Grant a reader EXECUTE on these functions alone, never the underlying tables.
 CREATE FUNCTION "conditions".peer_events(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS SETOF "conditions".peer_event LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $$
   SELECT e.* FROM conditions.peer_grants_in_force(at, use, purpose) g
+    JOIN conditions.peer_grant h ON h.ref = g.ref AND h.controls_pending IS FALSE
     JOIN conditions.peer_event e ON e.grant_ref = g.ref AND e.epoch = g.epoch
+      AND e.history_revision = h.history_revision AND e.dependency_revision IN (0, h.dependency_revision)
    WHERE conditions.peer_source_allows(g.source_id, 'keep')
      AND e.journalled_at >= conditions.trusted_now() - interval '37 days'
      AND (e.record #>> '{provenance,origin}' IS DISTINCT FROM 'derived'
@@ -824,7 +820,9 @@ CREATE FUNCTION "conditions".peer_event_gaps(at timestamptz, use text DEFAULT 'd
 RETURNS SETOF "conditions".peer_event_gap LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $$
   SELECT e.* FROM conditions.peer_grants_in_force(at, use, purpose) g
+    JOIN conditions.peer_grant h ON h.ref = g.ref AND h.controls_pending IS FALSE
     JOIN conditions.peer_event_gap e ON e.grant_ref = g.ref AND e.epoch = g.epoch
+      AND e.history_revision = h.history_revision
    WHERE conditions.peer_source_allows(g.source_id, 'keep')
 $$;
 --> statement-breakpoint
