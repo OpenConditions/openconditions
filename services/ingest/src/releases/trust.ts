@@ -14,7 +14,7 @@ import { BaseFetcher, Updater } from "tuf-js";
 import { DownloadHTTPError } from "tuf-js/dist/error.js";
 import { z } from "zod";
 import type { Bundle } from "./bundle.js";
-import { assertContent, type ReleaseVoucher, readPlainFile } from "./release.js";
+import { assertContent, type ReleaseVoucher, readPlainFile } from "./content.js";
 
 /**
  * Who may publish importers. The checks a client of signed metadata has to make

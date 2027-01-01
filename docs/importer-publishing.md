@@ -35,7 +35,7 @@ One owner makes the release key and the timestamp key the same way. In a clean c
 
 ```bash
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm turbo run build --filter=@openconditions/importer-contract... --filter=@openconditions/model...
+pnpm turbo run build --filter=@openconditions/importer-contract --filter=@openconditions/model
 tool() { pnpm --silent --filter @openconditions/ingest run importer-release "$@"; }
 root="$PWD/services/ingest/trust/1.root.json"
 tool create-root --publisher "OpenConditions" --version 1 --threshold 2 \
@@ -91,7 +91,7 @@ For a restore that needs a particular digest in one file, get the [current branc
 
 ```bash
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm turbo run build --filter=@openconditions/importer-contract... --filter=@openconditions/model...
+pnpm turbo run build --filter=@openconditions/importer-contract --filter=@openconditions/model
 pnpm --silent --filter @openconditions/ingest run importer-release offline \
   "$transfer/openconditions-importers.bundle" \
   --archive "$transfer/openconditions-importers-12.bundle" \
