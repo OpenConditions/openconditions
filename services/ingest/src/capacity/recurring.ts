@@ -1,30 +1,39 @@
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { answerKeys, requestDigest } from "../acquisition/execution.js";
 import type { Transfers } from "../authority/spent.js";
 import type { PollCosts, Spread } from "./measured.js";
 import type { TrialSample } from "./sizing.js";
 
-/** Peaks of different endpoints can occur on different polls. */
-function rolePeaks(readings: Transfers["byRole"][]): Transfers["byRole"] {
-  const peaks: Transfers["byRole"] = Object.create(null);
-  for (const reading of readings)
-    for (const [role, part] of Object.entries(reading)) {
-      const prior = peaks[role];
-      peaks[role] = prior
-        ? {
-            cadenceSec: Math.min(part.cadenceSec, prior.cadenceSec),
-            requests: Math.max(part.requests, prior.requests),
-            bytes: Math.max(part.bytes, prior.bytes),
-          }
-        : part;
-    }
-  return peaks;
-}
-
-export function transferPeaks(current: Transfers, prior?: Transfers): Transfers {
+/**
+ * A replacement reader must measure its own work. The transfers of unchanged
+ * inputs still count, even across a new review of a different endpoint.
+ */
+export function transferPeaks(
+  feed: CatalogFeed,
+  current: Transfers,
+  prior?: TrialSample,
+): Transfers {
   if (!prior) return current;
+  const byRole = { ...current.byRole };
+  const keys = answerKeys(feed);
+  for (const [role, before] of Object.entries(prior.transfers.byRole)) {
+    if (keys[role] !== before.key) continue;
+    const part = current.byRole[role];
+    byRole[role] = part
+      ? {
+          key: part.key,
+          cadenceSec: Math.min(part.cadenceSec, before.cadenceSec),
+          requests: Math.max(part.requests, before.requests),
+          bytes: Math.max(part.bytes, before.bytes),
+        }
+      : before;
+  }
+  // Common work cannot be attributed to an individual endpoint.
+  const common = prior.requestDigest === requestDigest(feed) ? prior.transfers : undefined;
   return {
-    commonBytes: Math.max(current.commonBytes, prior.commonBytes),
-    commonRequests: Math.max(current.commonRequests, prior.commonRequests),
-    byRole: rolePeaks([current.byRole, prior.byRole]),
+    commonBytes: Math.max(current.commonBytes, common?.commonBytes ?? 0),
+    commonRequests: Math.max(current.commonRequests, common?.commonRequests ?? 0),
+    byRole,
   };
 }
 
@@ -37,9 +46,9 @@ export function recurringCosts(
   measured?: PollCosts,
   sample?: TrialSample,
   schedule?: string | null,
+  transfers = sample?.transfers,
 ) {
   const runs = 86400 / cadenceSec;
-  const transfers = sample?.transfers;
   const roles = new Set([
     ...Object.keys(measured?.byRole ?? {}),
     ...Object.keys(transfers?.byRole ?? {}),
@@ -58,8 +67,11 @@ export function recurringCosts(
     let expected = common && common.mean * runs;
     let high = shared * runs;
     for (const role of roles) {
-      const observed = measured?.byRole?.[role];
+      if (intervals.size && !intervals.has(role)) continue;
       const qualified = transfers?.byRole[role];
+      const recent = measured?.byRole?.[role];
+      // During promotion the window can still end with the old request.
+      const observed = qualified && recent?.key !== qualified.key ? undefined : recent;
       const interval =
         intervals.get(role) ?? observed?.cadenceSec ?? qualified?.cadenceSec ?? cadenceSec;
       const rate = 86400 / interval;
@@ -74,7 +86,7 @@ export function recurringCosts(
     downloads: transfer(
       "bytes",
       measured?.commonBytes ?? measured?.receivedBytes,
-      transfers?.commonBytes ?? sample?.bytes,
+      transfers?.commonBytes,
     ),
     requests: transfer(
       "requests",

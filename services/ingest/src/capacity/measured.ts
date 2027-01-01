@@ -203,8 +203,9 @@ export function observedRoles(readings: Transfers["byRole"][], polls: number) {
   for (const reading of readings) {
     for (const [role, part] of Object.entries(reading)) {
       const group = groups.get(role);
-      if (group) group.push(part);
-      else groups.set(role, [part]);
+      // Newest first. A replacement URL or account starts its own range.
+      if (!group) groups.set(role, [part]);
+      else if (group[0].key === part.key) group.push(part);
     }
   }
   return Object.fromEntries(
@@ -217,11 +218,12 @@ export function observedRoles(readings: Transfers["byRole"][], polls: number) {
       return [
         role,
         {
+          key: parts[0].key,
           cadenceSec: parts[0].cadenceSec,
           bytes: spread(parts.map((p) => p.bytes)),
           requests: spread(parts.map((p) => p.requests)),
         },
-      ];
+      ] as const;
     }),
   );
 }

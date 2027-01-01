@@ -47,7 +47,7 @@ async function claim(
   if (typeof bytes === "number") receive(bytes);
   else {
     for (const [name, size] of Object.entries(bytes)) {
-      const complete = beginTransfer(spent, name, feed.endpoints[name]!.cadenceSec);
+      const complete = beginTransfer(spent, feed, name);
       receive(size);
       complete();
     }
@@ -175,7 +175,7 @@ it("allows only one role to qualify when the remaining budget fits either trial"
 it("keeps the cold transfer for recovery but charges a station table at its own cadence", async () => {
   const feed = repoFeed("fi-fintraffic-flow");
   const poll = await claim(feed, 100);
-  const complete = beginTransfer(poll.spent, "sites", feed.endpoints["sites"]!.cadenceSec);
+  const complete = beginTransfer(poll.spent, feed, "sites");
   poll.receive(900);
   complete();
   await poll.publish();
@@ -241,4 +241,29 @@ it("reprices IRVE once per endpoint in preview and admission through both change
   await (await claim(daily, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
   await syncSources(sql, [feed]);
   await expect(claim(feed, { status: 0 })).rejects.toThrow("daily budget");
+});
+
+it("replaces only the moved endpoint's peak and still charges both retained bodies after pruning", async () => {
+  const { sql } = db;
+  const feed = repoFeed("fr-irve-charging");
+  const status = { ...feed.endpoints["status"]!, url: "https://example.org/status" };
+  const moved = { ...feed, endpoints: { ...feed.endpoints, status } };
+  await (await claim(feed, { main: 10_000, status: 800, tariffs: 2500 })).publish();
+  await sql`UPDATE conditions.source_approval SET epoch=epoch+1 WHERE source_id=${feed.id}`;
+  // The new status fits at 144 x 100 plus both daily files. Its predecessor would not.
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"downloadPerDay":26900}'`;
+  await (await claim(moved, { status: 100 })).publish();
+  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  await (await claim(moved, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
+  const larger = await claim(moved, { main: 10_001, status: 0, tariffs: 0 });
+  await expect(larger.publish()).rejects.toThrow("daily budget");
+});
+
+it("keeps an unknown transfer from passing a download limit despite earlier measured peaks", async () => {
+  const feed = repoFeed("fr-irve-charging");
+  await (await claim(feed, { main: 10_000, status: 100, tariffs: 2500 })).publish();
+  const next = await claim(feed, { status: 0 });
+  next.spent.unmeasured = true;
+  await expect(next.publish()).rejects.toThrow("transfer telemetry is missing");
+  await expect(claim(feed, { status: 0 })).rejects.toThrow("transfer telemetry is missing");
 });

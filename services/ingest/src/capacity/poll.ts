@@ -349,7 +349,7 @@ export async function pollSpace(
         const { cpuMs } = after;
         const reading: TrialSample = {
           requestDigest: requestDigest(feed),
-          transfers: transferPeaks(transfersOf(spent), transfer?.transfers),
+          transfers: transferPeaks(feed, transfersOf(spent), previous?.sample),
           growthBytes,
           coldBytes: transfer?.coldBytes ?? spent.receivedBytes,
           bytes: Math.max(transfer?.bytes ?? 0, spent.receivedBytes),

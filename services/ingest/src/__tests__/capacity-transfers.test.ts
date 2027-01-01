@@ -1,6 +1,6 @@
 import { type CatalogFeed, createFetchState } from "@openconditions/ingest-framework";
 import { expect, it } from "vitest";
-import { requestDigest, scheduleKey } from "../acquisition/execution.js";
+import { readAs, requestDigest, scheduleKey } from "../acquisition/execution.js";
 import { beginTransfer, spentBy, transfersOf } from "../authority/spent.js";
 import { observedRoles } from "../capacity/measured.js";
 import { recurringCosts, transferPeaks } from "../capacity/recurring.js";
@@ -62,11 +62,12 @@ function worker() {
     });
     if (result.status === "fetched") result.acceptFetch("fixture");
     else expect(result.result.outcome).toBe("validated_unchanged");
+    const transfer = prior?.requestDigest === requestDigest(src) ? prior : undefined;
     return {
       requestDigest: requestDigest(src),
-      transfers: transferPeaks(transfersOf(spent), prior?.transfers),
-      coldBytes: prior?.coldBytes ?? spent.receivedBytes,
-      bytes: Math.max(prior?.bytes ?? 0, spent.receivedBytes),
+      transfers: transferPeaks(src, transfersOf(spent), prior),
+      coldBytes: transfer?.coldBytes ?? spent.receivedBytes,
+      bytes: Math.max(transfer?.bytes ?? 0, spent.receivedBytes),
       growthBytes: 0,
       wal: 100,
       outputs: 1,
@@ -127,16 +128,46 @@ it("reprices the rolling range without treating full bodies as average 304 traff
 
 it("charges retries with their successful endpoint and failed work at every poll", () => {
   const spent = spentBy(stubPermit(feed.id));
-  const complete = beginTransfer(spent, "main", 86_400);
+  const complete = beginTransfer(spent, feed, "main");
   spent.requests += 2;
   spent.receivedBytes += 5000;
   complete();
   // This attempt stopped before finishing tariffs.
-  beginTransfer(spent, "tariffs", 86_400);
+  beginTransfer(spent, feed, "tariffs");
   spent.requests++;
   spent.receivedBytes += 100;
   const { byRole, commonBytes, commonRequests } = transfersOf(spent);
   expect(commonBytes).toBe(100);
   expect(commonRequests).toBe(1);
   expect(byRole["main"]).toMatchObject({ requests: 2, bytes: 5000 });
+});
+
+it("reprices only the replacement status file through held daily inputs and later 304s", async () => {
+  const poll = worker();
+  const first = await poll(feed, bodies);
+  const status = { ...feed.endpoints["status"]!, url: "https://example.org/irve-status" };
+  const moved = { ...feed, endpoints: { ...feed.endpoints, status } };
+  const replaced = await poll(moved, { status: 500 }, first);
+  expect(costs(moved, replaced)).toEqual([146, 182_000]);
+  const unchanged = await poll(moved, { main: 0, status: 0, tariffs: 0 }, replaced);
+  expect(costs(moved, unchanged)).toEqual([146, 182_000]);
+  const larger = await poll(moved, { main: 200_000, status: 0, tariffs: 0 }, unchanged);
+  expect(costs(moved, larger)).toEqual([146, 282_000]);
+});
+
+it("discards the previous account's peaks in qualification and recent history", async () => {
+  const first = await worker()(feed, bodies);
+  const other = readAs(feed, { publisher: 2 });
+  const next = await worker()(other, { main: 300, status: 50, tariffs: 100 }, first);
+  expect(costs(other, next)).toEqual([146, 7600]);
+  const window = {
+    polls: 2,
+    commonBytes: { low: 0, mean: 0, high: 0 },
+    commonRequests: { low: 0, mean: 0, high: 0 },
+    byRole: observedRoles([next.transfers.byRole, first.transfers.byRole], 2),
+  };
+  expect(recurringCosts(600, window, undefined, scheduleKey(other)).downloads?.high).toBe(7600);
+  // Admission sees the new reading before the poll closing it joins the window.
+  const history = { ...window, byRole: observedRoles([first.transfers.byRole], 1) };
+  expect(recurringCosts(600, history, next, scheduleKey(other)).downloads?.high).toBe(7600);
 });

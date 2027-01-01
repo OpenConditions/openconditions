@@ -1,4 +1,6 @@
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { answerKeys } from "../acquisition/execution.js";
 import type { AttemptTerminal, WorkPermit } from "./permit.js";
 
 /**
@@ -42,6 +44,8 @@ export function spentBy(permit: WorkPermit): Spent {
 
 /** One endpoint, including every page, token and retry made while loading it. */
 export interface RoleTransfer {
+  /** The same resource, representation and account as the retained answer. */
+  key: string;
   cadenceSec: number;
   requests: number;
   bytes: number;
@@ -54,13 +58,15 @@ export interface Transfers {
 }
 
 /** Roles run in sequence. Leave a failed role on the fast cadence because it remains due. */
-export function beginTransfer(spent: Spent, role: string, cadenceSec: number) {
+export function beginTransfer(spent: Spent, feed: CatalogFeed, role: string) {
   const { requests, receivedBytes } = spent;
   return () => {
-    if (spent.requests === requests) return;
+    const key = answerKeys(feed)[role];
+    if (!key || spent.requests === requests) return;
     spent.byRole ??= Object.create(null) as Transfers["byRole"];
     spent.byRole[role] = {
-      cadenceSec,
+      key,
+      cadenceSec: feed.endpoints[role]?.cadenceSec ?? feed.cadenceSec,
       requests: spent.requests - requests,
       bytes: spent.receivedBytes - receivedBytes,
     };

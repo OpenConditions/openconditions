@@ -461,7 +461,7 @@ async function runAttempt(
     if (endpoint.decoder === undefined) continue;
     const received =
       src.rawRetention !== "none" && src.rights.retention !== false
-        ? beginTransfer(spentBy(attempt.permit), role, endpoint.cadenceSec)
+        ? beginTransfer(spentBy(attempt.permit), src, role)
         : undefined;
     const table = await loadReference(
       src,
@@ -542,11 +542,7 @@ async function runAttempt(
     };
     let body: HeldDocument;
     try {
-      const received = beginTransfer(
-        spentBy(attempt.permit),
-        "main",
-        src.endpoints["main"]?.cadenceSec ?? src.cadenceSec,
-      );
+      const received = beginTransfer(spentBy(attempt.permit), src, "main");
       body = await fetchStreamedBody(
         src,
         bodyStreamFrom(fetchFor("main"), redact),

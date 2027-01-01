@@ -1,7 +1,13 @@
 import { type Lane, type LeftOut, leftOut, plannedBy } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
-import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
+import {
+  answerKeys,
+  executionDigest,
+  requestDigest,
+  scheduleKey,
+  scheduleOf,
+} from "../acquisition/execution.js";
 import { factsOf, slotOf } from "../domains.js";
 import { type LaneLayout, laneOf } from "../importers/lanes.js";
 import { type Capacity, reserveOf } from "./limits.js";
@@ -347,11 +353,22 @@ export function feedCost(
       ? prior
       : undefined;
   const sample = trial?.sample;
-  const costs = recurringCosts(schedule.cadenceSec, measured, sample, scheduleKey(feed));
+  // A new reader can use prior transfer sizes without inheriting qualification.
+  // A changed request has no measured range until the new endpoint answers.
+  const requests = requestDigest(feed);
+  const known = prior?.sample?.requestDigest === requests ? prior.sample.transfers : undefined;
+  const changed =
+    !known &&
+    ((now && requestDigest(now) !== requests) ||
+      (prior?.sample && prior.sample.requestDigest !== requests) ||
+      Object.entries(measured?.byRole ?? {}).some(
+        ([role, part]) => answerKeys(feed)[role] !== part.key,
+      ));
+  const costs = recurringCosts(schedule.cadenceSec, measured, sample, scheduleKey(feed), known);
   const transfers = (
     range: ReturnType<typeof recurringCosts>["downloads"],
     declared: Amount,
-  ): Amount => (polled && range ? { ...range, basis: "measured" } : declared);
+  ): Amount => (polled && !changed && range ? { ...range, basis: "measured" } : declared);
   const databaseWritesPerDay = { ...(polled ? writesPerDay(feed, now, measured, ctx) : UNKNOWN) };
   if (polled && costs.wal !== undefined && !adds(feed, now)) {
     databaseWritesPerDay.high = costs.wal * pollsPerDay(feed);

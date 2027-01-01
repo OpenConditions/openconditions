@@ -10,8 +10,10 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
-import { readBy, scheduleKey } from "../acquisition/execution.js";
+import { readAs, readBy, scheduleKey } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
+import { readPollCosts } from "../capacity/measured.js";
+import { recurringCosts } from "../capacity/recurring.js";
 import { qualifications } from "../capacity/telemetry.js";
 import { FeedJob, type FeedMemory } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
@@ -147,8 +149,8 @@ it.each([900, 1800])(
     const primary = await worker(feed, "primary");
     expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
     const cold = (await qualification())!.sample!;
-    expect(cold.transfers!.byRole["main"]!.bytes).toBeGreaterThan(0);
-    expect(cold.transfers!.byRole["tariffs"]!.bytes).toBeGreaterThan(0);
+    expect(cold.transfers.byRole["main"]!.bytes).toBeGreaterThan(0);
+    expect(cold.transfers.byRole["tariffs"]!.bytes).toBeGreaterThan(0);
     const edited = permitAcquisition(
       withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status } }),
     );
@@ -216,4 +218,48 @@ it("waits through a cold worker move and restart, then qualifies without another
   expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy" });
   expect(await restarted.tick(87_000)).toMatchObject({ outcome: "validated_unchanged" });
   expect(restarted.calls.slice(3)).toEqual(['status "status"']);
+}, 60_000);
+
+it("keeps daily IRVE costs across a reviewed status move, but sends all inputs for another account", async () => {
+  const { sql } = db;
+  const first = await worker(feed, "primary");
+  expect(await first.tick(0)).toMatchObject({ outcome: "changed" });
+  const cold = (await qualification())!.sample!;
+  const main = cold.transfers.byRole["main"]!;
+  const tariffs = cold.transfers.byRole["tariffs"]!;
+  const status = { ...feed.endpoints["status"]!, url: "https://example.org/irve-status" };
+  const moved = { ...feed, endpoints: { ...feed.endpoints, status } };
+  // Reflect the approval epoch change as well as the new execution.
+  await sql`UPDATE conditions.source_approval SET epoch=epoch+1 WHERE source_id=${feed.id}`;
+  const next = await worker(moved, "primary", {
+    memory: first.job.retire("status moved"),
+    fetchState: first.fetchState,
+  });
+  expect(await next.tick(600)).toMatchObject({ outcome: "changed" });
+  expect(next.calls).toEqual(["status"]);
+  expect(next.states).toEqual(["running"]);
+  const replaced = (await qualification())!.sample!;
+  expect(replaced.transfers.byRole).toMatchObject({ main, tariffs });
+  expect(replaced.transfers.byRole["status"]!.key).not.toBe(cold.transfers.byRole["status"]!.key);
+  expect(replaced.coldBytes).toBe(replaced.transfers.byRole["status"]!.bytes);
+
+  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  expect(await next.tick(86_400)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(next.calls.slice(1)).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
+  const history = (await readPollCosts(sql, [feed.id])).get(feed.id)!;
+  expect(history.receivedBytes?.high).toBe(0);
+  const updated = (await qualification())!.sample!;
+  const costs = recurringCosts(moved.cadenceSec, history, updated, scheduleKey(moved));
+  expect(costs.downloads?.high).toBe(main.bytes + tariffs.bytes + 144 * replaced.coldBytes);
+  expect(costs.requests?.high).toBe(146);
+
+  const other = await worker(permitAcquisition(readAs(moved, { publisher: 2 })), "primary", {
+    memory: next.job.retire("account changed"),
+    fetchState: next.fetchState,
+  });
+  expect(await other.tick(87_000)).toMatchObject({ outcome: "changed" });
+  expect(other.calls).toEqual(["main", "status", "tariffs"]);
+  const refreshed = (await qualification())!.sample!;
+  for (const [name, part] of Object.entries(updated.transfers.byRole))
+    expect(refreshed.transfers.byRole[name]!.key).not.toBe(part.key);
 }, 60_000);

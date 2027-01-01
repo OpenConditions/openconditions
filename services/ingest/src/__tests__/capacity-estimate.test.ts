@@ -1,6 +1,13 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
-import { executionDigest, requestDigest, scheduleKey } from "../acquisition/execution.js";
+import {
+  answerKeys,
+  executionDigest,
+  readAs,
+  readBy,
+  requestDigest,
+  scheduleKey,
+} from "../acquisition/execution.js";
 import {
   type EstimateContext,
   estimateCapacity,
@@ -89,14 +96,33 @@ describe("what a feed takes to run", () => {
               commonBytes: 0,
               commonRequests: 0,
               byRole: {
-                status: { bytes: 100, requests: 1, cadenceSec: 600 },
-                main: { bytes: 133_000, requests: 1, cadenceSec: 86400 },
-                tariffs: { bytes: 19_000, requests: 1, cadenceSec: 86400 },
+                status: {
+                  key: answerKeys(feed)["status"]!,
+                  bytes: 100,
+                  requests: 1,
+                  cadenceSec: 600,
+                },
+                main: {
+                  key: answerKeys(feed)["main"]!,
+                  bytes: 133_000,
+                  requests: 1,
+                  cadenceSec: 86400,
+                },
+                tariffs: {
+                  key: answerKeys(feed)["tariffs"]!,
+                  bytes: 19_000,
+                  requests: 1,
+                  cadenceSec: 86400,
+                },
               },
             },
           },
         },
       };
+      const replacement = feedCost(readBy(edited, "replacement"), feed, history, ROWS, ctx());
+      expect(replacement.qualification).toBe("required");
+      expect(replacement.recoveryBytes.basis).toBe("unknown");
+      expect(replacement.downloadPerDay.high).toBe(152_000 + 100 * (86400 / status));
       const cost = feedCost(edited, feed, history, ROWS, ctx());
       expect(cost.qualification).toBe("qualified");
       expect(cost.recoveryBytes.expected).toBe(152_100);
@@ -325,7 +351,9 @@ it("prices a six-hour reference separately from the five-minute poll and retains
   const transfers = {
     commonBytes: 100,
     commonRequests: 2,
-    byRole: { sites: { bytes: 900, requests: 1, cadenceSec: 21600 } },
+    byRole: {
+      sites: { key: answerKeys(feed)["sites"]!, bytes: 900, requests: 1, cadenceSec: 21600 },
+    },
   };
   const measure: FeedMeasured = {
     ...MEASURED,
@@ -398,4 +426,12 @@ it("keeps a missing transfer unknown and warns about the tightest account allowa
   expect(costs.warnings).toContainEqual(
     expect.objectContaining({ code: "over_budget", feed: src.id }),
   );
+});
+
+it("cannot price a new account from the previous account's transfer window", () => {
+  const feed = repoFeed("fr-irve-charging");
+  const other = readAs(feed, { publisher: 2 });
+  const price = feedCost(other, feed, MEASURED, ROWS, ctx());
+  expect(price.downloadPerDay.basis).toBe("unknown");
+  expect(price.requestsPerDay).toMatchObject({ basis: "declared", high: 146 });
 });
