@@ -1,6 +1,7 @@
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
+import { readOutbox, wirePage } from "../outbox.js";
 import { readChecks } from "../publish/index.js";
 import { checksRequest, landPushedPage, takeChecks } from "../receive/index.js";
 import {
@@ -302,10 +303,12 @@ it("resolves a subscription exit independently for narrow and broad current gran
   const base = (await exchange.grant(EVENTS)).base_version!;
   await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 4.8 })] });
   const earlier = await pushed(base);
+  const filter = { bbox: [4.7, 52.2, 5.1, 52.5] as [number, number, number, number] };
+  const { highWaterMark: after } = await readOutbox(a.sql, { filter, now: clock.now });
   await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 6 })] });
-  const [change] = (await pushed(base + 1)).orderedItems;
-  // The subscription no longer covers the change, so the webhook omits the replacement.
-  const exit = { orderedItems: [{ ...change, operation: "exit", record: undefined }] };
+  const exit = wirePage(await readOutbox(a.sql, { after, filter, now: clock.now }));
+  expect(exit.orderedItems).toMatchObject([{ operation: "exit", recordId: id("n1") }]);
+  expect(exit.orderedItems[0]).not.toHaveProperty("record");
   expect(await push(exit)).toEqual({ landed: 1, unused: 0, skipped: [] });
   expect(await push(earlier)).toMatchObject({ unused: 1 });
   expect(await held()).toEqual([]);
@@ -323,6 +326,8 @@ it("resolves a subscription exit independently for narrow and broad current gran
 
 it("takes the new kind from a grant after a webhook stops following it", async () => {
   await exchange.walk(EVENTS);
+  const filter = { kinds: ["incident"] };
+  const { highWaterMark: after } = await readOutbox(a.sql, { filter, now: clock.now });
   const base = (await exchange.grant(EVENTS)).base_version!;
   await poll(a, EVENTS, clock.advance(10), {
     situations: [
@@ -339,7 +344,9 @@ it("takes the new kind from a grant after a webhook stops following it", async (
   const exit = { ...change, operation: "exit" };
   expect((await push({ orderedItems: [exit] })).skipped).toHaveLength(1);
   expect(await held()).toEqual([id("n1")]);
-  await push({ orderedItems: [{ ...exit, record: undefined }] });
+  const filtered = wirePage(await readOutbox(a.sql, { after, filter, now: clock.now }));
+  expect(filtered.orderedItems).toMatchObject([{ operation: "exit", recordId: id("n1") }]);
+  expect(await push(filtered)).toMatchObject({ landed: 1, skipped: [] });
   expect(await held()).toEqual([]);
   await exchange.round();
   expect((await shown(b, "situation", clock.now)).get(id("n1"))?.["kind"]).toBe("roadworks");
@@ -362,6 +369,17 @@ it.each(["restricted", "oversize", "unproven"])(
     expect(await held()).toEqual([id("n1")]);
   },
 );
+
+it("processes entries before a final gap and acknowledges only after hiding the affected state", async () => {
+  await exchange.walk(EVENTS);
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 4.8 })] });
+  const page = { ...(await pushed(base)), gap: { reason: "restricted", reset: true } };
+  expect(await push(page)).toEqual({ landed: 1, unused: 0, skipped: [] });
+  expect(await held()).toEqual([]);
+  await exchange.round();
+  expect(await held()).toEqual([id("n1")]);
+});
 
 it("refuses an ambiguous push reset before taking any entries", async () => {
   await exchange.walk(EVENTS);

@@ -62,18 +62,6 @@ export async function landPushedPage(
     ) {
       throw new PushedPageError("invalid push gap");
     }
-    // A gap names no source. Fence in-flight pages for this peer before any
-    // further push is considered. Erasures still land under the retained grants.
-    await ctx.sql.begin(async (tx) => {
-      const grants = await tx<{ ref: number }[]>`
-        SELECT ref::float8 AS ref FROM conditions.peer_grant
-         WHERE origin = ${origin} AND state <> 'closed' ORDER BY ref FOR UPDATE`;
-      await voidBaseline(
-        tx,
-        grants.map(({ ref }) => ref),
-        "push_gap",
-      );
-    });
   }
   const result: PushLanded = { landed: 0, unused: 0, skipped: [] };
   const grants = await heldGrants(ctx.sql, origin, { closed: true });
@@ -106,6 +94,20 @@ export async function landPushedPage(
     }
     if (landed) result.landed += 1;
     else result.unused += 1;
+  }
+  if (gap !== undefined) {
+    // A gap follows all the entries, including any erasures. It names no
+    // source. Fence this peer's in-flight pages before acknowledging delivery.
+    await ctx.sql.begin(async (tx) => {
+      const grants = await tx<{ ref: number }[]>`
+        SELECT ref::float8 AS ref FROM conditions.peer_grant
+         WHERE origin = ${origin} AND state <> 'closed' ORDER BY ref FOR UPDATE`;
+      await voidBaseline(
+        tx,
+        grants.map(({ ref }) => ref),
+        "push_gap",
+      );
+    });
   }
   return result;
 }
