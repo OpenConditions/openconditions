@@ -292,25 +292,6 @@ function evidenceOf(row: SourceRow): Evidence | null {
       };
 }
 
-const earlier = (a: string, b: string) => (Date.parse(a) <= Date.parse(b) ? a : b);
-
-/**
- * What a walk may say of a source's polls: nothing later than when it began,
- * since it covers no poll after that, and nothing later than now, since an
- * earlier end holds at once. The interval is the one in force now, by which
- * the next poll is expected.
- */
-export const cappedEvidence = (begun: Evidence | null, now: Evidence | null): Evidence | null =>
-  begun === null || now === null
-    ? (begun ?? now)
-    : {
-        polledAt: begun.polledAt,
-        cadenceSec: now.cadenceSec,
-        readingsUntil: earlier(begun.readingsUntil, now.readingsUntil),
-        offersUntil: earlier(begun.offersUntil, now.offersUntil),
-        recordsUntil: earlier(begun.recordsUntil, now.recordsUntil),
-      };
-
 export interface GrantRow {
   id: string;
   audience: string;

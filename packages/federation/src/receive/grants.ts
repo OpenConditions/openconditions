@@ -3,6 +3,7 @@ import { GRANT_TTL_SEC, isInstanceHeld } from "@openconditions/core/server";
 import { jcs, type RecordClass, type Registry } from "@openconditions/model";
 import { lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
+import { cappedEvidence } from "../contract/evidence.js";
 import {
   type ChecksAnswer,
   type ChecksRequest,
@@ -59,6 +60,8 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
+  /** The earliest limit of each part so far, including checks crossing the walk. */
+  evidence: Evidence | null;
   /** The earliest deadline stated so far, still to come. */
   deadline: string | null;
 }
@@ -512,7 +515,7 @@ async function beginGrant(
 }
 
 /** A walk not begun yet: from what the last one covered, or of everything. */
-const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkState => ({
+export const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkState => ({
   id: globalThis.crypto.randomUUID(),
   page: 1,
   next: null,
@@ -521,6 +524,7 @@ const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkSta
   startVersion: null,
   class: null,
   through: 0,
+  evidence: null,
   deadline: null,
 });
 
@@ -765,6 +769,12 @@ export async function takeChecks(
         return;
       }
       if (result.status === "changed" || lacking(held)) {
+        if (held.walk !== null && result.evidence != null) {
+          const evidence = cappedEvidence(held.walk.evidence, result.evidence);
+          await tx`
+            UPDATE conditions.peer_grant SET walk = ${tx.json({ ...held.walk, evidence } as never)}
+             WHERE ref = ${held.ref}`;
+        }
         await takeEvidence(tx, held.ref, result.evidence, false);
         todo.walk = true;
         return;

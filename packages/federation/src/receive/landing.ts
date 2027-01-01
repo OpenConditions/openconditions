@@ -2,6 +2,7 @@ import { CROWD_SOURCE_ID } from "@openconditions/core";
 import type { RecordClass } from "@openconditions/model";
 import { lockPeerErasures, sharePeerErasures } from "@openconditions/storage";
 import type postgres from "postgres";
+import { cappedEvidence } from "../contract/evidence.js";
 import {
   type CurrentPage,
   type CurrentRequest,
@@ -17,6 +18,7 @@ import { settleAuthority } from "./authority.js";
 import { erasedAmong, landWithErasures } from "./erasures.js";
 import {
   type HeldGrant,
+  newWalk,
   type ReceiverContext,
   readWhole,
   stillHeld,
@@ -427,6 +429,8 @@ export async function landCurrentPage(
         (first, at) => (first === null || Date.parse(at) < Date.parse(first) ? at : first),
         null,
       );
+    // Re-read under lock: a check may have shortened this walk while the page was in flight.
+    const evidence = cappedEvidence(held.walk.evidence, page.evidence);
     const last = page.intervals.at(-1);
     if (page.done === undefined) {
       const next: WalkState = {
@@ -434,6 +438,7 @@ export async function landCurrentPage(
         page: held.walk.page + 1,
         next: page.next ?? null,
         startVersion: page.startVersion,
+        evidence,
         class: last?.class ?? held.walk.class,
         through: last?.through ?? held.walk.through,
         deadline,
@@ -443,9 +448,10 @@ export async function landCurrentPage(
            SET walk = ${tx.json(next as never)}, missing = ${tx.json(missing)},
                received_version = ${received}, answered_at = ${receivedAt}
          WHERE ref = ${held.ref}`;
-      await takeEvidence(tx, held.ref, page.evidence, false);
+      await takeEvidence(tx, held.ref, evidence, false);
     } else {
       await finishWalk(tx, held, page, page.done, {
+        evidence,
         missing,
         received,
         receivedAt,
@@ -479,6 +485,7 @@ async function finishWalk(
   page: CurrentPage,
   done: NonNullable<CurrentPage["done"]>,
   state: {
+    evidence: CurrentPage["evidence"];
     missing: Record<string, number[]>;
     received: number;
     receivedAt: string;
@@ -494,22 +501,28 @@ async function finishWalk(
          SET walk = NULL, missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
              received_version = ${state.received}, answered_at = ${state.receivedAt}
        WHERE ref = ${held.ref}`;
-    await takeEvidence(tx, held.ref, page.evidence, false);
+    await takeEvidence(tx, held.ref, state.evidence, false);
     if (lost > MAX_MISSING) await readWhole(tx, held.ref);
     return;
   }
   await tx`
     DELETE FROM conditions.peer_mark
      WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}`;
+  // A change behind the scan still needs covering. Queue the overlap in the
+  // same commit so the normal page loop (or a restart) sees it immediately.
+  const overlap =
+    page.version > page.startVersion
+      ? newWalk({ base: done.base, base_version: page.startVersion })
+      : null;
   await tx`
     UPDATE conditions.peer_grant
-       SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
+       SET state = 'current', reason = NULL, walk = ${overlap === null ? null : tx.json(overlap as never)}, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            deadline_at = COALESCE(${state.deadline}::timestamptz, deadline_at),
            received_version = ${state.received},
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
-  await takeEvidence(tx, held.ref, page.evidence, true);
+  await takeEvidence(tx, held.ref, state.evidence, true);
   if (held.source_id !== CROWD_SOURCE_ID) {
     await settleAuthority(tx, held.source_id, state.receivedAt);
   }

@@ -1,5 +1,6 @@
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
+import { cappedEvidence } from "../contract/evidence.js";
 import {
   type CurrentPage,
   type CurrentRequest,
@@ -20,7 +21,6 @@ import {
   type Answered,
   answerUnder,
   bindingOf,
-  cappedEvidence,
   type Envelope,
   type GrantRow,
   type PublishedSource,
@@ -243,6 +243,7 @@ async function buildPage(
   if (since !== null && !since.empty) empty = false;
 
   const cls = classes[index];
+  const evidence = cappedEvidence(walk.start.evidence, source.evidence);
   const page: CurrentPage = {
     type: "CurrentPage",
     ...head,
@@ -257,7 +258,7 @@ async function buildPage(
     version: source.version,
     at,
     intervals,
-    evidence: cappedEvidence(walk.start.evidence, source.evidence),
+    evidence,
     ...(asked.length === 0 ? {} : { bodies: named.bodies, gone: named.gone }),
     ...(withheld.length === 0
       ? {}
@@ -280,7 +281,7 @@ async function buildPage(
             walk: request.walk,
             page: request.page + 1,
             base: walk.base,
-            start: walk.start,
+            start: { ...walk.start, evidence },
             class: cls,
             after,
             boundary,
