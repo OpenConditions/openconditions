@@ -49,6 +49,10 @@
       // their associations also page by at most 1,000. OCPDB sends no OCPI
       // paging headers; each page names the next in `next_path` (none on the
       // last) and the total in `total_count`.
+      // EnBW's tariffs price the time after a while at 0.1008 or 0.2017 EUR
+      // before VAT (0.12 and 0.24 with it), by OCPI's rule an hour. That is
+      // far below an idle fee and looks like one per minute in the wrong unit.
+      // Nothing in the data says so, so it is read as written.
       // A page of a bulk request takes seconds, and at times more than 60 s
       // (December 2026), so every paged role has 180 s, like the ParkAPI feed.
       "endpoints": {
