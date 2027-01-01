@@ -80,7 +80,7 @@ export function feedAccounts(feed: CatalogFeed): string[] {
 }
 
 /** One value an account needs, as whoever enters it is asked for it. */
-export interface RequiredField {
+interface RequiredField {
   field: string;
   name: string;
   purpose: CredentialPurpose;

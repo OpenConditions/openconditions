@@ -39,7 +39,7 @@ export interface CredentialGap {
 }
 
 /** An account's login as far as anyone but its feeds may know of it. */
-export interface GrantStanding {
+interface GrantStanding {
   refreshIssuedAt: Date;
   accessExpiresAt: Date | null;
   rejectedAt: Date | null;
@@ -53,7 +53,7 @@ export interface HeldCredentials {
 }
 
 /** What an instance holds before anything was entered. */
-export const NOTHING_HELD: HeldCredentials = { sets: new Map(), grants: new Map() };
+const NOTHING_HELD: HeldCredentials = { sets: new Map(), grants: new Map() };
 
 export async function readHeld(sql: Sql, accounts?: readonly string[]): Promise<HeldCredentials> {
   const sets = await readSets(sql, accounts);

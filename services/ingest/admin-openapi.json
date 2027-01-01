@@ -271,7 +271,7 @@
                           },
                           "blocked": {
                             "type": "string",
-                            "enum": ["paused", "withdrawn"]
+                            "enum": ["paused", "withdrawn", "recovering"]
                           },
                           "running": {
                             "type": "object",
@@ -300,6 +300,124 @@
                         },
                         "required": ["id", "role", "approved"]
                       }
+                    },
+                    "setup": {
+                      "description": "The last setup export: not current once anything was decided since",
+                      "type": "object",
+                      "properties": {
+                        "exportedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "current": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["exportedAt", "revision", "current"]
+                    },
+                    "recovery": {
+                      "description": "How far an installation restored from a setup export is",
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": ["held", "rebuilding", "complete"]
+                        },
+                        "exportedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "exportedRevision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "restoredAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "resumedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "products": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "product": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": ["current", "rebuilding", "waiting"]
+                              },
+                              "current": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "rebuilding": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "waiting": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "why": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["id", "why"]
+                                }
+                              }
+                            },
+                            "required": ["product", "state", "current", "rebuilding", "waiting"]
+                          }
+                        },
+                        "lost": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "what": {
+                                "type": "string"
+                              },
+                              "until": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              }
+                            },
+                            "required": ["what"]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "exportedAt",
+                        "exportedRevision",
+                        "restoredAt",
+                        "products",
+                        "lost"
+                      ]
                     },
                     "decisions": {
                       "type": "array",
@@ -497,6 +615,7 @@
                           "approved",
                           "paused",
                           "withdrawn",
+                          "recovering",
                           "review_required",
                           "not_selected",
                           "disabled",
@@ -513,7 +632,7 @@
                       },
                       "blocked": {
                         "type": "string",
-                        "enum": ["paused", "withdrawn"]
+                        "enum": ["paused", "withdrawn", "recovering"]
                       },
                       "disabled": {
                         "type": "string"
@@ -723,6 +842,7 @@
                         "approved",
                         "paused",
                         "withdrawn",
+                        "recovering",
                         "review_required",
                         "not_selected",
                         "disabled",
@@ -739,7 +859,7 @@
                     },
                     "blocked": {
                       "type": "string",
-                      "enum": ["paused", "withdrawn"]
+                      "enum": ["paused", "withdrawn", "recovering"]
                     },
                     "disabled": {
                       "type": "string"
@@ -1939,6 +2059,7 @@
                               "approved",
                               "paused",
                               "withdrawn",
+                              "recovering",
                               "review_required",
                               "not_selected",
                               "disabled",

@@ -12,6 +12,7 @@ import {
   resolveInstanceId,
   schemaWaitTimeoutMs,
   waitForInstanceId,
+  waitForRecovery,
   waitForSchemaVersion,
   waitForSecretsKeyCheck,
 } from "@openconditions/core/server";
@@ -52,6 +53,7 @@ import { holdProcessLock } from "./process-lock.js";
 import { offerOf } from "./pull-routes.js";
 import { REGISTRY_RETRY_MS, RegistryDiscovery } from "./registry.js";
 import { build } from "./server.js";
+import { noteSettings } from "./settings-note.js";
 import { warnWithheld } from "./withheld.js";
 
 /** How many days before the registry's trusted root expires each sync warns about it. */
@@ -127,6 +129,14 @@ async function boot() {
     onWait: () =>
       coreLog.info("[federation-api] waiting for the ingest service to seal the instance id"),
   });
+  // A restored instance answers no peer and takes nothing of one before every
+  // later denial, erasure and block is in.
+  await waitForRecovery(sql, {
+    onWait: () =>
+      coreLog.info(
+        "[federation-api] waiting: the instance was restored and is held until it is resumed",
+      ),
+  });
   await assertStoredCodesRegistered(sql, productionRegistry());
 
   // The journal must belong to the database's current history before anything
@@ -155,6 +165,7 @@ async function boot() {
         coreLog.info("[federation-api] waiting for the ingest service to seal the key check"),
     });
     await assertInstanceKeysOpen(sql, settings.secretsKey);
+    await noteSettings(sql, settings);
     const { instanceId: actorInstanceId } = settings.actor;
     const maintainKey = async () => {
       try {

@@ -2,6 +2,7 @@ import type { FeedBlock, IngestRole } from "@openconditions/core/server";
 import type { RoleReport } from "../authority/lease.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, listedReleases } from "../releases/trust.js";
+import { type RecoveryStatus, recoveryStatus } from "../setup/recovery.js";
 import { type InstanceContext, readBasis } from "./basis.js";
 import { type Decision, readDecisions } from "./decisions.js";
 
@@ -62,8 +63,30 @@ export interface InstanceStatus {
   withdrawn: { digest: string; reason: string }[];
   roles: RoleStatus[];
   feeds: FeedStatus[];
+  /** The last setup export, and whether anything was decided since; absent when none was ever made. */
+  setup?: { exportedAt: string; revision: number; current: boolean };
+  /** How far an installation that was restored is; absent for any other. */
+  recovery?: RecoveryStatus;
   /** The last decisions, the newest first. */
   decisions: Decision[];
+}
+
+async function lastExport(
+  { sql }: InstanceContext,
+  revision: number,
+): Promise<Pick<InstanceStatus, "setup">> {
+  const [last] = await sql<{ at: Date; revision: string }[]>`
+    SELECT at, base_revision AS revision FROM conditions.instance_decision
+     WHERE action = 'setup-export' ORDER BY id DESC LIMIT 1`;
+  if (last === undefined) return {};
+  const exported = Number(last.revision);
+  return {
+    setup: {
+      exportedAt: last.at.toISOString(),
+      revision: exported,
+      current: exported === revision,
+    },
+  };
 }
 
 export async function readInstanceStatus(
@@ -81,6 +104,7 @@ export async function readInstanceStatus(
     const release = held.find((entry) => entry.digest === digest);
     return release && { digest: release.digest, sequence: release.sequence, ...release.voucher };
   };
+  const recovery = await recoveryStatus(ctx, basis, now);
   const installed = known(configuration.release);
   const previous = known(configuration.previousRelease);
   const staged = known(held.find((release) => release.staged)?.digest ?? null);
@@ -134,6 +158,8 @@ export async function readInstanceStatus(
         ...(waiting === undefined ? {} : { waiting }),
       };
     }),
+    ...(await lastExport(ctx, revision.revision)),
+    ...(recovery ? { recovery } : {}),
     decisions: await readDecisions(ctx.sql, 10),
   };
 }

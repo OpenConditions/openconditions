@@ -1,5 +1,5 @@
 {
-  "id": "17751ea9-26e9-4a06-82e2-99f815d39c05",
+  "id": "1c37b757-cf07-4d90-9507-d7f5fba00dff",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -958,6 +958,73 @@
         "instance_decision_outcome_check": {
           "name": "instance_decision_outcome_check",
           "value": "\"outcome\" IN ('committed', 'restricted', 'refused')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.instance_recovery": {
+      "name": "instance_recovery",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "export_digest": {
+          "name": "export_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exported_at": {
+          "name": "exported_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exported_revision": {
+          "name": "exported_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "restored_at": {
+          "name": "restored_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "resumed_at": {
+          "name": "resumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "report": {
+          "name": "report",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "instance_recovery_id_check": {
+          "name": "instance_recovery_id_check",
+          "value": "\"conditions\".\"instance_recovery\".\"id\" = 1"
+        },
+        "instance_recovery_order_check": {
+          "name": "instance_recovery_order_check",
+          "value": "\"conditions\".\"instance_recovery\".\"resumed_at\" >= \"conditions\".\"instance_recovery\".\"restored_at\""
         }
       },
       "isRLSEnabled": false
@@ -2576,6 +2643,50 @@
       },
       "isRLSEnabled": false
     },
+    "conditions.federation_settings": {
+      "name": "federation_settings",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "actor": {
+          "name": "actor",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "peers": {
+          "name": "peers",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "noted_at": {
+          "name": "noted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "federation_settings_id_check": {
+          "name": "federation_settings_id_check",
+          "value": "\"conditions\".\"federation_settings\".\"id\" = 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "conditions.peer_confirmation": {
       "name": "peer_confirmation",
       "schema": "conditions",
@@ -3199,6 +3310,44 @@
           "value": "(\"conditions\".\"peer_grant\".\"control_version\" IS NULL) = (\"conditions\".\"peer_grant\".\"control_ordinal\" IS NULL)"
         }
       },
+      "isRLSEnabled": false
+    },
+    "conditions.peer_history": {
+      "name": "peer_history",
+      "schema": "conditions",
+      "columns": {
+        "peer_instance_id": {
+          "name": "peer_instance_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "epoch": {
+          "name": "epoch",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seen_at": {
+          "name": "seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "conditions.peer_member": {
@@ -10627,7 +10776,7 @@
       "checkConstraints": {
         "source_approval_blocked_check": {
           "name": "source_approval_blocked_check",
-          "value": "\"blocked\" IN ('paused', 'withdrawn')"
+          "value": "\"blocked\" IN ('paused', 'withdrawn', 'recovering')"
         },
         "source_approval_epoch_check": {
           "name": "source_approval_epoch_check",

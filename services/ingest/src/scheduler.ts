@@ -39,6 +39,7 @@ import {
 import { bindTravelTimeRoutes, travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { collectReleases } from "./releases/store.js";
+import { stillRebuilding } from "./setup/recovery.js";
 import type { InFlight } from "./shutdown.js";
 import { singleFlight } from "./single-flight.js";
 
@@ -532,6 +533,13 @@ export function startScheduler(
   const { archiveCron, segmentProfileCron, segmentCron, afterRebuild } = primarySchedules();
   if (archiveCron) {
     const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
+      // A night's files stand for all there is: not while a restored instance still reads its feeds.
+      if (await stillRebuilding(maintenanceSql)) {
+        coreLog.info(
+          "[scheduler] no archive tonight: feeds of the restored instance are not back yet",
+        );
+        return;
+      }
       // buildDailyArchive is itself best-effort (swallows an unwritable dir);
       // this guard covers a read/serialize failure so it never crashes cron.
       await buildDailyArchive(maintenanceSql);

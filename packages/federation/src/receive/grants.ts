@@ -173,6 +173,49 @@ export async function voidBaseline(tx: Tx, ref: number, reason: string): Promise
   await tx`DELETE FROM conditions.peer_confirmation WHERE grant_ref = ${ref}`;
 }
 
+/** An answer of an installation that another one of the same instance has replaced. */
+export class ReplacedInstallation extends Error {}
+
+/**
+ * Takes an answer's history for the peer's, unless one that began later was
+ * seen before: a restored instance and the one it was restored from go by one
+ * name and sign with one key, and the earlier one's answers would undo the
+ * later one's. What happened at the peer between the last event read of the
+ * history it had and the one it has now is a gap in what is held here.
+ */
+export async function takeHistory(
+  sql: postgres.Sql,
+  origin: string,
+  { epoch, startedAt }: GrantsAnswer["history"],
+  now: string,
+): Promise<void> {
+  await sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer_grant:${origin}`}, 0))`;
+    const [known] = await tx<{ epoch: string; started_at: Date }[]>`
+      SELECT epoch::text AS epoch, started_at FROM conditions.peer_history
+       WHERE peer_instance_id = ${origin}`;
+    if (known?.epoch === epoch) return;
+    if (known !== undefined && known.started_at.getTime() >= Date.parse(startedAt)) {
+      throw new ReplacedInstallation(
+        `${origin} answers from a history begun ${startedAt}, and one begun ${known.started_at.toISOString()} was seen: two installations run as ${origin}, and this one is the earlier`,
+      );
+    }
+    await tx`
+      INSERT INTO conditions.peer_history (peer_instance_id, epoch, started_at, seen_at)
+      VALUES (${origin}, ${epoch}, ${startedAt}, ${now})
+      ON CONFLICT (peer_instance_id) DO UPDATE SET epoch = excluded.epoch,
+        started_at = excluded.started_at, seen_at = excluded.seen_at`;
+    if (known === undefined) return;
+    await tx`
+      INSERT INTO conditions.peer_event_gap
+        (grant_ref, epoch, after_version, after_ordinal, through_version, through_ordinal, reason, noted_at)
+      SELECT ref, epoch, event_version, event_ordinal, event_version, 2147483647, 'restore', ${now}
+        FROM conditions.peer_grant
+       WHERE origin = ${origin} AND state <> 'closed' AND event_version IS NOT NULL
+      ON CONFLICT DO NOTHING`;
+  });
+}
+
 /** What an instance asks a peer for of one source, with the ids it is known by here. */
 export interface WantedSource {
   selection: Selection;

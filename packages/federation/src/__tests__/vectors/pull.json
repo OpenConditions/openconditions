@@ -45,6 +45,10 @@
         "protocol": "0.4",
         "origin": "a.example.org",
         "audience": "b.example.org",
+        "history": {
+          "epoch": "1f0c7c0e-5a52-4a67-9d0e-6f3b0d4f7a11",
+          "startedAt": "2026-12-01T00:00:00Z"
+        },
         "results": [
           {
             "granted": {
@@ -137,6 +141,10 @@
         "protocol": "0.4",
         "origin": "a.example.org",
         "audience": "b.example.org",
+        "history": {
+          "epoch": "1f0c7c0e-5a52-4a67-9d0e-6f3b0d4f7a11",
+          "startedAt": "2026-12-01T00:00:00Z"
+        },
         "checkedAt": "2026-10-01T10:00:00.000Z",
         "results": [
           {
@@ -168,6 +176,10 @@
         "protocol": "0.4",
         "origin": "a.example.org",
         "audience": "b.example.org",
+        "history": {
+          "epoch": "1f0c7c0e-5a52-4a67-9d0e-6f3b0d4f7a11",
+          "startedAt": "2026-12-01T00:00:00Z"
+        },
         "checkedAt": "2026-10-01T10:00:00.000Z",
         "results": [
           {

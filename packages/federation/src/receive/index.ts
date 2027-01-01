@@ -15,9 +15,11 @@ export {
   heldGrants,
   nextPageRequest,
   type ReceiverContext,
+  ReplacedInstallation,
   releaseUnwanted,
   takeChecks,
   takeGrants,
+  takeHistory,
   type WantedSource,
 } from "./grants.js";
 export { landCurrentPage, landEventsPage, type PageContext } from "./landing.js";

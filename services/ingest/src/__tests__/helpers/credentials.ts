@@ -18,7 +18,7 @@ const gapIn = (feed: CatalogFeed, values: CredentialValues): CredentialGap | und
 };
 
 /** A source that holds these values for every feed. */
-export const fixedCredentials = (values: CredentialValues): CredentialSource => ({
+const fixedCredentials = (values: CredentialValues): CredentialSource => ({
   async of(feed) {
     const gap = gapIn(feed, values);
     if (gap) throw new CredentialsUnavailable(gap);

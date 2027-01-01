@@ -169,6 +169,8 @@ export interface SelectionSource extends FeedContext {
   accepted?: ReadonlyMap<string, RequestedFeed>;
   /** Whether the publisher took back what a feed is read by. */
   withdrawn?: (feed: CatalogFeed) => boolean;
+  /** Whether the instance was restored and is held: no feed of it is asked for then. */
+  recovering?: boolean;
   env?: NodeJS.ProcessEnv;
   /** What opens the credentials held, to say which feeds have some to go by; absent, none is checked. */
   keeper?: CredentialContext;
@@ -180,7 +182,15 @@ export interface SelectionSource extends FeedContext {
  * a change that accepts a review offers another.
  */
 export function selectionOf(source: SelectionSource): Selection {
-  const { role, configuration, stored, accepted, withdrawn, env = process.env } = source;
+  const {
+    role,
+    configuration,
+    stored,
+    accepted,
+    withdrawn,
+    recovering,
+    env = process.env,
+  } = source;
   const reviewable = reviewableFeeds(source.catalog, { ...source, env });
   const requested = new Map<string, RequestedFeed>();
   const workerFeeds = new Set<string>();
@@ -191,7 +201,8 @@ export function selectionOf(source: SelectionSource): Selection {
     requested.set(id, accepted?.get(id) ?? { id, ...(standing ? { review: standing } : {}) });
     const feed = reviewable.get(id)?.feed;
     if (settings.role === "heavy" && feed?.accessMode !== "on_demand") workerFeeds.add(id);
-    if (feed && withdrawn?.(feed)) blocked.set(id, "withdrawn");
+    if (recovering) blocked.set(id, "recovering");
+    else if (feed && withdrawn?.(feed)) blocked.set(id, "withdrawn");
     else if (settings.paused) blocked.set(id, "paused");
   }
   const { catalog, keeper, held } = source;

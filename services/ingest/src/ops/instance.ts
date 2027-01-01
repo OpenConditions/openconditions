@@ -24,6 +24,7 @@ import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import type { Preview } from "../instance/preview.js";
 import { readPlainFile } from "../releases/release.js";
 import { type Ask, askTerminal, readPipe } from "./ask.js";
+import { runSetup } from "./instance-setup.js";
 import {
   accountLines,
   changesNothing,
@@ -53,6 +54,12 @@ const USAGE = `usage: instance status
        instance credentials revoke <account> --reason <text>
        instance login <account> [--access same|changed] --reason <text>
        instance login import <account> [--access same|changed] --reason <text>
+       instance setup export --out <file> --recovery-key <file> --reason <text>
+       instance setup verify <file> --recovery-key <file>
+       instance setup restore <file> --recovery-key <file> [--bundle <file>] [--without-sealed] --reason <text>
+       instance setup erased <record id>... --reason <text>
+       instance setup resume --previous-stopped --restrictions-current --reason <text>
+       instance setup status
 
 A change is any of:
   --approve <feed>        select a feed and accept the terms the preview shows;
@@ -80,6 +87,10 @@ asked for without showing it, or read from the file --value names; "-" is the
 standard input. Without a value, the deployment's own environment holds new ones.
 --access says whether an account that was entered before is the same one with the
 same access, or changed: then the feeds that read by it are reviewed again.
+
+A setup export holds what the instance was set up as, and nothing that was
+collected. It is restored into an empty database, and the instance then held until
+it is resumed.
 
   --json   print the result as JSON
   --actor  who is acting, for the record; by default the user running this`;
@@ -122,6 +133,12 @@ const OPTIONS = {
   value: list,
   access: one,
   limit: one,
+  out: one,
+  "recovery-key": one,
+  bundle: one,
+  "without-sealed": flag,
+  "previous-stopped": flag,
+  "restrictions-current": flag,
   reason: one,
   actor: one,
   json: flag,
@@ -396,7 +413,7 @@ export async function runInstanceCommand(
   }
   const sql = (deps.connect ?? connectDefault)(url);
   try {
-    return await dispatch({ command, rest, values, sql, env, deps });
+    return await dispatch({ command, rest, values, sql, url, env, deps });
   } catch (error) {
     if (error instanceof UsageError) {
       deps.err(`${error.message}\nSee instance --help.`);
@@ -415,18 +432,21 @@ interface Invocation {
   rest: string[];
   values: Values;
   sql: postgres.Sql;
+  url: string;
   env: NodeJS.ProcessEnv;
   deps: InstanceCommandDeps;
 }
 
 async function dispatch(call: Invocation): Promise<number> {
-  const { command, rest, values, sql, env, deps } = call;
+  const { command, rest, values, sql, url, env, deps } = call;
   const instanceId = resolveInstanceId(env);
   // Before anything a denial does not need: a release, a reader or a key that may be broken.
   if (command === "deny") return deny(call, instanceId);
   if (command === "credentials" && rest[0] === "revoke") return revoke(call, instanceId);
 
-  if ((await verifyInstanceId(sql, instanceId)) !== "match") {
+  // A file is looked at without a database, and restored into one that is nobody's yet.
+  const unowned = command === "setup" && (rest[0] === "verify" || rest[0] === "restore");
+  if (!unowned && (await verifyInstanceId(sql, instanceId)) !== "match") {
     throw new Error("the database belongs to no instance yet: start the primary once");
   }
   const opened = await openInstance(sql, instanceId, secretsKeyFromEnv(env), env);
@@ -526,6 +546,22 @@ async function dispatch(call: Invocation): Promise<number> {
       say(decisions, () => decisions.map(decisionLine));
       return 0;
     }
+    case "setup":
+      return runSetup(
+        {
+          args: rest,
+          options: values,
+          env,
+          operations,
+          who: () => actorOf(values),
+          say,
+          decided,
+          misused: (message) => {
+            throw new UsageError(message);
+          },
+        },
+        url,
+      );
     case "credentials":
       return credentials(call, operations, { say, decided });
     case "login": {

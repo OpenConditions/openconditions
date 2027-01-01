@@ -15,6 +15,7 @@ export {
   type DecisionOutcome,
   feedSetting,
   instanceDecision,
+  instanceRecovery,
   localFeed,
   releasePreflight,
   releasePreflightAnswer,

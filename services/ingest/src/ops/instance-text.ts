@@ -230,6 +230,31 @@ export const feedDetailLines = (feed: FeedDetail): string[] => [
   ...(feed.held ? heldLines(feed.held, feed.kept) : []),
 ];
 
+/** The last setup export, and how far a restored instance is. */
+export const recoveryLines = ({
+  setup,
+  recovery,
+}: Pick<InstanceStatus, "setup" | "recovery">): string[] => [
+  ...line(
+    "setup",
+    setup === undefined
+      ? "never exported"
+      : `exported ${setup.exportedAt}${setup.current ? "" : `, and decided about since revision ${setup.revision}: export it again`}`,
+  ),
+  ...(recovery
+    ? [
+        `Restored ${recovery.restoredAt} from an export of ${recovery.exportedAt}: ${recovery.state}`,
+        ...recovery.products.flatMap(({ product, state, rebuilding, waiting }) => [
+          `  ${product}: ${state}${rebuilding.length > 0 ? ` (${rebuilding.join(", ")})` : ""}`,
+          ...waiting.map(({ id, why }) => `    ${id}: ${why}`),
+        ]),
+        ...recovery.lost.flatMap(({ what, until }) =>
+          line("lost", until ? `${what}, by about ${until}` : what),
+        ),
+      ]
+    : []),
+];
+
 const AUTHORITIES: Record<AccountStanding["authority"], string> = {
   entered: "entered here",
   deployment: "provisioned by the deployment",
@@ -275,6 +300,7 @@ export function statusLines(status: InstanceStatus): string[] {
       "trust",
       trust && `${trust.current ? "current" : "outdated"} (until ${trust.currentUntil})`,
     ),
+    ...recoveryLines(status),
     ...status.withdrawn.flatMap(({ digest, reason }) =>
       line("withdrawn", `${digest.slice(0, 12)}: ${reason}`),
     ),

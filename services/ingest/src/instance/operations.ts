@@ -1,3 +1,4 @@
+import type { SecretsKey } from "@openconditions/core/server";
 import { type DataUse, type LocalFeed, localFeedId } from "@openconditions/ingest-framework";
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import type { z } from "zod";
@@ -8,6 +9,15 @@ import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
 import { listedReleases } from "../releases/trust.js";
+import { type ExportedSetup, exportSetup } from "../setup/export.js";
+import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
+import {
+  type RestoredSetup,
+  type RestoreRequest,
+  restoreSetup,
+  type VerifiedSetup,
+  verifySetup,
+} from "../setup/restore.js";
 import {
   type AccountStanding,
   accountStandings,
@@ -395,6 +405,31 @@ export class InstanceOperations {
   /** The configuration as a file another instance, or this one later, can be given. */
   async export(): Promise<ConfigurationFile> {
     return exportOf(this.ctx.instanceId, await readBasis(this.ctx));
+  }
+
+  /** What the instance was set up as, sealed in one file under a key that is kept apart. */
+  exportSetup(recoveryKey: SecretsKey, who: Actor): Promise<ExportedSetup> {
+    return exportSetup(this.ctx, recoveryKey, who);
+  }
+
+  /** Opens such a file and says whether it could be restored here; it writes nothing. */
+  verifySetup(recoveryKey: SecretsKey, file: Uint8Array): Promise<VerifiedSetup> {
+    return verifySetup(this.ctx, recoveryKey, file);
+  }
+
+  /** Restores one into an empty database, which is held from then on until it is resumed. */
+  restoreSetup({ actor, reason, ...request }: RestoreRequest & Actor): Promise<RestoredSetup> {
+    return restoreSetup(this.ctx, request, { actor, reason });
+  }
+
+  /** Keeps out records that were erased after the export, by their ids. */
+  repeatErasures(ids: readonly string[], who: Actor): Promise<Decision> {
+    return repeatErasures(this.ctx, ids, who);
+  }
+
+  /** Has a restored instance go on. */
+  resume(request: ResumeRequest): Promise<Decision> {
+    return resumeInstance(this.ctx, request);
   }
 
   /** Drops the releases nobody needs any more. */

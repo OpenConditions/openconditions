@@ -133,6 +133,18 @@ CREATE TABLE "conditions"."instance_decision" (
 	CONSTRAINT "instance_decision_outcome_check" CHECK ("outcome" IN ('committed', 'restricted', 'refused'))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."instance_recovery" (
+	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
+	"export_digest" text NOT NULL,
+	"exported_at" timestamp with time zone NOT NULL,
+	"exported_revision" bigint NOT NULL,
+	"restored_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"resumed_at" timestamp with time zone,
+	"report" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	CONSTRAINT "instance_recovery_id_check" CHECK ("conditions"."instance_recovery"."id" = 1),
+	CONSTRAINT "instance_recovery_order_check" CHECK ("conditions"."instance_recovery"."resumed_at" >= "conditions"."instance_recovery"."restored_at")
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."local_feed" (
 	"source_id" text PRIMARY KEY NOT NULL,
 	"domain" text NOT NULL,
@@ -335,6 +347,14 @@ CREATE TABLE "conditions"."federation_grant" (
 	CONSTRAINT "federation_grant_closed_check" CHECK ((closed_at IS NULL) = (closed_reason IS NULL) AND (closed_reason IS NULL OR closed_reason IN ('denied', 'withdrawn', 'expired', 'released')))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."federation_settings" (
+	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
+	"actor" jsonb NOT NULL,
+	"peers" jsonb NOT NULL,
+	"noted_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "federation_settings_id_check" CHECK ("conditions"."federation_settings"."id" = 1)
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."peer_confirmation" (
 	"grant_ref" bigint NOT NULL,
 	"scope" text NOT NULL,
@@ -418,6 +438,13 @@ CREATE TABLE "conditions"."peer_grant" (
 	CONSTRAINT "peer_grant_current_check" CHECK ("conditions"."peer_grant"."state" <> 'current' OR ("conditions"."peer_grant"."base" IS NOT NULL AND "conditions"."peer_grant"."base_version" IS NOT NULL)),
 	CONSTRAINT "peer_grant_event_check" CHECK (("conditions"."peer_grant"."event_version" IS NULL) = ("conditions"."peer_grant"."event_ordinal" IS NULL)),
 	CONSTRAINT "peer_grant_control_check" CHECK (("conditions"."peer_grant"."control_version" IS NULL) = ("conditions"."peer_grant"."control_ordinal" IS NULL))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."peer_history" (
+	"peer_instance_id" text PRIMARY KEY NOT NULL,
+	"epoch" uuid NOT NULL,
+	"started_at" timestamp with time zone NOT NULL,
+	"seen_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_member" (
@@ -1448,7 +1475,7 @@ CREATE TABLE "conditions"."source_approval" (
 	"blocked" text,
 	"accounts" text[] DEFAULT '{}'::text[] NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn')),
+	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn', 'recovering')),
 	CONSTRAINT "source_approval_epoch_check" CHECK (epoch >= 0),
 	CONSTRAINT "source_approval_delegated_check" CHECK (review IS NOT NULL OR NOT delegated),
 	CONSTRAINT "source_approval_execution_check" CHECK (review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL))

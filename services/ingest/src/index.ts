@@ -16,7 +16,7 @@ import {
   syncEventPublication,
   writeBatchSizeFromEnv,
 } from "@openconditions/storage";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { fetch as undiciFetch } from "undici";
 import { logAcquisition } from "./acquisition/log.js";
 import type { AcquisitionPlan } from "./acquisition/plan.js";
@@ -158,6 +158,13 @@ async function boot() {
   const catalog = liveCatalog(() => view);
   const livePlan = livePlanOf(() => view);
 
+  // While a restored instance is held, no later denial may be in yet: it answers nothing but its health.
+  const refuseWhileHeld = (app: FastifyInstance) =>
+    app.addHook("onRequest", async (req, reply) => {
+      if (!view.held || req.routeOptions.url === "/status") return;
+      reply.header("Retry-After", "60");
+      return reply.status(503).send({ error: "the instance was restored and is still held" });
+    });
   // A heavy process serves its health only: the primary serves the API.
   const app = Fastify(
     primary
@@ -169,6 +176,7 @@ async function boot() {
       : { logger: true },
   );
   const limiter = new RateLimiter({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS });
+  refuseWhileHeld(app);
   if (primary) {
     // The scope hook runs first: the limiter lets the operator through.
     registerScope(app, operatorToken);
@@ -180,6 +188,7 @@ async function boot() {
       status: "ok",
       service: "openconditions-ingest",
       ...(timeoutMs > 0 && { work: standby ? "standby" : "active" }),
+      ...(view.held && { recovery: "held" }),
     });
   });
 

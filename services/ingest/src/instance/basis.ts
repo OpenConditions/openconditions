@@ -1,4 +1,9 @@
-import type { IngestRole, SecretsKey } from "@openconditions/core/server";
+import {
+  type IngestRole,
+  type InstanceRecovery,
+  readRecovery,
+  type SecretsKey,
+} from "@openconditions/core/server";
 import { releaseContents } from "@openconditions/importer-contract";
 import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
 import { type InstanceRevision, readInstanceRevision } from "@openconditions/storage";
@@ -74,6 +79,8 @@ export interface Basis {
   /** What is held for provider accounts, each value still sealed. */
   credentials: HeldCredentials;
   roles: ReadonlyMap<IngestRole, ProcessHolder>;
+  /** Set where the installation was restored from a setup export. */
+  recovery?: InstanceRecovery;
 }
 
 const IMAGE: ReleaseVoucher = { origin: "image" };
@@ -110,6 +117,7 @@ export const viewOf = async (
  */
 export async function readBasis(ctx: InstanceContext): Promise<Basis> {
   const facts = await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => ({
+    recovery: await readRecovery(tx),
     revision: await readInstanceRevision(tx),
     configuration: await readConfiguration(tx),
     stored: await readState(tx),
@@ -170,7 +178,7 @@ export function selectUnder(
   role: IngestRole,
   view: ReleaseView,
   configuration: Configuration,
-  basis: Pick<Basis, "stored" | "withdrawals" | "credentials">,
+  basis: Pick<Basis, "stored" | "withdrawals" | "credentials" | "recovery">,
   accepted?: ReadonlyMap<string, RequestedFeed>,
 ) {
   return selectionOf({
@@ -182,6 +190,7 @@ export function selectUnder(
     importers: familyImporters(view.release.manifest),
     stored: basis.stored,
     withdrawn: withdrawnFrom(view.release, basis.withdrawals),
+    recovering: basis.recovery?.resumedAt === null,
     keeper: ctx,
     held: basis.credentials,
     ...(accepted ? { accepted } : {}),

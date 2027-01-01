@@ -253,6 +253,30 @@ export const statusSchema = describes<InstanceStatus>()(
         waiting: z.string().optional(),
       }),
     ),
+    setup: z
+      .object({ exportedAt: instant, revision, current: z.boolean() })
+      .optional()
+      .describe("The last setup export: not current once anything was decided since"),
+    recovery: z
+      .object({
+        state: z.enum(["held", "rebuilding", "complete"]),
+        exportedAt: instant,
+        exportedRevision: revision,
+        restoredAt: instant,
+        resumedAt: instant.optional(),
+        products: z.array(
+          z.object({
+            product: z.string(),
+            state: z.enum(["current", "rebuilding", "waiting"]),
+            current: z.array(z.string()),
+            rebuilding: z.array(z.string()),
+            waiting: z.array(z.object({ id: z.string(), why: z.string() })),
+          }),
+        ),
+        lost: z.array(z.object({ what: z.string(), until: instant.optional() })),
+      })
+      .optional()
+      .describe("How far an installation restored from a setup export is"),
     decisions: z.array(decisionSchema),
   }),
 );

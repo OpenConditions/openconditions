@@ -11,7 +11,7 @@ import {
 import { punCoordinationDirectory, withPunCoordination } from "./pun-coordination.js";
 
 /** The mirror the PUN is read from: its host's limits hold for every client behind one address. */
-const PUN_HOST = "cruscotto-italia.dati.gov.it";
+export const PUN_HOST = "cruscotto-italia.dati.gov.it";
 export const PUN_ROOT = `https://${PUN_HOST}/data/`;
 /** The most one answer may take: the manifest covers every product of the mirror. */
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;

@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import type { IngestRole } from "@openconditions/core/server";
 import {
   createTestDatabase,
+  ensurePostgis,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
@@ -71,6 +72,8 @@ class ProviderDouble {
   readonly #bodies = new Map<string, Buffer>();
   readonly #held = new Map<string, (() => void)[]>();
   readonly #server: Server;
+  /** Where it listens. */
+  url = "";
 
   constructor() {
     this.#server = createServer((req, res) => {
@@ -104,10 +107,10 @@ class ProviderDouble {
     res.end(status === 200 ? body : undefined);
   }
 
-  async listen(): Promise<string> {
+  async listen(): Promise<void> {
     this.#server.listen(0, "127.0.0.1");
     await once(this.#server, "listening");
-    return `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}/`;
+    this.url = `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}/`;
   }
 
   /** Has every address that contains `part` answer with `body`. */
@@ -162,18 +165,30 @@ export interface LiveService {
   instance(...args: string[]): Promise<{ code: number; out: string; err: string }>;
   /** Previews a change on the command line and applies it with what the preview printed. */
   change(...args: string[]): Promise<{ code: number; decision: Record<string, unknown> }>;
-  /** Writes a bundle with only what the image does not have, and imports it. */
+  /** Writes a bundle with only what the image does not have, and says where. */
+  save(bundle: Bundle): Promise<string>;
+  /** Has the instance import such a bundle. */
   offer(bundle: Bundle): Promise<void>;
   /** Lets the lease of a process that is gone lapse now rather than in half a minute. */
   lapse(role: IngestRole): Promise<void>;
   close(): Promise<void>;
 }
 
-export async function liveService(): Promise<LiveService> {
-  const db = await createTestDatabase();
+/**
+ * An installation of the service. One that `succeeds` another is the same
+ * instance, asking the same publishers, on a database and volumes nobody used.
+ */
+export async function liveService({
+  succeeds,
+}: {
+  succeeds?: LiveService;
+} = {}): Promise<LiveService> {
+  const db = await createTestDatabase(succeeds ? { empty: true } : {});
+  if (succeeds) await ensurePostgis(db.url);
   const directory = await mkdtemp(join(tmpdir(), "oc-live-"));
-  const provider = new ProviderDouble();
-  const publisher = new TestPublisher();
+  const provider = succeeds?.provider ?? new ProviderDouble();
+  if (!succeeds) await provider.listen();
+  const publisher = succeeds?.publisher ?? new TestPublisher();
   const image = await directoryRelease(DIST);
   await writeFile(join(directory, "preload.mjs"), PRELOAD);
   await writeFile(join(directory, "undici.mjs"), UNDICI);
@@ -184,7 +199,7 @@ export async function liveService(): Promise<LiveService> {
     HOST: "127.0.0.1",
     PORT: "0",
     DATABASE_URL: db.url,
-    PROVIDER_DOUBLE: await provider.listen(),
+    PROVIDER_DOUBLE: provider.url,
     OPENCONDITIONS_INSTANCE_ID: "live.example.org",
     OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
     OPENCONDITIONS_RAW_DIR: join(directory, "raw"),
@@ -196,6 +211,16 @@ export async function liveService(): Promise<LiveService> {
     [RELEASE_ORIGIN]: "https://nowhere.invalid/bundle",
   };
   const processes: ServiceProcess[] = [];
+  /** Writes a bundle with only what the image does not have. */
+  const save = async (bundle: Bundle) => {
+    const shipped = new Set(
+      [...image.manifest.artifacts, ...image.manifest.files].map(({ digest }) => digest),
+    );
+    const content = new Map([...bundle.content].filter(([digest]) => !shipped.has(digest)));
+    const path = join(directory, `bundle-${Date.now()}`);
+    await writeFile(path, await encodeBundle({ ...bundle, content }));
+    return path;
+  };
   const run = (script: string, args: readonly string[], over: NodeJS.ProcessEnv) =>
     spawn(
       process.execPath,
@@ -277,14 +302,9 @@ export async function liveService(): Promise<LiveService> {
       if (applied.out === "") throw new Error(applied.err);
       return { code: applied.code, decision: JSON.parse(applied.out) };
     },
+    save,
     async offer(bundle) {
-      const shipped = new Set(
-        [...image.manifest.artifacts, ...image.manifest.files].map(({ digest }) => digest),
-      );
-      const content = new Map([...bundle.content].filter(([digest]) => !shipped.has(digest)));
-      const path = join(directory, `bundle-${Date.now()}`);
-      await writeFile(path, await encodeBundle({ ...bundle, content }));
-      const { code, err } = await service.instance("import", path);
+      const { code, err } = await service.instance("import", await save(bundle));
       if (code !== 0) throw new Error(err);
     },
     async lapse(role) {
@@ -296,7 +316,7 @@ export async function liveService(): Promise<LiveService> {
         child.kill("SIGKILL");
         await exited;
       }
-      await provider.close();
+      if (!succeeds) await provider.close();
       await db.close();
       await rm(directory, { recursive: true, force: true });
     },
