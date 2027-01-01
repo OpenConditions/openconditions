@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type CatalogFeed, requestDefinition } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { slotOf } from "../domains.js";
+import { requestsOf } from "./requests.js";
 
 /** The version of how this service reads a feed: raising it retires work admitted before. */
 const EXECUTION_VERSION = "x1";
@@ -71,7 +72,8 @@ const sha256 = (value: unknown) =>
 const digests = new WeakMap<CatalogFeed, { requests: string; execution: string }>();
 
 /**
- * What identifies how a feed is read: everything its definition says but where
+ * What identifies how a feed is read: everything its definition says and its
+ * format adds to its requests ({@link requestsOf}), but where
  * the file lies, who looks after it and its timing, which is bound apart
  * ({@link scheduleKey}): a poll under way finishes under the interval it began
  * with, and nothing it stores depends on the next one. What is derived from the
@@ -83,7 +85,12 @@ function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
   const known = digests.get(feed);
   if (known !== undefined) return known;
   const accounts = accountsOf(feed);
-  const definition = { ...requestDefinition(feed), ...(accounts ? { accounts } : {}) };
+  const { plan, beside, manner } = requestsOf(feed);
+  const definition = {
+    ...requestDefinition(feed),
+    requests: { plan, beside, manner },
+    ...(accounts ? { accounts } : {}),
+  };
   const told = slotOf(feed).facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
   const digest = {
     requests: sha256(definition),

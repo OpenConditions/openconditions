@@ -71,11 +71,12 @@ export async function jmaPoll(
 export function jmaRequest(operation: "index" | "report", name: string): PlannedRequest {
   const descriptor = slot.operations?.[operation];
   if (descriptor === undefined) throw new Error(`JMA has no ${operation}`);
+  const url = `${JMA_ROOT}${operation === "index" ? "feed" : "data"}/${name}.xml`;
   return {
     operation,
     arguments: operation === "index" ? { channel: name } : { message: name },
-    descriptor,
-    url: `${JMA_ROOT}${operation === "index" ? "feed" : "data"}/${name}.xml`,
+    descriptor: { ...descriptor, method: "GET", url },
+    url,
   };
 }
 

@@ -1,4 +1,5 @@
 import type { HeldUse } from "../acquisition/plan.js";
+import type { RequestPlan } from "../acquisition/requests.js";
 import type { ReviewDescription } from "../acquisition/review.js";
 import type { CredentialGap } from "../credentials/source.js";
 import type { AccountStanding } from "../instance/accounts.js";
@@ -30,8 +31,20 @@ const text = (value: unknown): string =>
 const line = (label: string, value: string | undefined) =>
   value === undefined || value === "" ? [] : [`  ${label.padEnd(12)} ${value}`];
 
+/** Each request the reader of a feed may ask for by its plan, and what all of them may take. */
+const planLines = (plan: RequestPlan | undefined): string[] =>
+  plan === undefined
+    ? []
+    : [
+        ...Object.entries(plan.operations).flatMap(([id, { method, url, role: _, ...more }]) => [
+          `  ${id.padEnd(12)} ${method} ${url} (planned)`,
+          ...Object.entries(more).map(([key, value]) => `  ${"".padEnd(12)} ${key} ${text(value)}`),
+        ]),
+        ...line("plan", text(plan.limits)),
+      ];
+
 /** What a review covers: every part of the description, each on its own line. */
-function descriptionLines(description: ReviewDescription, gap?: CredentialGap): string[] {
+export function reviewLines(description: ReviewDescription, gap?: CredentialGap): string[] {
   const d = description as Record<string, Record<string, unknown> | undefined>;
   const terms = d["terms"] ?? {};
   const access = d["access"] ?? {};
@@ -63,6 +76,7 @@ function descriptionLines(description: ReviewDescription, gap?: CredentialGap): 
       ...from.map((url) => `  ${role.padEnd(12)} ${method} ${url} (${use})`),
       ...Object.entries(more).map(([key, value]) => `  ${"".padEnd(12)} ${key} ${text(value)}`),
     ]),
+    ...planLines(description["plan"] as unknown as RequestPlan | undefined),
     ...((description["alsoRequests"] ?? []) as string[]).flatMap((url) =>
       line("also", `GET ${url}`),
     ),
@@ -117,7 +131,7 @@ function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
           `version ${state.kept} is kept; the importer reads ${state.reads.join(", ")} and writes ${state.writes}`,
         )
       : []),
-    ...(feed.description ? descriptionLines(feed.description, feed.credentials) : []),
+    ...(feed.description ? reviewLines(feed.description, feed.credentials) : []),
     ...line("waits", feed.credentials?.message),
     ...(held ? heldLines(held, material) : []),
   ];
@@ -270,7 +284,7 @@ export const feedDetailLines = (feed: FeedDetail): string[] => [
   ...(feed.changes ?? []).flatMap(({ field, was, now }) =>
     line("changed", `${field}: ${text(was)} -> ${text(now)}`),
   ),
-  ...(feed.description ? descriptionLines(feed.description, feed.credentials) : []),
+  ...(feed.description ? reviewLines(feed.description, feed.credentials) : []),
   ...(feed.held ? heldLines(feed.held, feed.kept) : []),
 ];
 

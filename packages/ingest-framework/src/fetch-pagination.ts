@@ -9,7 +9,7 @@ import { nextLinkTarget } from "./link-header.js";
 import { redactUrl } from "./redact.js";
 
 /** Default ceiling on pages a single paginated feed fetches per cycle. */
-const DEFAULT_MAX_PAGES = 100;
+export const DEFAULT_MAX_PAGES = 100;
 
 /** How far before the latest time received a walk by time asks on from. */
 const SINCE_OVERLAP_MS = 60_000;
