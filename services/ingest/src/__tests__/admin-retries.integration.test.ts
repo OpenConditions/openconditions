@@ -115,17 +115,23 @@ it.each(["success", "failure", "interrupt"])(
     const change = { feeds: { [MINETUR]: null, [IRVE]: {} } };
     const { revision, digest } = await t.operations.preview(change);
     const body = { ...who, request, change, expected: { revision, digest } };
-    const ready = Promise.withResolvers<void>();
-    const gate = Promise.withResolvers<void>();
+    let started!: () => void;
+    let finish!: () => void;
+    const ready = new Promise<void>((done) => {
+      started = done;
+    });
+    const gate = new Promise<void>((done) => {
+      finish = done;
+    });
     t.ctx.importers = tryingRunner(new Map(), async () => {
-      ready.resolve();
-      await gate.promise;
+      started();
+      await gate;
       if (end === "failure") throw new Error("broken trial");
     });
     const first = post("apply", body);
     const other = listener();
     try {
-      await ready.promise;
+      await ready;
       const find = (key: string) =>
         other.inject({ method: "GET", headers, url: `/admin/v1/attempts/${key}` });
       for (const key of [request, digest]) {
@@ -138,7 +144,7 @@ it.each(["success", "failure", "interrupt"])(
         other.inject({ method: "POST", headers, url: "/admin/v1/apply", payload: body }),
       );
       if (end === "interrupt") await t.operations.interrupt({ digest, revision }, WHO);
-      gate.resolve();
+      finish();
       const reply = await first;
       const outcome = end === "success" ? "committed" : "restricted";
       if (end !== "interrupt") expect(reply.json().outcome).toBe(outcome);
@@ -152,7 +158,7 @@ it.each(["success", "failure", "interrupt"])(
       ).toHaveLength(1);
       expect((await t.operations.feed(IRVE))?.selected).toBe(end === "success");
     } finally {
-      gate.resolve();
+      finish();
       await first;
       await other.close();
     }

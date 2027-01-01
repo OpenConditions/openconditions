@@ -239,9 +239,21 @@ function wholeNumber(option: string, value: string): number {
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
-async function readJson(path: string, files: string[]): Promise<unknown> {
-  const bytes = await readPlainFile(path, MAX_FILE_BYTES);
-  files.push(sha256(bytes));
+/** Read once. A replay has to supply the original bytes even when no difference remains. */
+async function changeFiles(values: Values) {
+  const files = new Map<string, Buffer>();
+  for (const path of [
+    ...(values.file === undefined ? [] : [values.file]),
+    ...(values.define ?? []),
+  ]) {
+    if (!files.has(path)) files.set(path, await readPlainFile(path, MAX_FILE_BYTES));
+  }
+  return files;
+}
+
+function readJson(path: string, files: ReadonlyMap<string, Buffer>): unknown {
+  const bytes = files.get(path);
+  if (!bytes) throw new UsageError(`missing file: ${path}`);
   const text = bytes.toString("utf8");
   const errors: Parameters<typeof parseJsonc>[1] = [];
   const value: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
@@ -306,14 +318,14 @@ async function changeFrom(
   values: Values,
   ctx: Awaited<ReturnType<typeof openInstance>>,
   operations: InstanceOperations,
-): Promise<{ change: Change; options: string[]; files: string[] }> {
-  const files: string[] = [];
+  files: ReadonlyMap<string, Buffer>,
+): Promise<{ change: Change; options: string[] }> {
   const basis = await readBasis(ctx);
   const offered = basis.installed?.catalog.feeds.map(({ id }) => id) ?? [];
   const base: Change =
     values.file === undefined
       ? {}
-      : await operations.changeOf((await readJson(values.file, files)) as ConfigurationFile);
+      : await operations.changeOf(readJson(values.file, files) as ConfigurationFile);
   const feeds: Record<string, FeedChange | null> = { ...base.feeds };
   const set = (id: string, part: FeedChange) => {
     // Settings alone accept no terms: an approval that ended stays ended.
@@ -375,7 +387,7 @@ async function changeFrom(
 
   const local: NonNullable<Change["local"]> = { ...base.local };
   for (const path of values.define ?? []) {
-    const feed = (await readJson(path, files)) as NonNullable<NonNullable<Change["local"]>[string]>;
+    const feed = readJson(path, files) as NonNullable<NonNullable<Change["local"]>[string]>;
     local[operations.localId(feed)] = feed;
   }
   for (const id of values.undefine ?? []) local[id] = null;
@@ -397,7 +409,7 @@ async function changeFrom(
   };
   if (Object.keys(change).length === 0) throw new UsageError("name a change");
   const explicit: Values = { ...values, approve, retained, ...(digest ? { release: digest } : {}) };
-  return { change: retaining(change, retained), options: optionsOf(explicit), files };
+  return { change: retaining(change, retained), options: optionsOf(explicit) };
 }
 
 const quoted = (value: string) =>
@@ -617,7 +629,12 @@ async function dispatch(call: Invocation): Promise<number> {
       return intake.unsupported || intake.stagingFailure ? 1 : 0;
     }
     case "preview": {
-      const { change, options } = await changeFrom(values, ctx, operations);
+      const { change, options } = await changeFrom(
+        values,
+        ctx,
+        operations,
+        await changeFiles(values),
+      );
       const preview = await operations.preview(change);
       const token = tokenOf(preview);
       say({ token, ...preview }, () => [
@@ -643,15 +660,18 @@ async function dispatch(call: Invocation): Promise<number> {
         throw new UsageError("--preview takes the token a preview printed");
       const expected = expectedFrom(values.preview);
       const who = actorOf(values);
-      const { change, files } = await changeFrom(values, ctx, operations);
+      const files = await changeFiles(values);
       if (values.code && !values["code-publisher"])
         throw new UsageError("--code needs --code-publisher");
       const publisher = values["code-publisher"];
       return decided(
         await operations.apply({
           ...who,
-          change,
-          intent: { cli: optionsOf(values), files },
+          resolve: async () => (await changeFrom(values, ctx, operations, files)).change,
+          intent: {
+            cli: optionsOf(values),
+            files: [...files.values()].map((bytes) => sha256(bytes)),
+          },
           expected,
           ...(publisher === undefined ? {} : { code: { publisher, digests: values.code ?? [] } }),
           ...(values["accept-uncertain-cost"] ? { uncertainCost: true as const } : {}),

@@ -90,10 +90,16 @@ import { type InstanceStatus, readInstanceStatus } from "./status.js";
 /** What an apply names: exactly what was previewed, and what is accepted with it. */
 export interface ApplyRequest extends Actor, Acceptance {
   change: Change;
-  /** Original inputs where the applied difference depends on current configuration. */
-  intent?: { cli: readonly string[]; files: readonly string[] } | { api: unknown };
   /** The preview's revision and digest. */
   expected: { revision: number; digest: string };
+}
+
+/** Resolve aliases and configuration differences only on the first attempt.
+ * The same inputs may produce another diff, or none, after a commit.
+ */
+interface DerivedApply extends Omit<ApplyRequest, "change"> {
+  intent: { cli: readonly string[]; files: readonly string[] } | { api: unknown };
+  resolve: () => Promise<Change>;
 }
 
 /** How often a pause is tried again when somebody else decides at the same time. */
@@ -281,9 +287,8 @@ export class InstanceOperations {
    * nothing done, when the instance or what the change comes to is not what was
    * previewed.
    */
-  async apply(request: ApplyRequest): Promise<Decision> {
+  async apply(request: ApplyRequest | DerivedApply): Promise<Decision> {
     const { sql } = this.ctx;
-    const change = parsed(request.change);
     const { digest, revision } = request.expected;
     const input = [
       "apply",
@@ -292,7 +297,7 @@ export class InstanceOperations {
       request.request ?? null,
       revision,
       digest,
-      request.intent ?? change,
+      "intent" in request ? request.intent : request.change,
       request.code ?? null,
       request.uncertainCost ?? false,
     ];
@@ -305,6 +310,7 @@ export class InstanceOperations {
       return earlier;
     }
 
+    const change = parsed("intent" in request ? await request.resolve() : request.change);
     const first = await this.#prepare(change);
     // Only previews with a cost warning have a second, cost-bound digest. A plain
     // restriction can still proceed without waiting for measurements.

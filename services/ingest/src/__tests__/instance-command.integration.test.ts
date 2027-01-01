@@ -231,8 +231,12 @@ describe("instance", () => {
     const refused = await instance(...withoutCode, "--reason", "data, surely");
     expect(refused.code).toBe(1);
     expect(refused.out).toMatch(/^Refused; nothing changed\.\n {2}- it brings importers of Test/);
-    const done = await instance(...args);
+    // A caller can use the original alias. Once the release is installed the
+    // alias no longer resolves, but a retry still has the same inputs.
+    const staged = args.map((arg, i) => (args[i - 1] === "--release" ? "staged" : arg));
+    const done = await instance(...staged);
     expect(done).toMatchObject({ code: 0, err: "" });
+    expect(await instance(...staged)).toEqual(done);
     expect((await instance("status")).out).toMatch(/^ {2}release +2 /m);
 
     const back = await instance("preview", "--release", "previous", "--downgrade");

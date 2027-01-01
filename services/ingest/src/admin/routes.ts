@@ -193,7 +193,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       return decided(
         operations.apply({
           ...recorded(body),
-          change: await changeIn(operations, body),
+          resolve: () => changeIn(operations, body),
           intent: { api: body },
           expected,
           ...(code ? { code } : {}),
