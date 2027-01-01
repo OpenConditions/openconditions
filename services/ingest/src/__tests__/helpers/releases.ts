@@ -6,9 +6,9 @@ import {
   capabilitiesOf,
   type ImporterArtifact,
   PROTOCOL_VERSION,
-  parseRelease,
   RELEASE_FORMAT,
   type ReleaseManifest,
+  releaseManifestSchema,
   type ServedSlot,
   type SlotDescriptor,
   slotAgreement,
@@ -16,7 +16,7 @@ import {
 } from "@openconditions/importer-contract";
 import { MODEL_VERSION } from "@openconditions/model";
 import { createRoot, publish, signRoot } from "../../../tools/sign-release.js";
-import { SLOTS } from "../../importers/registry.js";
+import { SLOTS, servedSlot } from "../../importers/registry.js";
 import type { Bundle } from "../../releases/bundle.js";
 import { HOST_SUPPORT, type Release, sha256 } from "../../releases/release.js";
 
@@ -30,16 +30,7 @@ export interface TestReader {
 
 /** The slots of a family as its descriptors declare them, decoding whole payloads. */
 export function servedBy(...keys: string[]): ServedSlot[] {
-  return keys.map((slot) => {
-    const { modes, operations, state } = SLOTS.get(slot) as SlotDescriptor;
-    return {
-      slot,
-      modes: [...modes],
-      decoders: [],
-      plan: operations !== undefined,
-      ...(state ? { state: { version: state.version, reads: [...state.reads] } } : {}),
-    };
-  });
+  return keys.map((slot) => servedSlot(slot, SLOTS.get(slot)!));
 }
 
 /** A release held in memory; `locate` says no artifact of it lies anywhere. */
@@ -108,7 +99,8 @@ export function memoryRelease(
   const bytes = Buffer.from(JSON.stringify(manifest));
   return {
     digest: sha256(bytes),
-    manifest: parseRelease(bytes, HOST_SUPPORT),
+    // A publisher can offer a well-formed release this particular host cannot run.
+    manifest: releaseManifestSchema.parse(manifest),
     bytes,
     contents,
     read: async (path) => {

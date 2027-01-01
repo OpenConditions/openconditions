@@ -115,8 +115,9 @@ describe("loadReference — a DATEX route table", () => {
       );
     const [first, second] = [await load("v2"), await load("v3")];
     expect(second?.digest).not.toBe(first?.digest);
+    // The last user moved to v3. A return to v2 needs a fresh table.
     expect((await load("v2"))?.digest).toBe(first?.digest);
-    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
   });
 
   it("loads the table again for a replaced reader, whose own bytes it must be", async () => {

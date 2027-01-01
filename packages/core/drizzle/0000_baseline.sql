@@ -1344,6 +1344,7 @@ CREATE TABLE "conditions"."source_poll_attempt" (
 	"partitions_total" integer,
 	"error" text,
 	"payload_hashes" text[],
+	"replay" jsonb,
 	CONSTRAINT "source_poll_attempt_purpose_check" CHECK ("conditions"."source_poll_attempt"."purpose" IN ('poll','cell','baseline','auxiliary','operator')),
 	CONSTRAINT "source_poll_attempt_role_check" CHECK ("role" IN ('primary', 'heavy', 'operator'))
 );
@@ -1355,6 +1356,7 @@ CREATE TABLE "conditions"."source_shrink" (
 	"polls" integer NOT NULL,
 	"stated" integer NOT NULL,
 	"held" integer NOT NULL,
+	"evidence" text NOT NULL,
 	CONSTRAINT "source_shrink_pkey" PRIMARY KEY("source_id","scope"),
 	CONSTRAINT "source_shrink_scope_check" CHECK ("conditions"."source_shrink"."scope" IN ('series','records'))
 );

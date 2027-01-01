@@ -26,6 +26,7 @@ import {
   LatestCache,
   type LatestCacheWrite,
   openSourcePublication,
+  RAW_UNARCHIVED,
   type SourcePublication,
   tombstoneRecords,
   type WriteContext,
@@ -54,6 +55,7 @@ import {
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./ownership.js";
+import type { ReplayLayout } from "./replay-input.js";
 import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
 import type { SessionPublication } from "./session.js";
@@ -259,6 +261,7 @@ export interface PollIdentity {
   /** The authority the publication commits under. */
   permit: WorkPermit;
   payloadHashes?: readonly string[];
+  replay?: ReplayLayout;
   /** What of the source it speaks for; all of it when absent. */
   answered?: PartsAnswered;
 }
@@ -477,6 +480,14 @@ export async function publishSituations(
     const counts = summary.counts.situation;
     if (repeated && (counts.created || counts.restored || counts.updated || counts.withdrawn))
       throw new Error("conflicting situation snapshots at the same publication time");
+    // A feed that never withdraws by absence can still be replayed if this
+    // poll supplied every live situation. Never diff a subset against a union.
+    if (input.poll.replay && summary.rejected.length === 0 && live === new Set(ids).size) {
+      await tx`UPDATE conditions.source_poll_attempt SET replay = ${tx.json(input.poll.replay)}
+               WHERE id = ${input.poll.id} AND source = ${src.id}
+                 AND NOT EXISTS (SELECT 1 FROM conditions.source s
+                                  WHERE s.id = ${src.id} AND ${tx.unsafe(RAW_UNARCHIVED)})`;
+    }
     const terminal = await upsertSourceStatus(tx, src.id, {
       freshnessWindowSec: src.freshnessWindowSec,
       outcome,

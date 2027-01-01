@@ -222,6 +222,7 @@ interface PollRoles {
 function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles | undefined {
   if (accepted === undefined) return undefined;
   const slot = slotOf(src);
+  const paged = Object.values(src.endpoints).some((endpoint) => endpoint.pagination !== undefined);
   const candidate: RoleState = {
     ...accepted,
     lastFetchedAt: { ...accepted.lastFetchedAt },
@@ -240,7 +241,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
     settle(result) {
       // An outage is warned of once, also where the rest of the poll is dropped.
       if (slot.atomicMeasurements) accepted.failing = candidate.failing;
-      if (!takesOver(slot, result)) return;
+      if (!takesOver(slot, result, paged)) return;
       Object.assign(accepted, candidate);
       if (candidate.statusIndex === undefined) delete accepted.statusIndex;
       if (candidate.statusIndexWhole === undefined) delete accepted.statusIndexWhole;
@@ -249,7 +250,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
 }
 
 /** Whether what a poll fetched stands for the next one, by how it ended; undefined: it threw. */
-function takesOver(slot: SlotDescriptor, result: RunResult | undefined): boolean {
+function takesOver(slot: SlotDescriptor, result: RunResult | undefined, paged: boolean): boolean {
   // Nothing of it was read: it stays due, or a daily feed would lose its day.
   if (result?.held !== undefined) return false;
   if (slot.atomicCandidate || slot.atomicMeasurements || slot.coherent) {
@@ -260,7 +261,9 @@ function takesOver(slot: SlotDescriptor, result: RunResult | undefined): boolean
       !(slot.atomicMeasurements && (result.rejected ?? 0) > 0)
     );
   }
-  if (!slot.transactionalRoles) return true;
+  // Do not move a page or delta boundary on a failed publication.
+  if (!slot.transactionalRoles && !paged) return true;
+  if (result?.withheld !== undefined) return false;
   return (
     result !== undefined &&
     result.error === undefined &&
@@ -390,6 +393,7 @@ async function runAttempt(
       credentials,
       importers,
       () => assertPermit(deps.authority.store, attempt.permit),
+      attempt.permit,
     );
     if (table !== undefined) {
       reference[role] = { decoder: endpoint.decoder, table };

@@ -6,7 +6,6 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   capabilitiesOf,
-  decodersOf,
   type ImporterArtifact,
   NATIVE_PLATFORMS,
   type NativePlatform,
@@ -21,7 +20,7 @@ import {
 } from "../src/importers/artifacts.js";
 import { ImporterChild } from "../src/importers/child-process.js";
 import { type InstalledLauncher, LAUNCHERS, launcherAt } from "../src/importers/confine.js";
-import { type FamilyDescriptor, families } from "../src/importers/registry.js";
+import { type FamilyDescriptor, families, servedSlot } from "../src/importers/registry.js";
 
 /**
  * Builds the reader packages: one self-contained ESM file per family, holding
@@ -132,23 +131,7 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 /** What a family's descriptors say its package serves. */
 function declared(slots: FamilyDescriptor["slots"]): ServedSlot[] {
   return [...slots]
-    .map(([slot, descriptor]) => {
-      const decoders = decodersOf(descriptor).sort();
-      return {
-        slot,
-        modes: [
-          ...(["full", "status", "cell", "stream"] as const).filter((mode) =>
-            descriptor.modes.includes(mode),
-          ),
-          ...(decoders.length > 0 ? (["reference"] as const) : []),
-        ],
-        decoders,
-        plan: descriptor.operations !== undefined,
-        ...(descriptor.state
-          ? { state: { version: descriptor.state.version, reads: [...descriptor.state.reads] } }
-          : {}),
-      };
-    })
+    .map(([slot, descriptor]) => servedSlot(slot, descriptor))
     .sort((a, b) => a.slot.localeCompare(b.slot));
 }
 

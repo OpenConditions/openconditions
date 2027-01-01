@@ -28,7 +28,7 @@ A snapshot commits in one transaction under a lock for its source. For event fee
 | Invalid draft                                         | The writer records a rejection and keeps the stored version.                               |
 | Record missing from a complete snapshot for its class | A new revision marks it `withdrawn`. A partial snapshot cannot establish withdrawal.       |
 
-A complete event snapshot that drops to zero after a nonempty publication normally leaves the last publication in place. `OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO` raises the threshold. For example, `0.1` guards a drop to 10% or less. A complete snapshot is held back as well if it puts other IDs in the place of more than half of the stored places or situations, which can mean that the publisher served something else. See [updates and withdrawals](adding-feeds.md#updates-and-withdrawals). Confirmation takes three consecutive complete polls spanning at least ten minutes. A publication or a not-modified response resets the count.
+A complete event snapshot that drops to zero after a nonempty publication normally leaves the last publication in place. `OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO` raises the threshold. For example, `0.1` guards a drop to 10% or less. A complete snapshot is held back as well if it puts other IDs in the place of more than half of the stored places or situations, which can mean that the publisher served something else. See [updates and withdrawals](adding-feeds.md#updates-and-withdrawals). Confirmation takes three consecutive complete polls spanning at least ten minutes. They must report the same change against the same publication and approval. For stable IDs, the set of proposed IDs must match, even if the order changes. A publication or a not-modified response resets the count.
 
 A validity end filters the result of a time query. It doesn't delete a record. The five-minute sweep marks records expired when their freshness deadline passes. For orphaned feed records it allows at least an hour since the last success, or twice the slowest data endpoint's interval if longer. A busy source waits for another sweep.
 
@@ -133,4 +133,8 @@ The [space budget](configuration.md#storage-and-retention) is a target per proce
 
 ### Replay
 
-Use [`raw replay`](ingest.md#raw-payloads) for situation feeds. It parses archived polls at their original attempt times with the current parser and configured OpenLR resolver. It compares content hashes with the last live revision before the next attempt and reports unchanged, changed, new, missing and unplaced records. It skips comparisons with missing payloads. Replay does not change the stored publication.
+Use [`raw replay`](ingest.md#raw-payloads) for situation feeds. Replay checks that the archive can reproduce the original roles, payload order and facts the reader used. Poll history keeps the role boundaries and an input digest for 31 days. Eviction can remove the files sooner.
+
+For a reproducible snapshot, replay runs the current reader at the original attempt time with the configured OpenLR resolver. It compares content hashes with the last live revision before the next attempt and reports unchanged, changed, new, missing and unplaced records. Replay leaves the stored publication unchanged.
+
+An `unavailable` result gives no comparison. Check that the archive volume holds every file and that the reader still takes the same inputs. Replay skips polls that need separate reference tables, session receipts, message history or state, and polls that covered only part of the live set.

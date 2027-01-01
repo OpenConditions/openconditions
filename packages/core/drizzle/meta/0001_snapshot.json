@@ -1,6 +1,6 @@
 {
-  "id": "a5c86ff3-6b79-49c8-b31d-44be99fddd7f",
-  "prevId": "ad5e3a72-2f4e-485e-95a7-4db6b714e91f",
+  "id": "256998f5-f1eb-4c3b-8f71-03f31ccee1fe",
+  "prevId": "042cb3bc-87bb-42db-b128-0671bf836c26",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -9834,6 +9834,12 @@
           "type": "text[]",
           "primaryKey": false,
           "notNull": false
+        },
+        "replay": {
+          "name": "replay",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -9955,6 +9961,12 @@
         "held": {
           "name": "held",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         }

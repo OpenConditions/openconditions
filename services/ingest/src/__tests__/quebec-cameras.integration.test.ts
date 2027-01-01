@@ -43,8 +43,8 @@ afterAll(async () => {
   await app?.close();
   await db?.close();
 });
-async function poll(body: unknown, status = 200, broken = false) {
-  return runSource(feed, {
+async function poll(body: unknown, status = 200, broken = false, src = feed) {
+  return runSource(src, {
     sql: db.sql,
     now: () => now,
     importers: worker,
@@ -174,27 +174,59 @@ test("the same cameras under other ids are held back until polls have kept stati
   expect((await poll(fixture())).error).toBeUndefined();
   const before = await rows();
   expect(before).toHaveLength(4);
-  const renumbered = fixture();
-  for (const feature of renumbered.features) {
-    const { properties } = feature;
-    const id = String(Number(properties.IDEcamera) + 90_000);
-    properties.URL_FLUX_DONNEE = properties.URL_FLUX_DONNEE.replace(properties.IDEcamera, id);
-    properties.IDEcamera = id;
+  function replacement(offset: number) {
+    const next = fixture();
+    for (const { properties } of next.features) {
+      const id = String(Number(properties.IDEcamera) + offset);
+      properties.URL_FLUX_DONNEE = properties.URL_FLUX_DONNEE.replace(properties.IDEcamera, id);
+      properties.IDEcamera = id;
+    }
+    return next;
   }
+  // An unrelated count alarm, then three disjoint sets over ten minutes.
+  vi.stubEnv("OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO", "0.5");
+  try {
+    now = "2026-11-10T12:01:00Z";
+    const short = fixture();
+    short.features.length = 2;
+    short.numberMatched = 2;
+    expect((await poll(short)).error).toMatch(/shrank from 4 to 2/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const renumbered = replacement(90_000);
+  for (const [minute, offset] of [
+    ["05", 70_000],
+    ["10", 80_000],
+    ["15", 90_000],
+  ] as const) {
+    now = `2026-11-10T12:${minute}:00Z`;
+    expect.soft((await poll(replacement(offset))).error).toMatch(/turnover of ids, 1 poll/);
+    expect.soft(await rows()).toEqual(before);
+  }
+  await db.sql`UPDATE conditions.source_approval SET generation = generation + 1 WHERE source_id = ${feed.id}`;
+  now = "2026-11-10T12:16:00Z";
+  expect((await poll(renumbered)).error).toMatch(/turnover of ids, 1 poll/);
+  renumbered.features.reverse();
   const ids = renumbered.features
     .map(
       (f: { properties: { IDEcamera: string } }) =>
         `oc:feature:${feed.id}:${f.properties.IDEcamera}`,
     )
     .sort();
-  for (const at of ["2026-11-10T12:05:00Z", "2026-11-10T12:10:00Z"]) {
-    now = at;
-    expect((await poll(renumbered)).error).toMatch(
-      /states 0 of the 4 stored features and 4 others \(turnover of ids/,
-    );
-    expect(await rows()).toEqual(before);
-  }
   now = "2026-11-10T12:20:00Z";
+  expect((await poll(renumbered)).error).toMatch(/turnover of ids, 2 poll/);
+  expect(await rows()).toEqual(before);
+  now = "2026-11-10T12:26:00Z";
   expect((await poll(renumbered)).error).toBeUndefined();
   expect((await rows()).map((row) => row["id"])).toEqual(ids);
+  // One changed camera is ordinary churn. A publisher that renews all IDs is also exempt.
+  const next = replacement(90_000);
+  next.features[0] = fixture().features[0];
+  now = "2026-11-10T12:31:00Z";
+  expect((await poll(next)).deleted).toBe(1);
+  now = "2026-11-10T12:36:00Z";
+  expect((await poll(replacement(80_000), 200, false, { ...feed, renewsIds: true })).deleted).toBe(
+    4,
+  );
 });

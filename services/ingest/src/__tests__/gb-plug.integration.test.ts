@@ -46,6 +46,7 @@ function harness() {
     tariffs: fixture("gb-plug-tariffs.json"),
   };
   const down = new Set<string>();
+  const stripped = new Set<string>();
   const roles = createRoleState();
   const fetchState = createFetchState();
   const poll = async (minutes: number) => {
@@ -70,7 +71,7 @@ function harness() {
             : undefined;
         return new Response(
           JSON.stringify({ status_code: 1000, data: data.slice(offset, offset + 2) }),
-          { headers: { "x-total-count": String(data.length), ...link } },
+          { headers: stripped.has(role) ? {} : { "x-total-count": String(data.length), ...link } },
         );
       },
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -79,7 +80,7 @@ function harness() {
     });
     return { asked: asked.sort(), result };
   };
-  return { down, poll };
+  return { down, poll, stripped, roles };
 }
 
 const count = async (table: "feature" | "offer") =>
@@ -128,4 +129,22 @@ it("keeps the prices while only the tariffs fail", async () => {
   expect(asked).toContain("tariffs 0");
   expect(new Date(await current()).getTime()).toBeGreaterThan(new Date(before).getTime());
   expect([await count("feature"), await count("offer")]).toEqual([3, 3]);
+});
+
+it("keeps all sites and offers when a proxy strips both Link and X-Total-Count", async () => {
+  const { poll, stripped, roles } = harness();
+  expect((await poll(0)).result.error).toBeUndefined();
+  const base = roles.payloads.main;
+  const before = await current();
+  stripped.add("locations");
+  expect((await poll(1)).result).toMatchObject({
+    outcome: "partial",
+    error: expect.stringMatching(/no total/),
+  });
+  expect(await current()).toEqual(before);
+  expect(roles.payloads.main).toBe(base);
+  expect([await count("feature"), await count("offer")]).toEqual([3, 3]);
+  stripped.clear();
+  expect((await poll(2)).result.error).toBeUndefined();
+  expect(roles.lastFetchedAt.main).toBe(START + 120_000);
 });

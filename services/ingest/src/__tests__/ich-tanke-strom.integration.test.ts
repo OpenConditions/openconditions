@@ -80,7 +80,12 @@ function harness(source = feed) {
         asked.push(role === "changes" ? `changes ${from}` : role);
         if (down.has(role)) return new Response(null, { status: 403 });
         const data = role === "changes" ? answers.changes(from!) : answers[role];
-        return new Response(JSON.stringify({ data, status_code: 1000 }));
+        return Response.json(
+          { data, status_code: 1000 },
+          {
+            headers: path === "status" ? {} : { "x-total-count": String(data.length) },
+          },
+        );
       },
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
       now: () => new Date(START + minutes * MINUTES).toISOString(),

@@ -145,3 +145,17 @@ describe("a format delivered by one release", () => {
     ).rejects.toThrow();
   });
 });
+
+it("rejects every cell-only format with a literal bulk URL before any request", async () => {
+  const cells = [...SLOTS].filter(([, slot]) => slot.modes.join() === "cell");
+  expect(cells).toHaveLength(8);
+  const release = build();
+  for (const [key, slot] of cells) {
+    const domain = key.split("/")[0]!;
+    const definition = { ...feed, product: slot.products[0], format: slot.id };
+    await expect(
+      releaseCatalog(release, [{ domain, region: "lu", definition }]),
+      key,
+    ).rejects.toThrow(/requires on_demand/);
+  }
+});

@@ -218,12 +218,21 @@ function eachIssues(feed: FeedDefinition): string[] {
 
 function onDemandIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
   const out: string[] = [];
+  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   const onDemand = feed.accessMode === "on_demand";
   const usesCell = (endpoint: FeedDefinition["endpoints"][string]) =>
     requestTexts(endpoint).some(usesCellPlaceholder);
 
   if (!onDemand) {
     if (feed.onDemand) out.push("bulk feed cannot have onDemand");
+    if (
+      format &&
+      !format.modes.includes("full") &&
+      !format.modes.includes("stream") &&
+      format.modes.includes("cell")
+    ) {
+      out.push(`format ${feed.format} requires on_demand access`);
+    }
     for (const [role, endpoint] of Object.entries(feed.endpoints)) {
       if (usesCell(endpoint)) out.push(`bulk feed endpoint ${role} uses a cell placeholder`);
     }
@@ -237,7 +246,6 @@ function onDemandIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
   }
   const bbox = feed.coverage?.bbox;
   if (!bbox) out.push("on_demand feed needs coverage.bbox");
-  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   if (format && (format.kind !== "features" || !format.produces)) {
     out.push(`format ${feed.format} must be a features format that declares produces`);
   } else if (format && slotFacts(format).footprint !== "cell") {

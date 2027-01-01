@@ -17,6 +17,7 @@ import {
 import { MODEL_VERSION } from "@openconditions/model";
 import pins from "../../importer-pins.json" with { type: "json" };
 import type { InstalledArtifact } from "../importers/artifacts.js";
+import { readerMismatch } from "../importers/registry.js";
 import { HOST_PAIR, readPins } from "./host.js";
 
 /** Pins are a decision of the image that retested them, never of an incoming release. */
@@ -29,6 +30,7 @@ export function hostSupport(
   );
   return {
     pair,
+    readerMismatch,
     testedPin: (bytes) => tested.size > 0 && tested.has(sha256(bytes)),
     protocol: PROTOCOL_VERSION,
     capabilities: CAPABILITIES,

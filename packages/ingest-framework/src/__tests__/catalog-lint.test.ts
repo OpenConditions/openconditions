@@ -919,6 +919,7 @@ describe("lintCatalog", () => {
       for (const accessMode of ["bulk", undefined] as const) {
         expect(lint(onDemand({ accessMode, endpoints: staticEndpoints }))).toEqual([
           expect.stringMatching(/bulk feed cannot have onDemand/),
+          expect.stringMatching(/requires on_demand/),
         ]);
       }
     });
@@ -931,7 +932,10 @@ describe("lintCatalog", () => {
             endpoints: { main: { url: cellUrl, cadenceSec: 300 } },
           }),
         ),
-      ).toEqual([expect.stringMatching(/bulk feed endpoint main uses a cell placeholder/)]);
+      ).toEqual([
+        expect.stringMatching(/requires on_demand/),
+        expect.stringMatching(/bulk feed endpoint main uses a cell placeholder/),
+      ]);
     });
 
     test("an on-demand feed needs a data endpoint that uses a cell placeholder", () => {
