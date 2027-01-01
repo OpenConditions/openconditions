@@ -5,7 +5,7 @@ import { HOST_PAIR } from "../releases/host.js";
 
 /** The packaged Core entry points and all their shared chunks, apart from the reader release. */
 export function fingerprint(directory: string, source = false) {
-  const files = readdirSync(directory, { recursive: source })
+  const files = readdirSync(directory, { recursive: source, encoding: "utf8" })
     .filter((name) =>
       source ? name.endsWith(".ts") && !name.includes("__tests__/") : name.endsWith(".js"),
     )

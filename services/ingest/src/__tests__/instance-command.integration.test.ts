@@ -203,6 +203,7 @@ describe("instance", () => {
   it("imports a bundle, and runs its code only for who names the publisher and each digest", async () => {
     await instance(...printed((await instance("preview", "--approve", IRVE)).out));
     const { image } = await openInstance(db.sql, INSTANCE, SecretsKey.parse(TEST_SECRETS_KEY), env);
+    if (!image) throw new Error("bundle fixture requires the built image release");
     const release = await derived(image, 2, {
       readers: { "charging/irve": (code) => `${code}\n//2` },
     });
