@@ -1,4 +1,4 @@
-import { type DatexPublication, datexPublications } from "./publication.js";
+import { publicationsOfType } from "./publication.js";
 import { type DatexDecodeOptions, skipped } from "./skips.js";
 import {
   elementType,
@@ -463,23 +463,14 @@ function parkingRecord(
   };
 }
 
-/**
- * Whether a publication is of this class. A publication that declares no class
- * (the schema requires one; some exports omit it) is read by its content, so
- * it is taken as either and the readers find what is there.
- */
-function isPublication(p: DatexPublication, type: string): boolean {
-  return p.type === type || p.type === "";
-}
-
 /** Every parking record in the document's parking table publications, v2 or v3. */
 export function parseDatexParkingTable(
   doc: XmlObject,
   options: DatexDecodeOptions = {},
 ): DatexParkingRecord[] {
-  const tables = datexPublications(doc)
-    .filter((p) => isPublication(p, "ParkingTablePublication"))
-    .flatMap((p) => localChildren(p.body, "parkingTable"));
+  const tables = publicationsOfType(doc, "ParkingTablePublication").flatMap((p) =>
+    localChildren(p.body, "parkingTable"),
+  );
   skipped(
     options,
     "unsupported_version",
@@ -614,12 +605,10 @@ export function parseDatexParkingStatus(
   doc: XmlObject,
   options: DatexDecodeOptions = {},
 ): DatexParkingStatus[] {
-  return datexPublications(doc)
-    .filter((p) => isPublication(p, "ParkingStatusPublication"))
-    .flatMap((p) => [
-      ...localChildren(p.body, "parkingRecordStatus")
-        .map((s) => recordStatus(s, p.version, options))
-        .filter((s): s is DatexParkingStatus => s !== undefined),
-      ...mergeStatusInformation(localChildren(p.body, "parkingStatusInformation"), options),
-    ]);
+  return publicationsOfType(doc, "ParkingStatusPublication").flatMap((p) => [
+    ...localChildren(p.body, "parkingRecordStatus")
+      .map((s) => recordStatus(s, p.version, options))
+      .filter((s): s is DatexParkingStatus => s !== undefined),
+    ...mergeStatusInformation(localChildren(p.body, "parkingStatusInformation"), options),
+  ]);
 }

@@ -227,7 +227,6 @@ export function extractRawIncidents(input: string | Buffer): {
     const doc = parseXmlDocument(raw, {
       ignoreAttributes: false,
       removeNSPrefix: true,
-      validate: true,
       isArray: (name) => XML_ARRAY_TAGS.has(name),
     });
     const rootKeys = Object.keys(doc).filter((k) => k !== "?xml");

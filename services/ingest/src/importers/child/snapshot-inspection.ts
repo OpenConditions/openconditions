@@ -115,7 +115,6 @@ export function inspectSnapshotCompleteness(
     for (const buffer of buffers) {
       const document = parseXmlDocument(buffer, {
         removeNSPrefix: true,
-        validate: true,
         isArray: () => false,
       });
       const roots = findXmlElements(document, rootElement);

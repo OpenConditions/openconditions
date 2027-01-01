@@ -7,7 +7,6 @@ export interface XmlObject {
 export interface XmlParseOptions {
   ignoreAttributes?: boolean;
   removeNSPrefix?: boolean;
-  validate?: boolean;
   isArray?: (name: string) => boolean;
 }
 
@@ -71,11 +70,10 @@ export function parseXmlDocument(
 
   assertNoEntityDeclarations(str);
 
-  if (options.validate ?? true) {
-    const result = XMLValidator.validate(str);
-    if (result !== true) {
-      throw new Error(`Invalid XML document: ${validationMessage(result)}`);
-    }
+  // The parser closes whatever a cut document left open.
+  const result = XMLValidator.validate(str);
+  if (result !== true) {
+    throw new Error(`Invalid XML document: ${validationMessage(result)}`);
   }
 
   const parser = new XMLParser({

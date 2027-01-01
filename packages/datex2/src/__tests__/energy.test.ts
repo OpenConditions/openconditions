@@ -221,8 +221,10 @@ describe("parseDatexEnergyTable", () => {
     });
   });
 
-  test("a document with no energy table has no sites", () => {
-    expect(parseDatexEnergyTable(parseXmlDocument(fixture("ndw-truck-table.xml")))).toEqual([]);
+  test("a document without an energy table is none of no sites", () => {
+    expect(() => parseDatexEnergyTable(parseXmlDocument(fixture("ndw-truck-table.xml")))).toThrow(
+      "no EnergyInfrastructureTablePublication",
+    );
   });
 });
 
@@ -300,7 +302,9 @@ describe("parseDatexEnergyStatus", () => {
     ]);
   });
 
-  test("a table publication has no statuses", () => {
-    expect(parseDatexEnergyStatus(parseXmlDocument(fixture("es-dgt-energy.xml")))).toEqual([]);
+  test("a table publication is no status publication without statuses", () => {
+    expect(() => parseDatexEnergyStatus(parseXmlDocument(fixture("es-dgt-energy.xml")))).toThrow(
+      "no EnergyInfrastructureStatusPublication",
+    );
   });
 });

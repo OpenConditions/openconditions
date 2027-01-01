@@ -161,7 +161,6 @@ export function parseElaboratedFlow(
   let doc: ReturnType<typeof parseXmlDocument>;
   try {
     doc = parseXmlDocument(input, {
-      validate: false,
       removeNSPrefix: true,
       ignoreAttributes: false,
       isArray: (n) => n === "elaboratedData" || n === "basicData",

@@ -221,8 +221,10 @@ describe("parseDatexParkingTable", () => {
     ]);
   });
 
-  test("a status publication has no table records", () => {
-    expect(parseDatexParkingTable(parseXmlDocument(fixture("ndw-truck-status.xml")))).toEqual([]);
+  test("a status publication is no table without records", () => {
+    expect(() => parseDatexParkingTable(parseXmlDocument(fixture("ndw-truck-status.xml")))).toThrow(
+      "no ParkingTablePublication",
+    );
   });
 });
 

@@ -1,4 +1,4 @@
-import { type DatexPublication, datexPublications } from "./publication.js";
+import { publicationsOfType } from "./publication.js";
 import { type DatexDecodeOptions, skipped } from "./skips.js";
 import {
   elementType,
@@ -648,16 +648,12 @@ function siteOf(site: XmlObject, options: DatexDecodeOptions): DatexEnergySite |
   };
 }
 
-const isEnergyPublication = (p: DatexPublication, type: string): boolean =>
-  p.type === type || p.type === "";
-
 /** Every site in the document's energy infrastructure table publications. */
 export function parseDatexEnergyTable(
   doc: XmlObject,
   options: DatexDecodeOptions = {},
 ): DatexEnergySite[] {
-  return datexPublications(doc)
-    .filter((p) => isEnergyPublication(p, "EnergyInfrastructureTablePublication"))
+  return publicationsOfType(doc, "EnergyInfrastructureTablePublication")
     .flatMap((p) => localChildren(p.body, "energyInfrastructureTable"))
     .flatMap((table) => localChildren(table, "energyInfrastructureSite"))
     .map((s) => siteOf(s, options))
@@ -704,9 +700,7 @@ export function parseDatexEnergyStatus(
   options: DatexDecodeOptions = {},
 ): DatexEnergyStatus[] {
   const out: DatexEnergyStatus[] = [];
-  const publications = datexPublications(doc).filter((p) =>
-    isEnergyPublication(p, "EnergyInfrastructureStatusPublication"),
-  );
+  const publications = publicationsOfType(doc, "EnergyInfrastructureStatusPublication");
   for (const { site, publishedAt } of publications.flatMap((p) =>
     localChildren(p.body, "energyInfrastructureSiteStatus").map((site) => ({
       site,

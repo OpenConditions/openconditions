@@ -75,7 +75,9 @@ describe("parseDatexCameraDevices", () => {
     expect(devices.some((d) => d.id === "9999001")).toBe(false);
   });
 
-  test("a document without a device publication yields nothing", () => {
-    expect(parseDatexCameraDevices(parseXmlDocument("<root/>"))).toEqual([]);
+  test("a document without a device publication is refused", () => {
+    expect(() => parseDatexCameraDevices(parseXmlDocument("<root/>"))).toThrow(
+      "no DevicePublication",
+    );
   });
 });
