@@ -190,7 +190,8 @@ describe("on-demand charging", () => {
     expect(second.canonical_feature_id).not.toBe(first.canonical_feature_id);
   });
 
-  test("an OCM cell read fills a cell once and serves the operator only", async () => {
+  /** The API over the Open Charge Map feed, which answers every cell with `body`. */
+  async function ocmApi(body: Buffer) {
     // Open Charge Map answers through the impersonating client, never plain fetch.
     const impersonated: { url: string; headers: Record<string, string> }[] = [];
     const client: ImpersonationClient = {
@@ -199,7 +200,7 @@ describe("on-demand charging", () => {
         return {
           status: 200,
           headers: new Headers({ "content-type": "application/json" }),
-          body: new Response(fixture("ocm.json")).body,
+          body: new Response(new Uint8Array(body)).body,
         };
       },
     };
@@ -226,6 +227,11 @@ describe("on-demand charging", () => {
       },
     });
     await ocmApp.ready();
+    return { ocmApp, impersonated, plain };
+  }
+
+  test("an OCM cell read fills a cell once and serves the operator only", async () => {
+    const { ocmApp, impersonated, plain } = await ocmApi(fixture("ocm.json"));
     try {
       // Around the motorway services of Grič: the 0.25° cell 15.5 to 15.75 E, 45.75 to 46 N.
       const readGric = (operator: boolean) =>
@@ -270,6 +276,40 @@ describe("on-demand charging", () => {
       expect(impersonated).toHaveLength(1);
       expect(open.records).toEqual([]);
       expect(JSON.stringify(open)).not.toMatch(/ocm-charging/);
+    } finally {
+      await ocmApp.close();
+    }
+  });
+
+  test("an OCM cell of a thousand results is reported as cut short, for the records it may publish too", async () => {
+    const pois = JSON.parse(fixture("ocm.json").toString("utf8")) as Record<string, unknown>[];
+    const [closed, open] = pois as [Record<string, unknown>, Record<string, unknown>];
+    // In the cell 6.0 to 6.25 E, 49.5 to 49.75 N: two that are Open Charge Map's
+    // own, the others Oplaadpalen.nl's, which its licence does not let pass on.
+    const answer = Array.from({ length: 1000 }, (_, i) => ({
+      ...closed,
+      ID: 900_000 + i,
+      ...(i < 2 ? { DataProvider: open["DataProvider"] } : {}),
+    }));
+    const { ocmApp, impersonated } = await ocmApi(Buffer.from(JSON.stringify(answer)));
+    try {
+      // The second read is answered from what is stored.
+      for (let read = 0; read < 2; read++) {
+        const body = await getFeatures(
+          ocmApp,
+          TOKEN,
+          "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1&acquisition=interactive&acquireSource=ocm-charging",
+          true,
+        );
+        expect(body.coverage).toEqual({
+          partial: true,
+          sources: [{ id: "ocm-charging", complete: false, reason: "capped" }],
+        });
+        for (const record of body.records)
+          expect(record["provenance"]).toMatchObject({ attribution: { license: "CC-BY-4.0" } });
+        expect(body.records.length).toBeGreaterThan(0);
+      }
+      expect(impersonated).toHaveLength(1);
     } finally {
       await ocmApp.close();
     }

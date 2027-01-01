@@ -88,6 +88,42 @@ describe("ocm", () => {
     drainSkipped("ocm-charging");
   });
 
+  test("OCM: a provider's flag of open data opens nothing, and a full answer is cut short whatever is left of it", () => {
+    drainSkipped("ocm-charging");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const [neudorf] = JSON.parse(fixture("ocm.json").toString("utf8")) as Record<string, object>[];
+    const from = (DataProvider: object) => ({ ...neudorf, DataProvider });
+    // Oplaadpalen.nl as the API gives it: flagged as open, under CC BY-NC-SA 3.0.
+    expect(neudorf!["DataProvider"]).toMatchObject({
+      Title: "Oplaadpalen.nl",
+      IsOpenDataLicensed: true,
+      License: expect.stringContaining("by-nc-sa/3.0"),
+    });
+    const closed = [
+      neudorf!["DataProvider"]!,
+      // A provider without a licence, whatever its flag says.
+      ...[true, null, false].map((IsOpenDataLicensed) => ({
+        Title: "CHAdeMO Japan",
+        License: null,
+        IsOpenDataLicensed,
+      })),
+    ];
+    for (const provider of closed) {
+      expect(parse(undefined, undefined, bodyOf([from(provider)])).features).toEqual([]);
+      expect(drainSkipped("ocm-charging"), JSON.stringify(provider)).toEqual({ unlicensed: 1 });
+    }
+    // The cap counts what Open Charge Map answers, not what may be published of it.
+    const answer = (length: number) =>
+      parse(
+        undefined,
+        undefined,
+        bodyOf(Array.from({ length }, (_, i) => ({ ...from(closed[1]!), ID: i + 1 }))),
+      );
+    expect(answer(999).truncated).toBeUndefined();
+    expect(answer(1000)).toMatchObject({ features: [], truncated: true });
+    drainSkipped("ocm-charging");
+  });
+
   test("OCM: an imported record is its provider's; a full object types its connectors", () => {
     const out = parse(undefined, undefined, bodyOf(granted()));
     const neudorf = site(out, "32021");
