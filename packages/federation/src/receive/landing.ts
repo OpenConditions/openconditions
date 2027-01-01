@@ -551,9 +551,9 @@ async function finishWalk(
        LIMIT ${MAX_DROPPED})`;
   // A change behind the scan still needs covering. Queue the overlap in the
   // same commit so the normal page loop (or a restart) sees it immediately.
-  const overlap =
+  const overlap: WalkState | null =
     page.version > page.startVersion
-      ? newWalk({ base: done.base, base_version: page.startVersion })
+      ? { ...newWalk({ base: done.base, base_version: page.startVersion }), overlap: true }
       : null;
   await tx`
     UPDATE conditions.peer_grant

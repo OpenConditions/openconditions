@@ -60,6 +60,8 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
+  /** A known change behind the preceding scan still needs covering. */
+  overlap?: true;
   /** Exact named absences ahead of the scan at this cut. */
   gone?: { version: number; places: Place[] };
   /** The earliest limit of each part so far, including checks crossing the walk. */
