@@ -1,6 +1,6 @@
 [
   {
-    "id": "oc:situation:pl-gddkia-events:1qxek0t",
+    "id": "oc:situation:pl-gddkia-events:da28572299bd4eb0",
     "temporality": "live",
     "location": {
       "geometry": {
@@ -40,7 +40,7 @@
       "sourceId": "pl-gddkia-events",
       "sourceFormat": "gddkia",
       "accessMode": "bulk",
-      "recordId": "1qxek0t",
+      "recordId": "da28572299bd4eb0",
       "sourceUpdatedAt": "2026-06-11T03:00:00.000Z",
       "attribution": {
         "provider": "GDDKiA",
@@ -86,14 +86,14 @@
       "kind": "roadworks",
       "v": 1
     },
-    "canonicalId": "62993d73535ac209b3600b63e86f3dbc0959c93bd96ebddfe77d155a6c63903e",
+    "canonicalId": "69587ad43d1aef58e532abdf3889dd68b26a2d511456288bf7e3cd304a37e73e",
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "395c2069946b660409312da0f51016fb7e52149caba5ea16a59c1fa8897ec1ec"
+    "contentHash": "c68a10813d783aa0ae24f04592b4964585fdb65b297c7e394567edd64c22eb9a"
   },
   {
-    "id": "oc:situation:pl-gddkia-events:jnlp52",
+    "id": "oc:situation:pl-gddkia-events:9432de24e5601a8b",
     "temporality": "live",
     "location": {
       "geometry": {
@@ -117,6 +117,11 @@
           "ref": "A1"
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "text",
+        "text": "Gdańsk"
+      },
       "linear": {
         "system": "kilometre_post",
         "ref": "A1",
@@ -133,7 +138,7 @@
       "sourceId": "pl-gddkia-events",
       "sourceFormat": "gddkia",
       "accessMode": "bulk",
-      "recordId": "jnlp52",
+      "recordId": "9432de24e5601a8b",
       "sourceUpdatedAt": "2026-03-28T23:01:00.000Z",
       "attribution": {
         "provider": "GDDKiA",
@@ -174,19 +179,56 @@
       "start": "2026-03-28T23:01:00.000Z",
       "end": "2026-07-05T21:59:00.000Z"
     },
-    "effects": [],
+    "effects": [
+      {
+        "id": "9432de24e5601a8b/dimension_limit",
+        "applicability": {
+          "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "text",
+          "text": "Gdańsk"
+        },
+        "compliance": "mandatory",
+        "normalization": "partial",
+        "issues": [
+          {
+            "code": "unsupported_operator",
+            "sourcePath": "restrictions[0]"
+          }
+        ],
+        "source": {
+          "path": "restrictions[0]",
+          "tokens": {
+            "type": "width",
+            "value": 3,
+            "unit": "m"
+          }
+        },
+        "kind": "dimension_limit",
+        "v": 1,
+        "dimension": "width",
+        "value": {
+          "value": 3,
+          "unit": "m"
+        },
+        "operator": "lte",
+        "meaning": "maximum_permitted"
+      }
+    ],
     "details": {
       "kind": "roadworks",
       "v": 1
     },
-    "canonicalId": "edd5cf824974577d890c3505b10f04e95c651b9881adc3769f5b5cb05d55cbad",
+    "canonicalId": "2355b46a52d0b0e41d70959315ca6eae9bd680c783411223438842a3215ec760",
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "bf380b59379bae32d86fb7fb8284063f26ad9c1417f460ec4a90808cd6e8a434"
+    "contentHash": "19435df25875b4e48c45504eb85d3375658c58469d8e37cbfbfc1c6165e1f07d"
   },
   {
-    "id": "oc:situation:pl-gddkia-events:16kn89p",
+    "id": "oc:situation:pl-gddkia-events:7e843e8c214a6eb3",
     "temporality": "live",
     "location": {
       "geometry": {
@@ -226,7 +268,7 @@
       "sourceId": "pl-gddkia-events",
       "sourceFormat": "gddkia",
       "accessMode": "bulk",
-      "recordId": "16kn89p",
+      "recordId": "7e843e8c214a6eb3",
       "sourceUpdatedAt": "2026-06-22T04:00:00.000Z",
       "attribution": {
         "provider": "GDDKiA",
@@ -272,14 +314,14 @@
       "kind": "roadworks",
       "v": 1
     },
-    "canonicalId": "2339471dce769fd9dfab65a66ed8e77299c9a2e4146acacc2dc2659c19144f67",
+    "canonicalId": "6dcfa995667be31fa07191d8c35b5b8345d73f74ea3ed1f333dd7d134921b06e",
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "336d932a7ce0177e663b69042ee5cc39f5777fe9087df2929885f19963bacbf2"
+    "contentHash": "a65eb05820579d3115959d28281aba5300cb23fed7c788a9a0e228b20e1a17f7"
   },
   {
-    "id": "oc:situation:pl-gddkia-events:1lxs2sf",
+    "id": "oc:situation:pl-gddkia-events:cca73b82127325b9",
     "temporality": "live",
     "location": {
       "geometry": {
@@ -319,7 +361,7 @@
       "sourceId": "pl-gddkia-events",
       "sourceFormat": "gddkia",
       "accessMode": "bulk",
-      "recordId": "1lxs2sf",
+      "recordId": "cca73b82127325b9",
       "sourceUpdatedAt": "2026-06-22T05:00:00.000Z",
       "attribution": {
         "provider": "GDDKiA",
@@ -360,19 +402,65 @@
       "start": "2026-06-22T05:00:00.000Z",
       "end": "2026-06-25T18:00:00.000Z"
     },
-    "effects": [],
+    "effects": [
+      {
+        "id": "cca73b82127325b9/speed_limit",
+        "applicability": {
+          "kind": "all"
+        },
+        "compliance": "mandatory",
+        "normalization": "complete",
+        "kind": "speed_limit",
+        "v": 1,
+        "limit": {
+          "value": 80,
+          "unit": "km/h"
+        }
+      },
+      {
+        "id": "cca73b82127325b9/dimension_limit",
+        "applicability": {
+          "kind": "all"
+        },
+        "compliance": "mandatory",
+        "normalization": "partial",
+        "issues": [
+          {
+            "code": "unsupported_operator",
+            "sourcePath": "restrictions[0]"
+          }
+        ],
+        "source": {
+          "path": "restrictions[0]",
+          "tokens": {
+            "type": "width",
+            "value": 3.8,
+            "unit": "m"
+          }
+        },
+        "kind": "dimension_limit",
+        "v": 1,
+        "dimension": "width",
+        "value": {
+          "value": 3.8,
+          "unit": "m"
+        },
+        "operator": "lte",
+        "meaning": "maximum_permitted"
+      }
+    ],
     "details": {
       "kind": "roadworks",
       "v": 1
     },
-    "canonicalId": "db8c7f1ff09f95b675d229c501350331ab73e323a47e76a6a358bdfcc12fc243",
+    "canonicalId": "4cda34fb8cd5c1faf45bb0e4af145332379489a8ab1a7ad94417e8af6096ea78",
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "19bfcb19ff2d4fbe6a2a02a62819a9bc95ec6dbe174a90a498e470cab3c06b6f"
+    "contentHash": "8f92bdd096b765c452ec4d6990715c9ff1a863ae1caa81f97183f955823ff53e"
   },
   {
-    "id": "oc:situation:pl-gddkia-events:1d9gp2x",
+    "id": "oc:situation:pl-gddkia-events:9fd05fa2b7d9e059",
     "temporality": "live",
     "location": {
       "geometry": {
@@ -396,6 +484,11 @@
           "ref": "A1a"
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "text",
+        "text": "Gliwice"
+      },
       "linear": {
         "system": "kilometre_post",
         "ref": "A1a",
@@ -412,7 +505,7 @@
       "sourceId": "pl-gddkia-events",
       "sourceFormat": "gddkia",
       "accessMode": "bulk",
-      "recordId": "1d9gp2x",
+      "recordId": "9fd05fa2b7d9e059",
       "sourceUpdatedAt": "2026-06-23T05:00:00.000Z",
       "attribution": {
         "provider": "GDDKiA",
@@ -453,19 +546,39 @@
       "start": "2026-06-23T05:00:00.000Z",
       "end": "2026-06-26T20:00:00.000Z"
     },
-    "effects": [],
+    "effects": [
+      {
+        "id": "9fd05fa2b7d9e059/speed_limit",
+        "applicability": {
+          "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "text",
+          "text": "Gliwice"
+        },
+        "compliance": "mandatory",
+        "normalization": "complete",
+        "kind": "speed_limit",
+        "v": 1,
+        "limit": {
+          "value": 80,
+          "unit": "km/h"
+        }
+      }
+    ],
     "details": {
       "kind": "roadworks",
       "v": 1
     },
-    "canonicalId": "c40048fb68071eb7268f9a30ec79de5de4fe1cdf7de433d0cc94967500e47ac8",
+    "canonicalId": "b3bf444c6f0822aafb912c83680799622531ddaa92deb06ab59f2bb63c5a93e2",
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "fee8792e38d17a94c84707497594fe80feeaba9dfe2dc16227e3f5c4b7e06e31"
+    "contentHash": "8287a3a220b8d9da1fd0a577766b8664babf168138419564c6b5cdcad8a7e33c"
   },
   {
-    "id": "oc:situation:pl-gddkia-events:4tca7f",
+    "id": "oc:situation:pl-gddkia-events:38f27867d7e9f0b1",
     "temporality": "live",
     "location": {
       "geometry": {
@@ -489,6 +602,11 @@
           "ref": "A1c"
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "text",
+        "text": "Gliwice"
+      },
       "linear": {
         "system": "kilometre_post",
         "ref": "A1c",
@@ -505,7 +623,7 @@
       "sourceId": "pl-gddkia-events",
       "sourceFormat": "gddkia",
       "accessMode": "bulk",
-      "recordId": "4tca7f",
+      "recordId": "38f27867d7e9f0b1",
       "sourceUpdatedAt": "2026-06-25T05:00:00.000Z",
       "attribution": {
         "provider": "GDDKiA",
@@ -551,10 +669,10 @@
       "kind": "roadworks",
       "v": 1
     },
-    "canonicalId": "3a127ee6df7afe210925e3a10cc52a0b5b4bc21cd903cbf52dc5a9eac08d2544",
+    "canonicalId": "f7dcb3233ccb45101573d9133593a3dcc810d7a5ca88ea833199844f7223095e",
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "24ba7655b8854b61ec4ef0e7daa12a21d69c950429ff5f72350ae0756718622d"
+    "contentHash": "be0cf4b0a5b02921bce3a7f889a7a159e4dc76ffe81597df2871fb3ea161d2c4"
   }
 ]

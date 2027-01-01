@@ -76,6 +76,7 @@ describe("flow parsers record their skips", () => {
         "3#20260729131557#9#9",
         "999#20260729131557#3#3",
         "x",
+        "",
       ].join("\n"),
       src,
       sites("1", "2", "3"),
