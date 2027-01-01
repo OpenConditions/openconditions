@@ -26,8 +26,9 @@ const COLLECTED_HERE = "conditions.source_is_own(a.source)";
  * other work belongs to the role the source is assigned to. A command an operator
  * runs rests on its own attempt, which a restriction closes, and on what is denied
  * of the source now. A job of the service's own is of no source.
+ * A restored instance must wait for the operator even for those jobs.
  */
-export const ATTEMPT_PERMITTED = `CASE a.purpose
+export const ATTEMPT_PERMITTED = `(NOT conditions.instance_is_held() AND CASE a.purpose
   WHEN 'auxiliary' THEN true
   WHEN 'operator' THEN ${COLLECTED_HERE} AND NOT EXISTS (
     SELECT 1 FROM conditions.source s
@@ -37,7 +38,7 @@ export const ATTEMPT_PERMITTED = `CASE a.purpose
      WHERE p.source_id = a.source AND p.review IS NOT NULL AND p.blocked IS NULL
        AND p.epoch = a.approval_epoch AND p.generation = a.generation
        AND (a.purpose = 'baseline' OR p.delegated = (a.role = 'heavy')))
-  END`;
+  END)`;
 
 /**
  * Whether the running attempt aliased `a` still has the authority it was

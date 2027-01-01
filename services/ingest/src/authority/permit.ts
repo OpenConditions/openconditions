@@ -61,8 +61,8 @@ interface PublisherLimits {
 /** Why work was not admitted. */
 export type Refusal =
   | {
-      /** The process does not hold its role; the feed is not approved, or not for this role; its definition or timing is not the committed one; other work of the scope runs. */
-      reason: "not_owner" | "not_approved" | "outdated" | "busy";
+      /** The process does not hold its role; the instance is held after restore; the feed is not approved, or not for this role; its definition or timing is not the committed one; other work of the scope runs. */
+      reason: "not_owner" | "recovery" | "not_approved" | "outdated" | "busy";
     }
   | {
       /**
@@ -275,6 +275,8 @@ async function open(
   if (!(await roleIsHeld(tx, owner))) return { refused: { reason: "not_owner" } };
   const grounds = await work.grounds();
   if ("reason" in grounds) return { refused: grounds };
+  const [instance] = await tx<{ held: boolean }[]>`SELECT conditions.instance_is_held() AS held`;
+  if (instance?.held !== false) return { refused: { reason: "recovery" } };
   const { epoch, generation } = grounds;
 
   const running = await tx<{ id: string; authorized: boolean }[]>`

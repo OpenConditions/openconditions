@@ -744,6 +744,58 @@ describe("a request on the wire", () => {
 });
 
 describe("work beside the polls", () => {
+  it("keeps background jobs and already admitted work on hold until recovery resumes", async () => {
+    const authority = await testAuthority(sql);
+    const feed = polledFeed("held");
+    await approveFeed(sql, feed);
+    const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
+    if (!("permit" in admission)) throw new Error("expected a poll before the hold");
+    const { permit } = admission;
+    const run = vi.fn(async () => "ran");
+    const start = () => runJob({ sql, authority, fetch }, { name: "@road-graph" }, run);
+    await sql`
+      INSERT INTO conditions.instance_recovery (export_digest, exported_at, exported_revision, report)
+      VALUES (${"a".repeat(64)}, now(), 1, '{}')`;
+    try {
+      await expect(start()).resolves.toBeUndefined();
+      expect(run).not.toHaveBeenCalled();
+      await expect(
+        workGate(authority, permit).gate({ host: "example.test", timeoutMs: 1000 }),
+      ).rejects.toThrow(WorkSuperseded);
+      await expect(sql.begin((tx) => guardEffects(tx, permit))).rejects.toThrow(WorkSuperseded);
+      await sql`UPDATE conditions.instance_recovery SET resumed_at = clock_timestamp()`;
+      await expect(start()).resolves.toBe("ran");
+    } finally {
+      await sql`DELETE FROM conditions.instance_recovery`;
+    }
+  });
+
+  it("does not start a request when its reservation was acknowledged too late", async () => {
+    const feed = polledFeed("late-commit");
+    await approveFeed(sql, feed);
+    const authority = await testAuthority(sql);
+    const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
+    if (!("permit" in admission)) throw new Error("expected an admitted poll");
+    // A real commit, with the answer delayed beyond the ten seconds allowed
+    // for sending and cancellation. The request's own deadline has not run.
+    const now = performance.now.bind(performance);
+    let elapsed = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+    const store = new Proxy(sql, {
+      get(target, key) {
+        if (key !== "begin") return Reflect.get(target, key);
+        return async (...args: unknown[]) => {
+          const answer = await Reflect.apply(target.begin, target, args);
+          elapsed += 10_600;
+          return answer;
+        };
+      },
+    });
+    const { gate } = workGate({ ...authority, store }, admission.permit);
+    await expect(gate({ host: "example.test", timeoutMs: 12_000 })).rejects.toThrow(WorkSuperseded);
+    expect(elapsed).toBe(10_600);
+  });
+
   it("commits a job's writes only while its process holds the role", async () => {
     const authority = await testAuthority(sql);
     const write = (tx: postgres.TransactionSql) =>

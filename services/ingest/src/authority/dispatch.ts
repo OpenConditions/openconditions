@@ -40,11 +40,17 @@ async function reserve(
 ): Promise<number> {
   const { accounts } = permit.publisher;
   let reserved: number | undefined;
+  let started = 0;
+  let wall = 0;
   try {
-    return await knownCommit(sql, async (tx) => {
+    const id = await knownCommit(sql, async (tx) => {
       await holdPermit(tx, permit, "share");
       const pauseMs = await pauseOfRequest(tx, { hosts: [host], accounts });
       if (pauseMs > 0) throw new PublisherPaused(host, pauseMs);
+      // Start before the database starts the reservation. Its acknowledgement
+      // can arrive late even if the transaction committed promptly.
+      started = performance.now();
+      wall = Date.now();
       const [row] = await tx<{ id: string }[]>`
         INSERT INTO conditions.dispatch_reservation
           (source_id, scope, attempt_id, role, incarnation, generation, host, reserved_at, clear_at)
@@ -55,6 +61,12 @@ async function reserve(
       reserved = Number(row?.id);
       return reserved;
     });
+    // The request timer resumes after admission. Leave at least half the
+    // margin for dispatch and cancellation, including across machine sleep.
+    if (Math.max(performance.now() - started, Date.now() - wall) >= SEND_MARGIN_MS / 2) {
+      throw new WorkSuperseded(permit, "its request reservation took too long");
+    }
+    return id;
   } catch (err) {
     // Whatever became of the row, the request is not sent.
     if (reserved !== undefined) rememberSettled(permit.sourceId, reserved);
@@ -119,6 +131,10 @@ export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate
         await sleep(err.waitMs, undefined, { signal: authority.signal });
         return reserveNow(request);
       });
+      if (!authority.assured || authority.signal.aborted) {
+        rememberSettled(permit.sourceId, reservation);
+        throw new WorkSuperseded(permit, "its role is in doubt");
+      }
       const spent = spentBy(permit);
       spent.requests += 1;
       return (response, receivedBytes) => {
