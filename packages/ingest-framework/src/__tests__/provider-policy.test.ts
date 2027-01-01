@@ -97,7 +97,7 @@ describe("providerMethodIssues", () => {
   });
 });
 
-describe("the catalogue refuses the method under any id and in any layer", () => {
+describe("the catalogue refuses the method under any id, whoever defines it", () => {
   let dir: string;
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "oc-policy-"));
@@ -132,34 +132,19 @@ describe("the catalogue refuses the method under any id and in any layer", () =>
 
   test("a disabled definition loads and stays disabled", async () => {
     const baked = await layer("baked", definition({ disabled: DISABLED }));
-    const catalog = await loadCatalog([testDomain], { baked });
+    const catalog = loadCatalog([testDomain], baked);
     expect(catalog.feeds).toEqual([]);
     expect(catalog.disabled.map((f) => f.id)).toEqual(["ca-eccc-events"]);
   });
 
-  test("a mount that enables it, or copies it under another id, fails the start", async () => {
+  test("a definition of the instance's own cannot enable or copy it", async () => {
     const baked = await layer("baked", definition({ disabled: DISABLED }));
-    for (const over of [{}, { operator: "mirror" }]) {
-      const mount = await layer("mount", definition(over));
-      await expect(loadCatalog([testDomain], { baked, mount })).rejects.toThrow(/AMQPS/);
-    }
-  });
-
-  test("a remote bundle that enables it is rejected for the last good one", async () => {
-    const baked = await layer("baked", definition({ disabled: DISABLED }));
-    const remote = {
-      url: "https://atlas.example.test/b.json",
-      snapshotPath: path.join(dir, "snapshot.json"),
-    };
-    for (const over of [{}, { operator: "mirror" }]) {
-      const text = JSON.stringify({ files: { "roads/ca": regionFile(definition(over)) } });
-      const catalog = await loadCatalog(
-        [testDomain],
-        { baked, remote },
-        { remoteFetch: async () => new Response(text) },
-      );
-      expect(catalog.feeds).toEqual([]);
-      expect(catalog.disabled).toHaveLength(1);
+    for (const [over, why] of [
+      [{}, /the release keeps it disabled/],
+      [{ operator: "mirror" }, /AMQPS/],
+    ] as const) {
+      const local = [{ domain: "roads", region: "ca", definition: definition(over) }];
+      expect(() => loadCatalog([testDomain], baked, { local })).toThrow(why);
     }
   });
 });
