@@ -1,6 +1,7 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { REVISIONED_CLASSES, sealInstanceId } from "@openconditions/core/server";
+import { switchAuthority } from "@openconditions/federation";
 import { type CatalogFeed, createFetchState, guardedFetch } from "@openconditions/ingest-framework";
 import {
   ensureObservationPartitions,
@@ -459,6 +460,85 @@ describe("a poll whose authority ends while it runs", () => {
     retired.abort(new Error("read another way now"));
     expect(await running).toMatchObject({ superseded: true });
     await expectNothingOf(feed, p);
+  });
+});
+
+describe("a source that is handed to a peer and back", () => {
+  const PEER = "peer.example.org";
+  const choose = (feed: CatalogFeed, origin: string | null, alias?: string) =>
+    switchAuthority(other, {
+      sourceId: alias ?? feed.id,
+      ...(alias === undefined ? {} : { aliases: [feed.id] }),
+      origin,
+      by: "test",
+      now: new Date().toISOString(),
+    });
+  const approval = async (feed: CatalogFeed) =>
+    (
+      await sql<{ blocked: string | null; generation: number }[]>`
+        SELECT blocked, generation FROM conditions.source_approval WHERE source_id = ${feed.id}`
+    )[0];
+
+  it("is fetched by nobody here from the switch on, work under way included", async () => {
+    const feed = polledFeed("race-switched");
+    await approveFeed(sql, feed);
+    const held = heldBack();
+    const p = await poller(feed, held.respond);
+    const running = p.poll(at(0));
+    await held.out;
+    await choose(feed, PEER);
+    held.give(answer(station("a")));
+    expect(await running).toMatchObject({ superseded: true });
+    await expectNothingOf(feed, p);
+
+    // Nor does a process that still has it on its plan begin again.
+    await settleAll();
+    await p.poll(at(20));
+    expect(p.requests).toHaveLength(1);
+    expect(await statusOf(feed)).toBeUndefined();
+    expect((await approval(feed))?.blocked).toBe("received");
+  });
+
+  it("gives work admitted before nothing back when it returns, and is fetched again", async () => {
+    const feed = polledFeed("race-returned");
+    await approveFeed(sql, feed);
+    const held = heldBack();
+    const p = await poller(feed, held.respond);
+    const running = p.poll(at(0));
+    await held.out;
+    const before = await approval(feed);
+    await choose(feed, PEER);
+    await choose(feed, null);
+    const after = await approval(feed);
+    expect(after).toMatchObject({ blocked: null });
+    expect(after?.generation).toBe((before?.generation ?? 0) + 2);
+    held.give(answer(station("old")));
+    expect(await running).toMatchObject({ superseded: true });
+    await expectNothingOf(feed, p);
+
+    await settleAll();
+    const again = await poller(feed, () => answer(station("new")));
+    expect(await again.poll(at(20))).toMatchObject({ outcome: "changed" });
+    expect(await stored(feed)).toEqual(["new"]);
+  });
+
+  it("is one source under every name it has here", async () => {
+    const feed = polledFeed("race-alias");
+    await approveFeed(sql, feed);
+    await choose(feed, PEER, "race-alias-of-the-peers");
+    const p = await poller(feed, () => answer(station("a")));
+    await p.poll(at(0));
+    expect(p.requests).toEqual([]);
+    expect(await statusOf(feed)).toBeUndefined();
+  });
+
+  it("stays as its operator left it when it returns: what was paused is paused", async () => {
+    const feed = polledFeed("race-paused");
+    await approveFeed(sql, feed);
+    await sql`UPDATE conditions.source_approval SET blocked = 'paused' WHERE source_id = ${feed.id}`;
+    await choose(feed, PEER);
+    await choose(feed, null);
+    expect((await approval(feed))?.blocked).toBe("paused");
   });
 });
 

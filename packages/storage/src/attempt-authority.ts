@@ -17,7 +17,7 @@ export const ATTEMPT_ROLE_HELD = `EXISTS (
  * request and every effect asks; a switch of its origin also ends the work
  * there is ({@link endDirectWork}), so none goes on after a switch back.
  */
-const COLLECTED_HERE = "NOT conditions.source_is_received(a.source)";
+const COLLECTED_HERE = "conditions.source_is_own(a.source)";
 
 /**
  * The source may be worked for, as it was decided when the work was admitted. A

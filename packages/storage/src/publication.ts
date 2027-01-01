@@ -1,6 +1,7 @@
-import { type SourceExit, withheldFrom } from "@openconditions/core";
+import { CROWD_SOURCE_ID, type SourceExit } from "@openconditions/core";
 import {
   type Erasures,
+  EVERY_SOURCE,
   REVISIONED_CLASSES,
   type RevisionedClass,
   standingErasures,
@@ -11,17 +12,14 @@ import {
   ERASURE_REASON,
   EVENT_COLUMNS,
   endOf,
-  erasureOf,
   eventOf,
   type RecordChange,
   type RecordEvent,
-  type SelectionFacts,
 } from "./record-events.js";
 
 type Tx = postgres.TransactionSql;
 
-/** The source of this instance's crowd records. */
-export const CROWD_SOURCE_ID = "crowd";
+export { CROWD_SOURCE_ID };
 
 /** What a transaction read of a source under its lock, before it first changed it. */
 interface SourceState {
@@ -29,13 +27,24 @@ interface SourceState {
   version: number;
   /** Whether that version is the source's now, because something visible changed. */
   taken: boolean;
-  /** Events written so far. */
+  /** Events and erasures written so far, each numbered by itself. */
   events: number;
+  erasures: number;
+  /** The exits closed to the source, a copy among them while a peer speaks for it. */
   withheld: readonly SourceExit[];
   federateExtras: boolean;
   captured: readonly RevisionedClass[];
   eventsSince: Record<string, number>;
 }
+
+const idOf = (change: RecordChange) => change.after["id"] as string;
+
+const isErasure = (change: RecordChange) =>
+  (change.after["tombstone"] as { reason?: string } | undefined)?.reason === ERASURE_REASON;
+
+/** The places among `rows`, each once and in order. */
+const placesOf = (rows: readonly { position: string }[]): number[] =>
+  [...new Set(rows.map((row) => Number(row.position)))].sort((a, b) => a - b);
 
 /**
  * One transaction's publication of the sources it writes. It holds their
@@ -108,15 +117,17 @@ export class SourcePublication {
         version: string;
         events_since: Record<string, number>;
         withheld: SourceExit[];
+        own: boolean;
         extras_federate: boolean;
         captured: RevisionedClass[];
       }[]
     >`
       SELECT COALESCE(p.version, 0) + 1 AS version,
              COALESCE(p.events_since, '{}'::jsonb) AS events_since,
-             COALESCE(s.withheld, '{}') AS withheld,
+             COALESCE(s.withheld, '{}') AS withheld, conditions.source_is_own(q.id) AS own,
              COALESCE(s.extras_federate, false) AS extras_federate,
-             ARRAY(SELECT e.record_class FROM conditions.event_publication e) AS captured
+             ARRAY(SELECT DISTINCT e.record_class FROM conditions.event_publication e
+                    WHERE e.source_id IN (${EVERY_SOURCE}, q.id)) AS captured
         FROM (SELECT ${sourceId}::text AS id) q
         LEFT JOIN conditions.source_publication p ON p.source_id = q.id
         LEFT JOIN conditions.source s ON s.id = q.id`;
@@ -125,7 +136,8 @@ export class SourcePublication {
       version: Number(row.version),
       taken: false,
       events: 0,
-      withheld: row.withheld,
+      erasures: 0,
+      withheld: row.own ? row.withheld : [...row.withheld, "copy"],
       federateExtras: row.extras_federate,
       captured: row.captured,
       eventsSince: row.events_since,
@@ -213,7 +225,7 @@ export class SourcePublication {
    * Journals the end of records of the source whose rights are gone, to those
    * who may still hold a copy: a delete is told though the record had ended,
    * or its source is withheld now. A record nobody ever held has none. An
-   * erased record also loses its earlier events.
+   * erased record is told by its place alone ({@link #erase}).
    */
   async retract(
     sourceId: string,
@@ -222,55 +234,66 @@ export class SourcePublication {
   ): Promise<number> {
     if (changes.length === 0) return 0;
     const state = await this.#state(sourceId);
-    const erasure = (change: RecordChange) =>
-      (change.after["tombstone"] as { reason?: string } | undefined)?.reason === ERASURE_REASON;
-    // A peer reads what a source has without its events: whoever was granted
-    // the source since the record was stored may hold it though no event told of it.
-    const granted = changes.some(erasure)
-      ? `OR EXISTS (
-           SELECT 1 FROM conditions.federation_grant g
-             LEFT JOIN conditions.source s ON s.id = g.source_id
-            WHERE g.source_id = r.source_id
-              AND COALESCE(g.closed_at, 'infinity') >= r.created_at
-              AND ((${withheldFrom("s", "copy")}) IS NOT TRUE
-                OR r.created_at <= s.copy_withheld_since))`
-      : "";
+    const [erased, ended] = [changes.filter(isErasure), changes.filter((c) => !isErasure(c))];
+    const gone = await this.#erase(sourceId, state, cls, erased.map(idOf));
+    if (ended.length === 0) return gone;
     const rows = await this.tx.unsafe<{ id: string }[]>(
       `SELECT r.id FROM conditions.${cls} r
         WHERE r.id = ANY($1::text[])
           AND conditions.federation_is_own(r.record, r.access_mode)
-          AND (conditions.federation_was_shared('${cls}', r.id, r.created_at, r.source_id) ${granted})`,
-      [changes.map((change) => change.after["id"] as string)],
+          AND conditions.federation_was_shared('${cls}', r.id, r.created_at, r.source_id)`,
+      [ended.map(idOf)],
     );
     const shared = new Set(rows.map((r) => r.id));
-    const told = changes.filter((change) => shared.has(change.after["id"] as string));
-    const events = told.map((change) =>
-      erasure(change) ? erasureOf(cls, change, state) : endOf(cls, change, state),
-    );
-    const erased = events.filter((e) => e.tombstone_reason === ERASURE_REASON);
-    if (erased.length > 0) {
-      const ids = erased.map((e) => e.record_id);
-      const places = await this.tx<{ record_id: string; past: SelectionFacts[] }[]>`
-        SELECT o.record_id, jsonb_agg(DISTINCT f.facts) AS past
-          FROM conditions.federation_outbox o
-         CROSS JOIN LATERAL (VALUES (o.before), (o.after)) AS f(facts)
-         WHERE o.record_class = ${cls} AND o.record_id = ANY(${ids}::text[])
-           AND f.facts IS NOT NULL
-         GROUP BY o.record_id`;
-      const pastOf = new Map(places.map((row) => [row.record_id, row.past]));
-      for (const event of erased) {
-        const [last, ...past] = [event.before ?? [], pastOf.get(event.record_id) ?? []].flat();
-        if (last !== undefined) event.before = { ...last, past };
-      }
-    }
+    const events = ended
+      .filter((change) => shared.has(idOf(change)))
+      .map((change) => endOf(cls, change, state));
     await this.#append(sourceId, state, cls, events);
-    if (erased.length > 0) {
-      await this.tx`
-        DELETE FROM conditions.federation_outbox
-         WHERE record_class = ${cls} AND operation <> 'delete'
-           AND record_id = ANY(${erased.map((e) => e.record_id)}::text[])`;
-    }
-    return events.length;
+    return gone + events.length;
+  }
+
+  /**
+   * Publishes that records of the source are erased, each by every place it was
+   * told at and never by its id, and removes all the journal says of them,
+   * their ends included. Who was given a record knows it by its place; to
+   * anyone else a place says nothing, so nobody has to be proved a holder and
+   * nobody who may be one is left out. The public journal says so only of what
+   * it may have told of itself, its entries gone since or not.
+   */
+  async #erase(
+    sourceId: string,
+    state: SourceState,
+    cls: RevisionedClass,
+    ids: readonly string[],
+  ): Promise<number> {
+    if (ids.length === 0) return 0;
+    const standing = await this.tx.unsafe<{ position: string; told: boolean }[]>(
+      `SELECT r.position::text AS position,
+              conditions.federation_was_shared('${cls}', r.id, r.created_at, r.source_id) AS told
+         FROM conditions.${cls} r
+        WHERE r.id = ANY($1::text[]) AND conditions.federation_is_own(r.record, r.access_mode)`,
+      [ids as string[]],
+    );
+    const entries = await this.tx<{ position: string }[]>`
+      DELETE FROM conditions.federation_outbox
+       WHERE record_class = ${cls} AND record_id = ANY(${ids as string[]}::text[])
+      RETURNING position::text AS position`;
+    const told = placesOf([...standing.filter((row) => row.told), ...entries]);
+    const places = placesOf([...standing, ...entries]);
+    if (places.length === 0) return 0;
+    await this.#take(sourceId, state);
+    await this.tx`
+      INSERT INTO conditions.federation_erasure (source_id, version, ordinal, record_class, position)
+      SELECT ${sourceId}, ${state.version}, ${state.erasures} + e.ordinal, ${cls}, e.position
+        FROM unnest(${places}::bigint[]) WITH ORDINALITY AS e(position, ordinal)`;
+    state.erasures += places.length;
+    await this.tx`
+      INSERT INTO conditions.federation_outbox
+        (source_id, version, ordinal, operation, record_class, position)
+      SELECT ${sourceId}, ${state.version}, ${state.events} + e.ordinal, 'erase', ${cls}, e.position
+        FROM unnest(${told}::bigint[]) WITH ORDINALITY AS e(position, ordinal)`;
+    state.events += told.length;
+    return places.length;
   }
 
   /** The ends among `events` of records the journal still tells of. */
@@ -292,6 +315,11 @@ export class SourcePublication {
   ): Promise<void> {
     if (events.length === 0) return;
     await this.#take(sourceId, state);
+    const rows = await this.tx.unsafe<{ id: string; position: string }[]>(
+      `SELECT r.id, r.position::text AS position FROM conditions.${cls} r WHERE r.id = ANY($1::text[])`,
+      [events.map((e) => e.record_id)],
+    );
+    const positions = new Map(rows.map((row) => [row.id, Number(row.position)]));
     await insertRows(
       this.tx,
       "federation_outbox",
@@ -301,6 +329,7 @@ export class SourcePublication {
         source_id: sourceId,
         version: state.version,
         ordinal: ++state.events,
+        position: positions.get(event.record_id),
         record_class: cls,
       })),
     );
@@ -335,37 +364,55 @@ export function publishSources<T>(
 
 const EVENT_CLASSES = "OPENCONDITIONS_EVENT_CLASSES";
 
+/** A record class that has events: of one source, or of every one (`*`). */
+export interface EventPublication {
+  recordClass: RevisionedClass;
+  sourceId: string;
+}
+
 /**
  * The record classes that have events: `OPENCONDITIONS_EVENT_CLASSES`, a
  * comma-separated list of `situation`, `feature` and `offer`, or `none`;
- * situations when it is unset. An unknown class throws: the ingest service
+ * situations when it is unset. A class followed by a source (`feature:de-parking`)
+ * has events of that source alone. A source publishes one product, so this
+ * decides it for the product too. An unknown class throws: the ingest service
  * reads it at boot.
  */
-export function eventClassesFromEnv(env: NodeJS.ProcessEnv = process.env): RevisionedClass[] {
+export function eventClassesFromEnv(env: NodeJS.ProcessEnv = process.env): EventPublication[] {
   const raw = env[EVENT_CLASSES]?.trim() ?? "";
-  if (raw === "") return ["situation"];
+  if (raw === "") return [{ recordClass: "situation", sourceId: EVERY_SOURCE }];
   if (raw === "none") return [];
-  const named = new Set(raw.split(",").map((name) => name.trim()));
-  const classes = REVISIONED_CLASSES.filter((cls) => named.delete(cls));
-  if (named.size > 0) {
-    throw new Error(
-      `${EVENT_CLASSES}: "${raw}" is not "none" or a list of ${REVISIONED_CLASSES.join(", ")}`,
-    );
-  }
-  return classes;
+  const named = [...new Set(raw.split(",").map((entry) => entry.trim()))].map((entry) => {
+    const [, name, sourceId = EVERY_SOURCE] = /^([^:]*)(?::(.+))?$/.exec(entry) ?? [];
+    const recordClass = REVISIONED_CLASSES.find((cls) => cls === name);
+    if (recordClass === undefined) {
+      throw new Error(
+        `${EVENT_CLASSES}: "${raw}" is not "none" or a list of ${REVISIONED_CLASSES.join(", ")}, each alone or as <class>:<source>`,
+      );
+    }
+    return { recordClass, sourceId };
+  });
+  return named;
 }
 
-/** Makes the record classes that have events those of `classes`, as the operator configured them. */
+/** Makes what has events that of `published`, as the operator configured it. */
 export async function syncEventPublication(
   sql: postgres.Sql,
-  classes: readonly RevisionedClass[],
+  published: readonly (EventPublication | RevisionedClass)[],
 ): Promise<void> {
+  const rows = published.map((p) =>
+    typeof p === "string" ? { recordClass: p, sourceId: EVERY_SOURCE } : p,
+  );
   await sql.begin(async (tx) => {
+    const wanted = tx`
+      SELECT w.record_class, w.source_id
+        FROM unnest(${rows.map((r) => r.recordClass)}::text[], ${rows.map((r) => r.sourceId)}::text[])
+          AS w(record_class, source_id)`;
     await tx`
       DELETE FROM conditions.event_publication
-       WHERE record_class <> ALL(${classes as string[]}::text[])`;
+       WHERE (record_class, source_id) NOT IN (${wanted})`;
     await tx`
-      INSERT INTO conditions.event_publication (record_class)
-      SELECT unnest(${classes as string[]}::text[]) ON CONFLICT DO NOTHING`;
+      INSERT INTO conditions.event_publication (record_class, source_id) ${wanted}
+      ON CONFLICT DO NOTHING`;
   });
 }

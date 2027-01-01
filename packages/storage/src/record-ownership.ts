@@ -1,5 +1,5 @@
+import { foreignId } from "@openconditions/core";
 import { parseRecordId, type RecordClass } from "@openconditions/model";
-import { CROWD_SOURCE_ID } from "./publication.js";
 
 type Rec = Record<string, unknown>;
 
@@ -22,10 +22,9 @@ export function foreignDraft(
   if (draft["class"] !== cls || owner !== sourceId) {
     return `a ${cls} draft of source ${sourceId} is expected`;
   }
-  const namespace = sourceId === CROWD_SOURCE_ID ? instanceId : sourceId;
-  const id = typeof draft["id"] === "string" ? parseRecordId(draft["id"]) : null;
+  const id = draft["id"];
   // One that is no record id at all is for the validation to refuse.
-  return id === null || (id.class === cls && id.namespace === namespace)
+  return typeof id !== "string" || parseRecordId(id) === null
     ? undefined
-    : `its id ${String(draft["id"])} is not one of ${namespace}`;
+    : foreignId(id, cls, sourceId, instanceId);
 }

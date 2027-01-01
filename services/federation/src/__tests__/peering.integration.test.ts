@@ -5,6 +5,7 @@
  */
 
 import { listLatestObservations, listSituations } from "@openconditions/core";
+import { reconcileGrants } from "@openconditions/federation";
 import { observationId, schemaVersions } from "@openconditions/model";
 import {
   ensureObservationPartitions,
@@ -205,6 +206,7 @@ describe("two services", () => {
       "observation_latest",
       "observation",
       "federation_outbox",
+      "federation_erasure",
       "report_evidence",
     ]) {
       const [row] = await b.sql.unsafe<{ n: number }[]>(
@@ -403,6 +405,49 @@ describe("two services", () => {
     expect(await seen()).toEqual([]);
   });
 
+  it("are still told of erasures in what one no longer wants of the other", async () => {
+    await poll(a, EVENTS, clock.now(), {
+      situations: [situationDraft("lasting"), situationDraft("given-up")],
+    });
+    const pull = await b.settle(A);
+    const told = async () => {
+      const [row] = await b.sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM conditions.peer_event WHERE record_id LIKE '%:given-up'`;
+      return row?.n;
+    };
+    expect(await told()).toBe(1);
+    // The configuration loses its last selection, and the process starts anew.
+    await reconcileGrants(b.sql, new Map([[A, []]]), [A], clock.now());
+    expect(await situations(b)).toEqual([]);
+    const emptied = await b.settle(A, b.pull(A, []));
+    expect(await told()).toBe(1);
+    await publishSources(a.sql, [EVENTS], (publication) =>
+      tombstoneRecords(
+        publication,
+        EVENTS,
+        "situation",
+        [`oc:situation:${EVENTS}:given-up`],
+        "rights_revoked",
+        { registry, now: clock.now() },
+      ),
+    );
+    ahead += 305;
+    await b.settle(A, emptied);
+    expect(await told()).toBe(0);
+    // It is configured again.
+    ahead += 86_400;
+    await poll(a, EVENTS, clock.now(), { situations: [situationDraft("lasting")] });
+    await poll(
+      a,
+      FLOW,
+      clock.now(),
+      { observations: [speed("s1", 62, clock.now())] },
+      { complete: false },
+    );
+    await b.settle(A, pull);
+    expect(await situations(b)).toEqual(["lasting"]);
+  });
+
   it("learn of an erasure while pages are being read, and of a denial at the next check", async () => {
     const pull = await b.settle(A);
     ahead += 125;
@@ -435,6 +480,14 @@ describe("two services", () => {
 
     await setPermissions(a.sql, EVENTS, { redistribute: "no" });
     ahead += 305;
+    // The other source goes on, and is not affected.
+    await poll(
+      a,
+      FLOW,
+      clock.now(),
+      { observations: [speed("s1", 62, clock.now())] },
+      { complete: false },
+    );
     await b.settle(A, pull);
     expect(await situations(b)).toEqual([]);
     expect(await speeds(b)).toEqual([62]);

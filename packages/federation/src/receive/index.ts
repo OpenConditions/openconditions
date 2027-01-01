@@ -1,4 +1,9 @@
-export { type SuspectedOverlap, suspectedOverlaps, switchAuthority } from "./authority.js";
+export {
+  PURGED_REASONS,
+  type SuspectedOverlap,
+  suspectedOverlaps,
+  switchAuthority,
+} from "./authority.js";
 export {
   controlsRequest,
   eraseReceivedHere,
@@ -7,20 +12,21 @@ export {
   reclaimReceived,
 } from "./controls.js";
 export {
+  type Configured,
   checksRequest,
   type Due,
-  endGrant,
   type GrantOutcome,
   type HeldGrant,
   heldGrants,
   nextPageRequest,
   type ReceiverContext,
+  type Reconciled,
   ReplacedInstallation,
-  releaseUnwanted,
-  restartWalk,
+  reconcileGrants,
   takeChecks,
   takeGrants,
   takeHistory,
+  takeRefusal,
   type WantedSource,
 } from "./grants.js";
 export { landCurrentPage, landEventsPage, type PageContext } from "./landing.js";

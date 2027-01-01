@@ -476,8 +476,6 @@ const TELLING = {
   /** Its row, until the history window is over, so that whoever walks the source sees it ended. */
   situation: REPORT,
   feature: SITE,
-  /** Its ends, as long as a peer that was given it may ask. */
-  federation_outbox: "\tdelete\t",
 };
 
 const NO_ROAD = { segment_observation: 0, segment_speed: 0, segment_profile: 0 };

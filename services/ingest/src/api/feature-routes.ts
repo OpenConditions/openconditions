@@ -6,11 +6,12 @@ import {
   listFeatures,
   listOffers,
   offersOfFeatures,
+  readOwnRecord,
   readReceivedRecord,
   type Scope,
   withoutComponents,
 } from "@openconditions/core";
-import { readCanonical, readRecord } from "@openconditions/core/server";
+import { readCanonical } from "@openconditions/core/server";
 import { featuresToGeoJSON, featuresToJsonLd } from "@openconditions/publishers";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { FeatureListQuery, FeatureQuery, OfferListQuery } from "./query.js";
@@ -128,7 +129,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const stored =
       received !== undefined
         ? [received]
-        : (await Promise.all(visible.map((m) => readRecord(sql, "feature", m)))).filter(
+        : (await Promise.all(visible.map((m) => readOwnRecord(db, "feature", m, at)))).filter(
             (m): m is Rec => m !== undefined && m["tombstone"] === undefined,
           );
     const live = stored.filter((m) => currentAt(m, at));

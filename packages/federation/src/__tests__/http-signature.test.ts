@@ -2,17 +2,14 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { httpbis } from "http-message-signatures";
 import { parseDictionary, serializeDictionary } from "structured-headers";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   type AnsweredRequest,
-  CLOCK_SKEW_SEC,
   EXPIRES_WINDOW_SEC,
   FEDERATION_REASON_HEADER,
   FEDERATION_TAG,
   federationFailureHeaders,
   InMemoryNonceStore,
-  NONCE_TTL_SEC,
-  type NonceStore,
   signMessage,
   verifyMessage,
 } from "../http-signature.js";
@@ -506,45 +503,24 @@ describe("federationFailureHeaders", () => {
 });
 
 describe("InMemoryNonceStore", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("remembers a nonce for its TTL and evicts it afterwards", async () => {
-    vi.useFakeTimers();
-    const store: NonceStore = new InMemoryNonceStore();
-    expect(await store.seen("peer-a", "n1")).toBe(false);
-    await store.reserve("peer-a", "n1", NONCE_TTL_SEC);
-    expect(await store.seen("peer-a", "n1")).toBe(true);
-    vi.advanceTimersByTime((NONCE_TTL_SEC + 1) * 1000);
-    expect(await store.seen("peer-a", "n1")).toBe(false);
-  });
-
-  it("keys nonces per peer", async () => {
-    const store = new InMemoryNonceStore();
-    await store.reserve("peer-a", "n1", NONCE_TTL_SEC);
-    expect(await store.seen("peer-b", "n1")).toBe(false);
-    expect(await store.seen("peer-a", "n1")).toBe(true);
-  });
-
-  it("derives the nonce TTL from the expiry window plus skew", () => {
-    expect(NONCE_TTL_SEC).toBe(EXPIRES_WINDOW_SEC + CLOCK_SKEW_SEC);
-  });
-
-  it("reserves a nonce atomically — concurrent reservations yield exactly one winner", async () => {
+  it("lets one caller have a nonce of a key, however many ask at once", async () => {
     const store = new InMemoryNonceStore();
     const outcomes = await Promise.all(
-      Array.from({ length: 32 }, () => store.reserve("peer-a", "n-race", NONCE_TTL_SEC)),
+      Array.from({ length: 32 }, () => store.reserve("key-a", "n-race", 100)),
     );
     expect(outcomes.filter(Boolean)).toHaveLength(1);
-    expect(await store.seen("peer-a", "n-race")).toBe(true);
+    expect(await store.reserve("key-b", "n-race", 100)).toBe(true);
   });
 
-  it("reserve refuses a second claim of the same nonce", async () => {
-    const store = new InMemoryNonceStore();
-    expect(await store.reserve("peer-a", "n1", NONCE_TTL_SEC)).toBe(true);
-    expect(await store.reserve("peer-a", "n1", NONCE_TTL_SEC)).toBe(false);
-    expect(await store.reserve("peer-b", "n1", NONCE_TTL_SEC)).toBe(true);
+  it("forgets only what no clock accepts any more", async () => {
+    let now = 0;
+    const store = new InMemoryNonceStore(2, () => now);
+    await store.reserve("k", "early", 90);
+    await store.reserve("k", "late", 120);
+    now = 100;
+    expect(await store.reserve("k", "next", 200)).toBe(true);
+    expect(await store.reserve("k", "late", 120)).toBe(false);
+    expect(await store.reserve("k", "early", 90)).toBe(true);
   });
 });
 

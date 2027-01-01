@@ -1,24 +1,16 @@
 import type { Registry } from "@openconditions/model";
-import { CROWD_SOURCE_ID } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
+import { CROWD_SOURCE_ID } from "./record-namespace.js";
 
 type Rec = Record<string, unknown>;
 type PropertyRetention = Pick<Registry, "property">;
 
 /**
- * How long a polled state stands after the source's last accepted poll, which
- * had `cadenceSec` as its shortest data cadence: half an hour or two cadences,
- * whichever is longer. Every reader of a state takes it from here, and peers
- * are told the instant it comes to.
- */
-export const polledStateSec = (cadenceSec: number): number => Math.max(1800, 2 * cadenceSec);
-
-/**
  * Whether a reading is current for as long as its source keeps polling: a
  * bulk feed's reading of a change-only property. Such a reading is written
- * once per change and stores no `validUntil`; it is current until
- * {@link polledStateSec} after its source's last successful poll, computed
- * when read ({@link withPolledValidity}).
+ * once per change and stores no `validUntil`; it is current as long as its
+ * source's polls carry it (`conditions.source_evidence`), computed when read
+ * ({@link withPolledValidity}).
  */
 export function validWhilePolled(registry: PropertyRetention, record: Rec): boolean {
   const provenance = record["provenance"] as Rec | undefined;
@@ -54,10 +46,10 @@ function polledSources(registry: PropertyRetention, record: Rec): string[] {
 
 /**
  * The records with the `validUntil` their sources' polling gives them: a
- * reading {@link validWhilePolled} is current until its source's last
- * successful poll finished plus {@link polledStateSec}, both as that poll
- * was admitted: an interval edited since, a source
- * no longer catalogued or a failed poll changes nothing about it; a fused
+ * reading {@link validWhilePolled} is current until its source's polls carry
+ * it no more, by the intervals the last accepted one was admitted with: an
+ * interval edited since, a source no longer catalogued or a failed poll changes
+ * nothing about it; a fused
  * reading of a change-only property until the latest such instant of its
  * contributing feeds. A source that has not polled successfully yet gives
  * none. Every other record is returned as it is. At most one statement,
@@ -72,23 +64,12 @@ export async function withPolledValidity<T extends Rec>(
   const sourcesOf = records.map((r) => polledSources(registry, r));
   const sources = [...new Set(sourcesOf.flat())];
   if (sources.length === 0) return [...records];
-  // A poll is dated by when its successful attempt finished (its publication
-  // committed), not when it began: a long poll would otherwise commit an
-  // already lapsed success.
-  const rows = await db.execute<
-    { source: string; polled_at: Date | string; cadence_sec: number }[]
-  >(
-    `SELECT ss.source, ss.accepted_finished_at AS polled_at, ss.accepted_cadence_sec AS cadence_sec
-       FROM conditions.source_status ss
-      WHERE ss.source = ANY($1::text[]) AND ss.accepted_finished_at IS NOT NULL`,
+  const rows = await db.execute<{ source: string; readings_until: Date | string }[]>(
+    `SELECT e.source, e.readings_until FROM conditions.source_evidence e
+      WHERE e.source = ANY($1::text[])`,
     [sources],
   );
-  const until = new Map(
-    rows.map((r) => [
-      r.source,
-      new Date(r.polled_at).getTime() + polledStateSec(r.cadence_sec) * 1000,
-    ]),
-  );
+  const until = new Map(rows.map((r) => [r.source, new Date(r.readings_until).getTime()]));
   return records.map((record, i) => {
     const instants = (sourcesOf[i] ?? []).flatMap((source) => until.get(source) ?? []);
     if (instants.length === 0) return record;

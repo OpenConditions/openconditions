@@ -18,12 +18,7 @@ export interface SweepOptions {
   registry: Registry;
   instanceId: string;
   now: string;
-  /**
-   * A feed record is expired once its source has had no successful poll for
-   * this long, or for twice the slowest interval its last success was admitted
-   * with, whichever is longer: a feed whose snapshot is fetched once a day keeps
-   * its records while that snapshot holds, however its faster roles fare.
-   */
+  /** How long a feed's records stand after its last success where no poll was accepted with intervals to go by. */
   maxAgeSec: number;
   /** How long a tombstoned record and its revisions are kept for the history API (see `pruneRevisions` for a live one's). */
   historyDays: number;
@@ -80,20 +75,22 @@ const CLASSES: readonly RevisionedClass[] = ["situation", "feature", "offer"];
 const EXPIRED = `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.expires_at < $1`;
 
 /**
- * A live record of a feed whose source has had no successful
- * poll for the max age, nor one in which its publisher confirmed what there is
- * though not how it stands, and is not polling now: a national register's first
- * publish may run past the max age, and its source is not gone while it does. A
- * poll that lost its authority publishes nothing, so it holds nothing up.
- * ($1 = now, $2 = max age in seconds)
+ * A live record of a feed that its source's polls carry no longer
+ * (`conditions.source_evidence`), or whose source, where no poll of it was ever
+ * accepted, has had no success for the max age, and that is not polling now: a
+ * national register's first publish may run longer, and its source is not gone
+ * while it does. A poll that lost its authority publishes nothing, so it holds
+ * nothing up. ($1 = now, $2 = max age in seconds)
  */
-const ORPHANED = `r.tombstoned_at IS NULL AND r.origin IN ('feed', 'derived')
+const orphaned = (
+  cls: RevisionedClass,
+) => `r.tombstoned_at IS NULL AND r.origin IN ('feed', 'derived')
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_status ss
+      LEFT JOIN conditions.source_evidence e ON e.source = ss.source
      WHERE ss.source = r.source_id
-       AND GREATEST(ss.last_success_at, ss.last_network_success_at)
-           >= $1::timestamptz - make_interval(
-             secs => GREATEST($2::int, 2 * COALESCE(ss.accepted_slowest_cadence_sec, 0))))
+       AND COALESCE(e.${cls === "offer" ? "offers_until" : "records_until"},
+                    GREATEST(ss.last_success_at, ss.last_network_success_at) + make_interval(secs => $2::int)) >= $1::timestamptz)
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_poll_attempt a
      WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;
@@ -102,10 +99,10 @@ const ORPHANED = `r.tombstoned_at IS NULL AND r.origin IN ('feed', 'derived')
  * Ends what should no longer be served, without losing its history:
  *  - a record whose `freshness.expiresAt` has passed is tombstoned `expired`
  *    (a crowd report's lifetime, a feed's own expiry);
- *  - a feed record whose source has had no successful poll
- *    for `maxAgeSec` (twice its slowest interval when longer), and is not
- *    polling now, is tombstoned `expired` — a still-polling source ends
- *    its records itself, by leaving them out of its snapshot;
+ *  - a feed record that its source's polls carry no longer, as every reader
+ *    takes it, is tombstoned `expired` unless the source is polling now — a
+ *    still-polling source ends its records itself, by leaving them out of its
+ *    snapshot;
  *  - a record tombstoned more than `historyDays` ago is purged with its
  *    revisions, effects, components, bindings, crowd evidence and votes;
  *  - an on-demand row is deleted at expiry: it was a cache, with no history;
@@ -198,7 +195,7 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     const rows = { table: cls, key: "id" };
     counts.dropped += await end(rows, ON_DEMAND_EXPIRED, [opts.now], dropOnDemand(cls));
     counts.expired += await end(rows, EXPIRED, [opts.now], tombstone(cls));
-    counts.orphaned += await end(rows, ORPHANED, params, tombstone(cls));
+    counts.orphaned += await end(rows, orphaned(cls), params, tombstone(cls));
     counts.purged += await end(rows, PURGEABLE, [opts.now, opts.historyDays], removeRecords(cls));
   }
   const series = { table: "observation_latest", key: "series_id" };

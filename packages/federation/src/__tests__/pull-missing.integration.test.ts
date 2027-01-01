@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { CurrentPage, type Selection } from "../contract/index.js";
+import { CurrentPage, MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
 import { PAGE_BUDGET } from "../publish/index.js";
 import {
   A,
@@ -136,6 +136,36 @@ describe("records renewed that the subscriber never had", () => {
     expect(await state()).toMatchObject({ shown: 1, missing: 2 });
   });
 });
+
+it("says a deadline of its own for each of thousands of records, within the bytes a page may take", async () => {
+  const many = (seconds: number): Rec[] =>
+    Array.from({ length: 9_000 }, (_, i) =>
+      closure(`r${i}`, START, {
+        lon: 4 + i / 10_000,
+        expiresAt: new Date(Date.parse(START) + (seconds + i) * 1000).toISOString(),
+      }),
+    );
+  await poll(a, EVENTS, clock.now, { situations: many(20_000) });
+  await exchange.ask([closures]);
+  await exchange.walk(EVENTS);
+  clock.advance(60);
+  await poll(a, EVENTS, clock.now, { situations: many(40_000) });
+  const said = exchange.said.length;
+  await exchange.walk(EVENTS);
+  const pages = exchange.said.slice(said).map(({ answer }) => answer);
+  const renewed = pages.flatMap((page) =>
+    (page["intervals"] as CurrentPage["intervals"]).flatMap((i) => i.renewals ?? []),
+  );
+  expect(renewed).toHaveLength(9_000);
+  for (const page of pages) {
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      MESSAGE_MAX_BYTES.CurrentPage,
+    );
+  }
+  const [row] = await b.sql<{ last: Date }[]>`
+    SELECT max(expires_at) AS last FROM conditions.peer_member`;
+  expect(row?.last.toISOString()).toBe("2026-10-01T23:36:39.000Z");
+}, 120_000);
 
 describe("a record no page can carry", () => {
   const big = (over: Rec = {}) =>

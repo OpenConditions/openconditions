@@ -13,6 +13,7 @@ import {
   maintainInstanceKey,
   type PeerRatePolicy,
   ratePolicyForTier,
+  type WantedSource,
 } from "@openconditions/federation";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
@@ -88,8 +89,11 @@ export interface Service {
   peers: PeerBook;
   settings: ReturnType<typeof resolveFederationSettings>;
   log: string[];
-  /** The pull of a peer as the service's process would hold it; a new one is a restarted process. */
-  pull(origin: string): PeerPull;
+  /**
+   * The pull of a peer as the service's process would hold it; a new one is a
+   * restarted process, of what is configured unless `wanted` says otherwise.
+   */
+  pull(origin: string, wanted?: readonly WantedSource[]): PeerPull;
   /** Rounds with a peer until there is nothing left to do. */
   settle(origin: string, pull?: PeerPull): Promise<PeerPull>;
   close(): Promise<void>;
@@ -166,7 +170,7 @@ export async function start(
     peers: book,
     settings,
     log,
-    pull: (origin) =>
+    pull: (origin, wanted) =>
       new PeerPull(
         {
           sql: db.sql,
@@ -180,7 +184,7 @@ export async function start(
           log: { info: (line) => log.push(line), warn: (line) => log.push(`warn: ${line}`) },
           random: () => 0,
         },
-        settings.peers.find((p) => p.instanceId === origin)?.receive ?? [],
+        wanted ?? settings.peers.find((p) => p.instanceId === origin)?.receive ?? [],
       ),
     async settle(origin, pull = service.pull(origin)) {
       for (let i = 0; i < 50; i += 1) {
@@ -269,5 +273,6 @@ export async function poll(
             accepted_cadence_sec = excluded.accepted_cadence_sec,
             accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec,
             accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
+    await publication.tx`SELECT conditions.settle_authority(${sourceId}, ${at})`;
   });
 }

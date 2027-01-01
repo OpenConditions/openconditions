@@ -305,7 +305,7 @@ describe("page.json", () => {
     let admittedChanges = 0;
     const registry = productionRegistry();
     for (const item of v.page.orderedItems) {
-      const read = readInboundEntry(item);
+      const read = readInboundEntry(v.publisherInstanceId, item);
       expect(read.ok).toBe(true);
       if (read.ok && (read.entry.operation === "create" || read.entry.operation === "update")) {
         const admitted = admitFederatedRecord(
@@ -339,14 +339,15 @@ describe("page.json", () => {
 describe("entries.json", () => {
   it("reads each accepted entry as stated, and refuses each other one with its reason", async () => {
     const v = await vector<{
+      publisherInstanceId: string;
       accepted: { wire: unknown; entry: unknown }[];
       refused: { wire: unknown; result: unknown }[];
     }>("entries.json");
     for (const { wire, entry } of v.accepted) {
-      expect(readInboundEntry(wire)).toEqual({ ok: true, entry });
+      expect(readInboundEntry(v.publisherInstanceId, wire)).toEqual({ ok: true, entry });
     }
     for (const { wire, result } of v.refused) {
-      expect(readInboundEntry(wire)).toEqual(result);
+      expect(readInboundEntry(v.publisherInstanceId, wire)).toEqual(result);
     }
   });
 });

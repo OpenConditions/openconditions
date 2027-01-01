@@ -38,7 +38,7 @@ import type { MessageWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
 import type { SessionPublication } from "./session.js";
-import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
+import type { PartsAnswered, SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
 export type Sql = postgres.Sql;
 
@@ -460,6 +460,34 @@ export interface StatesHeard {
   confirmed: boolean;
   /** One it asked failed as a whole, and the decode reads what it said at an earlier poll. */
   standIn: boolean;
+}
+
+/**
+ * When the parts of a feed last answered, by what they state: its live roles
+ * the readings, the roles its offers are read from those, and the roles it
+ * cannot do without everything else. Nothing of a kind whose parts all
+ * answered with the poll at `at`, or that no role of its own states.
+ */
+export function partsAnswered(
+  src: CatalogFeed,
+  roles: Pick<RoleState, "lastFetchedAt"> | undefined,
+  at: string,
+): PartsAnswered {
+  if (roles === undefined) return {};
+  const specs = slotOf(src).roles;
+  const data = dataRoles(src);
+  const live = liveRoles(src);
+  const offers = data.filter((role) => specs[role]?.offers === true);
+  const records = data.filter(
+    (role) => !live.includes(role) && !offers.includes(role) && specs[role]?.required !== false,
+  );
+  const last = (kind: keyof PartsAnswered, parts: readonly string[]): PartsAnswered => {
+    const instants = parts.map((role) => roles.lastFetchedAt[role]);
+    if (instants.includes(undefined)) return { [kind]: null };
+    const first = Math.min(...(instants as number[]));
+    return first < Date.parse(at) ? { [kind]: new Date(first).toISOString() } : {};
+  };
+  return { ...last("readings", live), ...last("offers", offers), ...last("records", records) };
 }
 
 /**

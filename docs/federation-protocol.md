@@ -18,6 +18,7 @@ Start with these operations for a pull client.
 1. [Verify the actor](#2-discovery) against a [trusted pin](#3-trust) and negotiate compatible schemas.
 2. [Sign a request](#4-message-signing) for [grants](#grants) of the sources you want. A publisher that can't keep a guarantee refuses it by name.
 3. [Check](#checks) each grant when its source should have something new. Apply [erasures](#erasures-and-denial) first, then read the [current state](#current-state) and any [events](#events).
+4. Follow the [exchange vector](#11-test-vectors) with your client, message by message, before you connect it to anyone.
 
 MUST and MUST NOT have their RFC 2119 and RFC 8174 meanings. Other details describe the reference implementation. The [test vectors](#11-test-vectors) take precedence if an example disagrees. Don't assume compatibility with earlier drafts.
 
@@ -114,7 +115,7 @@ Use exactly these parameters in the order shown.
 | Parameter | Value                                                                  |
 | --------- | ---------------------------------------------------------------------- |
 | `created` | Unix seconds.                                                          |
-| `expires` | `created` + 60.                                                        |
+| `expires` | `created` + 60. Never more than 60 seconds after `created`.            |
 | `keyid`   | The signing key's publicKeyMultibase.                                  |
 | `nonce`   | A fresh value per signature (the reference signer uses a random UUID). |
 | `tag`     | `openconditions-federation`                                            |
@@ -143,7 +144,7 @@ Derive the peer base by removing the final `/.well-known/openconditions/actor.js
 
 ### Time and replay
 
-Reject missing `created` or `expires`, creation over 30 seconds in the future or expiry over 30 seconds in the past with `expired`. Reject a missing nonce with `missing-nonce`. After successful verification retain each nonce per `keyid` for 90 seconds and reject reuse with `replayed`.
+Reject with `expired` a signature without `created` or `expires`, one that is good for no time or for more than 60 seconds, one created over 30 seconds in the future and one that expired over 30 seconds ago. Reject a missing nonce with `missing-nonce`. After successful verification keep each nonce per `keyid` until 30 seconds after the signature's own `expires`, which is the last instant at which it could be accepted, and reject reuse with `replayed`. Keep them where a restart doesn't lose them and every process that accepts requests sees them.
 
 ### Content-Digest
 
@@ -169,7 +170,7 @@ An authentication failure returns `401`, a `Federation-Reason` header and a JSON
 | `bad-signature`         | no or unparseable signature fields, or the signature does not verify        |
 | `tag-mismatch`          | no signature tagged `openconditions-federation`                             |
 | `ambiguous-signature`   | more than one signature tagged `openconditions-federation`                  |
-| `expired`               | `created`/`expires` missing or outside the window                           |
+| `expired`               | `created`/`expires` missing, outside the window or too far apart            |
 | `missing-nonce`         | no `nonce`                                                                  |
 | `unknown-key`           | no `keyid`, or one not trusted for any peer                                 |
 | `insufficient-coverage` | the covered components are not enough (above)                               |
@@ -194,7 +195,19 @@ A subscriber reads one source at a time under a grant. It learns what holds now,
 | `POST /peer/current`  | `CurrentRequest`  | `CurrentPage`  | Read one page of what holds now, or what changed in it |
 | `POST /peer/events`   | `EventsRequest`   | `EventsPage`   | Read one page of ordered changes, with every gap named |
 
-Each message carries its `type`, `protocol` (`"0.4"`), the publisher as `origin` and the subscriber as `audience`. Refuse a message between two other instances, even if its signature is valid. The [JSON Schemas](https://github.com/OpenConditions/openconditions/tree/main/packages/federation/schemas) define every field. The [pull vectors](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json) give accepted and refused examples.
+Each message carries its `type`, `protocol` (`"0.4"`), the publisher as `origin` and the subscriber as `audience`. Refuse a message between two other instances, even if its signature is valid. The [JSON Schemas](https://github.com/OpenConditions/openconditions/tree/main/packages/federation/schemas) define every field and, as `x-openconditions-max-bytes`, the most bytes each message may take. The [exchange vector](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/exchange.json) is one complete conversation with every message, in order, and what the subscriber holds after each answer.
+
+A source moves through versions, one for each change its publisher commits. Within a version an `ordinal` orders single events and erasures. Compare the version first, then the ordinal, both as numbers. A record stands at a `position`, the place its publisher gave it when it stored the record first. Positions are counted per class and never used again in the same history.
+
+### History
+
+Every answer, refusals included, carries `history` with the `epoch` of the publisher's database history and the instant it `startedAt`. Look at it before anything else in the answer and remember it for each peer.
+
+- The same epoch changes nothing.
+- A later `startedAt` under another epoch means that the publisher goes on from a new or an older database. Discard everything you received from it, in one transaction with remembering the new history: records, events, bases and positions, under grants that ended too. The publisher can no longer tell you what was erased of it. Then ask for your grants again and read each source from the beginning.
+- An earlier or equal `startedAt` under another epoch comes from an installation that was replaced and still runs under the same name and key. Refuse the answer and change nothing.
+
+Each grant also carries an `epoch`, the one of its source. It names the history its positions and versions belong to. Send it with every request about the grant.
 
 ### Grants
 
@@ -224,82 +237,132 @@ A selection names one `source` and, under `coverage`, the guarantee wanted for e
 | `properties`      | Required with `observation`, and only then.                                                                                    |
 | `area`            | `[west, south, east, north]`. A record belongs if its geometry meets the box. West greater than east crosses the antimeridian. |
 | `minEvidenceTier` | Weakest crowd evidence. Default `corroborated`.                                                                                |
-| `uses`            | `display`, `alerts` or `routing`                                                                                               |
+| `uses`            | `display`, `alerts` or `routing`. Default `display`.                                                                           |
 
-A granted object's `aliases` are other sources the publisher offers you and holds for the same one. They're a hint for your operator. Never let them claim, rename or replace a source on your side.
+Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection in the order asked, with a `granted` object or with `refused` and a `detail`. A selection takes at most 4096 bytes as JSON. An answer always has room for all 500 grants a request can ask for.
+
+A granted object names the selection by its hash. To compute it, sort `kinds` and `properties` and drop duplicates, put `uses` in the order `display`, `alerts`, `routing`, sort the keys of every object, leave out what is absent, write it as JSON without spaces and take the first 32 hexadecimal digits of its SHA-256. The `selections` in [pull.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json) give examples. Refuse a grant with another hash or source than you asked for, or one that has already run out.
+
+`aliases` are other sources the publisher offers you and holds for the same one. They're a hint for your operator. Never let them claim, rename or replace a source on your side. Read each source from one origin only.
+
+`uses` is what the grant lets you do with the records. Without `display` don't show them to anyone. Without `alerts` don't send alerts made from them. The publisher's own redistribution and derivation terms apply as well.
 
 The answer's `budget` says how many `pages` the publisher serves you in any one minute, and how many `walks` of everything you can begin among them. Count what you send and wait before you exceed it. With more sources than walks a minute, the first read takes several minutes.
 
-Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection with a `granted` object or with `refused` and a `detail`.
+| Refusal                 | Cause                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `unknown_source`        | The source doesn't exist, or the operator doesn't offer it to this peer                             |
+| `not_published`         | Its terms forbid passing it on, it is read from elsewhere, or nothing of it has been published yet. |
+| `guarantee_unsupported` | `every_value`, or `events` for readings. Values between two reads aren't kept for peers.            |
+| `events_not_journalled` | The publisher keeps no events of that class for this source                                         |
+| `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading.    |
+| `invalid_selection`     | The selection contradicts itself or the source                                                      |
 
-| Refusal                 | Cause                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `unknown_source`        | The source doesn't exist, or the operator doesn't offer it to this peer                          |
-| `not_published`         | Its terms forbid passing it on, or nothing of it has been published yet.                         |
-| `guarantee_unsupported` | `every_value`, or `events` for readings. Values between two reads aren't kept for peers.         |
-| `events_not_journalled` | The publisher keeps no events of that class                                                      |
-| `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading. |
-| `invalid_selection`     | The selection contradicts itself or the source                                                   |
-| `too_many_grants`       | The grants asked for don't fit one answer. Ask for fewer, or for shorter selections.             |
+A grant lasts seven days and asking again extends it. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself by your own current clock, whatever the publisher states and whatever instant one of your readers asks about.
 
-A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself, whatever the publisher states.
+There is one grant for each selection. Its `grant` ID stays the same when it ends and you ask for it again. The `generation` rises then, and whenever the source's rights change. Everything read under another generation is void, except for events and the positions you read events and erasures to, which stay while the epoch is the same.
 
-The answers to grants and checks carry `history`, with the `epoch` of the publisher's database history and the instant it `startedAt`. Remember both for each peer. A later history replaces an earlier one. Note a `restore` gap for the events you were reading, since nobody can tell any more what came after them. Refuse an answer from a history that began before the one you know. It comes from an installation that was replaced and still runs under the same name and key.
+### What a subscriber keeps
+
+Keep these for each grant. Everything in this section is stated in terms of them.
+
+| Value                        | At first | Changes                                                                                     |
+| ---------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `grant`, `generation`, epoch | granted  | With another generation or epoch the grant begins anew                                      |
+| state                        | pending  | `current` once a walk finished. Show nothing while it is pending.                           |
+| `base` and its version       | none     | From the last page of a finished walk, or from an `unchanged` check                         |
+| walk under way               | none     | Its ID, page number, `next`, and the class and position read to                             |
+| records by class, position   | empty    | From pages and pushes, each with its version and deadline                                   |
+| missing positions            | empty    | Positions that were renewed but that you hold no record for                                 |
+| ended positions              | empty    | Positions that ended, with the version at which, until a finished walk has covered that one |
+| evidence                     | none     | From checks and pages                                                                       |
+| event position               | none     | `through` of the last page of events                                                        |
+| control position             | none     | `through` of the last page of erasures. Goes on after the grant ended.                      |
+
+A position that is `none` is left out of a request. It means from the beginning, which is what the publisher still has. Leave it out rather than sending zeros.
+
+Apply each answer and the progress it makes in one transaction. In that transaction, compare the grant, generation, epoch, walk and page with what you hold, and that the grant has neither ended nor run out. Drop an answer that no longer matches. An answer can be lost at any time, and the same request can be sent again.
 
 ### Checks
 
-Send the `base` from the last finished read of each grant, plus the last control and event positions. Leave `base` out while you still lack a record you were told of, or while a read is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
+Send the `base`, and the control and event positions, of each grant. Leave `base` out while the grant has missing positions or a walk is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
 
-- `unchanged` means the base still describes the present, until the optional `boundary`. If the answer carries a `base`, keep it in place of yours. It also carries `evidence`, which says until when the publisher's last accepted poll of the source lets records stand.
-- `changed` means a read would say something new.
-- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once. For `stale` ask for the grant again. For `invalid` the publisher doesn't know the `base` or `next` you sent. Forget both and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.
-- `controls` and `events` say that erasures or events are waiting.
+| `status`    | Meaning and what to do                                                                                                                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unchanged` | The base still describes the present, until the optional `boundary`. Keep `base` and `version` from the answer in place of yours if it carries them.                                                                   |
+| `changed`   | A walk would say something new. Begin one, or go on with the one under way.                                                                                                                                            |
+| `pending`   | No data can be given now. After a restore, a source stays pending with `rebuilding` until the publisher has read it completely once. Keep what you hold, which ends with its evidence, and check again after a minute. |
+| `stale`     | With `generation` the grant has another generation. Stop showing what you read under it and ask for the grant again. With `epoch` its source has another history. Discard what you read under it, events included.     |
+| `ended`     | The grant ended, for the `reason` in [erasures and denial](#erasures-and-denial).                                                                                                                                      |
+| `invalid`   | The publisher doesn't know the `base` or `next` you sent. Forget both, keep showing what you hold and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.                |
 
-`evidence` is the only thing that keeps received records alive. It comes with an `unchanged` answer and with the last page of a read, where it speaks for the source as it was when the read began. Use the evidence of the last answer, even if its instants are earlier than those you hold. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
+`controls` and `events` say that erasures or events are waiting. They come with any status, so an ended grant still learns of erasures.
 
-| Field          | Meaning                                                                                                                                |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `polledAt`     | When the last accepted poll finished                                                                                                   |
-| `cadenceSec`   | How often the source was polled then, in seconds. The next poll is due that long after `polledAt`.                                     |
-| `statesUntil`  | Until when a reading of a [change-only property](registry.md) from a feed stands, if it has no `validUntil` of its own                 |
-| `recordsUntil` | Until when anything else stands at most, a situation, feature, offer or measurement alike. Crowd reports only have their own deadline. |
+### Evidence
 
-A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, or the `validUntil` of a reading. When the source falls silent, records end here without another word from the publisher.
+`evidence` is the only thing that keeps received records alive. It says what the publisher's polls of the source carry and until when. Each instant is dated by the last accepted poll that read all of its kind. A poll that only read live states, for example, extends `readingsUntil` and leaves the others alone.
 
-The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. A state the source did end is a change, and arrives with a `validUntil`. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
+| Field           | Meaning                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `polledAt`      | When the last accepted poll finished                                                               |
+| `cadenceSec`    | How often the source was polled then, in seconds. The next poll is due that long after `polledAt`. |
+| `readingsUntil` | Until when a reading stands at most                                                                |
+| `offersUntil`   | Until when an offer stands at most                                                                 |
+| `recordsUntil`  | Until when a situation or a feature stands at most                                                 |
+
+A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, and for a reading also its `validUntil`. When the source falls silent, records end here without another word from the publisher, at the same instant as for the publisher's own readers. A crowd report goes by its own deadline alone.
+
+Take evidence over by how much of your state it covers.
+
+- An `unchanged` check, and the last page of a walk, cover everything you hold. Their evidence takes the place of yours, even if its instants are earlier. Null means that the source is never polled, and nothing lapses for want of a poll then.
+- A `changed` check, and every other page, cover only part. Keep the earlier of each pair of instants, at once. Never extend anything by them.
+
+A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
 
 ### Current state
 
-A read of a source is a walk over its records in the order they were first stored. Choose a UUID as `walk`, start at page 1 and repeat the publisher's `next` token until a page carries `done`. Without a `base` the walk states everything. With the `base` of the last finished walk it states what changed.
+A read of a source is a walk over its records in the order of their positions. Choose a UUID as `walk` and ask for page 1. With the `base` of the last finished walk it states what changed since. Without one it states everything. Every later page repeats the publisher's `next` and no `base`, until a page carries `done`.
 
-Each page holds `intervals`, which are stretches of one class from `after` to `through`.
+Refuse a page as an error of the publisher unless all of these hold.
 
-- `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any held record it doesn't list.
-- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base if its position is in neither `items` nor `renewals`.
+- It repeats the grant, generation, epoch, walk and page number asked for, and names the grant's source.
+- `baseVersion` is the version of the base you sent on page 1, or null if you sent none. `startVersion` is the same on every page of a walk, not lower than `baseVersion` and not higher than `version`.
+- It carries either `next` or `done`.
+- `intervals` go through the classes of the selection in the order `feature`, `situation`, `observation`, `offer`, and leave none out. In each class the first one has `after` 0 and every further one begins where the one before ended, across pages too. An interval can be empty.
+- Each item lies after `after` and not after `through`, in rising order, at a version not higher than the page's.
+- `changes` appear only in a walk with a base.
+- With `done`, every class of the selection has been read.
 
-`at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold.
+An interval has one of two modes.
 
-A record past its own deadline isn't stated, and its source can renew it later. So a renewal can name a position you hold no record for. Keep such positions and ask for them in `bodies`, a list of `class` and `at`, on the next request for any page. The publisher goes through the list in order until the page is full. Each position it reaches is in exactly one of these fields.
+- `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any record you hold there that it doesn't list, unless you hold it at a version after the page's. The publisher also uses it in a walk with a base, when it can no longer tell how a record in the stretch ended.
+- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base that is in neither `items` nor `renewals`. A push brought it, and it ended since.
+
+An end names only a position, so it tells nobody about a record they don't hold. Take no item at a version at or before one at which you know that its position ended.
+
+A record past its own deadline isn't stated, and its source can renew it later. So a renewal can name a position you hold no record for. Keep such positions and ask for up to 200 of them in `bodies`, a list of `class` and `at`, on the next request for any page. The publisher goes through the list in order until the page is full. Each position it reaches is in exactly one of these fields.
 
 | Field      | Meaning                                                                                                      |
 | ---------- | ------------------------------------------------------------------------------------------------------------ |
 | `bodies`   | The record                                                                                                   |
-| `gone`     | It isn't in the grant any more. Drop it.                                                                     |
+| `gone`     | It isn't in the grant any more, under any of the rules a walk goes by. Drop it.                              |
 | `withheld` | It stands, but is larger than a page can be. Drop what you hold of it, since you can't have it as it is now. |
 
 Ask again for a position in none of them. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
 
+A walk finishes with `done`. What you hold then is the source as of `startVersion`, so keep that version with `done.base` and forget the ends up to it. Changes made while the walk ran come with the next one. `done.boundary` says when the state changes although nothing is written, because a reading that is known already begins then. An observed reading that begins more than 60 seconds ahead isn't part of the state yet. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
+
 A subscriber that lacks very many records can read everything instead. The reference subscriber does above 2,000, so a source that renews more records than that which it refuses is read whole after every poll.
 
-Apply a page and its progress in one transaction. Before storing anything, compare the grant, generation, epoch, walk and page again and discard an answer that no longer matches. A lost page can be asked for again. Don't show a source until its first walk finishes. Keep `done.base` for the next check.
-
-The publisher examines at most 8192 rows, states at most 2000 records and sends at most 900,000 bytes of records on a page. It ends a page after two seconds. An observed reading that begins more than 60 seconds ahead isn't part of the state yet, and `boundary` says when it will be. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
+The publisher examines at most 8192 rows, states at most 2000 records and says at most 900,000 bytes about rows on a page, every position counted. It ends a page after two seconds.
 
 ### Events
 
-Events carry each change of a class granted as `events`, ordered by source version and then `ordinal`. Save `through` and continue after it. Situations have events by default. [Features and offers](configuration.md#storage-and-retention) have them if the publisher enables it.
+Events carry each change of a class granted as `events`, ordered by source version and then `ordinal`. Save `through` and continue after it. Each page repeats the position you asked `after`, or null, and its events lie after it and not after `through`. The operator of the publisher chooses [the classes and sources that have events](configuration.md#storage-and-retention). Situations have them by default.
 
-`create` and `update` carry the public record at that change. `delete` carries its reason. `exit` means the record left the selection and continues elsewhere, because it moved, became another kind or lost the evidence asked for. What became of it isn't said. A record that enters the selection arrives as a `create`, whatever it was before. An [erasure](#erasures-and-denial) is never an event, and the events of the erased record are gone with it.
+Each event names the record's `id`, its `position` and the `revision`. `create` and `update` carry the public record at that change. `delete` carries its `reason`. `exit` means the record left the selection and continues elsewhere, because it moved, became another kind or lost the evidence asked for. What became of it isn't said. A record that enters the selection arrives as a `create`, whatever it was before. An [erasure](#erasures-and-denial) is never an event, and the events of the erased record are gone with it.
+
+Check each event as you would a record of a page: its class is granted as `events`, its ID is one of the source and, if it carries a record, that is the one it names. Keep what your own check made of the record, without a reporter for example, and never the object as it was sent. Note a stretch whose event you refuse as a gap of your own.
 
 The publisher names every stretch it can't give in `gaps`.
 
@@ -310,30 +373,43 @@ The publisher names every stretch it can't give in `gaps`.
 | `not_journalled` | The class had no events at that time                    |
 | `unproven`       | Whether the record was in the selection can't be proved |
 | `oversize`       | One event is larger than a page                         |
-| `restore`        | The publisher's history started again                   |
 
 Keep events as history. They never change what holds now, which comes from the current state alone. A delayed creation can't reopen a road whose closure has already ended.
 
 ### Erasures and denial
 
-Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days. Controls begin at the source version at which you were first given the selection, so you learn nothing of what was erased before. A grant that lapsed and that you ask for again goes on from where the earlier one began, and you can keep your position.
+Read controls before any page. Each one names the `class` and `position` of a record that was erased, and nothing else. You are told of every erasure in the classes of your grant, whether the record was in your selection or not. If you hold nothing at the position, there is nothing to do and nothing to learn from it.
 
-A publisher that came back from an older copy of its database has forgotten the grants it made after that copy, and what they gave. So in a history that began with a restore, it answers each erasure at or before the start of your grant with `repair`, which names no record. Delete what you still hold of ended grants of the source with it, because nobody can tell you about those any more.
+For each control, in the transaction that saves `through`, do the following.
 
-The publisher judges an erasure by what the record was in each of its events, not only by what it was last. You're told of a record you received as an incident even if it was erased as roadworks.
+1. Find the record, and the events of a record, at the class and position under any grant of the source that you hold of this publisher, ended ones included.
+2. Delete its content and its events everywhere you keep them.
+3. Remember that its ID was erased, by a digest if you don't want to keep the ID, and never take it again.
+4. Remember that the position ended, for any page or push still on its way.
 
-Save `through` and send it as `after`, with the `epoch` it came with. A position from another epoch starts over.
+Compare every later page, of events too, with the erasures you remember, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
 
-- `erase` names one record. Delete its content and its events and never take it again. Compare every later page, of events too, with the erasures you hold, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
-- `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant, events included, and read the source again.
+Erasures begin at the version at which you were first given the selection, so you learn nothing of what was erased before. Send `through` as `after`, with the epoch it came with. A grant that ended and that you ask for again goes on from where it was.
 
-When a grant ends, hide what was received at once. For `withdrawn` also delete it, events included. `denied`, `expired`, `released` and `unknown` only end its use.
+Keep asking under a grant that ended, every five minutes, for as long as you hold anything of it. The publisher answers for 60 days. What ended differs by reason.
 
-A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`. `503` with `Retry-After` means too many of your own pages are waiting. The reference service makes one page per peer at a time and gives the peers turns, so ask for the next page once you have the last.
+| `reason`    | Cause                                            | What to do                                                     |
+| ----------- | ------------------------------------------------ | -------------------------------------------------------------- |
+| `denied`    | The publisher no longer lets you have the source | Hide it at once. Keep asking for erasures in the events kept.  |
+| `expired`   | You didn't ask in time                           | The same                                                       |
+| `released`  | You asked for grants without naming it           | The same                                                       |
+| `withdrawn` | The rights to the source are gone                | Hide it at once and delete all of it, events included.         |
+| `unknown`   | The publisher knows no such grant                | The same, since nobody can tell you of erasures in it any more |
+
+A grant can first be released and later withdrawn. Act on the later reason too.
+
+A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`, whose `status` and `reason` mean the same as in a check. `503` with `Retry-After` means too many of your own pages are waiting. The reference service makes one page per peer at a time and gives the peers turns, so ask for the next page once you have the last.
+
+End a grant on your side without waiting for the publisher when you no longer want it, when it runs out or when you stop trusting the peer. Delete everything received from a peer you no longer trust.
 
 ### When to ask
 
-Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes. A `429`, or a `503` for a page, isn't a failure. Hold back pages until `Retry-After`, but never wait longer than an hour, and keep sending checks and controls, or an erasure waits with them.
+Do the most urgent thing first: checks that are due, then erasures, then pages of a walk, then events. Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes. A `429`, or a `503` for a page, isn't a failure. Hold back pages until `Retry-After`, but never wait longer than an hour, and keep sending checks and controls, or an erasure waits with them.
 
 ## 6. The public journal
 
@@ -349,7 +425,7 @@ Save each page's `highWaterMark` and use it as `after` next time. It identifies 
 
 ### Epochs
 
-Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and resets push cursors to `"0.0"`. It keeps deletes in order with their original `createdAt` and new cursors. Every source gets a new epoch too, so grants are issued again and subscribers read each source from the beginning.
+Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and resets push cursors to `"0.0"`. The new journal begins empty and says nothing of what was in the one before, its deletes and erasures included. Every source gets a new epoch too, so grants are issued again and subscribers read each source from the beginning.
 
 For a cursor beyond the journal, the publisher returns `cursorAhead: true`, no entries and the requested cursor as `highWaterMark`. A reader MUST save the epoch with its cursor and follow these rules.
 
@@ -357,11 +433,11 @@ For a cursor beyond the journal, the publisher returns `cursorAhead: true`, no e
 2. At `"0.0"`, treat `cursorAhead` as a publisher error. If only the epoch differs, store it and apply the page.
 3. At any other cursor, if the epoch changes or `cursorAhead` is true, discard the page, save the new epoch and restart at `"0.0"`.
 
-A replay misses records created and then lost in a rollback. Use a grant to learn what holds.
+Delete what you keep of the former epoch when you restart. Nobody can tell you about erasures in it any more. Use a grant to learn what holds.
 
 ### Retention
 
-The reference service removes entries older than 37 days at startup and daily. An erasure stays for 67 days, as long as anyone who held a grant when it happened can still ask for it. The [archive](archive.md) supplies snapshots for older gaps.
+The reference service removes entries older than 37 days at startup and daily. Subscribers with a grant can ask for an erasure for 67 days, as long as any grant that stood when it happened is still answered. The [archive](archive.md) supplies snapshots for older gaps.
 
 ### Read the outbox
 
@@ -384,7 +460,7 @@ Host: publisher.example
 | `minEvidenceTier`                    | `self_reported`, `corroborated` or `externally_resolved`. Default `corroborated`. |
 | `maxAgeSec`                          | Maximum age since last statement in whole seconds (zero allowed)                  |
 
-Unknown or malformed parameters return `400` with an `error` naming the parameter. Filter names match `subscriptionFilters` in the actor. Deletes always pass the filter. No filter can override redistribution restrictions.
+Unknown or malformed parameters return `400` with an `error` naming the parameter. Filter names match `subscriptionFilters` in the actor. Deletes and erasures always pass the filter. No filter can override redistribution restrictions.
 
 ### The page
 
@@ -403,7 +479,7 @@ Unknown or malformed parameters return `400` with an `error` naming the paramete
 
 The [page vector](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json) includes a change, a retraction and an erasure.
 
-Entries have a combined budget of 900,000 bytes, measured as UTF-8 JSON. This leaves room for the rest of the page under the receiver's 1 MiB cap. Before an entry would exceed the budget, stop and issue `next` at the preceding cursor. Skip an entry larger than the budget on its own and advance past it. The publisher logs the record ID.
+Entries have a combined budget of 900,000 bytes, measured as UTF-8 JSON. This leaves room for the rest of the page under the receiver's cap of 1,048,576 bytes. Before an entry would exceed the budget, stop and issue `next` at the preceding cursor. Skip an entry larger than the budget on its own and advance past it. The publisher logs the record ID.
 
 An outbox ETag uses `"<highWaterMark>-<hash>"`. The hash includes the epoch, requested cursor, limit, filter, tier, archive `builtAt` and serialized page. A record can age out even at an unchanged cursor. Matching `If-None-Match` returns a signed `304` covering `etag` and no body.
 
@@ -415,12 +491,15 @@ On a `beyondWindow` page with `next`, keep the last scanned cursor. Without `nex
 
 ### Entries
 
-Every entry has `seq` (a number), `txid` (a decimal string), `operation` and `createdAt` (when it was journalled, ISO 8601). `sourceId`, `sourceEpoch`, `version` and `ordinal` give its place among the changes of its source, as in the [events](#events) of a grant.
+Every entry has `seq` (a number), `txid` (a decimal string), `operation`, `recordClass` and `createdAt` (when it was journalled, ISO 8601). `sourceId`, `sourceEpoch`, `version` and `ordinal` give its place among the changes of its source, as in the [events](#events) of a grant. `position` is where the record stands among the source's records of its class. Keep it with what you store.
 
-| `operation`        | Further fields                                                                                                                                                                |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create`, `update` | `recordClass`, `recordId`, `canonicalId` (string or null), `kind`, `domain`, `record` with any reporter removed                                                               |
-| `delete`           | Same identifying fields, `tombstone: true`, `reason` (`expired`, `withdrawn`, `superseded`, `cancelled`, `rights_revoked` or `rejected`) and final `revision`. Omit `record`. |
+| `operation`        | Further fields                                                                                                                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create`, `update` | `recordId`, `canonicalId` (string or null), `kind`, `domain`, `record` with any reporter removed                                                                                                                     |
+| `delete`           | The same identifying fields, `tombstone: true`, `reason` (`expired`, `withdrawn`, `superseded`, `cancelled` or `rejected`) and final `revision`. Omit `record`.                                                      |
+| `erase`            | None. Delete everything you keep of the record at the class and position of the source, its entries included, and never take it again. An erasure names no record, so that it tells nobody about one they never had. |
+
+Every earlier entry of an erased record is gone from the journal.
 
 A withdrawn crowd report appears as a `delete` with reason `withdrawn` or `expired`.
 
@@ -428,13 +507,14 @@ A withdrawn crowd report appears as a `delete` with reason `withdrawn` or `expir
 
 These rules apply to every record a peer sends, under a grant or pushed. Reject malformed entries individually. See [accepted and refused entries](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json).
 
-- A change MUST carry `record`. A delete MUST NOT. Treat unknown reasons as `withdrawn`.
-- An entry MUST name its source, the source's epoch and an integer `version` of at least 1. `recordClass` MUST name a class that has events and match `recordId`.
-- `record` MUST be the record the entry names.
+- A change MUST carry `record`. A delete MUST NOT. Treat unknown reasons as `withdrawn`. An erasure MUST NOT carry `recordId` or `record`.
+- An entry MUST name its source, the source's epoch, an integer `version` and an integer `position`, both at least 1. `recordClass` MUST name a class that has events and match `recordId`.
+- `record` MUST be the record the entry names, of the class and source stated.
+- An ID MUST belong to its source. It is `oc:<class>:<source>:<local part>`. For a crowd report the publisher's instance ID stands in place of the source. Refuse any other ID, in changes, deletes, events and pages alike, or one source could replace another's records.
 
 A situation, feature or offer ID MUST fit in 512 UTF-8 bytes including class and namespace. This also applies to references. Treat IDs as opaque and URL-encode them in paths and queries. The publisher escapes literal percent signs and line breaks once in raw local IDs. For oversized source IDs it uses a stable digest and preserves the original in provenance.
 
-Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Set `evidence.routingEligible` to false, since a publisher decides only for itself whether a crowd report may steer traffic. Refuse an [erased](federation-gdpr.md) record under its full ID.
+Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Store what these checks leave, never the object as it was sent. Set `evidence.routingEligible` to false, since a publisher decides only for itself whether a crowd report may steer traffic. Refuse an [erased](federation-gdpr.md) record under its full ID.
 
 ## 7. Subscriptions
 
@@ -501,7 +581,7 @@ A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incid
 | `429`, or `503` with `Retry-After` | Retries after the indicated seconds (60 when unreadable) without counting a failure.                                          |
 | anything else, or no answer        | Counts a failure and keeps the cursor. After five in a row, sets `status` to `push_disabled` until the subscriber patches it. |
 
-The receiver requires a signature on `POST /peer/inbox`. It applies a pushed entry only under a current grant it holds of the peer for that source, class and area, and only if the entry is newer than its last finished walk. A push extends no deadline. The next walk states the record again or removes it. An erasure always applies.
+The receiver requires a signature on `POST /peer/inbox`. It applies a pushed entry only under a current grant it holds of the peer for that source, epoch, class and area. The entry has to be newer than the version the last finished walk covers, than the record held at its position and than any end known of that position. Otherwise an old creation that arrives late would bring back what has ended. Note the end that a delete, or a change out of the selection, makes of its position, even if you hold nothing there. A push extends no deadline and moves no base. The next walk states the record again or removes it. An erasure always applies, also under a grant that ended.
 
 | Status | When                                                                                                                       |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- |
@@ -534,29 +614,41 @@ Each subsequent event has its cursor as the event ID. For example, this event re
 ```text
 event: record
 id: 7315.43
-data: {"cursor":"7315.43","entry":{"seq":43,"txid":"7315","sourceId":"nl-ndw-events","sourceEpoch":"8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514","version":15,"ordinal":1,"operation":"delete","recordClass":"situation","recordId":"oc:situation:nl-ndw-events:NDW04_654321","canonicalId":null,"kind":"incident","domain":"roads","createdAt":"2026-01-01T00:20:00.000Z","tombstone":true,"reason":"rights_revoked"}}
+data: {"cursor":"7315.43","entry":{"seq":43,"txid":"7315","sourceId":"nl-ndw-events","sourceEpoch":"8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514","version":15,"ordinal":1,"position":5021,"operation":"delete","recordClass":"situation","recordId":"oc:situation:nl-ndw-events:NDW04_654321","canonicalId":null,"kind":"incident","domain":"roads","createdAt":"2026-01-01T00:20:00.000Z","tombstone":true,"reason":"withdrawn"}}
 ```
 
-The stream respects filters, `priorityOnly` and the tier window. Every three seconds it reads up to 500 entries and writes `: ping <cursor>` unless the connection is backed up.
+The stream respects filters, `priorityOnly` and the tier window. Every three seconds it looks for new entries, reads up to 500 and writes `: ping <cursor>` unless the connection is backed up. Each read counts as a page against the [budget](#3-trust) that your own page requests share, and waits for its turn among them. A stream with nothing new costs none. Without budget left, a stream pauses until the next minute.
+
+A peer can have four streams open and the reference service keeps 64 in all. One more gets `503` with `Retry-After: 60`.
 
 Changes including renewals, deletion, expiry, a block or loss of key trust close the stream. Reconnect under the current policy with the last processed event ID.
 
 ## 9. Limits and errors
 
-| Limit                                  | Value                                                     |
-| -------------------------------------- | --------------------------------------------------------- |
-| Message of a pull route, either way    | 1 MiB                                                     |
-| Selections in one grants request       | 500, which is all a peer can hold                         |
-| Grants in one check                    | 200                                                       |
-| Grant lifetime                         | 7 days, extended by asking again                          |
-| A page of current state                | 8192 rows, 2000 records, 900,000 bytes, 2 seconds         |
-| Records asked for by position          | 200 in one request, all classes together                  |
-| Outbox page size (`limit`)             | default 100, at most 500                                  |
-| Entries of one outbox page             | 900,000 bytes total. Skip individually oversized entries. |
-| Request body (inbox, subscriptions)    | 1 MiB (the server answers `413` above)                    |
-| Signature lifetime, skew, nonce memory | 60 s, ±30 s, 90 s                                         |
-| Journal epoch length                   | 1 to 64 characters                                        |
-| Subscription lease, renewal            | 30 days, renewed by the subscriber with 15 days left      |
+| Limit                                                                        | Value                                                          |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `GrantsRequest`, `GrantsAnswer`                                              | 2,097,152 and 4,194,304 bytes                                  |
+| `ProductsPage`, `ChecksRequest`, `ChecksAnswer`, `CurrentPage`, `EventsPage` | 1,048,576 bytes                                                |
+| `CurrentRequest`, `ControlsPage`                                             | 65,536 bytes                                                   |
+| Every other message of a pull route                                          | 4096 bytes                                                     |
+| One selection                                                                | 4096 bytes                                                     |
+| One granted object, one product                                              | 8192 bytes and 20 `aliases`                                    |
+| Products on one page                                                         | 100                                                            |
+| Selections in one grants request                                             | 500, which is all a peer can hold                              |
+| Grants in one check                                                          | 200                                                            |
+| Erasures on one page                                                         | 200                                                            |
+| Grant lifetime                                                               | 7 days, extended by asking again                               |
+| A page of current state                                                      | 8192 rows, 2000 records, 900,000 bytes said of rows, 2 seconds |
+| Records asked for by position                                                | 200 in one request, all classes together                       |
+| Outbox page size (`limit`)                                                   | default 100, at most 500                                       |
+| Entries of one outbox page                                                   | 900,000 bytes total. Skip individually oversized entries.      |
+| Request body (inbox, subscriptions)                                          | 1,048,576 bytes (the server answers `413` above)               |
+| Signature lifetime and skew                                                  | 60 s, 30 s either way                                          |
+| Event streams                                                                | 4 for each peer                                                |
+| Journal epoch length                                                         | 1 to 64 characters                                             |
+| Subscription lease, renewal                                                  | 30 days, renewed by the subscriber with 15 days left           |
+
+Bytes are those of the message's JSON in UTF-8. Send nothing larger and read no body further.
 
 [Tier budgets](#3-trust) use one-minute windows starting with the first request after the previous window ends. Unsigned outbox reads use tier 0 per IPv4 address or IPv6 /64. IPv4-mapped addresses count as IPv4. Budgets apply after authentication and before any read, so `304` counts. An unused inbox window accepts one page of up to 500 entries even if that exceeds the budget.
 
@@ -568,7 +660,7 @@ Blocked peers receive `403` with `{"error":"peer is blocked","reason":"blocked"}
 
 The reference build advertises only `0.4` and refuses conflicting configuration. For example, if a future peer advertises both `0.5` and `0.4`, the peers [negotiate](#capabilities) `0.4`. If it advertises only `0.5`, negotiation fails. A pull route refuses a message of any other version with `400`.
 
-Keep additions compatible with older peers where possible. Receivers ignore unknown fields in answers, outbox pages and entries, so you can add optional metadata there. A publisher refuses an unknown field in a pull request, since ignoring it could send more than was asked for. An unknown query parameter returns `400`, so send a new filter only when the publisher lists it in `subscriptionFilters`.
+Keep additions compatible with older peers where possible. Whoever receives an answer, an outbox page or an entry ignores fields it doesn't know, at any depth, and never stores them. So you can add optional metadata there. A publisher refuses an unknown field in a pull request, at any depth, since ignoring it could send more than was asked for. An unknown query parameter returns `400`, so send a new filter only when the publisher lists it in `subscriptionFilters`.
 
 Breaking changes require a new protocol version. Examples include making an optional field mandatory, removing a required field or changing its meaning. [Discuss the change](https://github.com/OpenConditions/openconditions/blob/main/CONTRIBUTING.md#interoperability-and-independent-projects) before implementation. Announce migration steps and any planned end of support before release. Give operators and independent implementers time to upgrade. Support both versions during the transition where practical.
 
@@ -576,21 +668,24 @@ Version record schemas separately as `<key>@<major>.<minor>`. Use a new minor fo
 
 ## 11. Test vectors
 
-Use these JSON files to check a peer in any language. Start with [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json). Decode `1000.14` to transaction ID `1000` and sequence `14`. Reject `01.2` because the transaction ID has a leading zero.
+Use these JSON files to check a peer in any language. [exchange.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/exchange.json) is a complete conversation that takes a source from its first read through changes, ends, a late push, an erasure, silence and a replaced history to the loss of its rights. Its UUIDs and tokens are stand-ins. Compare them and read nothing into them. The repository's [test subscriber](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/independent-consumer.ts) follows it in one file without using any of the service's code.
+
+For the parts below it, start with [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json). Decode `1000.14` to transaction ID `1000` and sequence `14`. Reject `01.2` because the transaction ID has a leading zero.
 
 The [reference tests](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/protocol-vectors.test.ts) use these files. Check the reason for each refusal. The wording can differ. Never deploy the public test key from RFC 9421 Appendix B.1.4.
 
-| File                                                                                                                                            | What to check                                                                                                                                                                                                        |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [actor.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/actor.json)                   | Build `actor` from `config`, the key in `signing.json` and `kernel@1.0`. Accept it with the supplied `pin`. Reject it if `pin.instanceId` is `publisher.example`.                                                    |
-| [negotiation.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/negotiation.json)       | For `local` and `peer`, match `expected` or the refusal `reason`. Sort schema majors. List shared formats and modes once in local order. Versions above `0.4` and the alternative format are hypothetical.           |
-| [signing.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json)               | Reproduce both `signatureBase` values and signed `headers` using `key` and the exact UTF-8 bytes of `response.body`. Verify at `created + 1`. Reject the response with a different request URL or at `expires + 31`. |
-| [content-digest.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/content-digest.json) | Match `contentDigest` against the UTF-8 bytes of each `body`. An extra space must invalidate the digest.                                                                                                             |
-| [multibase.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/multibase.json)           | Convert `publicKeyRawHex` to `publicKeyMultibase` and back.                                                                                                                                                          |
-| [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json)               | Decode each `valid` string in `wire` to `txid` and `seq`, then encode it again. Reject `invalid` strings. Sort by transaction ID and sequence numerically to reproduce `ascending`.                                  |
-| [page.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json)                     | Read every entry in `page.orderedItems`. Accept changes from `publisherInstanceId` and refuse the same records from another instance.                                                                                |
-| [pull.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json)                     | Read each message of the [pull routes](#5-reading-a-source). Accept or refuse it as stated.                                                                                                                          |
-| [entries.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json)               | Read each `wire` value. Match `entry` for accepted inputs and `result.reason` for refusals.                                                                                                                          |
+| File                                                                                                                                            | What to check                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [actor.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/actor.json)                   | Build `actor` from `config`, the key in `signing.json` and `kernel@1.0`. Accept it with the supplied `pin`. Reject it if `pin.instanceId` is `publisher.example`.                                                                      |
+| [negotiation.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/negotiation.json)       | For `local` and `peer`, match `expected` or the refusal `reason`. Sort schema majors. List shared formats and modes once in local order. Versions above `0.4` and the alternative format are hypothetical.                             |
+| [signing.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json)               | Reproduce both `signatureBase` values and signed `headers` using `key` and the exact UTF-8 bytes of `response.body`. Verify at `created + 1`. Reject the response with a different request URL or at `expires + 31`.                   |
+| [content-digest.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/content-digest.json) | Match `contentDigest` against the UTF-8 bytes of each `body`. An extra space must invalidate the digest.                                                                                                                               |
+| [multibase.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/multibase.json)           | Convert `publicKeyRawHex` to `publicKeyMultibase` and back.                                                                                                                                                                            |
+| [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json)               | Decode each `valid` string in `wire` to `txid` and `seq`, then encode it again. Reject `invalid` strings. Sort by transaction ID and sequence numerically to reproduce `ascending`.                                                    |
+| [page.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json)                     | Read every entry in `page.orderedItems`. Accept changes from `publisherInstanceId` and refuse the same records from another instance.                                                                                                  |
+| [exchange.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/exchange.json)             | Follow `steps` in order as the `subscriber` of `publisher`. At `at`, send each `request` exactly as given, take the `answer` or the `pushed` page, and show what `holds` lists until the instant in `until`. Keep what `events` lists. |
+| [pull.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json)                     | Refuse every message in `refused`. Each is one change away from a message in `exchange.json`. Match each `selections` entry's `hash`.                                                                                                  |
+| [entries.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json)               | Read each `wire` value. Match `entry` for accepted inputs and `result.reason` for refusals.                                                                                                                                            |
 
 ### Download the full set
 

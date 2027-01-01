@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
+import { switchAuthority } from "@openconditions/federation";
 import { syncSources } from "@openconditions/storage";
 import {
   createTestDatabase,
@@ -32,13 +33,35 @@ beforeEach(async () => {
   await db.sql`TRUNCATE conditions.ingest_role_lease, conditions.source_poll_attempt,
                         conditions.dispatch_reservation, conditions.source_approval,
                         conditions.provider_account, conditions.provider_credential,
-                        conditions.importer_withdrawal, conditions.source CASCADE`;
+                        conditions.importer_withdrawal, conditions.source_authority, conditions.source CASCADE`;
 });
 afterEach(() => vi.restoreAllMocks());
 
 const reservations = () => db.sql`SELECT role, source_id FROM conditions.dispatch_reservation`;
 
 describe("an operator's command", () => {
+  it("ends a command without an approval even when the source has already switched back", async () => {
+    const transport = vi.fn(async () => new Response("ok"));
+    const work = commandWork(db.sql, INSTANCE, "test", transport);
+    const choose = (origin: string | null) =>
+      switchAuthority(db.sql, {
+        sourceId: feed.id,
+        origin,
+        by: "test",
+        now: new Date().toISOString(),
+      });
+    await expect(
+      work(feed, async ({ fetch }) => {
+        await choose("peer.example.org");
+        await choose(null);
+        return fetch(URL_ASKED);
+      }),
+    ).rejects.toThrow(JobRefused);
+    expect(transport).not.toHaveBeenCalled();
+    await work(feed, ({ fetch }) => fetch(URL_ASKED));
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it("asks as admitted work of its feed, each request reserved, and leaves nothing behind", async () => {
     let during: unknown;
     const transport = vi.fn(async () => {

@@ -355,6 +355,7 @@ CREATE TABLE "conditions"."federation_grant" (
 	"expires_at" timestamp with time zone NOT NULL,
 	"closed_at" timestamp with time zone,
 	"closed_reason" text,
+	CONSTRAINT "federation_grant_audience_source_id_selection_hash_key" UNIQUE("audience","source_id","selection_hash"),
 	CONSTRAINT "federation_grant_closed_check" CHECK ((closed_at IS NULL) = (closed_reason IS NULL) AND (closed_reason IS NULL OR closed_reason IN ('denied', 'withdrawn', 'expired', 'released')))
 );
 --> statement-breakpoint
@@ -371,6 +372,7 @@ CREATE TABLE "conditions"."peer_event" (
 	"epoch" uuid NOT NULL,
 	"version" bigint NOT NULL,
 	"ordinal" integer NOT NULL,
+	"position" bigint NOT NULL,
 	"operation" text NOT NULL,
 	"class" text NOT NULL,
 	"record_id" text NOT NULL,
@@ -419,12 +421,13 @@ CREATE TABLE "conditions"."peer_grant" (
 	"boundary_at" timestamp with time zone,
 	"deadline_at" timestamp with time zone,
 	"walk" jsonb,
-	"ahead" boolean DEFAULT false NOT NULL,
+	"received_version" bigint DEFAULT 0 NOT NULL,
 	"missing" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"refused" integer DEFAULT 0 NOT NULL,
 	"polled_at" timestamp with time zone,
 	"cadence_sec" integer DEFAULT 0 NOT NULL,
-	"states_until" timestamp with time zone,
+	"readings_until" timestamp with time zone,
+	"offers_until" timestamp with time zone,
 	"records_until" timestamp with time zone,
 	"expires_at" timestamp with time zone NOT NULL,
 	"event_version" bigint,
@@ -435,6 +438,7 @@ CREATE TABLE "conditions"."peer_grant" (
 	"answered_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"closed_at" timestamp with time zone,
+	CONSTRAINT "peer_grant_origin_source_id_selection_hash_key" UNIQUE("origin","source_id","selection_hash"),
 	CONSTRAINT "peer_grant_state_check" CHECK ("state" IN ('pending', 'current', 'closed')),
 	CONSTRAINT "peer_grant_closed_check" CHECK (("conditions"."peer_grant"."state" = 'closed') = ("conditions"."peer_grant"."closed_at" IS NOT NULL)),
 	CONSTRAINT "peer_grant_current_check" CHECK ("conditions"."peer_grant"."state" <> 'current' OR ("conditions"."peer_grant"."base" IS NOT NULL AND "conditions"."peer_grant"."base_version" IS NOT NULL)),
@@ -449,10 +453,19 @@ CREATE TABLE "conditions"."peer_history" (
 	"seen_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."peer_mark" (
+	"grant_ref" bigint NOT NULL,
+	"position" bigint NOT NULL,
+	"version" bigint NOT NULL,
+	"class" text NOT NULL,
+	CONSTRAINT "peer_mark_pkey" PRIMARY KEY("grant_ref","class","position"),
+	CONSTRAINT "peer_mark_class_check" CHECK ("class" IN ('feature', 'situation', 'observation', 'offer'))
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."peer_member" (
 	"grant_ref" bigint NOT NULL,
 	"item" bigint NOT NULL,
-	"position" bigint,
+	"position" bigint NOT NULL,
 	"renewed_version" bigint,
 	"expires_at" timestamp with time zone,
 	"baseline" integer NOT NULL,
@@ -523,14 +536,31 @@ CREATE TABLE "conditions"."source_authority" (
 	"logical_id" text NOT NULL,
 	"origin" text,
 	"generation" bigint DEFAULT 1 NOT NULL,
+	"shown_origin" text,
+	"shown_generation" bigint DEFAULT 0 NOT NULL,
 	"chosen_at" timestamp with time zone NOT NULL,
 	"chosen_by" text NOT NULL,
+	CONSTRAINT "source_authority_shown_check" CHECK ("conditions"."source_authority"."shown_generation" <= "conditions"."source_authority"."generation"
+        AND ("conditions"."source_authority"."shown_generation" < "conditions"."source_authority"."generation" OR "conditions"."source_authority"."shown_origin" IS NOT DISTINCT FROM "conditions"."source_authority"."origin")),
 	CONSTRAINT "source_authority_source_id_check" CHECK (source_id NOT IN ('crowd', '@fused', '@fused-public'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."event_publication" (
-	"record_class" text PRIMARY KEY NOT NULL,
+	"record_class" text NOT NULL,
+	"source_id" text DEFAULT '*' NOT NULL,
+	CONSTRAINT "event_publication_pkey" PRIMARY KEY("record_class","source_id"),
 	CONSTRAINT "event_publication_record_class_check" CHECK ("record_class" IN ('situation', 'feature', 'offer'))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."federation_erasure" (
+	"source_id" text NOT NULL,
+	"version" bigint NOT NULL,
+	"ordinal" integer NOT NULL,
+	"position" bigint NOT NULL,
+	"erased_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"record_class" text NOT NULL,
+	CONSTRAINT "federation_erasure_pkey" PRIMARY KEY("source_id","version","ordinal"),
+	CONSTRAINT "federation_erasure_record_class_check" CHECK ("record_class" IN ('situation', 'feature', 'offer'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."source_publication" (
@@ -922,18 +952,26 @@ CREATE TABLE "conditions"."federation_journal" (
 	CONSTRAINT "federation_journal_singleton_check" CHECK ("conditions"."federation_journal"."singleton")
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."federation_nonce" (
+	"key_id" text NOT NULL,
+	"nonce" text NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "federation_nonce_pkey" PRIMARY KEY("key_id","nonce")
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."federation_outbox" (
 	"seq" bigint PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY (sequence name "conditions"."federation_outbox_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"source_id" text NOT NULL,
 	"version" bigint NOT NULL,
 	"ordinal" integer NOT NULL,
+	"position" bigint NOT NULL,
 	"operation" text NOT NULL,
 	"record_class" text NOT NULL,
-	"record_id" text NOT NULL,
+	"record_id" text,
 	"canonical_id" text,
-	"kind" text NOT NULL,
-	"domain" text NOT NULL,
-	"revision" integer NOT NULL,
+	"kind" text,
+	"domain" text,
+	"revision" integer,
 	"snapshot" jsonb,
 	"tombstone_reason" text,
 	"before" jsonb,
@@ -941,11 +979,15 @@ CREATE TABLE "conditions"."federation_outbox" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"txid" "xid8" DEFAULT pg_current_xact_id() NOT NULL,
 	CONSTRAINT "federation_outbox_source_id_version_ordinal_key" UNIQUE("source_id","version","ordinal"),
-	CONSTRAINT "federation_outbox_operation_check" CHECK ("conditions"."federation_outbox"."operation" IN ('create','update','delete')),
+	CONSTRAINT "federation_outbox_operation_check" CHECK ("conditions"."federation_outbox"."operation" IN ('create','update','delete','erase')),
 	CONSTRAINT "federation_outbox_record_class_check" CHECK ("record_class" IN ('situation', 'feature', 'offer')),
-	CONSTRAINT "federation_outbox_delete_shape_check" CHECK (("conditions"."federation_outbox"."operation" = 'delete' AND "conditions"."federation_outbox"."snapshot" IS NULL AND "conditions"."federation_outbox"."tombstone_reason" IS NOT NULL)
-        OR ("conditions"."federation_outbox"."operation" <> 'delete' AND "conditions"."federation_outbox"."snapshot" IS NOT NULL
-            AND jsonb_typeof("conditions"."federation_outbox"."snapshot") = 'object' AND "conditions"."federation_outbox"."tombstone_reason" IS NULL)),
+	CONSTRAINT "federation_outbox_shape_check" CHECK (CASE operation
+          WHEN 'erase' THEN num_nonnulls(record_id, canonical_id, kind, domain, revision, snapshot,
+                                         tombstone_reason, before, after) = 0
+          WHEN 'delete' THEN num_nulls(record_id, kind, domain, revision, tombstone_reason) = 0
+                             AND snapshot IS NULL
+          ELSE num_nulls(record_id, kind, domain, revision) = 0 AND tombstone_reason IS NULL
+               AND snapshot IS NOT NULL AND jsonb_typeof(snapshot) = 'object' END),
 	CONSTRAINT "federation_outbox_selection_check" CHECK (CASE operation
           WHEN 'create' THEN before IS NULL AND after IS NOT NULL
           WHEN 'update' THEN before IS NOT NULL AND after IS NOT NULL
@@ -1329,6 +1371,9 @@ CREATE TABLE "conditions"."source_status" (
 	"last_outcome" text,
 	"accepted_attempt_id" bigint,
 	"accepted_finished_at" timestamp with time zone,
+	"accepted_readings_at" timestamp with time zone,
+	"accepted_offers_at" timestamp with time zone,
+	"accepted_records_at" timestamp with time zone,
 	"accepted_cadence_sec" integer,
 	"accepted_slowest_cadence_sec" integer,
 	"accepted_freshness_window_sec" integer,
@@ -1477,7 +1522,7 @@ CREATE TABLE "conditions"."source_approval" (
 	"blocked" text,
 	"accounts" text[] DEFAULT '{}'::text[] NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn', 'recovering', 'unused')),
+	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn', 'recovering', 'unused', 'received')),
 	CONSTRAINT "source_approval_epoch_check" CHECK (epoch >= 0),
 	CONSTRAINT "source_approval_delegated_check" CHECK (review IS NOT NULL OR NOT delegated),
 	CONSTRAINT "source_approval_execution_check" CHECK (review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL))
@@ -1494,6 +1539,7 @@ ALTER TABLE "conditions"."observation_rollup_daily" ADD CONSTRAINT "observation_
 ALTER TABLE "conditions"."observation_rollup_hourly" ADD CONSTRAINT "observation_rollup_hourly_series_id_fkey" FOREIGN KEY ("series_id") REFERENCES "conditions"."observation_latest"("series_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_event" ADD CONSTRAINT "peer_event_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_event_gap" ADD CONSTRAINT "peer_event_gap_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."peer_mark" ADD CONSTRAINT "peer_mark_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_reading" ADD CONSTRAINT "peer_reading_series_fkey" FOREIGN KEY ("series") REFERENCES "conditions"."peer_series"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."feature_component" ADD CONSTRAINT "feature_component_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."feature_revision" ADD CONSTRAINT "feature_revision_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -1530,11 +1576,9 @@ CREATE INDEX "observation_latest_effective_from_idx" ON "conditions"."observatio
 CREATE INDEX "observation_latest_crowd_record_id_idx" ON "conditions"."observation_latest" USING btree ("crowd_record_id") WHERE "conditions"."observation_latest"."crowd_record_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "observation_rollup_daily_day_utc_idx" ON "conditions"."observation_rollup_daily" USING btree ("day_utc");--> statement-breakpoint
 CREATE INDEX "observation_rollup_hourly_hour_utc_idx" ON "conditions"."observation_rollup_hourly" USING btree ("hour_utc");--> statement-breakpoint
-CREATE UNIQUE INDEX "federation_grant_audience_source_id_selection_hash_key" ON "conditions"."federation_grant" USING btree ("audience","source_id","selection_hash") WHERE "conditions"."federation_grant"."closed_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "federation_grant_source_id_idx" ON "conditions"."federation_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE INDEX "peer_event_class_record_id_idx" ON "conditions"."peer_event" USING btree ("class","record_id");--> statement-breakpoint
 CREATE INDEX "peer_event_journalled_at_idx" ON "conditions"."peer_event" USING btree ("journalled_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "peer_grant_origin_source_id_selection_hash_key" ON "conditions"."peer_grant" USING btree ("origin","source_id","selection_hash") WHERE "conditions"."peer_grant"."state" <> 'closed';--> statement-breakpoint
 CREATE INDEX "peer_grant_source_id_idx" ON "conditions"."peer_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "peer_member_grant_ref_class_position_key" ON "conditions"."peer_member" USING btree ("grant_ref","class","position");--> statement-breakpoint
 CREATE INDEX "peer_member_class_item_idx" ON "conditions"."peer_member" USING btree ("class","item");--> statement-breakpoint
@@ -1591,10 +1635,10 @@ CREATE INDEX "situation_effect_geom_idx" ON "conditions"."situation_effect" USIN
 CREATE INDEX "situation_revision_recorded_at_idx" ON "conditions"."situation_revision" USING btree ("recorded_at");--> statement-breakpoint
 CREATE INDEX "importer_release_sequence_idx" ON "conditions"."importer_release" USING btree ("sequence");--> statement-breakpoint
 CREATE INDEX "importer_release_content_digest_idx" ON "conditions"."importer_release_content" USING btree ("digest");--> statement-breakpoint
+CREATE INDEX "federation_nonce_expires_at_idx" ON "conditions"."federation_nonce" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "federation_outbox_record_class_record_id_seq_idx" ON "conditions"."federation_outbox" USING btree ("record_class","record_id","seq");--> statement-breakpoint
 CREATE INDEX "federation_outbox_txid_seq_idx" ON "conditions"."federation_outbox" USING btree ("txid","seq");--> statement-breakpoint
 CREATE INDEX "federation_outbox_created_at_idx" ON "conditions"."federation_outbox" USING btree ("created_at");--> statement-breakpoint
-CREATE INDEX "federation_outbox_erasure_idx" ON "conditions"."federation_outbox" USING btree ("source_id","version","ordinal") WHERE "conditions"."federation_outbox"."tombstone_reason" = 'rights_revoked';--> statement-breakpoint
 CREATE INDEX "federation_subscription_peer_id_idx" ON "conditions"."federation_subscription" USING btree ("peer_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "federation_subscription_target_key" ON "conditions"."federation_subscription" USING btree ("peer_id","delivery_mode",coalesce("inbox_url", '')) WHERE "conditions"."federation_subscription"."delivery_mode" <> 'sse';--> statement-breakpoint
 CREATE INDEX "federation_tombstone_expires_at_idx" ON "conditions"."federation_tombstone" USING btree ("expires_at");--> statement-breakpoint
@@ -1611,4 +1655,13 @@ CREATE INDEX "source_poll_attempt_source_attempted_at_idx" ON "conditions"."sour
 CREATE INDEX "source_poll_attempt_attempted_at_id_idx" ON "conditions"."source_poll_attempt" USING btree ("attempted_at","id");--> statement-breakpoint
 CREATE INDEX "source_poll_attempt_running_idx" ON "conditions"."source_poll_attempt" USING btree ("source","scope") WHERE "conditions"."source_poll_attempt"."outcome" = 'running';--> statement-breakpoint
 CREATE INDEX "spent_token_expires_at_idx" ON "conditions"."spent_token" USING btree ("expires_at");--> statement-breakpoint
-CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld");
+CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld");--> statement-breakpoint
+CREATE VIEW "conditions"."source_evidence" AS (
+    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
+           COALESCE(s.accepted_readings_at, s.accepted_finished_at)
+             + make_interval(secs => GREATEST(1800, 2 * s.accepted_cadence_sec)) AS readings_until,
+           COALESCE(s.accepted_offers_at, s.accepted_finished_at)
+             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS offers_until,
+           COALESCE(s.accepted_records_at, s.accepted_finished_at)
+             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS records_until
+      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL);

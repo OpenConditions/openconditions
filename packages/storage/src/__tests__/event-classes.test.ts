@@ -5,13 +5,24 @@ const read = (raw?: string) => eventClassesFromEnv({ OPENCONDITIONS_EVENT_CLASSE
 
 describe("OPENCONDITIONS_EVENT_CLASSES", () => {
   it("names the classes that have events, situations by default", () => {
-    expect(read()).toEqual(["situation"]);
-    expect(read(" ")).toEqual(["situation"]);
+    const everywhere = (recordClass: string) => ({ recordClass, sourceId: "*" });
+    expect(read()).toEqual([everywhere("situation")]);
+    expect(read(" ")).toEqual([everywhere("situation")]);
     expect(read("none")).toEqual([]);
-    expect(read("offer, situation,offer")).toEqual(["situation", "offer"]);
+    expect(read("offer, situation,offer")).toEqual([everywhere("offer"), everywhere("situation")]);
   });
 
-  it.each(["observation", "situation,", "all", "none,situation"])("refuses %s", (raw) => {
-    expect(() => read(raw)).toThrow(`OPENCONDITIONS_EVENT_CLASSES: "${raw}"`);
+  it("names the one source whose features have events", () => {
+    expect(read("situation,feature:de-parking")).toEqual([
+      { recordClass: "situation", sourceId: "*" },
+      { recordClass: "feature", sourceId: "de-parking" },
+    ]);
   });
+
+  it.each(["observation", "situation,", "all", "none,situation", "feature:", "x:de-parking"])(
+    "refuses %s",
+    (raw) => {
+      expect(() => read(raw)).toThrow(`OPENCONDITIONS_EVENT_CLASSES: "${raw}"`);
+    },
+  );
 });

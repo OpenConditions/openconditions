@@ -117,7 +117,7 @@ class EpochLockTimeout extends Error {}
  * and the timeline, OID and identifier where they were not yet known. A value
  * that cannot be read now is compared with nothing. `identity` replaces what
  * is read of the database; tests use it to stand for another database.
- * Starting an epoch empties the journal of all but its delete entries and sets every subscription's push
+ * Starting an epoch empties the journal, of erasures too, and sets every subscription's push
  * cursor back to the start, in one transaction serialized by an advisory
  * lock, so two callers never both start one. Emptying the journal waits for its lock; a wait past the pool's
  * `lock_timeout` is tried again, {@link JOURNAL_EPOCH_ATTEMPTS} times in all,
@@ -209,37 +209,14 @@ async function epochTransaction(
     }
   }
 
-  // What holds now can be read again, but nothing would journal a
-  // retraction again: a delete or an erasure a reader has not read yet
-  // would never reach it. The delete entries are carried into the new epoch
-  // under this transaction's id, in their old order, with the time they were
-  // journalled at, so each tier's window still decides who is served them.
-  // Wait for pending writers before the copy takes its READ COMMITTED snapshot,
-  // the versions' first: a writer takes its source's version, then journals.
+  // A new history says nothing of the one before, and whoever read that one is
+  // to keep nothing of it: no entry, erasure or position of it is carried over.
+  // Wait for pending writers, the versions' first: a writer takes its source's
+  // version, then journals.
   await tx`LOCK TABLE conditions.source_publication IN EXCLUSIVE MODE`;
   await tx`
     UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version`;
-  await tx`LOCK TABLE conditions.federation_outbox IN ACCESS EXCLUSIVE MODE`;
-  await tx`
-    CREATE TEMP TABLE federation_journal_carried ON COMMIT DROP AS
-    SELECT * FROM conditions.federation_outbox WHERE operation = 'delete'`;
-  await tx`TRUNCATE conditions.federation_outbox`;
-  // With a single new txid, seq alone must express the old composite order.
-  // Reuse the occupied sequence numbers in ascending order so the identity
-  // sequence remains ahead of every carried row, even across gaps.
-  await tx`
-    WITH entries AS (
-      SELECT seq, row_number() OVER (ORDER BY txid, seq) AS ordinal
-        FROM federation_journal_carried
-    ), slots AS (
-      SELECT seq, row_number() OVER (ORDER BY seq) AS ordinal
-        FROM federation_journal_carried
-    )
-    UPDATE federation_journal_carried AS carried
-       SET txid = pg_current_xact_id(), seq = slots.seq
-      FROM entries JOIN slots USING (ordinal)
-     WHERE carried.seq = entries.seq`;
-  await tx`INSERT INTO conditions.federation_outbox SELECT * FROM federation_journal_carried`;
+  await tx`TRUNCATE conditions.federation_outbox, conditions.federation_erasure`;
   await tx`
     UPDATE conditions.federation_subscription
        SET cursor = '0.0', revision = revision + 1, updated_at = ${now}`;

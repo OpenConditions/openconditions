@@ -1,3 +1,5 @@
+import { REVISIONED_CLASSES } from "@openconditions/core/server";
+import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import type {
   CheckResult,
@@ -5,27 +7,28 @@ import type {
   ChecksRequest,
   EventPosition,
 } from "../contract/messages.js";
-import { classesOf, eventClassesOf, PROTOCOL_VERSION } from "../contract/selection.js";
+import { classesOf, eventClassesOf } from "../contract/selection.js";
 import { openToken, sealToken, type WalkBase } from "../contract/token.js";
-import { controlsFrom, mayFollowForgotten, wentBack } from "./controls.js";
+import { controlsFrom } from "./controls.js";
 import {
   bindingOf,
+  envelope,
   type GrantRow,
   type PublishedSource,
   type PublisherContext,
   type Resolved,
-  readHistory,
   resolveGrants,
 } from "./grants.js";
 import { provenApart } from "./rows.js";
 
-/** Where the last erasure and the last event of a source stand. */
+/** What a check waits for of each class of a source: the last of it, where it stands. */
+type Frontier = Partial<Record<RecordClass, EventPosition>>;
 interface Frontiers {
-  erased: EventPosition | null;
-  event: EventPosition | null;
+  erased: Frontier;
+  event: Frontier;
 }
 
-/** The newest erasure and event of each source, each found at the end of an index. */
+/** The newest erasure and event of each source by class, each found at the end of an index. */
 async function readFrontiers(
   tx: postgres.TransactionSql,
   sources: readonly string[],
@@ -33,41 +36,48 @@ async function readFrontiers(
   const rows = await tx<
     {
       source: string;
-      erased_version: string | null;
-      erased_ordinal: number | null;
-      event_version: string | null;
-      event_ordinal: number | null;
+      class: RecordClass;
+      erased: [number, number] | null;
+      event: [number, number] | null;
     }[]
   >`
-    SELECT q.id AS source, e.version::text AS erased_version, e.ordinal AS erased_ordinal,
-           o.version::text AS event_version, o.ordinal AS event_ordinal
+    SELECT q.id AS source, c.class,
+           (SELECT jsonb_build_array(e.version, e.ordinal) FROM conditions.federation_erasure e
+             WHERE e.source_id = q.id AND e.record_class = c.class
+             ORDER BY e.version DESC, e.ordinal DESC LIMIT 1) AS erased,
+           (SELECT jsonb_build_array(o.version, o.ordinal) FROM conditions.federation_outbox o
+             WHERE o.source_id = q.id AND o.record_class = c.class AND o.operation <> 'erase'
+             ORDER BY o.version DESC, o.ordinal DESC LIMIT 1) AS event
       FROM unnest(${sources as string[]}::text[]) AS q(id)
-      LEFT JOIN LATERAL (
-        SELECT version, ordinal FROM conditions.federation_outbox
-         WHERE source_id = q.id AND tombstone_reason = 'rights_revoked'
-         ORDER BY version DESC, ordinal DESC LIMIT 1) e ON true
-      LEFT JOIN LATERAL (
-        SELECT version, ordinal FROM conditions.federation_outbox
-         WHERE source_id = q.id AND version IS NOT NULL
-         ORDER BY version DESC, ordinal DESC LIMIT 1) o ON true`;
-  const position = (version: string | null, ordinal: number | null): EventPosition | null =>
-    version === null || ordinal === null ? null : { version: Number(version), ordinal };
-  return new Map(
-    rows.map((row) => [
-      row.source,
-      {
-        erased: position(row.erased_version, row.erased_ordinal),
-        event: position(row.event_version, row.event_ordinal),
-      },
-    ]),
+     CROSS JOIN unnest(${[...REVISIONED_CLASSES]}::text[]) AS c(class)`;
+  const frontiers = new Map<string, Frontiers>(
+    sources.map((id) => [id, { erased: {}, event: {} }]),
   );
+  for (const row of rows) {
+    const held = frontiers.get(row.source);
+    for (const kind of ["erased", "event"] as const) {
+      const [version, ordinal] = row[kind] ?? [];
+      if (held === undefined || version === undefined || ordinal === undefined) continue;
+      held[kind][row.class] = { version, ordinal };
+    }
+  }
+  return frontiers;
 }
 
-/** Whether `last` lies after the position read up to. */
-const lies = (last: EventPosition | null | undefined, after: EventPosition): boolean =>
-  last != null &&
-  (last.version > after.version ||
-    (last.version === after.version && last.ordinal > after.ordinal));
+/** Whether anything of `classes` lies after the position read up to. */
+const waits = (
+  frontier: Frontier,
+  classes: readonly RecordClass[],
+  after: EventPosition,
+): boolean =>
+  classes.some((cls) => {
+    const last = frontier[cls];
+    return (
+      last !== undefined &&
+      (last.version > after.version ||
+        (last.version === after.version && last.ordinal > after.ordinal))
+    );
+  });
 
 /**
  * Says for each grant asked about whether what its holder last read still
@@ -90,27 +100,23 @@ export async function readChecks(
       const frontiers = await readFrontiers(tx, [
         ...new Set(resolved.flatMap((r) => (r.grant === undefined ? [] : [r.grant.source_id]))),
       ]);
-      const back = await wentBack(tx);
       const results: CheckResult[] = [];
       for (const [i, check] of request.checks.entries()) {
         const held = resolved[i] as Resolved;
-        const frontier = frontiers.get(held.grant?.source_id ?? "");
+        const { grant } = held;
+        const frontier = frontiers.get(grant?.source_id ?? "") ?? { erased: {}, event: {} };
         const waiting = {
           controls:
-            held.grant !== undefined &&
-            lies(
-              frontier?.erased,
-              controlsFrom(
-                held.grant,
-                check.controls,
-                back && mayFollowForgotten(held.grant, held.source),
-              ),
-            ),
+            grant !== undefined &&
+            held.reason !== "epoch" &&
+            waits(frontier.erased, classesOf(grant.selection), controlsFrom(grant, check.controls)),
           events:
             held.ok &&
-            check.events !== undefined &&
-            eventClassesOf(held.grant.selection).length > 0 &&
-            lies(frontier?.event, check.events),
+            waits(
+              frontier.event,
+              eventClassesOf(held.grant.selection),
+              check.events ?? { version: 0, ordinal: 0 },
+            ),
         };
         results.push(
           held.ok
@@ -129,10 +135,7 @@ export async function readChecks(
   const after = await resolveGrants(ctx.sql, ctx, audience, request.checks);
   return {
     type: "ChecksAnswer",
-    protocol: PROTOCOL_VERSION,
-    origin: ctx.origin,
-    audience,
-    history: await readHistory(ctx.sql),
+    ...(await envelope(ctx.sql, ctx, audience)),
     checkedAt: at,
     results: results.map((result, i) => {
       const now = after[i];
@@ -156,7 +159,7 @@ async function standing(
   token: string | undefined,
   at: string,
 ): Promise<Omit<CheckResult, "controls" | "events">> {
-  const changed = { grant: grant.id, status: "changed" as const };
+  const changed = { grant: grant.id, status: "changed" as const, evidence: source.evidence };
   if (token === undefined) return changed;
   const base = openToken(ctx.key, "base", bindingOf(grant), token);
   if (base === undefined) return { grant: grant.id, status: "invalid", reason: "token" };

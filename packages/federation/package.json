@@ -36,6 +36,7 @@
     "@openconditions/core": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",
     "@openconditions/model": "workspace:*",
+    "@openconditions/storage": "workspace:*",
     "@tufjs/canonical-json": "2.0.0",
     "@tufjs/models": "5.0.3",
     "http-message-signatures": "1.1.6",
@@ -47,7 +48,6 @@
   },
   "devDependencies": {
     "@openconditions/model-registry": "workspace:*",
-    "@openconditions/storage": "workspace:*",
     "@openconditions/test-database": "workspace:*",
     "@types/geojson": "^7946.0.16",
     "@typescript/native": "npm:typescript@^7.1.2",

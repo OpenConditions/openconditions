@@ -1,5 +1,5 @@
 {
-  "description": "An outbox page as /peer/outbox serves it and a webhook push sends it: one change, a retraction and an erasure, each at its place among the changes of its source. The record is the publisher's own, sealed for schema kernel and situation/incident as this build registers them.",
+  "description": "An outbox page as /peer/outbox serves it and a webhook push sends it: one change, a retraction and an erasure, each at its place among the changes of its source. The erasure says where the record stood, which whoever was sent one of its entries knows from there. The record is the publisher's own, sealed for schema kernel and situation/incident as this build registers them.",
   "protocolVersion": "0.4",
   "publisherInstanceId": "publisher.example",
   "page": {
@@ -17,6 +17,7 @@
         "ordinal": 0,
         "operation": "update",
         "recordClass": "situation",
+        "position": 40217,
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
         "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
         "kind": "incident",
@@ -86,6 +87,7 @@
         "ordinal": 0,
         "operation": "delete",
         "recordClass": "situation",
+        "position": 40217,
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
         "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
         "kind": "incident",
@@ -102,15 +104,10 @@
         "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
         "version": 15,
         "ordinal": 1,
-        "operation": "delete",
+        "operation": "erase",
         "recordClass": "situation",
-        "recordId": "oc:situation:nl-ndw-events:NDW04_654321",
-        "canonicalId": null,
-        "kind": "incident",
-        "domain": "roads",
-        "createdAt": "2026-01-01T00:20:00.000Z",
-        "tombstone": true,
-        "reason": "rights_revoked"
+        "position": 40220,
+        "createdAt": "2026-01-01T00:20:00.000Z"
       }
     ]
   }

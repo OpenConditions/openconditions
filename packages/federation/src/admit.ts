@@ -5,11 +5,11 @@
  * never send — another instance's record, an on-demand answer, a fused row —
  * is rejected outright, and a reporter's key never survives receipt.
  */
+import { foreignId } from "@openconditions/core";
 import {
   type Admission,
   admitRecord,
   federationEligible,
-  parseRecordId,
   RECORD_CLASSES,
   RECORD_ID_MAX_BYTES,
   type RecordClass,
@@ -20,28 +20,36 @@ import {
 /** What one entry of a pushed page says, once its shape is checked. */
 export type InboundEntry = {
   sourceId: string;
-  /** The history of the source its version belongs to. */
+  /** The history of the source its version and position belong to. */
   sourceEpoch: string;
   version: number;
   recordClass: Exclude<RecordClass, "observation">;
-  recordId: string;
+  /** Where the record stands among the source's rows of its class. */
+  position: number;
 } & (
-  | { operation: "create" | "update"; record: Record<string, unknown> }
-  | { operation: "delete"; reason: (typeof TOMBSTONE_REASONS)[number] }
+  | { operation: "create" | "update"; recordId: string; record: Record<string, unknown> }
+  | { operation: "delete"; recordId: string; reason: (typeof TOMBSTONE_REASONS)[number] }
+  /** The record at the place is erased; which it was is not said. */
+  | { operation: "erase" }
 );
 
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+
+const isPlace = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
 
 /** The record classes that have entries. */
 const ENTRY_CLASSES = RECORD_CLASSES.filter((cls) => cls !== "observation");
 
 /**
- * Reads one entry of a pushed page: a change carries its record, a delete a
- * reason and never a record. A reason outside the model's vocabulary reads as
- * `withdrawn`. The record itself is checked on admission
+ * Reads one entry of a page `origin` pushed: a change carries its record, a
+ * delete a reason and never a record, an erasure nothing but the place. The
+ * record named is the source's by its id. A reason outside the model's
+ * vocabulary reads as `withdrawn`. The record itself is checked on admission
  * ({@link admitFederatedRecord}).
  */
 export function readInboundEntry(
+  origin: string,
   wire: unknown,
 ): { ok: true; entry: InboundEntry } | { ok: false; reason: string; recordId?: string } {
   if (wire === null || typeof wire !== "object" || Array.isArray(wire)) {
@@ -54,17 +62,13 @@ export function readInboundEntry(
     reason,
     ...(recordId === undefined ? {} : { recordId }),
   });
-  const version = e["version"];
+  const { version, position, operation } = e;
   if (
-    recordId === undefined ||
-    Buffer.byteLength(recordId) > RECORD_ID_MAX_BYTES ||
-    parseRecordId(recordId)?.class !== e["recordClass"] ||
     !(ENTRY_CLASSES as readonly unknown[]).includes(e["recordClass"]) ||
     !isString(e["sourceId"]) ||
     !isString(e["sourceEpoch"]) ||
-    typeof version !== "number" ||
-    !Number.isSafeInteger(version) ||
-    version < 1
+    !isPlace(version) ||
+    !isPlace(position)
   ) {
     return refuse("malformed entry");
   }
@@ -72,16 +76,25 @@ export function readInboundEntry(
     sourceId: e["sourceId"],
     sourceEpoch: e["sourceEpoch"],
     version,
+    position,
     recordClass: e["recordClass"] as InboundEntry["recordClass"],
-    recordId,
   };
-  const operation = e["operation"];
+  if (operation === "erase") {
+    return recordId === undefined && e["record"] === undefined
+      ? { ok: true, entry: { ...head, operation } }
+      : refuse("an erasure names no record");
+  }
+  if (recordId === undefined || Buffer.byteLength(recordId) > RECORD_ID_MAX_BYTES) {
+    return refuse("malformed entry");
+  }
+  const foreign = foreignId(recordId, head.recordClass, head.sourceId, origin);
+  if (foreign !== undefined) return refuse(foreign);
   if (operation === "delete") {
     if (e["record"] !== undefined) return refuse("a delete carries no record");
     const reason = (TOMBSTONE_REASONS as readonly unknown[]).includes(e["reason"])
       ? (e["reason"] as (typeof TOMBSTONE_REASONS)[number])
       : "withdrawn";
-    return { ok: true, entry: { ...head, operation, reason } };
+    return { ok: true, entry: { ...head, recordId, operation, reason } };
   }
   if (operation === "create" || operation === "update") {
     const record = e["record"] as Record<string, unknown> | null | undefined;
@@ -91,7 +104,7 @@ export function readInboundEntry(
     if (record["id"] !== recordId || record["class"] !== head.recordClass) {
       return refuse("the entry carries another record than it names");
     }
-    return { ok: true, entry: { ...head, operation, record } };
+    return { ok: true, entry: { ...head, recordId, operation, record } };
   }
   return refuse("malformed entry");
 }

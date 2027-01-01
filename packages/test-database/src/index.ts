@@ -27,6 +27,7 @@ export {
 } from "./publication-guard.js";
 
 export { type StoredPermissions, setPermissions, storedPolicy } from "./source-policy.js";
+export { trustedClock } from "./trusted-clock.js";
 
 /** The shared server, as the global setup provides it to every suite. */
 export interface SharedPostgis {
@@ -188,16 +189,39 @@ async function administer<T>(adminUrl: string, run: (admin: postgres.Sql) => Pro
 export async function createTestDatabase(options: TestDatabaseOptions = {}): Promise<TestDatabase> {
   const shared = inject("postgis");
   if (!shared) throw new Error("No shared PostGIS server: run the integration Vitest project");
+  if (options.copyOf) return copyTestDatabase(options.copyOf, options);
+  return cloneDatabase(shared.adminUrl, options.empty ? "template0" : shared.template, options);
+}
+
+/**
+ * A copy of a test database as it is now, as a backup restored elsewhere
+ * is one. Its sessions are ended for it; its pool opens new ones by itself.
+ */
+export async function copyTestDatabase(
+  { url }: TestDatabase,
+  options: Pick<TestDatabaseOptions, "pool"> = {},
+): Promise<TestDatabase> {
+  const shared = inject("postgis");
+  if (!shared) throw new Error("No shared PostGIS server: run the integration Vitest project");
+  const name = new URL(url).pathname.slice(1);
+  await administer(
+    shared.adminUrl,
+    (admin) => admin`
+      SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = ${name}`,
+  );
+  return cloneDatabase(shared.adminUrl, name, options);
+}
+
+async function cloneDatabase(
+  adminUrl: string,
+  template: string,
+  options: TestDatabaseOptions,
+): Promise<TestDatabase> {
   const name = `t_${randomUUID().replaceAll("-", "")}`;
-  const source = options.copyOf && new URL(options.copyOf.url).pathname.slice(1);
-  const template = source ?? (options.empty ? "template0" : shared.template);
-  await administer(shared.adminUrl, async (admin) => {
-    if (source !== undefined) {
-      await admin`SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = ${source}`;
-    }
-    await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${template}"`);
-  });
-  const url = new URL(shared.adminUrl);
+  await administer(adminUrl, (admin) =>
+    admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${template}"`),
+  );
+  const url = new URL(adminUrl);
   url.pathname = `/${name}`;
   const sql = postgres(url.toString(), { max: 4, onnotice: () => {}, ...options.pool });
   return {
@@ -207,7 +231,7 @@ export async function createTestDatabase(options: TestDatabaseOptions = {}): Pro
       try {
         await sql.end();
       } finally {
-        await administer(shared.adminUrl, (admin) =>
+        await administer(adminUrl, (admin) =>
           admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`),
         );
       }

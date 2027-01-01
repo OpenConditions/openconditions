@@ -19,7 +19,9 @@ import {
   type MtlsContext,
   type NonceStore,
   type PeerAuthResult,
+  type RateKind,
   type RateLimiter,
+  recordPeerFailure,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
@@ -50,7 +52,7 @@ export interface PeerRequestContext {
 }
 
 /** Common route inputs. The inbox alone adds a failure hook when verifying. */
-export interface PeerRouteContext
+interface PeerRouteContext
   extends Pick<PeerRequestContext, "peers" | "baseUrl" | "nonceStore" | "mtlsContextFor"> {
   sql: postgres.Sql;
   /** Injectable clock (ISO 8601). */
@@ -119,6 +121,25 @@ export async function respondIfBlocked(
     await reply.status(403).send({ error: "peer is blocked", reason: "blocked" });
     return true;
   }
+  return false;
+}
+
+/** Counts a request of a peer against its budget of `kind`; false when it was refused for it. */
+export async function withinRate(
+  ctx: MeteredPeerRouteContext,
+  peerId: string,
+  kind: RateKind,
+  reply: FastifyReply,
+): Promise<boolean> {
+  const tier = ctx.peers.find(peerId)?.trustTier ?? 0;
+  const rate = ctx.rateLimiter.check(peerId, kind, tier, 1, Date.parse(ctx.now()));
+  if (rate.ok) return true;
+  await recordPeerFailure(ctx.sql, peerId, "rate", ctx.now());
+  await reply
+    .status(429)
+    .header("Retry-After", String(rate.retryAfterSec ?? 60))
+    .header(FEDERATION_REASON_HEADER, "rate-limited")
+    .send({ error: `${kind} rate limit exceeded`, retryAfterSec: rate.retryAfterSec });
   return false;
 }
 

@@ -575,6 +575,9 @@ describe("features poll with a slow endpoint", () => {
         historyDays: 90,
       });
     await h.tick(0);
+    // The database dates a poll's acceptance by its own clock; the sweeps here go by the test's.
+    await sql`UPDATE conditions.source_status SET accepted_finished_at = ${at(0)}
+      WHERE source = ${h.feed.id}`;
     // The status endpoint fails for two hours: no poll succeeds.
     h.answer.statusFails = true;
     for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);
@@ -715,6 +718,11 @@ describe("features poll with a slow endpoint", () => {
     ]);
     expect(await h.prices()).toEqual(["1.800"]);
     expect(h.roles.lastFetchedAt).toEqual({ sites: T0, status: T0 + DAY });
+    // The poll speaks for what answered: the catalogue it used is a day old, and stands no longer for it.
+    const [carried] = await sql<{ records: Date; offers: Date }[]>`
+      SELECT records_until AS records, offers_until AS offers
+        FROM conditions.source_evidence WHERE source = ${h.feed.id}`;
+    expect(carried?.records.toISOString()).toBe(at(2 * DAY));
     expect((await h.lastAttempt()).error).toMatch(/^sites: .*ECONNRESET.* \(held payload used\)$/);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]).toContainEqual({ feed: h.feed.id, role: "sites" });

@@ -88,10 +88,10 @@ const historySeen = async () =>
       SELECT epoch::text AS epoch FROM conditions.peer_history WHERE peer_instance_id = ${A}`
   )[0]?.epoch;
 
-it("is no withdrawal to its peer, which hides what it read until the publisher has read it again", async () => {
+it("voids what its peer read, which reads it anew once the publisher has it whole again", async () => {
   const pull = await b.settle(A);
   expect(await shown(b)).toEqual(["ended-meanwhile", "lasting"]);
-  const before = await happened(b);
+  expect(await happened(b)).toEqual(["create lasting", "create ended-meanwhile"]);
 
   // A is lost, and starts from its setup: known by the same name and key, with nothing to give.
   const back = await restored(a);
@@ -105,14 +105,13 @@ it("is no withdrawal to its peer, which hides what it read until the publisher h
   await b.settle(A, pull);
   expect(await shown(b)).toEqual([]);
   expect(b.log.join("\n")).toMatch(/not_published|pending|rebuild/);
-  // Not one page was made of a source that is not read whole yet, and nothing ended or was erased.
+  // Not one page was made of a source that is not read whole yet. Nobody can tell of erasures
+  // in the former history any more, so nothing of it is kept, its events included.
   const paths = net.seen.filter((e) => e.from === B && e.status === 200).map((e) => e.path);
   expect(paths).not.toContain(PULL_ROUTES.current);
-  expect(await happened(b)).toEqual(before);
-  expect(
-    await b.sql`SELECT 1 FROM conditions.federation_tombstone
-                UNION ALL SELECT 1 FROM conditions.peer_event WHERE operation = 'delete'`,
-  ).toHaveLength(0);
+  expect(await happened(b)).toEqual([]);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_record`).toEqual([]);
+  expect(await b.sql`SELECT 1 FROM conditions.federation_tombstone`).toEqual([]);
 
   await poll(again, EVENTS, clock.now(), { situations: [situationDraft("lasting")] });
   ahead += 3700;
@@ -120,11 +119,8 @@ it("is no withdrawal to its peer, which hides what it read until the publisher h
   await b.settle(A, pull);
   expect(await shown(b)).toEqual(["lasting"]);
   expect(await historySeen()).toBe(await epochOf(again));
-  // Nobody can say any more when the other one ended: the events have a gap, and no end made up.
-  expect((await happened(b)).filter((e) => e.startsWith("delete"))).toEqual([]);
-  expect(await b.sql`SELECT reason FROM conditions.peer_event_gap`).toEqual([
-    { reason: "restore" },
-  ]);
+  // Nobody can say any more when the other one ended: the events begin anew, with no end made up.
+  expect(await happened(b)).toEqual(["create lasting"]);
 });
 
 it("is the one its peer believes when the lost one comes back and runs beside it", async () => {

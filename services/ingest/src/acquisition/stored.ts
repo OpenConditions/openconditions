@@ -74,6 +74,8 @@ export function generationAfter(
 export interface StoredState {
   approvals: ReadonlyMap<string, Approval>;
   policies: ReadonlyMap<string, SourceStanding>;
+  /** Sources a peer speaks for here, by every id they are known by: nobody here fetches them. */
+  received: ReadonlySet<string>;
   /** Sources never approved here of which records, readings or raw files are kept. */
   material: ReadonlySet<string>;
 }
@@ -82,6 +84,7 @@ export interface StoredState {
 export const NO_STATE: StoredState = {
   approvals: new Map(),
   policies: new Map(),
+  received: new Set(),
   material: new Set(),
 };
 
@@ -120,7 +123,14 @@ export async function readState(sql: Sql): Promise<StoredState> {
     sql,
     [...policies.keys()].filter((id) => !approvals.has(id)),
   );
-  return { approvals, policies, material };
+  const received = await sql<{ source_id: string }[]>`
+    SELECT source_id FROM conditions.source_authority WHERE NOT conditions.source_is_own(source_id)`;
+  return {
+    approvals,
+    policies,
+    received: new Set(received.map(({ source_id }) => source_id)),
+    material,
+  };
 }
 
 /** The policy in force of each source, without when it changed. */

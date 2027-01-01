@@ -99,12 +99,12 @@ export async function applyObservationRevisions(
     blocked.add(keyOf(revision));
     invalidated.push({ featureId, property });
     const live = await tx<{ series_id: string; reading: Rec; record: Rec }[]>`
-      SELECT series_id::text AS series_id, reading,
-             conditions.observation_record(template, reading) AS record
-        FROM conditions.observation_latest
-       WHERE source_id=${source} AND feature_id=${featureId} AND property=${property}
-         AND (expires_at IS NULL OR expires_at > ${ctx.now}::timestamptz)
-       ORDER BY series_id FOR UPDATE`;
+      SELECT l.series_id::text AS series_id, l.reading,
+             conditions.observation_record(l.template, l.reading) AS record
+        FROM conditions.observation_latest l
+       WHERE l.source_id=${source} AND l.feature_id=${featureId} AND l.property=${property}
+         AND (l.expires_at IS NULL OR l.expires_at > ${ctx.now}::timestamptz)
+       ORDER BY l.series_id FOR UPDATE`;
     // The hash is of the complete record, not of the part the row holds.
     await updateSeries(
       publication,

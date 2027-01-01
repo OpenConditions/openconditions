@@ -20,6 +20,7 @@ import {
   createTestDatabase,
   TEST_SECRETS_KEY,
   type TestDatabase,
+  trustedClock,
 } from "@openconditions/test-database";
 import type postgres from "postgres";
 import {
@@ -30,9 +31,11 @@ import {
   CurrentPage,
   CurrentRequest,
   EventsPage,
-  type GrantRefusal,
+  GrantRefusal,
   GrantsAnswer,
+  type History,
   PROTOCOL_VERSION,
+  ProductsPage,
   type Selection,
 } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
@@ -45,6 +48,7 @@ import {
   readControls,
   readCurrentPage,
   readEvents,
+  readProducts,
   requestGrants,
 } from "../publish/index.js";
 import {
@@ -61,6 +65,8 @@ import {
   type PageContext,
   takeChecks,
   takeGrants,
+  takeHistory,
+  takeRefusal,
   type WantedSource,
 } from "../receive/index.js";
 
@@ -96,6 +102,8 @@ export interface Instance {
   id: string;
   db: TestDatabase;
   sql: postgres.Sql;
+  /** What the database takes the time to be, for what may be seen at all; null for no time at all. */
+  setClock: (at: string | null) => Promise<void>;
 }
 
 export async function startInstance(id: string, clock: Clock): Promise<Instance> {
@@ -105,22 +113,26 @@ export async function startInstance(id: string, clock: Clock): Promise<Instance>
     now: new Date(clock.now),
   });
   await ensureJournalEpoch(db.sql, { now: clock.now });
-  return { id, db, sql: db.sql };
+  await db.sql`UPDATE conditions.federation_journal SET started_at = ${clock.now}`;
+  return { id, db, sql: db.sql, setClock: await trustedClock(db.sql) };
 }
 
 /** Tables a test leaves rows in, each after those that refer to it. */
 const WRITTEN = [
   "peer_event_gap",
   "peer_event",
+  "peer_mark",
   "peer_member",
   "peer_reading",
   "peer_series",
   "peer_record",
   "peer_grant",
+  "peer_history",
   "source_authority",
   "federation_tombstone",
   "federation_blocklist",
   "federation_outbox",
+  "federation_erasure",
   "federation_grant",
   "situation_revision",
   "situation_effect",
@@ -147,7 +159,7 @@ export async function clear({ sql }: Instance): Promise<void> {
   });
 }
 
-const source = (id: string, over: Rec = {}) => ({
+export const source = (id: string, over: Rec = {}) => ({
   id,
   domain: id === PARKING ? "parking" : "roads",
   format: "datex2",
@@ -163,6 +175,9 @@ const source = (id: string, over: Rec = {}) => ({
   ...over,
 });
 
+/** The version the first poll of a source takes here. */
+export const FIRST_VERSION = 98;
+
 /** Makes an instance's catalogue the sources a test publishes. */
 export async function publishCatalogue(
   { sql }: Instance,
@@ -171,6 +186,11 @@ export async function publishCatalogue(
 ) {
   await syncSources(sql, [EVENTS, FLOW, PARKING].map((id) => source(id, over[id])) as never);
   await syncEventPublication(sql, classes);
+  // A few polls on, the versions of a source go from two digits to three.
+  await sql`
+    INSERT INTO conditions.source_publication (source_id, version, events_since)
+    SELECT s.id, ${FIRST_VERSION - 1}, ${sql.json(Object.fromEntries(classes.map((cls) => [cls, 1])))}
+      FROM conditions.source s ON CONFLICT DO NOTHING`;
 }
 
 /** One accepted poll of a source, committed as the ingest commits it: its records, then its status. */
@@ -203,6 +223,7 @@ export async function poll(
             accepted_cadence_sec = excluded.accepted_cadence_sec,
             accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec,
             accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
+    await publication.tx`SELECT conditions.settle_authority(${sourceId}, ${at})`;
     return summary;
   });
 }
@@ -350,24 +371,71 @@ export interface Walked {
   refusal?: GrantRefusal;
 }
 
+/** A request and what was answered, as their JSON went over the wire. */
+export interface Said {
+  request: Rec;
+  status: 200 | 409;
+  answer: Rec;
+}
+
 /** One subscriber's side of an exchange with one publisher. */
 export class Exchange {
+  /** Everything said so far, in order. */
+  readonly said: Said[] = [];
+
   constructor(
     readonly publisher: PublisherContext,
     readonly receiver: PageContext,
   ) {}
 
+  #heardOf(request: unknown, answer: unknown, status: 200 | 409 = 200): void {
+    this.said.push(JSON.parse(JSON.stringify({ request, status, answer })) as Said);
+  }
+
+  #request<T extends string, S extends object>(type: T, rest: S) {
+    return {
+      type,
+      protocol: PROTOCOL_VERSION,
+      origin: this.publisher.origin,
+      audience: this.receiver.localInstanceId,
+      ...rest,
+    };
+  }
+
+  /** Lists what the publisher offers. */
+  async products(): Promise<ProductsPage> {
+    const read = await readProducts(this.publisher, this.receiver.localInstanceId, undefined);
+    this.#heardOf(this.#request("ProductsRequest", {}), read);
+    return this.heard(wire(ProductsPage, read));
+  }
+
   async ask(wanted: readonly (Selection | WantedSource)[]): Promise<GrantOutcome[]> {
     const asked = wanted.map((w) => ("selection" in w ? w : { selection: w }));
-    const answer = wire(
-      GrantsAnswer,
-      await requestGrants(
-        this.publisher,
-        this.receiver.localInstanceId,
-        asked.map((w) => w.selection),
-      ),
-    );
+    const selections = asked.map((w) => w.selection);
+    const read = await requestGrants(this.publisher, this.receiver.localInstanceId, selections);
+    this.#heardOf(this.#request("GrantsRequest", { selections }), read);
+    const answer = wire(GrantsAnswer, read);
+    await this.heard(answer);
     return takeGrants(this.receiver, this.publisher.origin, asked, answer);
+  }
+
+  /** What is done with every answer before anything else: its history is taken. */
+  async heard<T extends { history: History }>(answer: T): Promise<T> {
+    const { sql, now } = this.receiver;
+    await takeHistory(sql, this.publisher.origin, answer.history, now());
+    return answer;
+  }
+
+  /** An answer under a grant as it arrives, its refusal taken over as the service does. */
+  async answered<T extends { history: History }>(
+    held: HeldGrant,
+    schema: { parse: (value: unknown) => T },
+    read: Answered<unknown>,
+  ): Promise<Answered<T>> {
+    if (read.ok) return { ok: true, value: await this.heard(wire(schema, read.value)) };
+    const refusal = await this.heard(wire(GrantRefusal, read.refusal));
+    await takeRefusal(this.receiver, held, refusal);
+    return { ok: false, refusal };
   }
 
   async grants(closed = false): Promise<HeldGrant[]> {
@@ -383,10 +451,10 @@ export class Exchange {
   async check(): Promise<{ answer: ChecksAnswer; due: Due[] }> {
     const held = await this.grants(true);
     const request = wire(ChecksRequest, checksRequest(this.receiver, this.publisher.origin, held));
-    const answer = wire(
-      ChecksAnswer,
-      await readChecks(this.publisher, this.receiver.localInstanceId, request),
-    );
+    const read = await readChecks(this.publisher, this.receiver.localInstanceId, request);
+    this.#heardOf(request, read);
+    const answer = wire(ChecksAnswer, read);
+    await this.heard(answer);
     return { answer, due: await takeChecks(this.receiver, held, answer) };
   }
 
@@ -404,10 +472,16 @@ export class Exchange {
       request,
       budget,
     );
+    if (read.ok) this.#heardOf(request, read.value.page);
+    else this.#heardOf(request, read.refusal, 409);
     return {
       held: next.grant,
       request,
-      answer: read.ok ? { ok: true, value: wire(CurrentPage, read.value.page) } : read,
+      answer: await this.answered(
+        next.grant,
+        CurrentPage,
+        read.ok ? { ok: true, value: read.value.page } : read,
+      ),
     };
   }
 
@@ -442,10 +516,12 @@ export class Exchange {
       if (sourceId !== undefined && held.source_id !== sourceId) continue;
       const request = wire(ControlsRequest, controlsRequest(this.receiver, held));
       const read = await readControls(this.publisher, this.receiver.localInstanceId, request);
-      // One the publisher has forgotten is told of nothing.
-      if (!read.ok && read.refusal.reason === "unknown") continue;
-      if (!read.ok) throw new Error(JSON.stringify(read.refusal));
-      const page = wire(ControlsPage, read.value);
+      if (read.ok) this.#heardOf(request, read.value);
+      else this.#heardOf(request, read.refusal, 409);
+      const answer = await this.answered(held, ControlsPage, read);
+      // One the publisher has forgotten, or whose history it has no more, is told of nothing.
+      if (!answer.ok) continue;
+      const page = answer.value;
       results.push({ page, landed: await landControlsPage(this.receiver, held, request, page) });
     }
     return results;
@@ -456,25 +532,24 @@ export class Exchange {
     const pages: EventsPage[] = [];
     for (let i = 0; i < 100; i += 1) {
       const held = await this.grant(sourceId);
-      const request = {
-        type: "EventsRequest" as const,
-        protocol: PROTOCOL_VERSION,
-        origin: held.origin,
-        audience: this.receiver.localInstanceId,
+      const request = this.#request("EventsRequest", {
         grant: held.grant_id,
         generation: held.generation,
         epoch: held.epoch,
         ...(held.event_version === null || held.event_ordinal === null
           ? {}
           : { after: { version: held.event_version, ordinal: held.event_ordinal } }),
-      };
+      });
       const read = await readEvents(
         this.publisher,
         this.receiver.localInstanceId,
         request as never,
       );
-      if (!read.ok) throw new Error(JSON.stringify(read.refusal));
-      const page = wire(EventsPage, read.value);
+      if (read.ok) this.#heardOf(request, read.value);
+      else this.#heardOf(request, read.refusal, 409);
+      const answer = await this.answered(held, EventsPage, read);
+      if (!answer.ok) throw new Error(JSON.stringify(answer.refusal));
+      const page = answer.value;
       const landed = await landEventsPage(this.receiver, held, request as never, page);
       if (landed.status !== "landed") throw new Error(JSON.stringify(landed));
       pages.push(page);

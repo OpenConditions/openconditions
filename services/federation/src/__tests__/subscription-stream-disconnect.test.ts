@@ -6,6 +6,7 @@ import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PeerBook } from "../peer-book.js";
+import { openStreams } from "./open-streams.js";
 
 const createdSchedulers: ManagedScheduler[] = [];
 const mockReadCursorStanding = vi.fn();
@@ -89,6 +90,7 @@ async function buildApp() {
     ]),
     baseUrl: "https://me.example.org",
     nonceStore: new InMemoryNonceStore(),
+    ...openStreams(() => "2026-07-13T00:00:00.000Z"),
     now: () => "2026-07-13T00:00:00.000Z",
   });
   await app.listen({ port: 0, host: "127.0.0.1" });
@@ -182,6 +184,7 @@ describe("GET /peer/stream disconnect lifecycle", () => {
             sourceEpoch: "00000000-0000-4000-8000-000000000000",
             version: 1,
             ordinal: 1,
+            position: 1,
             operation: "delete",
             recordClass: "situation",
             recordId: "oc:situation:test:s1",

@@ -32,8 +32,8 @@ interface StreamWriter {
 
 export interface StreamPumpDeps {
   /** Reads the next (already limit-capped, filter/tier-scoped) page strictly
-   *  after `cursor`. */
-  readPage(cursor: string): Promise<OutboxPage>;
+   *  after `cursor`; undefined when there is none to read now. */
+  readPage(cursor: string): Promise<OutboxPage | undefined>;
   /** The socket sink. */
   writer: StreamWriter;
   /** Serialises one entry into its SSE frame. */
@@ -89,14 +89,14 @@ export class SseStreamPump {
     if (this.paused || this.inFlight || this.stopped) return;
     this.inFlight = true;
     try {
-      let page: OutboxPage;
+      let page: OutboxPage | undefined;
       try {
         page = await this.deps.readPage(this.cursor);
       } catch (err) {
         this.deps.onError?.(err);
         return;
       }
-      if (this.stopped) return; // closed while the read was in flight
+      if (this.stopped || page === undefined) return; // closed while the read was in flight, or nothing read
 
       for (const entry of page.orderedItems) {
         const ok = this.deps.writer.write(this.deps.formatEntry(entry));

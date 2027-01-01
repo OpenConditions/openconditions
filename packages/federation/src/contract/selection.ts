@@ -1,4 +1,9 @@
-import { RECORD_CLASSES, type RecordClass, sha256Hex } from "@openconditions/model";
+import {
+  RECORD_CLASSES,
+  type RecordClass,
+  SOURCE_ID_PATTERN,
+  sha256Hex,
+} from "@openconditions/model";
 import { z } from "zod";
 import { sortedKeys } from "../sorted-keys.js";
 
@@ -29,10 +34,11 @@ export type Guarantee = (typeof GUARANTEES)[number];
 export const USES = ["display", "alerts", "routing"] as const;
 export type Use = (typeof USES)[number];
 
-const text = (max: number) => z.string().min(1).max(max);
-
 /** A source id as a catalogue names it. */
-export const SourceId = text(200);
+export const SourceId = z.string().max(200).regex(SOURCE_ID_PATTERN);
+
+/** Bytes one selection takes at most, as its JSON is sent. */
+export const SELECTION_MAX_BYTES = 4096;
 
 /** A vocabulary code: a kind or a property. */
 const Code = z
@@ -90,6 +96,9 @@ export const Selection = z
   .refine((s) => (s.coverage.observation === undefined) === (s.properties === undefined), {
     path: ["properties"],
     message: "properties are named with observations, and only with them",
+  })
+  .refine((s) => Buffer.byteLength(JSON.stringify(s), "utf8") <= SELECTION_MAX_BYTES, {
+    message: `a selection takes at most ${SELECTION_MAX_BYTES} bytes`,
   });
 export type Selection = z.output<typeof Selection>;
 
@@ -116,7 +125,6 @@ export const REFUSALS = [
   "events_not_journalled",
   "use_unsupported",
   "invalid_selection",
-  "too_many_grants",
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
 

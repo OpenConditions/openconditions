@@ -6,8 +6,9 @@ import {
   survivorRank,
 } from "@openconditions/model";
 import type { CanonicalFeature } from "./db/records.js";
+import { standingClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { ownOriginClause, pageOverBoth, receivedRelation } from "./received.js";
+import { pageOverBoth, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
@@ -40,12 +41,7 @@ export function withoutComponents(record: Rec): Rec {
 }
 
 function liveClauses(t: string, at: string, f: RecordFilters, p: (v: unknown) => string) {
-  return [
-    `${t}.tombstoned_at IS NULL`,
-    `(${t}.expires_at IS NULL OR ${t}.expires_at > ${p(at)}::timestamptz)`,
-    ownOriginClause(t),
-    ...recordFilterClauses(t, f, p),
-  ];
+  return [...standingClauses("feature", t, p(at)), ...recordFilterClauses(t, f, p)];
 }
 
 /**

@@ -35,7 +35,7 @@ useStorageDatabase(registry, T0, (db) => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.observation, conditions.federation_tombstone,
-    conditions.record_relation, conditions.federation_outbox, conditions.segment_speed,
+    conditions.record_relation, conditions.federation_erasure, conditions.federation_outbox, conditions.segment_speed,
     conditions.segment_profile, conditions.sensor_segment, conditions.sensor_baseline CASCADE`;
 });
 
@@ -119,8 +119,20 @@ describe("an erased record", () => {
       { record: Rec }[]
     >`SELECT record FROM conditions.situation WHERE id = ${id}`;
     expect(JSON.stringify(left)).not.toContain("Ongeval");
-    const events = await sql`SELECT operation, tombstone_reason FROM conditions.federation_outbox`;
-    expect(events).toEqual([{ operation: "delete", tombstone_reason: "rights_revoked" }]);
+    const [row] = await sql`SELECT position FROM conditions.situation WHERE id = ${id}`;
+    expect(row?.["position"]).toBeDefined();
+    const events = await sql`
+      SELECT operation, position, record_id, snapshot, tombstone_reason FROM conditions.federation_outbox`;
+    expect(events).toEqual([
+      {
+        operation: "erase",
+        position: row?.["position"],
+        record_id: null,
+        snapshot: null,
+        tombstone_reason: null,
+      },
+    ]);
+    expect(await sql`SELECT position FROM conditions.federation_erasure`).toEqual([row]);
     const [kept] = await sql<Rec[]>`SELECT * FROM conditions.federation_tombstone`;
     expect(JSON.stringify(kept)).not.toContain("e1");
   });
@@ -151,8 +163,8 @@ describe("an erased record", () => {
     ]) {
       const rows = await sql<Rec[]>`SELECT * FROM ${sql(`conditions.${table}`)}`;
       const naming = rows.filter((row) => JSON.stringify(row).includes(`${id}"`));
-      // Its own row and its end.
-      expect(naming.length, table).toBe(["situation", "federation_outbox"].includes(table) ? 1 : 0);
+      // Only its own row. Peers are told by position alone.
+      expect(naming.length, table).toBe(table === "situation" ? 1 : 0);
     }
     // What they were and how they ended is still told.
     expect(await told()).toEqual(before);

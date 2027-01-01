@@ -21,24 +21,25 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "after": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
         "required": ["type", "protocol", "origin", "audience"],
         "additionalProperties": false,
         "title": "ProductsRequest",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 4096
       },
       "ProductsPage": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -54,32 +55,48 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "epoch": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "required": ["epoch", "startedAt"]
           },
           "products": {
-            "maxItems": 500,
+            "maxItems": 100,
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
                 "source": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200
+                  "maxLength": 200,
+                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                 },
                 "aliases": {
-                  "maxItems": 50,
+                  "maxItems": 20,
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
+                    "maxLength": 200,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                   }
                 },
                 "product": {
@@ -131,13 +148,14 @@
           },
           "next": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
         },
-        "required": ["type", "protocol", "origin", "audience", "products"],
+        "required": ["type", "protocol", "origin", "audience", "history", "products"],
         "title": "ProductsPage",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 1048576
       },
       "GrantsRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -153,13 +171,13 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "selections": {
             "maxItems": 500,
@@ -169,8 +187,8 @@
               "properties": {
                 "source": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200
+                  "maxLength": 200,
+                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                 },
                 "coverage": {
                   "type": "object",
@@ -252,7 +270,8 @@
         "required": ["type", "protocol", "origin", "audience", "selections"],
         "additionalProperties": false,
         "title": "GrantsRequest",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 2097152
       },
       "GrantsAnswer": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -268,13 +287,13 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "history": {
             "type": "object",
@@ -334,28 +353,22 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
-                        "origin": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 253
-                        },
-                        "audience": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 253
-                        },
                         "source": {
                           "type": "string",
-                          "minLength": 1,
-                          "maxLength": 200
+                          "maxLength": 200,
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                        },
+                        "selection": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
                         },
                         "aliases": {
-                          "maxItems": 50,
+                          "maxItems": 20,
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
+                            "maxLength": 200,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                           }
                         },
                         "product": {
@@ -366,89 +379,6 @@
                         "operator": {
                           "type": "string",
                           "maxLength": 500
-                        },
-                        "selection": {
-                          "type": "object",
-                          "properties": {
-                            "source": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 200
-                            },
-                            "coverage": {
-                              "type": "object",
-                              "propertyNames": {
-                                "type": "string",
-                                "enum": ["feature", "situation", "observation", "offer"]
-                              },
-                              "additionalProperties": {
-                                "type": "string",
-                                "enum": ["current", "events", "every_value"]
-                              }
-                            },
-                            "kinds": {
-                              "minItems": 1,
-                              "maxItems": 200,
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "maxLength": 100,
-                                "pattern": "^[a-z][a-z0-9_.-]*$"
-                              }
-                            },
-                            "properties": {
-                              "minItems": 1,
-                              "maxItems": 200,
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "maxLength": 100,
-                                "pattern": "^[a-z][a-z0-9_.-]*$"
-                              }
-                            },
-                            "area": {
-                              "type": "array",
-                              "prefixItems": [
-                                {
-                                  "type": "number",
-                                  "minimum": -180,
-                                  "maximum": 180
-                                },
-                                {
-                                  "type": "number",
-                                  "minimum": -90,
-                                  "maximum": 90
-                                },
-                                {
-                                  "type": "number",
-                                  "minimum": -180,
-                                  "maximum": 180
-                                },
-                                {
-                                  "type": "number",
-                                  "minimum": -90,
-                                  "maximum": 90
-                                }
-                              ],
-                              "items": false,
-                              "minItems": 4,
-                              "maxItems": 4
-                            },
-                            "minEvidenceTier": {
-                              "type": "string",
-                              "enum": ["self_reported", "corroborated", "externally_resolved"]
-                            },
-                            "uses": {
-                              "minItems": 1,
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "enum": ["display", "alerts", "routing"]
-                              }
-                            }
-                          },
-                          "required": ["source", "coverage"],
-                          "additionalProperties": false
                         },
                         "uses": {
                           "minItems": 1,
@@ -499,13 +429,11 @@
                         "grant",
                         "generation",
                         "epoch",
-                        "origin",
-                        "audience",
                         "source",
+                        "selection",
                         "aliases",
                         "product",
                         "operator",
-                        "selection",
                         "uses",
                         "projection",
                         "eventWindowSec",
@@ -528,21 +456,15 @@
                         "guarantee_unsupported",
                         "events_not_journalled",
                         "use_unsupported",
-                        "invalid_selection",
-                        "too_many_grants"
+                        "invalid_selection"
                       ]
-                    },
-                    "source": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
                     },
                     "detail": {
                       "type": "string",
                       "maxLength": 500
                     }
                   },
-                  "required": ["refused", "source", "detail"]
+                  "required": ["refused", "detail"]
                 }
               ]
             }
@@ -550,7 +472,8 @@
         },
         "required": ["type", "protocol", "origin", "audience", "history", "budget", "results"],
         "title": "GrantsAnswer",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 4194304
       },
       "GrantRefusal": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -566,13 +489,29 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "epoch": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "required": ["epoch", "startedAt"]
           },
           "grant": {
             "type": "string",
@@ -603,9 +542,19 @@
             "maximum": 9007199254740991
           }
         },
-        "required": ["type", "protocol", "origin", "audience", "grant", "status", "reason"],
+        "required": [
+          "type",
+          "protocol",
+          "origin",
+          "audience",
+          "history",
+          "grant",
+          "status",
+          "reason"
+        ],
         "title": "GrantRefusal",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 4096
       },
       "ChecksRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -621,13 +570,13 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "checks": {
             "minItems": 1,
@@ -671,7 +620,8 @@
                       "maximum": 2147483647
                     }
                   },
-                  "required": ["version", "ordinal"]
+                  "required": ["version", "ordinal"],
+                  "additionalProperties": false
                 },
                 "events": {
                   "type": "object",
@@ -687,7 +637,8 @@
                       "maximum": 2147483647
                     }
                   },
-                  "required": ["version", "ordinal"]
+                  "required": ["version", "ordinal"],
+                  "additionalProperties": false
                 }
               },
               "required": ["grant", "generation", "epoch"],
@@ -698,7 +649,8 @@
         "required": ["type", "protocol", "origin", "audience", "checks"],
         "additionalProperties": false,
         "title": "ChecksRequest",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 1048576
       },
       "ChecksAnswer": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -714,13 +666,13 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "history": {
             "type": "object",
@@ -810,7 +762,12 @@
                           "minimum": 0,
                           "maximum": 9007199254740991
                         },
-                        "statesUntil": {
+                        "readingsUntil": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "offersUntil": {
                           "type": "string",
                           "format": "date-time",
                           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
@@ -821,7 +778,13 @@
                           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                         }
                       },
-                      "required": ["polledAt", "cadenceSec", "statesUntil", "recordsUntil"]
+                      "required": [
+                        "polledAt",
+                        "cadenceSec",
+                        "readingsUntil",
+                        "offersUntil",
+                        "recordsUntil"
+                      ]
                     },
                     {
                       "type": "null"
@@ -846,7 +809,8 @@
         },
         "required": ["type", "protocol", "origin", "audience", "history", "checkedAt", "results"],
         "title": "ChecksAnswer",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 1048576
       },
       "CurrentRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -862,13 +826,13 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "grant": {
             "type": "string",
@@ -942,7 +906,8 @@
         ],
         "additionalProperties": false,
         "title": "CurrentRequest",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 65536
       },
       "CurrentPage": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -958,13 +923,29 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "epoch": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "required": ["epoch", "startedAt"]
           },
           "grant": {
             "type": "string",
@@ -983,8 +964,8 @@
           },
           "source": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           },
           "walk": {
             "type": "string",
@@ -1114,6 +1095,50 @@
               "required": ["class", "after", "through", "mode", "items"]
             }
           },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "polledAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "cadenceSec": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "readingsUntil": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "offersUntil": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "recordsUntil": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                },
+                "required": [
+                  "polledAt",
+                  "cadenceSec",
+                  "readingsUntil",
+                  "offersUntil",
+                  "recordsUntil"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bodies": {
             "maxItems": 200,
             "type": "array",
@@ -1208,42 +1233,9 @@
                     "type": "null"
                   }
                 ]
-              },
-              "evidence": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "polledAt": {
-                        "type": "string",
-                        "format": "date-time",
-                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                      },
-                      "cadenceSec": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "statesUntil": {
-                        "type": "string",
-                        "format": "date-time",
-                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                      },
-                      "recordsUntil": {
-                        "type": "string",
-                        "format": "date-time",
-                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                      }
-                    },
-                    "required": ["polledAt", "cadenceSec", "statesUntil", "recordsUntil"]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               }
             },
-            "required": ["base", "boundary", "evidence"]
+            "required": ["base", "boundary"]
           }
         },
         "required": [
@@ -1251,6 +1243,7 @@
           "protocol",
           "origin",
           "audience",
+          "history",
           "grant",
           "generation",
           "epoch",
@@ -1261,10 +1254,12 @@
           "startVersion",
           "version",
           "at",
-          "intervals"
+          "intervals",
+          "evidence"
         ],
         "title": "CurrentPage",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 1048576
       },
       "EventsRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1280,13 +1275,13 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "grant": {
             "type": "string",
@@ -1317,13 +1312,15 @@
                 "maximum": 2147483647
               }
             },
-            "required": ["version", "ordinal"]
+            "required": ["version", "ordinal"],
+            "additionalProperties": false
           }
         },
         "required": ["type", "protocol", "origin", "audience", "grant", "generation", "epoch"],
         "additionalProperties": false,
         "title": "EventsRequest",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 4096
       },
       "EventsPage": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1339,13 +1336,29 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "epoch": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "required": ["epoch", "startedAt"]
           },
           "grant": {
             "type": "string",
@@ -1364,8 +1377,8 @@
           },
           "source": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           },
           "after": {
             "anyOf": [
@@ -1409,67 +1422,268 @@
           "events": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "at": {
+              "oneOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "version": {
+                    "at": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ordinal": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": ["version", "ordinal"]
+                    },
+                    "class": {
+                      "type": "string",
+                      "enum": ["feature", "situation", "observation", "offer"]
+                    },
+                    "position": {
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 9007199254740991
                     },
-                    "ordinal": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "revision": {
                       "type": "integer",
-                      "minimum": 0,
-                      "maximum": 2147483647
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "journalledAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "operation": {
+                      "type": "string",
+                      "const": "create"
+                    },
+                    "record": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
                     }
                   },
-                  "required": ["version", "ordinal"]
+                  "required": [
+                    "at",
+                    "class",
+                    "position",
+                    "id",
+                    "revision",
+                    "journalledAt",
+                    "operation",
+                    "record"
+                  ]
                 },
-                "operation": {
-                  "type": "string",
-                  "enum": ["create", "update", "exit", "delete"]
-                },
-                "class": {
-                  "type": "string",
-                  "enum": ["feature", "situation", "observation", "offer"]
-                },
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512
-                },
-                "revision": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 9007199254740991
-                },
-                "journalledAt": {
-                  "type": "string",
-                  "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                },
-                "record": {
+                {
                   "type": "object",
-                  "propertyNames": {
-                    "type": "string"
+                  "properties": {
+                    "at": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ordinal": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": ["version", "ordinal"]
+                    },
+                    "class": {
+                      "type": "string",
+                      "enum": ["feature", "situation", "observation", "offer"]
+                    },
+                    "position": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "journalledAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "operation": {
+                      "type": "string",
+                      "const": "update"
+                    },
+                    "record": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    }
                   },
-                  "additionalProperties": {}
+                  "required": [
+                    "at",
+                    "class",
+                    "position",
+                    "id",
+                    "revision",
+                    "journalledAt",
+                    "operation",
+                    "record"
+                  ]
                 },
-                "reason": {
-                  "type": "string",
-                  "enum": [
-                    "expired",
-                    "withdrawn",
-                    "superseded",
-                    "cancelled",
-                    "rights_revoked",
-                    "rejected"
+                {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ordinal": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": ["version", "ordinal"]
+                    },
+                    "class": {
+                      "type": "string",
+                      "enum": ["feature", "situation", "observation", "offer"]
+                    },
+                    "position": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "journalledAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "operation": {
+                      "type": "string",
+                      "const": "exit"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "class",
+                    "position",
+                    "id",
+                    "revision",
+                    "journalledAt",
+                    "operation"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ordinal": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": ["version", "ordinal"]
+                    },
+                    "class": {
+                      "type": "string",
+                      "enum": ["feature", "situation", "observation", "offer"]
+                    },
+                    "position": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "journalledAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "operation": {
+                      "type": "string",
+                      "const": "delete"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "expired",
+                        "withdrawn",
+                        "superseded",
+                        "cancelled",
+                        "rights_revoked",
+                        "rejected"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "class",
+                    "position",
+                    "id",
+                    "revision",
+                    "journalledAt",
+                    "operation",
+                    "reason"
                   ]
                 }
-              },
-              "required": ["at", "operation", "class", "id", "revision", "journalledAt"]
+              ]
             }
           },
           "gaps": {
@@ -1479,14 +1693,7 @@
               "properties": {
                 "reason": {
                   "type": "string",
-                  "enum": [
-                    "retention",
-                    "window",
-                    "not_journalled",
-                    "unproven",
-                    "oversize",
-                    "restore"
-                  ]
+                  "enum": ["retention", "window", "not_journalled", "unproven", "oversize"]
                 },
                 "after": {
                   "type": "object",
@@ -1537,6 +1744,7 @@
           "protocol",
           "origin",
           "audience",
+          "history",
           "grant",
           "generation",
           "epoch",
@@ -1548,7 +1756,8 @@
           "more"
         ],
         "title": "EventsPage",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 1048576
       },
       "ControlsRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1564,13 +1773,13 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "grant": {
             "type": "string",
@@ -1596,13 +1805,15 @@
                 "maximum": 2147483647
               }
             },
-            "required": ["version", "ordinal"]
+            "required": ["version", "ordinal"],
+            "additionalProperties": false
           }
         },
         "required": ["type", "protocol", "origin", "audience", "grant", "epoch"],
         "additionalProperties": false,
         "title": "ControlsRequest",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 4096
       },
       "ControlsPage": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1618,13 +1829,29 @@
           },
           "origin": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
           },
           "audience": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 253
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "epoch": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              }
+            },
+            "required": ["epoch", "startedAt"]
           },
           "grant": {
             "type": "string",
@@ -1640,74 +1867,39 @@
             "maxItems": 200,
             "type": "array",
             "items": {
-              "anyOf": [
-                {
+              "type": "object",
+              "properties": {
+                "at": {
                   "type": "object",
                   "properties": {
-                    "at": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "ordinal": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 2147483647
-                        }
-                      },
-                      "required": ["version", "ordinal"]
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
-                    "kind": {
-                      "type": "string",
-                      "const": "erase"
-                    },
-                    "class": {
-                      "type": "string",
-                      "enum": ["feature", "situation", "observation", "offer"]
-                    },
-                    "id": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 512
-                    },
-                    "erasedAt": {
-                      "type": "string",
-                      "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    "ordinal": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
                     }
                   },
-                  "required": ["at", "kind", "class", "id", "erasedAt"]
+                  "required": ["version", "ordinal"]
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "at": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "ordinal": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 2147483647
-                        }
-                      },
-                      "required": ["version", "ordinal"]
-                    },
-                    "kind": {
-                      "type": "string",
-                      "const": "repair"
-                    }
-                  },
-                  "required": ["at", "kind"]
+                "kind": {
+                  "type": "string",
+                  "const": "erase"
+                },
+                "class": {
+                  "type": "string",
+                  "enum": ["feature", "situation", "observation", "offer"]
+                },
+                "position": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
-              ]
+              },
+              "required": ["at", "kind", "class", "position"]
             }
           },
           "through": {
@@ -1735,6 +1927,7 @@
           "protocol",
           "origin",
           "audience",
+          "history",
           "grant",
           "epoch",
           "controls",
@@ -1742,7 +1935,8 @@
           "more"
         ],
         "title": "ControlsPage",
-        "x-openconditions-protocol": "0.4"
+        "x-openconditions-protocol": "0.4",
+        "x-openconditions-max-bytes": 65536
       }
     },
     "securitySchemes": {

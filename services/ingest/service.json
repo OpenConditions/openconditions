@@ -298,7 +298,7 @@
       "OPENCONDITIONS_EVENT_CLASSES": {
         "type": "string",
         "title": "Record classes with events",
-        "description": "Comma-separated record classes whose every change is kept as an ordered event for federation: situation, feature, offer. None for no class at all: none. An unknown class fails boot. Empty: situation.",
+        "description": "Comma-separated record classes whose every change is kept as an ordered event for federation: situation, feature, offer. Add a source ID, as in feature:de-parking, to keep the events of that source only. None for no class at all: none. An unknown class fails boot. Empty: situation.",
         "default": "",
         "x-openmapx-secret": false
       },

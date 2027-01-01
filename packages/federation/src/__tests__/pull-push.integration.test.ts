@@ -42,14 +42,16 @@ const id = (local: string) => `oc:situation:${EVENTS}:${local}`;
 async function pushed(after = 0) {
   const rows = await a.sql<Record<string, unknown>[]>`
     SELECT o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch", o.version::int AS version,
-           o.ordinal, o.operation, o.record_class AS "recordClass", o.record_id AS "recordId",
-           o.tombstone_reason AS reason, o.snapshot AS record
+           o.ordinal, o.position::int AS position, o.operation, o.record_class AS "recordClass",
+           o.record_id AS "recordId", o.tombstone_reason AS reason, o.snapshot AS record
       FROM conditions.federation_outbox o
       JOIN conditions.source_publication p USING (source_id)
      WHERE o.version > ${after} ORDER BY o.version, o.ordinal`;
   return {
-    orderedItems: rows.map(({ reason, record, ...entry }) =>
-      entry["operation"] === "delete" ? { ...entry, reason } : { ...entry, record },
+    orderedItems: rows.map(({ reason, record, recordId, ...entry }) =>
+      entry["operation"] === "erase"
+        ? entry
+        : { ...entry, recordId, ...(entry["operation"] === "delete" ? { reason } : { record }) },
     ),
   };
 }
@@ -128,13 +130,60 @@ it("extends no deadline and claims no progress: the next walk states the same ag
     base: before.base,
     base_version: before.base_version,
     polled_at: before.polled_at,
-    ahead: true,
   });
+  expect(after.received_version).toBeGreaterThan(before.base_version!);
   await exchange.round();
   expect(await shown(b, "situation", clock.now)).toEqual(
     await expected(a, "situation", EVENTS, clock.now, { area: AMSTERDAM.area }),
   );
-  expect(await exchange.grant(EVENTS)).toMatchObject({ ahead: false });
+  const walked = await exchange.grant(EVENTS);
+  expect(walked.base_version).toBeGreaterThanOrEqual(walked.received_version);
+});
+
+it("takes nothing older once it knows of an end, in whatever order the two arrive", async () => {
+  await exchange.walk(EVENTS);
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await poll(a, EVENTS, clock.advance(120), {
+    situations: [
+      closure("n1", clock.now, { headline: [{ lang: "en", text: "changed" }] }),
+      closure("n2", clock.now),
+    ],
+  });
+  const changes = await pushed(base);
+  await end("n1", "cancelled");
+  await end("n2", "cancelled");
+  const ends = { orderedItems: (await pushed(base)).orderedItems.slice(2) };
+  // One whose start was seen, and one whose end comes first.
+  expect(await push({ orderedItems: changes.orderedItems.slice(0, 1) })).toMatchObject({
+    landed: 1,
+  });
+  expect(await push(ends)).toMatchObject({ landed: 1, unused: 1 });
+  expect(await held()).toEqual([]);
+  expect(await push(changes)).toEqual({ landed: 0, unused: 2, skipped: [] });
+  expect(await held()).toEqual([]);
+  // A page made before the ends arrives after them: a walk is held to them too.
+  await exchange.round();
+  expect(await held()).toEqual([]);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_mark`).toEqual([]);
+  // What comes back after its end is taken: it is newer.
+  await poll(a, EVENTS, clock.advance(120), { situations: [closure("n1", clock.now)] });
+  await push(await pushed((await exchange.grant(EVENTS)).base_version!));
+  expect(await held()).toEqual([id("n1")]);
+});
+
+it("keeps out of a walk what a push ended after the page was made", async () => {
+  await exchange.walk(EVENTS);
+  await poll(a, EVENTS, clock.advance(120), {
+    situations: [closure("n1", clock.now), closure("n2", clock.now)],
+  });
+  const { held: asked, request, answer } = await exchange.fetchPage(EVENTS);
+  if (!answer.ok) throw new Error("refused");
+  await end("n2", "cancelled");
+  expect(await push({ orderedItems: (await pushed()).orderedItems.slice(-1) })).toMatchObject({
+    unused: 1,
+  });
+  expect(await exchange.land(asked, request, answer.value)).toMatchObject({ status: "landed" });
+  expect(await held()).toEqual([id("n1")]);
 });
 
 it("undoes what was pushed and came back before the walk", async () => {
@@ -172,7 +221,8 @@ it("takes an erasure whatever else holds, and nothing of another history or anot
   await push(page);
   await end("n2", "rights_revoked");
   const [erasure] = (await pushed()).orderedItems.slice(-1);
-  expect(erasure).toMatchObject({ operation: "delete", reason: "rights_revoked" });
+  expect(erasure).toMatchObject({ operation: "erase", recordClass: "situation" });
+  expect(JSON.stringify(erasure)).not.toContain("n2");
   expect(await push({ orderedItems: [erasure] })).toMatchObject({ landed: 1 });
   expect(await b.sql`SELECT 1 FROM conditions.peer_record WHERE record_id = ${id("n2")}`).toEqual(
     [],

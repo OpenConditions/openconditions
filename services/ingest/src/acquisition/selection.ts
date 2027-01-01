@@ -174,8 +174,8 @@ export interface SelectionSource extends FeedContext {
   role: IngestRole;
   configuration: Configuration;
   catalog: Catalog;
-  /** What the database holds of the approvals: the ones that stand are offered again. */
-  stored: Pick<StoredState, "approvals">;
+  /** What the database holds: the approvals that stand are offered again. */
+  stored: Pick<StoredState, "approvals" | "received">;
   /** The reviews a change accepts now, in place of what stands. */
   accepted?: ReadonlyMap<string, RequestedFeed>;
   /** Whether the publisher took back what a feed is read by. */
@@ -221,6 +221,8 @@ export function selectionOf(source: SelectionSource): Selection {
     else if (feed && withdrawn?.(feed)) blocked.set(id, "withdrawn");
     else if (settings.paused) blocked.set(id, "paused");
     else if (idle) blocked.set(id, "unused");
+    // Last, so that what else keeps it still is known when this instance collects it again.
+    else if (stored.received.has(id)) blocked.set(id, "received");
   }
   const { catalog, keeper, held } = source;
   const unprovided = new Map(

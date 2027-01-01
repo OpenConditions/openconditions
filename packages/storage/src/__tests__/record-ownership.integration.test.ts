@@ -74,6 +74,7 @@ beforeEach(async () => {
     "observation_revision",
     "observation",
     "federation_outbox",
+    "federation_erasure",
     "source_publication",
   ]) {
     await sql.unsafe(`DELETE FROM conditions.${table}`);

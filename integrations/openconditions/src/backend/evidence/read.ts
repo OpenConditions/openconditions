@@ -88,12 +88,14 @@ function graphOf(raw: RawGraphStatus | undefined): OperationalFeedEvidence["grap
 }
 
 /** What an approved feed that stands still is waiting for, by why it does. */
-const STANDSTILLS: Readonly<Record<string, string>> = {
-  paused: "resume_feed",
-  withdrawn: "update_importers",
-  recovering: "resume_instance",
-  unused: "change_selection",
-};
+const STANDSTILLS: ReadonlyMap<string, string | null> = new Map([
+  ["paused", "resume_feed"],
+  ["withdrawn", "update_importers"],
+  ["recovering", "resume_instance"],
+  ["unused", "change_selection"],
+  // A peer supplies it.
+  ["received", null],
+]);
 
 /**
  * What the feed needs, if anything. A road feed's events route only once the
@@ -107,8 +109,8 @@ function operationalState(
   if (feed.selectionState === "discovered" || feed.acquisition === "review_required")
     return { status: "discovered", action: "approve_source" };
   const standstill = stringOrNull(feed.acquisition);
-  const resolve = standstill && STANDSTILLS[standstill];
-  if (resolve) return { status: standstill, action: resolve };
+  const resolve = standstill === null ? undefined : STANDSTILLS.get(standstill);
+  if (standstill !== null && resolve !== undefined) return { status: standstill, action: resolve };
   // Another process polls a delegated feed: `hasCredentials` is not its view.
   const configured = isRecord(feed.worker)
     ? feed.worker.credentials !== "missing"

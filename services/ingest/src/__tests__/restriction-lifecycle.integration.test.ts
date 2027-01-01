@@ -275,7 +275,8 @@ describe("restriction record lifecycle", () => {
     expect(await ids()).toEqual([WEIGHT_ID]);
 
     await sql`UPDATE conditions.source_status
-      SET last_success_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
+      SET last_success_at = now() - interval '3601 seconds',
+          accepted_finished_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
     await sweepSituations(sql);
     expect(await ids()).toEqual([]);
     expect((await stored(WEIGHT_ID))?.tombstone_reason).toBe("expired");

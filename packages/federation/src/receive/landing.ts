@@ -1,10 +1,11 @@
+import { CROWD_SOURCE_ID } from "@openconditions/core";
 import { erasureKeptUntil, standingErasures } from "@openconditions/core/server";
-import type { RecordClass } from "@openconditions/model";
-import { sha256Hex } from "@openconditions/model";
+import { type RecordClass, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
 import {
   type CurrentPage,
   type CurrentRequest,
+  type EventGap,
   type EventsPage,
   type EventsRequest,
   type Interval,
@@ -12,6 +13,7 @@ import {
   type Place,
 } from "../contract/messages.js";
 import { classesOf } from "../contract/selection.js";
+import { settleAuthority } from "./authority.js";
 import {
   type HeldGrant,
   type ReceiverContext,
@@ -20,7 +22,14 @@ import {
   takeEvidence,
   type WalkState,
 } from "./grants.js";
-import { admitItem, type ItemSource, storeItems, type TakenItem } from "./items.js";
+import {
+  admitEvent,
+  admitItem,
+  type ItemSource,
+  storeItems,
+  type TakenEvent,
+  type TakenItem,
+} from "./items.js";
 
 /**
  * Landing a page of what holds now. The records, the positions that ended and
@@ -80,12 +89,15 @@ function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, g
   if (walk.baseVersion !== null && page.startVersion < walk.baseVersion) {
     return "the walk began before what it continues from";
   }
+  // Every class of the selection, each in stretches that leave nothing out, in one order.
   const classes = classesOf(grant.selection);
-  let index = walk.class === null ? 0 : classes.indexOf(walk.class as RecordClass);
+  let index = walk.class === null ? -1 : classes.indexOf(walk.class as RecordClass);
   let through = walk.through;
   for (const interval of page.intervals) {
     const at = classes.indexOf(interval.class);
+    if (at < 0) return `the grant has no ${interval.class} records`;
     if (at < index) return "the page goes back over a class";
+    if (at > index + 1) return "the page leaves a class out";
     if (at > index) {
       index = at;
       through = 0;
@@ -102,6 +114,9 @@ function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, g
     if (interval.mode === "changes" && walk.baseVersion === null) {
       return "the page states changes since nothing";
     }
+  }
+  if (page.done !== undefined && index < classes.length - 1) {
+    return "the walk ends before every class was read";
   }
   return undefined;
 }
@@ -213,23 +228,65 @@ export async function lockReceived(tx: Tx, origin: string, sourceId: string): Pr
 export const lockErasures = (tx: Tx) =>
   tx`SELECT pg_advisory_xact_lock(hashtextextended(${ERASURES}, 0))`;
 
-/** Records deleted with the landing that ended them; more are left to the reclaim. */
+/** Places taken out of a grant by one landing; any more are voided then, and deleted by the reclaim. */
 const MAX_DROPPED = 5000;
 
-/** Deletes the records among `items` no grant holds any more. */
+/**
+ * Deletes the records among `items` no grant holds any more: a record never
+ * outlives the last place it was held at, by which its erasure names it.
+ */
 export async function dropOrphans(
   tx: Tx,
   ended: ReadonlyMap<RecordClass, number[]>,
-): Promise<void> {
+): Promise<number> {
+  let dropped = 0;
   for (const [cls, items] of ended) {
-    const [table, ref] = cls === "observation" ? ["peer_series", "ref"] : ["peer_record", "ref"];
-    await tx.unsafe(
+    const table = cls === "observation" ? "peer_series" : "peer_record";
+    const gone = await tx.unsafe(
       `DELETE FROM conditions.${table} t
-        WHERE t.${ref} = ANY($1::bigint[]) AND NOT EXISTS (
-          SELECT 1 FROM conditions.peer_member m WHERE m.class = $2 AND m.item = t.${ref})`,
-      [items.slice(0, MAX_DROPPED), cls],
+        WHERE t.ref = ANY($1::bigint[]) AND NOT EXISTS (
+          SELECT 1 FROM conditions.peer_member m WHERE m.class = $2 AND m.item = t.ref)`,
+      [items, cls],
     );
+    dropped += gone.count;
   }
+  return dropped;
+}
+
+/**
+ * Notes that places of a grant hold nothing of it since `version`, so that
+ * nothing older that comes late is taken. A later note stands.
+ */
+export async function markEnded(
+  tx: Tx,
+  ref: number,
+  cls: RecordClass,
+  ends: readonly { at: number; version: number }[],
+): Promise<void> {
+  if (ends.length === 0) return;
+  await tx`
+    INSERT INTO conditions.peer_mark AS held (grant_ref, class, position, version)
+    SELECT ${ref}, ${cls}, e.at, max(e.version)
+      FROM jsonb_to_recordset(${JSON.stringify(ends)}::text::jsonb) AS e(at bigint, version bigint)
+     GROUP BY e.at
+    ON CONFLICT (grant_ref, class, position) DO UPDATE
+      SET version = GREATEST(held.version, excluded.version)`;
+}
+
+/** The items that no later end of their place is known of. */
+export async function notEnded<T extends { at: number; version: number }>(
+  tx: Tx,
+  ref: number,
+  cls: RecordClass,
+  items: readonly T[],
+): Promise<T[]> {
+  if (items.length === 0) return [];
+  const rows = await tx<{ position: string; version: string }[]>`
+    SELECT m.position::text AS position, m.version::text AS version FROM conditions.peer_mark m
+     WHERE m.grant_ref = ${ref} AND m.class = ${cls}
+       AND m.position = ANY(${items.map((item) => item.at)}::bigint[])`;
+  const ended = new Map(rows.map((row) => [Number(row.position), Number(row.version)]));
+  return items.filter((item) => item.version > (ended.get(item.at) ?? -1));
 }
 
 export const itemSource = (grant: HeldGrant, ctx: PageContext, receivedAt: string): ItemSource => ({
@@ -282,7 +339,7 @@ export async function landCurrentPage(
   }));
 
   return ctx.sql.begin(async (tx): Promise<Landed> => {
-    const held = await stillHeld(tx, grant);
+    const held = await stillHeld(tx, grant, receivedAt, { settles: page.done !== undefined });
     if (held?.walk == null || held.walk.id !== walk.id || held.walk.page !== walk.page) {
       return { status: "stale" };
     }
@@ -305,14 +362,19 @@ export async function landCurrentPage(
       if (rest.length > 0) missing[cls] = rest;
       else delete missing[cls];
     };
-    let ahead = held.walk.ahead;
+    let received = held.received_version;
     const store = async (cls: RecordClass, items: readonly TakenItem[]) => {
-      const kept = items.filter((item) => !erased.has(item.id));
+      const kept = await notEnded(
+        tx,
+        held.ref,
+        cls,
+        items.filter((item) => !erased.has(item.id)),
+      );
       if (kept.length === 0) return kept;
       const stored = await storeItems(tx, cls, from, kept);
       counts.written += stored.written;
       await joinMembers(tx, held, cls, kept, stored.refs);
-      if (kept.some((item) => item.version > page.startVersion)) ahead = true;
+      for (const item of kept) received = Math.max(received, item.version);
       return kept;
     };
     for (const { cls, settled, items } of named) {
@@ -344,7 +406,7 @@ export async function landCurrentPage(
     for (const { interval, items } of cleared ? [] : intervals) {
       const cls = interval.class;
       const kept = await store(cls, items);
-      const stated = kept.flatMap((item) => (item.at === null ? [] : [item.at]));
+      const stated = kept.map((item) => item.at);
       if (interval.mode === "whole") {
         left(cls, await leaveUnstated(tx, held, interval, stated, page.version));
         found(cls, (at) => at > interval.after && at <= interval.through);
@@ -355,7 +417,7 @@ export async function landCurrentPage(
       left(cls, await leaveAt(tx, held, cls, [...(interval.ends ?? []), ...untaken]));
       const absent = await renew(tx, held, cls, interval.renewals ?? [], page.version);
       if (absent.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...absent])];
-      if (held.ahead && walk.baseVersion !== null) {
+      if (walk.baseVersion !== null && held.received_version > walk.baseVersion) {
         const renewed = (interval.renewals ?? []).flatMap((group) => group.at);
         left(
           cls,
@@ -397,17 +459,18 @@ export async function landCurrentPage(
         class: last?.class ?? held.walk.class,
         through: last?.through ?? held.walk.through,
         refused: refusals,
-        ahead,
         deadline,
       };
       await tx`
         UPDATE conditions.peer_grant
-           SET walk = ${tx.json(next as never)}, missing = ${tx.json(missing)}, answered_at = ${receivedAt}
+           SET walk = ${tx.json(next as never)}, missing = ${tx.json(missing)},
+               received_version = ${received}, answered_at = ${receivedAt}
          WHERE ref = ${held.ref}`;
+      await takeEvidence(tx, held.ref, page.evidence, false);
     } else {
       await finishWalk(tx, held, page, page.done, {
         missing,
-        ahead,
+        received,
         refused: refusals,
         receivedAt,
         deadline,
@@ -426,8 +489,9 @@ export async function landCurrentPage(
 
 /**
  * Ends a walk: what it covers is from now on what the grant holds, and only
- * now do the publisher's polls speak for it. A push that brought a record the
- * walk has since passed over without stating it is undone.
+ * now do the publisher's polls speak for it. What was known to have ended by
+ * then the walk says itself. If the source's origin was chosen anew, it may be
+ * what is shown from here on.
  */
 async function finishWalk(
   tx: Tx,
@@ -436,33 +500,29 @@ async function finishWalk(
   done: NonNullable<CurrentPage["done"]>,
   state: {
     missing: Record<string, number[]>;
-    ahead: boolean;
+    received: number;
     refused: number;
     receivedAt: string;
     deadline: string | null;
   },
 ): Promise<void> {
-  if (held.ahead) {
-    await tx`
-      DELETE FROM conditions.peer_member m
-       WHERE m.grant_ref = ${held.ref} AND m.position IS NULL AND m.baseline = ${held.baseline}
-         AND EXISTS (SELECT 1 FROM conditions.peer_record r
-                      WHERE r.ref = m.item AND r.class = m.class AND r.version <= ${page.startVersion})`;
-  }
+  await tx`
+    DELETE FROM conditions.peer_mark
+     WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}`;
   const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            deadline_at = COALESCE(${state.deadline}::timestamptz, deadline_at),
-           ahead = ${state.ahead}
-             OR EXISTS (SELECT 1 FROM conditions.peer_member m
-                         WHERE m.grant_ref = ${held.ref} AND m.position IS NULL
-                           AND m.baseline = ${held.baseline}),
+           received_version = ${state.received},
            missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
            refused = ${state.refused}, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
-  await takeEvidence(tx, held.ref, done.evidence);
+  await takeEvidence(tx, held.ref, page.evidence, true);
+  if (held.source_id !== CROWD_SOURCE_ID) {
+    await settleAuthority(tx, held.source_id, state.receivedAt);
+  }
   if (lost > MAX_MISSING) await readWhole(tx, held.ref);
 }
 
@@ -490,9 +550,9 @@ export async function joinMembers(
       WHERE NOT EXISTS (
         SELECT 1 FROM conditions.peer_member m
          WHERE m.grant_ref = $2 AND m.class = $3 AND m.item = n.item AND m.baseline = $4
-           AND (n.position IS NULL OR m.position = n.position))
+           AND m.position = n.position)
      ON CONFLICT (grant_ref, class, item) DO UPDATE
-       SET position = COALESCE(excluded.position, held.position), baseline = excluded.baseline,
+       SET position = excluded.position, baseline = excluded.baseline,
            renewed_version = NULL, expires_at = NULL`,
     params,
   );
@@ -521,7 +581,8 @@ const bodyVersion = (cls: RecordClass) =>
 /**
  * Takes out of the grant what a stretch stated whole does not name: a record
  * received at a version later than the page is not contradicted by it, one of
- * an earlier baseline always is.
+ * an earlier baseline always is. So many at once that they are not deleted with
+ * the page stay as of no baseline, which hides them, and keep their places.
  */
 async function leaveUnstated(
   tx: Tx,
@@ -530,22 +591,35 @@ async function leaveUnstated(
   stated: readonly number[],
   version: number,
 ): Promise<number[]> {
+  const unstated = `m.grant_ref = $1 AND m.class = $2 AND m.position > $3 AND m.position <= $4
+    AND m.position <> ALL($5::bigint[])
+    AND (m.baseline <> $6 OR ${
+      held.received_version > version
+        ? `${bodyVersion(interval.class)} <= $7`
+        : "$7::bigint IS NOT NULL"
+    })`;
+  const params = [
+    held.ref,
+    interval.class,
+    interval.after,
+    interval.through,
+    stated as number[],
+    held.baseline,
+    version,
+  ];
   const gone = await tx.unsafe<{ item: string }[]>(
-    `DELETE FROM conditions.peer_member m
-      WHERE m.grant_ref = $1 AND m.class = $2 AND m.position > $3 AND m.position <= $4
-        AND m.position <> ALL($5::bigint[])
-        AND (m.baseline <> $6 OR ${held.ahead ? `${bodyVersion(interval.class)} <= $7` : "$7::bigint IS NOT NULL"})
-      RETURNING m.item::text AS item`,
-    [
-      held.ref,
-      interval.class,
-      interval.after,
-      interval.through,
-      stated as number[],
-      held.baseline,
-      version,
-    ],
+    `DELETE FROM conditions.peer_member d
+      WHERE d.ctid = ANY(ARRAY(SELECT m.ctid FROM conditions.peer_member m
+                                WHERE ${unstated} LIMIT ${MAX_DROPPED}))
+      RETURNING d.item::text AS item`,
+    params,
   );
+  if (gone.length === MAX_DROPPED) {
+    await tx.unsafe(
+      `UPDATE conditions.peer_member m SET baseline = 0 WHERE m.baseline <> 0 AND ${unstated}`,
+      params,
+    );
+  }
   return gone.map((row) => Number(row.item));
 }
 
@@ -618,6 +692,9 @@ export async function landEventsPage(
       return { status: "malformed", reason: `the page's ${field} is not the one asked for` };
     }
   }
+  if (page.source !== grant.source_id) {
+    return { status: "malformed", reason: "the page is of another source" };
+  }
   const after = request.after ?? { version: 0, ordinal: 0 };
   if (
     (page.after === null) !== (request.after === undefined) ||
@@ -639,29 +716,28 @@ export async function landEventsPage(
   const receivedAt = ctx.now();
   const from = itemSource(grant, ctx, receivedAt);
   const refused: { id: string; reason: string }[] = [];
-  const taken = page.events.filter((event) => {
-    if (
-      (event.record !== undefined) !==
-      (event.operation === "create" || event.operation === "update")
-    ) {
-      refused.push({ id: event.id, reason: `a ${event.operation} event of the wrong shape` });
-      return false;
+  const taken: TakenEvent[] = [];
+  /** Where the events stand that are not taken: a hole in what is held, whoever made it. */
+  const holes: (Omit<EventGap, "reason"> & { reason: "refused" })[] = [];
+  for (const event of page.events) {
+    const admitted = admitEvent(ctx, from, event);
+    if (admitted.ok) {
+      taken.push(admitted.event);
+      continue;
     }
-    if (event.record === undefined) return true;
-    const admitted = admitItem(ctx, from, event.class, {
-      at: null,
-      version: event.at.version,
-      record: event.record,
+    refused.push({ id: admitted.id, reason: admitted.reason });
+    holes.push({
+      reason: "refused",
+      after:
+        event.at.ordinal > 0
+          ? { version: event.at.version, ordinal: event.at.ordinal - 1 }
+          : { version: event.at.version - 1, ordinal: LAST_ORDINAL },
+      through: event.at,
+      class: event.class,
     });
-    if (admitted.ok && admitted.item.id === event.id) return true;
-    refused.push({
-      id: event.id,
-      reason: admitted.ok ? "the event carries another record than it names" : admitted.reason,
-    });
-    return false;
-  });
+  }
   return ctx.sql.begin(async (tx): Promise<EventsLanded> => {
-    const held = await stillHeld(tx, grant);
+    const held = await stillHeld(tx, grant, receivedAt);
     if (
       held === undefined ||
       held.event_version !== grant.event_version ||
@@ -682,39 +758,15 @@ export async function landEventsPage(
     const kept = taken.filter((event) => !erased.has(event.id));
     await tx`
       INSERT INTO conditions.peer_event
-        (grant_ref, epoch, version, ordinal, operation, class, record_id, revision, journalled_at,
-         received_at, reason, record)
-      SELECT ${held.ref}, ${held.epoch}, e.version, e.ordinal, e.operation, e.class, e.id, e.revision,
-             e.at, ${receivedAt}, e.reason, e.record
-        FROM jsonb_to_recordset(${JSON.stringify(
-          kept.map((event) => ({
-            version: event.at.version,
-            ordinal: event.at.ordinal,
-            operation: event.operation,
-            class: event.class,
-            id: event.id,
-            revision: event.revision,
-            at: event.journalledAt,
-            reason: event.reason ?? null,
-            record: event.record ?? null,
-          })),
-        )}::text::jsonb) AS e(version bigint, ordinal integer, operation text, class text, id text,
-          revision integer, at timestamptz, reason text, record jsonb)
+        (grant_ref, epoch, version, ordinal, position, operation, class, record_id, revision,
+         journalled_at, received_at, reason, record)
+      SELECT ${held.ref}, ${held.epoch}, e.version, e.ordinal, e.position, e.operation, e.class, e.id,
+             e.revision, e.at, ${receivedAt}, e.reason, e.record
+        FROM jsonb_to_recordset(${JSON.stringify(kept)}::text::jsonb)
+          AS e(version bigint, ordinal integer, position bigint, operation text, class text, id text,
+               revision integer, at timestamptz, reason text, record jsonb)
       ON CONFLICT DO NOTHING`;
-    const gaps = [
-      ...page.gaps,
-      ...page.events
-        .filter((event) => refused.some((r) => r.id === event.id))
-        .map((event) => ({
-          reason: "refused",
-          after:
-            event.at.ordinal > 0
-              ? { version: event.at.version, ordinal: event.at.ordinal - 1 }
-              : { version: event.at.version - 1, ordinal: LAST_ORDINAL },
-          through: event.at,
-          class: event.class,
-        })),
-    ];
+    const gaps = [...page.gaps, ...holes];
     for (const gap of gaps) {
       await tx`
         INSERT INTO conditions.peer_event_gap

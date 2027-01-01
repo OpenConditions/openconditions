@@ -1,4 +1,5 @@
 import {
+  foreignId,
   readingOf,
   recordOf,
   seriesKeyOf,
@@ -9,6 +10,7 @@ import {
 import { jcs, type RecordClass, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
 import { admitFederatedRecord } from "../admit.js";
+import type { PeerEvent } from "../contract/messages.js";
 import { type PublishedRecord, projectRecord } from "../contract/project.js";
 import type { Selection } from "../contract/selection.js";
 import type { ReceiverContext } from "./grants.js";
@@ -33,7 +35,7 @@ const orNull = (value: unknown) => value ?? null;
 
 /** A record a page states, admitted and ready to be stored. */
 export interface TakenItem {
-  at: number | null;
+  at: number;
   version: number;
   id: string;
   digest: string;
@@ -70,18 +72,21 @@ const SEPARATOR = "\u0000";
 /**
  * Admits one record as every record of a peer is admitted, holds it against
  * the grant it came under, and splits it for storage. A record that is not
- * the peer's own, that the grant does not cover, whose geometry cannot be
- * right or that would not read back exactly as it was sent is refused.
+ * the peer's own, whose id is another source's, that the grant does not cover,
+ * whose geometry cannot be right or that would not read back exactly as it was
+ * sent is refused. What is stored is what comes out of here, never what was sent.
  */
 export function admitItem(
   ctx: ReceiverContext,
   from: ItemSource,
   cls: RecordClass,
-  item: { at: number | null; version: number; record: Rec },
+  item: { at: number; version: number; record: Rec },
 ): Admitted {
   const id = typeof item.record["id"] === "string" ? item.record["id"] : "?";
   const refuse = (reason: string): Admitted => ({ ok: false, id, reason });
   if (item.record["class"] !== cls) return refuse("the record is of another class");
+  const foreign = foreignId(item.record["id"], cls, from.sourceId, from.origin);
+  if (foreign !== undefined) return refuse(foreign);
   if (((get(item.record, "provenance", "originChain") as unknown[] | undefined) ?? []).length > 0) {
     return refuse("a peer sends its own records only; this one was given to it");
   }
@@ -132,6 +137,63 @@ export function admitItem(
     return refuse("the reading would not read back as it was sent");
   }
   return { ok: true, item: { ...taken, ...readingRow(ctx, record, template, reading, from) } };
+}
+
+/** An event as it is kept, its record as it was admitted. */
+export interface TakenEvent {
+  version: number;
+  ordinal: number;
+  position: number;
+  operation: PeerEvent["operation"];
+  class: RecordClass;
+  id: string;
+  revision: number;
+  at: string;
+  reason: string | null;
+  record: Rec | null;
+}
+
+export type AdmittedEvent =
+  { ok: true; event: TakenEvent } | { ok: false; id: string; reason: string };
+
+/**
+ * Admits one event of a grant: of a class the grant has the events of, of a
+ * record that is its source's by its id, whatever the operation, and with the
+ * record it names admitted as any other where it carries one.
+ */
+export function admitEvent(
+  ctx: ReceiverContext,
+  from: ItemSource,
+  event: PeerEvent,
+): AdmittedEvent {
+  const { at, position, operation, id, revision } = event;
+  const refuse = (reason: string): AdmittedEvent => ({ ok: false, id, reason });
+  if (from.selection.coverage[event.class] !== "events") {
+    return refuse(`the grant has no events of ${event.class} records`);
+  }
+  const foreign = foreignId(id, event.class, from.sourceId, from.origin);
+  if (foreign !== undefined) return refuse(foreign);
+  const taken = {
+    ...at,
+    position,
+    operation,
+    class: event.class,
+    id,
+    revision,
+    at: event.journalledAt,
+    reason: operation === "delete" ? event.reason : null,
+  };
+  if (operation === "exit" || operation === "delete") {
+    return { ok: true, event: { ...taken, record: null } };
+  }
+  const admitted = admitItem(ctx, from, event.class, {
+    at: position,
+    version: at.version,
+    record: event.record,
+  });
+  if (!admitted.ok) return refuse(admitted.reason);
+  if (admitted.item.id !== id) return refuse("the event carries another record than it names");
+  return { ok: true, event: { ...taken, record: admitted.item.row["record"] as Rec } };
 }
 
 function recordRow(cls: RecordClass, record: Rec, from: ItemSource): { key: string; row: Rec } {

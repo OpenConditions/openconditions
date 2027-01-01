@@ -578,6 +578,9 @@ importers:
       '@openconditions/model':
         specifier: workspace:*
         version: link:../model
+      '@openconditions/storage':
+        specifier: workspace:*
+        version: link:../storage
       '@tufjs/canonical-json':
         specifier: 2.0.0
         version: 2.0.0
@@ -606,9 +609,6 @@ importers:
       '@openconditions/model-registry':
         specifier: workspace:*
         version: link:../model-registry
-      '@openconditions/storage':
-        specifier: workspace:*
-        version: link:../storage
       '@openconditions/test-database':
         specifier: workspace:*
         version: link:../test-database

@@ -7,7 +7,7 @@ type Tx = postgres.TransactionSql;
  * The locks that decide who may do what, in the one order everybody takes
  * them, so that no two ever wait for each other in a circle:
  *
- * 1. the instance's revision (`lockInstanceRevision`), by a decision alone;
+ * 1. the instance's revision (`lockInstanceRevision`), by a decision or admission of an operator command;
  * 2. the admission of one scope of a source ({@link lockAdmission});
  * 3. what is published or restricted: the writer lock of each source
  *    (`openSourcePublication`), then its rows;

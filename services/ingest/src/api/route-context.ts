@@ -3,17 +3,14 @@ import {
   type ExpandedFeature,
   type QueryRunner,
   readExit,
+  readOwnRecord,
   readReceivedRecord,
   recordMayTake,
   recordWithheld,
   type Scope,
   type SourceExit,
 } from "@openconditions/core";
-import {
-  type CanonicalFeature,
-  type RevisionedClass,
-  readRecord,
-} from "@openconditions/core/server";
+import type { CanonicalFeature, RevisionedClass } from "@openconditions/core/server";
 import {
   type Catalog,
   type CrowdCredit,
@@ -376,16 +373,11 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
 
   /**
    * A record by its id from whoever its source is read from: this instance's
-   * own, ended or not, or else one a peer sent that holds at `at`.
+   * own while its polls carry it, ended or not, or else one a peer sent that
+   * holds at `at`.
    */
   async function readCurrent(cls: RevisionedClass, id: string, at: Date): Promise<Rec | undefined> {
-    const own = await readRecord(sql, cls, id);
-    if (own !== undefined) {
-      const [row] = await sql<{ received: boolean }[]>`
-        SELECT conditions.source_is_received(${sourceIdOf(own)}) AS received`;
-      if (row?.received !== true) return own;
-    }
-    return readReceivedRecord(db, cls, id, at);
+    return (await readOwnRecord(db, cls, id, at)) ?? readReceivedRecord(db, cls, id, at);
   }
 
   return {

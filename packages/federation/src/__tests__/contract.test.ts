@@ -283,6 +283,8 @@ it("a page either goes on or ends, and a whole interval states records only", ()
     startVersion: 1,
     version: 1,
     at: "2026-10-01T10:00:00.000Z",
+    history: { epoch: "6f0e9a8c-7d1f-4f0e-8a93-0f2b7d3f9c11", startedAt: "2026-09-01T10:00:00Z" },
+    evidence: null,
     intervals: [],
   };
   expect(CurrentPage.safeParse(page).success).toBe(false);

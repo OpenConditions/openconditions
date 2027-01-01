@@ -131,9 +131,9 @@ describe("ensureJournalEpoch", () => {
     await journalSomething("entry-ahead");
     await sql`
       INSERT INTO conditions.federation_outbox
-        (source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+        (source_id, version, ordinal, position, operation, record_class, record_id, kind, domain,
          revision, before, after, snapshot, txid)
-      VALUES ('some-source', 1, 1, 'update', 'situation', ${situationId("ahead")}, 'incident',
+      VALUES ('some-source', 1, 1, 1, 'update', 'situation', ${situationId("ahead")}, 'incident',
               'roads', 1, '{}', '{}', ${sql.json({ id: situationId("ahead") })}, '900000000000'::xid8)`;
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
@@ -163,19 +163,25 @@ describe("ensureJournalEpoch", () => {
     expect(after).toMatchObject({ version: before.version, event_floor: before.version });
   });
 
-  it("carries a deletion committed while a requested reset waits for the writer", async () => {
+  it("waits for a writer and carries nothing over of what it wrote, ends and erasures included", async () => {
     await writeOwn(sql, incidentDraft("pending"));
+    await writeOwn(sql, incidentDraft("ended"));
     await sql`DELETE FROM conditions.federation_journal`;
     let reset: ReturnType<typeof ensureJournalEpoch> | undefined;
     await publishSources(sql, ["nl-ndw-events"], async (publication) => {
-      await tombstoneRecords(
-        publication,
-        "nl-ndw-events",
-        "situation",
-        [situationId("pending")],
-        "rights_revoked",
-        writeCtx(),
-      );
+      for (const [local, reason] of [
+        ["ended", "withdrawn"],
+        ["pending", "rights_revoked"],
+      ] as const) {
+        await tombstoneRecords(
+          publication,
+          "nl-ndw-events",
+          "situation",
+          [situationId(local)],
+          reason,
+          writeCtx(),
+        );
+      }
       reset = ensureJournalEpoch(sql, { now: NOW });
       await expect
         .poll(async () => {
@@ -187,86 +193,9 @@ describe("ensureJournalEpoch", () => {
         .toBe(true);
     });
     expect(await reset).toMatchObject({ started: true, reason: "requested" });
-    expect(await sql`SELECT record_id FROM conditions.federation_outbox`).toEqual([
-      { record_id: situationId("pending") },
-    ]);
-  });
-
-  it("carries the delete entries into the new epoch, where a subscriber reading from the start is served them", async () => {
-    await journalSomething("carried");
-    const [carried] = await sql<{ seq: string }[]>`
-      INSERT INTO conditions.federation_outbox
-        (source_id, version, ordinal, operation, record_class, record_id, kind, domain,
-         tombstone_reason, revision, created_at, txid)
-      VALUES ('other-source', 1, 1, 'delete', 'situation', ${situationId("gone")}, 'incident', 'roads',
-              'rights_revoked', 4, '2026-09-30T08:00:00Z', '900000000000'::xid8)
-      RETURNING seq::text AS seq`;
-    const started = await ensureJournalEpoch(sql, { now: NOW });
-    expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
-    const kept = await sql<
-      {
-        seq: string;
-        operation: string;
-        record_id: string;
-        tombstone_reason: string;
-        revision: number;
-        created_at: Date;
-        settled: boolean;
-      }[]
-    >`
-      SELECT seq::text AS seq, operation, record_id, tombstone_reason, revision, created_at,
-             txid < pg_snapshot_xmin(pg_current_snapshot()) AS settled
-        FROM conditions.federation_outbox`;
-    expect(kept).toEqual([
-      {
-        seq: carried!.seq,
-        operation: "delete",
-        record_id: situationId("gone"),
-        tombstone_reason: "rights_revoked",
-        revision: 4,
-        created_at: new Date("2026-09-30T08:00:00Z"),
-        settled: true,
-      },
-    ]);
-    const page = await readOutbox(sql, { after: "0.0", now: NOW });
-    expect(page.epoch).toBe(started.epoch);
-    expect(page.orderedItems).toMatchObject([
-      { operation: "delete", recordId: situationId("gone"), reason: "rights_revoked", revision: 4 },
-    ]);
-  });
-
-  it("carries interleaved deletes in their old composite order and keeps the sequence advancing", async () => {
-    // Writers 10 and 11 took identities in the order A, C, B but the
-    // old journal served A, B, C. Their timestamps are independent.
-    await sql`
-      INSERT INTO conditions.federation_outbox
-        (source_id, version, ordinal, operation, record_class, record_id, kind, domain,
-         tombstone_reason, revision, created_at, txid)
-      VALUES
-        ('other-source', 1, 1, 'delete', 'situation', ${situationId("a")}, 'incident', 'roads', 'withdrawn', 1, '2026-09-30T08:00:00Z', '10'::xid8),
-        ('other-source', 2, 1, 'delete', 'situation', ${situationId("c")}, 'incident', 'roads', 'withdrawn', 2, '2026-09-30T09:00:00Z', '11'::xid8),
-        ('other-source', 1, 2, 'delete', 'situation', ${situationId("b")}, 'incident', 'roads', 'rights_revoked', 3, '2026-09-30T10:00:00Z', '10'::xid8)`;
-    const before = await readOutbox(sql, { now: NOW });
-    const describeDeletes = (page: typeof before) =>
-      page.orderedItems.map((item) => {
-        if (item.operation !== "delete") throw new Error("expected a delete");
-        return [item.recordId, item.createdAt, item.reason, item.revision];
-      });
-    expect(describeDeletes(before).map(([id]) => id)).toEqual(
-      ["a", "b", "c"].map((id) => situationId(id)),
-    );
-    await sql`DELETE FROM conditions.federation_journal`;
-    const started = await ensureJournalEpoch(sql, { now: NOW });
-    const after = await readOutbox(sql, { now: NOW });
-    expect(after.epoch).toBe(started.epoch);
-    expect(describeDeletes(after)).toEqual(describeDeletes(before));
-    expect(new Set(after.orderedItems.map((item) => item.txid)).size).toBe(1);
-    const maxSeq = Math.max(...before.orderedItems.map((item) => item.seq));
-    await writeOwn(sql, incidentDraft("after-reset"));
-    const next = await readOutbox(sql, { now: NOW, after: after.highWaterMark });
-    expect(next.orderedItems).toMatchObject([
-      { recordId: situationId("after-reset"), seq: maxSeq + 1 },
-    ]);
+    // Whoever read the former history keeps nothing of it, so there is nothing to take back.
+    expect(await sql`SELECT 1 FROM conditions.federation_outbox`).toEqual([]);
+    expect(await sql`SELECT 1 FROM conditions.federation_erasure`).toEqual([]);
   });
 
   it("starts a new epoch when the operator deleted the row", async () => {

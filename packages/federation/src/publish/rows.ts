@@ -1,10 +1,10 @@
-import { recordMayTake } from "@openconditions/core";
+import { CROWD_SOURCE_ID, recordMayTake, recordWithheld } from "@openconditions/core";
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import { boxesOf } from "../contract/area.js";
-import type { PublishedRecord } from "../contract/project.js";
+import { type PublishedRecord, projectRecord } from "../contract/project.js";
 import { admittedEvidence, type Selection } from "../contract/selection.js";
-import { CROWD_SOURCE_ID } from "./grants.js";
+import type { PublishedSource } from "./grants.js";
 
 /**
  * How the stored rows of each class are walked: in the order they were
@@ -109,6 +109,19 @@ const upcoming = (cls: RecordClass, at: string): string =>
          AND r.template ->> 'temporality' <> 'forecast'`
     : "false";
 
+/** A row past its own deadline at `at`: its source may still renew it, and nobody is given it until then. */
+const lapsed = (at: string): string => `r.expires_at <= ${at}::timestamptz`;
+
+/** The record a grant's holder is given of a stored one, by today's rights, or undefined when none. */
+export const given = (
+  record: PublishedRecord,
+  selection: Selection,
+  source: PublishedSource,
+): PublishedRecord | undefined =>
+  recordWithheld(source.withheld, record.provenance.origin, "copy")
+    ? undefined
+    : projectRecord(record, selection, { federateExtras: source.extrasFederate });
+
 /** The highest position any row of the class was given, whether its insertion has committed or not. */
 export async function readFence(tx: Tx, cls: RecordClass): Promise<number> {
   const [row] = await tx<{ last: string | null }[]>`
@@ -165,7 +178,7 @@ export interface ScanQuery {
 }
 
 /** A row a page has something to say of. */
-export interface ScannedRow {
+interface ScannedRow {
   at: number;
   unit: number;
   version: number;
@@ -198,7 +211,8 @@ export interface Scan {
  *    was told of it holds no more, so its position ended too;
  *  - one that moved, or changed what it is, since: whether it was in the
  *    grant cannot be told from the row, so its whole unit is stated.
- * A row past its own deadline is still in the grant until its source ends it.
+ * A row past its own deadline is still in the grant until its source ends it:
+ * a change of it is told as an end, and a renewal when its source extends it.
  */
 export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
   const { table, position } = ROWS[q.cls];
@@ -224,6 +238,7 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
               COALESCE(${fits(q.cls, q.selection, p)}, false) AS fits,
               (${stands(q.cls, q.selection, p)}) IS TRUE AS stands,
               ${upcoming(q.cls, at)} AS upcoming,
+              (${lapsed(at)}) IS TRUE AS lapsed,
               ${
                 q.cls === "observation" ? upcoming(q.cls, p(q.base?.at ?? q.at)) : "false"
               } AS begun,
@@ -242,11 +257,10 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
          FROM seen s
      ), said AS (
        SELECT at, unit, version, expires_at,
-              CASE WHEN whole THEN CASE WHEN member AND (expires_at IS NULL OR expires_at > ${at}::timestamptz)
-                                        THEN 'body' END
-                   WHEN member AND (written OR begun) THEN 'body'
-                   WHEN member AND renewed THEN 'renewal'
-                   WHEN NOT member AND (reselected OR (upcoming AND written)) AND fits
+              CASE WHEN whole THEN CASE WHEN member AND NOT lapsed THEN 'body' END
+                   WHEN member AND (written OR begun) AND NOT lapsed THEN 'body'
+                   WHEN member AND renewed AND NOT written THEN 'renewal'
+                   WHEN (CASE WHEN member THEN written ELSE (reselected OR (upcoming AND written)) AND fits END)
                         AND at <= ${p(q.base?.fence ?? 0)}::bigint THEN 'end' END AS say
          FROM judged
      )
@@ -277,26 +291,38 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
   };
 }
 
-/** The records at the given positions of a source, as they stand in this snapshot at `at`. */
-export async function loadRows(
+/**
+ * The records at the given positions of a source that a grant's holder may
+ * have, as they stand in this snapshot at `at` and as they are sent. Whether a
+ * walk came to them or they were asked for by name, they are given here or
+ * nowhere.
+ */
+export async function loadGiven(
   tx: Tx,
   cls: RecordClass,
-  source: string,
+  { selection, source }: { selection: Selection; source: PublishedSource },
   positions: readonly number[],
   at: string,
 ): Promise<Map<number, { version: number; record: PublishedRecord }>> {
   if (positions.length === 0) return new Map();
   const { table, position, record } = ROWS[cls];
   const { values, p } = parameters();
+  const now = p(at);
   const rows = await tx.unsafe<{ at: string; version: string; record: PublishedRecord }[]>(
     `SELECT r.${position}::text AS at, GREATEST(r.publication_version, r.deadline_version)::text AS version,
             ${record} AS record
        FROM conditions.${table} r
-      WHERE r.source_id = ${p(source)} AND r.${position} = ANY(${p(positions)}::bigint[])
-        AND NOT (${cls === "observation" ? upcoming(cls, p(at)) : "false"})`,
+      WHERE r.source_id = ${p(source.id)} AND r.${position} = ANY(${p(positions)}::bigint[])
+        AND ${fits(cls, selection, p)} AND ${stands(cls, selection, p)}
+        AND NOT (${upcoming(cls, now)}) AND (${lapsed(now)}) IS NOT TRUE`,
     values,
   );
   return new Map(
-    rows.map((row) => [Number(row.at), { version: Number(row.version), record: row.record }]),
+    rows.flatMap((row) => {
+      const shown = given(row.record, selection, source);
+      return shown === undefined
+        ? []
+        : [[Number(row.at), { version: Number(row.version), record: shown }] as const];
+    }),
   );
 }

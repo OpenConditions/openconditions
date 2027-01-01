@@ -11,16 +11,25 @@ import {
   selectionHash,
 } from "../contract/index.js";
 
+type Message = { type: ContractMessage };
+
 interface Vectors {
   protocolVersion: string;
-  accepted: { name: string; message: { type: ContractMessage } }[];
   refused: { name: string; by: "schema" | "contract"; message: { type: ContractMessage } }[];
   selections: { selection: unknown; canonical: string; hash: string }[];
 }
 
-const vectors = JSON.parse(
-  await readFile(new URL("./vectors/pull.json", import.meta.url), "utf8"),
-) as Vectors;
+const read = async (name: string) =>
+  JSON.parse(await readFile(new URL(`./vectors/${name}.json`, import.meta.url), "utf8"));
+const vectors = (await read("pull")) as Vectors;
+const exchange = (await read("exchange")) as {
+  protocolVersion: string;
+  steps: { name: string; request?: Message; answer?: Message }[];
+};
+/** Every message of the connected conversation, which are the accepted ones. */
+const accepted = exchange.steps.flatMap(({ name, request, answer }) =>
+  [request, answer].flatMap((message) => (message === undefined ? [] : [{ name, message }])),
+);
 
 /** The generated schemas as an implementation without this package's code would use them. */
 const ajv = new Ajv2020({ strict: false });
@@ -33,16 +42,14 @@ const parses = (message: { type: ContractMessage }) =>
   CONTRACT_MESSAGES[message.type].safeParse(message).success;
 
 describe("the pull contract's vectors", () => {
-  it("are of the version this build speaks, and cover every message a peer answers with", () => {
+  it("are of the version this build speaks, and cover every message", () => {
     expect(vectors.protocolVersion).toBe(PROTOCOL_VERSION);
-    const covered = new Set(vectors.accepted.map((v) => v.message.type));
-    const missing = Object.keys(CONTRACT_MESSAGES).filter(
-      (name) => !covered.has(name as ContractMessage),
-    );
-    expect(missing).toEqual(["ProductsRequest", "ProductsPage", "ControlsRequest"]);
+    expect(exchange.protocolVersion).toBe(PROTOCOL_VERSION);
+    const covered = new Set(accepted.map(({ message }) => message.type));
+    expect([...covered].sort()).toEqual(Object.keys(CONTRACT_MESSAGES).sort());
   });
 
-  it.each(vectors.accepted)("accept a message that $name", ({ message }) => {
+  it.each(accepted)("accept $message.type where the subscriber $name", ({ message }) => {
     expect(parses(message)).toBe(true);
     const validate = validators.get(message.type);
     expect(validate?.(message), JSON.stringify(validate?.errors)).toBe(true);

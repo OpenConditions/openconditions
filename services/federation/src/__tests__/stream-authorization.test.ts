@@ -11,6 +11,7 @@ import type postgres from "postgres";
 import { afterEach, expect, it, vi } from "vitest";
 import { PeerBook } from "../peer-book.js";
 import { registerSubscriptionRoutes } from "../subscription-routes.js";
+import { openStreams } from "./open-streams.js";
 import { signedGet } from "./signed-requests.js";
 
 vi.mock("@openconditions/federation", async (importOriginal) => ({
@@ -101,6 +102,7 @@ async function stream(change: Change, resume: "poll" | "drain" = "poll") {
           sourceEpoch: "00000000-0000-4000-8000-000000000000",
           version: seq,
           ordinal: 1,
+          position: seq,
           operation: "delete",
           recordClass: "situation",
           recordId: `oc:situation:feed:${seq}`,
@@ -139,6 +141,7 @@ async function stream(change: Change, resume: "poll" | "drain" = "poll") {
     peers,
     baseUrl,
     nonceStore: new InMemoryNonceStore(),
+    ...openStreams(() => now),
     now: () => now,
   });
   try {

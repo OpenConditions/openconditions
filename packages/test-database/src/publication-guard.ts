@@ -118,11 +118,16 @@ BEGIN
            IS DISTINCT FROM (n -> 'geom', n -> 'evidence_state', n ->> 'tombstoned_at' IS NULL)
       THEN 'the changed selection is not stamped'
     WHEN TG_TABLE_NAME <> 'observation_latest' AND shows = 'change'
-     AND EXISTS (SELECT 1 FROM conditions.event_publication e WHERE e.record_class = TG_TABLE_NAME)
+     AND EXISTS (SELECT 1 FROM conditions.event_publication e
+           WHERE e.record_class = TG_TABLE_NAME AND e.source_id IN ('*', src))
      AND (publication_guard.tellable(o) OR publication_guard.tellable(n))
      AND NOT EXISTS (SELECT 1 FROM conditions.federation_outbox b
            WHERE b.source_id = src AND b.version = p.version AND b.record_class = TG_TABLE_NAME
              AND b.record_id = row_key AND b.revision = (n ->> 'revision')::int)
+     AND NOT (COALESCE(n ->> 'tombstone_reason', '') = 'rights_revoked'
+           AND EXISTS (SELECT 1 FROM conditions.federation_erasure e
+                 WHERE e.source_id = src AND e.version = p.version AND e.record_class = TG_TABLE_NAME
+                   AND e.position = (n ->> 'position')::bigint))
       THEN 'the change has no event'
     WHEN EXISTS (SELECT 1 FROM conditions.federation_outbox b
            WHERE b.source_id = src AND b.version = p.version

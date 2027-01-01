@@ -446,8 +446,9 @@ describe("GET /segments/conditions.json", () => {
 
   it("routes on nothing of a source read from a peer, what was collected here included", async () => {
     await sql`
-      INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
-      VALUES (${SOURCE}, ${SOURCE}, 'peer.example.org', ${NOW}, 'test')`;
+      INSERT INTO conditions.source_authority
+        (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+      VALUES (${SOURCE}, ${SOURCE}, 'peer.example.org', 'peer.example.org', 1, ${NOW}, 'test')`;
     try {
       await withApp(async (app) => {
         const res = await app.inject({ method: "GET", url: AT_10 });

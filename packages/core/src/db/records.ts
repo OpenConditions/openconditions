@@ -37,6 +37,9 @@ function assertRecordClass(cls: string): void {
     throw new Error(`${JSON.stringify(cls)} is not a record class`);
 }
 
+/** Only the instance may see the row left after an erasure, even among ended records. */
+export const NOT_ERASED = "tombstone_reason IS DISTINCT FROM 'rights_revoked'";
+
 /**
  * One stored record by id, ended or not, as the record table holds it (with
  * its evidence summary when it has one); undefined when there is none, and for
@@ -50,7 +53,7 @@ export async function readRecord(
   assertRecordClass(cls);
   const [row] = await sql.unsafe<Rec[]>(
     `SELECT record${EVIDENCE[cls]} FROM conditions.${cls}
-      WHERE id = $1 AND tombstone_reason IS DISTINCT FROM 'rights_revoked'`,
+      WHERE id = $1 AND ${NOT_ERASED}`,
     [id],
   );
   return row === undefined ? undefined : withEvidence(row);

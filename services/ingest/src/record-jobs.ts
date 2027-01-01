@@ -34,7 +34,7 @@ const DAILY_ROLLUP_CRON = "45 6 * * *";
 const EVENT_PRUNE_CRON = "25 4 * * *";
 /** Raw payloads are evicted by their tiers and the cap every 15 minutes. */
 const RAW_EVICTION_CRON = "*/15 * * * *";
-/** A feed record outlives its source's last success by at least this much, and by twice its slowest interval. */
+/** A feed record outlives its source's last success by this much where no poll said how long its polls carry it. */
 export const ORPHAN_MAX_AGE_SEC = 3600;
 
 export interface RecordJobsOptions {

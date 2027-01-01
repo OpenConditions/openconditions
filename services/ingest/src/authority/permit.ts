@@ -1,6 +1,11 @@
 import { verifyInstanceId, type WorkRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { ATTEMPT_AUTHORIZED, ATTEMPT_PERMITTED, ATTEMPT_ROLE_HELD } from "@openconditions/storage";
+import {
+  ATTEMPT_AUTHORIZED,
+  ATTEMPT_PERMITTED,
+  ATTEMPT_ROLE_HELD,
+  lockInstanceRevision,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import { feedAccounts } from "../credentials/requirements.js";
@@ -155,7 +160,7 @@ export function admitWorkIn(
       >`
         SELECT p.review IS NOT NULL AND p.blocked IS NULL
                AND (${purpose === "baseline"} OR p.delegated = (${owner.role} = 'heavy'))
-               AND NOT conditions.source_is_received(p.source_id) AS approved,
+               AND conditions.source_is_own(p.source_id) AS approved,
                COALESCE(p.execution = ${executionDigest(feed)}
                         AND p.schedule = ${scheduleKey(feed)}, false) AS current,
                p.epoch, p.generation
@@ -257,6 +262,9 @@ async function open(
   work: OpenWork,
 ): Promise<Admission> {
   const { sourceId, scope, purpose } = work;
+  // A command may have neither a source nor an approval row to lock. Serialize
+  // its admission with decisions so they always see and end its attempt.
+  if (purpose === "operator") await lockInstanceRevision(tx);
   await lockAdmission(tx, sourceId, scope);
   await shareRole(tx, owner.role);
   await shareApproval(tx, sourceId);

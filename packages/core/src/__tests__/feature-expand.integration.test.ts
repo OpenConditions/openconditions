@@ -546,10 +546,8 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
     });
     // A reading that states its own validity keeps it.
     expect(site["diesel"]?.validUntil).toBe("2026-09-22T18:00:00.000Z");
-    // A source whose last success aged past the window reads stale.
-    const idle = byKey(latest.get(IDLE))["e5"]!;
-    expect(Date.parse(idle.validUntil!)).toBeLessThan(AT.getTime());
-    expect(idle.validUntil).toBe(new Date(AT.getTime() - 7200_000 + 1800_000).toISOString());
+    // A source whose last success is past the limit has no current reading.
+    expect(latest.get(IDLE) ?? []).toEqual([]);
   });
 
   test("a poll that ran long is dated by when it finished, not when it began", async () => {

@@ -56,7 +56,7 @@ export function selecting(catalog: Catalog, instanceId: string, given: Selecting
         ]),
       ),
     },
-    stored: { approvals: new Map() },
+    stored: { approvals: new Map(), received: new Set() },
     accepted,
   });
 }

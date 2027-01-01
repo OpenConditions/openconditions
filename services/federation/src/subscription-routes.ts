@@ -38,12 +38,14 @@ import {
   validateSubscriptionShape,
 } from "@openconditions/federation";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import type { JournalStreams } from "./journal-streams.js";
 import { outboxFloorIso } from "./outbox-window.js";
 import {
-  type PeerRouteContext,
+  type MeteredPeerRouteContext,
   requirePeer,
   requirePeerIdentity,
   respondIfBlocked,
+  withinRate,
 } from "./peer-request.js";
 import { SseStreamPump } from "./stream-pump.js";
 import { warnWithheld } from "./withheld.js";
@@ -64,7 +66,9 @@ const STREAM_POLL_MS = 3_000;
  *  poll build an unbounded page (capped at the outbox max page size). */
 const STREAM_TICK_LIMIT = 500;
 
-export interface SubscriptionRouteContext extends PeerRouteContext {
+export interface SubscriptionRouteContext extends MeteredPeerRouteContext {
+  /** The places and pages of every open stream. */
+  streams: JournalStreams;
   /** Tier-2 window override in seconds (see outboxWindowForTier). */
   governanceWindowSec?: number;
   /** Private hosts this instance may reach (OPENCONDITIONS_EGRESS_ALLOWED_HOSTS): a
@@ -125,6 +129,7 @@ export function registerSubscriptionRoutes(
     const peerId = await requirePeer(ctx, req, reply, body);
     if (peerId === null) return reply;
     if (await respondIfBlocked(ctx.sql, peerId, reply)) return reply;
+    if (!(await withinRate(ctx, peerId, "control", reply))) return reply;
 
     const parsed = parseJsonBody(reply, body);
     if (parsed === undefined) return reply;
@@ -148,6 +153,7 @@ export function registerSubscriptionRoutes(
     const peerId = await requirePeer(ctx, req, reply);
     if (peerId === null) return reply;
     if (await respondIfBlocked(ctx.sql, peerId, reply)) return reply;
+    if (!(await withinRate(ctx, peerId, "control", reply))) return reply;
     const subscriptions = await listSubscriptions(ctx.sql, peerId, ctx.now());
     return reply.send({ subscriptions });
   });
@@ -156,6 +162,7 @@ export function registerSubscriptionRoutes(
     const peerId = await requirePeer(ctx, req, reply);
     if (peerId === null) return reply;
     if (await respondIfBlocked(ctx.sql, peerId, reply)) return reply;
+    if (!(await withinRate(ctx, peerId, "control", reply))) return reply;
     const owned = await loadOwned(ctx, req.params.id, peerId, reply);
     if (owned === null) return reply;
     return reply.send(owned);
@@ -166,6 +173,7 @@ export function registerSubscriptionRoutes(
     const peerId = await requirePeer(ctx, req, reply, body);
     if (peerId === null) return reply;
     if (await respondIfBlocked(ctx.sql, peerId, reply)) return reply;
+    if (!(await withinRate(ctx, peerId, "control", reply))) return reply;
     const parsed = parseJsonBody(reply, body);
     if (parsed === undefined) return reply;
     const owned = await loadOwned(ctx, req.params.id, peerId, reply);
@@ -190,6 +198,7 @@ export function registerSubscriptionRoutes(
     const peerId = await requirePeer(ctx, req, reply);
     if (peerId === null) return reply;
     if (await respondIfBlocked(ctx.sql, peerId, reply)) return reply;
+    if (!(await withinRate(ctx, peerId, "control", reply))) return reply;
     const owned = await loadOwned(ctx, req.params.id, peerId, reply);
     if (owned === null) return reply;
     await deleteSubscription(ctx.sql, owned.id);
@@ -201,6 +210,7 @@ export function registerSubscriptionRoutes(
     if (auth === null) return reply;
     const { peerId, keyId } = auth;
     if (await respondIfBlocked(ctx.sql, peerId, reply)) return reply;
+    if (!(await withinRate(ctx, peerId, "control", reply))) return reply;
 
     const subscriptionId = req.query.subscriptionId;
     if (subscriptionId === undefined || subscriptionId.length === 0) {
@@ -246,6 +256,13 @@ export function registerSubscriptionRoutes(
     // longer has: the stream starts from the beginning and says so, and the
     // client resets its cursor as a pull subscriber would.
     const requested = resumeAfter ?? subscription.cursor;
+    const leave = ctx.streams.enter(peerId);
+    if (leave === undefined) {
+      return reply
+        .status(503)
+        .header("Retry-After", "60")
+        .send({ error: "as many event streams are open as may be; close one or retry later" });
+    }
     const streamScheduler = createManagedScheduler();
     let pump: SseStreamPump | undefined;
     let closed = false;
@@ -254,6 +271,7 @@ export function registerSubscriptionRoutes(
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      leave();
       pump?.stop();
       streamScheduler.close();
     };
@@ -266,7 +284,13 @@ export function registerSubscriptionRoutes(
       return reply;
     }
 
-    const standing = await readCursorStanding(ctx.sql, requested);
+    let standing: Awaited<ReturnType<typeof readCursorStanding>>;
+    try {
+      standing = await readCursorStanding(ctx.sql, requested);
+    } catch (err) {
+      cleanup();
+      throw err;
+    }
     if (isDisconnected()) {
       cleanup();
       reply.hijack();
@@ -291,14 +315,18 @@ export function registerSubscriptionRoutes(
     const activePump = new SseStreamPump(
       {
         readPage: async (after) => {
-          const read = await readOutbox(ctx.sql, {
-            after,
-            filter,
-            ...(priorityOnly ? { priorityOnly } : {}),
-            minCreatedAt: outboxFloorIso(tier, ctx.now(), ctx.governanceWindowSec),
-            partOf: `${ctx.baseUrl}${STREAM_PATH}`,
-            limit: STREAM_TICK_LIMIT,
-            now: ctx.now(),
+          const read = await ctx.streams.read({ peerId, tier, after }, async () => {
+            const page = await readOutbox(ctx.sql, {
+              after,
+              filter,
+              ...(priorityOnly ? { priorityOnly } : {}),
+              minCreatedAt: outboxFloorIso(tier, ctx.now(), ctx.governanceWindowSec),
+              partOf: `${ctx.baseUrl}${STREAM_PATH}`,
+              limit: STREAM_TICK_LIMIT,
+              now: ctx.now(),
+            });
+            warnWithheld(page.withheld);
+            return page;
           });
           if (isDisconnected()) {
             cleanup();
@@ -324,8 +352,6 @@ export function registerSubscriptionRoutes(
           ) {
             cleanup();
             reply.raw.end();
-          } else {
-            warnWithheld(read.withheld);
           }
           return read;
         },

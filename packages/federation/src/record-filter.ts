@@ -4,7 +4,7 @@
  * licence is public leave, whatever the subscriber asks. Crowd records pass
  * once corroborated by default, and a delete tombstone always passes,
  * because a retraction must reach every subscriber that might still hold
- * the record.
+ * the record. So does an erasure, which names a place and no record.
  */
 import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
@@ -45,11 +45,14 @@ export interface OutboxEntry<R extends FederatedRecord = FederatedRecord> {
   ordinal: number;
   operation: OutboxOperation;
   recordClass: RecordClass;
-  recordId: string;
-  canonicalId: string | null;
-  kind: string;
-  domain: string;
+  /** Where the record stands among its source's rows of the class. */
+  position: number;
   createdAt: string;
+  /** Which record it was; an erasure says its place alone. */
+  recordId?: string;
+  canonicalId?: string | null;
+  kind?: string;
+  domain?: string;
   /** The point-in-time record; absent on delete entries. */
   record?: R;
   tombstone?: true;
@@ -135,13 +138,13 @@ export function applyRecordFilter<E extends OutboxEntry>(
   for (const item of entries) {
     const entry = item as OutboxEntry;
     const record = entry.record;
-    if (entry.operation === "delete" || record === undefined) {
+    if (entry.operation === "delete" || entry.operation === "erase" || record === undefined) {
       out.push(item);
       continue;
     }
     if (filter?.classes !== undefined && !filter.classes.includes(entry.recordClass)) continue;
-    if (filter?.domains !== undefined && !filter.domains.includes(entry.domain)) continue;
-    if (filter?.kinds !== undefined && !filter.kinds.includes(entry.kind)) continue;
+    if (filter?.domains !== undefined && !filter.domains.includes(entry.domain ?? "")) continue;
+    if (filter?.kinds !== undefined && !filter.kinds.includes(entry.kind ?? "")) continue;
     if (isCrowd(record) && WITHDRAWN_STATES.has(record.evidence?.state ?? "")) {
       // A report the crowd withdrew goes out as a retraction: a subscriber
       // holding it ends its copy, and one the tier kept it from learns

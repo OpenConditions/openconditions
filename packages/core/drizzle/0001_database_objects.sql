@@ -6,6 +6,64 @@
 -- drizzle-kit can express is declared in the schema code and generated into
 -- the baseline.
 --
+-- The clock that decides who may see something: this server's own. No caller
+-- hands it over, so an instant a reader asks about says what held then and
+-- never what the reader may have now.
+CREATE FUNCTION "conditions".trusted_now() RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT now()
+$$;
+--> statement-breakpoint
+-- Whether this instance speaks for a source: no peer was chosen for it. Who
+-- speaks for a source alone asks its publisher, publishes it and passes it on.
+CREATE FUNCTION "conditions".source_is_own(source text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM "conditions".source_authority a
+                      WHERE a.source_id = source AND a.origin IS NOT NULL)
+$$;
+--> statement-breakpoint
+-- Whether what a peer sent of a source is shown: this instance's own current
+-- records of it are then not. Its history stays. It follows the choice of a
+-- peer once the peer's source has been read whole.
+CREATE FUNCTION "conditions".source_is_received(source text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM "conditions".source_authority a
+                  WHERE a.source_id = source AND a.shown_origin IS NOT NULL)
+$$;
+--> statement-breakpoint
+-- Has what is shown of a source follow the choice of who speaks for it, as soon
+-- as the chosen one has been read whole since: a peer once no grant of the
+-- source is still being read, this instance once every part of the source has
+-- answered a poll admitted after the choice. The ids of one source that a peer
+-- speaks for follow together. What the earlier choice was shown of ends here.
+-- Called with every walk of a peer's source that ends and every accepted poll.
+CREATE FUNCTION "conditions".settle_authority(src text, at timestamptz) RETURNS void
+LANGUAGE sql AS $$
+  WITH grants AS (
+    SELECT bool_or(g.state = 'current') AND NOT bool_or(g.state = 'pending') AS read_whole
+      FROM "conditions".source_authority a
+      JOIN "conditions".source_authority s ON s.logical_id = a.logical_id
+      JOIN "conditions".peer_grant g ON g.source_id = s.source_id AND g.origin = s.origin
+       AND g.authority_generation = s.generation AND g.state <> 'closed'
+     WHERE a.source_id = src AND a.origin IS NOT NULL
+  ), settled AS (
+    UPDATE "conditions".source_authority t
+       SET shown_origin = t.origin, shown_generation = t.generation
+      FROM "conditions".source_authority a
+     WHERE a.source_id = src AND t.shown_generation < t.generation
+       AND CASE WHEN a.origin IS NULL
+             THEN t.source_id = src AND EXISTS (
+               SELECT 1 FROM "conditions".source_status p
+                WHERE p.source = src AND p.accepted_finished_at IS NOT NULL
+                  AND LEAST(p.accepted_finished_at, p.accepted_readings_at, p.accepted_offers_at,
+                            p.accepted_records_at) >= a.chosen_at)
+             ELSE t.logical_id = a.logical_id AND t.origin = a.origin
+               AND (SELECT read_whole FROM grants) END
+    RETURNING t.source_id, t.origin, t.generation)
+  UPDATE "conditions".peer_grant g
+     SET state = 'closed', reason = 'displaced', closed_at = at, walk = NULL
+    FROM settled
+   WHERE g.source_id = settled.source_id AND g.state <> 'closed'
+     AND (g.origin, g.authority_generation) IS DISTINCT FROM (settled.origin, settled.generation)
+$$;
+--> statement-breakpoint
 -- The compact observation history: one row per reading of a series in
 -- observation_latest, holding only what varies between readings. Partitioned
 -- first by the series' retention class (a property's raw-history days, 0 for
@@ -133,10 +191,11 @@ CREATE FUNCTION "conditions".federation_is_own(rec jsonb, access_mode text) RETU
 $$ LANGUAGE sql IMMUTABLE;
 --> statement-breakpoint
 -- The records of a source withheld from copies never leave the instance, as an
--- on-demand answer or a peer's record does not.
+-- on-demand answer or a peer's record does not, nor do those of a source that
+-- is read from a peer.
 CREATE FUNCTION "conditions".federation_may_carry(rec jsonb, access_mode text, src text)
 RETURNS boolean AS $$
-  SELECT "conditions".federation_is_own(rec, access_mode)
+  SELECT "conditions".federation_is_own(rec, access_mode) AND "conditions".source_is_own(src)
      AND NOT EXISTS (
        SELECT 1 FROM "conditions"."source" s WHERE s.id = src AND (s.withheld @> '{copy}'
           OR (rec #>> '{provenance,origin}' = 'derived' AND s.withheld @> '{share_derived}')))
@@ -165,7 +224,8 @@ RETURNS boolean AS $$
   SELECT EXISTS (
            SELECT 1 FROM "conditions"."federation_outbox" o
             WHERE o.record_class = cls AND o.record_id = rec_id)
-      OR (EXISTS (SELECT 1 FROM "conditions"."event_publication" e WHERE e.record_class = cls)
+      OR (EXISTS (SELECT 1 FROM "conditions"."event_publication" e
+                  WHERE e.record_class = cls AND e.source_id IN ('*', src))
           AND EXISTS (
            SELECT 1 FROM "conditions"."source" s
             WHERE s.id = src
@@ -485,31 +545,25 @@ CREATE FUNCTION "conditions".iso_instant(t timestamptz) RETURNS text LANGUAGE sq
 $$;
 --> statement-breakpoint
 -- The grants whose records may be shown at `at`: read whole at least once,
--- not run out, their peer not blocked here, and still the origin chosen for
--- the source, by the same choice. The crowd's reports are each instance's own,
--- so no choice is made between them. `states_until` and `records_until` are how
--- long the publisher's last accepted poll of the source carries a state and any
--- other record; null for a source nobody polls.
+-- not run out, neither now nor by then, their peer not blocked here, and the
+-- origin that is shown of the source, by the same choice. The crowd's reports
+-- are each instance's own, so no choice is made between them. `readings_until`,
+-- `offers_until` and `records_until` are how long the publisher's polls of the
+-- source carry each (`source_evidence` there); null for a source nobody polls.
 CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz, use text DEFAULT 'display')
-RETURNS TABLE (ref bigint, origin text, source_id text, baseline integer,
-  expires_at timestamptz, states_until timestamptz, records_until timestamptz)
+RETURNS TABLE (ref bigint, origin text, source_id text, baseline integer, expires_at timestamptz,
+  readings_until timestamptz, offers_until timestamptz, records_until timestamptz)
 LANGUAGE sql STABLE AS $$
-  SELECT g.ref, g.origin, g.source_id, g.baseline, g.expires_at, g.states_until, g.records_until
+  SELECT g.ref, g.origin, g.source_id, g.baseline, g.expires_at, g.readings_until, g.offers_until,
+         g.records_until
     FROM "conditions".peer_grant g
-   WHERE g.state = 'current' AND g.expires_at > at
+   WHERE g.state = 'current' AND g.expires_at > GREATEST(at, "conditions".trusted_now())
      AND COALESCE(g.terms -> 'uses', '["display"]') ? use
      AND NOT EXISTS (SELECT 1 FROM "conditions".federation_blocklist b WHERE b.peer_id = g.origin)
      AND (g.source_id = 'crowd' OR EXISTS (
        SELECT 1 FROM "conditions".source_authority a
-        WHERE a.source_id = g.source_id AND a.origin = g.origin
-          AND a.generation = g.authority_generation))
-$$;
---> statement-breakpoint
--- Whether a source is read from a peer: this instance's own current records of
--- it are then not shown. Its history stays.
-CREATE FUNCTION "conditions".source_is_received(source text) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT EXISTS (SELECT 1 FROM "conditions".source_authority a
-                  WHERE a.source_id = source AND a.origin IS NOT NULL)
+        WHERE a.source_id = g.source_id AND a.shown_origin = g.origin
+          AND a.shown_generation = g.authority_generation))
 $$;
 --> statement-breakpoint
 -- A received record as it is shown: with the receipt that says who sent it
@@ -543,7 +597,8 @@ LANGUAGE sql STABLE AS $$
    CROSS JOIN LATERAL (
      SELECT max(LEAST(
               CASE WHEN m.renewed_version > r.version THEN m.expires_at ELSE r.expires_at END,
-              CASE WHEN r.record_origin <> 'crowd' THEN g.records_until END,
+              CASE WHEN r.record_origin <> 'crowd'
+                THEN CASE WHEN r.class = 'offer' THEN g.offers_until ELSE g.records_until END END,
               g.expires_at)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use) g
@@ -552,9 +607,9 @@ LANGUAGE sql STABLE AS $$
    WHERE held.until > at
 $$;
 --> statement-breakpoint
--- The received readings that hold at `at`. A state without an end of its own
--- stands as long as the source's last poll carries one, as it does at its
--- publisher; a measurement is dated by itself, and no poll renews it.
+-- The received readings that hold at `at`, each at most as long as the
+-- source's polls carry one, as at its publisher. A state without an end of its
+-- own says that end as its validity.
 CREATE FUNCTION "conditions".peer_readings(at timestamptz, use text DEFAULT 'display')
 RETURNS TABLE (ref bigint, instance_id text, source_id text, origin text, subject_key text,
   property text, qualifier_key text, subject_kind text, feature_id text, component_key text,
@@ -571,8 +626,8 @@ LANGUAGE sql STABLE AS $$
    CROSS JOIN LATERAL (
      SELECT max(LEAST(d.valid_until,
               CASE WHEN m.renewed_version > d.version THEN m.expires_at ELSE d.expires_at END,
-              CASE WHEN s.polled_state AND d.valid_until IS NULL THEN g.states_until END,
-              g.records_until, g.expires_at)) AS until
+              CASE WHEN s.source_id <> 'crowd' THEN g.readings_until END,
+              g.expires_at)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
@@ -675,8 +730,8 @@ BEGIN
       "conditions"."observation_rollup_progress", "conditions"."source_status",
       "conditions"."source_poll_attempt", "conditions"."event_publication",
       "conditions"."secrets_key_check", "conditions"."instance_identity",
-      "conditions"."instance_recovery", "conditions"."federation_tombstone"
-      TO openconditions_contributions;
+      "conditions"."instance_recovery", "conditions"."federation_tombstone", "conditions"."source_authority",
+      "conditions"."source_evidence" TO openconditions_contributions;
     GRANT INSERT ON "conditions"."situation_revision" TO openconditions_contributions;
     GRANT SELECT, INSERT ON "conditions"."issuer_key", "conditions"."spent_token",
       "conditions"."report_evidence", "conditions"."sub_claim", "conditions"."contributor_receipt",
@@ -696,21 +751,28 @@ BEGIN
     GRANT SELECT ON conditions.__drizzle_migrations, conditions.instance_identity,
       conditions.secrets_key_check, conditions.archive_file, conditions.source,
       conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress,
-      conditions.event_publication, conditions.instance_recovery
+      conditions.event_publication, conditions.instance_recovery, conditions.source_evidence
       TO openconditions_federation;
-    -- Starting a new epoch carries pending deletions across an outbox truncate.
-    GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox TO openconditions_federation;
+    -- Starting a new epoch empties the journal.
+    GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox,
+      conditions.federation_erasure TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_journal,
       conditions.federation_subscription, conditions.federation_blocklist TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
       conditions.federation_peer_capabilities, conditions.federation_peer_health,
       conditions.federation_tombstone, conditions.source_authority, conditions.peer_history,
       conditions.federation_settings TO openconditions_federation;
-    GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key TO openconditions_federation;
+    GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key, conditions.federation_nonce
+      TO openconditions_federation;
+    -- Choosing who speaks for a source ends what was admitted to fetch it, and says so.
+    GRANT SELECT (source_id, review, blocked, generation), UPDATE (blocked, generation, updated_at) ON conditions.source_approval
+      TO openconditions_federation;
+    GRANT UPDATE (outcome, finished_at, error) ON conditions.source_poll_attempt
+      TO openconditions_federation;
     -- What it grants peers, and all it receives of them. A walk ends at the last
     -- position given out in each class, which only the sequence knows.
     GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_grant, conditions.peer_grant,
-      conditions.peer_member, conditions.peer_record, conditions.peer_series,
+      conditions.peer_member, conditions.peer_mark, conditions.peer_record, conditions.peer_series,
       conditions.peer_reading, conditions.peer_event, conditions.peer_event_gap
       TO openconditions_federation;
     GRANT SELECT ON conditions.situation_position_seq, conditions.feature_position_seq,

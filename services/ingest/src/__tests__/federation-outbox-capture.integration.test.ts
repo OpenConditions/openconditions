@@ -150,7 +150,7 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.federation_outbox, conditions.federation_grant,
+  await sql`TRUNCATE conditions.federation_outbox, conditions.federation_erasure, conditions.federation_grant,
     conditions.observation_latest, conditions.source_publication CASCADE`;
   await syncEventPublication(sql, REVISIONED_CLASSES);
 });

@@ -117,6 +117,7 @@ export interface NextState {
  * - `withdrawn`: approved, and the publisher took the importer back that reads it;
  * - `recovering`: approved, and the instance was restored and is still held;
  * - `unused`: approved, and what is selected of it serves nothing it is collected for;
+ * - `received`: approved, and read from a peer instead;
  * - `review_required`: selected, and its review is missing, outdated or spent;
  * - `not_selected`: the catalogue holds it and the operator did not ask for it;
  * - `disabled`: the catalogue keeps it switched off;

@@ -157,9 +157,9 @@ describe("loadPeers", () => {
     expect(() => loadPeers([{ ...valid, receive: receive(501) }])).toThrow(
       /names 501 selections; a peer grants 500/,
     );
-    const kinds = Array.from({ length: 200 }, (_, i) => `kind_${i}`);
-    expect(() => loadPeers([{ ...valid, receive: receive(500, kinds) }])).toThrow(
-      /one request carries all of it and may take 400000/,
+    const kinds = Array.from({ length: 200 }, (_, i) => `a_rather_long_kind_${i}`);
+    expect(() => loadPeers([{ ...valid, receive: receive(1, kinds) }])).toThrow(
+      /a selection takes at most 4096 bytes/,
     );
   });
 
@@ -190,9 +190,37 @@ describe("loadPeers", () => {
       events("@fused-public"),
     ]) {
       expect(() => both(reserved, other), JSON.stringify(reserved)).toThrow(
-        /is each instance's own and no other source's name/,
+        /is each instance's own and no other source's name|aliases must be an array of source ids|receive\[0\]\.source/,
       );
     }
+  });
+
+  it("asks once for what is named twice, however it is written", async () => {
+    const valid = peer([(await generateInstanceKey(NOW)).publicKeyMultibase]);
+    const [{ receive = [] } = {}] = loadPeers([
+      {
+        ...valid,
+        receive: [
+          { source: "ndw", coverage: { situation: "events" }, kinds: ["incident", "closure"] },
+          {
+            kinds: ["closure", "incident", "closure"],
+            coverage: { situation: "events" },
+            source: "ndw",
+            aliases: ["nl-ndw"],
+          },
+        ],
+      },
+    ]);
+    expect(receive).toEqual([
+      {
+        selection: {
+          source: "ndw",
+          coverage: { situation: "events" },
+          kinds: ["closure", "incident"],
+        },
+        aliases: ["nl-ndw"],
+      },
+    ]);
   });
 
   it("parses what a peer may be granted, refusing anything but source ids", async () => {

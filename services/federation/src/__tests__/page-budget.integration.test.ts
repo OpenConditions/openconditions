@@ -24,6 +24,8 @@ const B = "b.example.org";
 /** Walks of everything the publisher serves in a minute, and how many its peer wants. */
 const WALKS = 3;
 const WANTED = 11;
+/** Until a source polled every two minutes is checked again, and a little. */
+const CHECK_SEC = 130;
 
 let ahead = 0;
 const clock = { now: () => new Date(Date.now() + ahead * 1000).toISOString() };
@@ -110,8 +112,8 @@ it("is never refused, and learns of an erasure while most of its pages still wai
   expect(await walked()).toBe(WALKS);
   expect(await holdsErased()).toBe(true);
   await erase();
-  const until = await run(pull, 75, async () => !(await holdsErased()));
-  expect(until).toBeLessThanOrEqual(65);
+  // The next check comes with the source's next poll, and its erasures before the pages that wait.
+  await run(pull, CHECK_SEC, async () => !(await holdsErased()));
   expect(await walked()).toBeLessThan(WANTED);
   await run(pull, 300, async () => (await walked()) === WANTED);
   expect(asked.filter((e) => e.status !== 200)).toEqual([]);
@@ -133,7 +135,7 @@ it("holds only its pages back when it is refused, for as long as it was asked to
 
   await erase();
   ahead += wait;
-  await run(pull, 10, async () => !(await holdsErased()));
+  await run(pull, CHECK_SEC - wait, async () => !(await holdsErased()));
   await run(pull, 300, async () => (await walked()) === WANTED);
   expect(refused()).toHaveLength(1);
   expect(await failures(b, A)).toEqual([0, 0]);

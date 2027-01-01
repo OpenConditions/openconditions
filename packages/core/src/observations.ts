@@ -7,11 +7,12 @@ import {
 } from "@openconditions/model";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "./contributor-receipts.js";
 import { withEvidence } from "./db/records.js";
-import { CROWD_SOURCE_ID, currentReadingClauses, readingColumns } from "./live-rows.js";
+import { currentReadingClauses, readingColumns } from "./live-rows.js";
 import { recordFromHistory } from "./observation-codec.js";
 import type { QueryRunner } from "./query-runner.js";
 import { pageOverBoth, receivedRelation } from "./received.js";
 import { binder, derivedExit, inBox, readUse, type Scope, scopeClauses } from "./record-filters.js";
+import { CROWD_SOURCE_ID } from "./record-namespace.js";
 import { grantedUse, noneWithheld, receivedMayDerive } from "./source-exits.js";
 import { validWhilePolled, withPolledValidity } from "./validity.js";
 

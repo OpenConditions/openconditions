@@ -13,6 +13,7 @@ export {
   PROTOCOL_VERSION,
   REFUSALS,
   type Refusal,
+  SELECTION_MAX_BYTES,
   Selection,
   selectionHash,
   USES,

@@ -11,6 +11,7 @@ function entry(seq: number, txid = "10"): OutboxEntry {
     sourceEpoch: "00000000-0000-4000-8000-000000000000",
     version: seq,
     ordinal: 1,
+    position: seq,
     operation: "delete",
     recordClass: "situation",
     recordId: `oc:situation:nl-ndw-events:s${seq}`,

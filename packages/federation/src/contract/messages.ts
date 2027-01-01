@@ -1,4 +1,10 @@
-import { RECORD_CLASSES, RECORD_ID_MAX_BYTES, TOMBSTONE_REASONS } from "@openconditions/model";
+import {
+  CONFIGURED_INSTANCE_ID_PATTERN,
+  MAX_INSTANCE_ID_LENGTH,
+  RECORD_CLASSES,
+  RECORD_ID_MAX_BYTES,
+  TOMBSTONE_REASONS,
+} from "@openconditions/model";
 import { z } from "zod";
 import { PROTOCOL_VERSION, REFUSALS, Selection, SourceId, USES } from "./selection.js";
 
@@ -9,6 +15,10 @@ import { PROTOCOL_VERSION, REFUSALS, Selection, SourceId, USES } from "./selecti
  * the instance it is from and the one it is for, so a signature under a key
  * the two share never carries it to a third.
  *
+ * A request with a field its schema does not know is refused, at any depth:
+ * passing over it could give more than was asked for. Such a field in an
+ * answer is passed over, at any depth, and never kept.
+ *
  * Numbers that order things (versions, ordinals, positions) are safe
  * integers. An instant is RFC 3339 with an offset.
  */
@@ -16,18 +26,21 @@ import { PROTOCOL_VERSION, REFUSALS, Selection, SourceId, USES } from "./selecti
 /** Records of one class a page examines as a unit: what is resent whole when it cannot be told apart. */
 export const REPAIR_UNIT_ROWS = 32;
 
-/** Bytes the record bodies of one page may take together; it leaves room under a receiver's 1 MiB. */
+/**
+ * Bytes one page may take for all it says of rows: bodies, events, and every
+ * position and gap. What a page says besides fits what is left of its bound.
+ */
 export const PAGE_MAX_BODY_BYTES = 900_000;
-
-/** The largest message either side accepts. */
-export const MESSAGE_MAX_BYTES = 1_048_576;
 
 /** Grants one request may ask for, which is all an instance holds of another, and grants one check may name. */
 export const MAX_SELECTIONS = 500;
 export const MAX_CHECKS = 200;
 
-/** Bytes the selections of one instance should take together: each comes back in its grant, with the rest of its terms. */
-export const SELECTIONS_MAX_BYTES = 400_000;
+/** Bytes one grant, or one product, takes at most in its message. */
+export const ENTRY_MAX_BYTES = 8192;
+
+/** Products one page lists at most. */
+export const MAX_PRODUCTS = 100;
 
 /** Records a request may ask for by their position. */
 export const MAX_NAMED_BODIES = 200;
@@ -38,7 +51,7 @@ export const CONTROL_PAGE_LIMIT = 200;
 /** The last ordinal of a version: a position that covers every event of it. */
 export const LAST_ORDINAL = 2_147_483_647;
 
-const InstanceId = z.string().min(1).max(253);
+const InstanceId = z.string().max(MAX_INSTANCE_ID_LENGTH).regex(CONFIGURED_INSTANCE_ID_PATTERN);
 const GrantId = z.uuid();
 const Epoch = z.uuid();
 const Instant = z.iso.datetime({ offset: true });
@@ -57,12 +70,22 @@ const WalkId = z.uuid();
 /** A record as its schema has it; admission validates it against the registry. */
 const RecordBody = z.record(z.string(), z.unknown());
 
-/** Where an event stands in its source: the version it was published at, and its place in it. */
+/** Where an event or an erasure stands in its source: the version it was published at, and its place in it. */
 export const EventPosition = z.object({
   version: Version,
   ordinal: z.int().min(0).max(LAST_ORDINAL),
 });
 export type EventPosition = z.output<typeof EventPosition>;
+const AskedPosition = z.strictObject(EventPosition.shape);
+
+/**
+ * Which installation of the origin answers: the epoch of its journal and when that
+ * began. An instance restored after a loss has a later one; the one it replaces, should it still
+ * run, has the earlier and is refused. A later one voids all that was received
+ * under the one before.
+ */
+export const History = z.object({ epoch: Epoch, startedAt: Instant });
+export type History = z.output<typeof History>;
 
 const request = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
   z.strictObject({
@@ -81,15 +104,9 @@ const answer = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
     protocol: z.literal(PROTOCOL_VERSION),
     origin: InstanceId,
     audience: InstanceId,
+    history: History,
     ...shape,
   });
-
-/**
- * Which installation of the origin answers: the epoch of its journal and when that
- * began. An instance restored after a loss has a later one; the one it replaces, should it still
- * run, has the earlier and is refused.
- */
-const History = z.object({ epoch: Epoch, startedAt: Instant });
 
 /** One row of a source: the position its publisher gave it when it was stored. */
 const Place = z.object({ class: Class, at: RowPosition });
@@ -98,6 +115,9 @@ export type Place = z.output<typeof Place>;
 /** What every request about a grant binds: another generation or epoch is refused. */
 const grantRef = { grant: GrantId, generation: z.int().min(1), epoch: Epoch };
 
+/** Aliases one grant or product names at most. */
+export const MAX_ALIASES = 20;
+
 /**
  * What a publisher lets one instance have of one source. The generation rises
  * whenever anything it binds changed: the source's rights or its place in the
@@ -105,17 +125,16 @@ const grantRef = { grant: GrantId, generation: z.int().min(1), epoch: Epoch };
  */
 export const Grant = z.object({
   ...grantRef,
-  origin: InstanceId,
-  audience: InstanceId,
   source: SourceId,
+  /** The name of the selection granted: the hash of its canonical form. */
+  selection: z.string().regex(/^[0-9a-f]{32}$/),
   /**
    * Other sources it offers this instance that it holds for the same one. A
    * hint for the operator: it gives the publisher no say over those ids.
    */
-  aliases: z.array(SourceId).max(50),
+  aliases: z.array(SourceId).max(MAX_ALIASES),
   product: z.string().min(1).max(100),
   operator: z.string().max(500),
-  selection: Selection,
   uses: z.array(z.enum(USES)).min(1),
   /** The form records are sent in: what the public scope of the publisher shows. */
   projection: z.literal("public"),
@@ -139,7 +158,7 @@ export const ProductsPage = answer("ProductsPage", {
     .array(
       z.object({
         source: SourceId,
-        aliases: z.array(SourceId).max(50),
+        aliases: z.array(SourceId).max(MAX_ALIASES),
         product: z.string(),
         operator: z.string(),
         name: z.string().optional(),
@@ -151,7 +170,8 @@ export const ProductsPage = answer("ProductsPage", {
         events: z.array(Class),
       }),
     )
-    .max(500),
+    .max(MAX_PRODUCTS),
+  /** What to ask after for the next page: the last source of this one. */
   next: SourceId.optional(),
 });
 export type ProductsPage = z.output<typeof ProductsPage>;
@@ -163,7 +183,6 @@ export const GrantsRequest = request("GrantsRequest", {
 export type GrantsRequest = z.output<typeof GrantsRequest>;
 
 export const GrantsAnswer = answer("GrantsAnswer", {
-  history: History,
   /**
    * What the publisher serves this instance in any one minute: pages of every
    * kind, and among them walks of everything begun. More is refused with 429.
@@ -174,7 +193,7 @@ export const GrantsAnswer = answer("GrantsAnswer", {
     .array(
       z.union([
         z.object({ granted: Grant }),
-        z.object({ refused: z.enum(REFUSALS), source: SourceId, detail: z.string().max(500) }),
+        z.object({ refused: z.enum(REFUSALS), detail: z.string().max(500) }),
       ]),
     )
     .max(MAX_SELECTIONS),
@@ -203,19 +222,22 @@ export const GrantRefusal = answer("GrantRefusal", {
 export type GrantRefusal = z.output<typeof GrantRefusal>;
 
 /**
- * What the publisher's last accepted poll of the source carries, and until
- * when: the instants its own readers go by, for a reader that has read as far
- * as the answer covers. Contact between the two instances proves nothing, so
- * nothing here is dated by it. Without a poll there is none, and nothing
- * lapses for want of one.
+ * What the publisher's polls of the source carry, and until when: the instants
+ * its own readers go by, for a reader that has read as far as the answer
+ * covers. Each is dated by the last poll that read all of its kind. A crowd
+ * report goes by its own deadline alone. Contact between the two instances
+ * proves nothing, so nothing here is dated by it. Without a poll there is none,
+ * and nothing lapses for want of one.
  */
 export const Evidence = z.object({
   polledAt: Instant,
   /** How often the source was polled then, in seconds: when the next poll is due. */
   cadenceSec: Count,
-  /** Until when a polled state that names no end of its own stands. */
-  statesUntil: Instant,
-  /** Until when any other record, except a crowd report, stands at most. */
+  /** Until when a reading stands at most. */
+  readingsUntil: Instant,
+  /** Until when an offer stands at most. */
+  offersUntil: Instant,
+  /** Until when a situation or a feature stands at most. */
   recordsUntil: Instant,
 });
 export type Evidence = z.output<typeof Evidence>;
@@ -227,10 +249,10 @@ export const ChecksRequest = request("ChecksRequest", {
         ...grantRef,
         /** What the requester's last finished walk left it with; absent before the first. */
         base: Token.optional(),
-        /** The last control it applied; absent before the first. */
-        controls: EventPosition.optional(),
-        /** The last event it has; absent when it follows none. */
-        events: EventPosition.optional(),
+        /** How far it read the erasures; absent before the first. */
+        controls: AskedPosition.optional(),
+        /** How far it read the events; absent before the first. */
+        events: AskedPosition.optional(),
       }),
     )
     .min(1)
@@ -253,11 +275,15 @@ export const CheckResult = z.object({
   base: Token.optional(),
   /** When an unchanged answer stops being one though nothing is written. */
   boundary: Instant.nullable().optional(),
-  /** Given with an unchanged answer only: any other base does not cover it. Null before the first poll. */
+  /**
+   * With an unchanged or changed answer; null before the first poll. An
+   * unchanged base is covered by it, so it takes the place of the one held. To a
+   * changed one it only brings earlier ends, which apply at once.
+   */
   evidence: Evidence.nullable().optional(),
-  /** Controls wait to be read; they come before anything else. */
+  /** Erasures wait to be read; they come before anything else. */
   controls: z.boolean(),
-  /** Events wait to be read. */
+  /** Events of the classes granted with them wait to be read. */
   events: z.boolean(),
   /** The grant's end, extended by a grants request before it is reached. */
   expiresAt: Instant.optional(),
@@ -265,7 +291,6 @@ export const CheckResult = z.object({
 export type CheckResult = z.output<typeof CheckResult>;
 
 export const ChecksAnswer = answer("ChecksAnswer", {
-  history: History,
   checkedAt: Instant,
   results: z.array(CheckResult).max(MAX_CHECKS),
 });
@@ -331,6 +356,13 @@ export const CurrentPage = answer("CurrentPage", {
   at: Instant,
   intervals: z.array(Interval),
   /**
+   * What the source's polls carry, as far as the walk covers them: of an end
+   * as of the walk's beginning and one as of this page, the earlier. On the last
+   * page it takes the place of the one held. On any other it only brings
+   * earlier ends, which apply at once.
+   */
+  evidence: Evidence.nullable(),
+  /**
    * The records asked for by position, as many as fit, the first asked for
    * first. One that is neither here nor in `gone` nor in `withheld` was not
    * answered, and is to be asked for again. Some are, on every page asked for any.
@@ -352,8 +384,6 @@ export const CurrentPage = answer("CurrentPage", {
     .object({
       base: Token,
       boundary: Instant.nullable(),
-      /** As of the walk's beginning: a later poll may have said something it does not cover. */
-      evidence: Evidence.nullable(),
     })
     .optional(),
 }).refine((p) => (p.next === undefined) !== (p.done === undefined), {
@@ -364,7 +394,7 @@ export type CurrentPage = z.output<typeof CurrentPage>;
 export const EventsRequest = request("EventsRequest", {
   ...grantRef,
   /** The last position read; absent to begin as far back as the grant allows. */
-  after: EventPosition.optional(),
+  after: AskedPosition.optional(),
 });
 export type EventsRequest = z.output<typeof EventsRequest>;
 
@@ -380,8 +410,6 @@ export const GAP_REASONS = [
   "unproven",
   /** One event is larger than a page may be. */
   "oversize",
-  /** The publisher's history started over. */
-  "restore",
 ] as const;
 
 export const EventGap = z.object({
@@ -392,22 +420,27 @@ export const EventGap = z.object({
 });
 export type EventGap = z.output<typeof EventGap>;
 
-export const PeerEvent = z.object({
+const eventHead = {
   at: EventPosition,
-  /**
-   * `exit`: the record left the grant and goes on elsewhere; what became of it
-   * is not said. `delete`: it ended.
-   */
-  operation: z.enum(["create", "update", "exit", "delete"]),
   class: Class,
+  /** Where the record stands among the source's rows of its class: what its erasure names. */
+  position: RowPosition,
   id: z.string().min(1).max(RECORD_ID_MAX_BYTES),
   revision: z.int().min(1),
   journalledAt: Instant,
-  /** The record as the public could see it at that change; only on a create or update. */
-  record: RecordBody.optional(),
-  /** Why it ended; only on a delete. */
-  reason: z.enum(TOMBSTONE_REASONS).optional(),
-});
+};
+
+/**
+ * One change of a record. `create` and `update` carry it as the public could
+ * see it at that change. `exit`: it left the grant and goes on elsewhere; what
+ * became of it is not said. `delete`: it ended, for `reason`.
+ */
+export const PeerEvent = z.discriminatedUnion("operation", [
+  z.object({ ...eventHead, operation: z.literal("create"), record: RecordBody }),
+  z.object({ ...eventHead, operation: z.literal("update"), record: RecordBody }),
+  z.object({ ...eventHead, operation: z.literal("exit") }),
+  z.object({ ...eventHead, operation: z.literal("delete"), reason: z.enum(TOMBSTONE_REASONS) }),
+]);
 export type PeerEvent = z.output<typeof PeerEvent>;
 
 export const EventsPage = answer("EventsPage", {
@@ -426,26 +459,23 @@ export const ControlsRequest = request("ControlsRequest", {
   /** Also a grant that ended: what was received under it is still subject to these. */
   grant: GrantId,
   epoch: Epoch,
-  after: EventPosition.optional(),
+  after: AskedPosition.optional(),
 });
 export type ControlsRequest = z.output<typeof ControlsRequest>;
 
 /**
- * What a receiver applies before anything else. `erase` names one record whose
- * content is to be deleted, its events included, and never taken again.
- * `repair` says a record was erased that may have been in the grant, and does
- * not name it: the receiver deletes everything of the grant and reads it anew.
+ * What a receiver applies before anything else. `erase` names the place of a
+ * record whose content is to be deleted, its events included, and never taken
+ * again. It is told to everyone whose grant covers the class: whoever holds
+ * the record was given its position with it, and a position nobody gave it
+ * tells a receiver nothing.
  */
-export const Control = z.union([
-  z.object({
-    at: EventPosition,
-    kind: z.literal("erase"),
-    class: Class,
-    id: z.string().min(1).max(RECORD_ID_MAX_BYTES),
-    erasedAt: Instant,
-  }),
-  z.object({ at: EventPosition, kind: z.literal("repair") }),
-]);
+export const Control = z.object({
+  at: EventPosition,
+  kind: z.literal("erase"),
+  class: Class,
+  position: RowPosition,
+});
 export type Control = z.output<typeof Control>;
 
 export const ControlsPage = answer("ControlsPage", {
@@ -473,3 +503,23 @@ export const CONTRACT_MESSAGES = {
   ControlsRequest,
   ControlsPage,
 } as const;
+
+/**
+ * The most bytes of each message, as its JSON is sent in UTF-8. Both sides
+ * hold it: nothing larger is sent, and a body is read no further.
+ */
+export const MESSAGE_MAX_BYTES: Readonly<Record<keyof typeof CONTRACT_MESSAGES, number>> = {
+  ProductsRequest: 4096,
+  ProductsPage: 1_048_576,
+  GrantsRequest: 2_097_152,
+  GrantsAnswer: 4_194_304,
+  GrantRefusal: 4096,
+  ChecksRequest: 1_048_576,
+  ChecksAnswer: 1_048_576,
+  CurrentRequest: 65_536,
+  CurrentPage: 1_048_576,
+  EventsRequest: 4096,
+  EventsPage: 1_048_576,
+  ControlsRequest: 4096,
+  ControlsPage: 65_536,
+};

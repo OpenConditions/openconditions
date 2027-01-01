@@ -298,7 +298,7 @@ describe("site coverage evidence from OpenConditions", () => {
       {
         collectedAt: "2026-12-30T12:00:00.000Z",
         feeds: [
-          ...["paused", "withdrawn", "recovering", "unused"].map((acquisition) => ({
+          ...["paused", "withdrawn", "recovering", "unused", "received"].map((acquisition) => ({
             id: acquisition,
             domain: "charging",
             acquisition,
@@ -316,6 +316,7 @@ describe("site coverage evidence from OpenConditions", () => {
       ["withdrawn", "update_importers"],
       ["recovering", "resume_instance"],
       ["unused", "change_selection"],
+      ["received", null],
       ["held", "free_storage"],
     ]);
   });

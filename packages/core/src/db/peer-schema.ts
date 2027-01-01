@@ -30,7 +30,7 @@ import { conditionsSchema, geometry, tstz } from "./columns.js";
  * the row binds changing (the source's rights, its epoch) raises
  * `generation`, which voids every answer given before. A closed grant is kept
  * while the peer may still hold what it received under it, to be told of
- * erasures.
+ * erasures, and one asked for again is the same row under another generation.
  */
 export const federationGrant = conditionsSchema.table(
   "federation_grant",
@@ -42,7 +42,7 @@ export const federationGrant = conditionsSchema.table(
     selection: jsonb("selection").notNull(),
     selectionHash: text("selection_hash").notNull(),
     generation: integer("generation").notNull().default(1),
-    /** The source's version when the audience was first given the selection: it is told of no erasure up to it. */
+    /** The source's version when the audience was first given the selection: what was erased by then it never had. */
     sinceVersion: bigint("since_version", { mode: "number" }).notNull(),
     rightsDigest: text("rights_digest").notNull(),
     epoch: uuid("epoch").notNull(),
@@ -52,9 +52,11 @@ export const federationGrant = conditionsSchema.table(
     closedReason: text("closed_reason"),
   },
   (t) => [
-    uniqueIndex("federation_grant_audience_source_id_selection_hash_key")
-      .on(t.audience, t.sourceId, t.selectionHash)
-      .where(sql`${t.closedAt} IS NULL`),
+    unique("federation_grant_audience_source_id_selection_hash_key").on(
+      t.audience,
+      t.sourceId,
+      t.selectionHash,
+    ),
     index("federation_grant_source_id_idx").on(t.sourceId),
     check(
       "federation_grant_closed_check",
@@ -66,13 +68,19 @@ export const federationGrant = conditionsSchema.table(
 );
 
 /**
- * Who a source is read from here, for a source where it was chosen: this
+ * Who speaks for a source here, for a source where it was chosen: this
  * instance's own collection (`origin` null) or one named peer. A source
- * without a row is this instance's own. Every id the source is known by has a
+ * without a row is this instance's own. Whoever speaks for it alone fetches
+ * it and passes it on (`conditions.source_is_own`). Every id the source is known by has a
  * row, under the id it was chosen by (`logical_id`), and all of them change
- * together. `generation` rises with every change: what was received under an
- * earlier one is never shown again. What every instance makes for itself, its
- * crowd's reports and its fused records, can have no row.
+ * together. `generation` rises with every change: what was asked for under an
+ * earlier one lands no more.
+ *
+ * What is shown follows the choice only once the chosen origin has been read
+ * whole: `shown_origin` and `shown_generation` name whose records are shown
+ * until then, each as long as it stands by itself, and equal the choice from
+ * then on (`conditions.source_is_received`). What every instance makes for
+ * itself, its crowd's reports and its fused records, can have no row.
  */
 export const sourceAuthority = conditionsSchema.table(
   "source_authority",
@@ -81,11 +89,18 @@ export const sourceAuthority = conditionsSchema.table(
     logicalId: text("logical_id").notNull(),
     origin: text("origin"),
     generation: bigint("generation", { mode: "number" }).notNull().default(1),
+    shownOrigin: text("shown_origin"),
+    shownGeneration: bigint("shown_generation", { mode: "number" }).notNull().default(0),
     chosenAt: tstz("chosen_at").notNull(),
     chosenBy: text("chosen_by").notNull(),
   },
   (t) => [
     index("source_authority_logical_id_idx").on(t.logicalId),
+    check(
+      "source_authority_shown_check",
+      sql`${t.shownGeneration} <= ${t.generation}
+        AND (${t.shownGeneration} < ${t.generation} OR ${t.shownOrigin} IS NOT DISTINCT FROM ${t.origin})`,
+    ),
     check(
       "source_authority_source_id_check",
       sql.raw(
@@ -138,8 +153,13 @@ export type PeerGrantState = (typeof PEER_GRANT_STATES)[number];
  * `base_version` is the source version the last finished walk covers and
  * `base` the publisher's own note of it. `walk` is the walk under way.
  * `polled_at` is the publisher's last poll of the source, taken over only from
- * an answer the base covers; `states_until` and `records_until` are how long
- * that poll carries a state and any other record, by the publisher's word.
+ * an answer the base covers; `readings_until`, `offers_until` and
+ * `records_until` are how long the source's polls carry its readings, its offers
+ * and anything else, by the publisher's word. An earlier end applies whatever
+ * the answer covers.
+ *
+ * There is one row for what one peer is asked for of one source, open or
+ * closed: asking again after a grant ended goes on in the same row.
  */
 export const peerGrant = conditionsSchema.table(
   "peer_grant",
@@ -167,15 +187,16 @@ export const peerGrant = conditionsSchema.table(
     /** The earliest deadline the last walk stated: what the source's next poll has to renew in time. */
     deadlineAt: tstz("deadline_at"),
     walk: jsonb("walk"),
-    /** Something was received at a version past the base's: a push, or a page read after the walk began. */
-    ahead: boolean("ahead").notNull().default(false),
+    /** The latest version anything was received at: past the base's after a push, or a page read after its walk began. */
+    receivedVersion: bigint("received_version", { mode: "number" }).notNull().default(0),
     /** Positions the publisher extended whose records are not held, by class, asked for by name until it answered for each. */
     missing: jsonb("missing").$type<Record<string, number[]>>().notNull().default(sql`'{}'::jsonb`),
     /** Records of the last finished walk this instance could not take, or its publisher could not send. */
     refused: integer("refused").notNull().default(0),
     polledAt: tstz("polled_at"),
     cadenceSec: integer("cadence_sec").notNull().default(0),
-    statesUntil: tstz("states_until"),
+    readingsUntil: tstz("readings_until"),
+    offersUntil: tstz("offers_until"),
     recordsUntil: tstz("records_until"),
     expiresAt: tstz("expires_at").notNull(),
     /** The last event read, and the last control applied. */
@@ -190,9 +211,11 @@ export const peerGrant = conditionsSchema.table(
     closedAt: tstz("closed_at"),
   },
   (t) => [
-    uniqueIndex("peer_grant_origin_source_id_selection_hash_key")
-      .on(t.origin, t.sourceId, t.selectionHash)
-      .where(sql`${t.state} <> 'closed'`),
+    unique("peer_grant_origin_source_id_selection_hash_key").on(
+      t.origin,
+      t.sourceId,
+      t.selectionHash,
+    ),
     index("peer_grant_source_id_idx").on(t.sourceId),
     check("peer_grant_state_check", sql.raw(enumCheckSql("state", PEER_GRANT_STATES))),
     check("peer_grant_closed_check", sql`(${t.state} = 'closed') = (${t.closedAt} IS NOT NULL)`),
@@ -211,17 +234,17 @@ export const peerGrant = conditionsSchema.table(
 /**
  * What stands in each grant: a record or reading stored once, however many
  * grants of the peer it is in. `item` is the `ref` of the `peer_record` or
- * `peer_series` row, `position` the publisher's place for it, which its ends
- * and renewals name; null for one a push brought ahead of the walk. A
- * deadline the publisher moved without changing the record is kept here,
- * with the version it is from, so a renewal never rewrites a body.
+ * `peer_series` row, `position` the publisher's place for it, which its ends,
+ * renewals and erasures name. A deadline the publisher moved without changing
+ * the record is kept here, with the version it is from, so a renewal never
+ * rewrites a body.
  */
 export const peerMember = conditionsSchema.table(
   "peer_member",
   {
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
     item: bigint("item", { mode: "number" }).notNull(),
-    position: bigint("position", { mode: "number" }),
+    position: bigint("position", { mode: "number" }).notNull(),
     renewedVersion: bigint("renewed_version", { mode: "number" }),
     expiresAt: tstz("expires_at"),
     baseline: integer("baseline").notNull(),
@@ -232,6 +255,31 @@ export const peerMember = conditionsSchema.table(
     uniqueIndex("peer_member_grant_ref_class_position_key").on(t.grantRef, t.class, t.position),
     index("peer_member_class_item_idx").on(t.class, t.item),
     check("peer_member_class_check", sql.raw(enumCheckSql("class", RECORD_CLASSES))),
+  ],
+);
+
+/**
+ * The latest version at which a place of a grant is known to hold nothing of
+ * it: its record ended, left the grant or was erased by then. Whatever says
+ * otherwise and is no newer came late. Kept until a finished walk covers the
+ * version, which says by itself what stands.
+ */
+export const peerMark = conditionsSchema.table(
+  "peer_mark",
+  {
+    grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
+    position: bigint("position", { mode: "number" }).notNull(),
+    version: bigint("version", { mode: "number" }).notNull(),
+    class: text("class").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "peer_mark_pkey", columns: [t.grantRef, t.class, t.position] }),
+    foreignKey({
+      name: "peer_mark_grant_ref_fkey",
+      columns: [t.grantRef],
+      foreignColumns: [peerGrant.ref],
+    }).onDelete("cascade"),
+    check("peer_mark_class_check", sql.raw(enumCheckSql("class", RECORD_CLASSES))),
   ],
 );
 
@@ -363,6 +411,8 @@ export const peerEvent = conditionsSchema.table(
     epoch: uuid("epoch").notNull(),
     version: bigint("version", { mode: "number" }).notNull(),
     ordinal: integer("ordinal").notNull(),
+    /** The record's place among its publisher's rows of the class, which its erasure names. */
+    position: bigint("position", { mode: "number" }).notNull(),
     operation: text("operation").notNull(),
     class: text("class").notNull(),
     recordId: text("record_id").notNull(),

@@ -31,6 +31,18 @@ interface PublicationFacts {
   rejected: number;
 }
 
+/**
+ * When all the parts of a source that state its readings, its offers or
+ * anything else last answered, where that is not the poll itself. Null for
+ * parts of which one has not answered since this process knows of them: what
+ * was known before stands.
+ */
+export interface PartsAnswered {
+  readings?: string | null;
+  offers?: string | null;
+  records?: string | null;
+}
+
 export interface SourceStatusUpdate {
   freshnessWindowSec: number;
   outcome: SourcePollOutcome | "error";
@@ -47,6 +59,8 @@ export interface SourceStatusUpdate {
   payloadHashes?: readonly string[];
   /** The attempt that came to this: the one a success is accepted from. */
   attemptId?: number;
+  /** What of the source the success speaks for; all of it when absent. */
+  answered?: PartsAnswered;
 }
 
 export interface SourceOperationalStatus {
@@ -80,7 +94,9 @@ const iso = (value: Date | string | null): string | undefined =>
  * (`guardEffects`). Network
  * validation and publication advance independently; a local skip renews neither.
  * A success is accepted with the timing its attempt was admitted under, or with
- * none of its facts where no attempt backs it.
+ * none of its facts where no attempt backs it. It carries only what the parts
+ * that answered state (`answered`): a poll of the live states alone says
+ * nothing of the catalogue beside them.
  */
 export async function upsertSourceStatus(
   sql: Sql,
@@ -98,11 +114,25 @@ export async function upsertSourceStatus(
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
 
   const accepted = fresh ? await acceptedTiming(sql, update) : undefined;
+  const { readings, offers, records } = update.answered ?? {};
+  /** The instant of one part with an accepted poll: its own, or as it was when it did not answer. */
+  const part = (column: string, answered: string | null | undefined) => {
+    const held = `conditions.source_status.${column}`;
+    return sql`${sql(column)} = CASE WHEN excluded.accepted_finished_at IS NOT NULL
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN ${
+          answered === null
+            ? sql`COALESCE(${sql.unsafe(held)}, conditions.source_status.accepted_finished_at)`
+            : sql`excluded.${sql(column)}`
+        } ELSE ${sql.unsafe(held)} END`;
+  };
   await sql`
     INSERT INTO conditions.source_status (
       source, last_attempt_at, last_success_at, last_network_success_at,
       freshness_deadline, last_publication_at, publication_revision, last_outcome,
-      accepted_attempt_id, accepted_finished_at, accepted_cadence_sec,
+      accepted_attempt_id, accepted_finished_at, accepted_readings_at, accepted_offers_at,
+      accepted_records_at, accepted_cadence_sec,
       accepted_slowest_cadence_sec, accepted_freshness_window_sec, last_row_count,
       active_event_count,
       last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
@@ -114,7 +144,7 @@ export async function upsertSourceStatus(
       ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome},
       ${accepted?.attemptId ?? null},
       CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
-      ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
+      ${readings ?? null}, ${offers ?? null}, ${records ?? null}, ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
       ${accepted?.freshnessWindowSec ?? null}, ${publication?.rowCount ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
@@ -149,6 +179,9 @@ export async function upsertSourceStatus(
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.accepted_finished_at
         ELSE conditions.source_status.accepted_finished_at END,
+      ${part("accepted_readings_at", readings)},
+      ${part("accepted_offers_at", offers)},
+      ${part("accepted_records_at", records)},
       accepted_cadence_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
         AND (conditions.source_status.last_network_success_at IS NULL
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
@@ -225,6 +258,10 @@ export async function upsertSourceStatus(
         ELSE conditions.source_status.last_error_at END,
       updated_at = now()
   `;
+  // What is shown of a source follows the choice of this instance once all of it was read since.
+  if (accepted !== undefined) {
+    await sql`SELECT conditions.settle_authority(${sourceId}, clock_timestamp())`;
+  }
   // A publication is the shrink tripwire's new baseline: a shrink pending
   // against the last one no longer stands. A not-modified answer restates
   // the last accepted one, which a poll stating a shrink never is.

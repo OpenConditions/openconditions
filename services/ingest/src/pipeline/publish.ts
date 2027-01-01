@@ -57,7 +57,7 @@ import {
 import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
 import type { SessionPublication } from "./session.js";
-import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
+import { type PartsAnswered, type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
 import { retainUnstated } from "./unstated-records.js";
 
 type Sql = postgres.Sql;
@@ -259,6 +259,8 @@ export interface PollIdentity {
   /** The authority the publication commits under. */
   permit: WorkPermit;
   payloadHashes?: readonly string[];
+  /** What of the source it speaks for; all of it when absent. */
+  answered?: PartsAnswered;
 }
 
 interface PublicationInput {
@@ -354,6 +356,7 @@ async function recordPublication(
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),
     ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
+    ...(input.poll.answered ? { answered: input.poll.answered } : {}),
     ...(warning ? { error: warning } : {}),
     publication: counts,
   });
@@ -483,6 +486,7 @@ export async function publishSituations(
       attemptId: input.poll.id,
       ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
+      ...(input.poll.answered ? { answered: input.poll.answered } : {}),
       ...(bulletin
         ? {
             error: `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}`,

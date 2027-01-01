@@ -11,6 +11,7 @@ import {
   EVENTS,
   Exchange,
   expected,
+  FIRST_VERSION,
   FLOW,
   type Instance,
   PARKING,
@@ -158,7 +159,7 @@ describe("what holds now", () => {
     const polled = clock.now;
     clock.advance(600);
     const { answer, due } = await exchange.check();
-    expect(answer.results[0]).toMatchObject({ status: "unchanged", version: 1 });
+    expect(answer.results[0]).toMatchObject({ status: "unchanged", version: FIRST_VERSION });
     expect(due).toEqual([]);
     expect((await exchange.grant(EVENTS)).polled_at?.toISOString()).toBe(polled);
     // The publisher went on being asked; its source did not go on answering.
@@ -380,7 +381,7 @@ describe("a walk", () => {
         await poll(a, EVENTS, clock.now, { situations: all("second") });
       },
     });
-    expect((await exchange.grant(EVENTS)).base_version).toBe(1);
+    expect((await exchange.grant(EVENTS)).base_version).toBe(FIRST_VERSION);
     const next = await exchange.walk(EVENTS);
     expect(next.written).toBe(1);
     await sameAs("situation", EVENTS);
@@ -397,7 +398,7 @@ describe("a walk", () => {
     // The ended rows are purged before the subscriber asked again.
     await publishSources(a.sql, [EVENTS], async (publication) => {
       await publication.tx`DELETE FROM conditions.situation WHERE tombstoned_at IS NOT NULL`;
-      await publication.forget(EVENTS, 2);
+      await publication.forget(EVENTS, FIRST_VERSION + 1);
     });
     const walked = await exchange.walk(EVENTS);
     expect(walked.pages.flatMap((p) => p.intervals.map((i) => i.mode))).toEqual(["whole"]);

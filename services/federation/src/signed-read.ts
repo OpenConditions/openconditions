@@ -1,4 +1,10 @@
-import { FEDERATION_JSON, type InstanceKey, signMessage } from "@openconditions/federation";
+import {
+  type ContractMessage,
+  FEDERATION_JSON,
+  type InstanceKey,
+  MESSAGE_MAX_BYTES,
+  signMessage,
+} from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { headerStrings, type MeteredPeerRouteContext } from "./peer-request.js";
 
@@ -7,16 +13,23 @@ export interface SignedReadContext extends MeteredPeerRouteContext {
   signingKey: () => Promise<InstanceKey>;
 }
 
-/** Sends `message` signed and bound to the request it answers. */
+/**
+ * Sends `message` signed and bound to the request it answers. One larger than
+ * its kind may be is never sent: its receiver would read no further and count
+ * it as a fault.
+ */
 export async function sendSigned(
   ctx: SignedReadContext,
   req: FastifyRequest,
   reply: FastifyReply,
   status: number,
-  message: unknown,
+  message: { type: ContractMessage },
 ) {
-  const key = await ctx.signingKey();
   const body = Buffer.from(JSON.stringify(message));
+  if (body.byteLength > MESSAGE_MAX_BYTES[message.type]) {
+    throw new Error(`a ${message.type} of ${body.byteLength} bytes is larger than one may be`);
+  }
+  const key = await ctx.signingKey();
   const answered = {
     method: req.method,
     url: `${ctx.baseUrl}${req.url}`,

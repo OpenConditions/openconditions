@@ -46,6 +46,8 @@ export const CONTRIBUTIONS_GRANTS = [
     "offer",
     "secrets_key_check",
     "source",
+    "source_authority",
+    "source_evidence",
     "source_poll_attempt",
     "source_status",
   ].map((table) => `table ${table} SELECT`),
@@ -83,6 +85,7 @@ export const FEDERATION_GRANTS = [
     "source_poll_attempt",
     "observation_rollup_progress",
     "event_publication",
+    "source_evidence",
   ].map((table) => `table ${table} SELECT`),
   // Where the publisher's walks end: the last position each class gave out.
   ...["situation", "feature", "offer"].map((cls) => `sequence ${cls}_position_seq SELECT`),
@@ -94,6 +97,7 @@ export const FEDERATION_GRANTS = [
     "federation_grant",
     "peer_grant",
     "peer_member",
+    "peer_mark",
     "peer_record",
     "peer_series",
     "peer_reading",
@@ -146,6 +150,8 @@ export const FEDERATION_GRANTS = [
   ),
   ...[
     "federation_outbox",
+    "federation_erasure",
+    "federation_nonce",
     "federation_peer_key",
     "situation_revision",
     "feature_revision",
@@ -158,6 +164,20 @@ export const FEDERATION_GRANTS = [
   "table federation_outbox TRUNCATE",
   ...["federation_outbox", "situation_revision", "feature_revision", "offer_revision"].map(
     (table) => `column ${table}.snapshot UPDATE`,
+  ),
+  "table federation_erasure TRUNCATE",
+  // The choice of who speaks for a source ends the work admitted to fetch it.
+  ...[
+    "source_id SELECT",
+    "review SELECT",
+    "blocked SELECT",
+    "blocked UPDATE",
+    "generation SELECT",
+    "generation UPDATE",
+    "updated_at UPDATE",
+  ].map((p) => `column source_approval.${p}`),
+  ...["outcome", "finished_at", "error"].map(
+    (column) => `column source_poll_attempt.${column} UPDATE`,
   ),
   "table contributor_receipt SELECT",
   "table contributor_receipt INSERT",
