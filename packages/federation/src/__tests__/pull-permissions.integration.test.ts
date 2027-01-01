@@ -443,7 +443,7 @@ it("keeps the first remaining deadline through partial changes and clears it aft
   await exchange.walk(EVENTS);
   expect(await deadline()).toBe(expiresAt);
   await poll(a, EVENTS, clock.advance(60), { situations: [] });
-  await b.sql`UPDATE conditions.peer_grant SET base=NULL,base_version=NULL`;
+  await b.sql`UPDATE conditions.peer_grant SET state='pending',base=NULL,base_version=NULL`;
   await exchange.walk(EVENTS);
   expect((await visible()).size).toBe(0);
   expect(await deadline()).toBeUndefined();

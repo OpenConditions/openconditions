@@ -318,6 +318,28 @@ async function requireSelections(tx: Tx, origin: string, wanted: readonly Wanted
     );
 }
 
+/** Stop serving grants whose next control request has to wait past its safe limit. */
+export async function suspendPacedGrants(
+  sql: postgres.Sql,
+  origin: string,
+  refs: readonly number[],
+  now: string,
+) {
+  if (!refs.length) return;
+  await sql.begin(async (tx) => {
+    await lockPeer(tx, origin);
+    const rows = await tx<{ ref: number }[]>`
+      SELECT ref::float8 AS ref FROM conditions.peer_grant
+      WHERE origin=${origin} AND state<>'closed' AND ref=ANY(${[...refs]}::bigint[]) ORDER BY ref FOR UPDATE`;
+    await closeGrants(
+      tx,
+      rows.map((row) => row.ref),
+      "paced",
+      now,
+    );
+  });
+}
+
 /** What an instance asks a peer for of one source, with the ids it is known by here. */
 export interface WantedSource {
   selection: Selection;
@@ -456,6 +478,8 @@ export async function takeGrants(
   wanted: readonly WantedSource[],
   answer: GrantsAnswer,
   requestedAtRevision?: number,
+  // A local retry delay can leave a refused selection out of this request.
+  configured: readonly WantedSource[] = wanted,
 ): Promise<GrantOutcome[]> {
   const now = ctx.now();
   const wrong = grantsMismatch(wanted, answer, now);
@@ -541,7 +565,7 @@ export async function takeGrants(
       "not_granted",
       now,
     );
-    await requireSelections(tx, origin, wanted);
+    await requireSelections(tx, origin, configured);
     return outcomes;
   }) as Promise<GrantOutcome[]>;
 }

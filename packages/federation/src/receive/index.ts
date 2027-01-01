@@ -24,6 +24,7 @@ export {
   type Reconciled,
   ReplacedInstallation,
   reconcileGrants,
+  suspendPacedGrants,
   takeChecks,
   takeGrants,
   takeHistory,
