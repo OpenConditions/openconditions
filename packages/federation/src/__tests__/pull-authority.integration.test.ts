@@ -4,12 +4,13 @@ import {
   reconcileFederation,
   rollupObservations,
   syncEventPublication,
+  syncSources,
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Selection } from "../contract/index.js";
+import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch, readOutbox } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
 import { readProducts, requestGrants } from "../publish/index.js";
@@ -39,6 +40,7 @@ import {
   registry,
   shown,
   site,
+  source,
   speed,
   startInstance,
 } from "./pull-fixtures.integration.js";
@@ -560,6 +562,38 @@ describe("the grant", () => {
     expect(taken.filter((outcome) => outcome.status === "taken")).toHaveLength(500);
     await expect(exchange.ask(selections(501, ["incident"]))).rejects.toThrow();
   });
+
+  it("fits the 500 sources with the longest names and terms in one request and one answer", async () => {
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+    const names = Array.from(
+      { length: 500 },
+      (_, i) => `${String(i).padStart(3, "0")}-${"n".repeat(196)}`,
+    );
+    await syncSources(
+      a.sql,
+      names.map((name) =>
+        source(name, {
+          product: "p".repeat(100),
+          operator: "ö".repeat(250),
+          attribution: "a".repeat(6000),
+        }),
+      ) as never,
+    );
+    await a.sql`
+      INSERT INTO conditions.source_publication (source_id, version)
+      SELECT id, 1 FROM conditions.source WHERE active ON CONFLICT DO NOTHING`;
+    const kinds = Array.from({ length: 140 }, (_, i) => `kind-${String(i).padStart(18, "0")}`);
+    const outcomes = await exchange.ask(
+      names.map((name) => ({ source: name, coverage: { situation: "current" }, kinds })),
+    );
+    expect(new Set(outcomes.map((o) => o.status))).toEqual(new Set(["taken"]));
+    const said = exchange.said.at(-1);
+    // More than the one limit there was for every message, and within the one there is for each.
+    expect(bytes(said?.request)).toBeGreaterThan(1_048_576);
+    expect(bytes(said?.request)).toBeLessThanOrEqual(MESSAGE_MAX_BYTES.GrantsRequest);
+    expect(bytes(said?.answer)).toBeGreaterThan(1_048_576);
+    expect(bytes(said?.answer)).toBeLessThanOrEqual(MESSAGE_MAX_BYTES.GrantsAnswer);
+  }, 60_000);
 
   it("lets nothing stand longer than a grant may last, whatever its peer states", async () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("x", clock.now)] });

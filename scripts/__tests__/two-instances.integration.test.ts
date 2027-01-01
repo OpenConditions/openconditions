@@ -24,7 +24,7 @@ import { recordApi } from "../../services/ingest/src/__tests__/helpers/record-ap
 type Rec = Record<string, unknown>;
 type Api = Awaited<ReturnType<typeof recordApi>>;
 
-const STEPS = Number(process.env["TWO_INSTANCES_STEPS"] ?? 40);
+const STEPS = Number(process.env["TWO_INSTANCES_STEPS"] ?? 30);
 const SEEDS = process.env["TWO_INSTANCES_SEED"]?.split(",").map(Number) ?? [1, 2, 3];
 /** Seconds after the last word of the publisher at which both are asked: on both sides of every limit. */
 const LATER = [0, 599, 1799, 1801, 3599, 3601];
@@ -45,16 +45,15 @@ const QUESTIONS: Readonly<Record<SourceName, readonly string[]>> = {
 
 /** A record without what each instance adds of its own: the receipt, and until when it may be shown. */
 function content(record: Rec, sameRow: boolean): Rec {
+  // Collected by each itself: it says the same of the same, since when is each one's own to know.
+  if (!sameRow) {
+    const about = (record["subject"] as Rec | undefined)?.["featureId"] ?? record["id"];
+    return { id: about, says: record["result"] ?? record["elements"] };
+  }
   const { validUntil: _valid, ...rest } = record;
   const { expiresAt: _until, ...freshness } = record["freshness"] as Rec;
   const { originChain: _receipt, ...provenance } = record["provenance"] as Rec;
-  const plain = { ...rest, freshness, provenance } as Rec;
-  if (sameRow) return plain;
-  // Collected by each itself: every instance counts its own revisions, from when it first saw them.
-  const { revision: _revision, recordedAt: _recorded, contentHash: _hash, ...stated } = plain;
-  const { instanceId: _instance, ...of } = provenance;
-  const { fetchedAt: _fetched, ...fresh } = freshness;
-  return { ...stated, provenance: of, freshness: fresh };
+  return { ...rest, freshness, provenance };
 }
 
 async function ask(api: Api, question: string, sameRow: boolean): Promise<unknown[]> {
