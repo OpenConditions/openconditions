@@ -25,14 +25,24 @@ With internet access, ask for the newest one.
 instance check
 ```
 
-For a server without internet access, download `openconditions-importers-<number>.bundle` from the [release page](https://github.com/OpenConditions/openconditions/releases) on another machine. Releases of importers are tagged `importers-<number>`. Carry the file over, copy it into the ingest container and import it.
+For an offline server, fetch the same file on a connected machine. The `importers` branch carries the publisher's current decision, including renewals and withdrawals. A numbered release asset stays as it was on publication day. Its signatures can expire after 60 days and it can miss a withdrawal even before then.
+
+In an empty directory on the connected machine, run
 
 ```bash
-docker compose exec -T ingest sh -c 'cat > /tmp/importers.bundle' < openconditions-importers-12.bundle
-instance import /tmp/importers.bundle
+curl --fail --max-time 600 --max-filesize 587202560 \
+  --output openconditions-importers.bundle \
+  https://raw.githubusercontent.com/OpenConditions/openconditions/importers/openconditions-importers.bundle
 ```
 
-Both commands check the publisher's signatures, the age of the information and every byte of the release before they store it. Nothing is installed yet. An image that carries no trust root refuses releases from outside and says so. Its importers then change only with a new image.
+If you [trust another publisher](#trust-another-publisher), use its configured HTTPS address. If the download fails, discard the file. Otherwise carry it to the offline server. From the directory with your Compose file, copy it into ingest and import it.
+
+```bash
+docker compose exec -T ingest sh -c 'cat > /tmp/importers.bundle' < openconditions-importers.bundle &&
+  instance import /tmp/importers.bundle
+```
+
+Check the publisher, expiry and withdrawals in the result. A withdrawal can arrive without a replacement. Run `instance status --json` and check `trust.offered` and `staged` before choosing a release. Both check and import verify the signatures and the release contents before staging. Neither command installs a release or approves a feed. An image without a trust root refuses outside releases.
 
 If the command reports that the release needs a capability or has not been tested with your version of Core, it leaves the release unstaged. Use a release qualified for this image or [upgrade the service](backup-restore-upgrade.md#upgrading). Ingest still applies any signed withdrawals it received.
 
@@ -56,6 +66,10 @@ instance preview --release previous --downgrade
 
 Apply the command it prints. An importer can only continue from stored state it understands. If a feed has state the older release cannot read, the preview names the feed and a way out, usually to pause that feed first or to install a release in between. Going back to a published release also needs current information on whether its publisher still offers it. Run `instance check` or import a newer bundle if the preview says that this has expired.
 
+If you no longer have the release, [import the current decision](#get-a-release) first. Check that `trust.offered` in `instance status --json` still lists the exact number and digest you need. Download `openconditions-importers-<number>.bundle` from the matching `importers-<number>` tag on the [release page](https://github.com/OpenConditions/openconditions/releases). Copy and import that file the same way. Ingest can use the archived contents under the current decision even if the archive's own timestamp has expired. Check the staged digest and run `instance preview --release staged --downgrade`.
+
+For a restore that takes one file, or if the archive lacks intervening root keys, [prepare a bundle with the current decision](https://github.com/OpenConditions/openconditions/blob/main/docs/importer-publishing.md#prepare-an-older-release-for-offline-use). If the publisher no longer offers that digest, choose another release. Check for [withdrawals](#when-a-release-is-withdrawn) before you proceed.
+
 An ended approval stays ended after going back. [Review the feed again](feeds.md#when-a-feed-needs-another-review).
 
 ## With a new image
@@ -68,7 +82,7 @@ To keep the installed release whatever the image carries, add `--pin` to a previ
 
 A publisher can withdraw a release or a single importer, for instance after finding a security problem. The next `instance check` or import stops the affected feeds at once, even if the same bundle also brings a new release. Within seconds, each running process also ends what runs the withdrawn code and starts it for nothing else, whether that is a poll, the import of roads or a command you run. `instance status` lists the withdrawal with its reason and the feeds as `withdrawn`. Their records stay until they expire.
 
-Install a release without the withdrawn part. Its feeds continue under the approvals they have. Check regularly or subscribe to the repository's releases if you run published importers, because a server learns of a withdrawal only when it checks or imports.
+Install a release without the withdrawn part. Its feeds continue under the approvals they have. Check regularly. For an offline server, bring over the [current branch bundle](#get-a-release) again even when the release number stays the same. A disconnected server can restart with its installed release, but it learns of a withdrawal only when it receives the decision.
 
 ## Trust another publisher
 
