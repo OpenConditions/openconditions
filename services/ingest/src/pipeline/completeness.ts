@@ -81,7 +81,7 @@ export const isReviewed = (
   Object.values(feed.endpoints).some(({ geofa }) => geofa?.qualification !== undefined);
 
 /** Why nothing may be concluded from what the answers of a poll lack, if that is so. */
-export function doubtOf(
+function doubtOf(
   { snapshot }: Pick<CatalogFeed, "snapshot">,
   { truncated }: Pick<Statements, "truncated">,
   incomplete: string | undefined,

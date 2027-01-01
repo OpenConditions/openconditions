@@ -202,6 +202,7 @@ describe("what a host and a reader agree on", () => {
     sourceFormats: ["other"],
     delivery: "generation",
     completeness: { absence: "stated" },
+    cellReach: "circle",
     transient: "restated",
     retention: { raw: "never" },
     coherent: true,

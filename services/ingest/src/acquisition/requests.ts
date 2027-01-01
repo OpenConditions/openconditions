@@ -33,7 +33,7 @@ export interface FeedRequests {
 }
 
 /** The requests of one endpoint, each part as an operator reads it. */
-export type EndpointRequests = { use: string; method: string; from: string[] } & Readonly<
+type EndpointRequests = { use: string; method: string; from: string[] } & Readonly<
   Record<string, unknown>
 >;
 
@@ -65,7 +65,7 @@ export const ENDPOINT_ASKS_NOTHING_BY = {
 } as const satisfies Reasons<FeedEndpoint>;
 
 /** What a slot states that is no part of what its feeds ask for. */
-export const SLOT_ASKS_NOTHING_BY = {
+const SLOT_ASKS_NOTHING_BY = {
   id: "the definition names the format",
   family: "who reads the answers",
   target: "who reads the answers",
