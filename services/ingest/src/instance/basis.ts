@@ -18,6 +18,7 @@ import { readState, type StoredState } from "../acquisition/stored.js";
 import { type ProcessHolder, readProcessHolders } from "../authority/lease.js";
 import { type HeldCredentials, readHeld } from "../credentials/source.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { SOURCE_SCOPE } from "../pipeline/checkpoint.js";
 import { releaseCatalog } from "../releases/catalog.js";
 import { dependenciesOf } from "../releases/dependencies.js";
 import type { Release, ReleaseVoucher } from "../releases/release.js";
@@ -65,6 +66,7 @@ export interface ReleaseView {
 
 /** A state some reader keeps of a source, which whoever reads it next has to understand. */
 export interface KeptState {
+  slot: string;
   sourceId: string;
   version: number;
   asOf: Date;
@@ -219,9 +221,11 @@ export async function readBasis(ctx: InstanceContext, retained?: string): Promis
 }
 
 export async function readKeptStates(sql: Sql): Promise<KeptState[]> {
-  const rows = await sql<{ source_id: string; version: number; as_of: Date }[]>`
-    SELECT source_id, version, as_of FROM conditions.importer_checkpoint ORDER BY source_id`;
-  return rows.map(({ source_id, version, as_of }) => ({
+  const rows = await sql<{ source_id: string; slot: string; version: number; as_of: Date }[]>`
+    SELECT source_id, slot, version, as_of FROM conditions.importer_checkpoint
+    WHERE scope = ${SOURCE_SCOPE} ORDER BY source_id`;
+  return rows.map(({ source_id, slot, version, as_of }) => ({
+    slot,
     sourceId: source_id,
     version,
     asOf: as_of,

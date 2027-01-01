@@ -108,10 +108,14 @@ describe("the last look before a release is installed", () => {
     testRelease(sequence, {
       readers: readers({ geonet: geonetReader(`geonet ${sequence}`, state) }),
     });
-  const keep = (sql: postgres.Sql | postgres.TransactionSql, version: number) => sql`
+  const keep = (
+    sql: postgres.Sql | postgres.TransactionSql,
+    version: number,
+    slot = "hazards/geonet",
+  ) => sql`
     INSERT INTO conditions.importer_checkpoint
-      (source_id, scope, version, revision, as_of, coverage, importer, data)
-    VALUES (${GEONET}, 'source', ${version}, 1, now(), '{}', 'test', 'x')`;
+      (source_id, scope, slot, version, revision, as_of, coverage, importer, data)
+    VALUES (${GEONET}, 'source', ${slot}, ${version}, 1, now(), '{}', 'test', 'x')`;
 
   /** A downgrade whose new reader knows states of version 1 alone. */
   async function downgrading() {
@@ -130,6 +134,17 @@ describe("the last look before a release is installed", () => {
     const decision = await t.apply(back);
     expect(decision.outcome).toBe("refused");
     expect(blockersOf(decision)[0]?.message).toContain(`${GEONET} keeps a state of version 2`);
+    expect(await installed()).toBe(3);
+  });
+
+  it("rejects a state of the expected version committed by a different slot during preflight", async () => {
+    const back = await downgrading();
+    t.ctx.importers = tryingRunner(new Map(), async () => {
+      await keep(t.sql, 1, "hazards/jma-xml");
+    });
+    const decision = await t.apply(back);
+    expect(decision.outcome).toBe("refused");
+    expect(blockersOf(decision)[0]?.message).toMatch(/hazards\/jma-xml.*hazards\/geonet/);
     expect(await installed()).toBe(3);
   });
 

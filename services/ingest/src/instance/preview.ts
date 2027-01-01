@@ -28,6 +28,7 @@ import type { CredentialGap } from "../credentials/source.js";
 import { domainOf, factsOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
 import { AUXILIARY, slotMismatch } from "../importers/registry.js";
+import { wrongSlot } from "../pipeline/checkpoint.js";
 import { partsOf } from "../releases/dependencies.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
@@ -847,6 +848,9 @@ function feedBlockers(
     }
   }
 
+  const previous = new Map(
+    installed?.catalog.feeds.map((feed) => [feed.id, slotKey(feed.domain, feed.format)]),
+  );
   const back = new Map<string, Blocker>();
   for (const feed of concerned) {
     const slot = slotKey(feed.domain, feed.format);
@@ -863,8 +867,19 @@ function feedBlockers(
       });
     }
     const state = stateOf(target, slot);
-    const current = stateOf(installed, slot);
-    if (newlyInstalled && state && current && !current.reads.includes(state.version)) {
+    const oldSlot = previous.get(feed.id);
+    const current = oldSlot && stateOf(installed, oldSlot);
+    if (!state || !current) continue;
+    if (oldSlot !== slot) {
+      // A retained state has its own forward check below. Even the first write must permit rollback.
+      if (!kept.some((s) => s.sourceId === feed.id && s.slot !== slot))
+        blockers.push({
+          code: "no_way_back",
+          feed: feed.id,
+          message: `${feed.id} would write a state for ${slot}, which the previous reader for ${oldSlot} cannot use`,
+          remedy: `keep ${oldSlot} or give ${slot} a new feed id`,
+        });
+    } else if (newlyInstalled && !current.reads.includes(state.version)) {
       back.set(slot, {
         code: "no_way_back",
         feed: feed.id,
@@ -888,9 +903,20 @@ export function unreadableStates(
   { target, concerned }: Pick<Prepared, "target" | "concerned">,
 ): Blocker[] {
   return concerned.flatMap((feed): Blocker[] => {
-    const state = stateOf(target, slotKey(feed.domain, feed.format));
+    const slot = slotKey(feed.domain, feed.format);
+    const state = stateOf(target, slot);
     const held = kept.find(({ sourceId }) => sourceId === feed.id);
-    if (held === undefined || state === undefined || state.reads.includes(held.version)) return [];
+    if (!held || !state) return [];
+    if (held.slot !== slot)
+      return [
+        {
+          code: "state_unreadable",
+          feed: feed.id,
+          message: wrongSlot(feed.id, held.slot, slot),
+          remedy: `keep ${held.slot} or give ${slot} a new feed id`,
+        },
+      ];
+    if (state.reads.includes(held.version)) return [];
     return [
       {
         code: "state_unreadable",

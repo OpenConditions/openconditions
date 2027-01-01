@@ -16,7 +16,13 @@ import { type DecodeResult, decode } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import { type Acquired, acquire } from "../importers/plan.js";
 import { rawTierFor } from "../raw/tiers.js";
-import { advanceCheckpoint, assertCurrent, type Checkpoint, readCheckpoint } from "./checkpoint.js";
+import {
+  advanceCheckpoint,
+  assertCurrent,
+  type Checkpoint,
+  readCheckpoint,
+  wrongSlot,
+} from "./checkpoint.js";
 import { endpointUrls } from "./facts.js";
 import { PollSteps } from "./poll-steps.js";
 import { finishPoll } from "./run-finish.js";
@@ -122,12 +128,14 @@ export async function runSession(
     return failAttemptStage(stage, src, credentials, start, recordStatus, err);
   };
 
+  const key = slotKey(src.domain, slot.id);
   let poll: SessionPoll;
   let port: AcquisitionPort;
   let facts: Facts;
   let acquired: Acquired;
   try {
     const held = slot.state && (await readCheckpoint(deps.sql, src.id));
+    if (held && held.slot !== key) throw new Error(wrongSlot(src.id, held.slot, key));
     if (held && Date.parse(attempt.at) < Date.parse(held.asOf)) {
       throw new Error(`${src.id}: a poll of ${attempt.at} cannot follow one of ${held.asOf}`);
     }
@@ -135,7 +143,7 @@ export async function runSession(
     poll = { src, acquisition, deps, attempt, held, retained };
     checks?.before?.(poll);
     if (acquisition.sharedBudget && checks?.port === undefined) {
-      throw new Error(`${slotKey(src.domain, slot.id)}: nothing here pays for its requests`);
+      throw new Error(`${key}: nothing here pays for its requests`);
     }
     port = checks?.port?.(poll, signal) ?? ownPort(poll, signal);
     facts = {
@@ -193,6 +201,7 @@ export async function runSession(
             await advanceCheckpoint(tx, src.id, {
               base: held,
               ...state,
+              slot: key,
               asOf: attempt.at,
               coverage: checked?.coverage ?? {},
               importer: acquired.importer.digest,

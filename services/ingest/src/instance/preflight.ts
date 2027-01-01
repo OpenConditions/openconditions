@@ -9,8 +9,8 @@ import { shareRole } from "../authority/lock-order.js";
 import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
 import { auxiliaryMismatch, slotMismatch } from "../importers/registry.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { wrongSlot } from "../pipeline/checkpoint.js";
 import type { Release } from "../releases/release.js";
-
 import { readKeptStates } from "./basis.js";
 import { type Prepared, roleFeeds } from "./preview.js";
 
@@ -83,6 +83,7 @@ export async function checkRole(
     const artifact = artifactFor(manifest.artifacts, reader.family);
     const state = artifact.slots.find((s) => s.slot === slot)?.state;
     const held = kept.find((s) => s.sourceId === id);
+    if (held && state && held.slot !== slot) return wrongSlot(id, held.slot, slot);
     if (held && state && !state.reads.includes(held.version))
       return `${id} keeps a state of version ${held.version} which this reader cannot use`;
   }
