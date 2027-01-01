@@ -1,7 +1,11 @@
 import type { CredentialEnv } from "@openconditions/core/server";
-import type { CatalogFeed, CredentialValues } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  type CredentialValues,
+  credentialField,
+} from "@openconditions/ingest-framework";
 import type postgres from "postgres";
-import { deploymentSet } from "./deployment.js";
+import { configuredSetting, deploymentSet } from "./deployment.js";
 import { feedLogin, feedSecrets, type ReadCredential, serves } from "./requirements.js";
 import { type CredentialKeeper, openField, readSets, type StoredSet, setDigest } from "./sets.js";
 
@@ -151,6 +155,33 @@ function accountValues(
 const outlived = ({ refreshIssuedAt }: GrantStanding, ttlSec: number | undefined, now: Date) =>
   ttlSec !== undefined && refreshIssuedAt.getTime() + ttlSec * 1000 <= now.getTime();
 
+/** Resolve the client before there is a login, or all the fields of a poll in one pass. */
+export function fieldsFor(
+  context: CredentialContext,
+  feed: CatalogFeed,
+  held: HeldCredentials,
+  use: "login" | "poll",
+): { values: CredentialValues } | { gap: CredentialGap } {
+  const values: Record<string, string> = {};
+  const client = feed.auth?.kind === "oauth2-authorization-code" ? feed.auth.clientId : undefined;
+  // A public client in a group of settings can have a fixed deployment override.
+  if (client && feed.settingRefs?.includes(client)) {
+    const { account, field } = credentialField(feed.parentSourceId ?? feed.id, client);
+    const name = `${account}.${field}`;
+    const { value, problem } = configuredSetting(context.env, name);
+    if (problem) return { gap: gap("deployment", [name], problem) };
+    if (value !== undefined) values[name] = value;
+  }
+  const secrets = feedSecrets(feed).filter(({ ref }) => use === "poll" || ref === client);
+  for (const account of new Set(secrets.map((secret) => secret.account))) {
+    const asked = secrets.filter((secret) => secret.account === account);
+    const found = accountValues(context, account, asked, held.sets.get(account));
+    if ("gap" in found) return found;
+    Object.assign(values, found.values);
+  }
+  return { values: Object.freeze(values) };
+}
+
 /** What a feed's work would go by now, each account's from one place, or why it has nothing to go by. */
 export function valuesFor(
   context: CredentialContext,
@@ -158,14 +189,8 @@ export function valuesFor(
   held: HeldCredentials,
   now: Date = new Date(),
 ): { values: CredentialValues } | { gap: CredentialGap } {
-  const values: Record<string, string> = {};
-  const secrets = feedSecrets(feed);
-  for (const account of new Set(secrets.map((secret) => secret.account))) {
-    const asked = secrets.filter((secret) => secret.account === account);
-    const found = accountValues(context, account, asked, held.sets.get(account));
-    if ("gap" in found) return found;
-    Object.assign(values, found.values);
-  }
+  const resolved = fieldsFor(context, feed, held, "poll");
+  if ("gap" in resolved) return resolved;
   const login = feedLogin(feed);
   if (login !== undefined) {
     const set = held.sets.get(login);
@@ -188,7 +213,7 @@ export function valuesFor(
       return { gap: gap("login", [login], `the account ${login} ${why}: log in again`) };
     }
   }
-  return { values: Object.freeze(values) };
+  return resolved;
 }
 
 /** Why a feed cannot be asked for now; undefined when nothing keeps it. */

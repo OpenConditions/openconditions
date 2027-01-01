@@ -51,6 +51,15 @@ export function deploymentSet(env: CredentialEnv, account: string): DeploymentSe
 /** The variable a deployment may set for a credential; undefined where the image knows none. */
 export const variableOf = (name: string): string | undefined => SECRET_VARIABLES[name];
 
+/** An explicit deployment setting. Invalid input must not select a different OAuth client. */
+export function configuredSetting(
+  env: CredentialEnv,
+  name: string,
+): { value?: string; problem?: string } {
+  const variable = SETTING_VARIABLES[name];
+  return variable === undefined ? {} : read(env, variable);
+}
+
 /** An instance setting (a base URL, no secret): what the deployment sets, else its declared default. */
 export function deploymentSetting(
   env: CredentialEnv,
@@ -61,8 +70,7 @@ export function deploymentSetting(
     const grant = managedInterpreters(env);
     if (grant !== undefined) return grant.join(",") || "http://127.0.0.1:1";
   }
-  const variable = SETTING_VARIABLES[name];
-  return variable === undefined ? fallback : (read(env, variable).value ?? fallback);
+  return configuredSetting(env, name).value ?? fallback;
 }
 
 /**

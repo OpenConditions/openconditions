@@ -30,7 +30,12 @@ import {
   setDigest,
   writeSet,
 } from "../credentials/sets.js";
-import { type CredentialContext, type CredentialGap, valuesFor } from "../credentials/source.js";
+import {
+  type CredentialContext,
+  type CredentialGap,
+  fieldsFor,
+  valuesFor,
+} from "../credentials/source.js";
 import { writeGrant } from "../oauth-grants.js";
 import { commandWork } from "../ops/command-work.js";
 import { type Basis, type InstanceContext, readBasis } from "./basis.js";
@@ -493,14 +498,12 @@ function loginOf(
   if (feed === undefined) {
     throw new InvalidChange(`${account} is no account one logs in to: enter its credentials`);
   }
-  const provisioned = deploymentSet(ctx.env, account).values;
-  const names = Object.fromEntries(
-    Object.entries(provisioned).map(([field, value]) => [`${account}.${field}`, value]),
-  );
+  const resolved = fieldsFor(ctx, feed, basis.credentials, "login");
+  if ("gap" in resolved) throw new InvalidChange(resolved.gap.message);
   return {
     feed,
     request: (fetchFn) => {
-      const request = feedGrantRequest(feed, fetchFn, names);
+      const request = feedGrantRequest(feed, fetchFn, resolved.values);
       if (request === undefined) throw new InvalidChange(`${account} is no account one logs in to`);
       return request;
     },

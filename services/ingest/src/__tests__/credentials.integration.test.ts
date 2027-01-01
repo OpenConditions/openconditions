@@ -1,4 +1,5 @@
 import { SecretsKey } from "@openconditions/core/server";
+import { feedGrantRequest } from "@openconditions/ingest-framework";
 import { StaleRevisionError } from "@openconditions/storage";
 import { dumpHolds, dumpTable } from "@openconditions/test-database";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +11,7 @@ import { credentialSource } from "../credentials/source.js";
 import { readBasis } from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { readRoleView } from "../instance/view.js";
+import { createOAuthGrants } from "../oauth-grants.js";
 import { admitWork, testAuthority } from "./helpers/authority.js";
 import { IRVE, type TestInstance, testInstance, testRelease, WHO } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles, LOGGED_IN, LOGIN, TOKEN_URL } from "./helpers/keyed.js";
@@ -491,6 +493,92 @@ describe("a login", () => {
       refresh_token: TOKENS.refresh,
       expires_in: 3600,
     });
+
+  // A group with a non-defaulted field is an account even when the client has a default.
+  const clients = (account: string, fallback: boolean) => {
+    const files = keyedFiles();
+    const path = "feeds/credentials.jsonc";
+    const declarations = JSON.parse(files[path]!);
+    declarations.credentials[LOGIN] = {
+      client_id: { title: "Client", ...(fallback ? { default: "fallback" } : {}) },
+      extra: { title: "Optional", optional: true },
+    };
+    files[path] = JSON.stringify(declarations);
+    return Object.fromEntries(
+      Object.entries(files).map(([path, text]) => [path, text.replaceAll(LOGIN, account)]),
+    );
+  };
+
+  it.each([false, true])(
+    "uses the managed client for login, exchange and refresh (default %s)",
+    async (fallback) => {
+      t = await keyed(clients(LOGIN, fallback));
+      await set({ client_id: "managed-client" }, undefined, LOGIN);
+      const asked = provider(granted);
+      const { url, login } = await t.operations.beginLogin(LOGIN);
+      expect(new URL(url).searchParams.get("client_id")).toBe("managed-client");
+      await t.operations.completeLogin({
+        ...WHO,
+        account: LOGIN,
+        login,
+        answer: "code",
+        access: "same",
+      });
+      await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
+      const request = feedGrantRequest(
+        await feedOf(LOGGED_IN),
+        t.ctx.fetch!,
+        await held(LOGGED_IN),
+      )!;
+      await createOAuthGrants(t.sql, t.ctx.secretsKey).accessToken(request);
+      expect(asked.map((body) => [body.get("grant_type"), body.get("client_id")])).toEqual([
+        ["authorization_code", "managed-client"],
+        ["refresh_token", "managed-client"],
+      ]);
+    },
+  );
+
+  it("refuses a missing, conflicting or revoked client before login and import", async () => {
+    const account = "tw-tdx";
+    t = await keyed(clients(account, false));
+    const asked = provider(granted);
+    const refuses = async (why: RegExp) => {
+      await expect(t.operations.beginLogin(account)).rejects.toThrow(why);
+      await expect(
+        t.operations.importGrant({ ...WHO, account, refreshToken: "test", access: "same" }),
+      ).rejects.toThrow(why);
+      await expect(held(LOGGED_IN)).rejects.toThrow(why);
+      expect(asked).toHaveLength(0);
+    };
+    await refuses(/missing credential/);
+    await set({ client_id: "managed-client" }, undefined, account);
+    t.ctx.env["TW_TDX_CLIENT_ID"] = "deployed-client";
+    await refuses(/entered here and others/);
+    delete t.ctx.env["TW_TDX_CLIENT_ID"];
+    await t.operations.revokeCredentials({ ...WHO, account });
+    await refuses(/revoked/);
+  });
+
+  it("uses a deployment override of a public client consistently", async () => {
+    const files = Object.fromEntries(
+      Object.entries(keyedFiles()).map(([path, text]) => [
+        path,
+        text.replaceAll(LOGIN, "eumetsat"),
+      ]),
+    );
+    t = await keyed(files);
+    t.ctx.env["EUMETSAT_CLIENT_ID"] = "public-override";
+    const asked = provider(granted);
+    const { url, login } = await t.operations.beginLogin("eumetsat");
+    expect(new URL(url).searchParams.get("client_id")).toBe("public-override");
+    await t.operations.completeLogin({ ...WHO, account: "eumetsat", login, answer: "code" });
+    const request = feedGrantRequest(await feedOf(LOGGED_IN), t.ctx.fetch!, await held(LOGGED_IN))!;
+    expect(request.clientId).toBe("public-override");
+    expect(asked[0]?.get("client_id")).toBe(request.clientId);
+    t.ctx.env["EUMETSAT_CLIENT_ID_FILE"] = "/nowhere/client";
+    await expect(t.operations.beginLogin("eumetsat")).rejects.toThrow(/both set/);
+    await expect(held(LOGGED_IN)).rejects.toMatchObject({ gap: { reason: "deployment" } });
+  });
 
   it("is begun without a trace, ended by what the provider showed, and told without a token", async () => {
     t = await keyed();
