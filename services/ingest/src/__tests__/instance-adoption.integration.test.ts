@@ -13,6 +13,7 @@ import {
   type TestInstance,
   testInstance,
   testRelease,
+  tryingRunner,
   WHO,
 } from "./helpers/instance.js";
 
@@ -149,6 +150,28 @@ it.each(["primary", "heavy"] as const)(
     });
   },
 );
+
+it("a process whose host cannot hold an importer works for no feed, and says what it takes", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  t = await testInstance({
+    image: testRelease(1, { readers: readers({ irve: irveReader("never tried") }) }),
+  });
+  await t.approve(IRVE, MINETUR);
+  const process = await following();
+  const why = "importers need Linux 5.9 or later";
+  t.ctx.importers = tryingRunner(new Map([["charging/irve", why]]));
+  // No other reader is tried: where the image's own cannot be held, none can.
+  t.ctx.image = t.placed(
+    testRelease(1, { readers: readers({ irve: irveReader("never tried either") }) }),
+  );
+  await t.operations.pause([MINETUR], true, WHO);
+  await process.renewed();
+  expect(process.view().plan.bulk).toEqual([]);
+  expect(process.adopted.at(-1)?.report.halted).toContain(why);
+  expect(error.mock.calls.flat().join("\n")).toContain(why);
+  t.ctx.importers = tryingRunner();
+  expect((await readRoleView(t.ctx, "primary")).report.halted).toBeUndefined();
+});
 
 it("a process of another version leaves out what it would read otherwise, and nothing else", async () => {
   t = await testInstance();

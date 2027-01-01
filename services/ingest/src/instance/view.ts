@@ -62,11 +62,25 @@ async function problemOf(
 }
 
 /**
+ * Why this host can hold no reader; undefined where it can. Asked of one of the
+ * image's own, which ran when that was built: what keeps it from running now is the
+ * host, and no feed's reader would fare better.
+ */
+async function hostProblem({ image, importers }: InstanceContext): Promise<string | undefined> {
+  const own = image.manifest.artifacts.find(({ target }) => target === "node");
+  if (own === undefined || ran.has(own.digest)) return undefined;
+  const problem = await tryRelease(importers, image, [own.family]);
+  if (problem === undefined) ran.add(own.digest);
+  return problem && `no importer can run on this host: ${problem}`;
+}
+
+/**
  * Reads what is committed and takes up what of it this process can work by. A
  * feed is left out, and reported, when its reader does not run here, when that
  * was built against another description of its format than this version of the
  * service has, or when this version reads it otherwise than it was approved; the
- * rest goes on. Without a release that it can read the process works for no feed.
+ * rest goes on. Without a release that it can read, or on a host that holds no
+ * reader, the process works for no feed.
  */
 export async function readRoleView(ctx: InstanceContext, role: IngestRole): Promise<RoleView> {
   const basis = await readBasis(ctx);
@@ -78,7 +92,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
   const halted =
     installed === undefined
       ? (basis.unreadable ?? "no importer release is installed yet")
-      : undefined;
+      : await hostProblem(ctx);
   const selection = selectUnder(ctx, role, view, configuration, basis);
   const none = (approval: Approval): Approval => ({ ...approval, review: null, delegated: false });
   const approvals = new Map(

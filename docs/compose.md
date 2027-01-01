@@ -7,7 +7,7 @@ description: Configure a standalone instance with bundled or external PostGIS, s
 
 **Check the ingest image before you start.** The 0.12.0 image lacks `dist/bootstrap.js` and `dist/instance.js`, which these files require. Without configuration it polls every feed. Both Compose ingest services refuse to start without the `instance` command, even when you supply the database. If the [Compose files](https://github.com/OpenConditions/openconditions/tree/main/deploy/compose) still pin 0.12.0, [run one feed from source](getting-started.md). For Compose, use both files from a [release](https://github.com/OpenConditions/openconditions/releases) that includes the command and [check its images](#checking-the-deployment).
 
-Use Linux amd64 with Docker Compose 2.24 or later. A standalone instance needs ingest and PostgreSQL with PostGIS. The example runs both and sets an `8g` memory limit for ingest. Leave room for PostgreSQL and the host. For a database you already manage, follow [the external setup](#a-database-of-your-own). For a map, see [OpenMapX](openmapx.md).
+Use Linux amd64 with kernel 5.9 or later and Docker Compose 2.24 or later. Check the kernel with `uname -r` on the host. Older ones, such as the 5.4 kernel Ubuntu 20.04 came with and those of many NAS systems, [run no importer](#if-no-importer-runs). A standalone instance needs ingest and PostgreSQL with PostGIS. The example runs both and sets an `8g` memory limit for ingest. Leave room for PostgreSQL and the host. For a database you already manage, follow [the external setup](#a-database-of-your-own). For a map, see [OpenMapX](openmapx.md).
 
 ## First start
 
@@ -34,7 +34,7 @@ curl -fsS http://127.0.0.1:4100/status
 
 Compose waits for PostGIS to accept TCP connections, then `bootstrap` [prepares the database](database-migrations.md#preparing-a-standalone-database) and exits. Ingest creates the tables and starts the API. If setup fails, run `docker compose logs bootstrap ingest`, correct the settings and retry.
 
-Look for `status: ok`. The instance contacts no publisher yet. Now review the feeds you want, for example Finnish road events.
+Look for `status: ok` without `"importers": "halted"`, which means that [no importer runs](#if-no-importer-runs). The instance contacts no publisher yet. Now review the feeds you want, for example Finnish road events.
 
 ```bash
 instance() { docker compose exec ingest node dist/instance.js "$@"; }
@@ -44,6 +44,12 @@ instance preview --approve fi-digitraffic-events
 Check the terms and requests it shows. To accept them, run the `instance apply` command it prints with your reason. The feed is polled without a restart. [Check its first poll](feeds.md#check-the-result). A healthy API can still have no records. The database keeps the approval across restarts and updates. [Review again](feeds.md#when-a-feed-needs-another-review) when `instance status` asks for it.
 
 Once the instance does what you want, [save its setup](backup-restore-upgrade.md#save-the-setup). That small file brings back your approvals, credentials and identity if you lose the database.
+
+### If no importer runs
+
+Ingest starts one importer when it starts and checks with the kernel that it is contained. If that fails, `GET /status` adds `"importers": "halted"` and `instance status` prints the reason as `halted`. Ingest then asks no publisher and keeps serving what is stored. It stays healthy, because restarting it would not help.
+
+`importers need Linux 5.9 or later` asks for a newer kernel on the Docker host. An earlier one cannot say whether an importer is under a filter of its own, and ingest runs none it cannot check. Update the host and start ingest again. For any other reason, check that the container's security options allow seccomp filters and that the image is complete.
 
 ## A database of your own
 

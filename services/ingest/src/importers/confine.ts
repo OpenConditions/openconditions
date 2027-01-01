@@ -98,18 +98,30 @@ export function nodeUnfit(
 }
 
 /**
- * Throws unless the kernel, asked about a process, says that it can gain no
- * privilege and is under a system call filter more than this one is.
+ * What is missing for a process to be held, from what the kernel says of it and of
+ * this one in `/proc/<pid>/status`: it can gain no privilege, and is under one
+ * system call filter more than this one.
  */
+export function unfiltered(child: string, host: string): string | undefined {
+  const field = (status: string, name: string) => {
+    const value = new RegExp(`^${name}:\\s*(\\d+)$`, "m").exec(status)?.[1];
+    return value === undefined ? undefined : Number(value);
+  };
+  const [filters, own] = [child, host].map((status) => field(status, "Seccomp_filters"));
+  // Older kernels say whether there is any, and a container has one on everything in it already.
+  if (filters === undefined || own === undefined) {
+    return "cannot be seen to be contained: importers need Linux 5.9 or later, whose kernel says how many system call filters a process is under";
+  }
+  return field(child, "NoNewPrivs") === 1 && filters > own
+    ? undefined
+    : "runs without the containment it names";
+}
+
+/** Throws unless the kernel says that a process is held; see {@link unfiltered}. */
 export async function assertFiltered(pid: number | undefined): Promise<void> {
-  const [child, host] = await Promise.all(
+  const [child = "", host = ""] = await Promise.all(
     [String(pid), "self"].map((of) => readFile(`/proc/${of}/status`, "utf8")),
   );
-  const field = (status: string | undefined, name: string) =>
-    Number(new RegExp(`^${name}:\\s*(\\d+)$`, "m").exec(status ?? "")?.[1]);
-  // A container has a filter on everything in it already: the reader's is one more.
-  const own = field(child, "Seccomp_filters") > field(host, "Seccomp_filters");
-  if (field(child, "NoNewPrivs") !== 1 || !own) {
-    throw new Error("runs without the containment it names");
-  }
+  const problem = unfiltered(child, host);
+  if (problem !== undefined) throw new Error(problem);
 }

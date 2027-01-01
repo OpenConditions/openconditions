@@ -17,7 +17,7 @@ import {
   releaseArtifacts,
 } from "../importers/artifacts.js";
 import { ImporterChild, ImporterError } from "../importers/child-process.js";
-import { confine, nodeUnfit } from "../importers/confine.js";
+import { confine, nodeUnfit, unfiltered } from "../importers/confine.js";
 import { decode, factsFor } from "../importers/decode.js";
 import { importerMemoryMb, isLarge, LARGE_BYTES, laneLayout, laneOf } from "../importers/lanes.js";
 import { SLOTS } from "../importers/registry.js";
@@ -383,6 +383,32 @@ describe("a reader on Linux", { timeout: 60_000 }, () => {
       }
     },
   );
+});
+
+describe("what the kernel says of a reader", () => {
+  const status = (fields: Record<string, number>) =>
+    Object.entries({ Uid: 1001, ...fields })
+      .map(([name, value]) => `${name}:\t${value}\n`)
+      .join("");
+  const host = status({ NoNewPrivs: 0, Seccomp: 2, Seccomp_filters: 1 });
+
+  it("has to be one filter more than the service is under, and no way to gain a privilege", () => {
+    const reader = { NoNewPrivs: 1, Seccomp: 2, Seccomp_filters: 2 };
+    expect(unfiltered(status(reader), host)).toBeUndefined();
+    for (const less of [{ NoNewPrivs: 0 }, { Seccomp_filters: 1 }, { Seccomp_filters: 0 }]) {
+      expect(unfiltered(status({ ...reader, ...less }), host)).toBe(
+        "runs without the containment it names",
+      );
+    }
+  });
+
+  it("is nothing before Linux 5.9, which is refused as such", () => {
+    // Docker's own filter is on both, so the mode alone proves nothing of the reader's.
+    const old = status({ NoNewPrivs: 1, Seccomp: 2 });
+    expect(unfiltered(old, status({ NoNewPrivs: 0, Seccomp: 2 }))).toMatch(
+      /importers need Linux 5\.9 or later/,
+    );
+  });
 });
 
 describe("a runtime that cannot keep a reader from the network", () => {

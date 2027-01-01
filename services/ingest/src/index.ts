@@ -241,6 +241,7 @@ async function boot() {
     standby: () => standby,
     handover: timeoutMs > 0,
     recovering: () => view.held,
+    halted: () => view.report.halted !== undefined,
   });
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
