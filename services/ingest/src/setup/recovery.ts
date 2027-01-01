@@ -42,13 +42,22 @@ async function holdUncertain(
     const limits = Object.values(feed.endpoints).map(({ timeoutSec = 0 }) => timeoutSec * 1000);
     return (Math.max(timeoutMs, ...limits) + SETTLE_MS) / 1000;
   });
+  // A read counts against a quota kept beside it; a poll has none, and waits for the day to end.
+  const daily = feeds.map(
+    ({ accessMode, requestLimits }) =>
+      accessMode !== "on_demand" && requestLimits?.perDay !== undefined,
+  );
   // As a request of the lost installation that may still be on its way; no work of the source starts over it.
   await tx`
     INSERT INTO conditions.dispatch_reservation
       (source_id, scope, attempt_id, role, incarnation, generation, host, reserved_at, clear_at)
     SELECT f.id, 'source', 0, 'operator', 0, 0, 'before the restore', clock_timestamp(),
-           clock_timestamp() + make_interval(secs => f.secs)
-      FROM unnest(${feeds.map(({ id }) => id)}::text[], ${clearAfterSec}::float8[]) AS f (id, secs)`;
+           GREATEST(clock_timestamp() + make_interval(secs => f.secs),
+                    CASE WHEN f.daily THEN
+                      (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day')
+                        AT TIME ZONE 'UTC' END)
+      FROM unnest(${feeds.map(({ id }) => id)}::text[], ${clearAfterSec}::float8[],
+                  ${daily}::boolean[]) AS f (id, secs, daily)`;
   const limited = feeds.filter(
     ({ accessMode, requestLimits: { perMinute, perDay } = {} }) =>
       accessMode === "on_demand" && (perMinute ?? perDay) !== undefined,

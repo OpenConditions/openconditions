@@ -227,7 +227,9 @@ function restored(
     return rows.map((row) => ({
       ...row,
       generation: advanced(row, "generation"),
-      blocked: row["review"] === null ? null : "recovering",
+      // Why it served nothing can be told again only once it was read.
+      blocked:
+        row["review"] === null ? null : row["blocked"] === "unused" ? "unused" : "recovering",
     }));
   }
   if (name === "origins") {
