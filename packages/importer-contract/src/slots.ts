@@ -171,6 +171,9 @@ export interface AcquisitionDescriptor {
 /**
  * The messages of a rolling bulletin the host keeps between polls and has
  * decoded with the new ones, since the bulletin names no predecessor itself.
+ * Each states its id as a word of its own and its clocks as instants with their
+ * offsets, by which the host holds the reader to them. One still in force is
+ * taken back only where another message names it, or one it builds on.
  */
 export interface MessageWindowDescriptor {
   /** The endpoint role whose messages these are. */

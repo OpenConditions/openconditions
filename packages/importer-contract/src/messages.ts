@@ -142,7 +142,10 @@ export const receiptSchema = z.strictObject({
 
 export type Receipt = z.infer<typeof receiptSchema>;
 
-/** What a reader says of an answer it read whole. */
+/**
+ * What a reader says of an answer it read whole. The answer has to have it as a
+ * word of its own, a clock as an instant with its offset: the host looks.
+ */
 export const readAnswerSchema = z.strictObject({
   /** The answer's place among the receipts of the round. */
   receipt: count,

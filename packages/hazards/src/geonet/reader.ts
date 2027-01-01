@@ -272,9 +272,13 @@ export function parseGeonet(
   const add = (solution: GeonetSolution) =>
     solutions.set(solution.id, geonetAddSolution(candidates, solution, at));
   for (const { solution } of Object.values(revisions)) if (solution) add(solution);
+  const listed = new Set<string>();
   for (const answer of answers) {
-    if (answer.operation === "window" && answer.status === 200)
-      for (const solution of geonetSolutions(bodyOf(answer))) add(solution);
+    if (answer.operation !== "window" || answer.status !== 200) continue;
+    for (const solution of geonetSolutions(bodyOf(answer))) {
+      add(solution);
+      listed.add(solution.id);
+    }
   }
   const previous = revisionsOf(ctx);
   const histories = byItem("history");
@@ -285,7 +289,8 @@ export function parseGeonet(
     if (answer.status === 204) {
       const solution = solutions.get(id);
       if (solution) revisions[id] = { ...revisions[id], solution };
-      if (solution && solution.type !== "earthquake") ended.push(id);
+      // One only an earlier poll read as something else ended then.
+      if (solution && solution.type !== "earthquake" && listed.has(id)) ended.push(id);
       continue;
     }
     const detail = detailOf(answer);

@@ -453,7 +453,8 @@ export async function publishSituations(
     if (window && bulletin) {
       if (summary.rejected.length > 0)
         throw new Error("bulletin: a rejected record refuses all of its messages");
-      const held = await suppressedRecords(tx, src.id, bulletin, ids);
+      const of = { stated: ids, now: input.now };
+      const held = await suppressedRecords(tx, src.id, window, bulletin, of);
       await tombstoneRecords(publication, src.id, "situation", held, "withdrawn", context, summary);
       summary.counts.situation.withdrawn += held.length;
       await storeWindow(tx, src.id, window.messages, input.now);

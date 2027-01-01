@@ -4,6 +4,7 @@ import type { BulletinMessage, CatalogFeed } from "@openconditions/ingest-framew
 import { sourceRecordId } from "@openconditions/model";
 import { RAW_FORBIDDEN } from "@openconditions/storage";
 import type postgres from "postgres";
+import { wordsOf } from "../importers/operations.js";
 
 /** One message as it is kept between polls. */
 export interface KeptMessage {
@@ -16,8 +17,8 @@ export interface KeptMessage {
 export interface MessageWindow {
   messages: KeptMessage[];
   parseBodies: Buffer[];
-  /** The digests of its messages, which its records are named after. */
-  known: ReadonlySet<string>;
+  /** Each message with the id it is filed under, by the digest its records are named after. */
+  known: ReadonlyMap<string, { identifier: string; body: Buffer }>;
   baseline: string;
   decisionVersion: string;
 }
@@ -102,17 +103,15 @@ export async function openWindow(
   const kept = [...messages.values()];
   if (messages.size > limits.messages || kept.reduce((n, m) => n + sizeOf(m), 0) > limits.bytes)
     throw new Error("bulletin: durable budget exceeded");
-  const parseBodies = new Map([...messages].map(([digest, { body }]) => [digest, body]));
-  for (const { body } of bulletin) parseBodies.set(digestOf(body), body);
-  if (
-    parseBodies.size > limits.messages ||
-    [...parseBodies.values()].reduce((n, b) => n + b.length, 0) > limits.bytes
-  )
+  const known = new Map<string, { identifier: string; body: Buffer }>(messages);
+  for (const { id, body } of bulletin) known.set(digestOf(body), { identifier: id, body });
+  const parseBodies = [...known.values()].map(({ body }) => body);
+  if (known.size > limits.messages || parseBodies.reduce((n, b) => n + b.length, 0) > limits.bytes)
     throw new Error("bulletin: decode budget exceeded");
   return {
     messages: kept,
-    parseBodies: [...parseBodies.values()],
-    known: new Set(parseBodies.keys()),
+    parseBodies,
+    known,
     baseline: fingerprint(rows),
     decisionVersion: decision[0]?.version ?? "absent",
   };
@@ -180,18 +179,56 @@ export async function storeDecision(
 
 /**
  * The live records a decision takes back: those named after a suppressed
- * message, or after one of its parts, that this poll does not state.
+ * message, or after one of its parts, that this poll does not state. Past its
+ * own end a record needs no reason. Before it, another message has to name the
+ * one it was made from, or one that builds on: the throw keeps every record.
  */
 export async function suppressedRecords(
   tx: postgres.TransactionSql,
   sourceId: string,
-  { suppress }: NonNullable<OutputFacts["bulletin"]>,
-  stated: readonly string[],
+  window: Pick<MessageWindow, "known">,
+  { suppress }: Pick<NonNullable<OutputFacts["bulletin"]>, "suppress">,
+  { stated, now }: { stated: readonly string[]; now: string },
 ): Promise<string[]> {
-  const ids = suppress.map((digest) => sourceRecordId("situation", sourceId, digest));
-  const rows = await tx<{ id: string }[]>`
-    SELECT t.id FROM conditions.situation t
+  const digests = new Map(
+    suppress.map((digest) => [sourceRecordId("situation", sourceId, digest), digest]),
+  );
+  const rows = await tx<{ id: string; message: string; in_force: boolean }[]>`
+    SELECT t.id, split_part(t.id, '#', 1) AS message,
+           t.expires_at IS NULL OR t.expires_at > ${now}::timestamptz AS in_force
+      FROM conditions.situation t
      WHERE t.source_id = ${sourceId} AND t.tombstoned_at IS NULL AND NOT t.id = ANY(${[...stated]}::text[])
-       AND split_part(t.id, '#', 1) = ANY(${ids}::text[])`;
+       AND split_part(t.id, '#', 1) = ANY(${[...digests.keys()]}::text[])`;
+  const inForce = rows.flatMap((row) => (row.in_force ? (digests.get(row.message) ?? []) : []));
+  if (inForce.length > 0) {
+    const names = namesIn(window);
+    const unnamed = inForce.find((digest) => !isNamed(digest, names));
+    if (unnamed !== undefined)
+      throw new Error(`bulletin: the decision takes back ${unnamed}, which no other message names`);
+  }
   return rows.map(({ id }) => id);
+}
+
+/** Which messages of a window name which others, by digest; two with one id name neither the other. */
+function namesIn({ known }: Pick<MessageWindow, "known">): ReadonlyMap<string, readonly string[]> {
+  const byId = new Map<string, string[]>();
+  for (const [digest, { identifier }] of known)
+    byId.set(identifier, [...(byId.get(identifier) ?? []), digest]);
+  return new Map(
+    [...known].map(([digest, { identifier, body }]) => [
+      digest,
+      [...wordsOf(body)].flatMap((word) => (word === identifier ? [] : (byId.get(word) ?? []))),
+    ]),
+  );
+}
+
+/** Whether another message names this one, or one outside what it builds on names any of that. */
+function isNamed(digest: string, names: ReadonlyMap<string, readonly string[]>): boolean {
+  const basis = new Set([digest]);
+  for (const message of basis) for (const named of names.get(message) ?? []) basis.add(named);
+  return [...names].some(
+    ([other, named]) =>
+      (other !== digest && named.includes(digest)) ||
+      (!basis.has(other) && named.some((message) => basis.has(message))),
+  );
 }

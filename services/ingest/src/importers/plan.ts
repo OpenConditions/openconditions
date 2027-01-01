@@ -12,6 +12,7 @@ import { ImporterError } from "./child-process.js";
 import { assertReads, factsFor, type HeldState, limitsOf, sha256, stateInput } from "./decode.js";
 import {
   type Answered,
+  assertSaid,
   Operations,
   type PlannedAnswer,
   type PlannedRequest,
@@ -158,7 +159,7 @@ export async function acquire(runner: ImporterRunner, request: AcquireRequest): 
   throw new Error(`${acquisition.name}: the plan does not end within ${acquisition.rounds} rounds`);
 }
 
-/** Notes what the reader said of each answer of its round. */
+/** Notes what the reader said of each answer of its round, which the answer has to say itself. */
 function judge(
   round: readonly Answered[],
   read: readonly ReadAnswer[] | undefined,
@@ -170,6 +171,7 @@ function judge(
     if (answer === undefined || answer.read !== undefined) {
       throw new Error(`the plan speaks of answer ${said.receipt}, which its round did not give it`);
     }
+    assertSaid(said, answer.body);
     answer.read = said;
   }
 }

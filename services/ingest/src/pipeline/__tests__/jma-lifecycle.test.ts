@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   type JmaLifecycle,
@@ -117,6 +118,82 @@ describe("a proposed JMA state", () => {
       native: { ...warned.native, products: { other: first.report } },
     };
     expect(() => check(undefined, refiled, [first.answer])).toThrow("under another unit");
+  });
+
+  it("says of a new report only what its document says", () => {
+    const shaken = sent(quake, "VXSE52", 1);
+    const before = lifecycle(undefined, [shaken.report], false);
+    const [unit] = Object.keys(before.native.products);
+    const newer = sent(quake, "VXSE52", 2);
+    const claim = (over: Partial<JmaReport>) => () => {
+      const products = { [unit!]: { ...newer.report, ...over } };
+      check(before, { ...before, native: { products, areas: {} } }, [newer.answer]);
+    };
+    expect(claim({})).not.toThrow();
+    // Each would take the earthquake off the map, or keep its real end from it.
+    expect(claim({ cancelled: true })).toThrow("alters the cancelled of");
+    expect(claim({ operational: false })).toThrow("alters the operational of");
+    expect(claim({ validAt: "2026-11-09T11:00:00Z" })).toThrow("alters the validAt of");
+    expect(claim({ controlAt: "2026-11-09T11:59:00Z" })).toThrow("alters the controlAt of");
+    expect(claim({ eventId: "20261109110000" })).toThrow("alters the eventId of");
+  });
+
+  it("is not moved by a drill", () => {
+    const shaken = sent(quake, "VXSE52", 1);
+    const before = lifecycle(undefined, [shaken.report], false);
+    const [unit] = Object.keys(before.native.products);
+    const drill = sent(quake.replace(/<Status>[^<]+</, "<Status>訓練<"), "VXSE52", 2);
+    const body = Buffer.from(String(drill.answer.body).replace("通常", "訓練"));
+    const report = { ...drill.report, operational: false, nativeXml: String(body) };
+    const next = { ...before, native: { products: { [unit!]: report }, areas: {} } };
+    expect(() => check(before, next, [{ ...drill.answer, body }])).toThrow("holds a drill");
+  });
+
+  it("ends an area's warning only in the words of its report", () => {
+    const newer = lifecycle(warned, [second.report]);
+    const [key, area] = Object.entries(newer.native.areas)[0]!;
+    const claim =
+      (over: Partial<typeof area>, as = key) =>
+      () => {
+        const { [key]: _was, ...others } = newer.native.areas;
+        const areas = { ...others, [as]: { ...area, ...over } };
+        check(warned, { ...newer, native: { ...newer.native, areas } }, [second.answer]);
+      };
+    expect(claim({})).not.toThrow();
+    expect(claim({ ended: !area.ended })).toThrow("against what its report says");
+    const released = { ...area.warning, code: "00", status: "解除" };
+    expect(claim({ warning: released, ended: true })).toThrow("alters what is said of");
+    const elsewhere = { ...area.warning, area: "999999" };
+    expect(claim({ warning: elsewhere })).toThrow("under another area");
+  });
+
+  it("withholds a unit only for a report it received", () => {
+    const controlAt = second.report.controlAt;
+    const hash = createHash("sha256").update(second.report.nativeXml).digest("hex");
+    const [unit] = Object.keys(warned.native.products);
+    const claim =
+      (over: object, key = unit!) =>
+      () =>
+        check(warned, { ...warned, withheld: { [key]: { controlAt, hash, ...over } } }, [
+          second.answer,
+        ]);
+    expect(claim({})).not.toThrow();
+    expect(claim({ hash: "x" })).toThrow("was not received");
+    expect(claim({ controlAt: "2026-11-10T00:00:00Z" })).toThrow("was not received");
+    expect(claim({}, "other")).toThrow("was not received");
+  });
+
+  it("is refused with a clock that cannot be compared", () => {
+    for (const over of [{ controlAt: "soon" }, { validAt: "2026-02-30T00:00:00Z" }]) {
+      const [unit, report] = Object.entries(warned.native.products)[0]!;
+      const products = { [unit]: { ...report, ...over } };
+      const broken = { ...warned, native: { ...warned.native, products } };
+      expect(() => check(undefined, broken, [first.answer]), JSON.stringify(over)).toThrow(
+        "Invalid input",
+      );
+    }
+    const withheld = { ...warned, withheld: { unit: { controlAt: "", hash: "x" } } };
+    expect(() => check(withheld, warned)).toThrow("Invalid input");
   });
 
   it("keeps an earthquake's cancellation until its reports are past the horizon", () => {

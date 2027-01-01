@@ -247,6 +247,14 @@ describe("a session nothing in the service knows by name", () => {
     expect((await state())?.polls).toEqual([minute(1), minute(2), minute(62)]);
   });
 
+  it("ends nothing that only its state names", async () => {
+    await session(1, ANSWER);
+    const before = await state();
+    const result = await session(2, { ...ANSWER, recall: true });
+    expect(result.error).toContain("is ended without an answer that names it");
+    expect(await state()).toEqual(before);
+  });
+
   it("advances no state past a record that cannot be stored", async () => {
     await session(1, ANSWER);
     const before = await state();

@@ -274,16 +274,19 @@ async function recordsInForce(
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** An empty answer is no statement: what ends a record names it. */
+/**
+ * An empty answer is no statement: what ends a record names it in this very
+ * poll. What the state has ended, ended when the state was accepted.
+ */
 function checkEnded(
   src: CatalogFeed,
   slot: SlotDescriptor,
   ended: readonly string[],
   { operations }: Acquired,
 ): void {
-  const origins = [...Object.keys(slot.operations ?? {}), "state"];
+  const answers = Object.keys(slot.operations ?? {});
   for (const id of ended) {
-    if (!operations.occurs(id, literal(id), origins)) {
+    if (!operations.occurs(id, literal(id), answers)) {
       throw new Error(`${src.id}: ${id} is ended without an answer that names it`);
     }
   }

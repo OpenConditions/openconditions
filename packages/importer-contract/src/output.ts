@@ -173,7 +173,8 @@ export const outputFactsSchema = z.strictObject({
     .optional(),
   /**
    * The publisher's ids of records it has explicitly ended or taken back. The
-   * host ends them only where an answer it holds names them.
+   * host ends them only where an answer of this very poll names them: an id the
+   * state has ended was ended when the state was accepted.
    */
   ended: z.array(z.string().min(1).max(256)).max(65_536).optional(),
   /** Source records the decode could not use (a station with no usable position). */

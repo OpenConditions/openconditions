@@ -16,6 +16,7 @@ export type Misdeed =
   | "endless"
   | "gap"
   | "refuse"
+  | "misquote"
   | "hang"
   | "forget-state"
   | "other-version";
@@ -84,6 +85,9 @@ export function ledger(state: { version: number; reads: number[] }): Importer {
           const whole = window(at - 72 * HOUR, at);
           if (round === 1)
             return { operations: [{ operation: "recent", arguments: {} }], progress };
+          if (misdeed === "misquote") {
+            return { finish: true, read: [{ receipt: 0, publishedAt: iso(at + HOUR) }] };
+          }
           if (misdeed === "endless") {
             return { operations: [window(at - round * 1000, at)], progress };
           }
@@ -134,9 +138,18 @@ export function ledger(state: { version: number; reads: number[] }): Importer {
           const version = misdeed === "other-version" ? state.version + 1 : state.version;
           const told = (ctx.answers ?? []).map(
             ({ body }) =>
-              JSON.parse(String(body ?? "{}")) as { quakes?: string[]; ended?: string[] },
+              JSON.parse(String(body ?? "{}")) as {
+                quakes?: string[];
+                ended?: string[];
+                /** Ends what only the state names. */
+                recall?: true;
+              },
           );
-          const ended = [...new Set(told.flatMap((answer) => answer.ended ?? []))];
+          const ended = [
+            ...new Set(
+              told.flatMap((answer) => (answer.recall ? held.polls : (answer.ended ?? []))),
+            ),
+          ];
           const quakes = [...new Set(told.flatMap((answer) => answer.quakes ?? []))];
           return {
             ...emptyParseOutput(),

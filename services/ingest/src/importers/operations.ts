@@ -1,8 +1,9 @@
-import type {
-  ArgumentDescriptor,
-  PlannedOperation,
-  ReadAnswer,
-  Receipt,
+import {
+  type ArgumentDescriptor,
+  instantMs,
+  type PlannedOperation,
+  type ReadAnswer,
+  type Receipt,
 } from "@openconditions/importer-contract";
 import type { RequestPlan, RequestTemplate } from "../acquisition/requests.js";
 
@@ -217,4 +218,26 @@ export function receiptsOf(
       fetchedAt,
     };
   });
+}
+
+/** The words of an answer: what stands between white space, markup, quotes and commas. */
+export const wordsOf = (body: Buffer): ReadonlySet<string> =>
+  new Set(body.toString("utf8").split(/[\s<>"',]+/));
+
+/** Throws unless an answer itself has the id and the clocks a reader says it has. */
+export function assertSaid(
+  { id, publishedAt, expiresAt }: ReadAnswer,
+  body: Buffer = Buffer.alloc(0),
+): void {
+  const clocks = [publishedAt, expiresAt].filter((at) => at !== undefined);
+  if (id === undefined && clocks.length === 0) return;
+  const words = wordsOf(body);
+  if (id !== undefined && !words.has(id)) {
+    throw new Error(`the plan files an answer as ${id}, which it does not say`);
+  }
+  const stated = new Set([...words].map(instantMs));
+  const stray = clocks.find((at) => !stated.has(instantMs(at)));
+  if (stray !== undefined) {
+    throw new Error(`the plan gives an answer the clock ${stray}, which it does not say`);
+  }
 }
