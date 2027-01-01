@@ -1,6 +1,7 @@
 import { sha256Hex } from "@openconditions/model";
 import { advanceInstanceRevision, isLockTimeout } from "@openconditions/storage";
 import type postgres from "postgres";
+import { LAST_ORDINAL } from "../contract/messages.js";
 
 type Tx = postgres.TransactionSql;
 
@@ -38,37 +39,108 @@ interface Work {
 
 type Counts = { events: number; members: number; records: number };
 
+/** An erased event by its primary key, as the scan found it. */
+interface ErasedEvent {
+  grant_ref: string;
+  history_revision: string;
+  dependency_revision: string;
+  epoch: string;
+  version: string;
+  ordinal: number;
+  class: string;
+  received_at: Date;
+  /** Null for one that stays. */
+  why: "gone" | "refers" | null;
+}
+
 /** Walk the primary key, including obsolete history and dependency
  * generations. Limit the keys examined before reading any signed bodies. */
 async function history(tx: Tx, work: Work, batch: number, counts: Counts) {
   const [grant, revision, dependency, epoch, version, ordinal] = work.after_event?.length
     ? work.after_event
     : FIRST_EVENT;
-  const [row] = await tx<{ cursor: EventCursor | null; scanned: number; removed: number }[]>`
-    WITH page AS MATERIALIZED (
-      SELECT e.ctid AS place, grant_ref, history_revision, dependency_revision, epoch, version, ordinal,
-             e.record_id, e.record
-        FROM conditions.peer_event e
-       WHERE grant_ref = ANY(ARRAY(SELECT ref FROM conditions.peer_grant WHERE origin = ${work.origin}))
-         AND (grant_ref,history_revision,dependency_revision,epoch,version,ordinal) >
-             (${grant}::bigint,${revision}::bigint,${dependency}::bigint,${epoch}::uuid,
-              ${version}::bigint,${ordinal}::int)
-       ORDER BY grant_ref,history_revision,dependency_revision,epoch,version,ordinal
-       LIMIT ${batch}
-    ), removed AS (
-      DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
-        SELECT place FROM page
-         WHERE conditions.peer_event_erased(${work.digests}::text[],${work.origin},record_id,record)))
-      RETURNING 1
+  const page = await tx<ErasedEvent[]>`
+    SELECT e.grant_ref::text, e.history_revision::text, e.dependency_revision::text, e.epoch::text,
+           e.version::text, e.ordinal, e.class, e.received_at,
+           CASE WHEN NOT conditions.peer_event_erased(${work.digests}::text[],${work.origin},e.record_id,e.record)
+                THEN NULL
+                WHEN e.journalled_at < conditions.trusted_now() - interval '37 days'
+                  OR conditions.peer_event_gone(${work.digests}::text[],${work.origin},e.record_id,e.record)
+                THEN 'gone' ELSE 'refers' END AS why
+      FROM (
+        SELECT * FROM conditions.peer_event
+         WHERE grant_ref = ANY(ARRAY(SELECT ref FROM conditions.peer_grant WHERE origin = ${work.origin}))
+           AND (grant_ref,history_revision,dependency_revision,epoch,version,ordinal) >
+               (${grant}::bigint,${revision}::bigint,${dependency}::bigint,${epoch}::uuid,
+                ${version}::bigint,${ordinal}::int)
+         ORDER BY grant_ref,history_revision,dependency_revision,epoch,version,ordinal
+         LIMIT ${batch}
+      ) e
+     ORDER BY e.grant_ref,e.history_revision,e.dependency_revision,e.epoch,e.version,e.ordinal`;
+  const erased = page.filter((event) => event.why !== null);
+  await askAgain(
+    tx,
+    erased.filter((event) => event.why === "refers"),
+  );
+  if (erased.length) {
+    const removed = await tx`
+      DELETE FROM conditions.peer_event e
+       USING jsonb_to_recordset(${JSON.stringify(erased)}::text::jsonb)
+         AS p(grant_ref bigint, history_revision bigint, dependency_revision bigint, epoch uuid,
+              version bigint, ordinal integer)
+       WHERE e.grant_ref = p.grant_ref AND e.history_revision = p.history_revision
+         AND e.dependency_revision = p.dependency_revision AND e.epoch = p.epoch
+         AND e.version = p.version AND e.ordinal = p.ordinal`;
+    counts.events += removed.count;
+  }
+  const last = page.at(-1);
+  work.after_event =
+    page.length < batch || last === undefined
+      ? []
+      : [
+          last.grant_ref,
+          last.history_revision,
+          last.dependency_revision,
+          last.epoch,
+          last.version,
+          String(last.ordinal),
+        ];
+}
+
+/** An event whose body only referred to an erased record is still its
+ * holder's. Its publisher tells it again at the same place, without the
+ * reference. Note each place as a gap in the commit that drops the body, and
+ * have the grant read its events again from before the first of them.
+ * Takes the grants before any event is deleted, as whoever closes one does. */
+async function askAgain(tx: Tx, events: readonly ErasedEvent[]) {
+  if (!events.length) return;
+  const refs = [...new Set(events.map((event) => event.grant_ref))];
+  await tx`SELECT 1 FROM conditions.peer_grant WHERE ref = ANY(${refs}::bigint[]) ORDER BY ref FOR UPDATE`;
+  // A history or a generation of references already given up is read anew anyway.
+  await tx`
+    WITH lost AS (
+      SELECT e.*, CASE WHEN e.ordinal > 0 THEN e.version ELSE e.version - 1 END AS after_version,
+             CASE WHEN e.ordinal > 0 THEN e.ordinal - 1 ELSE ${LAST_ORDINAL}::integer END AS after_ordinal
+        FROM jsonb_to_recordset(${JSON.stringify(events)}::text::jsonb)
+          AS e(grant_ref bigint, history_revision bigint, dependency_revision bigint, epoch uuid,
+               version bigint, ordinal integer, class text, received_at timestamptz)
+        JOIN conditions.peer_grant g ON g.ref = e.grant_ref AND g.epoch = e.epoch
+         AND g.history_revision = e.history_revision
+         AND e.dependency_revision IN (0, g.dependency_revision)
+    ), noted AS (
+      INSERT INTO conditions.peer_event_gap
+        (grant_ref, history_revision, epoch, after_version, after_ordinal, through_version,
+         through_ordinal, reason, class, noted_at)
+      SELECT grant_ref, history_revision, epoch, after_version, after_ordinal, version,
+             ordinal, 'refused', class, received_at FROM lost
+      ON CONFLICT DO NOTHING
     )
-    SELECT (SELECT count(*)::int FROM page) AS scanned, (SELECT count(*)::int FROM removed) AS removed,
-      (SELECT ARRAY[grant_ref::text, history_revision::text, dependency_revision::text, epoch::text,
-                    version::text, ordinal::text] FROM page
-        ORDER BY grant_ref DESC,history_revision DESC,dependency_revision DESC,epoch DESC,version DESC,ordinal DESC
-        LIMIT 1) AS cursor`;
-  if (!row) throw new Error("Missing peer history scan");
-  counts.events += row.removed;
-  work.after_event = row.scanned < batch ? [] : row.cursor;
+    UPDATE conditions.peer_grant g
+       SET event_version = f.after_version, event_ordinal = f.after_ordinal
+      FROM (SELECT DISTINCT ON (grant_ref) grant_ref, after_version, after_ordinal FROM lost
+             ORDER BY grant_ref, after_version, after_ordinal) f
+     WHERE g.ref = f.grant_ref
+       AND (g.event_version, g.event_ordinal) > (f.after_version, f.after_ordinal)`;
 }
 
 /** Membership fanout has its own cap. Never delete a shared body until

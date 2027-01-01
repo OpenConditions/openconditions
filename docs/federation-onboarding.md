@@ -233,7 +233,7 @@ A webhook needs a bounded filter. Subscriptions last 30 days. Hourly upkeep crea
 
 The [read API](api.md) includes received records beside your own. In SQL, use the functions `conditions.peer_situations(now())`, `peer_features(now())`, `peer_offers(now())` and `peer_readings(now())`. They check the grant, the chosen origin, the record's deadline and your local policy under every alias. The default is display for the operator. Name another use as the second argument, as in `conditions.peer_readings(now(), 'alerts')`, when you read for that use. For public display use a third argument, as in `conditions.peer_features(now(), 'display', 'share')`. The `peer_` tables also contain records that no longer apply. Keep direct table access for administration.
 
-For history, use `conditions.peer_events(now())` and `conditions.peer_event_gaps(now())` with the same optional use and purpose. Order events by `grant_ref`, `version` and `ordinal`. Give history readers permission to execute these functions and keep the underlying tables private. Events require permission to retain history and expire after 37 days.
+For history, use `conditions.peer_events(now())` and `conditions.peer_event_gaps(now())` with the same optional use and purpose. Order events by `grant_ref`, `version` and `ordinal`. Give history readers permission to execute these functions and keep the underlying tables private. Events require permission to retain history and expire after 37 days. A gap with the reason `refused` marks an event that this instance didn't keep. After an erasure it can also mark an event of another record that referred to the erased one. That gap covers just the one event and closes once the publisher has supplied it without the reference.
 
 ## When a peer falls behind
 

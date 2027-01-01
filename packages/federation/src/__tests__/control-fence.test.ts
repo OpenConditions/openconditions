@@ -1,8 +1,8 @@
-import { schemaVersions } from "@openconditions/model";
+import { schemaVersions, sha256Hex } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import type postgres from "postgres";
 import { expect, it } from "vitest";
-import { DisposalPending } from "../receive/disposal.js";
+import { DisposalPending, disposeBatch } from "../receive/disposal.js";
 import { landWithErasures } from "../receive/erasures.js";
 import { type HeldGrant, stillHeld, takeChecks } from "../receive/grants.js";
 import { itemSource, landEventsPage, type PageContext } from "../receive/landing.js";
@@ -279,3 +279,199 @@ it("keeps a pushed record out until the last erasure was read", async () => {
   expect(waiting).toEqual({ landed: { landed: 0, unused: 1, skipped: [] }, writes: [] });
   expect((await pushUnder({}, entry)).landed).toMatchObject({ landed: 1 });
 });
+
+const erasedId = `oc:situation:${change.sourceId}:erased`;
+
+/**
+ * Lands an events page with two events of other records: one refers to a
+ * record that was erased, the other ends one. `noted` says whether the first
+ * was refused for it before.
+ */
+async function landReferring(over: Record<string, unknown>, noted: boolean) {
+  const grant = {
+    ...asked,
+    origin: "a.example.org",
+    source_id: change!.sourceId,
+    authority_generation: 1,
+    terms: { projection: "public", rights: { digest: "a".repeat(32) } },
+    selection: { source: change!.sourceId, coverage: { situation: "events" } },
+    keep_events: true,
+    event_version: 90,
+    event_ordinal: 4,
+    history_revision: 1,
+    dependency_revision: 1,
+  } as unknown as HeldGrant;
+  const head = {
+    class: "situation" as const,
+    revision: 1,
+    journalledAt: now(),
+  };
+  const request = {
+    type: "EventsRequest",
+    protocol: "0.4",
+    origin: grant.origin,
+    audience: "b.example.org",
+    grant: grant.grant_id,
+    generation: grant.generation,
+    epoch: grant.epoch,
+    after: { version: 90, ordinal: 4 },
+  } as const;
+  const page = {
+    ...request,
+    type: "EventsPage" as const,
+    history: { epoch: "publisher", startedAt: now() },
+    source: grant.source_id,
+    through: { version: 99, ordinal: 2_147_483_647 },
+    events: [
+      {
+        ...head,
+        at: { version: 95, ordinal: 2 },
+        position: change!.position,
+        id: change!.recordId,
+        operation: "update",
+        record: { ...change!.record, ...over },
+      },
+      {
+        ...head,
+        at: { version: 97, ordinal: 1 },
+        position: 7,
+        id: `oc:situation:${change!.sourceId}:ended`,
+        operation: "delete",
+        reason: "cancelled",
+      },
+    ],
+    gaps: [],
+    more: false,
+  };
+  const stored: unknown[] = [];
+  const gaps: unknown[] = [];
+  let cursor: unknown;
+  const answer = (text: string, values: unknown[]): unknown[] => {
+    const rows = () => JSON.parse(values.find((v) => String(v).startsWith("[")) as string);
+    if (text.includes("conditions.source_authority"))
+      return [{ source_id: grant.source_id, origin: grant.origin, generation: 1 }];
+    if (text.includes("AS disposing")) return [{ disposing: false }];
+    if (text.includes("peer_instance_id = ''")) return [];
+    if (text.includes("record_id_hash AS digest") && text.includes("SELECT"))
+      return [{ digest: sha256Hex(erasedId) }];
+    if (text.includes("INSERT INTO conditions.peer_event\n")) stored.push(...rows());
+    if (text.includes("INSERT INTO conditions.peer_event_gap")) {
+      gaps.push(...rows());
+      return noted ? [] : rows().map((r: { version: number; ordinal: number }) => ({ ...r }));
+    }
+    if (text.includes("UPDATE conditions.peer_grant")) cursor = values.slice(0, 2);
+    return [{}];
+  };
+  const tx = Object.assign(
+    async (text: TemplateStringsArray, ...values: unknown[]) => answer(text.join("?"), values),
+    {
+      unsafe: async (text: string, values: unknown[] = []) =>
+        text.includes("FOR UPDATE")
+          ? [
+              {
+                ...grant,
+                state: "current",
+                expires_at: new Date("2026-10-02"),
+                controls_pending: false,
+              },
+            ]
+          : answer(text, values),
+    },
+  );
+  const ctx = {
+    now,
+    registry: productionRegistry(),
+    localInstanceId: request.audience,
+    peerVersions: schemaVersions(productionRegistry()),
+    sql: { begin: async (run: (tx: unknown) => Promise<unknown>) => run(tx) },
+  } as unknown as PageContext;
+  const landed = await landEventsPage(ctx, grant, request, page as never);
+  return {
+    landed,
+    stored: stored.map((e) => (e as { id: string }).id.split(":").at(-1)),
+    gaps,
+    cursor,
+  };
+}
+const refersTo = (id: string) => ({
+  relations: [{ ref: { class: "situation", id }, relation: "related" }],
+});
+
+it("asks once more for an event refused only for its reference to an erased record", async () => {
+  const first = await landReferring(refersTo(erasedId), false);
+  expect(first.landed).toMatchObject({ status: "landed", events: 1, gaps: 1, refused: [] });
+  expect(first.stored).toEqual(["ended"]);
+  expect(first.gaps).toMatchObject([
+    { after_version: 95, after_ordinal: 1, version: 95, ordinal: 2, class: "situation" },
+  ]);
+  expect(first.cursor).toEqual([95, 1]);
+  // It came back as it was: the gap stands and the rest of the history goes on.
+  const second = await landReferring(refersTo(erasedId), true);
+  expect(second.cursor).toEqual([99, 2_147_483_647]);
+});
+
+it("notes no gap for an event that goes with the erased record", async () => {
+  const provenance = change.record!["provenance"] as object;
+  const { landed, stored, gaps, cursor } = await landReferring(
+    {
+      provenance: {
+        ...provenance,
+        derivedFrom: {
+          records: [{ class: "situation", id: erasedId }],
+          method: "test",
+          version: "1",
+        },
+      },
+    },
+    false,
+  );
+  expect(landed).toMatchObject({ status: "landed", refused: [] });
+  expect({ stored, gaps, cursor }).toEqual({
+    stored: ["ended"],
+    gaps: [],
+    cursor: [99, 2_147_483_647],
+  });
+});
+
+it.each([
+  ["refers", ["lock grants", "note and rewind", "delete events"]],
+  ["gone", ["delete events"]],
+  [null, []],
+] as const)(
+  "disposes of an event that is %s without holding up more than it must",
+  async (why, done) => {
+    const steps: string[] = [];
+    const event = {
+      grant_ref: "1",
+      history_revision: "1",
+      dependency_revision: "1",
+      epoch: "00000000-0000-0000-0000-000000000000",
+      version: "95",
+      ordinal: 2,
+      class: "situation",
+      received_at: new Date(now()),
+      why,
+    };
+    const work = { origin: "a.example.org", revision: "1", digests: [], after_event: null };
+    let kept: unknown;
+    const tx = Object.assign(
+      (text: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = text.join("?");
+        if (sql.includes("SELECT w.*")) return Promise.resolve([{ ...work, after_record: null }]);
+        if (sql.includes("AS why")) return Promise.resolve([event]);
+        if (sql.includes("FROM conditions.peer_grant WHERE ref = ANY")) steps.push("lock grants");
+        if (sql.includes("WITH lost")) steps.push("note and rewind");
+        if (sql.includes("DELETE FROM conditions.peer_event e")) steps.push("delete events");
+        if (sql.includes("UPDATE conditions.peer_erasure")) [kept] = values;
+        return Promise.resolve(Object.assign([], { count: 1 }));
+      },
+      { json: (value: unknown) => value },
+    );
+    const sql = { begin: (run: (tx: unknown) => Promise<unknown>) => run(tx) };
+    const counts = await disposeBatch(sql as unknown as postgres.Sql, undefined, { batch: 1 });
+    expect(steps).toEqual(done);
+    expect(counts).toEqual({ events: why === null ? 0 : 1, members: 0, records: 0 });
+    // The next batch goes on behind the last event looked at, whatever became of it.
+    expect(kept).toEqual(["1", "1", "1", event.epoch, "95", "2"]);
+  },
+);

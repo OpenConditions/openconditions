@@ -710,9 +710,9 @@ CREATE FUNCTION "conditions".peer_shown(
            ELSE '{}'::jsonb END
 $$;
 --> statement-breakpoint
--- A signed body cannot be redacted. Match the same ids as admission,
--- including the unabridged id of a reading and the id of a bodyless end.
-CREATE FUNCTION "conditions".peer_names_erased(digests text[], id text, body jsonb)
+-- What is gone with an erased record: the record itself, a reading or an offer
+-- of it and what was derived from it. Its publisher erases those as well.
+CREATE FUNCTION "conditions".peer_record_erased(digests text[], id text, body jsonb)
 RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
   SELECT EXISTS (
     SELECT FROM (
@@ -720,8 +720,18 @@ RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
                           body #>> '{subject,id}']) AS name
       UNION ALL SELECT value ->> 'id' FROM jsonb_array_elements(body #> '{provenance,derivedFrom,records}')
       UNION ALL SELECT value FROM jsonb_array_elements_text(body -> '_ocFusionRecordIds')
-      UNION ALL SELECT value #>> '{ref,id}' FROM jsonb_array_elements(body -> 'relations')
     ) names WHERE encode(sha256(convert_to(name, 'UTF8')), 'hex') = ANY(digests))
+$$;
+--> statement-breakpoint
+-- A signed body cannot be redacted. Match the same ids as admission,
+-- including the unabridged id of a reading and the id of a bodyless end.
+-- A body that only refers to an erased record has to go too, but its record
+-- stands: the publisher states it again without the reference.
+CREATE FUNCTION "conditions".peer_names_erased(digests text[], id text, body jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT conditions.peer_record_erased(digests, id, body) OR EXISTS (
+    SELECT FROM jsonb_array_elements(body -> 'relations') r
+     WHERE encode(sha256(convert_to(r.value #>> '{ref,id}', 'UTF8')), 'hex') = ANY(digests))
 $$;
 --> statement-breakpoint
 -- Inspect both signed components, including references in the descriptor.
@@ -734,11 +744,20 @@ $$;
 --> statement-breakpoint
 -- Events of a dependent current record go with it, even a bodyless exit.
 -- The disposal pass visits events before releasing those current records.
+-- One that only refers to an erased record keeps what else happened to it.
+CREATE FUNCTION "conditions".peer_event_gone(digests text[], peer text, id text, body jsonb)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT conditions.peer_record_erased(digests, id, body) OR EXISTS (
+    SELECT FROM conditions.peer_record r WHERE r.origin = peer AND r.record_id = id
+      AND conditions.peer_record_erased(digests, r.record_id, r.record))
+$$;
+--> statement-breakpoint
+-- Every event to keep from a reader. One that is not gone with the record has
+-- to be asked for again, and is a gap until then.
 CREATE FUNCTION "conditions".peer_event_erased(digests text[], peer text, id text, body jsonb)
 RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT conditions.peer_names_erased(digests, id, body) OR EXISTS (
-    SELECT FROM conditions.peer_record r WHERE r.origin = peer AND r.record_id = id
-      AND conditions.peer_names_erased(digests, r.record_id, r.record))
+  SELECT conditions.peer_names_erased(digests, id, body)
+      OR conditions.peer_event_gone(digests, peer, id, body)
 $$;
 --> statement-breakpoint
 -- The received situations, features and offers that hold at `at`. A record in
@@ -864,6 +883,23 @@ SET search_path = pg_catalog, pg_temp AS $$
     JOIN conditions.peer_event_gap e ON e.grant_ref = g.ref AND e.epoch = g.epoch
       AND e.history_revision = h.history_revision
    WHERE conditions.peer_source_allows(g.source_id, 'keep')
+  UNION ALL
+  -- An erasure hides an event at once. Until its disposal notes the gap, say so here.
+  SELECT DISTINCT e.grant_ref, e.history_revision, e.epoch,
+         CASE WHEN e.ordinal > 0 THEN e.version ELSE e.version - 1 END,
+         CASE WHEN e.ordinal > 0 THEN e.ordinal - 1 ELSE 2147483647 END,
+         e.version, e.ordinal, 'refused', e.class, e.received_at
+    FROM conditions.peer_grants_in_force(at, use, purpose) g
+    JOIN conditions.peer_grant h ON h.ref = g.ref AND h.controls_pending IS FALSE
+    JOIN conditions.peer_erasure w ON w.origin = g.origin
+    JOIN conditions.peer_event e ON e.grant_ref = g.ref AND e.epoch = g.epoch
+      AND e.history_revision = h.history_revision AND e.dependency_revision IN (0, h.dependency_revision)
+   WHERE conditions.peer_source_allows(g.source_id, 'keep')
+     AND e.journalled_at >= conditions.trusted_now() - interval '37 days'
+     AND conditions.peer_event_erased(w.digests, g.origin, e.record_id, e.record)
+     AND NOT EXISTS (
+       SELECT FROM conditions.peer_erasure o WHERE o.origin = g.origin
+         AND conditions.peer_event_gone(o.digests, g.origin, e.record_id, e.record))
 $$;
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION "conditions".peer_event_gaps(timestamptz, text, text) FROM PUBLIC;

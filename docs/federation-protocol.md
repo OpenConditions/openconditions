@@ -393,7 +393,7 @@ The publisher names every stretch it can't give in `gaps`.
 | `unproven`       | The publisher can't prove membership under current rights |
 | `oversize`       | One event is larger than a page                           |
 
-Keep events as history. They never change what holds now, which comes from the current state alone. A delayed creation can't reopen a road whose closure has already ended.
+Keep events as history, and not for ever. The reference subscriber shows and keeps an event for 37 days after its `journalledAt`, however often the grant is renewed or the event is read again. Events never change what holds now, which comes from the current state alone. A delayed creation can't reopen a road whose closure has already ended.
 
 ### Erasures and denial
 
@@ -405,6 +405,14 @@ For each control, in the transaction that saves `through`, do the following.
 2. Look for its ID in current records, readings and events under every grant of that source from the publisher, including grants that ended.
 3. If you find the ID, keep its digest. Immediately remove the record, its history, dependent readings and offers, and any signed bodies that name it from all reads. Invalidate cached results. If you delete the stored copies in batches, save the cleanup work in this transaction too.
 4. If you can't identify an erased parent, hide the affected grants and read the source again in full. Discard history that could still refer to the parent and request those events again.
+
+You also have to read history again after the erasure of a record you already knew, if you hold events of other records that name it in their `relations`. Those events are still yours. The publisher removes the relation from its journal and keeps each event at its position. You can't edit a signed body, so for each such event do the following in one transaction.
+
+1. Delete the event. Keep the other events of its record, including its end and any change that didn't name the erased record.
+2. Note a gap of your own that covers this one position.
+3. Move your event position under that grant back to just before the event, unless it is already further back.
+
+Then ask for events again from there. Each page replaces your gaps for single events in its range, and you keep the events you still hold. A page can also leave the publisher before the erasure and reach you after it. Treat an event refused for such a relation the same way. If it names the erased record again the second time, leave the gap and read on. An event past your own history limit needs no repair.
 
 Compare every later page, of events too, with the erasures you remember, in the transaction that stores the page. Keep accepting controls during cleanup. Wait to store new data pages from the affected publisher until you have deleted the stored copies. Other publishers can continue sending data. The reference receiver resumes unfinished batches after a restart, even when exchange is disabled.
 

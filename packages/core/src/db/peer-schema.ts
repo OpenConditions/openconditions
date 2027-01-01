@@ -547,7 +547,11 @@ export const peerEvent = conditionsSchema.table(
   ],
 );
 
-/** The stretches of a grant's events its publisher said it cannot give. */
+/**
+ * The stretches of a grant's events its publisher said it cannot give, and as
+ * `refused` the single events this instance did not keep. One refused for its
+ * reference to an erased record is asked for again, and is a gap until then.
+ */
 export const peerEventGap = conditionsSchema.table(
   "peer_event_gap",
   {

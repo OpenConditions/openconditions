@@ -8,6 +8,7 @@ import {
   type CurrentPage,
   type CurrentRequest,
   type EventGap,
+  type EventPosition,
   type EventsPage,
   type EventsRequest,
   type Interval,
@@ -772,10 +773,20 @@ export const later = (
   b: { version: number; ordinal: number },
 ) => a.version > b.version || (a.version === b.version && a.ordinal > b.ordinal);
 
+/** The stretch of a single event: nothing lies between the two positions. */
+const stretchOf = (at: EventPosition): Pick<EventGap, "after" | "through"> => ({
+  after:
+    at.ordinal > 0
+      ? { version: at.version, ordinal: at.ordinal - 1 }
+      : { version: at.version - 1, ordinal: LAST_ORDINAL },
+  through: at,
+});
+
 /**
  * Lands one page of a grant's events, in its history and nowhere else: what a
  * closure was a week ago neither closes the road again nor keeps a record
- * alive. The page has to go on from the last event held.
+ * alive. The page has to go on from the last event held. A stretch can be read
+ * again after an erasure took a body out of it. What is held of it stays.
  */
 export async function landEventsPage(
   ctx: PageContext,
@@ -828,15 +839,7 @@ export async function landEventsPage(
       continue;
     }
     refused.push({ id: admitted.id, reason: admitted.reason });
-    holes.push({
-      reason: "refused",
-      after:
-        event.at.ordinal > 0
-          ? { version: event.at.version, ordinal: event.at.ordinal - 1 }
-          : { version: event.at.version - 1, ordinal: LAST_ORDINAL },
-      through: event.at,
-      class: event.class,
-    });
+    holes.push({ reason: "refused", ...stretchOf(event.at), class: event.class });
   }
   return landWithErasures(ctx.sql, async (tx, erasing): Promise<EventsLanded> => {
     const held = await stillHeld(tx, grant, () => ctx.now());
@@ -853,6 +856,8 @@ export async function landEventsPage(
     await lockReceived(tx, held.origin, held.source_id, erasing);
     const erased = await erasedAmong(tx, held, taken, receivedAt, erasing);
     const kept = taken.filter((event) => !erased.has(event));
+    const referring = taken.filter((event) => erased.get(event) === "refers");
+    const again = await noteReferring(tx, held, referring, receivedAt);
     await tx`
       INSERT INTO conditions.peer_event
         (grant_ref, history_revision, dependency_revision, epoch, version, ordinal, position, operation, class, record_id, revision,
@@ -865,22 +870,91 @@ export async function landEventsPage(
         FROM jsonb_to_recordset(${JSON.stringify(kept)}::text::jsonb)
           AS e(version bigint, ordinal integer, position bigint, operation text, class text, id text,
                revision integer, at timestamptz, reason text, record jsonb)
+       WHERE NOT EXISTS (
+         SELECT FROM conditions.peer_event p
+          WHERE p.grant_ref = ${held.ref} AND p.history_revision = ${held.history_revision}
+            AND p.dependency_revision IN (0, ${held.dependency_revision}) AND p.epoch = ${held.epoch}
+            AND p.version = e.version AND p.ordinal = e.ordinal)
       ON CONFLICT DO NOTHING`;
+    // The page speaks for every single event of its stretch. One it gives after
+    // all is no gap any more, and one it still cannot give it says again.
+    await tx`
+      DELETE FROM conditions.peer_event_gap g
+       WHERE g.grant_ref = ${held.ref} AND g.history_revision = ${held.history_revision}
+         AND g.epoch = ${held.epoch} AND g.reason IN ('refused', 'oversize', 'unproven')
+         AND (g.after_version, g.after_ordinal) >= (${after.version}::bigint, ${after.ordinal}::integer)
+         AND (g.through_version, g.through_ordinal) <=
+             (${page.through.version}::bigint, ${page.through.ordinal}::integer)
+         AND NOT EXISTS (
+           SELECT FROM jsonb_to_recordset(${JSON.stringify(referring)}::text::jsonb)
+                    AS r(version bigint, ordinal integer)
+            WHERE r.version = g.through_version AND r.ordinal = g.through_ordinal)`;
     const gaps = [...page.gaps, ...holes];
     for (const gap of gaps) {
       await tx`
-        INSERT INTO conditions.peer_event_gap
+        INSERT INTO conditions.peer_event_gap AS held
           (grant_ref, history_revision, epoch, after_version, after_ordinal, through_version, through_ordinal,
            reason, class, noted_at)
         VALUES (${held.ref}, ${held.history_revision}, ${held.epoch}, ${gap.after.version}, ${gap.after.ordinal},
                 ${gap.through.version}, ${gap.through.ordinal}, ${gap.reason}, ${gap.class ?? ""},
                 ${receivedAt})
-        ON CONFLICT DO NOTHING`;
+        ON CONFLICT (grant_ref, history_revision, epoch, after_version, after_ordinal, reason, class)
+        DO UPDATE SET through_version = excluded.through_version,
+                      through_ordinal = excluded.through_ordinal, noted_at = excluded.noted_at
+          WHERE (held.through_version, held.through_ordinal) <
+                (excluded.through_version, excluded.through_ordinal)`;
     }
+    const through = again ?? page.through;
     await tx`
       UPDATE conditions.peer_grant
-         SET event_version = ${page.through.version}, event_ordinal = ${page.through.ordinal}
+         SET event_version = ${through.version}, event_ordinal = ${through.ordinal}
        WHERE ref = ${held.ref}`;
-    return { status: "landed", events: kept.length, gaps: gaps.length, refused };
+    return {
+      status: "landed",
+      events: kept.length,
+      gaps: gaps.length + referring.length,
+      refused,
+    };
   }) as Promise<EventsLanded>;
+}
+
+/**
+ * Notes as gaps the events whose signed body refers to an erased record. They
+ * are the holder's all the same, and their publisher may have made the page
+ * before it took the reference out. Returns where to read on from so that they
+ * are told again, which is before the first one not noted yet. One that comes
+ * back as it was stays a gap, so a publisher that keeps the reference holds up
+ * nothing behind it.
+ */
+async function noteReferring(
+  tx: Tx,
+  held: HeldGrant,
+  events: readonly TakenEvent[],
+  receivedAt: string,
+): Promise<EventPosition | undefined> {
+  if (events.length === 0) return undefined;
+  const places = events.map(({ version, ordinal, class: cls }) => {
+    const { after } = stretchOf({ version, ordinal });
+    return {
+      version,
+      ordinal,
+      class: cls,
+      after_version: after.version,
+      after_ordinal: after.ordinal,
+    };
+  });
+  const fresh = await tx<EventPosition[]>`
+    INSERT INTO conditions.peer_event_gap
+      (grant_ref, history_revision, epoch, after_version, after_ordinal, through_version, through_ordinal,
+       reason, class, noted_at)
+    SELECT ${held.ref}, ${held.history_revision}, ${held.epoch}, r.after_version, r.after_ordinal,
+           r.version, r.ordinal, 'refused', r.class, ${receivedAt}
+      FROM jsonb_to_recordset(${JSON.stringify(places)}::text::jsonb)
+        AS r(version bigint, ordinal integer, class text, after_version bigint, after_ordinal integer)
+    ON CONFLICT DO NOTHING
+    RETURNING through_version::float8 AS version, through_ordinal AS ordinal`;
+  const [first, ...rest] = fresh;
+  return (
+    first && stretchOf(rest.reduce((at, other) => (later(at, other) ? other : at), first)).after
+  );
 }

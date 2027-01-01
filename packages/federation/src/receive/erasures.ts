@@ -79,14 +79,20 @@ export async function landWithErasures<T>(
   return retry;
 }
 
-/** Each reference that could cause an otherwise admissible body to be kept out. */
-function names(item: TakenItem | TakenEvent) {
-  if (item.record === null) return [item.id];
-  const relations = item.record["relations"] as { ref?: { id?: string } }[] | undefined;
-  return [...namesOf(item.record), ...(relations ?? []).map((r) => r.ref?.id)].filter(
-    (name): name is string => typeof name === "string",
-  );
-}
+/** The erased records that take an item with them: its own, and what it is about or derived from. */
+const names = (item: TakenItem | TakenEvent) =>
+  item.record === null ? [item.id] : namesOf(item.record).filter(isName);
+
+/** The records it only refers to. Their erasure leaves its own standing, without the reference. */
+const references = (item: TakenItem | TakenEvent) =>
+  ((item.record?.["relations"] ?? []) as { ref?: { id?: string } }[])
+    .map((r) => r.ref?.id)
+    .filter(isName);
+
+const isName = (name: unknown): name is string => typeof name === "string";
+
+/** Why an item is kept out: it is gone with an erased record, or its body only refers to one. */
+export type Erased = "gone" | "refers";
 
 /** Under the peer erasure lock, after admission but before storing any body.
  * Quarantine a signed body that would need redaction. Only an independently
@@ -97,18 +103,18 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
   sent: readonly T[],
   now: string,
   erasing: boolean,
-): Promise<Set<T>> {
-  const erased = new Set<T>();
+): Promise<Map<T, Erased>> {
+  const erased = new Map<T, Erased>();
   if (!sent.length) return erased;
   const [any] = await tx`SELECT 1 FROM conditions.federation_tombstone
     WHERE peer_instance_id IN ('',${source.origin}) AND expires_at > ${now} LIMIT 1`;
   if (!any) return erased;
-  const byKey = new Map<string, T[]>();
+  const byKey = new Map<string, { item: T; why: Erased }[]>();
   const positions = new Map<string, string>();
-  const add = (digest: string, item: T) => {
+  const add = (digest: string, item: T, why: Erased = "gone") => {
     const entries = byKey.get(digest);
-    if (entries) entries.push(item);
-    else byKey.set(digest, [item]);
+    if (entries) entries.push({ item, why });
+    else byKey.set(digest, [{ item, why }]);
   };
   const standing = await standingErasures(tx);
   const candidates: T[] = [];
@@ -118,6 +124,7 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
     positions.set(key, item.id);
     add(key, item);
     for (const id of names(item)) add(sha256Hex(id), item);
+    for (const id of references(item)) add(sha256Hex(id), item, "refers");
     const record = item.record;
     if (record && !standing.none && standing.cover(record) && !standing.concern(record))
       candidates.push(item);
@@ -133,7 +140,7 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
          AND e.dependency_revision IN (0, g.dependency_revision)
          AND e.record_id=ANY(${ids}::text[])`;
     const existing = new Set(rows.map((row) => row.id));
-    for (const item of candidates) if (!existing.has(item.id)) erased.add(item);
+    for (const item of candidates) if (!existing.has(item.id)) erased.set(item, "gone");
   }
   const matches = await tx<{ digest: string }[]>`SELECT record_id_hash AS digest
     FROM conditions.federation_tombstone WHERE record_id_hash=ANY(${[...byKey.keys()]}::text[])
@@ -156,7 +163,9 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
       await suppressReceived(tx, source.origin, learned);
       throw new DisposalPending(source.origin);
     }
-    for (const digest of digests) for (const item of byKey.get(digest) ?? []) erased.add(item);
+    for (const digest of digests)
+      for (const { item, why } of byKey.get(digest) ?? [])
+        if (why === "gone" || !erased.has(item)) erased.set(item, why);
     // Renew an active peer suppression only once half its retention has passed.
     await tx`UPDATE conditions.federation_tombstone SET expires_at=${erasureKeptUntil(now)}
       WHERE record_id_hash=ANY(${matches.map((row) => row.digest)}::text[]) AND peer_instance_id=${source.origin}
