@@ -214,14 +214,18 @@ describe("the command line, a file and the API", () => {
     const preview = await same("previewChange", ["preview", ...options], { body: { change } });
     const applied = await same(
       "applyChange",
-      ["apply", ...options, "--preview", tokenOf(preview), ...why],
-      { body: { change, expected: expected(preview), ...who } },
+      ["apply", ...options, "--preview", tokenOf(preview), "--accept-uncertain-cost", ...why],
+      { body: { change, expected: expected(preview), uncertainCost: true, ...who } },
     );
     expect(applied.outcome).toBe("committed");
     // Asked again, both answer with the decision that was made.
-    await same("applyChange", ["apply", ...options, "--preview", tokenOf(preview), ...why], {
-      body: { change, expected: expected(preview), ...who },
-    });
+    await same(
+      "applyChange",
+      ["apply", ...options, "--preview", tokenOf(preview), "--accept-uncertain-cost", ...why],
+      {
+        body: { change, expected: expected(preview), uncertainCost: true, ...who },
+      },
+    );
     await same("getDecision", ["decision", tokenOf(preview)], {
       path: `/decisions/${preview.digest}`,
     });

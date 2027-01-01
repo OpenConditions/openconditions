@@ -67,8 +67,24 @@ async function claim(feed: CatalogFeed, bytes: number, role: "primary" | "heavy"
       await space.release();
     }
   };
-  return { publish, spent, receive };
+  return { publish, spent, receive, space };
 }
+
+it("blocks a genuinely unexpected large decode and keeps its claim across retries", async () => {
+  const ordinary = repoFeed("fi-digitraffic-events");
+  const poll = await claim(ordinary, 100);
+  try {
+    await expect(poll.space.room({ bytes: 16 * 1024 * 1024, large: true })).rejects.toThrow(
+      "unexpected large payload",
+    );
+  } finally {
+    await poll.space.release();
+  }
+  expect(await db.sql`SELECT sample FROM conditions.storage_qualification`).toEqual([
+    { sample: null },
+  ]);
+  await expect(claim(ordinary, 100)).rejects.toThrow("qualification failed");
+});
 
 it("charges ordinary requests and retries once before qualifying a second feed, and releases paused work", async () => {
   const { sql } = db;

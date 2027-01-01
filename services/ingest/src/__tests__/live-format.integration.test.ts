@@ -98,7 +98,9 @@ it("runs a separately delivered format and backports a parser on one unchanged s
   });
   const first = await publisher.publish(quick);
   await live.offer(first);
-  expect(await live.change(...staged, "--approve", IRVE)).toMatchObject({ code: 0 });
+  expect(
+    await live.change(...staged, "--approve", IRVE, "--limit", "database=100GB"),
+  ).toMatchObject({ code: 0 });
   const sites = async () => [
     ...(await sql`SELECT id,record #>> '{location,address,city}' AS city FROM conditions.feature WHERE source_id=${IRVE} AND tombstoned_at IS NULL ORDER BY id`),
   ];

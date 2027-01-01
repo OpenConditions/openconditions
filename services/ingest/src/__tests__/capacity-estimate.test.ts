@@ -48,6 +48,16 @@ const measured = (over: Partial<InstanceMeasured> = {}): InstanceMeasured => ({
 const whole = flowFeed();
 
 describe("what a feed takes to run", () => {
+  it("plans a bounded large trial for the national IRVE files before receiving any bytes", () => {
+    const feed = repoFeed("fr-irve-charging");
+    const clean = measured({ feeds: new Map() });
+    const before = estimateCapacity([], new Map(), clean, ctx());
+    const after = estimateCapacity([feed], new Map(), clean, ctx());
+    expect(after.feeds).toMatchObject([{ lane: "large", large: true, qualification: "required" }]);
+    expect(after.headroom.stageBytes).toBeGreaterThan(152_000_000);
+    expect(uncertainCosts(after, before, new Set())).toEqual([expect.stringContaining(feed.id)]);
+  });
+
   it("rests on this instance's own polls where there are any", () => {
     const cost = feedCost(whole, whole, MEASURED, ROWS, ctx({ deviceWriteFactor: 3 }));
     expect(cost.requestsPerDay).toEqual({

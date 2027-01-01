@@ -77,6 +77,7 @@ async function started(...feeds: string[]) {
   const { code } = await live.change(
     "--release",
     "staged",
+    ...(feeds.includes(IRVE) ? ["--limit", "database=100GB"] : []),
     ...feeds.flatMap((id) => ["--approve", id]),
   );
   expect(code).toBe(0);

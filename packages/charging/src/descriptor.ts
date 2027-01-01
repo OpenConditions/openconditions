@@ -109,9 +109,14 @@ const SLOTS: SlotDescriptor[] = [
       extras: GEOFA_EVSE_FIELDS,
     },
   }),
-  // The static consolidation, the dynamic one's status per charge point, and
-  // QualiCharge's tariffs.
-  sites("irve", "irve", { main: { required: true }, status: liveStatus, tariffs: prices }),
+  // The national register and tariffs exceed the large decode threshold even
+  // when the publisher compresses them into a small download.
+  sites(
+    "irve",
+    "irve",
+    { main: { required: true }, status: liveStatus, tariffs: prices },
+    { lane: "large" },
+  ),
   // The stations, and the electric networks list that names their networks.
   sites("afdc", "registers", { main: { required: true }, networks: optional }),
   sites("nobil", "registers"),

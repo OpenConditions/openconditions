@@ -75,14 +75,19 @@ it("replays the same request after restart, never another operation or actor", a
 it.each([true, false])("binds the whole apply even by preview alone (named %s)", async (named) => {
   const change = { feeds: { [IRVE]: {} } };
   const { revision, digest } = await t.operations.preview(change);
-  const body = { change, expected: { revision, digest }, ...(named ? { request } : {}) };
+  const body = {
+    change,
+    expected: { revision, digest },
+    uncertainCost: true,
+    ...(named ? { request } : {}),
+  };
   const first = await post("apply", body);
   expect(first.json().outcome).toBe("committed");
   await restart();
   expect((await post("apply", body)).json()).toEqual(first.json());
   for (const altered of [
     { actor: "other" },
-    { uncertainCost: true },
+    { uncertainCost: undefined },
     { expected: { revision: revision + 1, digest } },
     { change: {} },
     { request: "another-0123456789" },
@@ -101,7 +106,7 @@ it("binds an unnamed apply alongside its decision, even if the response is lost"
     END $$`;
   await t.sql`CREATE CONSTRAINT TRIGGER require_binding AFTER INSERT ON conditions.instance_decision
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION conditions.require_binding()`;
-  const body = { change, expected: { revision, digest } };
+  const body = { change, expected: { revision, digest }, uncertainCost: true };
   const first = await post("apply", body);
   expect(first.json().outcome).toBe("committed");
   await restart();
@@ -114,7 +119,7 @@ it.each(["success", "failure", "interrupt"])(
     await t.approve(MINETUR);
     const change = { feeds: { [MINETUR]: null, [IRVE]: {} } };
     const { revision, digest } = await t.operations.preview(change);
-    const body = { ...who, request, change, expected: { revision, digest } };
+    const body = { ...who, request, change, expected: { revision, digest }, uncertainCost: true };
     let started!: () => void;
     let finish!: () => void;
     const ready = new Promise<void>((done) => {

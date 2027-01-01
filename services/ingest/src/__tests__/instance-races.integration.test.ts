@@ -329,7 +329,7 @@ describe("a decision that is committed", () => {
       const change = { feeds: { [IRVE]: {} } };
       const expected = await operations.preview(change);
       void proxy.loseNext("answer", /INSERT INTO conditions\.instance_decision/);
-      const decision = await operations.apply({ ...WHO, change, expected });
+      const decision = await operations.apply({ ...WHO, change, expected, uncertainCost: true });
       expect(decision).toMatchObject({ outcome: "committed", revision: 2 });
       expect(await t.operations.decision(expected.digest)).toEqual(decision);
       expect(
