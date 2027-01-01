@@ -50,8 +50,10 @@
           "Caution": "low",
         },
         "updatedField": "eventModified",
+        // `endDate` is a plan. Events whose `expectedResolution` is "Until further
+        // notice" have one too, and in June 2026 one stood in the list as "Active"
+        // weeks after it.
         "validFromField": "startDate",
-        "validToField": "endDate",
       },
       "freshnessWindowSec": 900,
       "license": "CC-BY-4.0",

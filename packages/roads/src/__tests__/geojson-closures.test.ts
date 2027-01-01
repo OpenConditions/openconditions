@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
-import type { Effect } from "@openconditions/model";
+import { type Effect, isValidityInEffectAt, type Validity } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { roadsDomain } from "../descriptor.js";
 import type { RoadReaderFeed } from "../feed-schema.js";
@@ -240,7 +240,7 @@ describe("New Zealand's road events", () => {
     expect(event).toMatchObject({
       kind: "roadworks",
       headline: [{ text: "SH 2 Kennedy Road Northbound Off-Ramp" }],
-      validity: { start: "2026-02-23T17:00:00.000Z", end: "2027-05-28T06:00:00.000Z" },
+      validity: { start: "2026-02-23T17:00:00.000Z" },
       location: {
         roads: [{ name: [{ text: "SH 2" }], carriageway: "exit" }],
         direction: { basis: "compass", compass: "N" },
@@ -253,12 +253,20 @@ describe("New Zealand's road events", () => {
     expect(byId(526478)).toMatchObject({
       kind: "roadworks",
       location: { roads: [{ name: [{ text: "SH 80" }] }] },
-      validity: { start: "2025-10-07T17:00:00.000Z", end: "2026-10-07T17:00:00.000Z" },
+      validity: { start: "2025-10-07T17:00:00.000Z" },
     });
     expect(byId(541696)).toMatchObject({ kind: "roadworks", subtype: "maintenance" });
     const slip = byId(542780);
     expect(slip).toMatchObject({ kind: "incident", subtype: "landslide" });
     expect(slip["validity"]).toEqual({ status: "active", start: "2026-03-10T19:41:00.000Z" });
     for (const id of [526478, 541696, 542780]) expect(effects(byId(id))).toEqual([]);
+  });
+
+  it("keeps in force all that NZTA listed as active, whatever date it gave for the end", () => {
+    // The day of the capture, 26 days after the `endDate` of event 543025.
+    const captured = new Date("2026-06-25T17:00:00Z");
+    const over = drafts.filter((d) => !isValidityInEffectAt(d["validity"] as Validity, captured));
+    expect(drafts).toHaveLength(6);
+    expect(over.map((d) => d["id"])).toEqual([]);
   });
 });

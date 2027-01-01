@@ -188,7 +188,8 @@ export const facts: SlotFacts = {
         "location.roads.0.carriageway": "exit",
         "location.direction.compass": "N",
         "validity.start": "2026-02-23T17:00:00.000Z",
-        "validity.end": "2027-05-28T06:00:00.000Z",
+        // Its `endDate` of May 2027 is a plan.
+        "validity.end": null,
       },
     },
     {
@@ -199,7 +200,7 @@ export const facts: SlotFacts = {
         kind: "roadworks",
         "location.roads.0.name.0.text": "SH 80",
         "location.direction": null,
-        "validity.end": "2026-10-07T17:00:00.000Z",
+        "validity.end": null,
       },
     },
     {
