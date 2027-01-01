@@ -3,9 +3,12 @@ import { RECORD_CLASSES } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { boxStanding, meetsArea } from "../contract/area.js";
 import {
+  answersNames,
+  ChecksAnswer,
   CurrentPage,
   CurrentRequest,
   contractSchemas,
+  Interval,
   type PublishedRecord,
   projectRecord,
   Selection,
@@ -267,6 +270,39 @@ describe("a walk's token", () => {
   });
 });
 
+describe("the positions a changes interval answers for", () => {
+  const renewal = (...at: number[]) => ({ at, expiresAt: null });
+  const item = (at: number) => ({ at, version: 1, record: {} });
+  const accepts = (over: object) =>
+    Interval.safeParse({
+      class: "situation",
+      after: 5,
+      through: 10,
+      mode: "changes",
+      items: [],
+      ...over,
+    }).success;
+
+  it("allows all three kinds of statement, including the last position", () => {
+    expect(accepts({ items: [item(6)], ends: [8], renewals: [renewal(7, 10)] })).toBe(true);
+  });
+
+  it.each([
+    { ends: [5] },
+    { ends: [11] },
+    { renewals: [renewal(5)] },
+    { renewals: [renewal(11)] },
+    { ends: [6, 6] },
+    { renewals: [renewal(6), renewal(6)] },
+    { items: [item(8), item(7)] },
+    { items: [item(6)], ends: [6] },
+    { items: [item(6)], renewals: [renewal(6)] },
+    { ends: [6], renewals: [renewal(6)] },
+  ])("rejects positions outside the interval or answered twice, %j", (over) => {
+    expect(accepts(over)).toBe(false);
+  });
+});
+
 it("a page either goes on or ends, and a whole interval states records only", () => {
   const page = {
     type: "CurrentPage",
@@ -289,6 +325,35 @@ it("a page either goes on or ends, and a whole interval states records only", ()
   };
   expect(CurrentPage.safeParse(page).success).toBe(false);
   expect(CurrentPage.safeParse({ ...page, next: "abc" }).success).toBe(true);
+  const place = { class: "situation", at: 7 };
+  const named = { ...place, version: 1, record: {} };
+  const answers = (over: object) =>
+    CurrentPage.safeParse({ ...page, next: "abc", ...over }).success;
+  expect(answers({ bodies: [named] })).toBe(true);
+  expect(answers({ bodies: [{ ...named, version: 2 }] })).toBe(false);
+  expect(answers({ bodies: [named], gone: [place] })).toBe(false);
+  expect(answers({ gone: [place], withheld: [place] })).toBe(false);
+  const request = CurrentRequest.parse({
+    type: "CurrentRequest",
+    protocol: page.protocol,
+    origin: page.origin,
+    audience: page.audience,
+    grant: page.grant,
+    generation: page.generation,
+    epoch: page.epoch,
+    walk: page.walk,
+    page: page.page,
+    bodies: [place],
+  });
+  const reply = (over: object) => CurrentPage.parse({ ...page, next: "abc", ...over });
+  expect(answersNames(request, reply({ bodies: [named] }))).toBe(true);
+  expect(answersNames(request, reply({ gone: [place] }))).toBe(true);
+  expect(answersNames(request, reply({ withheld: [place] }))).toBe(true);
+  expect(answersNames(request, reply({}))).toBe(false);
+  expect(answersNames(request, reply({ gone: [place, { ...place, at: 8 }] }))).toBe(false);
+  expect(answersNames(request, reply({ bodies: [named], withheld: [{ ...place, at: 8 }] }))).toBe(
+    false,
+  );
   const interval = { class: "situation", after: 0, through: 9, mode: "whole", items: [] };
   const ending = (i: object) =>
     CurrentPage.safeParse({ ...page, next: "abc", intervals: [i] }).success;
@@ -317,4 +382,21 @@ it("a request names no more records than a page answers for, whatever their clas
   // The published schema says so too, so an implementation that only has that refuses the same.
   const schema = contractSchemas().get("CurrentRequest") as { properties: { bodies: object } };
   expect(schema.properties.bodies).toMatchObject({ minItems: 1, maxItems: 200 });
+});
+
+it("rejects checks that give two decisions about the same grant", () => {
+  const grant = "3865d556-48fd-46db-83a8-84622a61ddda";
+  const first = { grant, status: "changed", events: false, controls: false };
+  const checkedAt = "2026-10-01T10:00:00Z";
+  expect(
+    ChecksAnswer.safeParse({
+      type: "ChecksAnswer",
+      protocol: "0.4",
+      origin: "a.example.org",
+      audience: "b.example.org",
+      history: { epoch: grant, startedAt: checkedAt },
+      checkedAt,
+      results: [first, { ...first, status: "ended", reason: "withdrawn" }],
+    }).success,
+  ).toBe(false);
 });

@@ -352,6 +352,18 @@ function mismatchOf(ctx: ReceiverContext, selection: Selection, grant: Grant): s
   return undefined;
 }
 
+export function completeChecks(
+  asked: readonly Pick<HeldGrant, "grant_id">[],
+  answer: ChecksAnswer,
+): boolean {
+  const expected = new Set(asked.map((g) => g.grant_id));
+  return (
+    answer.results.length === asked.length &&
+    answer.results.every((r) => expected.delete(r.grant)) &&
+    expected.size === 0
+  );
+}
+
 /**
  * Takes over a peer's answer to what this instance wants of it, all of it: a
  * grant no longer wanted, or refused now, is closed, which hides what it
@@ -734,11 +746,13 @@ export async function takeChecks(
   asked: readonly HeldGrant[],
   answer: ChecksAnswer,
 ): Promise<Due[]> {
+  if (!completeChecks(asked, answer))
+    throw new TypeError("expected one check result for every grant");
   const due: Due[] = [];
   const byGrant = new Map(answer.results.map((result) => [result.grant, result]));
   for (const grant of asked) {
     const result = byGrant.get(grant.grant_id);
-    if (result === undefined) continue;
+    if (!result) throw new TypeError("missing check result");
     const todo: Due = {
       ref: grant.ref,
       controls: result.controls,

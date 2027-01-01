@@ -189,11 +189,40 @@ export class Subscriber {
   // What to make of an answer.
 
   take(request: Json, answer: Json, now: string): void {
+    if (answer["type"] === "CurrentPage") {
+      for (const interval of answer["intervals"]) {
+        const used = new Set<number>();
+        const state = (at: number) => {
+          must(at > interval.after && at <= interval.through, "a position outside its stretch");
+          must(!used.has(at), "two statements at one position");
+          used.add(at);
+        };
+        for (const item of interval.items) state(item.at);
+        for (const at of interval.ends ?? []) state(at);
+        for (const renewal of interval.renewals ?? []) for (const at of renewal.at) state(at);
+      }
+      const asked = new Set(
+        ((request["bodies"] ?? []) as Json[]).map((p) => key(p["class"], p["at"])),
+      );
+      for (const body of answer["bodies"] ?? []) {
+        must(body.version <= answer["version"], "a named record newer than its page");
+        must(asked.delete(key(body.class, body.at)), "a repeated or unrequested record");
+      }
+      for (const p of answer["gone"] ?? []) {
+        must(asked.delete(key(p.class, p.at)), "a repeated or unrequested absence");
+      }
+    }
     must(answer["protocol"] === PROTOCOL, "another protocol version");
     must(
       answer["origin"] === this.publisher && answer["audience"] === this.self,
       "a message between two other instances",
     );
+    if (answer["type"] === "ChecksAnswer") {
+      const expected = new Set(request["checks"].map((item: Json) => item["grant"]));
+      for (const result of answer["results"])
+        must(expected.delete(result.grant), "unexpected check");
+      must(expected.size === 0, "missing check");
+    }
     this.#heed(answer["history"]);
     switch (answer["type"]) {
       case "ProductsPage":
@@ -500,6 +529,8 @@ export class Subscriber {
       must(g.selection["coverage"][event["class"]] === "events", "events of another class");
       this.#belongs(event["id"], event["class"], g);
       must(event["record"] === undefined || event["record"].id === event["id"], "another record");
+    }
+    for (const event of page["events"] as Json[]) {
       if (this.#erased.has(event["id"])) continue;
       g.events.push({
         at: event["at"],

@@ -1,7 +1,7 @@
 import { publishSources, tombstoneRecords, writeSnapshotIn } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
-import { reclaimReceived } from "../receive/index.js";
+import { reclaimReceived, takeChecks } from "../receive/index.js";
 import {
   A,
   B,
@@ -84,6 +84,55 @@ const sameAs = async (cls: "situation" | "observation" | "feature", source: stri
 };
 
 describe("what holds now", () => {
+  it("refuses an incomplete or contradictory check before applying even the first answer", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", START)] });
+    await poll(a, FLOW, clock.now, { observations: [speed("s1", 50, START)] });
+    await exchange.ask([closures(), speeds()]);
+    await exchange.round();
+    const { answer } = await exchange.check();
+    const held = await exchange.grants();
+    expect(held).toHaveLength(2);
+    const [one, two] = answer.results;
+    const end = { ...one!, status: "ended" as const, reason: "withdrawn" as const };
+    const other = { ...two!, grant: crypto.randomUUID() };
+    for (const results of [[end], [end, one!], [end, other], [end, two!, other]]) {
+      await expect(takeChecks(exchange.receiver, held, { ...answer, results })).rejects.toThrow(
+        "one check result for every grant",
+      );
+      expect(await exchange.grants(true)).toEqual(held);
+      expect((await shown(b, "situation", clock.now)).size).toBe(1);
+    }
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
+  it("keeps membership and progress intact after an end or renewal beyond its interval", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", START)] });
+    await exchange.ask([closures()]);
+    const { pages } = await exchange.walk(EVENTS);
+    const at = pages[0]!.intervals[0]!.items[0]!.at;
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    const page = answer.value;
+    const interval = {
+      class: "situation" as const,
+      mode: "changes" as const,
+      items: [],
+      after: 0,
+      through: at - 1,
+    };
+    const before = await b.sql`SELECT * FROM conditions.peer_member`;
+    for (const over of [{ ends: [at] }, { renewals: [{ expiresAt: START, at: [at] }] }]) {
+      const wrong = { ...page, intervals: [{ ...interval, ...over }] };
+      expect(await exchange.land(held, request, wrong)).toMatchObject({ status: "malformed" });
+      expect(await b.sql`SELECT * FROM conditions.peer_member`).toEqual(before);
+      expect(await exchange.grant(EVENTS)).toEqual(held);
+    }
+    expect(await exchange.land(held, request, page)).toMatchObject({
+      status: "landed",
+      done: true,
+    });
+  });
+
   it("gives a matching subscriber the current readings, a disjoint one nothing, and journals no reading", async () => {
     const sites = Array.from({ length: 90 }, (_, i) => [`s${i}`, 4.75 + i * 0.01] as const);
     await poll(a, FLOW, clock.now, {
@@ -503,7 +552,8 @@ describe("time", () => {
 
     const ahead = new Date(Date.parse(clock.advance(120)) + 300_000).toISOString();
     await poll(a, FLOW, clock.now, { observations: [speed("s1", 70, ahead)] });
-    expect(await exchange.round()).toMatchObject([{ walk: true }]);
+    const due = await exchange.round();
+    expect(due).toMatchObject([{ walk: true }]);
     expect(await sameAs("observation", FLOW, { properties: ["traffic.speed"] })).toBe(0);
 
     clock.advance(280);

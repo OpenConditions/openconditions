@@ -189,7 +189,8 @@ async function buildPage(
   // An unanswered name already filled the page. Do not spend the remaining
   // few bytes trying to fit the same body again in an interval.
   const full = () =>
-    named.bodies.length + named.gone.length + named.withheld.length < asked.length ||
+    named.withheld.length > 0 ||
+    named.bodies.length + named.gone.length < asked.length ||
     spent.rows >= budget.rows ||
     spent.items >= budget.items ||
     spent.bytes >= budget.bytes ||

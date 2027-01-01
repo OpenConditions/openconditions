@@ -88,10 +88,28 @@ describe("an answer the document has it refuse", () => {
     change(other);
     asks(subscriber, request as Json);
     const before = subscriber.holds(at);
+    const history = structuredClone(subscriber.history);
+    const held = structuredClone(subscriber.grants);
     expect(() => subscriber.take(request as Json, other, at)).toThrow(ProtocolError);
     expect(subscriber.holds(at)).toEqual(before);
+    expect(subscriber.history).toEqual(history);
+    expect(subscriber.grants).toEqual(held);
   };
   const first = nth(/sites and their readings/);
+  const changes = nth(/reads what changed, and learns/);
+
+  it.each(["after", "through"] as const)(
+    "refuses an end or a renewal outside the %s boundary",
+    (edge) => {
+      for (const kind of ["ends", "renewals"]) {
+        altered(changes, (a) => {
+          const interval = a["intervals"][0];
+          const at = edge === "after" ? interval.after : interval.through + 1;
+          interval[kind] = kind === "ends" ? [at] : [{ expiresAt: null, at: [at] }];
+        });
+      }
+    },
+  );
 
   it.each([
     [
@@ -148,6 +166,36 @@ describe("an answer the document has it refuse", () => {
       first,
       (a: Json) => {
         a["intervals"][0].items[0].record.id = "oc:feature:nl-other:s1";
+      },
+    ],
+    [
+      "ending a record it states",
+      changes,
+      (a: Json) => {
+        const interval = a["intervals"][0];
+        interval.ends = [interval.items[0].at];
+      },
+    ],
+    [
+      "with a named body newer than its page",
+      nth(/asks for them by position/),
+      (a: Json) => {
+        a["bodies"][0].version = a["version"] + 1;
+      },
+    ],
+    [
+      "missing a grant",
+      nth(/learns from a check/),
+      (a: Json) => {
+        a["history"] = { epoch: "next", startedAt: "2030-01-01T00:00:00Z" };
+        a["results"].pop();
+      },
+    ],
+    [
+      "answering another grant",
+      nth(/learns from a check/),
+      (a: Json) => {
+        a["results"][1].grant = "0b7d9a52-5a1e-4a3c-9a55-2f1d7c1f6b11";
       },
     ],
     [

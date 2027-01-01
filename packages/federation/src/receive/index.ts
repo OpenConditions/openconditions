@@ -13,6 +13,7 @@ export {
 export {
   type Configured,
   checksRequest,
+  completeChecks,
   type Due,
   type GrantOutcome,
   type HeldGrant,

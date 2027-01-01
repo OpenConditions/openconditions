@@ -4,6 +4,7 @@ import { lockPeerErasures, sharePeerErasures } from "@openconditions/storage";
 import type postgres from "postgres";
 import { cappedEvidence } from "../contract/evidence.js";
 import {
+  answersNames,
   type CurrentPage,
   type CurrentRequest,
   type EventGap,
@@ -12,6 +13,7 @@ import {
   type Interval,
   LAST_ORDINAL,
   type Place,
+  validIntervalPositions,
 } from "../contract/messages.js";
 import { classesOf } from "../contract/selection.js";
 import { settleAuthority } from "./authority.js";
@@ -119,13 +121,9 @@ function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, g
     }
     if (interval.after !== through) return "the page leaves a stretch out";
     through = interval.through;
-    let last = interval.after;
-    for (const item of interval.items) {
-      if (item.at <= last || item.at > interval.through)
-        return "a record lies outside its interval";
-      if (item.version > page.version) return "a record is newer than its page";
-      last = item.at;
-    }
+    if (!validIntervalPositions(interval)) return "inconsistent interval positions";
+    if (interval.items.some((item) => item.version > page.version))
+      return "a record is newer than its page";
     if (interval.mode === "changes" && walk.baseVersion === null) {
       return "the page states changes since nothing";
     }
@@ -152,21 +150,18 @@ function namedIn(
   request: CurrentRequest,
   page: CurrentPage,
 ): Map<RecordClass, NamedAnswer> | undefined {
-  const keyOf = (place: Place) => `${place.class} ${place.at}`;
-  const asked = new Set((request.bodies ?? []).map(keyOf));
+  if (!answersNames(request, page)) return undefined;
   const answers = new Map<RecordClass, NamedAnswer>();
   const settle = (place: Place): NamedAnswer => {
     const answer = answers.get(place.class) ?? { items: [], settled: [] };
     answers.set(place.class, answer);
     answer.settled.push(place.at);
-    asked.delete(keyOf(place));
     return answer;
   };
-  const unanswered = asked.size;
-  for (const body of page.bodies ?? []) if (asked.has(keyOf(body))) settle(body).items.push(body);
-  for (const place of page.gone ?? []) if (asked.has(keyOf(place))) settle(place);
+  for (const body of page.bodies ?? []) settle(body).items.push(body);
+  for (const place of page.gone ?? []) settle(place);
   for (const place of page.withheld ?? []) settle(place);
-  return unanswered > 0 && asked.size === unanswered ? undefined : answers;
+  return answers;
 }
 
 /**

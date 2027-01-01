@@ -191,6 +191,12 @@ describe("records renewed that the subscriber never had", () => {
     if (!answer.ok) throw new Error("refused");
     const { bodies = [], ...page } = answer.value;
     expect(bodies).toHaveLength(3);
+    const wrong = { ...bodies[0]!, version: page.version + 1 };
+    expect(await exchange.land(held, request, { ...page, bodies: [wrong] })).toMatchObject({
+      status: "malformed",
+    });
+    expect(await exchange.grant(EVENTS)).toEqual(held);
+    expect(await state()).toMatchObject({ shown: 0, missing: 3 });
     expect(await exchange.land(held, request, CurrentPage.parse({ ...page, gone: [] }))).toEqual({
       status: "malformed",
       reason: "the page says nothing of the records asked for by name",

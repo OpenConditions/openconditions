@@ -16,6 +16,7 @@
 
 import {
   type Answered,
+  answersNames,
   backoffSec,
   type CheckResult,
   ChecksAnswer,
@@ -23,6 +24,7 @@ import {
   ControlsPage,
   CurrentPage,
   checksRequest,
+  completeChecks,
   controlsRequest,
   type Due,
   EventsPage,
@@ -447,7 +449,7 @@ export class PeerPull {
       peer,
       "ChecksAnswer",
       PULL_ROUTES.checks,
-      ChecksAnswer,
+      ChecksAnswer.refine((answer) => completeChecks(grants, answer), "incomplete checks"),
       checksRequest(ctx, peer.instanceId, grants),
     );
     if (!answer.ok) throw new PeerFault("schema", "a check was refused as a grant");
@@ -611,7 +613,7 @@ export class PeerPull {
       peer,
       "CurrentPage",
       PULL_ROUTES.current,
-      CurrentPage,
+      CurrentPage.refine((page) => answersNames(next.request, page), "unexpected named answers"),
       next.request,
     );
     if (answer === undefined) return true;
