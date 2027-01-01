@@ -1,10 +1,12 @@
 import { eraseRecordWithOrigins, readInstanceRevision } from "@openconditions/storage";
-import type postgres from "postgres";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
 import { readControls, readEvents } from "../publish/index.js";
 import {
   controlsRequest,
+  DisposalPending,
+  disposeBatch,
   landControlsPage,
   landEventsPage,
   landPushedPage,
@@ -599,3 +601,259 @@ it("never pairs a completed walk or event request with a later cursor", async ()
     await landEventsPage(exchange.receiver, fresh.held, initial.request, initial.page),
   ).toEqual({ status: "stale" });
 });
+
+it("removes dependent history including a bodyless exit before releasing its current record", async () => {
+  const link = `oc:situation:${EVENTS}:link`;
+  await poll(a, EVENTS, clock.advance(1), {
+    situations: [
+      closure("one", clock.now),
+      closure("two", clock.now),
+      closure("link", clock.now, {
+        relations: [{ ref: { class: "situation", id: ERASED }, relation: "related" }],
+      }),
+    ],
+  });
+  await exchange.round();
+  const grant = await exchange.grant(EVENTS);
+  const [event] = await b.sql<{ position: string }[]>`
+    SELECT position FROM conditions.peer_event WHERE record_id=${ERASED} LIMIT 1`;
+  if (!event) throw new Error("expected a known position");
+  await b.sql`
+    INSERT INTO conditions.peer_event (grant_ref, history_revision, epoch, version, ordinal, position,
+                                      operation, class, record_id, revision, journalled_at, received_at)
+    SELECT grant_ref, history_revision, epoch, version + 1, ordinal, position,
+           'exit', class, record_id, revision, journalled_at, received_at
+      FROM conditions.peer_event WHERE record_id=${link} LIMIT 1`;
+  const exits = () =>
+    b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE operation='exit'`;
+  expect(await exits()).toHaveLength(1);
+  const request = controlsRequest(exchange.receiver, grant);
+  const { answer } = await exchange.check();
+  const at = { version: 4000, ordinal: 1 };
+  expect(
+    await landControlsPage(
+      exchange.receiver,
+      grant,
+      request,
+      {
+        ...request,
+        type: "ControlsPage",
+        history: answer.history,
+        through: at,
+        more: false,
+        controls: [{ kind: "erase", at, class: "situation", position: Number(event.position) }],
+      },
+      { deferDisposal: true },
+    ),
+  ).toEqual({ status: "landed", erased: 1 });
+  expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([
+    `oc:situation:${EVENTS}:two`,
+  ]);
+  expect(await exits()).toEqual([]);
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id=${link} AND operation='exit'`,
+  ).toHaveLength(1);
+  await reclaimReceived(b.sql, { now: clock.now, batch: 1, historyBudgetMs: 30_000 });
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id IN (${link},${ERASED})`,
+  ).toEqual([]);
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_record WHERE record_id IN (${link},${ERASED})`,
+  ).toEqual([]);
+});
+
+it("suppresses a known site at commit and resumes bounded disposal while another peer lands", async () => {
+  await publishCatalogue(a, {}, ["feature", "situation"]);
+  await poll(a, FLOW, clock.now, {
+    features: [site("gone", clock.now), site("kept", clock.now)],
+    observations: [speed("gone", 30, clock.now), speed("kept", 40, clock.now)],
+  });
+  await exchange.ask([
+    {
+      source: FLOW,
+      properties: ["traffic.speed"],
+      coverage: { observation: "current", feature: "events" },
+    },
+  ]);
+  await exchange.round();
+  const id = `oc:feature:${FLOW}:gone`;
+  const history = (await exchange.check()).answer.history;
+  const delayed = await exchange.fetchPage(FLOW);
+  if (!delayed.answer.ok) throw new Error("refused");
+  const grant = await exchange.grant(FLOW);
+  const [event] = await b.sql<{ position: string }[]>`
+    SELECT position FROM conditions.peer_event WHERE record_id = ${id} LIMIT 1`;
+  if (!event) throw new Error("expected site history");
+  // Seed the landed projection at distinct revisions, and give the
+  // site distinct component series, each with a reading and a membership.
+  await b.sql`
+    INSERT INTO conditions.peer_event (grant_ref, history_revision, dependency_revision, epoch, version,
+        ordinal, position, operation, class, record_id, revision, journalled_at, received_at, record)
+    SELECT grant_ref, history_revision, dependency_revision, epoch, version + n, ordinal, position, 'update', class,
+           record_id, revision + n, journalled_at, received_at,
+           jsonb_set(record,'{revision}',to_jsonb(revision + n))
+      FROM conditions.peer_event CROSS JOIN generate_series(1,2500) n WHERE record_id = ${id}`;
+  await b.sql`
+    WITH extra AS (
+      INSERT INTO conditions.peer_series (origin,source_id,projection,subject_key,property,qualifier_key,
+          subject_kind,feature_id,component_key,polled_state,template_hash,geom,template)
+      SELECT origin,source_id,projection,subject_key || ':' || n,property,qualifier_key,
+             subject_kind,feature_id,n::text,polled_state,template_hash,geom,
+             jsonb_set(template,'{subject,componentKey}',to_jsonb(n::text))
+        FROM conditions.peer_series CROSS JOIN generate_series(1,2500) n WHERE feature_id=${id}
+      RETURNING ref
+    ), readings AS (
+      INSERT INTO conditions.peer_reading (series,version,effective_from,fetched_at,received_at,
+          valid_until,expires_at,value_num,epoch,digest,reading)
+      SELECT x.ref,d.version,d.effective_from,d.fetched_at,d.received_at,d.valid_until,
+             d.expires_at,d.value_num,d.epoch,d.digest,
+             jsonb_set(d.reading,'{id}',to_jsonb(encode(sha256(convert_to(x.ref::text,'UTF8')),'hex')))
+        FROM extra x CROSS JOIN conditions.peer_reading d JOIN conditions.peer_series s ON s.ref=d.series
+       WHERE s.feature_id=${id} RETURNING series
+    )
+    INSERT INTO conditions.peer_member(grant_ref,item,position,body_version,shared_version,baseline,class,expires_at)
+    SELECT m.grant_ref,x.series,10000+x.series,m.body_version,m.shared_version,m.baseline,m.class,m.expires_at
+      FROM readings x CROSS JOIN conditions.peer_member m JOIN conditions.peer_series s ON s.ref=m.item
+     WHERE m.class='observation' AND s.feature_id=${id}`;
+  const stored = async () =>
+    (
+      await b.sql`
+    SELECT (SELECT count(*)::int FROM conditions.peer_event WHERE record_id=${id}) AS events,
+           (SELECT count(*)::int FROM conditions.peer_series WHERE feature_id=${id}) AS readings`
+    )[0];
+  const visible = async () =>
+    (
+      await b.sql`
+    SELECT (SELECT count(*)::int FROM conditions.peer_events(${clock.now})) AS events,
+           (SELECT count(*)::int FROM conditions.peer_features(${clock.now})) AS sites,
+           (SELECT count(*)::int FROM conditions.peer_readings(${clock.now})) AS readings`
+    )[0];
+  expect(await visible()).toEqual({ events: 2502, sites: 2, readings: 2502 });
+  const control = controlsRequest(exchange.receiver, grant);
+  const at = { version: 4000, ordinal: 1 };
+  const page = {
+    ...control,
+    type: "ControlsPage" as const,
+    history,
+    through: at,
+    more: false,
+    controls: [
+      { kind: "erase" as const, at, class: "feature" as const, position: Number(event.position) },
+    ],
+  };
+  const other = await startInstance("other.example.org", clock);
+  const restarted = postgres(b.db.url, { max: 1, onnotice: () => {} });
+  try {
+    await publishCatalogue(other);
+    const sparse = (text: string) =>
+      poll(other, EVENTS, clock.now, {
+        situations: Array.from({ length: 100 }, (_, i) =>
+          closure(`other${i}`, clock.now, i === 5 ? { headline: [{ lang: "en", text }] } : {}),
+        ),
+      });
+    await sparse("first");
+    const independent = new Exchange(publisherOf(other, clock), receiverOf(b, clock));
+    await switchAuthority(b.sql, {
+      sourceId: EVENTS,
+      origin: other.id,
+      by: "test",
+      now: clock.now,
+    });
+    await independent.ask([{ source: EVENTS, coverage: { situation: "current" } }]);
+    await independent.walk(EVENTS);
+    clock.advance(1);
+    await sparse("changed");
+    // Stall physical deletion. Suppression and the other peer must be able to
+    // commit without the deleter's locks.
+    const before = await readInstanceRevision(b.sql);
+    let disposal!: ReturnType<typeof disposeBatch>;
+    await b.sql.begin(async (tx) => {
+      await tx.unsafe(writing("peer_event"));
+      expect(
+        await landControlsPage(exchange.receiver, grant, control, page, {
+          deferDisposal: true,
+        }),
+      ).toEqual({ status: "landed", erased: 1 });
+      disposal = disposeBatch(b.sql);
+      await waiting(1);
+      // The control transaction is complete, not merely partway through.
+      expect(
+        await tx`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('peer_erasure', 0)) AS free`,
+      ).toEqual([{ free: true }]);
+      await b.sql`SELECT 1 FROM conditions.instance_state FOR UPDATE NOWAIT`;
+      await b.sql`SELECT 1 FROM conditions.peer_grant WHERE ref=${grant.ref} FOR UPDATE NOWAIT`;
+      expect((await readInstanceRevision(b.sql)).restrictedRevision).toBeGreaterThan(
+        before.restrictedRevision,
+      );
+      expect(controlsRequest(exchange.receiver, await exchange.grant(FLOW)).after).toEqual(at);
+      expect(await visible()).toEqual({ events: 1, sites: 1, readings: 1 });
+      expect(await stored()).toEqual({ events: 2501, readings: 2501 });
+      const started = performance.now();
+      const progress = async () => {
+        expect(await disposeBatch(b.sql)).toBeUndefined();
+        await expect(
+          landPushedPage(exchange.receiver, A, {
+            orderedItems: [
+              {
+                sourceId: FLOW,
+                sourceEpoch: grant.epoch,
+                version: 4001,
+                operation: "delete",
+                recordClass: "feature",
+                recordId: id,
+                position: Number(event.position),
+              },
+            ],
+          }),
+        ).rejects.toBeInstanceOf(DisposalPending);
+        expect((await independent.check()).due).toMatchObject([{ walk: true }]);
+        return independent.walk(EVENTS);
+      };
+      const timeout = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("independent peer stalled on disposal")), 5000).unref();
+      });
+      const walked = await Promise.race([progress(), timeout]);
+      expect(walked.written).toBe(1);
+      expect(walked.pages[0]?.intervals[0]?.mode).toBe("changes");
+      expect(
+        (await shown(b, "situation", clock.now)).get(`oc:situation:${EVENTS}:other5`),
+      ).toMatchObject({ headline: [{ lang: "en", text: "changed" }] });
+      expect(performance.now() - started).toBeLessThan(5000);
+    });
+    expect(await disposal).toEqual({ events: 999, members: 0, records: 0 });
+    expect(await stored()).toEqual({ events: 1502, readings: 2501 });
+    exchange = new Exchange(exchange.publisher, receiverOf(b, clock));
+    expect(controlsRequest(exchange.receiver, await exchange.grant(FLOW)).after).toEqual(at);
+    expect(await exchange.land(delayed.held, delayed.request, delayed.answer.value)).toEqual({
+      status: "stale",
+    });
+    expect(await landControlsPage(exchange.receiver, grant, control, page)).toEqual({
+      status: "stale",
+    });
+    // Continue on a new connection using only the committed database state.
+    const step = (origin: string, historyBudgetMs = 0) =>
+      reclaimReceived(restarted, { now: clock.now, origin, batch: 500, historyBudgetMs });
+    await step(other.id);
+    expect(await stored()).toEqual({ events: 1502, readings: 2501 });
+    expect((await step(A)).events).toBe(500);
+    expect(await stored()).toEqual({ events: 1002, readings: 2501 });
+    expect(await visible()).toEqual({ events: 1, sites: 1, readings: 1 });
+    expect((await step(A)).events).toBe(500);
+    expect((await step(A)).events).toBe(500);
+    expect(await stored()).toEqual({ events: 2, readings: 2501 });
+    expect(await step(A)).toMatchObject({ events: 2, members: 499, records: 499 });
+    expect(await stored()).toEqual({ events: 0, readings: 2003 });
+    expect(await visible()).toEqual({ events: 1, sites: 1, readings: 1 });
+    await step(A, 30_000);
+    expect(await stored()).toEqual({ events: 0, readings: 0 });
+    expect(await visible()).toEqual({ events: 1, sites: 1, readings: 1 });
+    expect(await b.sql`SELECT 1 FROM conditions.peer_reading`).toHaveLength(1);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_erasure`).toEqual([]);
+    expect(
+      await b.sql`SELECT 1 FROM conditions.peer_member WHERE grant_ref=${grant.ref}`,
+    ).toHaveLength(2);
+  } finally {
+    await restarted.end();
+    await other.db.close();
+  }
+}, 60_000);

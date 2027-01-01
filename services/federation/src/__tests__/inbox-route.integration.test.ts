@@ -163,6 +163,47 @@ describe("POST /peer/inbox — the trust boundary", () => {
     }
   }, 30_000);
 
+  it("applies a later erasure while data in the same push waits for disposal", async () => {
+    const app = await build({ sql, env: enabledEnv, logger: false });
+    const send = async (page: Record<string, unknown>) => {
+      const request = await signed(peerA, "POST", "/peer/inbox", page);
+      return app.inject({ method: "POST", url: "/peer/inbox", ...request });
+    };
+    try {
+      const initial = pageOf([{ seq: 1, txid: "220", record: peerSituation("peer-a", "gone") }]);
+      expect((await send(initial)).statusCode).toBe(200);
+      const [old] = initial["orderedItems"] as { sourceEpoch: string; position: number }[];
+      if (!old) throw new Error("expected a known position");
+      // Two pending turns survive a service restart. One landing cannot
+      // drain them both, even if neither has any matching bodies left.
+      await sql`INSERT INTO conditions.peer_erasure (origin,revision,digests)
+        VALUES ('peer-a',-2,ARRAY[repeat('0',64)]), ('peer-a',-1,ARRAY[repeat('1',64)])`;
+      const page = pageOf([{ seq: 2, txid: "221", record: peerSituation("peer-a", "retry") }]);
+      (page["orderedItems"] as unknown[]).push({
+        sourceId: A_SOURCE,
+        sourceEpoch: old.sourceEpoch,
+        position: old.position,
+        version: 3,
+        operation: "erase",
+        recordClass: "situation",
+      });
+      const before = await getPeerHealth(sql, "peer-a");
+      const deferred = await send(page);
+      expect(deferred.statusCode).toBe(503);
+      expect(deferred.headers["retry-after"]).toBe("1");
+      expect((await shownSituations(sql)).has(idOf("gone"))).toBe(false);
+      expect(await countRows(idOf("retry"))).toBe(0);
+      expect(await getPeerHealth(sql, "peer-a")).toEqual(before);
+      expect((await send(page)).statusCode).toBe(200);
+      expect(await countRows(idOf("gone"))).toBe(0);
+      expect(await countRows(idOf("retry"))).toBe(1);
+      expect(await sql`SELECT 1 FROM conditions.peer_erasure`).toEqual([]);
+    } finally {
+      await db.sql`DELETE FROM conditions.peer_erasure WHERE origin='peer-a' AND revision < 0`;
+      await app.close();
+    }
+  }, 30_000);
+
   it.each(["40001", "23502", "22P02"])(
     "retries a partially committed page after local SQL %s without penalizing the peer",
     async (code) => {
