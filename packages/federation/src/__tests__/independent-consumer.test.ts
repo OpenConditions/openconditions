@@ -92,6 +92,15 @@ describe("an answer the document has it refuse", () => {
     expect(subscriber.holds(at)).toEqual(before);
   };
   const first = nth(/sites and their readings/);
+  const checks = vector.steps.findIndex((step) => step.request?.["type"] === "ChecksRequest");
+  const renewal = vector.steps.findIndex((step) => step.request?.["type"] === "GrantsRequest");
+
+  it("missing result in a check", () => altered(checks, (a) => a["results"].pop()));
+  it("contradictory results for one grant", () =>
+    altered(checks, (a) => {
+      a["results"][1] = { ...a["results"][0], status: "ended", reason: "withdrawn" };
+    }));
+  it("unanswered renewal", () => altered(renewal, (a) => a["results"].pop()));
 
   it.each([
     [

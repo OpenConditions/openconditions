@@ -23,6 +23,7 @@ import {
   ControlsPage,
   CurrentPage,
   checksRequest,
+  completeChecks,
   controlsRequest,
   type Due,
   EventsPage,
@@ -31,6 +32,7 @@ import {
   type GrantOutcome,
   GrantRefusal,
   GrantsAnswer,
+  grantsMismatch,
   type HeldGrant,
   type History,
   heldGrants,
@@ -393,13 +395,22 @@ export class PeerPull {
 
   async #askForGrants(ctx: PageContext, peer: PeerRecord): Promise<void> {
     const { restrictedRevision } = await readInstanceRevision(ctx.sql);
-    const answer = await this.#ask(peer, "GrantsAnswer", PULL_ROUTES.grants, GrantsAnswer, {
-      type: "GrantsRequest",
-      protocol: PROTOCOL_VERSION,
-      origin: peer.instanceId,
-      audience: ctx.localInstanceId,
-      selections: this.wanted.map((w) => w.selection),
-    });
+    const answer = await this.#ask(
+      peer,
+      "GrantsAnswer",
+      PULL_ROUTES.grants,
+      GrantsAnswer.refine(
+        (answer) => !grantsMismatch(this.wanted, answer, ctx.now()),
+        "invalid grant decisions",
+      ),
+      {
+        type: "GrantsRequest",
+        protocol: PROTOCOL_VERSION,
+        origin: peer.instanceId,
+        audience: ctx.localInstanceId,
+        selections: this.wanted.map((w) => w.selection),
+      },
+    );
     if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
     this.#pages.allow(answer.value.budget.pages);
     this.#wholeWalks.allow(answer.value.budget.walks);
@@ -450,7 +461,7 @@ export class PeerPull {
       peer,
       "ChecksAnswer",
       PULL_ROUTES.checks,
-      ChecksAnswer,
+      ChecksAnswer.refine((answer) => completeChecks(grants, answer), "incomplete checks"),
       checksRequest(ctx, peer.instanceId, grants),
     );
     if (!answer.ok) throw new PeerFault("schema", "a check was refused as a grant");

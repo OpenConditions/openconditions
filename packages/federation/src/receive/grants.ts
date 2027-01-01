@@ -337,7 +337,7 @@ export async function reconcileGrants(
 }
 
 /** What is wrong with a grant as the answer to what was asked; undefined when nothing is. */
-function mismatchOf(ctx: ReceiverContext, selection: Selection, grant: Grant): string | undefined {
+function mismatchOf(now: string, selection: Selection, grant: Grant): string | undefined {
   if (grant.source !== selection.source) return `the grant is of ${grant.source}`;
   if (grant.selection !== selectionHash(selection)) {
     return "the grant selects something else than was asked for";
@@ -345,8 +345,43 @@ function mismatchOf(ctx: ReceiverContext, selection: Selection, grant: Grant): s
   if (jcs(grant.uses) !== jcs(Selection.parse(selection).uses ?? ["display"])) {
     return "the grant names different uses than were requested";
   }
-  if (Date.parse(grant.expiresAt) <= Date.parse(ctx.now())) return "the grant has run out";
+  if (Date.parse(grant.expiresAt) <= Date.parse(now)) return "the grant has run out";
   return undefined;
+}
+
+/** Validate the entire batch before a refusal, renewal or new history can have any effect. */
+export function grantsMismatch(
+  wanted: readonly WantedSource[],
+  answer: GrantsAnswer,
+  now: string,
+): string | undefined {
+  if (wanted.length !== answer.results.length)
+    return "a grant decision is required for every selection";
+  const ids = new Map<string, string>();
+  for (const [i, { selection }] of wanted.entries()) {
+    const result = answer.results[i];
+    if (!result || "refused" in result) continue;
+    const grant = result.granted;
+    const wrong = mismatchOf(now, selection, grant);
+    if (wrong) return wrong;
+    if (grant.generation <= (grant.withdrawnThrough ?? 0)) return "the grant was withdrawn";
+    const prior = ids.get(grant.grant);
+    if (prior !== undefined && prior !== grant.selection) return "one grant names two selections";
+    ids.set(grant.grant, grant.selection);
+  }
+  return undefined;
+}
+
+export function completeChecks(
+  asked: readonly Pick<HeldGrant, "grant_id">[],
+  answer: ChecksAnswer,
+): boolean {
+  const expected = new Set(asked.map((g) => g.grant_id));
+  return (
+    answer.results.length === asked.length &&
+    answer.results.every((r) => expected.delete(r.grant)) &&
+    expected.size === 0
+  );
 }
 
 /**
@@ -366,6 +401,14 @@ export async function takeGrants(
   requestedAtRevision?: number,
 ): Promise<GrantOutcome[]> {
   const now = ctx.now();
+  const wrong = grantsMismatch(wanted, answer, now);
+  if (wrong)
+    return wanted.map(({ selection }) => ({
+      source: selection.source,
+      selectionHash: selectionHash(selection),
+      status: "malformed",
+      detail: wrong,
+    }));
   return ctx.sql.begin(async (tx) => {
     const revision = await lockInstanceRevision(tx);
     if (
@@ -387,28 +430,25 @@ export async function takeGrants(
     for (const [i, { selection, aliases = [] }] of wanted.entries()) {
       const named = { source: selection.source, selectionHash: selectionHash(selection) };
       const result = answer.results[i];
+      if (!result) throw new TypeError("missing grant decision");
       const row = held.get(named.selectionHash);
       const withdrawn =
-        result && ("granted" in result ? result.granted.withdrawnThrough : result.withdrawnThrough);
+        "granted" in result ? result.granted.withdrawnThrough : result.withdrawnThrough;
       if (row && withdrawn !== undefined && row.generation <= withdrawn) {
         await closeGrants(tx, [row.ref], "withdrawn", now);
         row.reason = "withdrawn";
         row.state = "closed";
       }
-      if (result === undefined || "refused" in result) {
-        outcomes.push(
-          result === undefined
-            ? { ...named, status: "malformed", detail: "the peer left the selection unanswered" }
-            : { ...named, status: "refused", reason: result.refused, detail: result.detail },
-        );
+      if ("refused" in result) {
+        outcomes.push({
+          ...named,
+          status: "refused",
+          reason: result.refused,
+          detail: result.detail,
+        });
         continue;
       }
       const grant = result.granted;
-      const wrong = mismatchOf(ctx, selection, grant);
-      if (wrong !== undefined) {
-        outcomes.push({ ...named, status: "malformed", detail: wrong });
-        continue;
-      }
       const claim = await claimSource(
         tx,
         origin,
@@ -738,11 +778,13 @@ export async function takeChecks(
   asked: readonly HeldGrant[],
   answer: ChecksAnswer,
 ): Promise<Due[]> {
+  if (!completeChecks(asked, answer))
+    throw new TypeError("expected one check result for every grant");
   const due: Due[] = [];
   const byGrant = new Map(answer.results.map((result) => [result.grant, result]));
   for (const grant of asked) {
     const result = byGrant.get(grant.grant_id);
-    if (result === undefined) continue;
+    if (!result) throw new TypeError("missing check result");
     const todo: Due = {
       ref: grant.ref,
       controls: result.controls,

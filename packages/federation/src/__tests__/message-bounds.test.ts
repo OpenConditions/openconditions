@@ -98,6 +98,12 @@ const granted = {
   },
 };
 
+const checks = <T>(item: T) =>
+  Array.from({ length: MAX_CHECKS }, (_, i) => ({
+    ...item,
+    grant: ID.slice(0, -12) + String(i).padStart(12, "0"),
+  }));
+
 const LARGEST: Record<ContractMessage, object> = {
   ProductsRequest: { ...asked("ProductsRequest"), after: SOURCE },
   ProductsPage: {
@@ -138,12 +144,12 @@ const LARGEST: Record<ContractMessage, object> = {
   },
   ChecksRequest: {
     ...asked("ChecksRequest"),
-    checks: times(MAX_CHECKS, { ...grantRef, base: TOKEN, controls: position, events: position }),
+    checks: checks({ ...grantRef, base: TOKEN, controls: position, events: position }),
   },
   ChecksAnswer: {
     ...answered("ChecksAnswer"),
     checkedAt: INSTANT,
-    results: times(MAX_CHECKS, {
+    results: checks({
       grant: ID,
       status: "unchanged",
       reason: "generation",

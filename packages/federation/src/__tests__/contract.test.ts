@@ -3,6 +3,7 @@ import { RECORD_CLASSES } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { boxStanding, meetsArea } from "../contract/area.js";
 import {
+  ChecksAnswer,
   CurrentPage,
   CurrentRequest,
   contractSchemas,
@@ -317,4 +318,21 @@ it("a request names no more records than a page answers for, whatever their clas
   // The published schema says so too, so an implementation that only has that refuses the same.
   const schema = contractSchemas().get("CurrentRequest") as { properties: { bodies: object } };
   expect(schema.properties.bodies).toMatchObject({ minItems: 1, maxItems: 200 });
+});
+
+it("rejects checks that give two decisions about the same grant", () => {
+  const grant = "3865d556-48fd-46db-83a8-84622a61ddda";
+  const first = { grant, status: "changed", events: false, controls: false };
+  const checkedAt = "2026-10-01T10:00:00Z";
+  expect(
+    ChecksAnswer.safeParse({
+      type: "ChecksAnswer",
+      protocol: "0.4",
+      origin: "a.example.org",
+      audience: "b.example.org",
+      history: { epoch: grant, startedAt: checkedAt },
+      checkedAt,
+      results: [first, { ...first, status: "ended", reason: "withdrawn" }],
+    }).success,
+  ).toBe(false);
 });

@@ -248,6 +248,9 @@ export const Evidence = z.object({
 });
 export type Evidence = z.output<typeof Evidence>;
 
+const distinctGrants = (rows: { grant: string }[]) =>
+  new Set(rows.map((r) => r.grant)).size === rows.length;
+
 export const ChecksRequest = request("ChecksRequest", {
   checks: z
     .array(
@@ -262,7 +265,8 @@ export const ChecksRequest = request("ChecksRequest", {
       }),
     )
     .min(1)
-    .max(MAX_CHECKS),
+    .max(MAX_CHECKS)
+    .refine(distinctGrants, "each grant occurs exactly once"),
 });
 export type ChecksRequest = z.output<typeof ChecksRequest>;
 
@@ -298,7 +302,10 @@ export type CheckResult = z.output<typeof CheckResult>;
 
 export const ChecksAnswer = answer("ChecksAnswer", {
   checkedAt: Instant,
-  results: z.array(CheckResult).max(MAX_CHECKS),
+  results: z
+    .array(CheckResult)
+    .max(MAX_CHECKS)
+    .refine(distinctGrants, "each grant occurs exactly once"),
 });
 export type ChecksAnswer = z.output<typeof ChecksAnswer>;
 

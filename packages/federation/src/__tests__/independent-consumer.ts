@@ -188,6 +188,14 @@ export class Subscriber {
       answer["origin"] === this.publisher && answer["audience"] === this.self,
       "a message between two other instances",
     );
+    if (answer["type"] === "ChecksAnswer") {
+      const expected = new Set(request["checks"].map((item: Json) => item["grant"]));
+      for (const result of answer["results"])
+        must(expected.delete(result.grant), "unexpected check");
+      must(expected.size === 0, "missing check");
+    }
+    if (answer["type"] === "GrantsAnswer")
+      must(answer["results"].length === request["selections"].length, "incomplete grant answer");
     this.#heed(answer["history"]);
     switch (answer["type"]) {
       case "ProductsPage":

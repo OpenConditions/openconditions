@@ -11,8 +11,8 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { PROTOCOL_VERSION, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
-import { PAGE_BUDGET, readEvents, requestGrants } from "../publish/index.js";
-import { landEventsPage, takeGrants } from "../receive/index.js";
+import { PAGE_BUDGET, readChecks, readEvents, requestGrants } from "../publish/index.js";
+import { checksRequest, landEventsPage, takeChecks, takeGrants } from "../receive/index.js";
 import {
   A,
   B,
@@ -316,5 +316,55 @@ it.each([false, true])(
     await exchange.walk(EVENTS);
     expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
     expect((await exchange.check()).due.some((work) => work.events)).toBe(true);
+  },
+);
+
+it.each(["missing", "duplicate", "unrequested"])(
+  "rejects a %s check before any result takes effect",
+  async (kind) => {
+    await exchange.ask([history, { ...history, kinds: ["incident"] }]);
+    await exchange.walk(EVENTS);
+    const grants = await exchange.grants();
+    const answer = await readChecks(
+      exchange.publisher,
+      B,
+      checksRequest(exchange.receiver, A, grants),
+    );
+    const result = answer.results[0];
+    if (!result) throw new Error("no answer");
+    result.status = "ended";
+    result.reason = "withdrawn";
+    if (kind === "missing") answer.results.pop();
+    if (kind === "duplicate") answer.results.push({ ...result, status: "changed" });
+    if (kind === "unrequested") answer.results[1] = { ...result, grant: crypto.randomUUID() };
+    await expect(takeChecks(exchange.receiver, grants, answer)).rejects.toThrow();
+    expect(await exchange.grants(true)).toEqual(grants);
+  },
+);
+
+it.each(["missing", "extra", "same id", "reordered"])(
+  "rejects a malformed renewal batch (%s) before replacing any grant",
+  async (kind) => {
+    const selections = [history, { ...history, kinds: ["incident"] }];
+    await exchange.ask(selections);
+    await exchange.walk(EVENTS);
+    const held = await exchange.grants();
+    const answer = await requestGrants(exchange.publisher, B, selections);
+    const [first, second] = answer.results;
+    if (!first || !second || !("granted" in first) || !("granted" in second))
+      throw new Error("no grants");
+    first.granted.generation++;
+    if (kind === "missing") answer.results.pop();
+    if (kind === "extra") answer.results.push(first);
+    if (kind === "same id") second.granted.grant = first.granted.grant;
+    if (kind === "reordered") answer.results.reverse();
+    const outcomes = await takeGrants(
+      exchange.receiver,
+      A,
+      selections.map((selection) => ({ selection })),
+      answer,
+    );
+    expect(outcomes.every((o) => o.status === "malformed")).toBe(true);
+    expect(await exchange.grants(true)).toEqual(held);
   },
 );
