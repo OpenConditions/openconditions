@@ -1,3 +1,4 @@
+import { drainSkipped } from "@openconditions/ingest-framework";
 import {
   isValidityInEffectAt,
   type Validity,
@@ -161,7 +162,15 @@ describe("the windows an Autobahn closure lists", () => {
     expect(disagreements(validity, [["2026-08-13 22:00", "2026-08-14 05:00"]])).toEqual([]);
   });
 
-  it("agrees with any list, whatever its days, times and lengths", () => {
+  it("keeps to the item's bounds, and says so, when one window of a list cannot be read", () => {
+    drainSkipped(SRC.id);
+    const read = line(night("2026-08-13", "2026-08-14"));
+    const validity = validityOf([read, "31.06.26 20:00 bis zum 01.07.26 05:00 Uhr."]);
+    expect(validity).not.toHaveProperty("periods");
+    expect(drainSkipped(SRC.id)).toEqual({ unknown_value: 1 });
+  });
+
+  it("agrees with any list, whatever its days, times and lengths", async () => {
     const pad = (n: number) => String(n).padStart(2, "0");
     // Around both clock changes, and far from either.
     const months = ["2026-03", "2026-10", "2026-06"];
@@ -172,7 +181,7 @@ describe("the windows an Autobahn closure lists", () => {
       length: fc.integer({ min: 1, max: 4 * 72 }),
     });
     const list = fc.array(window, { minLength: 1, maxLength: 7 });
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constantFrom(...months), list, (month, parts) => {
         const windows = parts.flatMap(({ day, hour, minute, length }): Window[] => {
           const start = `${month}-${day} ${pad(hour)}:${pad(minute)}`;
