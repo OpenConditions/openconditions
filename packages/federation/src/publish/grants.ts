@@ -8,12 +8,13 @@ import {
 import { isPublicLicense } from "@openconditions/ingest-framework";
 import { isFusedSourceId, type RecordClass, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
-import type {
-  Evidence,
-  Grant,
-  GrantRefusal,
-  GrantsAnswer,
-  ProductsPage,
+import {
+  type Evidence,
+  type Grant,
+  type GrantRefusal,
+  type GrantsAnswer,
+  PAGE_MAX_BODY_BYTES,
+  type ProductsPage,
 } from "../contract/messages.js";
 import {
   classesOf,
@@ -37,8 +38,8 @@ export type Sql = postgres.Sql | postgres.TransactionSql;
 /** The source of each instance's crowd reports. */
 export const CROWD_SOURCE_ID = "crowd";
 
-/** Grants one instance may hold at once. */
-const MAX_GRANTS_PER_AUDIENCE = 500;
+/** What a grant takes in an answer beside its selection and the texts of its source, with room to spare. */
+const GRANT_FRAME_BYTES = 800;
 
 /** How far back a peer reads events unless its trust tier says less. */
 export const EVENT_WINDOW_SEC = 30 * 86_400;
@@ -378,6 +379,7 @@ export async function requestGrants(
     );
     const kept = new Set<string>();
     const answers: GrantsAnswer["results"] = [];
+    let bytes = 0;
     for (const [i, parsed] of selections.entries()) {
       if (!parsed.success) {
         const source = (asked[i] as { source?: unknown } | null)?.source;
@@ -400,11 +402,15 @@ export async function requestGrants(
       }
       const hash = selectionHash(selection);
       const row = held.get(hash);
-      if (row === undefined && kept.size >= MAX_GRANTS_PER_AUDIENCE) {
+      bytes += Buffer.byteLength(
+        JSON.stringify([selection, ...source.aliases, source.operator, source.attribution]),
+      );
+      bytes += GRANT_FRAME_BYTES;
+      if (bytes > PAGE_MAX_BODY_BYTES) {
         answers.push({
           refused: "too_many_grants",
           source: selection.source,
-          detail: `an instance may hold ${MAX_GRANTS_PER_AUDIENCE} grants here`,
+          detail: "the grants asked for make an answer larger than a message may be",
         });
         continue;
       }

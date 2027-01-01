@@ -140,6 +140,8 @@ Each entry of `receive` names one source of the peer and what you want of it. As
 | `minEvidenceTier` | For the source `crowd`, the weakest evidence to accept. Default `corroborated`.                                   |
 | `aliases`         | Other IDs the same source has here. They share its origin.                                                        |
 
+One peer can have up to 500 entries under `receive`, 400,000 bytes together. The service refuses to start with more.
+
 To limit what a peer can read from you, add `"offer": {"sources": ["nl-ndw-flow"]}` to its record. Without `offer` it can ask for every source whose terms allow redistribution. Restricted sources are never offered.
 
 ### Know what is guaranteed

@@ -162,7 +162,7 @@
             "maxLength": 253
           },
           "selections": {
-            "maxItems": 50,
+            "maxItems": 500,
             "type": "array",
             "items": {
               "type": "object",
@@ -293,7 +293,7 @@
             "required": ["epoch", "startedAt"]
           },
           "results": {
-            "maxItems": 50,
+            "maxItems": 500,
             "type": "array",
             "items": {
               "anyOf": [

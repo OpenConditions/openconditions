@@ -238,7 +238,7 @@ Name everything wanted in each request. The publisher releases a grant that no s
 | `events_not_journalled` | The publisher keeps no events of that class                                                      |
 | `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading. |
 | `invalid_selection`     | The selection contradicts itself or the source                                                   |
-| `too_many_grants`       | The peer already holds 500                                                                       |
+| `too_many_grants`       | The grants asked for don't fit one answer. Ask for fewer, or for shorter selections.             |
 
 A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`.
 
@@ -321,7 +321,7 @@ The publisher judges an erasure by what the record was in each of its events, no
 
 When a grant ends, hide what was received at once. For `withdrawn` also delete it, events included. `denied`, `expired`, `released` and `unknown` only end its use.
 
-A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`. `503` with `Retry-After` means too many pages are being read.
+A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`. `503` with `Retry-After` means too many of your own pages are waiting. The reference service makes one page per peer at a time and gives the peers turns, so ask for the next page once you have the last.
 
 ### When to ask
 
@@ -538,9 +538,8 @@ Changes including renewals, deletion, expiry, a block or loss of key trust close
 | Limit                                  | Value                                                     |
 | -------------------------------------- | --------------------------------------------------------- |
 | Message of a pull route, either way    | 1 MiB                                                     |
-| Selections in one grants request       | 50                                                        |
+| Selections in one grants request       | 500, which is all a peer can hold                         |
 | Grants in one check                    | 200                                                       |
-| Grants one peer can hold               | 500                                                       |
 | Grant lifetime                         | 7 days, extended by asking again                          |
 | A page of current state                | 8192 rows, 2000 records, 900,000 bytes, 2 seconds         |
 | Records asked for by position          | 200 in one request, all classes together                  |

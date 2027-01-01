@@ -7,9 +7,10 @@ import {
 } from "@openconditions/storage";
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Selection } from "../contract/index.js";
+import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
+import { requestGrants } from "../publish/index.js";
 import { reclaimReceived, suspectedOverlaps, switchAuthority } from "../receive/index.js";
 import {
   A,
@@ -406,6 +407,26 @@ describe("the grant", () => {
       "events_not_journalled",
       "unknown_source",
     ]);
+  });
+
+  it("gives as many as one request may ask for, in one answer either side accepts", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("x", clock.now)] });
+    const selections = (count: number, kinds: string[]): Selection[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ...CLOSURES,
+        kinds,
+        area: [i / 10, 50, i / 10 + 5, 54],
+      }));
+    const taken = await exchange.ask(selections(500, ["incident", "roadworks"]));
+    expect(taken.filter((outcome) => outcome.status === "taken")).toHaveLength(500);
+    await expect(exchange.ask(selections(501, ["incident"]))).rejects.toThrow();
+    // What does not fit an answer is refused by name.
+    const wordy = Array.from({ length: 100 }, (_, i) => `a_rather_long_kind_of_situation_${i}`);
+    const answer = await requestGrants(exchange.publisher, B, selections(500, wordy));
+    expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThan(MESSAGE_MAX_BYTES);
+    const refused = answer.results.flatMap((r) => ("refused" in r ? [r.refused] : []));
+    expect(new Set(refused)).toEqual(new Set(["too_many_grants"]));
+    expect(refused.length).toBeLessThan(500);
   });
 
   it("does nothing when asked again for the same, and starts over under changed rights", async () => {

@@ -145,6 +145,24 @@ describe("loadPeers", () => {
     }
   });
 
+  it("refuses at start what one request for grants could not carry", async () => {
+    const valid = peer([(await generateInstanceKey(NOW)).publicKeyMultibase]);
+    const receive = (count: number, kinds?: string[]) =>
+      Array.from({ length: count }, (_, i) => ({
+        source: `source-${i}`,
+        coverage: { situation: "current" },
+        ...(kinds === undefined ? {} : { kinds }),
+      }));
+    expect(loadPeers([{ ...valid, receive: receive(500) }])[0]!.receive).toHaveLength(500);
+    expect(() => loadPeers([{ ...valid, receive: receive(501) }])).toThrow(
+      /names 501 selections; a peer grants 500/,
+    );
+    const kinds = Array.from({ length: 200 }, (_, i) => `kind_${i}`);
+    expect(() => loadPeers([{ ...valid, receive: receive(500, kinds) }])).toThrow(
+      /one request carries all of it and may take 400000/,
+    );
+  });
+
   it("refuses a source read from two peers, under any of its names", async () => {
     const [a, b] = await Promise.all([generateInstanceKey(NOW), generateInstanceKey(NOW)]);
     const events = (source: string, aliases?: string[]) => ({

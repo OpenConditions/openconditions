@@ -40,7 +40,7 @@
       ]
     },
     "results": {
-      "maxItems": 50,
+      "maxItems": 500,
       "type": "array",
       "items": {
         "anyOf": [

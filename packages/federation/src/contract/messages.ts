@@ -22,9 +22,12 @@ export const PAGE_MAX_BODY_BYTES = 900_000;
 /** The largest message either side accepts. */
 export const MESSAGE_MAX_BYTES = 1_048_576;
 
-/** Grants one request may ask for, and grants one check may name. */
-export const MAX_SELECTIONS = 50;
+/** Grants one request may ask for, which is all an instance holds of another, and grants one check may name. */
+export const MAX_SELECTIONS = 500;
 export const MAX_CHECKS = 200;
+
+/** Bytes the selections of one instance should take together: each comes back in its grant, with the rest of its terms. */
+export const SELECTIONS_MAX_BYTES = 400_000;
 
 /** Records a request may ask for by their position. */
 export const MAX_NAMED_BODIES = 200;
