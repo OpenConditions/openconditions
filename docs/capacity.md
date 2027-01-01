@@ -28,7 +28,9 @@ instance preview --outputs nl-ndw-flow=speeds,overlays,history
 
 The preview lists what the change adds and removes, how many readings go, what stops with them, and which federation peers gain or lose data under the grants they already have. Apply it with the command it prints. An output that the feed does not offer is refused with the list of those it does. `--outputs <feed>=all` goes back to everything.
 
-**Removal is final.** After you apply, ingest deletes the readings left out, with their history, in the background. They leave the API, peers and later exports within minutes for most feeds. Archive files from earlier nights keep them until those files [expire](archive.md). Old versions of a site can show its lanes until the revision history ends, seven days by default. If you add an output again, it starts empty with the next poll.
+**Removal is final.** After you apply, ingest deletes the readings you left out and their history in the background. Until it finishes, the whole feed stops polling and its current data stays out of reads, exports, federation and traffic tiles. Other feeds can continue. If the process restarts, cleanup resumes. If the feed lost approval, review it again before expecting cleanup to finish. Check `/feeds/status` for the next successful poll.
+
+Archive files from earlier nights keep them until those files [expire](archive.md). Old versions of a site can show its lanes until the revision history ends, seven days by default. If you add an output again, it starts empty with the next poll.
 
 The download stays the same size. A site's speed is still weighted over all its lanes before the lanes are left out, so the remaining values do not change.
 
