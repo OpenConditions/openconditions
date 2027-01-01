@@ -1,6 +1,6 @@
 {
-  "id": "75742bcc-3743-40a5-be48-058c06665fa6",
-  "prevId": "7710b354-18b6-4b4b-b10e-b5b58bca2211",
+  "id": "0dc03191-02ac-488b-9453-774d7d00c0e6",
+  "prevId": "0af38bea-862b-43c0-92f9-68475cc1afbb",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -10524,6 +10524,12 @@
         "wal_bytes": {
           "name": "wal_bytes",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "poll_work": {
+          "name": "poll_work",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

@@ -1413,6 +1413,7 @@ CREATE TABLE "conditions"."source_poll_attempt" (
 	"requests" integer,
 	"received_bytes" bigint,
 	"wal_bytes" bigint,
+	"poll_work" jsonb,
 	"partitions_succeeded" integer,
 	"partitions_failed" integer,
 	"partitions_total" integer,

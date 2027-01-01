@@ -237,6 +237,8 @@ export const sourcePollAttempt = conditionsSchema.table(
      * whatever others wrote meanwhile: no less than its own.
      */
     walBytes: bigint("wal_bytes", { mode: "number" }),
+    /** Ingest role counters and the share of the transfer made at slower endpoint cadences. */
+    pollWork: jsonb("poll_work"),
     partitionsSucceeded: integer("partitions_succeeded"),
     partitionsFailed: integer("partitions_failed"),
     partitionsTotal: integer("partitions_total"),
