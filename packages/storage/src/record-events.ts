@@ -55,6 +55,7 @@ export interface RecordEvent {
 }
 
 export const EVENT_COLUMNS: ColumnSpec[] = [
+  { name: "txid", type: "xid8" },
   { name: "source_id", type: "text" },
   { name: "version", type: "bigint" },
   { name: "ordinal", type: "integer" },

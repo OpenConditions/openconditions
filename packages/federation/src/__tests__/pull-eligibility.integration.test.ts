@@ -4,8 +4,9 @@
  */
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Place } from "../contract/index.js";
-import { readCurrentPage } from "../publish/index.js";
+import { type Place, PROTOCOL_VERSION } from "../contract/index.js";
+import { readOutbox, wirePage } from "../outbox.js";
+import { readCurrentPage, readEvents } from "../publish/index.js";
 import {
   A,
   B,
@@ -99,5 +100,98 @@ describe("a record asked for by its position", () => {
     const page = await askFor(places);
     expect(ids(page.bodies ?? [])).toEqual([`oc:situation:${EVENTS}:near`]);
     expect(page.gone).toEqual(places.slice(0, 2));
+  });
+});
+
+describe("the two sides of an ordered event", () => {
+  it("reports gaps without identifying a derived record after permission narrows", async () => {
+    await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
+    await poll(publisher, EVENTS, clock.now, {
+      situations: [derived("private"), closure("direct", clock.now)],
+    });
+    clock.advance(10);
+    await poll(publisher, EVENTS, clock.now, {
+      situations: [{ ...derived("private"), headline: [{ lang: "en", text: "changed" }] }],
+    });
+    await poll(publisher, EVENTS, clock.advance(10), { situations: [] });
+    await setPermissions(publisher.sql, EVENTS, { derive: "no" });
+    await exchange.ask([{ source: EVENTS, coverage: { situation: "events" } }]);
+    const pages = await exchange.events(EVENTS);
+    expect(JSON.stringify(pages)).not.toContain("private");
+    expect(
+      pages.flatMap((page) => page.events.map((event) => [event.operation, event.id])),
+    ).toEqual([
+      ["create", `oc:situation:${EVENTS}:direct`],
+      ["delete", `oc:situation:${EVENTS}:direct`],
+    ]);
+    expect(pages.flatMap((page) => page.gaps.map((gap) => gap.reason))).toEqual([
+      "unproven",
+      "unproven",
+      "unproven",
+    ]);
+  });
+
+  it("supersedes a prior grant and resets the public cursor without identifying a withheld delete", async () => {
+    await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
+    await poll(publisher, EVENTS, clock.now, { situations: [derived("private")] });
+    await exchange.ask([{ source: EVENTS, coverage: { situation: "events" } }]);
+    const old = await exchange.grant(EVENTS);
+    const held = await readOutbox(publisher.sql, {});
+    expect(held.orderedItems).toMatchObject([{ recordId: `oc:situation:${EVENTS}:private` }]);
+    await poll(publisher, EVENTS, clock.advance(10), { situations: [] });
+    await setPermissions(publisher.sql, EVENTS, { derive: "no" });
+    const answer = await readEvents(exchange.publisher, B, {
+      type: "EventsRequest",
+      protocol: PROTOCOL_VERSION,
+      origin: A,
+      audience: B,
+      grant: old.grant_id,
+      generation: old.generation,
+      epoch: old.epoch,
+    });
+    expect(answer.ok).toBe(false);
+    expect(JSON.stringify(answer)).not.toContain("private");
+    const page = wirePage(await readOutbox(publisher.sql, { after: held.highWaterMark }));
+    expect(page).toMatchObject({ orderedItems: [], gap: { reason: "restricted", reset: true } });
+    expect(JSON.stringify(page)).not.toContain("private");
+    expect(page.highWaterMark).not.toBe(held.highWaterMark);
+  });
+
+  it("proves prior membership from the line when its box overlaps the grant", async () => {
+    const around = [
+      [4, 52],
+      [4, 53],
+      [6, 53],
+    ];
+    const through = [
+      [4, 52.3],
+      [6, 52.4],
+    ];
+    for (const coordinates of [around, through, around]) {
+      await poll(publisher, EVENTS, clock.advance(10), {
+        situations: [
+          closure("road", clock.now, {
+            location: {
+              geometry: { type: "LineString", coordinates },
+              extent: "linear",
+              geometryOrigin: "source",
+              fuzziness: "exact",
+            },
+          }),
+        ],
+      });
+    }
+    await poll(publisher, EVENTS, clock.advance(10), { situations: [] });
+    await exchange.ask([
+      { source: EVENTS, coverage: { situation: "events" }, area: [4.7, 52.2, 5.1, 52.5] },
+    ]);
+    const pages = await exchange.events(EVENTS);
+    expect(
+      pages.flatMap((page) => page.events.map((event) => [event.operation, event.revision])),
+    ).toEqual([
+      ["create", 2],
+      ["exit", 3],
+    ]);
+    expect(pages.flatMap((page) => page.gaps)).toEqual([]);
   });
 });

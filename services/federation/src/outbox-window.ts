@@ -27,6 +27,7 @@ import {
   OUTBOX_CURSOR_START,
   type OutboxCursor,
   type OutboxPage,
+  type OutboxQuery,
   type RecordFilter,
   readOutbox,
   type WithheldEntry,
@@ -88,6 +89,7 @@ export interface OutboxWindowQuery {
   after?: OutboxCursor | string;
   filter?: RecordFilter;
   offeredSources?: readonly string[];
+  observeSource?: OutboxQuery["observeSource"];
   /** The peer's trust tier — authoritative from the pinned peer record. */
   tier: 0 | 1 | 2;
   /** The window instant (ISO 8601); defaults to the real clock. */
@@ -203,6 +205,7 @@ export async function readOutboxWindow(
     const db = tx as unknown as postgres.Sql;
     const page = await readOutbox(db, {
       after,
+      ...(q.observeSource ? { observeSource: q.observeSource } : {}),
       ...(q.offeredSources === undefined ? {} : { offeredSources: q.offeredSources }),
       ...(q.filter !== undefined ? { filter: q.filter } : {}),
       ...(q.limit !== undefined ? { limit: q.limit } : {}),

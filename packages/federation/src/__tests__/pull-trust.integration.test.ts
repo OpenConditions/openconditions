@@ -237,6 +237,7 @@ describe("a source its publisher hands to another", () => {
       now: clock.now,
     });
     expect(journal.orderedItems).toEqual([]);
+    expect(journal.gap).toEqual({ reason: "restricted", reset: true });
     expect(await count(a, "situation")).toBe(1);
   });
 

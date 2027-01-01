@@ -42,6 +42,7 @@ import {
   roadworksDraft,
   setEvidence,
   situationId,
+  source,
   startDatabase,
   WRITTEN_AT,
   writeCtx,
@@ -60,33 +61,6 @@ const base = OUTBOX_CURSOR_START;
 /** The catalogue as given, a source it opens again having been reviewed for that. */
 const syncSources = (client: postgres.Sql, sources: Parameters<typeof syncCatalogue>[1]) =>
   syncCatalogue(client, sources, { restore: true });
-
-function source(
-  id: string,
-  product: "events" | "flow",
-  options: { restricted?: boolean; extrasFederate?: boolean } = {},
-) {
-  return {
-    id,
-    domain: "roads",
-    format: "datex2",
-    product,
-    tier: "authoritative",
-    country: "NL",
-    operator: "Test",
-    license: "CC0-1.0",
-    attribution: "Test",
-    restricted: options.restricted ?? false,
-    cadenceSec: 60,
-    freshnessWindowSec: 600,
-    ...(options.extrasFederate === undefined
-      ? {}
-      : {
-          extrasAllow: ["situationRecordExtension"],
-          extrasFederate: options.extrasFederate,
-        }),
-  };
-}
 
 interface JournalRow {
   seq: string;
@@ -476,7 +450,11 @@ describe("readOutbox maps journal rows to record entries", () => {
     await tombstone("situation", situationId("ended-before"), "cancelled");
     try {
       await sync(true);
-      const page = await readOutbox(sql, { after: base, now: NOW });
+      const first = await readOutbox(sql, { after: base, now: NOW });
+      expect(first.orderedItems).toEqual([]);
+      expect(first.gap).toEqual({ reason: "restricted", reset: true });
+      const page = await readOutbox(sql, { after: first.highWaterMark, now: NOW });
+      expect(page.gap).toEqual({ reason: "restricted", reset: true });
       expect(page.orderedItems.map((e) => [e.operation, e.recordId])).toEqual([
         ["create", situationId("public", "nl-rws")],
       ]);
@@ -750,7 +728,14 @@ describe("readOutbox: the page's byte budget", () => {
     await writeOwn(sql, incidentDraft("around-b"));
 
     const page = await readOutbox(sql, { after: base, limit: 500, now: NOW });
-    expect(ids(page.orderedItems)).toEqual([situationId("around-a"), situationId("around-b")]);
+    expect(ids(page.orderedItems)).toEqual([situationId("around-a")]);
+    expect(page.gap).toEqual({ reason: "oversize", reset: true });
+    expect(page.highWaterMark).toBe(encodeOutboxCursor(await entryCursor(sql, "too-large")));
+    expect(page.next).toBeDefined();
+    expect(JSON.stringify(wirePage(page))).not.toContain("too-large");
+    const after = await readOutbox(sql, { after: page.highWaterMark, now: NOW });
+    expect(ids(after.orderedItems)).toEqual([situationId("around-b")]);
+    expect(after.gap).toBeUndefined();
     expect(page.withheld).toEqual([
       {
         recordClass: "situation",
@@ -759,8 +744,8 @@ describe("readOutbox: the page's byte budget", () => {
       },
     ]);
     expect(page.withheld[0]!.bytes).toBeGreaterThan(OUTBOX_PAGE_MAX_ENTRY_BYTES);
-    expect(page.next).toBeUndefined();
-    expect(page.highWaterMark).toBe(encodeOutboxCursor(await journalFrontier(sql)));
+    expect(after.next).toBeUndefined();
+    expect(after.highWaterMark).toBe(encodeOutboxCursor(await journalFrontier(sql)));
     expect(JSON.stringify(wirePage(page))).not.toContain("withheld");
   });
 
@@ -891,6 +876,62 @@ describe("readOutbox: the xmin fence (no permanent skip)", () => {
 });
 
 describe("readOutbox: the composite cursor closes the interleaving skip", () => {
+  it("serves a closure before the cancellation whose transaction id was allocated first", async () => {
+    const source = "nl-ndw-events";
+    const local = "inverted";
+    await sql.begin(async (tx) => {
+      const [early] = await tx`SELECT pg_current_xact_id()::text AS xid`;
+      await writeOwn(sql, incidentDraft(local));
+      const created = await entryCursor(sql, local);
+      expect(BigInt(created.txid)).toBeGreaterThan(BigInt(early!.xid));
+      const publication = await openSourcePublication(tx, [source]);
+      await tombstoneRecords(
+        publication,
+        source,
+        "situation",
+        [situationId(local)],
+        "cancelled",
+        writeCtx(LATER),
+      );
+      expect((await readOutbox(sql, { limit: 1 })).highWaterMark).toBe("0.0");
+    });
+    for (const priorityOnly of [false, true]) {
+      const first = await readOutbox(sql, { limit: 1, priorityOnly });
+      expect(first.orderedItems).toMatchObject([{ operation: "create", version: 1 }]);
+      const next = { after: first.highWaterMark, limit: 1, priorityOnly };
+      const last = await readOutbox(sql, next);
+      expect(last.orderedItems).toMatchObject([
+        { operation: "delete", reason: "cancelled", version: 2 },
+      ]);
+      expect(await readOutbox(sql, next)).toEqual(last);
+      expect((await readOutbox(sql, { after: last.highWaterMark })).orderedItems).toEqual([]);
+    }
+  });
+
+  it("keeps the previous fence even when the new writer erases its last journal entry", async () => {
+    const sourceId = "nl-ndw-events";
+    const local = "erased-frontier";
+    const after = await sql.begin(async (tx) => {
+      await tx`SELECT pg_current_xact_id()`;
+      await writeOwn(sql, incidentDraft(local));
+      const cursor = await entryCursor(sql, local);
+      const publication = await openSourcePublication(tx, [sourceId]);
+      await tombstoneRecords(
+        publication,
+        sourceId,
+        "situation",
+        [situationId(local)],
+        "rights_revoked",
+        writeCtx(LATER),
+      );
+      return cursor;
+    });
+    const page = await readOutbox(sql, { after });
+    expect(page.orderedItems).toMatchObject([{ operation: "erase", version: 2 }]);
+    expect(JSON.stringify(page)).not.toContain(local);
+    expect(page.highWaterMark).not.toBe(encodeOutboxCursor(after));
+  });
+
   it("takes the numeric maximum of both journal cursor components", async () => {
     await sql`
       INSERT INTO conditions.federation_outbox

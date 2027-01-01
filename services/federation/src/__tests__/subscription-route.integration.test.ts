@@ -10,9 +10,11 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { build } from "../server.js";
 import { routeEnv } from "./actor-fixtures.js";
 import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
+import { syncNdwSource } from "./ndw-fixtures.js";
 import {
   type OwnSituationOptions,
   ownSituation,
+  publishThenCancel,
   setOutboxAge,
   situationId,
   storeSituation,
@@ -30,6 +32,7 @@ let enabledEnv: Record<string, string>;
 
 beforeAll(async () => {
   sql = await dedicatedDatabase(resources, "subscription-route.integration.test", { max: 4 });
+  await syncNdwSource(sql);
 
   const now = new Date().toISOString();
   peerA = await generateInstanceKey(now);
@@ -538,6 +541,37 @@ describe("GET /peer/stream — resuming from a cursor", () => {
       expect(JSON.parse(resumed.events[0]!.data)).toEqual({ epoch, cursor });
       expect(records(resumed.events)).toEqual([situationId(second)]);
     } finally {
+      await app.close();
+    }
+  }, 30_000);
+
+  it("delivers a reset without the held ID and reconnects after that reset", async () => {
+    const app = await build({ sql, env: enabledEnv, logger: false });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      const { port } = app.server.address() as { port: number };
+      const { path, first, second } = await setUp(app, 37.5);
+      const cursor = await cursorOf(second);
+      await sql`UPDATE conditions.source_publication SET pending=true WHERE source_id='nl-ndw-events'`;
+      const held = await streamOf(port, `${path}&after=${await cursorOf(first)}`);
+      expect(records(held.events)).toEqual([]);
+      const reset = held.events.find((event) => event.event === "gap");
+      expect(reset?.id).toBe(cursor);
+      expect(JSON.parse(reset!.data)).toEqual({ cursor, reason: "restricted", reset: true });
+      expect(JSON.stringify(held.events)).not.toContain(second);
+      await sql`UPDATE conditions.source_publication SET pending=false WHERE source_id='nl-ndw-events'`;
+      await publishThenCancel(sql, "after-gap", 37.6);
+      const again = await streamOf(port, path, { "last-event-id": cursor });
+      const changes = again.events.filter((event) => event.event === "record");
+      expect(changes.map((event) => JSON.parse(event.data).entry)).toMatchObject([
+        { operation: "create", recordId: situationId("after-gap") },
+        { operation: "delete", reason: "cancelled", recordId: situationId("after-gap") },
+      ]);
+      const tail = await streamOf(port, path, { "last-event-id": changes[0]!.id! });
+      expect(records(tail.events)).toEqual([situationId("after-gap")]);
+      expect(tail.events.find((event) => event.event === "record")?.id).toBe(changes[1]!.id);
+    } finally {
+      await sql`UPDATE conditions.source_publication SET pending=false WHERE source_id='nl-ndw-events'`;
       await app.close();
     }
   }, 30_000);

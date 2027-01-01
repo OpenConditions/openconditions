@@ -425,9 +425,9 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     path: "/peer/outbox",
     operationId: "readOutbox",
     summary:
-      "Public events of every source over the append-only outbox journal using a gap-free composite `(txid, seq)` cursor. " +
+      "Public events in source order using a composite `(txid, seq)` cursor. Handle a trailing `gap` by resetting journal state before saving the cursor. An `exit` removes a record from this filter only. " +
       "Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. " +
-      "Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. " +
+      "Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the frontier and the page contents. " +
       "When settled entries exist strictly after `after` prior to the served floor, the 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
     security: OPTIONAL_PEER_SECURITY,
     parameters: [
@@ -437,7 +437,7 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
         in: "header",
         required: false,
         description:
-          "Weak/strong `ETag` from a previous outbox page; answers `304 Not Modified` (signed over `ETag`) when the snapshot frontier is unchanged.",
+          "Exact `ETag` from a previous outbox page. An unchanged page returns `304 Not Modified` signed over `ETag`.",
         schema: { type: "string" },
       },
     ],
@@ -490,6 +490,16 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
           type: { type: "string" },
           epoch: { type: "string" },
           highWaterMark: COMPOSITE_CURSOR_SCHEMA,
+          gap: {
+            type: "object",
+            description:
+              "Reset this subscription after processing orderedItems and before acknowledging the page.",
+            required: ["reason", "reset"],
+            properties: {
+              reason: { type: "string", enum: ["restricted", "oversize", "unproven"] },
+              reset: { type: "boolean", enum: [true] },
+            },
+          },
           orderedItems: {
             type: "array",
             items: { type: "object" },
@@ -756,7 +766,7 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     operationId: "streamSubscription",
     summary:
       "Authenticated Server-Sent Events (SSE) live channel scoped to an existing peer-owned subscription (inheriting its validated filter, `priorityOnly` flag and the peer's trust-tier time floor). " +
-      "Emits an initial `event: journal` naming `{ epoch, cursor, cursorAhead? }`, followed by `event: record` frames (each carrying the composite `(txid, seq)` cursor as `id`) and periodic `: ping` heartbeats. " +
+      "Emits an initial `event: journal` naming `{ epoch, cursor, cursorAhead? }`, followed by `event: record` or `event: gap` frames (each carrying the composite `(txid, seq)` cursor as `id`) and periodic `: ping` heartbeats. " +
       "Reconnects resume after `after` (or `Last-Event-ID`).",
     security: PEER_SECURITY,
     parameters: [
@@ -787,7 +797,7 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     ],
     responses: {
       "200": {
-        description: "SSE stream (`event: journal`, `event: record`)",
+        description: "SSE stream (`event: journal`, `event: record`, `event: gap`)",
         mediaTypes: SSE_MEDIA,
       },
       "400": {

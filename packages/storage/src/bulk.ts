@@ -78,6 +78,8 @@ export type InternalTable =
 export interface BulkClauses {
   /** SQL literals written into further columns of every row, or set on it. */
   constants?: Readonly<Record<string, string | number>>;
+  /** Order in which an insert assigns identities within each batch. */
+  orderBy?: string;
   /** The `ON CONFLICT` clause of an insert. */
   conflict?: string;
   /** Further assignments of an update, after its columns. */
@@ -103,7 +105,7 @@ export async function insertInto<R extends Record<string, unknown> = Record<stri
   table: InternalTable | PublishedTable,
   columns: readonly ColumnSpec[],
   rows: readonly Record<string, unknown>[],
-  { constants = {}, conflict = "", returning = "" }: BulkClauses = {},
+  { constants = {}, orderBy, conflict = "", returning = "" }: BulkClauses = {},
 ): Promise<Written<R>> {
   const names = [...columns.map((c) => c.name), ...Object.keys(constants)].join(", ");
   const exprs = [...columns.map(selectExpr), ...Object.values(constants)].join(", ");
@@ -112,7 +114,8 @@ export async function insertInto<R extends Record<string, unknown> = Record<stri
   for (const batch of writeBatches(rows)) {
     const result = await sql.unsafe<R[]>(
       `INSERT INTO conditions.${table} (${names})
-       SELECT ${exprs} FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs}) ${conflict}
+       SELECT ${exprs} FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs})
+       ${orderBy ? `ORDER BY r.${orderBy}` : ""} ${conflict}
        ${returning ? `RETURNING ${returning}` : ""}`,
       [JSON.stringify(batch)],
     );

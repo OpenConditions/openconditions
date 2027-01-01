@@ -5,7 +5,12 @@
  */
 import { type RecordClass, sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { publishSources, tombstoneRecords, writeRecord } from "@openconditions/storage";
+import {
+  openSourcePublication,
+  publishSources,
+  tombstoneRecords,
+  writeRecord,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import type { ArchiveFile, ArchiveManifest } from "../archive.js";
 
@@ -200,6 +205,20 @@ export async function storeSituation(
   if (!["created", "updated", "restored"].includes(written.status)) {
     throw new Error(JSON.stringify(written));
   }
+}
+
+/** The cancellation gets the earlier xid but waits until the closure has committed. */
+export async function publishThenCancel(sql: postgres.Sql, local: string, lon: number) {
+  const source = "nl-ndw-events";
+  await sql.begin(async (tx) => {
+    await tx`SELECT pg_current_xact_id()`;
+    await storeSituation(sql, ownSituation(local, { closure: true, lon }));
+    const publication = await openSourcePublication(tx, [source]);
+    await tombstoneRecords(publication, source, "situation", [situationId(local)], "cancelled", {
+      registry,
+      now: new Date().toISOString(),
+    });
+  });
 }
 
 /** Tombstones a stored situation at its next revision, as the write seam does. */

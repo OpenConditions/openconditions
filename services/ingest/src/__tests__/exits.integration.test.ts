@@ -12,7 +12,6 @@ import {
   type PublisherContext,
   readCurrentPage,
   readEvents,
-  readOutbox,
   requestGrants,
   Selection,
   switchAuthority,
@@ -54,6 +53,7 @@ import {
   writeSiteReadings,
 } from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
+import { readWholeOutbox } from "./helpers/read-outbox.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
 import { seedTravelTimeSource, writeRoutes } from "./helpers/travel-times.js";
 
@@ -206,7 +206,7 @@ async function derive() {
   });
 }
 
-const outbox = () => readOutbox(sql, { limit: 500, now: live });
+const outbox = () => readWholeOutbox(sql, live);
 /** An entry that ends a record says nothing of it. */
 const updates = (items: readonly { operation: string }[]) =>
   items.filter((i) => i.operation !== "delete");
@@ -708,7 +708,7 @@ describe("what leaves while every use is granted", () => {
 
 it("hands what came from a peer on to nobody, whatever is granted", async () => {
   await permitAll({});
-  const sent = (await readOutbox(reader.sql, { limit: 500, now: live })).orderedItems;
+  const sent = (await readWholeOutbox(reader.sql, live)).orderedItems;
   expect(JSON.stringify(sent)).not.toContain(RECORD);
   expect(await archived(reader.sql)).not.toContain(RECORD);
 }, 60_000);

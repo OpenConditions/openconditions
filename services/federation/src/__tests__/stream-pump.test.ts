@@ -280,3 +280,35 @@ describe("SseStreamPump — backpressure pause/resume", () => {
     expect(pump.isPaused).toBe(false);
   });
 });
+
+it("delivers a reset after the preceding record drains and resumes beyond the gap", async () => {
+  const sink = mockWriter([false, false]);
+  const pump = new SseStreamPump(
+    {
+      readPage: async (cursor) =>
+        cursor === "10.2"
+          ? page([entry(3)], "10.3")
+          : {
+              ...page(cursor === "0.0" ? [entry(1)] : [], "10.2"),
+              gap: { reason: "restricted", reset: true },
+            },
+      writer: sink.writer,
+      formatEntry: (e) => `data:${e.seq}\n\n`,
+    },
+    "0.0",
+  );
+  await pump.tick();
+  expect(pump.currentCursor).toBe("10.1");
+  sink.fireDrain();
+  await Promise.resolve();
+  expect(sink.frames).toEqual([
+    "data:1\n\n",
+    'event: gap\nid: 10.2\ndata: {"cursor":"10.2","reason":"restricted","reset":true}\n\n',
+  ]);
+  expect(pump.currentCursor).toBe("10.2");
+  expect(pump.isPaused).toBe(true);
+  sink.fireDrain();
+  await Promise.resolve();
+  expect(sink.frames.at(-1)).toBe("data:3\n\n");
+  expect(pump.currentCursor).toBe("10.3");
+});

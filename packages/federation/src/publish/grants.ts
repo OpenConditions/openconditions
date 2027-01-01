@@ -1,4 +1,4 @@
-import { CROWD_SOURCE_ID, type SourceExit } from "@openconditions/core";
+import { CROWD_SOURCE_ID, recordWithheld, type SourceExit } from "@openconditions/core";
 import {
   ENDED_GRANT_TOLD_SEC,
   GRANT_TTL_SEC,
@@ -119,6 +119,11 @@ export interface PublishedSource {
   evidence: Evidence | null;
 }
 
+/** Without the origin we cannot rule out a derived record when only direct copies may leave. */
+export function mayIdentify(source: PublishedSource, origin: string | undefined): boolean {
+  return !recordWithheld(source.withheld, origin ?? "derived", "copy");
+}
+
 /** What decides whether a source may be passed on. */
 interface SourceTerms {
   id: string;
@@ -161,8 +166,8 @@ interface SourceRow extends SourceTerms {
 }
 
 /** The sources of `ids` as they are published now, in one statement: what decides a grant is one state of it. */
-async function loadPublishedSources(
-  sql: Sql,
+export async function loadPublishedSources(
+  sql: postgres.ISql,
   ids: readonly string[],
 ): Promise<Map<string, PublishedSource>> {
   if (ids.length === 0) return new Map();

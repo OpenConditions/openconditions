@@ -7,7 +7,7 @@ import {
   standingErasures,
 } from "@openconditions/core/server";
 import type postgres from "postgres";
-import { insertRows } from "./bulk.js";
+import { insertInto } from "./bulk.js";
 import {
   ERASURE_REASON,
   EVENT_COLUMNS,
@@ -25,8 +25,8 @@ export { CROWD_SOURCE_ID };
 interface SourceState {
   /** The version its changes carry: the source's next. */
   version: number;
-  /** Whether that version is the source's now, because something visible changed. */
-  taken: boolean;
+  /** The journal fence once the source has taken its version in this transaction. */
+  fence?: string;
   /** Events and erasures written so far, each numbered by itself. */
   events: number;
   erasures: number;
@@ -137,7 +137,6 @@ export class SourcePublication {
     if (row === undefined) throw new Error(`source ${sourceId} has no publication state`);
     const state: SourceState = {
       version: Number(row.version),
-      taken: false,
       events: 0,
       erasures: 0,
       withheld: row.own ? row.withheld : [...row.withheld, "copy"],
@@ -149,21 +148,30 @@ export class SourcePublication {
     return state;
   }
 
-  async #take(sourceId: string, state: SourceState): Promise<void> {
-    if (state.taken) return;
+  async #take(sourceId: string, state: SourceState): Promise<string> {
+    if (state.fence !== undefined) return state.fence;
     const since = Object.fromEntries(
       state.captured.map((cls) => [cls, state.eventsSince[cls] ?? state.version]),
     );
-    const taken = await this.tx`
+    // Take the journal fence under the source lock, once for this version.
+    // The writer's xid keeps the scan behind any uncommitted entry. It may
+    // have been allocated before the previous writer's, so also include the
+    // last completed xid of this snapshot (xmax - 1). That bound cannot go
+    // backwards, even if the previous entries have been pruned or erased.
+    // Equal fences are ordered by seq, assigned in ordinal order under the lock.
+    const [taken] = await this.tx<{ fence: string }[]>`
       INSERT INTO conditions.source_publication AS p (source_id, version, withheld, events_since)
       VALUES (${sourceId}, ${state.version}, ${state.withheld.includes("copy")}, ${this.tx.json(since)})
       ON CONFLICT (source_id) DO UPDATE
         SET version = excluded.version, events_since = excluded.events_since
-        WHERE p.version = excluded.version - 1`;
-    if (taken.count !== 1) {
+        WHERE p.version = excluded.version - 1
+      RETURNING GREATEST(pg_current_xact_id(),
+        (pg_snapshot_xmax(pg_current_snapshot())::text::numeric - 1)::text::xid8)::text AS fence`;
+    if (taken === undefined) {
       throw new Error(`source ${sourceId} was published outside its lock`);
     }
-    state.taken = true;
+    state.fence = taken.fence;
+    return taken.fence;
   }
 
   /**
@@ -288,11 +296,13 @@ export class SourcePublication {
     const places = placesOf([...standing, ...entries]);
     if (places.length === 0) return 0;
     await this.erasePositions(sourceId, cls, places);
+    const fence = await this.#take(sourceId, state);
     await this.tx`
       INSERT INTO conditions.federation_outbox
-        (source_id, version, ordinal, operation, record_class, position)
-      SELECT ${sourceId}, ${state.version}, ${state.events} + e.ordinal, 'erase', ${cls}, e.position
-        FROM unnest(${told}::bigint[]) WITH ORDINALITY AS e(position, ordinal)`;
+        (source_id, version, ordinal, operation, record_class, position, txid)
+      SELECT ${sourceId}, ${state.version}, ${state.events} + e.ordinal, 'erase', ${cls}, e.position, ${fence}::xid8
+        FROM unnest(${told}::bigint[]) WITH ORDINALITY AS e(position, ordinal)
+       ORDER BY e.ordinal`;
     state.events += told.length;
     return places.length;
   }
@@ -331,24 +341,26 @@ export class SourcePublication {
     events: readonly RecordEvent[],
   ): Promise<void> {
     if (events.length === 0) return;
-    await this.#take(sourceId, state);
+    const fence = await this.#take(sourceId, state);
     const rows = await this.tx.unsafe<{ id: string; position: string }[]>(
       `SELECT r.id, r.position::text AS position FROM conditions.${cls} r WHERE r.id = ANY($1::text[])`,
       [events.map((e) => e.record_id)],
     );
     const positions = new Map(rows.map((row) => [row.id, Number(row.position)]));
-    await insertRows(
+    await insertInto(
       this.tx,
       "federation_outbox",
       EVENT_COLUMNS,
       events.map((event) => ({
         ...event,
+        txid: fence,
         source_id: sourceId,
         version: state.version,
         ordinal: ++state.events,
         position: positions.get(event.record_id),
         record_class: cls,
       })),
+      { orderBy: "ordinal" },
     );
   }
 }

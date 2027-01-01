@@ -60,6 +60,20 @@ describe("the subscriber filter's licence gate", () => {
     ]);
   });
 
+  it("never passes a claimed exit or delete through as a change", () => {
+    const record = closure("CC0-1.0", "outside");
+    expect(
+      applyRecordFilter(
+        [
+          { ...record, operation: "exit" },
+          { ...record, operation: "delete" },
+        ],
+        undefined,
+        NOW,
+      ),
+    ).toEqual([]);
+  });
+
   it("offers no filter field that widens the licence gate", () => {
     const widened = { publicOnly: false, permissiveOnly: false } as unknown as RecordFilter;
     expect(ids(applyRecordFilter(entries, widened, NOW))).toEqual([

@@ -53,7 +53,7 @@ export interface OutboxEntry<R extends FederatedRecord = FederatedRecord> {
   canonicalId?: string | null;
   kind?: string;
   domain?: string;
-  /** The point-in-time record; absent on delete entries. */
+  /** The point-in-time record; only present on creates and updates. */
   record?: R;
   tombstone?: true;
   reason?: string;
@@ -162,7 +162,8 @@ export function applyRecordFilter<E extends OutboxEntry>(
       continue;
     }
     // An identifying end needs its before facts. Only the journal reader has those.
-    if (entry.operation === "delete" || record === undefined) continue;
+    if (entry.operation === "delete" || entry.operation === "exit" || record === undefined)
+      continue;
     if (filter?.classes !== undefined && !filter.classes.includes(entry.recordClass)) continue;
     if (filter?.domains !== undefined && !filter.domains.includes(entry.domain ?? "")) continue;
     if (filter?.kinds !== undefined && !filter.kinds.includes(entry.kind ?? "")) continue;

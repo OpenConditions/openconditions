@@ -1,5 +1,6 @@
-import { CROWD_SOURCE_ID } from "@openconditions/core";
+import { CROWD_SOURCE_ID, recordWithheld } from "@openconditions/core";
 import type { RecordClass, TOMBSTONE_REASONS } from "@openconditions/model";
+import type { PriorSelectionFacts, SelectionFacts } from "@openconditions/storage";
 import type postgres from "postgres";
 import { boxStanding } from "../contract/area.js";
 import {
@@ -18,6 +19,7 @@ import {
   answerUnder,
   eventWindowOf,
   type GrantRow,
+  mayIdentify,
   type PublishedSource,
   type PublisherContext,
   refusal,
@@ -34,20 +36,13 @@ import { given } from "./rows.js";
  * is no event, and the events of an erased record are gone with it.
  */
 
-/** Who could see a record at one moment, as its events keep it. */
-interface RecordFacts {
-  kind: string;
-  bbox: [number, number, number, number] | null;
-  evidence?: string;
-}
-
 /**
  * Whether a record of the class with these facts was in a selection: `in`,
  * `out`, or `unclear` when only the record itself would tell.
  */
 function factsStanding(
   cls: RecordClass,
-  facts: RecordFacts | null,
+  facts: SelectionFacts | null,
   selection: Selection,
 ): "in" | "out" | "unclear" {
   if (facts === null || selection.coverage[cls] === undefined) return "out";
@@ -86,12 +81,12 @@ interface EventRow {
   ordinal: number;
   position: string;
   operation: "create" | "update" | "delete";
-  record_class: RecordClass;
+  record_class: Exclude<RecordClass, "observation">;
   record_id: string;
   revision: number;
   tombstone_reason: (typeof TOMBSTONE_REASONS)[number] | null;
-  before: RecordFacts | null;
-  after: RecordFacts | null;
+  before: PriorSelectionFacts | null;
+  after: SelectionFacts | null;
   created_at: Date;
 }
 
@@ -165,6 +160,7 @@ function meaningOf(row: EventRow, grant: GrantRow): Meaning {
   const { selection } = grant;
   if (selection.coverage[row.record_class] !== "events") return "nothing";
   if (factsStanding(row.record_class, row.after, selection) !== "out") return "state";
+  if (row.operation === "delete" && row.before === null) return "maybe_left";
   const was = factsStanding(row.record_class, row.before, selection);
   return was === "in" ? "left" : was === "unclear" ? "maybe_left" : "nothing";
 }
@@ -211,7 +207,7 @@ export async function readEvents(
       const meaning = meaningOf(row, grant);
       if (meaning === "nothing") continue;
       const at = positionOf(row);
-      if (events.length >= budget.events || performance.now() >= deadline) {
+      if (events.length + gaps.length >= budget.events || performance.now() >= deadline) {
         through = before(at);
         more = true;
         break;
@@ -292,10 +288,12 @@ class RecordReader {
   }
 
   /** The record as the event before `row` stated it; undefined when no event of it is left. */
-  async previous(row: EventRow): Promise<PublishedRecord | undefined> {
+  async previous(row: EventRow, source: PublishedSource): Promise<PublishedRecord | undefined> {
     const [found] = await this.tx<{ snapshot: PublishedRecord | null }[]>`
       SELECT snapshot FROM conditions.federation_outbox
-       WHERE record_class = ${row.record_class} AND record_id = ${row.record_id}
+       WHERE source_id = ${source.id} AND record_class = ${row.record_class}
+         AND record_id = ${row.record_id} AND position = ${row.position}::bigint
+         AND version >= ${source.eventsSince[row.record_class] ?? 0}::bigint
          AND (version, ordinal) < (${row.version}::bigint, ${row.ordinal}::integer)
        ORDER BY version DESC, ordinal DESC LIMIT 1`;
     return found?.snapshot ?? undefined;
@@ -318,24 +316,28 @@ async function tell(
     revision: row.revision,
     journalledAt: row.created_at.toISOString(),
   };
-  const shown = (record: PublishedRecord | null | undefined) =>
-    record == null ? undefined : given(record, grant.selection, source);
-  if (meaning === "state") {
-    const record = shown(await records.of(row));
-    const was = factsStanding(row.record_class, row.before, grant.selection);
-    if (record !== undefined) {
-      const operation = row.operation === "create" || was === "out" ? "create" : "update";
-      return { ...head, operation, record: record as never };
-    }
-    // Its box meets the area and it does not, or its terms are not public any more.
-    if (was === "out") return undefined;
-    if (was === "in") return { ...head, operation: "exit" };
+  const current = meaning === "state" ? await records.of(row) : undefined;
+  if (current === null) return "unproven";
+  const record = current && given(current, grant.selection, source);
+  const prior = row.before;
+  if (prior === null && row.operation === "delete") return "unproven";
+  let was = factsStanding(row.record_class, prior, grant.selection);
+  if (was !== "out" && !mayIdentify(source, prior?.origin)) {
+    if (!record) return "unproven";
+    was = "out";
   }
-  if (meaning !== "left") {
-    const previous = await records.previous(row);
-    if (previous === undefined) return "unproven";
-    if (shown(previous) === undefined) return undefined;
+  if (was === "unclear") {
+    // A box can meet the area while the line that made it goes around it.
+    const previous = await records.previous(row, source);
+    if (!previous) return "unproven";
+    was = given(previous, grant.selection, source) ? "in" : "out";
   }
+  if (record) {
+    return { ...head, operation: was === "in" ? "update" : "create", record: record as never };
+  }
+  if (current && recordWithheld(source.withheld, current.provenance.origin, "copy"))
+    return "unproven";
+  if (was === "out") return undefined;
   return row.operation === "delete"
     ? { ...head, operation: "delete", reason: row.tombstone_reason ?? "withdrawn" }
     : { ...head, operation: "exit" };

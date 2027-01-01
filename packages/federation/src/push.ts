@@ -23,8 +23,7 @@
  *
  * A pushed page is the outbox page, so it stays within the byte budget a
  * receiver accepts: a large run goes out over several cycles, the cursor
- * moving page by page, and an entry too large for any page is withheld and
- * reported in the cycle's result.
+ * moving page by page. A gap requires an acknowledged POST even with no entries.
  *
  * Consecutive failures accrue on the row; once they reach the threshold the row
  * flips to `push_disabled` and the publisher stops pushing (the peer stays whole
@@ -170,7 +169,7 @@ export async function deliverWebhook(
   // orderedItems are exactly the push-channel items the subscriber filter kept.
   const items = page.orderedItems;
 
-  if (items.length === 0) {
+  if (items.length === 0 && !page.gap) {
     // Nothing to push. The frontier is over the (priority-restricted) scan, so
     // advancing here only skips priority rows the subscriber filter dropped —
     // never a non-priority matching event (those are not scanned at all).
@@ -194,6 +193,7 @@ export async function deliverWebhook(
     partOf: opts.partOf,
     highWaterMark: page.highWaterMark,
     epoch: page.epoch,
+    ...(page.gap ? { gap: page.gap } : {}),
     // A self-describing hint that this push carries the priority subsequence, so
     // a defensive peer knows to run an independent pull for completeness. The
     // pull response never sets it.
