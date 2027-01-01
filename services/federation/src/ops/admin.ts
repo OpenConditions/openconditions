@@ -264,9 +264,11 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
       silent: boolean;
       no_history: boolean;
       transferring: boolean;
+      unread: { since: string; why: string } | null;
     }[]
   >`
     SELECT g.source_id, g.origin, g.state, g.reason, g.walked_at, g.polled_at, g.refused,
+           g.walk -> 'unread' AS unread,
            g.expires_at <= conditions.trusted_now() AS expired,
            g.shown_until <= conditions.trusted_now() AS silent,
            NOT conditions.peer_source_allows(g.source_id, 'keep') AND EXISTS (
@@ -297,7 +299,8 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
       `${g.members} records, read ${at(g.walked_at)}, source polled ${at(g.polled_at)}` +
       `${g.refused > 0 ? `, ${g.refused} not taken` : ""}` +
       `${g.missing > 0 ? `, ${g.missing} missing` : ""}` +
-      `${g.gaps > 0 ? `, ${g.gaps} gaps in its events` : ""}`,
+      `${g.gaps > 0 ? `, ${g.gaps} gaps in its events` : ""}` +
+      (g.unread === null ? "" : `, changes not read since ${g.unread.since}: ${g.unread.why}`),
   );
   const pending = await sql<{ source_id: string; origin: string; missing: number }[]>`
     SELECT a.source_id,a.origin,count(*)::int AS missing

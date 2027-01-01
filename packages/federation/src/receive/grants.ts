@@ -68,6 +68,8 @@ export interface WalkState {
   gone?: { version: number; places: Place[] };
   /** The earliest limit of each part since page 1 was asked for, including checks crossing the walk. */
   evidence: Evidence | null;
+  /** Why no page of it was taken since an instant; absent once one was. */
+  unread?: { since: string; why: string };
 }
 
 export interface HeldGrant {
@@ -753,6 +755,24 @@ export async function nextPageRequest(
       ...(bodies.length > 0 ? { bodies } : {}),
     },
   };
+}
+
+/**
+ * Notes why a page of the walk under way could not be taken, for the operator:
+ * a source whose changes are not read looks the same as a quiet one until its
+ * records lapse. The next page that lands clears it.
+ */
+export async function noteUnread(
+  sql: postgres.Sql,
+  ref: number,
+  why: string,
+  now: string,
+): Promise<void> {
+  await sql`
+    UPDATE conditions.peer_grant
+       SET walk = walk || jsonb_build_object('unread', jsonb_build_object(
+             'since', COALESCE(walk #>> '{unread,since}', ${now}::text), 'why', ${why.slice(0, 500)}::text))
+     WHERE ref = ${ref} AND walk IS NOT NULL`;
 }
 
 /** As many missing records as one request may name. */

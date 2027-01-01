@@ -22,6 +22,7 @@ export {
   heldGrants,
   needsCurrentWalk,
   nextPageRequest,
+  noteUnread,
   type ReceiverContext,
   type Reconciled,
   ReplacedInstallation,

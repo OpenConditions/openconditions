@@ -487,8 +487,9 @@ export async function landCurrentPage(
             ? p.at > through
             : classes.indexOf(p.class) > classes.indexOf(current as RecordClass)),
       );
+      const { unread: _read, ...walked } = held.walk;
       const next: WalkState = {
-        ...held.walk,
+        ...walked,
         gone: { version: page.version, places: ahead },
         page: held.walk.page + 1,
         next: page.next ?? null,

@@ -52,6 +52,7 @@ import {
   needsCurrentWalk,
   nextCheck,
   nextPageRequest,
+  noteUnread,
   type PageContext,
   type PeerRecord,
   PROTOCOL_VERSION,
@@ -107,6 +108,8 @@ export interface PullDeps {
   now: () => string;
   implausible?: (geometry: unknown) => string[];
   log: { info: (line: string) => void; warn: (line: string) => void };
+  /** How long an answer other than a check's may take; {@link ANSWER_TIMEOUT_MS} unless a test says otherwise. */
+  answerTimeoutMs?: number;
   /** Between 0 and 1; `Math.random` unless a test says otherwise. */
   random?: () => number;
   /** A separate control turn found work before the next data timer. */
@@ -224,7 +227,8 @@ export class PeerPull {
   readonly #retryAt = new Map<string, number>();
   readonly #backoff = new Map<string, { at: number; failures: number; delivery?: DeliveryDelay }>();
   readonly #urgent = new Set<number>();
-  #flight: AbortController | undefined;
+  /** The data request under way; `urgent` when it is itself a page that others make room for. */
+  #flight: { abort: AbortController; urgent: boolean } | undefined;
   #wake = false;
   #failures = 0;
   #checking = false;
@@ -286,6 +290,7 @@ export class PeerPull {
     )
       throw error;
     const { sql, log, now } = this.deps;
+    if (grant && key.startsWith("walk:")) await noteUnread(sql, grant.ref, error.message, now());
     const previous = this.#backoff.get(key);
     const delivery = error instanceof PeerPaced ? error.delivery : undefined;
     const failures = delivery ? 0 : (previous?.failures ?? 0) + 1;
@@ -304,7 +309,10 @@ export class PeerPull {
       await recordPeerFailure(sql, peer.instanceId, error.failure, now());
     if (error instanceof PeerUnavailable)
       await recordAvailability(sql, peer.instanceId, false, now());
-    if (!(error instanceof PeerPaced)) log.warn(`pull of ${peer.instanceId}: ${error.message}`);
+    if (!(error instanceof PeerPaced))
+      log.warn(
+        `pull of ${grant ? `${grant.source_id} of ` : ""}${peer.instanceId}: ${error.message}`,
+      );
   }
 
   #random(): number {
@@ -581,11 +589,11 @@ export class PeerPull {
         await settleChecked(ctx, current);
       await this.#schedule(current, result);
     }
-    if (this.#urgentReady() && this.#flight) {
+    const flight = this.#flight;
+    if (flight && !flight.urgent && this.#urgentReady()) {
       // A slow history page or renewal gets at most one more round trip.
-      const flight = this.#flight;
       setTimeout(() => {
-        if (this.#flight === flight) flight.abort();
+        if (this.#flight === flight) flight.abort.abort();
       }, CONTROL_TIMEOUT_MS).unref();
     }
     this.#disposal ||= answer.value.results.some(
@@ -654,15 +662,10 @@ export class PeerPull {
     this.#backoff.delete(`events:${ref}`);
   }
 
-  /** A walk waiting on delivery must not interrupt a sibling or shorten its timeout. */
+  /** Whether a page others make room for can be asked for now: one that waits for its next attempt takes no time of theirs. */
   #urgentReady(): boolean {
-    if (!this.#urgent.size) return false;
     const now = this.#clock();
-    for (const ref of this.#urgent) {
-      const delay = this.#backoff.get(`walk:${ref}`);
-      if (!delay?.delivery || delay.at <= now) return true;
-    }
-    return false;
+    return [...this.#urgent].some((ref) => (this.#backoff.get(`walk:${ref}`)?.at ?? 0) <= now);
   }
 
   #released(grant: HeldGrant) {
@@ -799,6 +802,7 @@ export class PeerPull {
       PULL_ROUTES.current,
       CurrentPage.refine((page) => answersNames(next.request, page), "unexpected named answers"),
       next.request,
+      this.#urgent.has(grant.ref),
     );
     if (answer === undefined) return true;
     if (!answer.ok) return this.#refused(ctx, peer, next.grant, answer.refusal);
@@ -880,10 +884,11 @@ export class PeerPull {
     path: string,
     schema: Schema<T>,
     message: unknown,
+    urgent = false,
   ): Promise<Answered<T> | undefined> {
     this.#pages.note(this.#clock());
     try {
-      return await this.#ask(peer, type, path, schema, message, [429, 503]);
+      return await this.#ask(peer, type, path, schema, message, { paced: [429, 503], urgent });
     } catch (err) {
       // A smaller sibling can still fit. Only a page lane or rate limit
       // holds every page back. Delivery delays go to the individual step.
@@ -895,9 +900,11 @@ export class PeerPull {
 
   /**
    * Sends a signed message and returns the peer's signed answer, or its
-   * refusal. An answer of a status in `paced` only asks for patience. Whatever
-   * the answer, its history is taken before anything else of it: a later one
-   * voids what was asked for under the one before, this answer included.
+   * refusal. An answer of a status in `paced` only asks for patience. While a
+   * page is `urgent`, every other request has little time, and the page itself as
+   * long as any. Whatever the answer, its history is taken before anything else
+   * of it: a later one voids what was asked for under the one before, this
+   * answer included.
    */
   async #ask<T extends Enveloped>(
     peer: PeerRecord,
@@ -905,7 +912,7 @@ export class PeerPull {
     path: string,
     schema: Schema<T>,
     message: unknown,
-    paced: readonly number[] = [429],
+    { paced = [429], urgent = false }: { paced?: readonly number[]; urgent?: boolean } = {},
   ): Promise<Answered<T>> {
     const control = type === "ChecksAnswer" || type === "ControlsPage";
     const sql = control ? (this.deps.controlSql ?? this.deps.sql) : this.deps.sql;
@@ -914,21 +921,27 @@ export class PeerPull {
     let res: Response;
     let body: Uint8Array;
     let sent: Awaited<ReturnType<typeof signedPeerRequest>>["request"];
-    const flight = new AbortController();
+    const flight = { abort: new AbortController(), urgent };
     if (!control) this.#flight = flight;
-    const timeout = control || this.#urgentReady() ? CONTROL_TIMEOUT_MS : ANSWER_TIMEOUT_MS;
+    const limit =
+      control || (!urgent && this.#urgentReady())
+        ? CONTROL_TIMEOUT_MS
+        : (this.deps.answerTimeoutMs ?? ANSWER_TIMEOUT_MS);
+    const late = AbortSignal.timeout(limit);
     try {
       ({ response: res, request: sent } = await signedPeerRequest(
         control ? (this.deps.controlFetch ?? this.deps.fetchImpl) : this.deps.fetchImpl,
         key,
         peerRouteUrl(peer, path),
         message,
-        AbortSignal.any([flight.signal, AbortSignal.timeout(timeout)]),
+        AbortSignal.any([flight.abort.signal, late]),
       ));
       body = await readCapped(res, MESSAGE_MAX_BYTES[type]);
     } catch (err) {
       if (err instanceof PeerFault) throw err;
-      if (flight.signal.aborted) throw new Interrupted();
+      if (flight.abort.signal.aborted) throw new Interrupted();
+      if (late.aborted)
+        throw new PeerUnavailable(`${path} was not answered in full within ${limit / 1000} s`);
       throw new PeerUnavailable(`it could not be reached: ${String(err)}`);
     } finally {
       if (this.#flight === flight) this.#flight = undefined;
