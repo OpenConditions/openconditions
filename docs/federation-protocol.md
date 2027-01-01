@@ -289,7 +289,7 @@ Apply each answer and the progress it makes in one transaction. In that transact
 
 ### Checks
 
-Name each grant once. Send its control and event positions and its `base`. Omit the base during a walk and while positions are missing.
+Name each grant once. Send its control and event positions and its `base`. Omit the base during a walk, while positions are missing and while you hold anything newer than the base, as the pages of a walk you gave up leave it.
 
 Require exactly one result per requested grant. If a result is missing, repeated or for another grant, reject the entire answer before recording its history, applying any result or scheduling the next check.
 
@@ -404,7 +404,7 @@ For each control, in the transaction that saves `through`, do the following.
 1. Remember the erased position with its publisher, source, epoch and class even if you have never seen the record. Keep it across completed walks and renewed grants.
 2. Look for its ID in current records, readings and events under every grant of that source from the publisher, including grants that ended.
 3. If you find the ID, keep its digest. Immediately remove from all reads the record, its events, the readings and offers about it and whatever was derived from it. Take the relation to it out of the `relations` of every other record and event you hold, and keep the rest of them. Invalidate cached results. If you change the stored copies in batches, save the cleanup work in this transaction too.
-4. If you find no ID and `referred` is false, there is nothing else to do. If it is true, you may hold a record that names the erased one and can't tell which. Hide the affected grants, keep their bases and give up a walk under way. Read what changed since the base, or learn from a check that nothing did, and show them again. Discard events with a `subject`, `relations` or `derivedFrom` and request the events from the beginning.
+4. If you find no ID and `referred` is false, there is nothing else to do. If it is true, you may hold a record that names the erased one and can't tell which. Hide the affected grants, keep their bases and give up a walk under way. Read what changed since the base, or learn from a check that nothing did, and show them again. If a page of that walk had landed, only the read will do. Discard events with a `subject`, `relations` or `derivedFrom` and request the events from the beginning.
 
 A message is signed, and no record in it by itself. What you keep is what your own checks made of a record, so you can take a relation out as you take out a reporter. The record's `contentHash` covered the relation. Work it out again or drop it. The publisher takes the relation out of its own records and events too, at the same version and ordinal for events, so there is nothing to ask for again.
 

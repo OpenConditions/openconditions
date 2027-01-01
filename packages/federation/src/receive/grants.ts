@@ -782,9 +782,15 @@ const namedMissing = (missing: HeldGrant["missing"]): Place[] =>
     .flatMap(([cls, positions]) => positions.map((at) => ({ class: cls as RecordClass, at })))
     .slice(0, MAX_NAMED_BODIES);
 
-/** Neither a quiet check nor a handover can cover what a walk has yet to read. */
+/**
+ * Neither a quiet check nor a handover can cover what a walk has yet to read,
+ * nor what the pages of one that was given up brought past the base: where that
+ * ended since, only a walk from the base says so.
+ */
 export const needsCurrentWalk = (g: HeldGrant): boolean =>
-  g.walk !== null || Object.keys(g.missing).length > 0;
+  g.walk !== null ||
+  Object.keys(g.missing).length > 0 ||
+  g.received_version > (g.base_version ?? 0);
 
 const positionOf = (version: number | null, ordinal: number | null): EventPosition | undefined =>
   version === null || ordinal === null ? undefined : { version, ordinal };

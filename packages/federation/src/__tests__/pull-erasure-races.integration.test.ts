@@ -613,6 +613,52 @@ describe("the erasure of a record outside the selection", () => {
     expect((await exchange.check()).due).toEqual([]);
   });
 
+  it("takes no later base for what it read before an erasure cut the read short", async () => {
+    const area: [number, number, number, number] = [5.5, 51.2, 6, 51.6];
+    const inside = { lon: 5.8, lat: 51.4 };
+    const publish = (moving: { lon?: number; lat?: number }, names = ["far", "near", "moving"]) =>
+      poll(a, EVENTS, clock.now, {
+        situations: names.map((name) =>
+          closure(name, clock.now, {
+            ...(name === "near" ? refers : {}),
+            ...(name === "far" ? { lon: 6.5, lat: 53.2 } : {}),
+            ...(name === "moving" ? moving : {}),
+          }),
+        ),
+      });
+    await publish({});
+    await exchange.ask([{ ...AMSTERDAM, area }]);
+    await exchange.round();
+    expect(await names()).toEqual([]);
+
+    // It moves into the area, and the first page that says so lands.
+    clock.advance(5);
+    await publish(inside);
+    await exchange.check();
+    for (let landed = 0; landed === 0; ) {
+      const page = await exchange.fetchPage(EVENTS, { ...PAGE_BUDGET, rows: 1 });
+      if (!page.answer.ok) throw new Error("refused");
+      const result = await exchange.land(page.held, page.request, page.answer.value);
+      expect(result).toMatchObject({ status: "landed", done: false });
+      landed = result.status === "landed" ? result.written : 0;
+    }
+    await eraseFar();
+    await exchange.check();
+    await exchange.controls();
+    expect(await exchange.grant(EVENTS)).toMatchObject({ state: "pending", walk: null });
+
+    // It moved on before the changes could be read anew. Nothing of the source is in the area.
+    clock.advance(60);
+    await publish({}, ["near", "moving"]);
+    for (let i = 0; i < 4; i += 1) {
+      await exchange.round();
+      expect(await names(), `${i} polls later`).toEqual([]);
+      clock.advance(600);
+      await publish({}, ["near", "moving"]);
+    }
+    expect(await exchange.grant(EVENTS)).toMatchObject({ state: "current" });
+  });
+
   it("shows a hidden selection again when a check finds nothing changed since", async () => {
     await exchange.ask([AMSTERDAM]);
     await publishBoth(refers);
