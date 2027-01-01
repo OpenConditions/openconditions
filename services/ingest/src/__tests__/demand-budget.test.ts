@@ -13,7 +13,7 @@ describe("the demand budget", () => {
     expect(read("b").take(5)).toBeUndefined();
     clock = 60_000;
     expect(read("b").take(10)).toBeUndefined();
-    // The operator's server has no minute of its own, and shares the instance's.
+    // An internal read without a caller shares the instance's budget.
     expect(read().take(6)).toMatchObject({ by: "instance" });
     expect(read().take(5)).toBeUndefined();
   });

@@ -20,12 +20,14 @@ import Fastify, { type FastifyInstance } from "fastify";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
+import { registerScope } from "../api/scope.js";
 import { SearchBudget } from "../on-demand/budget.js";
 import { InFlight, shutdown } from "../shutdown.js";
 import { approveFeed, lazyAuthority, testAuthority } from "./helpers/authority.js";
 import { heldFor } from "./helpers/credentials.js";
 import {
   fakeLookup,
+  interactive,
   onDemandFeed,
   registry,
   START,
@@ -83,6 +85,10 @@ function harness(
   const up = upstream();
   const clock = { now: new Date(START) };
   const app: FastifyInstance = Fastify();
+  const token = "operator-token-of-the-demand-suite-012345";
+  registerScope(app, token);
+  const headers = { authorization: `Bearer ${token}` };
+  const consent = `acquisition=interactive&acquireSource=${feed.id}`;
   const authority = lazyAuthority(sql);
   const approved = approveFeed(sql, feed);
   registerApiRoutes(app, opts.pool ?? sql, {
@@ -101,7 +107,7 @@ function harness(
   });
   const get = async (path: string) => {
     await Promise.all([authority.ready, approved]);
-    const res = await app.inject({ method: "GET", url: path });
+    const res = await app.inject({ method: "GET", headers, url: `${path}&${consent}` });
     expect(res.statusCode, res.body).toBe(200);
     return res.json() as Rec & { records: Rec[]; coverage?: Rec };
   };
@@ -119,7 +125,7 @@ function harness(
   const advance = (seconds: number) => {
     clock.now = new Date(clock.now.getTime() + seconds * 1000);
   };
-  return { feed, up, clock, app, get, features, ledger, outcomes, advance };
+  return { feed, up, clock, app, headers, consent, get, features, ledger, outcomes, advance };
 }
 
 const complete = (id: string) => ({ partial: false, sources: [{ id, complete: true }] });
@@ -291,7 +297,14 @@ describe("on-demand read-through", () => {
           instanceId: "test.local",
           lookup: fakeLookup,
         };
-        return other.wantCell(otherSql, h.feed, cellAt(8, 49), deps, new SearchBudget()).outcome;
+        return other.wantCell(
+          otherSql,
+          h.feed,
+          cellAt(8, 49),
+          deps,
+          new SearchBudget(),
+          interactive(h.feed),
+        ).outcome;
       };
       expect(await elsewhere()).toBe("busy");
       release();
@@ -569,19 +582,37 @@ describe("on-demand read-through", () => {
 
   test("an expired on-demand feature read by id refetches its own cell and answers fresh, or 404 when gone", async () => {
     const h = harness("byid");
-    await h.features(TWO_CELLS);
+    // Keep this cluster separate from still-live members written by other tests.
+    await h.features("8.6,49.5,8.8,49.6");
     expect(h.up.calls).toHaveLength(2);
-    const id = `oc:feature:${h.feed.id}:${stationOf(8, 49)}`;
-    const byId = (featureId: string) =>
-      h.app.inject({ method: "GET", url: `/features/${encodeURIComponent(featureId)}` });
+    const id = `oc:feature:${h.feed.id}:${stationOf(8.6, 49.5)}`;
+    const byId = (featureId: string, query = h.consent, headers = h.headers) =>
+      h.app.inject({
+        method: "GET",
+        headers,
+        url: `/features/${encodeURIComponent(featureId)}?${query}`,
+      });
+    const checkStored = async (featureId: string, calls: number) => {
+      expect((await byId(featureId, h.consent, { authorization: "" })).statusCode).toBe(404);
+      for (const query of [
+        "",
+        "acquisition=stored",
+        `acquisition=interactive&acquireSource=other`,
+        `${h.consent}&at=${h.clock.now.toISOString()}`,
+      ]) {
+        expect((await byId(featureId, query)).statusCode).toBe(404);
+      }
+      expect(h.up.calls).toHaveLength(calls);
+    };
 
     // Expired, not yet swept: the read refetches the one cell holding it.
     h.advance(901);
+    await checkStored(id, 2);
     const fresh = await byId(id);
     expect(fresh.statusCode, fresh.body).toBe(200);
     expect(h.up.calls).toHaveLength(3);
-    expect(h.up.calls[2]!.searchParams.get("w")).toBe("8");
-    expect(h.up.calls[2]!.searchParams.get("s")).toBe("49");
+    expect(h.up.calls[2]!.searchParams.get("w")).toBe("8.6");
+    expect(h.up.calls[2]!.searchParams.get("s")).toBe("49.5");
     const record = (fresh.json() as Rec)["record"] as Rec;
     expect((record["freshness"] as Rec)["expiresAt"]).toBe(
       new Date(h.clock.now.getTime() + 900_000).toISOString(),
@@ -590,6 +621,7 @@ describe("on-demand read-through", () => {
     // So does a read of its canonical feature.
     const canonicalId = ((fresh.json() as Rec)["canonical"] as Rec)["canonicalFeatureId"] as string;
     h.advance(901);
+    await checkStored(canonicalId, 3);
     const cluster = await byId(canonicalId);
     expect(cluster.statusCode, cluster.body).toBe(200);
     expect(h.up.calls).toHaveLength(4);
@@ -597,7 +629,9 @@ describe("on-demand read-through", () => {
     // The upstream no longer lists the station: it is gone.
     h.advance(901);
     h.up.answerEmpty(true);
-    expect((await byId(id)).statusCode).toBe(404);
+    const gone = await byId(id);
+    expect(gone.statusCode).toBe(404);
+    expect(gone.json().coverage.sources).toEqual([{ id: h.feed.id, complete: true, empty: true }]);
     expect(h.up.calls).toHaveLength(5);
   }, 60_000);
 

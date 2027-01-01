@@ -32,6 +32,13 @@ const stations = (format: string) =>
       }),
   }) satisfies StubFormat;
 
+/** An operator search with explicit consent to contact just these sources. */
+export const interactive = (...feeds: Pick<CatalogFeed, "id">[]) => ({
+  scope: "operator" as const,
+  acquisition: "interactive" as const,
+  acquireSource: feeds.map((feed) => feed.id),
+});
+
 export const START = new Date("2026-10-03T10:00:00.000Z");
 
 export const testDomain = defineStubDomain({
