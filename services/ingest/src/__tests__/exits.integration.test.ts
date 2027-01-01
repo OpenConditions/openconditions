@@ -48,6 +48,7 @@ import { REPO_CATALOG } from "./helpers/catalog.js";
 import { facilitiesRegistry, NOW, STATION, TWIN, writeFacilities } from "./helpers/facilities.js";
 import {
   bindSite,
+  seedProfileGraph,
   seedSpeedHour,
   siteKey,
   writeSiteFeature,
@@ -162,9 +163,7 @@ const queue = () => ({
 });
 
 async function seedRoads() {
-  await sql`INSERT INTO conditions.road_graph_state
-    (singleton,generation,status,regions,highway_classes,pbf_provenance,imported_at,activated_at)
-    VALUES (true,${GENERATION},'ready','[]','["motorway"]','[]',now(),now())`;
+  await seedProfileGraph(sql, GENERATION);
   for (const [way, from, to] of [
     [1, 5.1, 5.11],
     [2, 5.2, 5.21],

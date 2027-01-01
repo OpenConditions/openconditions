@@ -5,10 +5,11 @@ import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
+import { beginRoadGraphRebuild } from "../pipeline/graph-state.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
-import { bindSite, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import { bindSite, seedProfileGraph, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -28,6 +29,7 @@ beforeEach(async () => {
     JSON.stringify([{ id: "nl", bbox: [3, 50, 8, 54], tz: "Europe/Amsterdam" }]),
   );
   await sql`TRUNCATE conditions.segment_profile,conditions.sensor_segment,conditions.road_segment,conditions.osm_road,conditions.observation_latest CASCADE`;
+  await seedProfileGraph(sql);
   await syncSources(sql, [
     {
       id: "native",
@@ -137,5 +139,49 @@ it("withholds every hour of one stretch if just one group loses its receipt", as
     ).json();
     expect(row.hourly.filter((v: unknown) => v !== null).sort()).toEqual([37, 41]);
     expect(row.lineage_complete).toBe(false);
+  });
+});
+
+it("withholds both exports during a rebuild and through failed or outdated profile publication", async () => {
+  await acquireProfile("CC-BY-4.0");
+  await withApp(async (app) => {
+    const visible = async (count: number) => {
+      for (const suffix of ["", "?coverage=1"]) {
+        for (const headers of [{}, { authorization: `Bearer ${TOKEN}` }]) {
+          const res = await app.inject({ url: `/segments/profiles.json${suffix}`, headers });
+          expect(res.statusCode).toBe(200);
+          expect(res.json()).toHaveLength(count);
+        }
+      }
+    };
+    await visible(1);
+    // Rebuilding can commit a replacement for the same way before a
+    // subsequent region or the sensor rematch fails.
+    await beginRoadGraphRebuild(sql);
+    await sql`UPDATE conditions.road_segment SET geom=ST_Reverse(geom), free_flow_kph=75`;
+    await visible(0);
+    expect(await deriveSegmentProfiles(sql, () => NOW)).toEqual({ upserted: 0 });
+    await sql`UPDATE conditions.road_graph_state SET status='ready',generation='next'`;
+    await visible(0);
+    await sql`ALTER TABLE conditions.segment_profile ADD CONSTRAINT fail_profile CHECK(false) NOT VALID`;
+    try {
+      await expect(deriveSegmentProfiles(sql, () => NOW)).rejects.toThrow(/fail_profile/);
+      await visible(0);
+    } finally {
+      await sql`ALTER TABLE conditions.segment_profile DROP CONSTRAINT fail_profile`;
+    }
+    await deriveSegmentProfiles(sql, () => NOW);
+    await visible(1);
+    // Configuration changes must withhold already stored local-hour buckets,
+    // even before the next rebuild has started.
+    vi.stubEnv("SEGMENT_REGIONS", JSON.stringify([{ id: "nl", bbox: [3, 50, 8, 54], tz: "UTC" }]));
+    await visible(0);
+    expect(await deriveSegmentProfiles(sql, () => NOW)).toEqual({ upserted: 0 });
+    await sql`UPDATE conditions.road_graph_state SET regions=${process.env["SEGMENT_REGIONS"]!}::text::jsonb,generation='utc'`;
+    await visible(0);
+    await deriveSegmentProfiles(sql, () => NOW);
+    await visible(1);
+    vi.stubEnv("SEGMENT_REGIONS", "");
+    await visible(0);
   });
 });

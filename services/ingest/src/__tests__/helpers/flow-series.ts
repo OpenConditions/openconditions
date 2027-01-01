@@ -308,3 +308,12 @@ export async function bindSite(
       0,${at},${from},${to})
     ON CONFLICT (subject_key,segment_id) DO NOTHING`;
 }
+
+/** A completed spine build for the suite's configured regions. */
+export async function seedProfileGraph(sql: postgres.Sql, generation = "test-graph") {
+  await sql`INSERT INTO conditions.road_graph_state
+    (generation, status, regions, highway_classes, pbf_provenance, imported_at, activated_at)
+    VALUES (${generation},'ready',${process.env["SEGMENT_REGIONS"] ?? "[]"}::text::jsonb,'["motorway"]','[]',now(),now())
+    ON CONFLICT (singleton) DO UPDATE SET generation=excluded.generation, status='ready',
+      regions=excluded.regions, profile_generation=NULL`;
+}

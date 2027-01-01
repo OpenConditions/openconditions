@@ -3,11 +3,12 @@ import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify, { type FastifyInstance } from "fastify";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
+import { seedProfileGraph } from "./helpers/flow-series.js";
 import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let db: TestDatabase;
@@ -95,6 +96,12 @@ beforeAll(async () => {
       (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
     VALUES (0, 1, ${RESTRICTED_SEGMENT_ID}, 30, 100, 0.3, 'queuing', 'measured', 'sensor',
       ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW})`;
+  vi.stubEnv(
+    "SEGMENT_REGIONS",
+    JSON.stringify([{ id: "nl", bbox: [3, 50, 8, 54], tz: "Europe/Amsterdam" }]),
+  );
+  await seedProfileGraph(sql);
+  await sql`UPDATE conditions.road_graph_state SET profile_generation=generation`;
   await speedsOfNow(sql);
 
   // A profiled segment with both daytime (07-19) and nighttime buckets --
@@ -123,6 +130,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await db?.close();
 }, 30_000);
 

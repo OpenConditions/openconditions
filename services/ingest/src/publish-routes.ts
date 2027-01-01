@@ -49,6 +49,7 @@ import {
   type BindingMetricsReader,
   createBindingMetricsReader,
 } from "./pipeline/binding-metrics.js";
+import { loadOsmRegions } from "./pipeline/osm-import.js";
 import { routingRightsOf } from "./pipeline/publish.js";
 import {
   readSourceOperationalStatus,
@@ -233,12 +234,13 @@ async function sendRoutingDocument<T extends { permissionLicenses: string[] | nu
   document: { add(row: T): void; finish(): string },
   contentType: string,
   privateFeed = false,
+  params: string[] = [],
 ) {
   const allowance = scope === "operator" ? undefined : new ReadAllowance(readBytes());
   const licenses = new Set<string>();
   let body: string;
   try {
-    for await (const batch of sql.unsafe<T[]>(query).cursor(128)) {
+    for await (const batch of sql.unsafe<T[]>(query, params).cursor(128)) {
       for (const row of batch) {
         if (allowance && !allowance.take(row)) throw new AnswerTooLarge();
         document.add(row);
@@ -819,7 +821,11 @@ export function registerPublishRoutes(
                 contributor_receipt_ids, lineage_complete,
                 jsonb_object_agg(dow * 24 + tod_hour, speed_kph) AS hours
          FROM conditions.segment_profile
-         ${coverage === "1" ? "" : "WHERE from_fraction=0 AND to_fraction=1"}
+         WHERE EXISTS (SELECT FROM conditions.road_graph_state
+           WHERE singleton AND status='ready' AND profile_generation=generation
+             AND regions <> '[]'::jsonb AND regions=$1::text::jsonb)
+           AND NOT (SELECT conditions.instance_is_held())
+         ${coverage === "1" ? "" : "AND from_fraction=0 AND to_fraction=1"}
          GROUP BY segment_id, from_fraction, to_fraction, contributing, permission_licenses,
                   contributor_receipt_ids, lineage_complete
        ), checked AS MATERIALIZED (
@@ -852,6 +858,8 @@ export function registerPublishRoutes(
        ORDER BY p.segment_id, p.from_fraction, p.to_fraction, p.part`,
       new RoutingProfiles(osm?.credits ?? []),
       "application/json",
+      false,
+      [JSON.stringify(loadOsmRegions())],
     );
   });
 

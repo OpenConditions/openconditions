@@ -479,6 +479,8 @@ export const roadGraphState = conditionsSchema.table(
   "road_graph_state",
   {
     singleton: boolean("singleton").primaryKey().default(true),
+    /** Last generation whose entire weekly profile set committed successfully. */
+    profileGeneration: text("profile_generation"),
     generation: text("generation").notNull(),
     status: text("status").notNull().default("ready"),
     regions: jsonb("regions").notNull(),

@@ -74,9 +74,16 @@ export async function deriveSegmentProfiles(
   const tzCase = regionTzCase(sql, regions);
   const median = histogramPercentileKph(sql, 0.5);
 
-  const result = await deriving(
-    sql,
-    (tx) => tx`
+  return deriving(sql, async (tx) => {
+    // Match the sensor swap's lock order. A rebuild waits for this graph
+    // row, or has already disqualified it. The marker becomes visible
+    // together with all replacements and retirements, including an empty set.
+    await tx`LOCK TABLE conditions.sensor_segment IN ACCESS SHARE MODE`;
+    const graph = await tx`UPDATE conditions.road_graph_state
+      SET profile_generation = generation
+      WHERE singleton AND status='ready' AND regions=${JSON.stringify(regions)}::text::jsonb`;
+    if (!graph.count) return { upserted: 0 };
+    const result = await tx`
     WITH hours AS (
       SELECT ss.segment_id, ss.from_fraction, ss.to_fraction, l.source_id, h.bins, h.counts, h.contributor_receipt_ids,
              conditions.flow_receipt_permissions(h.contributor_receipt_ids,h.lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) AS permission_licenses,
@@ -97,7 +104,7 @@ export async function deriveSegmentProfiles(
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       JOIN conditions.osm_road r ON r.way_id = rs.way_id
       CROSS JOIN LATERAL (SELECT CASE r.region${tzCase} END AS tz) tzmap
-      WHERE h.hour_utc >= now() - make_interval(days => ${windowDays})
+      WHERE h.hour_utc >= now() - make_interval(days => ${windowDays}) AND h.hour_utc <= now()
         AND tzmap.tz IS NOT NULL
     ), lineage AS (
       SELECT segment_id, from_fraction, to_fraction, local_dow, local_hour,
@@ -142,8 +149,7 @@ export async function deriveSegmentProfiles(
     ON CONFLICT (segment_id, from_fraction, to_fraction, dow, tod_hour) DO UPDATE SET
       speed_kph = EXCLUDED.speed_kph, sample_count = EXCLUDED.sample_count,
       contributing = EXCLUDED.contributing, computed_at = EXCLUDED.computed_at,
-      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses`,
-  );
-
-  return { upserted: result.count };
+      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses`;
+    return { upserted: result.count };
+  });
 }

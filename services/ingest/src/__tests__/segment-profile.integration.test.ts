@@ -4,7 +4,13 @@ import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
-import { bindSite, seedSpeedHour, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import {
+  bindSite,
+  seedProfileGraph,
+  seedSpeedHour,
+  siteKey,
+  writeSiteReadings,
+} from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -52,12 +58,13 @@ async function seedSpeedSamples(
   await bindSite(sql, siteKey("src", site), segmentId, NOW, 0, 1);
 }
 
-beforeEach(() =>
+beforeEach(async () => {
   vi.stubEnv(
     "SEGMENT_REGIONS",
     JSON.stringify([{ id: "nl", bbox: [3.31, 50.75, 7.09, 53.51], tz: "Europe/Amsterdam" }]),
-  ),
-);
+  );
+  await seedProfileGraph(sql);
+});
 afterEach(() => vi.unstubAllEnvs());
 
 useTestSql(
