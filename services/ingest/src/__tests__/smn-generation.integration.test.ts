@@ -254,6 +254,21 @@ it("publishes all independent current captured variants as partial scope with lo
     expect(
       new Set(collision.map((m) => readCapXml(m.body, true).info![0]!.event)).size,
     ).toBeGreaterThan(1);
+    // Restore live situations without the retained messages. A valid but
+    // narrower window cannot refresh them all or release the archive.
+    const previousWindow = await acceptedWindow();
+    await sql`UPDATE conditions.instance_recovery SET restored_at=now(), resumed_at=now()`;
+    await sql`DELETE FROM conditions.bulletin_message WHERE source_id=${feed.id}`;
+    expect(await archiveReadiness(sql)).toBe("waiting");
+    const subset = await replayPoll(db, registry, feed, parser, seedFetch);
+    expect(subset.error).toBeUndefined();
+    expect(await acceptedWindow()).toEqual(previousWindow);
+    expect(await archiveReadiness(sql)).toBe("waiting");
+    expect(
+      await sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`,
+    ).toEqual(rows);
+    expect((await replayPoll(db, registry, feed, parser, fetch)).error).toBeUndefined();
+    expect(await archiveReadiness(sql)).toBe("ready");
     console.log(
       JSON.stringify({
         captured: 41,
