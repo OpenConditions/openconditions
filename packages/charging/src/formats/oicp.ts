@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
@@ -492,8 +493,9 @@ interface OperatorBlock {
  * OICP 2.1 and 2.2's `EvseData.OperatorEvseData`, a push request's
  * `OperatorEvseData`, and OICP 2.3's paged `content`, whose records carry
  * their operator themselves; a bare list of records is read as the last.
+ * Undefined for a document in none of them.
  */
-function dataBlocks(doc: unknown): OperatorBlock[] {
+function dataBlocks(doc: unknown): OperatorBlock[] | undefined {
   const blocks = (value: unknown): OperatorBlock[] =>
     listOf(value)
       .filter(isRecord)
@@ -510,16 +512,17 @@ function dataBlocks(doc: unknown): OperatorBlock[] {
   if (isRecord(data)) return blocks(field(data, "OperatorEvseData"));
   if (field(doc, "OperatorEvseData") !== undefined) return blocks(field(doc, "OperatorEvseData"));
   const content = field(doc, "content");
-  return Array.isArray(content) ? [{ records: content }] : [];
+  return Array.isArray(content) ? [{ records: content }] : undefined;
 }
 
 /**
  * The status records of a status document in any of its layouts: the Swiss
  * federal file's `EVSEStatuses` list of operator blocks, OICP's
  * `EvseStatuses.OperatorEvseStatus`, a push request's `OperatorEvseStatus`
- * and the by-id answer's `EVSEStatusRecords.EvseStatusRecord`.
+ * and the by-id answer's `EVSEStatusRecords.EvseStatusRecord`. Undefined for a
+ * document in none of them.
  */
-function statusRecords(doc: unknown): unknown[] {
+function statusRecords(doc: unknown): unknown[] | undefined {
   const inBlocks = (value: unknown) =>
     listOf(value)
       .filter(isRecord)
@@ -530,7 +533,8 @@ function statusRecords(doc: unknown): unknown[] {
   if (field(doc, "OperatorEvseStatus") !== undefined) {
     return inBlocks(field(doc, "OperatorEvseStatus"));
   }
-  return listOf(field(field(doc, "EvseStatusRecords"), "EvseStatusRecord"));
+  const byId = field(doc, "EvseStatusRecords");
+  return isRecord(byId) ? listOf(field(byId, "EvseStatusRecord")) : undefined;
 }
 
 /**
@@ -555,8 +559,7 @@ export function parseOicp(
   const index: StatusIndexDraft = new Map();
   const unread = () => recordSkipped(feed.id, "unknown_value");
   for (const body of main) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    for (const block of dataBlocks(doc)) {
+    for (const block of readAnswer(body, "the EVSE data document", dataBlocks)) {
       for (const record of block.records) {
         if (!isRecord(record)) {
           recordSkipped(feed.id, "malformed");
@@ -616,8 +619,8 @@ export function parseOicpStatus(
 ): StatusOutput {
   const reader = statusReader(feed, ctx);
   for (const body of payloads["status"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    for (const record of statusRecords(doc).filter(isRecord)) {
+    const records = readAnswer(body, "the EVSE status document", statusRecords);
+    for (const record of records.filter(isRecord)) {
       const subjects = subjectsOf(index, textOf(record, "EvseID"));
       if (subjects.length === 0) {
         reader.reject();

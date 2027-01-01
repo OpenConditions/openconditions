@@ -355,7 +355,12 @@ export function parseBnetza(
   for (const body of payloads["main"] ?? []) {
     readDelimited(
       body,
-      { delimiter: ";", columns: COLUMNS, headerStartsWith: HEADER_START },
+      {
+        delimiter: ";",
+        columns: COLUMNS,
+        headerStartsWith: HEADER_START,
+        requiredColumns: ["Breitengrad", "Längengrad"],
+      },
       (row) => {
         const id = text(row[HEADER_START]);
         if (id === undefined) {

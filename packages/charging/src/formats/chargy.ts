@@ -6,6 +6,7 @@ import {
   xmlText,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -86,10 +87,10 @@ export function parseChargy(
     const doc = parseXmlDocument(body, {
       isArray: (name) => name === "Placemark" || name === "Data",
     });
-    for (const placemark of getXmlChildren(
-      getXmlChild(getXmlChild(doc, "kml"), "Document"),
-      "Placemark",
-    )) {
+    const document = getXmlChild(getXmlChild(doc, "kml"), "Document");
+    if (document === undefined) throw new Error("no KML document of the Chargy stations");
+    accountFor(body);
+    for (const placemark of getXmlChildren(document, "Placemark")) {
       const [lon, lat] = (
         getXmlChildText(getXmlChild(placemark, "Point"), "coordinates") ?? ""
       ).split(",");

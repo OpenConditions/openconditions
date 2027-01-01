@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { colocateSites } from "../colocate.js";
@@ -26,12 +27,8 @@ const listOf = (value: unknown): string[] =>
 /** The rows of a layer's or a table's GeoJSON answer, whose table rows have no geometry. */
 function rowsOf(bodies: readonly Buffer[] | undefined, malformed: () => void): Raw[] {
   return (bodies ?? []).flatMap((body) => {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    // ArcGIS reports an error with status 200: read as empty, it would withdraw every site.
-    if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-      throw new Error("not a feature collection of the DIMENC register");
-    }
-    return doc["features"].flatMap((feature: unknown) => {
+    // ArcGIS reports an error with status 200, as an object without features.
+    return readList(body, "the DIMENC register", "features").flatMap((feature) => {
       if (isRecord(feature) && isRecord(feature["properties"])) return [feature];
       malformed();
       return [];

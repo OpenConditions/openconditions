@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { ChargingReaderFeed } from "../feed-schema.js";
@@ -160,9 +161,7 @@ export function parseEvroam(
   const out = emptyParseOutput();
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const features = isRecord(doc) && Array.isArray(doc["features"]) ? doc["features"] : [];
-    for (const feature of features) {
+    for (const feature of readList(body, "the EVRoam layer", "features")) {
       if (!isRecord(feature)) {
         recordSkipped(feed.id, "malformed");
         continue;

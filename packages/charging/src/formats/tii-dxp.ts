@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
@@ -41,15 +42,7 @@ const ABSENT_GRACE_SEC = 7 * 86_400;
  * without an operator or a record is refused whole.
  */
 function operatorsOf(body: Buffer, list: "locations" | "tariffs"): (unknown[] | undefined)[] {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(body.toString("utf8"));
-  } catch (error) {
-    throw new OcpiDecodeError(`not JSON: ${(error as Error).message}`);
-  }
-  const cpos = isRecord(doc) ? doc["cpo"] : undefined;
-  if (!Array.isArray(cpos)) throw new OcpiDecodeError("the payload carries no cpo list");
-  const operators = cpos.map((cpo: unknown) => {
+  const operators = readList(body, "the DXP answer", "cpo").map((cpo) => {
     const records = isRecord(cpo) ? cpo[list] : undefined;
     return Array.isArray(records) ? (records as unknown[]) : undefined;
   });

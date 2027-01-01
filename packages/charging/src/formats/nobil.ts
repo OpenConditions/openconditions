@@ -1,8 +1,10 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  listAt,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
@@ -471,10 +473,8 @@ export function parseNobil(
   const seen = new Set<string>();
   const unread = () => recordSkipped(feed.id, "unknown_value");
   for (const body of payloads["main"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const docs = Array.isArray(doc) ? doc : [doc];
-    const stations = docs.flatMap((d) =>
-      isRecord(d) && Array.isArray(d["chargerstations"]) ? d["chargerstations"] : [],
+    const stations = readAnswer(body, "the NOBIL dump", (doc) =>
+      [doc].flat().flatMap((d) => listAt(d, "the NOBIL dump", "chargerstations")),
     );
     for (const station of stations) {
       const csmd = isRecord(station) && isRecord(station["csmd"]) ? station["csmd"] : undefined;
@@ -488,7 +488,7 @@ export function parseNobil(
         recordSkipped(feed.id, unplacedOf(csmd["Position"]));
         continue;
       }
-      const attr = isRecord(station["attr"]) ? station["attr"] : {};
+      const attr = isRecord(station) && isRecord(station["attr"]) ? station["attr"] : {};
       seen.add(id);
       out.features.push(siteDraft(feed, siteOf(csmd, attr, id, point, unread), ctx.fetchedAt));
     }

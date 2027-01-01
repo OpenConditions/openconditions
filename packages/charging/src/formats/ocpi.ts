@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -769,6 +770,7 @@ function* recordsOf<T>(
       }
       yield { value: record, bytes };
     }
+    accountFor(body);
   }
 }
 
@@ -843,6 +845,7 @@ function statusesOf(
       const at = text(raw["status_last_updated"]) ?? text(raw["last_updated"]);
       states.set(key, at === undefined ? { status } : { status, at });
     }
+    accountFor(body);
   }
   return states;
 }
@@ -863,12 +866,23 @@ export const tariffsLeftOut = (
 /** The tariff ids of each EVSE across the pages of the associations endpoint. */
 function associationsOf(bodies: readonly Buffer[]): Map<string, string[]> {
   const byEvse = new Map<string, string[]>();
-  for (const page of bodies.map(ocpdbAssociations)) {
-    for (const [uid, ids] of page) {
+  for (const body of bodies) {
+    for (const [uid, ids] of ocpdbAssociations(body)) {
       byEvse.set(uid, [...new Set([...(byEvse.get(uid) ?? []), ...ids])]);
     }
+    accountFor(body);
   }
   return byEvse;
+}
+
+/** The sources of every page by uid. */
+function sourcesOf(bodies: readonly Buffer[]): Map<string, OcpdbSource> {
+  const byUid = new Map<string, OcpdbSource>();
+  for (const body of bodies) {
+    for (const [uid, source] of ocpdbSources(body)) byUid.set(uid, source);
+    accountFor(body);
+  }
+  return byUid;
 }
 
 /**
@@ -898,9 +912,7 @@ export function parseOcpi(
       ...(associations === undefined || associations.length === 0
         ? {}
         : { associations: associationsOf(associations) }),
-      ...(sources === undefined || sources.length === 0
-        ? {}
-        : { sources: new Map(sources.flatMap((body) => [...ocpdbSources(body)])) }),
+      ...(sources === undefined || sources.length === 0 ? {} : { sources: sourcesOf(sources) }),
     },
     ctx,
   );

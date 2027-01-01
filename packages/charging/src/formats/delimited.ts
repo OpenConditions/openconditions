@@ -1,4 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
+import { accountFor } from "@openconditions/ingest-framework/importer";
 
 /** One record of a delimited file, holding only the columns asked for. */
 export type DelimitedRow = Record<string, string>;
@@ -7,8 +8,10 @@ export interface DelimitedOptions {
   delimiter: string;
   /** The columns to keep, by header name; a column the header lacks is absent from every row. */
   columns: readonly string[];
-  /** A snapshot requires these headers exactly once, complete records and closed quotes. */
+  /** The columns without which it is another file: the header holds each exactly once. */
   requiredColumns?: readonly string[];
+  /** Every record is as long as the header, and quotes stand only around a cell. */
+  strict?: boolean;
   /**
    * The header is the first record whose first cell is this; the records
    * before it (a register's title and notes) are skipped. Without it the
@@ -29,15 +32,19 @@ const CHUNK_BYTES = 1 << 20;
  * of a column nobody asked for is never accumulated, so a file of many
  * columns costs the memory of the columns kept, not of the whole record.
  * Values are trimmed. Returns the number of records after the header, including
- * records with no usable value, which do not reach the callback.
+ * records with no usable value, which do not reach the callback. Throws on a file
+ * without its header, or one that stops inside a cell or a record. A file cut at
+ * the end of a record has nothing to tell it by.
  */
 export function readDelimited(
   payload: Buffer,
   options: DelimitedOptions,
   onRow: (row: DelimitedRow) => void,
 ): number {
-  const { delimiter, headerStartsWith, requiredColumns } = options;
+  const { delimiter, headerStartsWith, requiredColumns, strict = false } = options;
   let width = 0;
+  /** The cells of the record before, which may all be fewer than the header's. */
+  let before = Infinity;
   let rows = 0;
   const wanted = new Set(options.columns);
   const chunkBytes = Math.max(1, options.chunkBytes ?? CHUNK_BYTES);
@@ -96,7 +103,8 @@ export function readDelimited(
       const row = record as DelimitedRow;
       const usable = Object.values(row).some((v) => v !== "");
       if (usable || wasTouched) {
-        if (requiredColumns && cellIndex !== width) throw new Error("wrong number of CSV fields");
+        if (strict && cellIndex !== width) throw new Error("wrong number of CSV fields");
+        before = cellIndex;
         rows++;
       }
       if (usable) onRow(row);
@@ -122,7 +130,7 @@ export function readDelimited(
           if (keeps()) cell += '"';
           continue;
         }
-        if (requiredColumns && ch !== delimiter && ch !== "\r" && ch !== "\n")
+        if (strict && ch !== delimiter && ch !== "\r" && ch !== "\n")
           throw new Error("unexpected text after CSV quote");
         quoted = false;
       }
@@ -143,11 +151,11 @@ export function readDelimited(
         if (ch === "\r") sawCr = true;
         endRecord();
       } else {
-        if (requiredColumns && ch === '"') throw new Error("unexpected quote inside CSV field");
+        if (strict && ch === '"') throw new Error("unexpected quote inside CSV field");
         if (!cellStarted && ch !== " " && ch !== "\t") {
           cellStarted = true;
           // A short row is still a record when its only cell is in an ignored column.
-          if (requiredColumns) touched = true;
+          if (strict) touched = true;
         }
         if (keeps()) cell += ch;
       }
@@ -158,8 +166,13 @@ export function readDelimited(
     feed(decoder.write(payload.subarray(offset, offset + chunkBytes)));
   }
   feed(decoder.end());
-  if (requiredColumns && quoted && !quoteSeen) throw new Error("unterminated CSV field");
-  if (cell.length > 0 || cellStarted || cellIndex > 0 || touched) endRecord();
-  if (requiredColumns && !kept) throw new Error("missing CSV header");
+  if (quoted && !quoteSeen) throw new Error("unterminated CSV field");
+  if (cell.length > 0 || cellStarted || cellIndex > 0 || touched) {
+    if (kept !== undefined && cellIndex + 1 < Math.min(width, before))
+      throw new Error("the last CSV record is cut");
+    endRecord();
+  }
+  if (kept === undefined) throw new Error("missing CSV header");
+  accountFor(payload);
   return rows;
 }

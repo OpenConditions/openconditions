@@ -84,6 +84,9 @@ const STATIC_COLUMNS = [
 /** The plugs the dynamic schema gives a state of, each by its `etat_prise_type_*` column. */
 const PLUG_STATES = ["2", "combo_ccs", "chademo", "ef"] as const;
 
+/** The columns without which a file is not the consolidation. */
+const KEY_COLUMNS = ["id_pdc_itinerance", "id_station_itinerance", "coordonneesXY"];
+
 const REQUIRED_STATUS_COLUMNS = [
   "id_pdc_itinerance",
   "etat_pdc",
@@ -708,7 +711,8 @@ export function parseIrve(
   /** Why each row without a usable position has none. */
   const unplaced = new Map<PointRow, "no_geometry" | "malformed">();
   for (const body of payloads["main"] ?? []) {
-    readDelimited(body, { delimiter: ",", columns: STATIC_COLUMNS }, (row) => {
+    const table = { delimiter: ",", columns: STATIC_COLUMNS, requiredColumns: KEY_COLUMNS };
+    readDelimited(body, table, (row) => {
       const pdc = usable(row["id_pdc_itinerance"]);
       const local = usable(row["id_pdc_local"]);
       const key = pdc ?? local;
@@ -847,7 +851,12 @@ function readStatuses(
   for (const body of bodies) {
     rows += readDelimited(
       body,
-      { delimiter: ",", columns: STATUS_COLUMNS, requiredColumns: REQUIRED_STATUS_COLUMNS },
+      {
+        delimiter: ",",
+        columns: STATUS_COLUMNS,
+        requiredColumns: REQUIRED_STATUS_COLUMNS,
+        strict: true,
+      },
       (row) => {
         const id = text(row["id_pdc_itinerance"]);
         const at = statedAt(row["horodatage"]);

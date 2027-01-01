@@ -10,6 +10,7 @@ import {
   parseXmlDocument,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -465,7 +466,11 @@ export function parseDatex2(
   const unknown: Unknown = (value) => {
     if (value !== undefined) recordSkipped(feed.id, "unknown_value");
   };
-  const sites = main.flatMap((body) => parseDatexEnergyTable(parseXmlDocument(body), options));
+  const sites = main.flatMap((body) => {
+    const table = parseDatexEnergyTable(parseXmlDocument(body), options);
+    accountFor(body);
+    return table;
+  });
   // A status names its refill point by site, station and point, or by the
   // bare point id where that is unique in the table.
   const points = new Map<string, number>();
@@ -644,6 +649,7 @@ function statusesOf(bodies: readonly Buffer[], feedId: string): Map<string, Date
         else if (!newer(other, status)) statuses.set(key, { ...status, status: "unknown" });
       }
     }
+    accountFor(body);
   }
   return statuses;
 }

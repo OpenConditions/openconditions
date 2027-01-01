@@ -1,15 +1,18 @@
+import { listAt, readAnswer } from "@openconditions/ingest-framework/importer";
+
 /** A parsed JSON object whose members the format reads one by one. */
 export type Raw = Record<string, unknown>;
 
 export const isRecord = (value: unknown): value is Raw =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The records of an answer: the wrapper's list, or the list itself. */
+/** The records of an answer: the wrapper's list, or the list itself. Throws where it has neither. */
 export function rowsOf(bodies: readonly Buffer[] | undefined, key = "data"): Raw[] {
   return (bodies ?? []).flatMap((body) => {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const rows = isRecord(doc) ? doc[key] : doc;
-    return Array.isArray(rows) ? rows.filter(isRecord) : [];
+    const what = `the answer with ${key}`;
+    return readAnswer(body, what, (doc) =>
+      listAt(doc, what, Array.isArray(doc) ? undefined : key),
+    ).filter(isRecord);
   });
 }
 

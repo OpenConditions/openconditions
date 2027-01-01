@@ -4,6 +4,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
@@ -413,9 +414,11 @@ export function parseEipa(
     if (id !== undefined) operators.set(id, o);
   }
   // The one file without a `data` array: the document is the tables.
-  const dictionary = (payloads["dictionary"] ?? [])
-    .map((body): unknown => JSON.parse(body.toString("utf8")))
-    .filter(isRecord);
+  const dictionary = (payloads["dictionary"] ?? []).map((body) =>
+    readAnswer(body, "the EIPA dictionary", (doc) =>
+      isRecord(doc) && Array.isArray(doc["connector_interface"]) ? doc : undefined,
+    ),
+  );
   const interfaces = dictionaryTable(dictionary, "connector_interface");
   const modes = dictionaryTable(dictionary, "charging_mode");
   const dynamic = dynamicFile(payloads);

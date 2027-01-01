@@ -5,6 +5,7 @@ import {
   parseXmlDocument,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -122,6 +123,8 @@ export function parseCynap(
       ),
       "energyInfrastructureTablePublication",
     );
+    if (table === undefined) throw new Error("no table of the CYNAP charging points");
+    accountFor(body);
     for (const row of getXmlChildren(getXmlChild(table, "chargingPoints"), "chargingPoint")) {
       const id = getXmlChildText(row, "chargingPointIdentification")?.trim();
       const coordinates = getXmlChild(

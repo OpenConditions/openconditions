@@ -1,10 +1,12 @@
 import {
   type AnsweredRequest,
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type PlanContext,
   type PlanDecision,
+  readAnswer,
 } from "@openconditions/ingest-framework/importer";
 import { z } from "zod";
 import type { ChargingReaderFeed } from "../feed-schema.js";
@@ -93,11 +95,12 @@ export function parsePun(feed: ChargingReaderFeed, payloads: FeedPayloads, ctx: 
   >();
   let generation: string | undefined;
   let snapshot: string | undefined;
+  for (const index of [firstBody, lastBody]) accountFor(index);
   for (const [index, file] of manifest.files.entries()) {
     const body = bodies[index + 1];
     if (body === undefined) throw Error("PUN incomplete/mixed generation");
     checkPunShard(body, file);
-    const shard = shardSchema.parse(JSON.parse(body.toString()));
+    const shard = readAnswer(body, "the PUN shard", (doc) => shardSchema.parse(doc));
     if (
       shard._generated_at.slice(0, 10) !== shard._snapshot_date ||
       Date.parse(shard._generated_at) > Date.parse(manifest.last_run)

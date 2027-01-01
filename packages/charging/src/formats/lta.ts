@@ -1,8 +1,10 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  listAt,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { haversineMetres } from "@openconditions/model";
@@ -106,16 +108,14 @@ interface Batch {
  * or the list itself.
  */
 function batchOf(body: Buffer): Batch {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (Array.isArray(doc)) return { stations: doc };
-  if (!isRecord(doc)) return { stations: [] };
-  const inner = isRecord(doc["value"]) ? doc["value"] : doc;
-  const list = inner["evLocationsData"] ?? inner["value"];
-  const updatedAt = instantIn(ZONE, inner["LastUpdatedTime"] ?? doc["LastUpdatedTime"]);
-  return {
-    stations: Array.isArray(list) ? list : [],
-    ...(updatedAt === undefined ? {} : { updatedAt }),
-  };
+  return readAnswer(body, "the batch file", (doc) => {
+    if (Array.isArray(doc)) return { stations: doc };
+    if (!isRecord(doc)) return undefined;
+    const inner = isRecord(doc["value"]) ? doc["value"] : doc;
+    const stations = listAt(inner["evLocationsData"] ?? inner["value"], "the batch file");
+    const updatedAt = instantIn(ZONE, inner["LastUpdatedTime"] ?? doc["LastUpdatedTime"]);
+    return { stations, ...(updatedAt === undefined ? {} : { updatedAt }) };
+  });
 }
 
 /** The station's six-digit postal code: its own field, else the end of its address. */

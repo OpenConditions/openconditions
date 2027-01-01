@@ -238,7 +238,7 @@ describe("irve tariffs", () => {
     const read = (body: string) =>
       parse({ main: [fixture("irve-static.csv")], tariffs: [Buffer.from(body)] });
     for (const body of ["", "<html><body>Maintenance</body></html>", "raw,start,end\n"]) {
-      expect(() => read(body), body).toThrow("not QualiCharge's export");
+      expect(() => read(body), body).toThrow(/CSV header/);
     }
     expect(read("raw,start,end,id_pdc_itinerance\n").offers).toEqual([]);
   });

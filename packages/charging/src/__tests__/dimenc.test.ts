@@ -190,8 +190,8 @@ describe("New Caledonia's charging register", () => {
     const main = [Buffer.from(JSON.stringify(stations))];
     const error = [Buffer.from('{"error":{"code":500,"message":"Error performing query"}}')];
     const empty = [Buffer.from('{"type":"FeatureCollection","features":[]}')];
-    expect(() => parseRegister({ main: error, points: error })).toThrow(/not a feature collection/);
-    expect(() => parseRegister({ main, points: error })).toThrow(/not a feature collection/);
+    expect(() => parseRegister({ main: error, points: error })).toThrow(/no list at features/);
+    expect(() => parseRegister({ main, points: error })).toThrow(/no list at features/);
     expect(() => parseRegister({ main, points: empty })).toThrow(/no charge point/);
     for (const id of [null, "PC1"]) {
       const all = register();

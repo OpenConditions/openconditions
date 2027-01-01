@@ -185,7 +185,7 @@ describe("Circuit électrique's station list", () => {
   });
 
   test("a body that is not the list fails the parse", () => {
-    expect(() => parse("<html>Service indisponible</html>")).toThrow(/not the station list/);
-    expect(() => parse(list.replace("Coût", "Prix"))).toThrow(/not the station list/);
+    expect(() => parse("<html>Service indisponible</html>")).toThrow(/CSV header/);
+    expect(() => parse(list.replace("Coût", "Prix"))).toThrow(/CSV header/);
   });
 });

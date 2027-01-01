@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -43,6 +44,7 @@ function* recordsOf(bodies: readonly Buffer[]): Generator<unknown, void> {
       yield value;
     }
     if (empty) throw new OcpiDecodeError("the payload lists no locations");
+    accountFor(body);
   }
 }
 

@@ -77,14 +77,6 @@ function streetOf(value: string | undefined): { street?: string; houseNumber?: s
   return value === undefined ? {} : { street: value };
 }
 
-/** Whether a body is the list: its first line names every column. */
-function isList(body: Buffer): boolean {
-  const end = body.indexOf("\n");
-  const line = body.toString("utf8", 0, end < 0 ? body.length : end);
-  const header = line.split(",").map((name) => name.replace(/["\uFEFF]/g, "").trim());
-  return COLUMNS.every((column) => header.includes(column));
-}
-
 interface Point {
   key: string;
   at: [number, number];
@@ -165,9 +157,7 @@ export function parseCircuitElectrique(
   const unread = () => recordSkipped(feed.id, "unknown_value");
   const sites = new Map<string, Map<string, Point>>();
   for (const body of payloads["main"] ?? []) {
-    // An error page read as an empty list would withdraw every site.
-    if (!isList(body)) throw new Error("not the station list of Circuit électrique");
-    readDelimited(body, { delimiter: ",", columns: COLUMNS }, (row) => {
+    readDelimited(body, { delimiter: ",", columns: COLUMNS, requiredColumns: COLUMNS }, (row) => {
       const key = text(row[POINT]);
       const name = text(row[SITE]);
       const area = text(row[POSTAL_CODE])?.replace(/\s+/g, "").toUpperCase() ?? text(row[CITY]);

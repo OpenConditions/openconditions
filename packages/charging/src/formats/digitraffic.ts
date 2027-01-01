@@ -1,8 +1,10 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
@@ -20,17 +22,7 @@ import type { ChargingReaderFeed } from "../feed-schema.js";
 import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings, tariffsLeftOut } from "./ocpi.js";
 
 /** The features of a `locations/all` feature collection. */
-function featuresOf(body: Buffer): unknown[] {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(body.toString("utf8"));
-  } catch (error) {
-    throw new OcpiDecodeError(`not JSON: ${(error as Error).message}`);
-  }
-  const features = isRecord(doc) ? doc["features"] : undefined;
-  if (!Array.isArray(features)) throw new OcpiDecodeError("the payload carries no features list");
-  return features;
-}
+const featuresOf = (body: Buffer) => readList(body, "the location collection", "features");
 
 /**
  * Why a feature the OCPI decoder refused was dropped: one with an id but no
@@ -68,9 +60,11 @@ export function parseDigitraffic(
     }
   }
   const statuses = statusesOf(feed.id, payloads["status"] ?? []);
-  const tariffs = (payloads["tariffs"] ?? []).flatMap((body) =>
-    digitrafficTariffs(body, () => recordSkipped(feed.id, "malformed")),
-  );
+  const tariffs = (payloads["tariffs"] ?? []).flatMap((body) => {
+    const page = digitrafficTariffs(body, () => recordSkipped(feed.id, "malformed"));
+    accountFor(body);
+    return page;
+  });
   return mapOcpi(
     feed,
     {
@@ -93,6 +87,7 @@ function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, Evse
     )) {
       statuses.set(evseId, at === undefined ? { status } : { status, at });
     }
+    accountFor(body);
   }
   return statuses;
 }

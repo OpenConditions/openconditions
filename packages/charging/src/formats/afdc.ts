@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
@@ -291,8 +292,7 @@ interface Network {
 function networksOf(bodies: readonly Buffer[]): Map<string, Network> {
   const networks = new Map<string, Network>();
   for (const body of bodies) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    for (const entry of Array.isArray(doc) ? doc.filter(isRecord) : []) {
+    for (const entry of readList(body, "the electric networks list").filter(isRecord)) {
       const key = text(entry["key"]);
       const name = text(entry["name"]);
       const url = text(entry["url"]);
@@ -424,10 +424,7 @@ export function parseAfdc(
   const seen = new Set<string>();
   const networks = networksOf(payloads["networks"] ?? []);
   for (const body of payloads["main"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const stations =
-      isRecord(doc) && Array.isArray(doc["fuel_stations"]) ? doc["fuel_stations"] : [];
-    for (const station of stations) {
+    for (const station of readList(body, "the station list", "fuel_stations")) {
       if (!isRecord(station)) {
         recordSkipped(feed.id, "malformed");
         continue;

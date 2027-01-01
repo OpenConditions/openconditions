@@ -5,6 +5,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES } from "@openconditions/model";
@@ -300,8 +301,7 @@ export function parseOcm(
   const out = emptyParseOutput();
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const pois: unknown[] = Array.isArray(doc) ? doc : [];
+    const pois = readList(body, "the POI list");
     const cap = maxResultsOf(ctx);
     if (cap !== undefined && pois.length >= cap) {
       out.truncated = true;

@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
@@ -157,13 +158,15 @@ const KINDS: Readonly<Record<string, { parking?: ParkingType; amenities?: string
   ),
 };
 
-/** The items of one answer page: `items.item`, a list or a single item. */
+/** The items of one answer page: `items.item`, a list or a single item; a page of none has `items` too. */
 function itemsOf(body: Buffer): Raw[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  const root = isRecord(doc) && isRecord(doc["response"]) ? doc["response"] : doc;
-  const holder = isRecord(root) && isRecord(root["body"]) ? root["body"] : root;
-  const items = isRecord(holder) && isRecord(holder["items"]) ? holder["items"]["item"] : undefined;
-  return (Array.isArray(items) ? items : [items]).filter(isRecord);
+  return readAnswer(body, "the charger page", (doc) => {
+    const root = isRecord(doc) && isRecord(doc["response"]) ? doc["response"] : doc;
+    const holder = isRecord(root) && isRecord(root["body"]) ? root["body"] : root;
+    if (!isRecord(holder) || !Object.hasOwn(holder, "items")) return undefined;
+    const items = isRecord(holder["items"]) ? holder["items"]["item"] : undefined;
+    return [items].flat().filter(isRecord);
+  });
 }
 
 /** `20190829121020`, wall-clock time in Seoul, as a UTC instant. */
