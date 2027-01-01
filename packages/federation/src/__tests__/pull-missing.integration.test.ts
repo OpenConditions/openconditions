@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CurrentPage, MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
-import { readOutbox, wirePage } from "../outbox.js";
 import { PAGE_BUDGET } from "../publish/index.js";
-import { landPushedPage } from "../receive/index.js";
 import {
   A,
   B,
@@ -176,26 +174,6 @@ describe("records renewed that the subscriber never had", () => {
       done: true,
     });
     expect(await state()).toMatchObject({ shown: 1, missing: 0 });
-    expect((await exchange.check()).due).toEqual([]);
-  });
-
-  it("does not request a delayed named body again after a newer cancellation arrived", async () => {
-    await renewedAfterLapse(1, 100);
-    await exchange.walk(EVENTS);
-    const { held, request, answer } = await exchange.fetchPage(EVENTS);
-    if (!answer.ok) throw new Error("refused");
-    expect(answer.value.bodies).toHaveLength(1);
-    const { highWaterMark: after } = await readOutbox(a.sql, { now: clock.now });
-    await poll(a, EVENTS, clock.advance(60), { situations: [] });
-    const removed = wirePage(await readOutbox(a.sql, { after, now: clock.now }));
-    expect(removed.orderedItems).toMatchObject([{ operation: "delete" }]);
-    await landPushedPage(exchange.receiver, A, removed);
-    expect(await exchange.land(held, request, answer.value)).toMatchObject({
-      status: "landed",
-      done: true,
-    });
-    expect(await state()).toMatchObject({ shown: 0, missing: 0 });
-    await exchange.round();
     expect((await exchange.check()).due).toEqual([]);
   });
 

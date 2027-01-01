@@ -236,30 +236,16 @@ describe("a report of the crowd", () => {
     ["self_reported", "self_reported", 1],
     ["externally_resolved", "corroborated", 0],
     ["self_reported", "negated", 0],
-  ])("is taken from a push by the evidence asked for (%s, %s)", (minEvidenceTier, state, shown) => {
-    const { subscriber, grant, page } = talk("crowd", minEvidenceTier ? { minEvidenceTier } : {});
-    grant(0);
-    page({ intervals: [{ through: 0 }] }, 0);
-    const record = situation("crowd", "pushed", { evidence: { ...evidence, state } });
-    subscriber.pushed(
-      {
-        orderedItems: [
-          {
-            operation: "create",
-            sourceId: "crowd",
-            sourceEpoch: uuid(3),
-            recordClass: "situation",
-            recordId: record["id"],
-            position: 9,
-            version: 2,
-            record,
-          },
-        ],
-      },
-      at(0),
-    );
-    expect(subscriber.holds(at(1))).toHaveLength(shown);
-  });
+  ])(
+    "is left out of a page without the evidence asked for (%s, %s)",
+    (minEvidenceTier, state, shown) => {
+      const { subscriber, grant, page } = talk("crowd", minEvidenceTier ? { minEvidenceTier } : {});
+      grant(0);
+      const record = situation("crowd", "sent", { evidence: { ...evidence, state } });
+      page({ intervals: [{ through: 9, items: [{ at: 9, version: 1, record }] }] }, 0);
+      expect(subscriber.holds(at(1))).toHaveLength(shown);
+    },
+  );
 });
 
 it("lets history end 37 days after it happened, however often the grant is renewed", () => {
@@ -390,82 +376,6 @@ describe("an erased record that others name", () => {
       version: 2,
       ordinal: 2147483647,
     });
-  });
-});
-
-describe("a push that arrives while something is still to be read", () => {
-  const [one, two, three] = ["one", "two", "three"].map((name) => situation(ROADS, name)) as [
-    Json,
-    Json,
-    Json,
-  ];
-  const item = (place: number, version: number, record: Json) => ({ at: place, version, record });
-  const entry = (operation: string, position: number, version: number, record: Json): Json => ({
-    orderedItems: [
-      {
-        operation,
-        sourceId: ROADS,
-        sourceEpoch: uuid(3),
-        recordClass: "situation",
-        recordId: record["id"],
-        position,
-        version,
-        ...(operation === "create" || operation === "update" ? { record } : {}),
-      },
-    ],
-  });
-  const headlines = (subscriber: Subscriber, now: number) =>
-    subscriber.holds(at(now)).map((r) => r.says);
-  function reading() {
-    const talking = talk(ROADS);
-    talking.grant(0);
-    const items = [item(1, 1, one), item(2, 1, two), item(3, 1, three)];
-    talking.page({ intervals: [{ through: 3, items }] }, 0);
-    return talking;
-  }
-
-  it.each(["delete", "exit"])(
-    "takes a %s at once while erasures wait, and no record",
-    (operation) => {
-      const { subscriber, quiet, erase, page } = reading();
-      quiet(10, true);
-      subscriber.pushed(entry(operation, 2, 2, two), at(10));
-      subscriber.pushed(entry("create", 9, 3, situation(ROADS, "new")), at(10));
-      expect(headlines(subscriber, 11)).toEqual(["one", "three"]);
-      erase(1, 3, 12);
-      expect(headlines(subscriber, 13)).toEqual(["three"]);
-      // An older creation that was still on its way does not bring it back.
-      subscriber.pushed(entry("create", 2, operation === "exit" ? 1 : 2, two), at(13));
-      expect(headlines(subscriber, 13)).toEqual(["three"]);
-      page({ version: 3, intervals: [{ mode: "changes", through: 3, ends: [1, 2] }] }, 14);
-      expect(headlines(subscriber, 15)).toEqual(["three"]);
-    },
-  );
-
-  it("takes an end that only a running walk would cover, and no record of it", () => {
-    const { subscriber, page } = reading();
-    // The walk began at version 2, which ended the third and changed the first.
-    const changed = { ...one, headline: [{ lang: "en", text: "one, changed" }] };
-    page(
-      {
-        version: 2,
-        next: "b",
-        intervals: [{ mode: "changes", through: 1, items: [item(1, 2, changed)] }],
-      },
-      10,
-    );
-    expect(headlines(subscriber, 11)).toEqual(["one, changed", "three", "two"]);
-    subscriber.pushed(entry("delete", 3, 2, three), at(11));
-    subscriber.pushed(entry("create", 9, 2, situation(ROADS, "new")), at(11));
-    expect(headlines(subscriber, 11)).toEqual(["one, changed", "two"]);
-    page({ version: 2, intervals: [{ mode: "changes", after: 1, through: 9, ends: [3] }] }, 12);
-    expect(headlines(subscriber, 13)).toEqual(["one, changed", "two"]);
-  });
-
-  it("leaves an end alone that the last finished walk covered", () => {
-    const { subscriber } = reading();
-    subscriber.pushed(entry("delete", 2, 1, two), at(10));
-    expect(headlines(subscriber, 11)).toEqual(["one", "three", "two"]);
   });
 });
 

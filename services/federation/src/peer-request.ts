@@ -1,6 +1,6 @@
 /**
- * Shared request-authentication helper for the authenticated peer surface
- * (subscriptions, SSE stream, inbox): RFC-9421 verification via the pinned
+ * Shared request-authentication helper for the authenticated peer surface:
+ * RFC-9421 verification via the pinned
  * peers registry, with the signed `@target-uri` reconstructed from the
  * instance's CONFIGURED baseUrl (not the request Host), so a peer signs the
  * logical actor URL and the check is independent of proxies/loopback sockets.
@@ -18,7 +18,7 @@ import {
   isPeerBlocked,
   type MtlsContext,
   type NonceStore,
-  type PeerAuthResult,
+  type PeerHealthFailure,
   type RateKind,
   type RateLimiter,
   recordPeerFailure,
@@ -34,14 +34,9 @@ export interface PeerRequestContext {
   baseUrl: string;
   /** Per-peer replay cache shared across the authenticated routes. */
   nonceStore: NonceStore;
-  /**
-   * Called when authentication fails, BEFORE the 401 is sent. `peerId` is set
-   * only when the signature named a pinned peer's key (a replay or a
-   * bad-signature under a pinned keyid) so the caller can attribute the failure
-   * to that peer's HEALTH — never its event truth. A thrown/rejected hook is
-   * swallowed: health accounting must never turn a 401 into a 500.
-   */
-  onAuthFailure?: (reason: FederationFailureReason, peerId: string | null) => void | Promise<void>;
+  sql: postgres.Sql;
+  /** Injectable clock (ISO 8601). */
+  now: () => string;
   /**
    * Resolves the request's TLS client-certificate context for the optional
    * per-peer mTLS gate. Defaults to reading the verified client cert off the
@@ -51,15 +46,7 @@ export interface PeerRequestContext {
   mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
 }
 
-/** Common route inputs. The inbox alone adds a failure hook when verifying. */
-interface PeerRouteContext
-  extends Pick<PeerRequestContext, "peers" | "baseUrl" | "nonceStore" | "mtlsContextFor"> {
-  sql: postgres.Sql;
-  /** Injectable clock (ISO 8601). */
-  now: () => string;
-}
-
-export interface MeteredPeerRouteContext extends PeerRouteContext {
+export interface MeteredPeerRouteContext extends PeerRequestContext {
   rateLimiter: RateLimiter;
 }
 
@@ -132,7 +119,7 @@ export async function withinRate(
   reply: FastifyReply,
 ): Promise<boolean> {
   const tier = ctx.peers.find(peerId)?.trustTier ?? 0;
-  const rate = ctx.rateLimiter.check(peerId, kind, tier, 1, Date.parse(ctx.now()));
+  const rate = ctx.rateLimiter.check(peerId, kind, tier, Date.parse(ctx.now()));
   if (rate.ok) return true;
   await recordPeerFailure(ctx.sql, peerId, "rate", ctx.now());
   await reply
@@ -152,6 +139,26 @@ export function headerStrings(headers: NodeJS.Dict<string | string[]>): Record<s
   return out;
 }
 
+/**
+ * What a failed check says of the health of the peer whose pinned key the
+ * message names; null when it says nothing of it, as an expired one. A
+ * TRANSPORT signal only, never event truth.
+ */
+function healthFailureFor(reason: FederationFailureReason): PeerHealthFailure | null {
+  switch (reason) {
+    case "replayed":
+      return "replay";
+    case "bad-signature":
+    case "bad-digest":
+    case "ambiguous-signature":
+    case "insufficient-coverage":
+    case "tag-mismatch":
+      return "signature";
+    default:
+      return null;
+  }
+}
+
 /** Authenticates the request; on failure sends the 401 and returns null. The
  *  caller returns immediately when this yields null. */
 export async function requirePeer(
@@ -160,16 +167,6 @@ export async function requirePeer(
   reply: FastifyReply,
   body?: Uint8Array,
 ): Promise<string | null> {
-  return (await requirePeerIdentity(ctx, req, reply, body))?.peerId ?? null;
-}
-
-/** Keep the verified key id for long-lived requests that must recheck the pin. */
-export async function requirePeerIdentity(
-  ctx: PeerRequestContext,
-  req: FastifyRequest,
-  reply: FastifyReply,
-  body?: Uint8Array,
-): Promise<Extract<PeerAuthResult, { ok: true }> | null> {
   const auth = await authenticatePeerRequest(
     { peers: ctx.peers.all(), nonceStore: ctx.nonceStore },
     {
@@ -183,12 +180,10 @@ export async function requirePeerIdentity(
   const peer = auth.ok ? ctx.peers.find(auth.peerId) : undefined;
   if (!auth.ok || !peer?.pinnedKeys.includes(auth.keyId)) {
     const reason = auth.ok ? "unknown-key" : auth.reason;
-    if (ctx.onAuthFailure !== undefined) {
-      try {
-        await ctx.onAuthFailure(reason, auth.ok ? null : (auth.peerId ?? null));
-      } catch {
-        // Health accounting is best-effort; never let it fail the request.
-      }
+    const failure = healthFailureFor(reason);
+    if (failure !== null && !auth.ok && auth.peerId) {
+      // Health accounting is best-effort; never let it fail the request.
+      await recordPeerFailure(ctx.sql, auth.peerId, failure, ctx.now()).catch(() => undefined);
     }
     await reply.status(401).headers(federationFailureHeaders(reason)).send({
       error: "federation request authentication failed",
@@ -210,7 +205,7 @@ export async function requirePeerIdentity(
       .send({ error: "mutual TLS required for this peer", reason: mtls.reason });
     return null;
   }
-  return auth;
+  return auth.peerId;
 }
 
 /**

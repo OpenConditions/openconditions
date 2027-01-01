@@ -126,7 +126,7 @@
       "OPENCONDITIONS_FEDERATION_PEERS": {
         "type": "string",
         "title": "Peers config",
-        "description": "The pinned peers as an inline JSON array or a path to a JSON file: each with instanceId, actorUrl, trustTier and pinnedKeys, and optionally subscribe (what to receive by push) and pull (what to read of its outbox with this instance's own cursor). Empty: no peers.",
+        "description": "The pinned peers as an inline JSON array or a path to a JSON file: each with instanceId, actorUrl, trustTier and pinnedKeys, and optionally receive (what this instance reads of it) and offer (what it may have of this instance). Empty: no peers.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -181,7 +181,7 @@
       "OPENCONDITIONS_FETCH_TIMEOUT_MS": {
         "type": "string",
         "title": "Peer request timeout (ms)",
-        "description": "How long a request to a peer (its actor document, outbox, subscriptions or inbox) may take before it is abandoned. Empty: 60000.",
+        "description": "How long a request to a peer may take before it is abandoned. Empty: 60000.",
         "default": "",
         "x-openmapx-secret": false
       },

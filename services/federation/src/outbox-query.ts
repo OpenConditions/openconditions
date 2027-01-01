@@ -1,9 +1,9 @@
 /**
- * Query-string parsing for GET /peer/outbox. Fail-closed:
- * any malformed or unknown parameter is a {@link OutboxQueryError} (the route
- * answers 400) rather than a silently-widened filter. Also rebuilds the
- * validated filter parameters as an encoded query-string so the page's `next`
- * link preserves the subscriber's filter across pagination.
+ * Query-string parsing for GET /peer/outbox. Fail-closed: any malformed or
+ * unknown parameter is a {@link OutboxQueryError} (the route answers 400)
+ * rather than a silently-widened filter. Also rebuilds the validated filter
+ * parameters as an encoded query-string so the page's `next` link preserves the
+ * reader's filter across pagination.
  */
 import {
   decodeOutboxCursor,
@@ -59,7 +59,7 @@ const KNOWN_PARAMETERS: ReadonlySet<string> = new Set([...RECORD_FILTER_KEYS, "a
 
 export function parseOutboxQuery(query: Record<string, unknown>): ParsedOutboxQuery {
   // An unknown parameter is refused: ignoring a misspelt or newer filter would
-  // serve more than the subscriber asked for.
+  // serve more than the reader asked for.
   const unknown = Object.keys(query).find((name) => !KNOWN_PARAMETERS.has(name));
   if (unknown !== undefined) {
     throw new OutboxQueryError(`${unknown} is not a parameter this instance knows`);

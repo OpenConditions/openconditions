@@ -10,8 +10,6 @@
  *    majors share nothing and cannot federate.
  *  - wireFormats — the plain set intersection; two peers with no wire format
  *    in common cannot read each other's documents, so they cannot federate.
- *  - deliveryModes — the plain set intersection (empty is legal: a subscriber
- *    asks a peer only for a mode the peer offers).
  *  - convergenceBound — the MAX of the two: the looser bound BOTH can meet (a
  *    peer promising ≤300s convergence and one promising ≤600s jointly meet 600s).
  *
@@ -42,7 +40,6 @@ export interface NegotiableCapabilities {
   protocolVersions?: string[];
   schemaVersions: string[];
   wireFormats: string[];
-  deliveryModes: string[];
   convergenceBound: number;
 }
 
@@ -53,8 +50,6 @@ export interface NegotiatedCapabilities {
   schemaVersions: string[];
   /** Intersection of the two wire-format sets (order follows `local`). */
   wireFormats: string[];
-  /** Intersection of the two delivery-mode sets (order follows `local`). */
-  deliveryModes: string[];
   /** The MAX of the two convergence bounds — the looser bound both can meet. */
   convergenceBound: number;
 }
@@ -100,9 +95,8 @@ function intersect(local: string[], peer: string[]): string[] {
 
 /**
  * Intersects two instances' capabilities into the terms both can honour. The
- * negotiated result is what a peer/subscription record stores as the agreed
- * contract for the pair (storage is the caller's; this function is the pure
- * negotiation). Throws {@link CapabilityNegotiationError} when the two share no
+ * negotiated result is what the service stores as the agreed contract for the
+ * pair (storage is the caller's; this function is the pure negotiation). Throws {@link CapabilityNegotiationError} when the two share no
  * protocol version, kernel major or wire format — an incompatible pair that
  * must not federate.
  */
@@ -133,7 +127,6 @@ export function negotiateCapabilities(
     protocolVersion,
     schemaVersions,
     wireFormats,
-    deliveryModes: intersect(local.deliveryModes, peer.deliveryModes ?? []),
     convergenceBound: Math.max(local.convergenceBound, peer.convergenceBound),
   };
 }

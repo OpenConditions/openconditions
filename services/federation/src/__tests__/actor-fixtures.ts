@@ -1,4 +1,4 @@
-import type { InstanceKey, PeerRecord } from "@openconditions/federation";
+import type { InstanceKey } from "@openconditions/federation";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 
 export const BASE_URL = "https://conditions.example.org";
@@ -17,7 +17,7 @@ export const routeActor = (protocolVersion?: string) => ({
   },
 });
 
-export function routeEnv(peerA: InstanceKey, peerB: InstanceKey, third: PeerRecord) {
+export function routeEnv(peerA: InstanceKey, peerB: InstanceKey) {
   const config = routeActor();
   return {
     OPENCONDITIONS_FEDERATION_ENABLED: "true",
@@ -37,7 +37,6 @@ export function routeEnv(peerA: InstanceKey, peerB: InstanceKey, third: PeerReco
         trustTier: 1,
         pinnedKeys: [peerB.keyId],
       },
-      third,
     ]),
   };
 }

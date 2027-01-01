@@ -2,8 +2,7 @@
  * The warning for a record too large to federate: a journal entry larger than
  * a whole page may be is stepped over by every page (`readOutbox`), so no peer
  * receives it. It is said once per record and process, from every place that
- * serves or pushes journal pages, so the operator learns of it without a line
- * per page.
+ * serves pages, so the operator learns of it without a line per page.
  */
 import { coreLog } from "@openconditions/core/server";
 import type { WithheldEntry } from "@openconditions/federation";

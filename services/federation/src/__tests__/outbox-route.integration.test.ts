@@ -656,7 +656,6 @@ describe("GET /peer/outbox — rate limits", () => {
   const tight = () =>
     createInMemoryRateLimiter({
       policyForTier: (tier) => ({
-        inbox: 1000,
         read: tier === 0 ? 2 : 3,
         walk: 1,
         control: 1,

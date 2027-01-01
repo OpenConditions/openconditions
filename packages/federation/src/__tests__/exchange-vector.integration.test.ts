@@ -4,6 +4,8 @@ import {
   ChecksAnswer,
   CONTRACT_MESSAGES,
   type ContractMessage,
+  ControlsPage,
+  ControlsRequest,
   CurrentPage,
   CurrentRequest,
   EventsPage,
@@ -12,8 +14,8 @@ import {
   GrantsAnswer,
 } from "../contract/index.js";
 import {
+  landControlsPage,
   landEventsPage,
-  landPushedPage,
   nextPageRequest,
   takeChecks,
   takeGrants,
@@ -82,23 +84,9 @@ it("reaches the same visible records, history and cursors as the independent sub
   const ctx = receiverOf(b, clock);
   const exchange = new Exchange(publisherOf(a, clock), ctx);
   const grant = () => exchange.grant(EVENTS);
-  const push = async (page: Rec) => {
-    expect(await landPushedPage(ctx, A, page)).toMatchObject({ skipped: [] });
-  };
-  async function replay(step: {
-    at: string;
-    request?: Rec;
-    answer?: Rec;
-    beforeAnswer?: Rec;
-    pushed?: Rec;
-  }) {
+  async function replay(step: { at: string; request?: Rec; answer?: Rec }) {
     clock.now = step.at;
-    const { request, answer, beforeAnswer, pushed } = step;
-    if (pushed) {
-      await push(pushed);
-      await push(pushed);
-      return;
-    }
+    const { request, answer } = step;
     switch (answer?.["type"]) {
       case "ProductsPage":
         return;
@@ -124,13 +112,19 @@ it("reaches the same visible records, history and cursors as the independent sub
         ).toMatchObject({ status: "landed", refused: [] });
         return;
       }
+      case "ControlsPage": {
+        const page = await exchange.heard(ControlsPage.parse(answer));
+        expect(
+          await landControlsPage(ctx, await grant(), ControlsRequest.parse(request), page),
+        ).toEqual({ status: "landed", erased: 1 });
+        return;
+      }
       case "GrantRefusal":
       case "CurrentPage": {
         const asked = CurrentRequest.parse(request);
         const next = await nextPageRequest(ctx, await grant());
         if (!next) throw new Error("no current request");
         expect({ ...next.request, walk: asked.walk }).toEqual(asked);
-        if (beforeAnswer) await push(beforeAnswer);
         if (answer["type"] === "GrantRefusal") {
           await takeRefusal(ctx, next.grant, await exchange.heard(GrantRefusal.parse(answer)));
           return;
@@ -148,21 +142,23 @@ it("reaches the same visible records, history and cursors as the independent sub
   const start = made.steps.findIndex((s) => s.name === convergence.after);
   expect(start).toBeGreaterThan(0);
   for (const step of made.steps.slice(0, start + 1)) await replay(step);
+  let controls: number | null = null;
   for (const step of convergence.steps) {
     await replay(step);
+    if (step.answer.type === "ControlsPage") controls = 100;
     const shown = await b.sql<{ headline: string }[]>`
       SELECT record #>> '{headline,0,text}' AS headline FROM conditions.peer_records(${clock.now})`;
     expect(shown.map((row) => row.headline).sort(), step.name).toEqual(step.headlines);
     expect(await grant(), step.name).toMatchObject({
       base_version: step.baseVersion,
-      control_version: null,
-      control_ordinal: null,
+      control_version: controls,
+      control_ordinal: controls && 2147483647,
       event_version: step.gaps ? 99 : 98,
       event_ordinal: 2147483647,
     });
     const events = await b.sql`SELECT record_id FROM conditions.peer_event`;
     expect(events, step.name).toHaveLength(step.events);
-    if (step.pushed) expect(events.some((row) => row["record_id"].endsWith(":erased"))).toBe(false);
+    if (controls) expect(events.some((row) => row["record_id"].endsWith(":erased"))).toBe(false);
     expect(await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`, step.name).toHaveLength(
       step.baseVersion === null ? 0 : step.events,
     );

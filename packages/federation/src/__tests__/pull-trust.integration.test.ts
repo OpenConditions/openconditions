@@ -7,7 +7,6 @@ import { readOutbox } from "../outbox.js";
 import { readProducts } from "../publish/index.js";
 import {
   landEventsPage,
-  landPushedPage,
   reclaimReceived,
   reconcileGrants,
   switchAuthority,
@@ -79,16 +78,16 @@ const reconcile = (wanted: readonly Selection[] | null) =>
 const reclaim = () => reclaimReceived(b.sql, { now: clock.now });
 const closedFor = async () => (await exchange.grants(true)).map((g) => [g.state, g.reason]);
 
-/** The journal's entries of a source as its publisher pushes them. */
-async function pushed(after = 0) {
+/** What the publisher journalled. */
+async function journalled() {
   const rows = await a.sql<Rec[]>`
     SELECT o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch", o.version::int AS version,
            o.ordinal, o.position::int AS position, o.operation, o.record_class AS "recordClass",
            o.record_id AS "recordId", o.snapshot AS record
       FROM conditions.federation_outbox o JOIN conditions.source_publication p USING (source_id)
-     WHERE o.version > ${after} AND o.operation IN ('create', 'update')
+     WHERE o.operation IN ('create', 'update')
      ORDER BY o.version, o.ordinal`;
-  return { orderedItems: rows };
+  return rows;
 }
 
 beforeAll(async () => {
@@ -125,21 +124,22 @@ describe("a grant whose time is over", () => {
     expect(await showing()).toEqual([]);
   });
 
-  it("takes nothing that is pushed", async () => {
-    await poll(a, EVENTS, clock.now, drafts("n1", "n2"));
-    expect(await landPushedPage(exchange.receiver, A, await pushed())).toMatchObject({
-      landed: 0,
-      skipped: [],
-    });
-    expect(await count(b, "peer_record")).toBe(1);
-  });
-
   it("is closed and emptied here, though its publisher answers nothing", async () => {
     expect(await reconcile([CLOSURES])).toEqual({ expired: 1, released: 0, untrusted: 0 });
     expect(await closedFor()).toEqual([["closed", "expired"]]);
     await reclaim();
     expect(await kept()).toBe(0);
   });
+});
+
+it("takes no page that was asked for while the grant still stood", async () => {
+  await exchange.ask([CLOSURES]);
+  await exchange.check();
+  const { held, request, answer } = await exchange.fetchPage(EVENTS);
+  if (!answer.ok) throw new Error("refused");
+  clock.advance(8 * DAY);
+  expect(await exchange.land(held, request, answer.value)).toEqual({ status: "stale" });
+  expect(await count(b, "peer_record")).toBe(0);
 });
 
 describe("a grant this instance no longer wants", () => {
@@ -317,7 +317,7 @@ describe("what a peer says", () => {
     await exchange.ask([HISTORY]);
     await exchange.walk(EVENTS);
     const held = await exchange.grant(EVENTS);
-    const event = (await pushed()).orderedItems.find((e) => e["sourceId"] === EVENTS) as Rec;
+    const event = (await journalled()).find((e) => e["sourceId"] === EVENTS) as Rec;
     const record = event["record"] as Rec & { provenance: Rec };
     const at = { version: event["version"] as number, ordinal: event["ordinal"] as number };
     const told = (ordinal: number, over: Rec) => ({

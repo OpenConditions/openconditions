@@ -11,15 +11,14 @@
  *
  * What the instance can do is advertised from the running build, never
  * configured, so a peer acting on it is never misled: the schema versions of
- * its registry, the wire format it serves, the delivery modes and filter keys
- * its subscriptions accept. The operator configures only the convergence bound it promises.
+ * its registry, the wire format it serves and the filter keys its outbox
+ * accepts. The operator configures only the convergence bound it promises.
  */
 import { isInstanceId } from "@openconditions/model";
 import { FEDERATION_PROTOCOL_VERSION } from "./capabilities.js";
 import { isHttpUrl } from "./http-url.js";
 import type { KeyEndorsement, PublicInstanceKey } from "./keys.js";
 import { RECORD_FILTER_KEYS } from "./record-filter.js";
-import { DELIVERY_MODES } from "./subscriptions.js";
 
 export interface ActorCoverage {
   iso3166?: string[];
@@ -40,10 +39,8 @@ export interface ActorCapabilities {
   schemaVersions: string[];
   /** The media types its documents are served in: {@link FEDERATION_JSON}. */
   wireFormats: string[];
-  /** The delivery modes its subscriptions accept. */
-  deliveryModes: string[];
-  /** The filter keys its subscriptions and journal reads accept. */
-  subscriptionFilters: string[];
+  /** The filter keys its outbox accepts. */
+  outboxFilters: string[];
   convergenceBound: number;
 }
 
@@ -85,11 +82,8 @@ export interface ActorDocument {
   transparencyReportUrl?: string;
   publicKey: ActorPublicKey[];
   outbox: string;
-  inbox: string;
-  subscriptions: string;
   /** Under it: products, grants, checks, controls, current and events. */
   pull: string;
-  stream: string;
   coverage: ActorCoverage;
   capabilities: ActorCapabilities;
   license: string;
@@ -100,8 +94,7 @@ export interface ActorDocument {
 
 /**
  * Media type of every federation document: the actor and peers documents and
- * the outbox and pushed pages. They are plain JSON, not
- * ActivityStreams, although some field names are borrowed from it.
+ * the pages of the outbox. They are plain JSON, not ActivityStreams, although some field names are borrowed from it.
  */
 export const FEDERATION_JSON = "application/json";
 
@@ -121,8 +114,7 @@ export function actorCapabilities(
     protocolVersion: FEDERATION_PROTOCOL_VERSION,
     schemaVersions: [...schemaVersions],
     wireFormats: [FEDERATION_JSON],
-    deliveryModes: [...DELIVERY_MODES],
-    subscriptionFilters: [...RECORD_FILTER_KEYS],
+    outboxFilters: [...RECORD_FILTER_KEYS],
   };
 }
 
@@ -156,10 +148,7 @@ export function buildActorDocument(
       ...(key.endorsement === undefined ? {} : { endorsement: key.endorsement }),
     })),
     outbox: `${base}/peer/outbox`,
-    inbox: `${base}/peer/inbox`,
-    subscriptions: `${base}/peer/subscriptions`,
     pull: `${base}/peer`,
-    stream: `${base}/peer/stream`,
     coverage: cfg.coverage,
     capabilities: actorCapabilities(cfg.capabilities, schemaVersions),
     license: cfg.license,
@@ -267,7 +256,7 @@ export function parseActorConfig(source: string | unknown): ActorConfig {
   if (caps["schemaVersions"] !== undefined) {
     fail("capabilities.schemaVersions", "is advertised from the registry, not configured");
   }
-  for (const field of ["wireFormats", "deliveryModes", "subscriptionFilters"] as const) {
+  for (const field of ["wireFormats", "outboxFilters"] as const) {
     if (caps[field] !== undefined) {
       fail(`capabilities.${field}`, "is advertised from the build, not configured");
     }

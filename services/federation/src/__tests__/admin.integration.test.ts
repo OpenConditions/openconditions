@@ -1,6 +1,5 @@
 import { sealInstanceId } from "@openconditions/core/server";
-import { isPeerBlocked, landPushedPage } from "@openconditions/federation";
-import { schemaVersions } from "@openconditions/model";
+import { isPeerBlocked } from "@openconditions/federation";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -10,8 +9,8 @@ import {
   holdGrant,
   OWN_INSTANCE,
   ownSituation,
-  pageOf,
   peerSituation,
+  receiveSituation,
   registry,
   shownSituations,
   situationId,
@@ -99,19 +98,8 @@ describe("the federation admin command", () => {
       lines: ["no source is read from a peer"],
     });
     await holdGrant(sql, PEER, "nl-rws");
-    const push = async (local: string, seq: number) =>
-      landPushedPage(
-        {
-          sql,
-          registry,
-          localInstanceId: OWN_INSTANCE,
-          now: () => new Date().toISOString(),
-          peerVersions: schemaVersions(registry),
-        },
-        PEER,
-        pageOf([{ seq, txid: "1", record: peerSituation(PEER, local, 1, "nl-rws") }]),
-      );
-    expect(await push("theirs", 1)).toEqual({ landed: 1, unused: 0, skipped: [] });
+    const receive = () => receiveSituation(sql, PEER, peerSituation(PEER, "theirs", 1, "nl-rws"));
+    expect(await receive()).toMatchObject({ status: "landed", written: 1, erased: 0 });
     const received = await run("received");
     expect(received.lines).toEqual([
       expect.stringMatching(/^nl-rws from peer\.example\.net: current, 1 records, read never, /),
@@ -139,7 +127,7 @@ describe("the federation admin command", () => {
     });
     expect((await shownSituations(sql)).has(id)).toBe(false);
     expect(await sql`SELECT 1 FROM conditions.peer_record WHERE record_id = ${id}`).toEqual([]);
-    expect(await push("theirs", 2)).toEqual({ landed: 0, unused: 1, skipped: [] });
+    expect(await receive()).toMatchObject({ status: "landed", written: 0, erased: 1 });
   });
 
   it("names the approved alias blocking a return to local data until it can poll", async () => {

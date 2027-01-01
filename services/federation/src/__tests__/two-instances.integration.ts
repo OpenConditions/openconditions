@@ -2,22 +2,17 @@
  * A publisher of a random world and a receiver of it, each a federation
  * service with a database of its own, and what may happen to either: silence,
  * restrictions, erasures, a source handed to another and taken back, lost
- * answers, restarts, late pushes, and a return to an older copy. What was put
+ * answers, restarts, and a return to an older copy. What was put
  * into the publisher is noted in a timeline as it happens, which alone says
  * what the receiver has to show. Test-only.
  */
 import { eraseRecord } from "@openconditions/contributions-api/federation/tombstone";
 import {
-  encodeOutboxCursor,
   ensureJournalEpoch,
-  landPushedPage,
-  type OutboxCursor,
-  readOutbox,
   reclaimReceived,
   reconcileGrants,
   switchAuthority,
 } from "@openconditions/federation";
-import { schemaVersions } from "@openconditions/model";
 import { reconcileFederation, sweepRecords } from "@openconditions/storage";
 import { copyTestDatabase, setPermissions, type TestDatabase } from "@openconditions/test-database";
 import type { PeerPull } from "../peer-pull.js";
@@ -47,7 +42,7 @@ const A = "a.example.org";
 const B = "b.example.org";
 const C = "c.example.org";
 /** What a peer may ask for is not what these runs are about. */
-const LIMITS = { policyForTier: () => ({ inbox: 1e6, read: 1e6, walk: 1e6, control: 1e6 }) };
+const LIMITS = { policyForTier: () => ({ read: 1e6, walk: 1e6, control: 1e6 }) };
 
 /** How often both catalogues have a source polled before an operator says otherwise. */
 const CADENCE_SEC = 120;
@@ -88,10 +83,6 @@ export class TwoInstances {
   } = {};
   /** All that was erased, which whoever returns to an older copy has to erase again. */
   #condemned: { class: "situation" | "feature"; id: string }[] = [];
-  /** The pages of the journal as they could be pushed, and how far they go. */
-  #pages: unknown[] = [];
-  /** When a check of the receiver's was last answered, which a restart does not change. */
-  #journalled: OutboxCursor | undefined;
 
   readonly #clock = { now: () => new Date(this.nowMs()).toISOString() };
 
@@ -120,8 +111,6 @@ export class TwoInstances {
     };
     this.timeline = new PublisherTimeline(A, RECEIVE as readonly Selected[]);
     this.#condemned = [];
-    this.#pages = [];
-    this.#journalled = undefined;
     const [pa, pb] = await Promise.all([prepare(A), prepare(B)]);
     this.publisher = await start(this.#net, pa, [{ id: B, key: pb.key }], this.#clock, LIMITS);
     this.receiver = await this.#startReceiver(pb, pa.key);
@@ -218,7 +207,6 @@ export class TwoInstances {
     this.#steps += 1;
     this.#ahead += random.int(20, 240);
     await this.#publish();
-    await this.#keepJournal();
     await this.#receive();
   }
 
@@ -381,7 +369,6 @@ export class TwoInstances {
       await eraseRecord(db.sql, ref, { registry, now, instanceId: A });
     this.#note("the publisher goes on from its copy");
     this.timeline.readAnew();
-    this.#journalled = undefined;
     for (const source of SOURCES) await this.#poll(source);
   }
 
@@ -400,19 +387,6 @@ export class TwoInstances {
     for (const source of this.#decided.collected) await this.#poll(source);
   }
 
-  /** Keeps what the publisher journalled, as it could be pushed at any time from now on. */
-  async #keepJournal(): Promise<void> {
-    const page = await readOutbox(this.publisher.sql, {
-      ...(this.#journalled === undefined ? {} : { after: encodeOutboxCursor(this.#journalled) }),
-      limit: 500,
-      now: this.#clock.now(),
-    });
-    const last = page.orderedItems.at(-1);
-    if (last === undefined) return;
-    this.#journalled = { txid: last.txid, seq: last.seq };
-    this.#pages.push(JSON.parse(JSON.stringify(page)));
-  }
-
   async #receive(): Promise<void> {
     const random = this.#random;
     const { sql } = this.receiver;
@@ -421,7 +395,6 @@ export class TwoInstances {
     const act = random.weighted({
       nothing: 34,
       badNetwork: 26,
-      push: 16,
       restart: 6,
       tidy: 7,
       choose: 5,
@@ -434,26 +407,6 @@ export class TwoInstances {
       case "badNetwork":
         await this.#overABadNetwork();
         return;
-      case "push": {
-        const ctx = {
-          sql,
-          registry,
-          localInstanceId: B,
-          now: this.#clock.now,
-          peerVersions: schemaVersions(registry),
-        };
-        for (let i = random.int(1, 3); i > 0 && this.#pages.length > 0; i -= 1) {
-          const nth = random.chance(0.5)
-            ? this.#pages.length - 1
-            : random.int(0, this.#pages.length - 1);
-          const { landed, unused, skipped } = await landPushedPage(ctx, A, this.#pages[nth]);
-          this.#note(
-            `page ${nth + 1} of ${this.#pages.length} is pushed: ${landed} landed, ${unused} unused`,
-          );
-          if (skipped.length > 0) throw new Error(`a push was skipped: ${JSON.stringify(skipped)}`);
-        }
-        return;
-      }
       case "restart":
         this.#pull = this.receiver.pull(A);
         this.#note("the receiver starts anew");
@@ -516,6 +469,5 @@ export class TwoInstances {
       await this.#poll(source);
     }
     this.#net.tamper = undefined;
-    await this.#keepJournal();
   }
 }

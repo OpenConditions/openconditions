@@ -821,18 +821,6 @@ export class PeerPull {
     }
     if (!landed.done) return true;
     const held = await heldGrants(ctx.sql, peer.instanceId, { now: ctx.now() });
-    // A push can overtake a sibling whose walk already finished this round.
-    // Check it now, preserving any outstanding page, backoff or control work.
-    for (const sibling of held) {
-      if (
-        sibling.ref !== grant.ref &&
-        sibling.state === "current" &&
-        sibling.walk === null &&
-        needsCurrentWalk(sibling) &&
-        !this.#work.get(sibling.ref)?.walk
-      )
-        this.#due.set(sibling.ref, 0);
-    }
     const done = held.find((g) => g.ref === grant.ref);
     // Resolve known changes and missing positions before scheduling another quiet check.
     if (done && needsCurrentWalk(done)) return true;
@@ -933,7 +921,6 @@ export class PeerPull {
       ({ response: res, request: sent } = await signedPeerRequest(
         control ? (this.deps.controlFetch ?? this.deps.fetchImpl) : this.deps.fetchImpl,
         key,
-        "POST",
         peerRouteUrl(peer, path),
         message,
         AbortSignal.any([flight.signal, AbortSignal.timeout(timeout)]),

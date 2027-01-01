@@ -14,9 +14,9 @@
  * every entry of its record out of the journal and leaves one that names the
  * place they told of: who read one of them knows which record it was.
  *
- * Who reads it: anyone, the last day of it (`GET /peer/outbox`), and the push
- * to peers. What a peer pulls it pulls under a grant, one source at a time
- * and in that source's own order (publish/events.ts).
+ * Who reads it: anyone, the last day of it (`GET /peer/outbox`). What a peer
+ * pulls it pulls under a grant, one source at a time and in that source's own
+ * order (publish/events.ts).
  *
  * The cursor spans sources. A publication takes a transaction fence under
  * its source lock, at least its writer's xid and at least the previous
@@ -118,19 +118,6 @@ export interface OutboxQuery {
   /** Bind the publication permit to the source state used for this page. */
   observeSource?: (source: PublishedSource) => void;
   /**
-   * The PUSH-CHANNEL restriction: when set, the SQL scan returns ONLY priority
-   * entries (a situation that closes a road or all its lanes, or is an incident,
-   * or was before the change) plus every delete — a retraction always propagates. The frontier
-   * ({@link OutboxPage.highWaterMark}) is then computed over the priority
-   * subsequence, so a webhook/SSE channel's cursor advances ONLY across
-   * priority entries and can never be advanced past a non-priority (but
-   * subscriber-filter-matching) one — that entry simply is not part of the push
-   * channel. Completeness is the PEER's independent pull's job, never the push
-   * channel's. Applied at SQL, not post-filter, so a run of >`limit`
-   * non-priority entries cannot starve the channel.
-   */
-  priorityOnly?: boolean;
-  /**
    * A LOWER TIME FLOOR (ISO 8601): when set, only entries whose `created_at` is
    * `>=` this instant are scanned — composed as an ADDITIONAL `WHERE` alongside
    * the composite cursor and the xmin fence, so gap-freeness within the floor is
@@ -162,13 +149,6 @@ export interface OutboxPage {
    */
   highWaterMark: string;
   /**
-   * Set (true) ONLY on a `priorityOnly` PUSH page: a self-describing hint that
-   * this page carries the priority subsequence, not every matching entry — the
-   * receiving peer must run an independent `/peer/outbox` pull for completeness.
-   * The pull response is complete and NEVER sets this.
-   */
-  priorityRestricted?: boolean;
-  /**
    * The journal's epoch: which database history the cursors belong to. A
    * subscriber whose stored epoch differs reads the journal again from the
    * start.
@@ -185,10 +165,6 @@ export interface OutboxPage {
   gap?: {
     reason: "restricted" | "oversize" | "unproven";
     reset: true;
-    /** Webhook target and filter, stable across lease changes. */
-    scope?: string;
-    /** On webhooks, the subscription's class filter, never the missing entry's class. */
-    classes?: RecordClass[];
   };
   /** Surviving entries in `(txid, seq)` order; filtered-out entries leave gaps. */
   orderedItems: OutboxEntry[];
@@ -263,8 +239,8 @@ const endsRecord = ({ operation }: JournalRow) => operation === "delete" || oper
  * Whether the new body could match, before loading a snapshot. Retractions
  * are evaluated separately using only the facts of the previous body.
  */
-function maySend(row: JournalRow, { filter, priorityOnly }: OutboxQuery): boolean {
-  if (endsRecord(row) || (priorityOnly && !row.after?.priority)) return false;
+function maySend(row: JournalRow, { filter }: OutboxQuery): boolean {
+  if (endsRecord(row)) return false;
   if (filter?.classes !== undefined && !filter.classes.includes(row.record_class)) return false;
   if (filter?.kinds !== undefined && !filter.kinds.includes(row.kind ?? "")) return false;
   if (filter?.domains !== undefined && !filter.domains.includes(row.domain ?? "")) return false;
@@ -298,9 +274,7 @@ function projectEntry(
   now: string,
 ): OutboxEntry | GapReason | undefined {
   const prior = row.before;
-  const matched =
-    (!q.priorityOnly || row.operation === "delete" || prior?.priority === true) &&
-    matchedBefore(prior, row.record_class, q.filter, now);
+  const matched = matchedBefore(prior, row.record_class, q.filter, now);
   const possible = maySend(row, q);
   if (!possible && !matched && !endsRecord(row)) return undefined;
   if (row.operation === "delete" && !matched && prior) return undefined;
@@ -436,13 +410,6 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   // scan must not make a reset look safe after its rows were missed.
   const settledReset = reset && !(await readCursorStanding(sql, reset)).cursorAhead;
 
-  // The push-channel restriction, applied AT SQL so the frontier is over the
-  // priority subsequence (a delete always stays in the channel).
-  const priorityClause = q.priorityOnly
-    ? sql`AND (o.operation IN ('delete', 'erase')
-    OR 'true' IN (o.before ->> 'priority', o.after ->> 'priority'))`
-    : sql``;
-
   // The floor of the tier that reads: only entries at or after this instant are
   // scanned. Composed with the cursor + fence, so within-floor gap-freeness holds.
   const floorClause =
@@ -456,7 +423,6 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
       ${beforeReset}
-      ${priorityClause}
       ${floorClause}
     ORDER BY o.txid ASC, o.seq ASC
     LIMIT ${limit}`;
@@ -545,7 +511,6 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     withheld,
   };
   if (gap) page.gap = gap;
-  if (q.priorityOnly) page.priorityRestricted = true;
   if (journal.cursorAhead) page.cursorAhead = true;
   if (cut || rows.length === limit) {
     const params = q.nextParams ? `&${q.nextParams}` : "";

@@ -69,7 +69,6 @@ describe("a peer's capabilities", () => {
       ok: true,
       schemaVersions: versions,
       protocolVersion: "0.4",
-      deliveryModes: ["pull", "webhook", "sse"],
       keys: new Map([[key.keyId, key.keyId]]),
     });
   });

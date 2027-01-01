@@ -1,10 +1,10 @@
 {
   "protocolVersion": "0.4",
   "after": "reads what happened so far",
-  "note": "Continue exchange.json after this step. Deliver beforeAnswer while the request is in flight. Compare the sorted situation headlines, the last complete base version and the number of retained events and gaps.",
+  "note": "Continue exchange.json after this step. Compare the sorted situation headlines, the last complete base version and the number of retained events and gaps.",
   "steps": [
     {
-      "name": "keeps an update pushed while an older changes page was in flight",
+      "name": "reads one change, and keeps what the page is silent about",
       "at": "2026-10-01T10:04:00.000Z",
       "request": {
         "type": "CurrentRequest",
@@ -17,88 +17,6 @@
         "walk": "00000000-0000-4000-8000-000000000021",
         "page": 1,
         "base": "token-008"
-      },
-      "beforeAnswer": {
-        "type": "OrderedCollectionPage",
-        "partOf": "https://a.example.org/peer/outbox",
-        "highWaterMark": "7316.43",
-        "epoch": "00000000-0000-4000-8000-000000000001",
-        "orderedItems": [
-          {
-            "operation": "update",
-            "version": 99,
-            "position": 998,
-            "recordId": "oc:situation:nl-ndw-events:changes",
-            "record": {
-              "id": "oc:situation:nl-ndw-events:changes",
-              "kind": "incident",
-              "type": "accident",
-              "class": "situation",
-              "domain": "roads",
-              "details": {
-                "v": 1,
-                "kind": "incident"
-              },
-              "effects": [],
-              "planned": false,
-              "headline": [
-                {
-                  "lang": "en",
-                  "text": "changes, and did"
-                }
-              ],
-              "location": {
-                "extent": "point",
-                "geometry": {
-                  "type": "Point",
-                  "coordinates": [4.9, 52.37]
-                },
-                "fuzziness": "exact",
-                "geometryOrigin": "source"
-              },
-              "revision": 2,
-              "severity": {
-                "label": "major",
-                "source": "declared",
-                "declaredRaw": "high"
-              },
-              "validity": {
-                "start": "2026-10-01T09:00:00Z",
-                "status": "active"
-              },
-              "certainty": "observed",
-              "freshness": {
-                "fetchedAt": "2026-10-01T10:04:00.000Z"
-              },
-              "provenance": {
-                "origin": "feed",
-                "privacy": {
-                  "class": "authoritative"
-                },
-                "recordId": "changes",
-                "sourceId": "nl-ndw-events",
-                "accessMode": "bulk",
-                "instanceId": "a.example.org",
-                "attribution": {
-                  "license": "CC0-1.0",
-                  "provider": "Test publisher"
-                },
-                "sourceFormat": "datex2"
-              },
-              "recordedAt": "2026-10-01T10:04:00.000Z",
-              "canonicalId": "b0e47aba5a517c02bbeb3212a23460e1b9a8a5d4c3e761d4e56ad922d346702f",
-              "contentHash": "79ebb0994927533a1df2d5f66f055f7c483df273aa4f474cdbb54991d55ef95f",
-              "temporality": "live"
-            },
-            "seq": 43,
-            "txid": "7316",
-            "sourceId": "nl-ndw-events",
-            "sourceEpoch": "00000000-0000-4000-8000-000000000003",
-            "recordClass": "situation",
-            "ordinal": 1,
-            "createdAt": "2026-10-01T10:04:00.000Z"
-          }
-        ]
       },
       "answer": {
         "type": "CurrentPage",
@@ -116,9 +34,9 @@
         "walk": "00000000-0000-4000-8000-000000000021",
         "page": 1,
         "baseVersion": 98,
-        "startVersion": 98,
-        "version": 98,
-        "at": "2026-10-01T10:01:00.000Z",
+        "startVersion": 99,
+        "version": 99,
+        "at": "2026-10-01T10:04:00.000Z",
         "evidence": {
           "polledAt": "2026-10-01T10:00:00.000Z",
           "cadenceSec": 120,
@@ -132,7 +50,73 @@
             "after": 0,
             "through": 1006,
             "mode": "changes",
-            "items": []
+            "items": [
+              {
+                "at": 998,
+                "version": 99,
+                "record": {
+                  "id": "oc:situation:nl-ndw-events:changes",
+                  "kind": "incident",
+                  "type": "accident",
+                  "class": "situation",
+                  "domain": "roads",
+                  "details": {
+                    "v": 1,
+                    "kind": "incident"
+                  },
+                  "effects": [],
+                  "planned": false,
+                  "headline": [
+                    {
+                      "lang": "en",
+                      "text": "changes, and did"
+                    }
+                  ],
+                  "location": {
+                    "extent": "point",
+                    "geometry": {
+                      "type": "Point",
+                      "coordinates": [4.9, 52.37]
+                    },
+                    "fuzziness": "exact",
+                    "geometryOrigin": "source"
+                  },
+                  "revision": 2,
+                  "severity": {
+                    "label": "major",
+                    "source": "declared",
+                    "declaredRaw": "high"
+                  },
+                  "validity": {
+                    "start": "2026-10-01T09:00:00Z",
+                    "status": "active"
+                  },
+                  "certainty": "observed",
+                  "freshness": {
+                    "fetchedAt": "2026-10-01T10:04:00.000Z"
+                  },
+                  "provenance": {
+                    "origin": "feed",
+                    "privacy": {
+                      "class": "authoritative"
+                    },
+                    "recordId": "changes",
+                    "sourceId": "nl-ndw-events",
+                    "accessMode": "bulk",
+                    "instanceId": "a.example.org",
+                    "attribution": {
+                      "license": "CC0-1.0",
+                      "provider": "Test publisher"
+                    },
+                    "sourceFormat": "datex2"
+                  },
+                  "recordedAt": "2026-10-01T10:04:00.000Z",
+                  "canonicalId": "b0e47aba5a517c02bbeb3212a23460e1b9a8a5d4c3e761d4e56ad922d346702f",
+                  "contentHash": "79ebb0994927533a1df2d5f66f055f7c483df273aa4f474cdbb54991d55ef95f",
+                  "temporality": "live"
+                }
+              }
+            ]
           }
         ],
         "done": {
@@ -141,7 +125,7 @@
         }
       },
       "headlines": ["changes, and did", "ends", "erased", "moves", "renewed"],
-      "baseVersion": 98,
+      "baseVersion": 99,
       "events": 7,
       "gaps": 0
     },
@@ -199,35 +183,52 @@
         "more": false
       },
       "headlines": ["changes, and did", "ends", "erased", "moves", "renewed"],
-      "baseVersion": 98,
+      "baseVersion": 99,
       "events": 7,
       "gaps": 1
     },
     {
-      "name": "erases a position without moving the control cursor",
+      "name": "reads that a place was erased, which no other record named",
       "at": "2026-10-01T10:04:00.000Z",
-      "pushed": {
-        "type": "OrderedCollectionPage",
-        "partOf": "https://a.example.org/peer/outbox",
-        "highWaterMark": "7316.44",
-        "epoch": "00000000-0000-4000-8000-000000000001",
-        "orderedItems": [
+      "request": {
+        "type": "ControlsRequest",
+        "protocol": "0.4",
+        "origin": "a.example.org",
+        "audience": "b.example.org",
+        "grant": "00000000-0000-4000-8000-000000000002",
+        "epoch": "00000000-0000-4000-8000-000000000003"
+      },
+      "answer": {
+        "type": "ControlsPage",
+        "protocol": "0.4",
+        "origin": "a.example.org",
+        "audience": "b.example.org",
+        "history": {
+          "epoch": "00000000-0000-4000-8000-000000000001",
+          "startedAt": "2026-10-01T10:00:00.000Z"
+        },
+        "grant": "00000000-0000-4000-8000-000000000002",
+        "epoch": "00000000-0000-4000-8000-000000000003",
+        "controls": [
           {
-            "operation": "erase",
-            "version": 100,
+            "at": {
+              "version": 100,
+              "ordinal": 1
+            },
+            "kind": "erase",
+            "class": "situation",
             "position": 1006,
-            "seq": 44,
-            "txid": "7316",
-            "sourceId": "nl-ndw-events",
-            "sourceEpoch": "00000000-0000-4000-8000-000000000003",
-            "recordClass": "situation",
-            "ordinal": 1,
-            "createdAt": "2026-10-01T10:04:00.000Z"
+            "referred": false
           }
-        ]
+        ],
+        "through": {
+          "version": 100,
+          "ordinal": 2147483647
+        },
+        "more": false
       },
       "headlines": ["changes, and did", "ends", "moves", "renewed"],
-      "baseVersion": 98,
+      "baseVersion": 99,
       "events": 6,
       "gaps": 1
     },

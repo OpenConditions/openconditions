@@ -20,7 +20,6 @@ import {
   text,
   timestamp,
   unique,
-  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { WORK_ROLES } from "./authority-schema.js";
@@ -782,8 +781,7 @@ export const blockList = conditionsSchema.table("block_list", {
  * (`source_publication`) and its ordinal in that transaction. That is the
  * order the changes of a source were committed in, and the one a peer reads
  * them in; events of two sources have no order. `(txid, seq)` is the position
- * the public outbox and the push, which go over every source at once, continue
- * from. The writer takes a nondecreasing transaction fence under the source
+ * the public outbox, which goes over every source at once, continues from. The writer takes a nondecreasing transaction fence under the source
  * lock and inserts in ordinal order, so the two orders agree for each source.
  *
  * `snapshot` is the record as the public could see it at that change, never
@@ -876,7 +874,7 @@ export const federationOutbox = conditionsSchema.table(
  * Which history the journal's entries belong to: at most one row. `txid` is a
  * raw transaction id, so a cursor only means something within one database
  * history. `epoch` names the current one; the federation service starts a new
- * epoch at boot (emptying the journal and resetting the push cursors) when
+ * epoch at boot, emptying the journal, when
  * the row is missing (the operator's request after rolling the database
  * back), when the database is another one than it was (a dump restored into
  * a new database, a database re-created from a template, a move to another
@@ -1239,63 +1237,6 @@ export const federationBlocklist = conditionsSchema.table("federation_blocklist"
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   createdBy: text("created_by").notNull(),
 });
-
-/**
- * A peer's federation subscription: the relationship a subscribing instance
- * establishes so it receives this instance's outbox, plus HOW it wants that
- * delivery. `delivery_mode` layers push (webhook/sse) as a LATENCY optimization
- * over the proven pull contract. `cursor` is the PUSH-CHANNEL cursor: under
- * `priority_only` the push channel carries ONLY the priority classes and this
- * cursor advances ONLY over those priority events (the scan is priority-restricted
- * at SQL), so it can never be advanced past a non-priority but matching event.
- * COMPLETENESS is the peer's OWN read of each source under its grants; push is
- * a latency optimization for priority events, not the completeness channel. A successful push advances `cursor` to the
- * delivered priority page's frontier; a dropped push does NOT advance it, so the
- * same priority events re-push idempotently and the peer's pull covers everything.
- *
- * `push_failures` counts CONSECUTIVE delivery failures; once it reaches the
- * threshold the row flips to `push_disabled` and the publisher stops pushing —
- * the peer keeps every event via pull. A recovered peer re-enables push with a
- * PATCH (which resets the counter and status).
- *
- * `expires_at` is the subscription's lease: every accepted PATCH renews it,
- * and a subscription not renewed in time stops acting, is no longer shown to
- * its peer and is deleted, so a peer that disappeared is not pushed to for
- * good.
- */
-export const federationSubscription = conditionsSchema.table(
-  "federation_subscription",
-  {
-    id: text("id").primaryKey(),
-    peerId: text("peer_id").notNull(),
-    filter: jsonb("filter").notNull().default({}),
-    deliveryMode: text("delivery_mode").notNull().default("pull"),
-    inboxUrl: text("inbox_url"),
-    cursor: text("cursor").notNull().default("0.0"),
-    priorityOnly: boolean("priority_only").notNull().default(true),
-    pushFailures: integer("push_failures").notNull().default(0),
-    revision: integer("revision").notNull().default(0),
-    status: text("status").notNull().default("active"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true })
-      .notNull()
-      .default(sql`now() + interval '30 days'`),
-  },
-  (t) => [
-    index("federation_subscription_peer_id_idx").on(t.peerId),
-    // A peer holds one pull subscription and one webhook per inbox, which it
-    // patches to what it wants; a second would push or journal twice.
-    uniqueIndex("federation_subscription_target_key")
-      .on(t.peerId, t.deliveryMode, sql`coalesce(${t.inboxUrl}, '')`)
-      .where(sql`${t.deliveryMode} <> 'sse'`),
-    check(
-      "federation_subscription_delivery_mode_check",
-      sql`${t.deliveryMode} IN ('pull','webhook','sse')`,
-    ),
-    check("federation_subscription_status_check", sql`${t.status} IN ('active','push_disabled')`),
-  ],
-);
 
 /** Durable latest provider revision, including explicit suppression with no public reading. */
 export const observationRevision = conditionsSchema.table(

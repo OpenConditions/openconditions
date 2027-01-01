@@ -9,7 +9,7 @@ import { schemaVersions } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
 import { type ActorDocument, buildActorDocument, parseActorConfig } from "../actor.js";
-import { admitFederatedRecord, readInboundEntry } from "../admit.js";
+import { admitFederatedRecord } from "../admit.js";
 import {
   CapabilityNegotiationError,
   FEDERATION_PROTOCOL_VERSION,
@@ -41,6 +41,7 @@ interface SigningVector {
     method: string;
     url: string;
     nonce: string;
+    body: string;
     signatureBase: string;
     headers: Record<string, string>;
   };
@@ -147,7 +148,8 @@ describe("signing.json", () => {
     const request = await signMessage({
       method: v.request.method,
       url: v.request.url,
-      headers: {},
+      headers: { "content-type": v.request.headers["content-type"]! },
+      body: Buffer.from(v.request.body, "utf8"),
       nonce: v.request.nonce,
       ...common,
     });
@@ -190,6 +192,7 @@ describe("signing.json", () => {
         method: v.request.method,
         url: v.request.url,
         headers: v.request.headers,
+        body: Buffer.from(v.request.body, "utf8"),
         resolvePublicKey,
         nonceStore: new InMemoryNonceStore(),
         now,
@@ -210,7 +213,7 @@ describe("signing.json", () => {
         now: at,
       });
     expect(await verifyResponse(answered)).toEqual({ ok: true, keyId: v.key.keyId });
-    expect(await verifyResponse({ ...answered, url: `${v.request.url}&kinds=incident` })).toEqual({
+    expect(await verifyResponse({ ...answered, url: `${v.request.url}?after=1` })).toEqual({
       ok: false,
       reason: "bad-signature",
     });
@@ -294,60 +297,29 @@ describe("cursors.json", () => {
 });
 
 describe("page.json", () => {
-  it("is a page whose every entry is read, and whose record is admitted from its publisher", async () => {
+  it("is a page whose every record a reader can admit from its publisher, and from nobody else", async () => {
     const v = await vector<{
       publisherInstanceId: string;
-      page: { highWaterMark: string; epoch: string; orderedItems: unknown[] };
+      page: { epoch: string; orderedItems: { operation: string; record?: unknown }[] };
     }>("page.json");
-    expect(decodeOutboxCursor(v.page.highWaterMark)).not.toBeNull();
     expect(v.page.epoch.length).toBeGreaterThan(0);
     expect(v.page.epoch.length).toBeLessThanOrEqual(64);
-    let admittedChanges = 0;
     const registry = productionRegistry();
-    for (const item of v.page.orderedItems) {
-      const read = readInboundEntry(v.publisherInstanceId, item);
-      expect(read.ok).toBe(true);
-      if (read.ok && (read.entry.operation === "create" || read.entry.operation === "update")) {
-        const admitted = admitFederatedRecord(
-          registry,
-          {
-            peerInstanceId: v.publisherInstanceId,
-            peerVersions: schemaVersions(registry),
-            receivedAt: "2026-01-01T00:30:00.000Z",
-          },
-          read.entry.record,
-        );
-        expect(admitted.admitted).toBe(true);
-        admittedChanges++;
-        // The same record from any other instance is refused: peers send their own only.
-        const relayed = admitFederatedRecord(
-          registry,
-          {
-            peerInstanceId: "relay.example",
-            peerVersions: schemaVersions(registry),
-            receivedAt: "2026-01-01T00:30:00.000Z",
-          },
-          read.entry.record,
-        );
-        expect(relayed.admitted).toBe(false);
-      }
-    }
-    expect(admittedChanges).toBeGreaterThan(0);
-  });
-});
-
-describe("entries.json", () => {
-  it("reads each accepted entry as stated, and refuses each other one with its reason", async () => {
-    const v = await vector<{
-      publisherInstanceId: string;
-      accepted: { wire: unknown; entry: unknown }[];
-      refused: { wire: unknown; result: unknown }[];
-    }>("entries.json");
-    for (const { wire, entry } of v.accepted) {
-      expect(readInboundEntry(v.publisherInstanceId, wire)).toEqual({ ok: true, entry });
-    }
-    for (const { wire, result } of v.refused) {
-      expect(readInboundEntry(v.publisherInstanceId, wire)).toEqual(result);
+    const admit = (peerInstanceId: string, record: unknown) =>
+      admitFederatedRecord(
+        registry,
+        {
+          peerInstanceId,
+          peerVersions: schemaVersions(registry),
+          receivedAt: "2026-01-01T00:30:00.000Z",
+        },
+        record,
+      ).admitted;
+    const changes = v.page.orderedItems.filter((e) => ["create", "update"].includes(e.operation));
+    expect(changes.length).toBeGreaterThan(0);
+    for (const { record } of changes) {
+      expect(admit(v.publisherInstanceId, record)).toBe(true);
+      expect(admit("relay.example", record)).toBe(false);
     }
   });
 });

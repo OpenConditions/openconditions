@@ -14,16 +14,8 @@ export {
   PEERS_WELL_KNOWN_PATH,
   parseActorConfig,
 } from "./actor.js";
-export type { InboundEntry, PeerReceipt } from "./admit.js";
-export { admitFederatedRecord, readInboundEntry } from "./admit.js";
-export type {
-  AnomalyResult,
-  DetectAnomalyOptions,
-  PeerBaseline,
-  PeerWindowStats,
-  RawPeerWindow,
-} from "./anomaly.js";
-export { detectAnomaly, peerWindowStats } from "./anomaly.js";
+export type { PeerReceipt } from "./admit.js";
+export { admitFederatedRecord } from "./admit.js";
 export type { NegotiableCapabilities, NegotiatedCapabilities } from "./capabilities.js";
 export {
   CapabilityNegotiationError,
@@ -160,31 +152,10 @@ export {
   trustedKeys,
   withLearnedKeys,
 } from "./peer-keys.js";
-export type {
-  EnsureSubscriptionOutcome,
-  PeerExchange,
-  PeerSubscribe,
-  WantedSubscription,
-} from "./peer-subscribe.js";
-export {
-  ensurePeerSubscription,
-  peerRouteUrl,
-  SUBSCRIPTION_RENEW_BEFORE_SEC,
-  signedPeerRequest,
-  verifyPeerResponse,
-} from "./peer-subscribe.js";
 export type { PeerRecord, PinVerification } from "./peers.js";
 export { loadPeers, verifyActorAgainstPin } from "./peers.js";
 export * from "./publish/index.js";
 export { publicationPermit } from "./publish/permit.js";
-export type {
-  DeliverWebhookOptions,
-  DeliverWebhookOutcome,
-  DisabledPush,
-  WebhookCycleOptions,
-  WebhookCycleResult,
-} from "./push.js";
-export { deliverWebhook, PUSH_FAILURE_THRESHOLD, runWebhookDeliveryCycle } from "./push.js";
 export type {
   InMemoryRateLimiter,
   PeerRatePolicy,
@@ -198,7 +169,6 @@ export {
   createInMemoryRateLimiter,
   RATE_DOWNGRADE_COOLDOWN_SEC,
   RATE_DOWNGRADE_WINDOWS,
-  RATE_MAX_PAGE_SIZE,
   RATE_WINDOW_MS,
   ratePolicyForTier,
 } from "./rate.js";
@@ -216,29 +186,8 @@ export type { RegistryEntry, RegistryOperator } from "./registry.js";
 export { parseRegistryEntry, registryEntryFileName, registryToPeerRecords } from "./registry.js";
 export type { RegistrySyncOptions, RegistrySyncResult } from "./registry-sync.js";
 export { mergePeerRecords, REGISTRY_SYNC_INTERVAL_HOURS, syncRegistry } from "./registry-sync.js";
-export type {
-  CreateSubscriptionInput,
-  DeliveryMode,
-  FederationSubscription,
-  SubscriptionStatus,
-  SubscriptionValidationCode,
-  UpdateSubscriptionInput,
-} from "./subscriptions.js";
-export {
-  createSubscription,
-  DELIVERY_MODES,
-  deleteSubscription,
-  expireSubscriptions,
-  filterIsBounded,
-  getSubscription,
-  type InboxHosts,
-  listSubscriptions,
-  SUBSCRIPTION_LEASE_SEC,
-  SubscriptionConflictError,
-  SubscriptionValidationError,
-  updateSubscription,
-  validateSubscriptionShape,
-} from "./subscriptions.js";
+export type { PeerExchange } from "./signed-exchange.js";
+export { peerRouteUrl, signedPeerRequest, verifyPeerResponse } from "./signed-exchange.js";
 export type {
   SignedRegistry,
   SignRegistryOptions,

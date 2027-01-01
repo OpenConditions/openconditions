@@ -68,15 +68,11 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.source, conditions.source_approval, conditions.instance_state,
     conditions.feed_setting, conditions.instance_decision,
     conditions.instance_identity, conditions.situation, conditions.situation_revision,
-    conditions.situation_effect, conditions.federation_outbox, conditions.federation_subscription,
+    conditions.situation_effect, conditions.federation_outbox,
     conditions.raw_payload, conditions.raw_purge, conditions.archive_file,
     conditions.jma_download, conditions.bulletin_message, conditions.importer_checkpoint,
     conditions.archive_withdrawal, conditions.archive_erasure, conditions.source_poll_attempt, conditions.ingest_role_lease CASCADE`;
   await sealInstanceId(sql, INSTANCE);
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, filter, delivery_mode, created_at, updated_at)
-    VALUES ('all', 'peer-all', '{}', 'pull', now(), now())`;
 });
 
 /** The catalogue whose `FEED` states `terms` over its own. */

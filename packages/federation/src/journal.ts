@@ -25,8 +25,8 @@
  * In each case {@link ensureJournalEpoch} starts a new epoch at boot. Every
  * source's publication gets a new epoch of its own, since its versions belong
  * to the same history: a peer's grants are issued again, its events report
- * the gap, and it walks what holds now from the start. The journal is emptied
- * and every push cursor goes back to the start. Readers discard every copy
+ * the gap, and it walks what holds now from the start. The journal is emptied.
+ * Readers discard every copy
  * from the former history before reading the new one.
  *
  * The fence (`txid < pg_snapshot_xmin(pg_current_snapshot())`, see
@@ -115,9 +115,8 @@ class EpochLockTimeout extends Error {}
  * and the timeline, OID and identifier where they were not yet known. A value
  * that cannot be read now is compared with nothing. `identity` replaces what
  * is read of the database; tests use it to stand for another database.
- * Starting an epoch empties the journal, of erasures too, and sets every subscription's push
- * cursor back to the start, in one transaction serialized by an advisory
- * lock, so two callers never both start one. Emptying the journal waits for its lock; a wait past the pool's
+ * Starting an epoch empties the journal, of erasures too, in one transaction
+ * serialized by an advisory lock, so two callers never both start one. Emptying the journal waits for its lock; a wait past the pool's
  * `lock_timeout` is tried again, {@link JOURNAL_EPOCH_ATTEMPTS} times in all,
  * before it throws.
  */
@@ -219,9 +218,6 @@ async function epochTransaction(
     UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version, event_floors = '{}'`;
   await tx`TRUNCATE conditions.federation_outbox, conditions.federation_erasure`;
   await tx`DELETE FROM conditions.federation_journal_offer`;
-  await tx`
-    UPDATE conditions.federation_subscription
-       SET cursor = '0.0', revision = revision + 1, updated_at = ${now}`;
   await tx`DELETE FROM conditions.federation_journal`;
   const [started] = await tx<{ epoch: string }[]>`
     INSERT INTO conditions.federation_journal

@@ -24,8 +24,7 @@ const registry = productionRegistry();
 const SOURCE = "nl-ndw-charging";
 beforeEach(async () => {
   await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status, conditions.source,
-    conditions.source_approval, conditions.situation, conditions.federation_outbox,
-    conditions.federation_subscription CASCADE`;
+    conditions.source_approval, conditions.situation, conditions.federation_outbox CASCADE`;
 });
 
 const timing = (cadenceSec: number, freshnessWindowSec = 900, slowestCadenceSec = cadenceSec) => ({

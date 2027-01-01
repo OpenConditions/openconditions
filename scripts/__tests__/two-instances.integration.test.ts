@@ -18,8 +18,8 @@ import { recordApi } from "../../services/ingest/src/__tests__/helpers/record-ap
 
 /**
  * Two instances over signed HTTP, the one publishing what a random world
- * reports, the other reading it through lost answers, restarts, late pushes
- * and restored copies. After every step the public record API of each is asked
+ * reports, the other reading it through lost answers, restarts and restored
+ * copies. After every step the public record API of each is asked
  * the same at the same instants. What the publisher answers is held against
  * what was put into it, and what the receiver answers against that: whole
  * records, until when each is shown, and from whom it says it has them. The

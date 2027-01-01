@@ -39,7 +39,6 @@ export {
   type PageContext,
   settleChecked,
 } from "./landing.js";
-export { landPushedPage, PushedPageError, type PushLanded } from "./push.js";
 export {
   backoffSec,
   CONTROL_TIMEOUT_MS,

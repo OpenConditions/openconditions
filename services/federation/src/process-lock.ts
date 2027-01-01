@@ -1,7 +1,7 @@
 /**
  * One federation process per database. What its timers keep in memory is one
  * process's to keep: the replay cache of peers' signatures, the per-peer rate
- * limits, the single flight of the pull, the push and the peer upkeep. A
+ * limits, the single flight of the pull and the peer upkeep. A
  * second process (a second replica, or a new container started before the
  * old one stopped) waits for the session advisory lock until the first ends.
  * The lock's connection is checked while held; a process that lost it is

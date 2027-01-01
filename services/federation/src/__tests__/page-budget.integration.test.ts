@@ -8,7 +8,6 @@ import { listSituations, type QueryRunner } from "@openconditions/core";
 import {
   blockPeer,
   CONTROL_TIMEOUT_MS,
-  type CurrentPage,
   reconcileGrants,
   reserveDelivery,
   switchAuthority,
@@ -59,7 +58,7 @@ beforeEach(async () => {
   startAt = undefined;
   asked = [];
   const [pa, pb] = await Promise.all([prepare(A), prepare(B)]);
-  const policyForTier = () => ({ inbox: 100, read: 100, walk: WALKS, control: 60 });
+  const policyForTier = () => ({ read: 100, walk: WALKS, control: 60 });
   a = await start(net, pa, [{ id: B, key: pb.key }], clock, { policyForTier });
   const receive = Array.from({ length: WANTED }, (_, i) => ({
     source: EVENTS,
@@ -525,27 +524,6 @@ describe("a reader that missed a renewal", () => {
     expect(await history("closed")).toEqual(["create", "delete"]);
     expect([count("/peer/grants"), count("/peer/current")]).toEqual([1, 1]);
     expect(await grants()).toEqual(before);
-  });
-
-  it("is not held to a warning a push ended before the restart", async () => {
-    await publish(0, [situationDraft("lasting")]);
-    await b.settle(A, b.pull(A, wanted));
-    await poll(a, EVENTS, at(120), { situations: [situationDraft("lasting")] });
-    const [ended] = await a.sql`
-      SELECT o.operation, o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch",
-             o.record_class AS "recordClass", o.record_id AS "recordId",
-             o.position::int AS position, o.version::int AS version, o.tombstone_reason AS reason
-        FROM conditions.federation_outbox o JOIN conditions.source_publication p USING (source_id)
-       WHERE o.operation = 'delete' AND o.record_id = ${situationDraft("warning").id}`;
-    ahead = 125;
-    const url = "/peer/inbox";
-    const request = await signed(a.key, "POST", url, { orderedItems: [ended] }, `https://${B}`);
-    expect((await b.app.inject({ method: "POST", url, ...request })).statusCode).toBe(200);
-    ahead = 146;
-    expect(await shown()).toEqual({ lasting: at(3600) });
-    await b.pull(A, wanted).round(known());
-    expect(await shown()).toEqual({ lasting: at(3720) });
-    expect(await history("warning")).toEqual(["create", "delete"]);
   });
 
   it("keeps the other records while the source is late, and checks until it answers", async () => {
@@ -1049,56 +1027,6 @@ it("leaves a publisher that sends another source's record alone for ever longer,
   const waits = at.slice(1).map((t, i) => t - at[i]!);
   expect([...waits].sort((x, y) => x - y)).toEqual(waits);
   expect(b.log.some((line) => line.includes("is not one of"))).toBe(true);
-});
-
-it("revisits a finished sibling hit by an exit before the second selection lands", async () => {
-  await switchAuthority(b.sql, { sourceId: EVENTS, origin: A, by: "test", now: clock.now() });
-  const pull = b.pull(A, [
-    { selection: { source: EVENTS, coverage: { situation: "current" } } },
-    { selection: { source: EVENTS, coverage: { situation: "current" }, kinds: ["incident"] } },
-  ]);
-  const fetchPage = pull.deps.fetchImpl;
-  const pages: CurrentPage[] = [];
-  let inboxStatus: number | undefined;
-  pull.deps.fetchImpl = async (input, init) => {
-    if (!String(input).endsWith("/peer/current")) return fetchPage(input, init);
-    if (pages.length === 1) {
-      const first = pages[0]!;
-      const changed = situationDraft("stays", { kind: "roadworks" });
-      await poll(a, EVENTS, clock.now(), { situations: [changed, situationDraft("erased")] });
-      const position = first.intervals
-        .flatMap((i) => i.items)
-        .find((i) => i.record.id === changed.id)!.at;
-      const exit = {
-        operation: "exit",
-        sourceId: EVENTS,
-        sourceEpoch: first.epoch,
-        recordClass: "situation",
-        recordId: changed.id,
-        position,
-        version: first.version + 1,
-      };
-      const url = "/peer/inbox";
-      const request = await signed(a.key, "POST", url, { orderedItems: [exit] }, `https://${B}`);
-      inboxStatus = (await b.app.inject({ method: "POST", url, ...request })).statusCode;
-    }
-    const response = await fetchPage(input, init);
-    pages.push((await response.clone().json()) as CurrentPage);
-    return response;
-  };
-  await b.settle(A, pull);
-  expect(inboxStatus).toBe(200);
-  expect(pages).toHaveLength(3);
-  const first = pages[0]!;
-  expect(pages[2]).toMatchObject({
-    grant: first.grant,
-    baseVersion: first.startVersion,
-    startVersion: first.version + 1,
-  });
-  expect(
-    await b.sql`SELECT record #>> '{kind}' AS kind FROM conditions.peer_situations(${clock.now()})
-    WHERE id = ${situationDraft("stays").id}`,
-  ).toEqual([{ kind: "roadworks" }]);
 });
 
 it.each([

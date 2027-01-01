@@ -147,7 +147,6 @@ const WRITTEN = [
   "source_authority",
   "federation_tombstone",
   "federation_blocklist",
-  "federation_subscription",
   "federation_journal_offer",
   "federation_egress",
   "federation_outbox",

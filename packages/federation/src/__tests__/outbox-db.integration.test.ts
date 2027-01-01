@@ -582,11 +582,10 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
         CASE WHEN record_id = ${situationId("old")} THEN ${WRITTEN_AT}::timestamptz
              ELSE ${LATER}::timestamptz END`;
     const after = await entryCursor(sql, "cursor");
-    const query = { priorityOnly: true, minCreatedAt: LATER, limit: 1, now: NOW };
+    const query = { minCreatedAt: LATER, limit: 1, now: NOW };
     const page = await readOutbox(sql, { after, ...query });
     expect(ids(page.orderedItems)).toEqual([situationId("at-floor")]);
     expect(page.highWaterMark).toBe(encodeOutboxCursor(await entryCursor(sql, "at-floor")));
-    expect(page.priorityRestricted).toBe(true);
   });
 
   it("returns entries after the cursor in order, respecting the limit", async () => {
@@ -660,19 +659,6 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
     expect(page.orderedItems).toEqual([]);
     expect(page.highWaterMark).toBe(encodeOutboxCursor(base));
     expect(page.next).toBeUndefined();
-  });
-
-  it("restricts the scan to priority entries and deletes under priorityOnly", async () => {
-    await writeOwn(sql, roadworksDraft("pri-works"));
-    await writeOwn(sql, incidentDraft("pri-incident"));
-    await tombstone("situation", situationId("pri-works"), "withdrawn");
-
-    const page = await readOutbox(sql, { after: base, now: NOW, priorityOnly: true });
-    expect(page.orderedItems.map((e) => [e.recordId, e.operation])).toEqual([
-      [situationId("pri-incident"), "create"],
-      [situationId("pri-works"), "delete"],
-    ]);
-    expect(page.priorityRestricted).toBe(true);
   });
 });
 
@@ -895,17 +881,15 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
       );
       expect((await readOutbox(sql, { limit: 1 })).highWaterMark).toBe("0.0");
     });
-    for (const priorityOnly of [false, true]) {
-      const first = await readOutbox(sql, { limit: 1, priorityOnly });
-      expect(first.orderedItems).toMatchObject([{ operation: "create", version: 1 }]);
-      const next = { after: first.highWaterMark, limit: 1, priorityOnly };
-      const last = await readOutbox(sql, next);
-      expect(last.orderedItems).toMatchObject([
-        { operation: "delete", reason: "cancelled", version: 2 },
-      ]);
-      expect(await readOutbox(sql, next)).toEqual(last);
-      expect((await readOutbox(sql, { after: last.highWaterMark })).orderedItems).toEqual([]);
-    }
+    const first = await readOutbox(sql, { limit: 1 });
+    expect(first.orderedItems).toMatchObject([{ operation: "create", version: 1 }]);
+    const next = { after: first.highWaterMark, limit: 1 };
+    const last = await readOutbox(sql, next);
+    expect(last.orderedItems).toMatchObject([
+      { operation: "delete", reason: "cancelled", version: 2 },
+    ]);
+    expect(await readOutbox(sql, next)).toEqual(last);
+    expect((await readOutbox(sql, { after: last.highWaterMark })).orderedItems).toEqual([]);
   });
 
   it("keeps the previous fence even when the new writer erases its last journal entry", async () => {

@@ -301,7 +301,7 @@ describe("service manifests on OpenMapX's config model", () => {
    * contributions API fetches nothing through the egress guard or the
    * downloader, writes single records rather than a feed's poll, and runs no
    * rollups. The federation service bundles the contributions API for its
-   * inbox only: it issues no grants, serves no reviewer, trusts no relay, lands no crowd
+   * erasure commands only: it issues no grants, serves no reviewer, trusts no relay, lands no crowd
    * report of its own and runs no sweep, and downloads no feed.
    */
   const STANDALONE_POOL_OVERRIDES = [

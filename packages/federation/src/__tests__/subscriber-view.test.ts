@@ -14,7 +14,7 @@ const vector = JSON.parse(
   publisher: string;
   subscriber: string;
   selections: Json[];
-  steps: { name: string; at: string; request?: Json; answer?: Json; pushed?: Json }[];
+  steps: { name: string; at: string; request?: Json; answer?: Json }[];
 };
 
 /** What a reader is given of what a subscriber holds, as an API would say it. */
@@ -56,14 +56,13 @@ function follow(
   const right = make();
   const wrong = make();
   const told: Told = { full: [], short: false };
-  for (const { name, at, request, answer, pushed } of vector.steps) {
+  for (const { name, at, request, answer } of vector.steps) {
     walk = request?.["walk"] ?? "";
     for (const one of [right, wrong]) {
-      const message = structuredClone((answer ?? pushed) as Json | undefined);
+      const message = structuredClone(answer);
       if (message === undefined) continue;
       if (one === wrong) mistake(message, name);
-      if (pushed !== undefined) one.pushed(message, at);
-      else one.take(ask(one, request as Json), message, at);
+      one.take(ask(one, request as Json), message, at);
     }
     const seen = seenOf(expectedOf(wrong, at));
     misread(seen);

@@ -18,7 +18,7 @@ import { generateInstanceKey, type InstanceKey } from "../keys.js";
 const ED25519 = { name: "Ed25519" } as const;
 
 const BODY = new TextEncoder().encode('{"hello": "world"}');
-const URL_ = "https://peer.example/api/federation/inbox";
+const URL_ = "https://peer.example/api/federation/checks";
 
 /** An unsigned request the responses in these tests answer. */
 const ANSWERED: AnsweredRequest = { method: "POST", url: URL_, headers: {} };
@@ -713,7 +713,7 @@ describe("verify bypass hardening — multi-signature and coverage", () => {
   it("accepts a peer signature covering @authority+@path+@query together", async () => {
     const key = await makeKey();
     const now = Math.floor(Date.now() / 1000);
-    const url = "https://peer.example/api/federation/inbox?param=Value";
+    const url = "https://peer.example/api/federation/checks?param=Value";
     const signed = await httpbis.signMessage(
       {
         key: { id: key.keyId, alg: "ed25519", sign: ed25519Signer(key.privateKey) },

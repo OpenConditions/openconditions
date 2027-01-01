@@ -2,16 +2,16 @@
  * Per-peer, per-kind federation rate limiting — a TRANSPORT control over what
  * peers ask of this instance.
  *
- * A pinned peer gets a tier-aware budget a minute for each thing it may ask
- * of this instance: entries pushed to the inbox, pages read (records, events
- * and the outbox), walks of a whole source begun, which cost the most, and
- * the small requests about its grants. Each has its own, so a peer that used
- * up its pages still learns of a denial or an erasure. This instance's own
- * pull of a peer is never metered here: it fetches one page, lands it, then
- * asks for the next, and the peer meters those reads on its side. Overrun is
- * refused with a 429 + Retry-After, which tells the peer to wait until the
- * window ends. A peer that keeps asking in that window did not wait: a window
- * with a second refusal counts toward the downgrade, and such windows in
+ * A pinned peer gets a tier-aware budget a minute for each thing it may ask of
+ * this instance: pages read (records and events), walks of a whole source
+ * begun, which cost the most, and the small requests about its grants. Each has
+ * its own, so a peer that used up its pages still learns of a denial or an
+ * erasure. This instance's own pull of a peer is never metered here: it fetches
+ * one page, lands it, then asks for the next, and the peer meters those reads
+ * on its side. Overrun is refused with a 429 + Retry-After, which tells the
+ * peer to wait until the window ends. A peer that keeps asking in that window
+ * did not wait: a window with a second refusal counts toward the downgrade, and
+ * such windows in
  * {@link RATE_DOWNGRADE_WINDOWS} consecutive windows trigger a TEMPORARY tier
  * downgrade: the peer's effective tier for rate/window purposes drops by one
  * for a cooldown, renewed only by another such window, then restores. A peer
@@ -19,10 +19,10 @@
  *
  * BINDING (ADR §8): PEER HEALTH IS SEPARATE FROM EVENT TRUTH. This limiter and
  * the downgrade it applies affect TRANSPORT ONLY — the rate at which a peer may
- * deliver, and how far back it may read. They NEVER reject an already-accepted event,
- * NEVER judge an event's truth, and NEVER feed evidence, confidence, routing, or
- * reputation. A downgraded peer's events that were already ingested stay exactly
- * as trusted as before.
+ * read. They NEVER reject an already-accepted event, NEVER judge an event's
+ * truth, and NEVER feed evidence, confidence, routing, or reputation. A
+ * downgraded peer's events that were already ingested stay exactly as trusted
+ * as before.
  *
  * The limiter is in-memory and per-instance — correct for a single replica. A
  * multi-replica deployment would back the windows with Redis (INCR + EXPIRE per
@@ -33,13 +33,12 @@
  * the limiter forgets a window once it ended and a downgrade once it lapsed.
  */
 import { isIPv4, isIPv6 } from "node:net";
-import { OUTBOX_MAX_LIMIT } from "./outbox.js";
 
 /**
- * What is metered: `inbox` entries pushed here, `read` pages, `walk` a whole
- * source begun, `control` a request about grants, checks or erasures.
+ * What is metered: `read` pages, `walk` a whole source begun, `control` a
+ * request about grants, checks or erasures.
  */
-export type RateKind = "inbox" | "read" | "walk" | "control";
+export type RateKind = "read" | "walk" | "control";
 
 /** A peer's budget a minute for each kind, derived from its trust tier. */
 export type PeerRatePolicy = Readonly<Record<RateKind, number>>;
@@ -53,19 +52,10 @@ export const RATE_DOWNGRADE_WINDOWS = 3;
 /** How long a triggered tier downgrade holds before the tier restores, seconds. */
 export const RATE_DOWNGRADE_COOLDOWN_SEC = 300;
 
-/**
- * The largest single page (event count) a FRESH window admits regardless of the
- * per-minute cap — mirrors {@link OUTBOX_MAX_LIMIT}, the max page a peer serves
- * or pushes. The limiter enforces sustained per-minute RATE, not per-page size,
- * so one legitimate page never 429-locks a peer (even a downgraded one); a page
- * beyond this ceiling is a malformed-size refusal that does NOT arm a downgrade.
- */
-export const RATE_MAX_PAGE_SIZE = OUTBOX_MAX_LIMIT;
-
 const TIER_POLICIES: Record<0 | 1 | 2, PeerRatePolicy> = {
-  0: { inbox: 100, read: 100, walk: 10, control: 60 },
-  1: { inbox: 1000, read: 300, walk: 60, control: 120 },
-  2: { inbox: 2000, read: 600, walk: 120, control: 240 },
+  0: { read: 100, walk: 10, control: 60 },
+  1: { read: 300, walk: 60, control: 120 },
+  2: { read: 600, walk: 120, control: 240 },
 };
 
 /** The budget of a trust tier. A higher tier's is never tighter. */
@@ -89,18 +79,12 @@ export interface RateLimiter {
   /** What the peer may use a minute now, a downgrade included. */
   policyOf(peerId: string, registeredTier: 0 | 1 | 2, now: number): PeerRatePolicy;
   /**
-   * Meters `count` requests of `kind` from `peerId` at `now` (epoch ms) against
+   * Meters a request of `kind` from `peerId` at `now` (epoch ms) against
    * the budget for the peer's `registeredTier` (or its temporarily-downgraded
    * effective tier). Refusal carries a Retry-After; every result reports the
    * peer's effective tier and whether a transport downgrade is active.
    */
-  check(
-    peerId: string,
-    kind: RateKind,
-    registeredTier: 0 | 1 | 2,
-    count: number,
-    now: number,
-  ): RateCheckResult;
+  check(peerId: string, kind: RateKind, registeredTier: 0 | 1 | 2, now: number): RateCheckResult;
 }
 
 interface WindowState {
@@ -129,8 +113,6 @@ export interface RateLimiterOptions {
   policyForTier?: (tier: 0 | 1 | 2) => PeerRatePolicy;
   downgradeWindows?: number;
   downgradeCooldownSec?: number;
-  /** Fresh-window single-page ceiling; defaults to {@link RATE_MAX_PAGE_SIZE}. */
-  maxPageSize?: number;
 }
 
 /**
@@ -142,7 +124,6 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
   const policyForTier = options.policyForTier ?? ratePolicyForTier;
   const downgradeWindows = options.downgradeWindows ?? RATE_DOWNGRADE_WINDOWS;
   const cooldownMs = (options.downgradeCooldownSec ?? RATE_DOWNGRADE_COOLDOWN_SEC) * 1000;
-  const maxPageSize = options.maxPageSize ?? RATE_MAX_PAGE_SIZE;
 
   const windows = new Map<string, WindowState>();
   const downgrades = new Map<string, DowngradeState>();
@@ -174,15 +155,11 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
     return registeredTier;
   }
 
-  // Records a genuine sustained-RATE overrun (a refusal in a window that ALREADY
-  // had activity). The first refusal of a window only tells the peer to wait
+  // Records a refusal. The first of a window only tells the peer to wait
   // for the window's end (its Retry-After); a window counts from its second
   // refusal on, as the peer did not wait. A counted window that starts within
   // one window's length of the last one's end continues the streak; a window
-  // between them, clean or with a single refusal, or a quiet minute, restarts
-  // it. Only a sustained-rate overrun ever reaches here — an oversized single
-  // page never does — so a downgrade is never armed or re-armed by page size
-  // alone.
+  // between them, clean or with a single refusal, or a quiet minute, restarts it.
   function noteOverLimit(peerId: string, window: WindowState, now: number): void {
     window.refusals += 1;
     if (window.refusals !== 2) return;
@@ -206,7 +183,7 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
     trackedEntries: () => windows.size + downgrades.size,
     policyOf: (peerId, registeredTier, now) =>
       policyForTier(effectiveTier(peerId, registeredTier, now)),
-    check(peerId, kind, registeredTier, count, now) {
+    check(peerId, kind, registeredTier, now) {
       sweep(now);
       const tier = effectiveTier(peerId, registeredTier, now);
       const policy = policyForTier(tier);
@@ -217,19 +194,9 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
       const active =
         current !== undefined && now - current.windowStart < RATE_WINDOW_MS ? current : undefined;
       const windowStart = active === undefined ? now : active.windowStart;
-      const priorCount = active === undefined ? 0 : active.count;
 
-      // A window that ALREADY saw traffic refuses on the per-minute cap — that
-      // is a genuine sustained-RATE overrun (arms the downgrade). A FRESH window
-      // (no prior activity) admits a single page up to the page-size ceiling
-      // regardless of the cap, so one legitimate page never 429-locks a peer
-      // (even a downgraded one); a page beyond the ceiling is a malformed-SIZE
-      // refusal that does NOT arm the downgrade.
-      const refusedForRate = priorCount > 0 && priorCount + count > cap;
-      const refusedForSize = priorCount === 0 && count > maxPageSize;
-
-      if (refusedForRate || refusedForSize) {
-        if (refusedForRate && active !== undefined) noteOverLimit(peerId, active, now);
+      if (active !== undefined && active.count >= cap) {
+        noteOverLimit(peerId, active, now);
         const retryAfterSec = Math.max(1, Math.ceil((windowStart + RATE_WINDOW_MS - now) / 1000));
         const tierAfter = effectiveTier(peerId, registeredTier, now);
         return {
@@ -242,8 +209,8 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
 
       windows.set(key, {
         windowStart,
-        count: priorCount + count,
-        refusals: active === undefined ? 0 : active.refusals,
+        count: (active?.count ?? 0) + 1,
+        refusals: active?.refusals ?? 0,
       });
       const tierAfter = effectiveTier(peerId, registeredTier, now);
       return { ok: true, effectiveTier: tierAfter, downgraded: tierAfter < registeredTier };

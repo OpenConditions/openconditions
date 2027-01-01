@@ -1,10 +1,15 @@
 /**
- * Peer records and outbox pages for the inbox suites, and this instance's own
+ * A peer's record as this instance receives it, and this instance's own
  * stored situations for the outbox suites. Test-only: no runtime module
  * imports this file.
  */
-import type { Grant } from "@openconditions/federation";
-import { type RecordClass, sealRecord } from "@openconditions/model";
+import {
+  type Grant,
+  heldGrants,
+  landCurrentPage,
+  nextPageRequest,
+} from "@openconditions/federation";
+import { type RecordClass, schemaVersions, sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   openSourcePublication,
@@ -24,7 +29,7 @@ const PEER_EPOCH = "6f3d2c1b-5a49-4e38-9d27-1c0b9a8f7e6d";
 
 /**
  * Holds a current grant of `origin`'s situations of `source`, as a finished
- * walk of nothing leaves it: what the peer pushes lands under it.
+ * walk of nothing leaves it.
  */
 export async function holdGrant(sql: postgres.Sql, origin: string, source: string): Promise<void> {
   const selection = { source, coverage: { situation: "current" } };
@@ -55,7 +60,7 @@ export async function shownSituations(sql: postgres.Sql): Promise<Map<string, st
   return new Map(rows.map((row) => [row.id, row.instance]));
 }
 
-/** A feed situation a peer sealed, as its outbox serves it. */
+/** A feed situation a peer sealed. */
 export function peerSituation(
   instanceId: string,
   local: string,
@@ -100,39 +105,53 @@ export function peerSituation(
   return sealed.value as Rec;
 }
 
-/** Where each record stands at the peers, by its id. */
-const positions = new Map<unknown, number>();
-
-const positionOf = ({ id }: Rec): number => {
-  const position = positions.get(id) ?? 998 + positions.size;
-  positions.set(id, position);
-  return position;
-};
-
-/** An outbox page of record changes. */
-export function pageOf(entries: { seq: number; txid: string; record: Rec }[]): Rec {
-  return {
-    type: "OrderedCollectionPage",
-    partOf: "https://a.example.net/peer/outbox",
-    highWaterMark: "0.0",
-    orderedItems: entries.map(({ seq, txid, record }) => ({
-      position: positionOf(record),
-      seq,
-      txid,
-      sourceId: (record["provenance"] as Rec)["sourceId"],
-      sourceEpoch: PEER_EPOCH,
-      version: seq,
-      ordinal: 1,
-      operation: "update",
-      recordClass: record["class"],
-      recordId: record["id"],
-      canonicalId: record["canonicalId"],
-      kind: record["kind"],
-      domain: record["domain"],
-      createdAt: record["recordedAt"],
-      record,
-    })),
+/** Lands a page of `origin` that states one change since the last, at the next version. */
+export async function receiveSituation(
+  sql: postgres.Sql,
+  origin: string,
+  record: Rec,
+): ReturnType<typeof landCurrentPage> {
+  const now = () => new Date().toISOString();
+  const ctx = {
+    sql,
+    registry,
+    localInstanceId: OWN_INSTANCE,
+    now,
+    peerVersions: schemaVersions(registry),
   };
+  const [held] = await heldGrants(sql, origin);
+  const next = held && (await nextPageRequest(ctx, held));
+  if (!next?.grant.walk) throw new Error(`no walk of ${origin} can go on`);
+  const { request, grant } = next;
+  const version = (grant.base_version ?? 0) + 1;
+  return landCurrentPage(ctx, grant, request, {
+    type: "CurrentPage",
+    protocol: request.protocol,
+    origin,
+    audience: OWN_INSTANCE,
+    history: { epoch: PEER_EPOCH, startedAt: now() },
+    grant: request.grant,
+    generation: request.generation,
+    epoch: request.epoch,
+    source: grant.source_id,
+    walk: request.walk,
+    page: request.page,
+    baseVersion: grant.base_version,
+    startVersion: version,
+    version,
+    at: now(),
+    evidence: null,
+    intervals: [
+      {
+        class: "situation",
+        after: 0,
+        through: 998,
+        mode: "changes",
+        items: [{ at: 998, version, record }],
+      },
+    ],
+    done: { base: `base ${version}`, boundary: null },
+  } as never);
 }
 
 /** The instance the outbox suites run as. */

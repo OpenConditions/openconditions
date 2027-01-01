@@ -4,9 +4,6 @@ import {
   FEDERATION_JSON,
   PEERS_WELL_KNOWN_PATH,
   RECORD_FILTER_KEYS,
-  type RecordFilter,
-  SubscriptionValidationError,
-  validateSubscriptionShape,
 } from "@openconditions/federation";
 import {
   fastifyUrl,
@@ -75,7 +72,7 @@ describe("federation OpenAPI document", () => {
         ...new Set(FEDERATION_ROUTES.map((r) => `${r.method} ${fastifyUrl(r.path)}`)),
       ].sort();
       expect(registered).toEqual(documented);
-      expect(registered).toHaveLength(18);
+      expect(registered).toHaveLength(11);
     } finally {
       await app.close();
     }
@@ -118,13 +115,6 @@ describe("federation OpenAPI document", () => {
       ["POST", "/peer/controls"],
       ["POST", "/peer/current"],
       ["POST", "/peer/events"],
-      ["POST", "/peer/inbox"],
-      ["POST", "/peer/subscriptions"],
-      ["GET", "/peer/subscriptions"],
-      ["GET", "/peer/subscriptions/{id}"],
-      ["PATCH", "/peer/subscriptions/{id}"],
-      ["DELETE", "/peer/subscriptions/{id}"],
-      ["GET", "/peer/stream"],
     ] as const) {
       const op = getOperation(doc, method, path);
       expect(op.security, `${method} ${path}`).toEqual([
@@ -147,17 +137,6 @@ describe("federation OpenAPI document", () => {
     expect(outbox.responses["304"]).toBeDefined();
     expect(outbox.responses["429"]).toBeDefined();
 
-    const stream = getOperation(doc, "GET", "/peer/stream");
-    expect(stream.parameters?.map((p) => `${p.in}:${p.name}`)).toEqual([
-      "query:subscriptionId",
-      "query:after",
-      "header:Last-Event-ID",
-    ]);
-    expect(stream.parameters?.filter((p) => p.required).map((p) => p.name)).toEqual([
-      "subscriptionId",
-    ]);
-    expect(Object.keys(stream.responses["200"]!.content!)).toEqual(["text/event-stream"]);
-
     // A page is a signed answer of the contract, and so is the refusal of a grant.
     for (const [path, request, answer] of [
       ["/peer/current", "CurrentRequest", "CurrentPage"],
@@ -179,117 +158,9 @@ describe("federation OpenAPI document", () => {
       expect(doc.components.schemas, path).toHaveProperty(request);
       expect(doc.components.schemas, path).toHaveProperty(answer);
     }
-
-    const inbox = getOperation(doc, "POST", "/peer/inbox");
-    expect(Object.keys(inbox.requestBody!.content)).toEqual([FEDERATION_JSON]);
-    expect(inbox.responses["503"]).toBeDefined();
-
-    const createSub = getOperation(doc, "POST", "/peer/subscriptions");
-    expect(createSub.responses["201"]).toBeDefined();
-    expect(createSub.responses["404"]).toBeDefined();
-    expect(createSub.responses["409"]).toBeDefined();
-    expect(createSub.responses["422"]).toBeDefined();
-
-    const deleteSub = getOperation(doc, "DELETE", "/peer/subscriptions/{id}");
-    expect(deleteSub.parameters?.map((p) => `${p.in}:${p.name}`)).toEqual(["path:id"]);
-    expect(deleteSub.responses["204"]).toBeDefined();
-    expect(deleteSub.responses["204"]!.content).toBeUndefined();
   });
 
-  it("matches runtime subscription filter validation rules on maxAgeSec, non-empty arrays, bbox and observations", () => {
-    const doc = openApiDocument();
-    const createSub = getOperation(doc, "POST", "/peer/subscriptions");
-    const bodySchema = createSub.requestBody?.content[FEDERATION_JSON]?.schema as {
-      properties: {
-        filter: {
-          additionalProperties: boolean;
-          properties: Record<string, Record<string, unknown>>;
-          allOf: Array<Record<string, unknown>>;
-        };
-      };
-    };
-    const filterSchema = bodySchema.properties.filter;
-    const validatePull = (filter: RecordFilter) =>
-      validateSubscriptionShape({
-        filter,
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
-      });
-
-    expect(filterSchema.additionalProperties).toBe(false);
-
-    // maxAgeSec: finite number strictly greater than 0 (rejects 0, accepts 0.5).
-    expect(filterSchema.properties["maxAgeSec"]).toMatchObject({
-      type: "number",
-      exclusiveMinimum: 0,
-    });
-    expect(filterSchema.properties["maxAgeSec"]?.["minimum"]).toBeUndefined();
-
-    expect(() => validatePull({ maxAgeSec: 0 })).toThrow(SubscriptionValidationError);
-    expect(() => validatePull({ maxAgeSec: 0.5 })).not.toThrow();
-
-    // All allow-list arrays require at least 1 item (and non-blank strings for open lists).
-    for (const field of ["classes", "kinds", "domains", "privacyClasses"] as const) {
-      expect(filterSchema.properties[field], `filter.${field}`).toMatchObject({
-        type: "array",
-        minItems: 1,
-      });
-      expect(() => validatePull({ [field]: [] }), `empty ${field} rejected at runtime`).toThrow(
-        SubscriptionValidationError,
-      );
-    }
-
-    // Blank strings are rejected in open allow-lists.
-    expect(() => validatePull({ kinds: ["   "] })).toThrow(SubscriptionValidationError);
-
-    // Readings have no events.
-    expect(JSON.stringify(filterSchema.properties["classes"])).not.toContain("observation");
-    expect(() => validatePull({ classes: ["observation"] })).toThrow(SubscriptionValidationError);
-
-    // bbox enforces WGS84 longitude [-180, 180] and latitude [-90, 90] bounds.
-    expect(filterSchema.properties["bbox"]).toMatchObject({
-      type: "array",
-      prefixItems: [
-        { type: "number", minimum: -180, maximum: 180 },
-        { type: "number", minimum: -90, maximum: 90 },
-        { type: "number", minimum: -180, maximum: 180 },
-        { type: "number", minimum: -90, maximum: 90 },
-      ],
-      items: false,
-      minItems: 4,
-      maxItems: 4,
-    });
-    expect(() => validatePull({ bbox: [-181, 0, 10, 10] })).toThrow(SubscriptionValidationError);
-    expect(() => validatePull({ bbox: [4, 51, 6, 53] })).not.toThrow();
-
-    // PATCH subscription schema carries conditional constraints matching runtime when
-    // deliveryMode is supplied alongside filter or inboxUrl.
-    const patchSub = getOperation(doc, "PATCH", "/peer/subscriptions/{id}");
-    const patchSchema = patchSub.requestBody?.content[FEDERATION_JSON]?.schema as {
-      allOf?: Array<Record<string, unknown>>;
-    };
-    expect(patchSchema.allOf).toHaveLength(2);
-
-    expect(() =>
-      validateSubscriptionShape({
-        filter: {},
-        deliveryMode: "sse",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { maxAgeSec: 1 },
-        deliveryMode: "webhook",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
-  });
-
-  it("registers a strict subset when disabled and serves the documented 404s without SQL", async () => {
+  it("serves the documented 404 on every route when disabled, without SQL", async () => {
     const doc = openApiDocument();
     const rejectSql = vi.fn(() => {
       throw new Error("disabled federation attempted database access");
@@ -306,7 +177,7 @@ describe("federation OpenAPI document", () => {
       await app.ready();
       const disabled = [...new Set(registeredRoutes(app))];
       const documented = new Set(FEDERATION_ROUTES.map((r) => `${r.method} ${fastifyUrl(r.path)}`));
-      expect(disabled.length).toBeLessThan(documented.size);
+      expect(disabled).toHaveLength(documented.size);
       for (const route of disabled) {
         expect(documented.has(route), `disabled route ${route} missing from OpenAPI`).toBe(true);
       }

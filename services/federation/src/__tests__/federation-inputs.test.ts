@@ -116,7 +116,6 @@ it("debits pages and controls apart, one a signed request, and says when to come
     now: () => now,
     rateLimiter: createInMemoryRateLimiter({
       policyForTier: (tier) => ({
-        inbox: 1,
         read: tier === 1 ? 2 : 1,
         walk: 1,
         control: tier === 1 ? 2 : 1,

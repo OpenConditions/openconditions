@@ -6,10 +6,10 @@ export const ANONYMOUS = "\u0000anonymous";
 const MAX_WAITING_ANONYMOUS = 20;
 
 /**
- * Whose page is made next, of whatever kind: what holds now, events, the public
- * journal or a stream's next page. So many are made at once, one of them for any one
- * peer, and the peers waiting take turns: whoever asks for many at once waits
- * for itself and for nobody longer than one page.
+ * Whose page is made next, of whatever kind: what holds now, events or the
+ * public journal. So many are made at once, one of them for any one peer, and
+ * the peers waiting take turns: whoever asks for many at once waits for itself
+ * and for nobody longer than one page.
  */
 export class PageLane {
   readonly #running = new Set<string>();

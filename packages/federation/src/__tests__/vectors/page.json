@@ -1,5 +1,5 @@
 {
-  "description": "An outbox page as /peer/outbox serves it and a webhook push sends it: one change, a retraction and an erasure, each at its place among the changes of its source. The erasure says where the record stood, which whoever was sent one of its entries knows from there. The record is the publisher's own, sealed for schema kernel and situation/incident as this build registers them.",
+  "description": "An outbox page as /peer/outbox serves it: one change, a retraction and an erasure, each at its place among the changes of its source. The erasure says where the record stood, which whoever read one of its entries knows from there. The record is the publisher's own, sealed for schema kernel and situation/incident as this build registers them.",
   "protocolVersion": "0.4",
   "publisherInstanceId": "publisher.example",
   "page": {

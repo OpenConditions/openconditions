@@ -50,7 +50,6 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   federation_outbox_class_frontier_idx: "federation_outbox",
   federation_outbox_inputs_idx: "federation_outbox",
   federation_outbox_offer_subject_idx: "federation_outbox",
-  federation_subscription_target_key: "federation_subscription",
   feature_external_ids_idx: "feature",
   feature_id_bytes_idx: "feature",
   feature_id_rights_revoked_idx: "feature",
@@ -124,10 +123,6 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
   record_binding_direction_mode_check: {
     table: "record_binding",
     values: ["single", "both", "unknown"],
-  },
-  federation_subscription_status_check: {
-    table: "federation_subscription",
-    values: ["active", "push_disabled"],
   },
   federation_tombstone_reason_check: {
     table: "federation_tombstone",

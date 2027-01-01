@@ -1,7 +1,6 @@
 import { federatedSnapshot } from "@openconditions/ingest-framework";
 import {
   buildRegistry,
-  contentHash,
   type FusableObservation,
   fuse,
   fusedObservation,
@@ -19,7 +18,6 @@ import {
   OUTBOX_CURSOR_START,
   type OutboxEntry,
   outboxEtag,
-  readInboundEntry,
 } from "../index.js";
 
 const registry = buildRegistry(productionModules);
@@ -282,30 +280,14 @@ describe("receiving a peer's record", () => {
     if (admitted.admitted) expect(admitted.record["provenance"]).not.toHaveProperty("reporter");
   });
 
-  it.each(["create", "update"])(
-    "refuses null provenance on %s and admits the next entry",
-    (operation) => {
-      const record = feedClosure();
-      const page = [
-        { ...entry(record, 1), operation, record: { ...record, provenance: null } },
-        entry(record, 2),
-      ];
-      const outcomes = page.map((item) => {
-        const read = readInboundEntry(receipt.peerInstanceId, item);
-        if (!read.ok || !("record" in read.entry)) throw new Error("expected a change entry");
-        return admitFederatedRecord(registry, receipt, read.entry.record);
-      });
-      expect(outcomes).toMatchObject([
-        {
-          admitted: false,
-          issues: [
-            { path: ["provenance"], code: "invalid_type", message: "provenance is missing" },
-          ],
-        },
-        { admitted: true, record: { id: record.id } },
-      ]);
-    },
-  );
+  it("refuses a record without provenance", () => {
+    expect(
+      admitFederatedRecord(registry, receipt, { ...feedClosure(), provenance: null }),
+    ).toMatchObject({
+      admitted: false,
+      issues: [{ path: ["provenance"], code: "invalid_type", message: "provenance is missing" }],
+    });
+  });
 
   it("refuses another instance's record, an on-demand answer, and a non-object", () => {
     expect(
@@ -347,121 +329,4 @@ describe("receiving a peer's record", () => {
       admitFederatedRecord(registry, receipt, { ...feedClosure(), kind: "volcano_eruption" }),
     ).toEqual({ admitted: false, skipped: "situation/volcano_eruption is not registered here" });
   });
-});
-
-describe("reading a peer's outbox entry", () => {
-  const head = {
-    sourceId: "nl-ndw-events",
-    sourceEpoch: EPOCH,
-    version: 7,
-    position: 1002,
-    recordClass: "situation",
-    recordId: "oc:situation:nl-ndw-events:SIT-1",
-  };
-
-  it("reads a change with its record and a retraction with its reason", () => {
-    const record = feedClosure();
-    expect(
-      readInboundEntry(PEER, {
-        ...head,
-        seq: 7,
-        txid: "812",
-        operation: "update",
-        record,
-      }),
-    ).toEqual({
-      ok: true,
-      entry: { ...head, operation: "update", record },
-    });
-    expect(
-      readInboundEntry(PEER, {
-        ...head,
-        operation: "delete",
-        tombstone: true,
-        reason: "expired",
-      }),
-    ).toEqual({ ok: true, entry: { ...head, operation: "delete", reason: "expired" } });
-    expect(readInboundEntry(PEER, { ...head, operation: "delete", reason: "erased" })).toEqual({
-      ok: true,
-      entry: { ...head, operation: "delete", reason: "withdrawn" },
-    });
-  });
-
-  it("refuses an entry that does not say its place among the changes of its source", () => {
-    for (const broken of [
-      { sourceId: "" },
-      { sourceEpoch: undefined },
-      { version: 0 },
-      { version: 1.5 },
-      { version: "7" },
-      { position: undefined },
-      { position: 0 },
-    ]) {
-      expect(
-        readInboundEntry(PEER, {
-          ...head,
-          ...broken,
-          operation: "delete",
-          reason: "withdrawn",
-        }),
-      ).toEqual({ ok: false, recordId: head.recordId, reason: "malformed entry" });
-    }
-  });
-
-  it("refuses a change that carries another record than it names", () => {
-    expect(
-      readInboundEntry(PEER, {
-        ...head,
-        recordId: "oc:situation:nl-ndw-events:SIT-2",
-        operation: "update",
-        record: feedClosure(),
-      }),
-    ).toEqual({
-      ok: false,
-      recordId: "oc:situation:nl-ndw-events:SIT-2",
-      reason: "the entry carries another record than it names",
-    });
-  });
-
-  it("refuses a retraction that carries a record, a change without one, and a malformed entry", () => {
-    expect(
-      readInboundEntry(PEER, {
-        ...head,
-        operation: "delete",
-        record: feedClosure(),
-      }),
-    ).toEqual({
-      ok: false,
-      recordId: head.recordId,
-      reason: "a delete carries no record",
-    });
-    expect(readInboundEntry(PEER, { ...head, operation: "create" })).toMatchObject({
-      ok: false,
-      reason: "a create carries its record",
-    });
-    expect(
-      readInboundEntry(PEER, {
-        ...head,
-        recordClass: "feature",
-        operation: "create",
-        record: { ...feedClosure(), class: "feature" },
-      }),
-    ).toEqual({
-      ok: false,
-      recordId: head.recordId,
-      reason: `its id ${head.recordId} is not one of nl-ndw-events`,
-    });
-    expect(readInboundEntry(PEER, "x")).toEqual({
-      ok: false,
-      reason: "malformed entry",
-    });
-  });
-});
-
-it("federation snapshot hashes the actual extras-disabled record", () => {
-  const original = feedClosure();
-  const snapshot = federatedSnapshot(original, { federateExtras: false })!;
-  expect(snapshot.extras).toBeUndefined();
-  expect(snapshot.contentHash).toBe(contentHash(snapshot as unknown as Record<string, unknown>));
-  expect(original.extras).toEqual({ situationRecordExtension: "x" });
 });

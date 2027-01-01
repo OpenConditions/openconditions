@@ -161,7 +161,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS "http://localhost:${PORT}/status" -o /dev/null || exit 1
 
 LABEL org.opencontainers.image.title="OpenConditions federation" \
-      org.opencontainers.image.description="Instance-to-instance exchange of road and traffic conditions: actor document, signed peer outbox, subscriptions, inbox and backfill over the shared PostGIS conditions schema." \
+      org.opencontainers.image.description="Instance-to-instance exchange of road and traffic conditions: actor document, signed pulls under grants and the public outbox over the shared PostGIS conditions schema." \
       org.opencontainers.image.source="https://github.com/openconditions/openconditions" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 

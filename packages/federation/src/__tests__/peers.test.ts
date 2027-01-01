@@ -105,22 +105,6 @@ describe("loadPeers", () => {
     expect(() => loadPeers([{ ...valid, mtlsFingerprints: [""] }])).toThrow(TypeError);
   });
 
-  it("parses what this instance subscribes to, refusing what a peer would not push", async () => {
-    const key = await generateInstanceKey(NOW);
-    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
-    const subscribe = { filter: { kinds: ["closure"] }, priorityOnly: true };
-    expect(loadPeers([{ ...valid, subscribe }])[0]!.subscribe).toEqual(subscribe);
-    expect(loadPeers([valid])[0]!.subscribe).toBeUndefined();
-    for (const bad of [
-      "all",
-      { filter: {} },
-      { filter: { classes: ["observation"] } },
-      { filter: { kinds: ["closure"] }, priorityOnly: "no" },
-    ]) {
-      expect(() => loadPeers([{ ...valid, subscribe: bad }])).toThrow(TypeError);
-    }
-  });
-
   it("parses what this instance reads from a peer, one selection a source", async () => {
     const key = await generateInstanceKey(NOW);
     const valid = peer([key.publicKeyMultibase], { instanceId: "a" });

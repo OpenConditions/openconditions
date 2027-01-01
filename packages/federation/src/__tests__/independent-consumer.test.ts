@@ -19,7 +19,6 @@ const vector = JSON.parse(
     at: string;
     request?: Json;
     answer?: Json;
-    pushed?: Json;
     holds: Json[];
     events: [string, string][];
   }[];
@@ -59,7 +58,7 @@ function follow(upTo: number, check = false, nextWalk?: () => string | undefined
       const asked = asks(subscriber, step.request);
       if (check) expect(asked, step.name).toEqual(step.request);
       subscriber.take(asked, step.answer as Json, step.at);
-    } else if (step.pushed !== undefined) subscriber.pushed(step.pushed, step.at);
+    }
     if (!check) continue;
     expect(subscriber.holds(step.at), step.name).toEqual(step.holds);
     expect(subscriber.happenings(), step.name).toEqual(step.events);
@@ -71,24 +70,17 @@ it("follows a source through all that happens to it, by the document alone", () 
   follow(Number.POSITIVE_INFINITY, true);
 });
 
-it("keeps the publisher's gaps and the newer push through erasure, refusal and repair", () => {
+it("keeps the publisher's gaps through erasure, refusal and repair", () => {
   const start = vector.steps.findIndex((s) => s.name === convergence.after);
   expect(start).toBeGreaterThan(0);
   let walk: string | undefined;
   const subscriber = follow(start + 1, false, () => walk);
   const grant = subscriber.grants.get(selectionName(vector.selections[0]!))!;
   for (const step of convergence.steps) {
-    if (step.request) {
-      walk = step.request.walk;
-      const asked = asks(subscriber, step.request);
-      expect(asked, step.name).toEqual(step.request);
-      if (step.beforeAnswer) subscriber.pushed(step.beforeAnswer, step.at);
-      subscriber.take(asked, step.answer, step.at);
-    } else {
-      subscriber.pushed(step.pushed, step.at);
-      subscriber.pushed(step.pushed, step.at);
-      expect(subscriber.askForErasures("nl-ndw-events")["after"]).toBeUndefined();
-    }
+    walk = step.request.walk;
+    const asked = asks(subscriber, step.request);
+    expect(asked, step.name).toEqual(step.request);
+    subscriber.take(asked, step.answer, step.at);
     expect(
       subscriber
         .holds(step.at)
@@ -101,7 +93,7 @@ it("keeps the publisher's gaps and the newer push through erasure, refusal and r
     expect(subscriber.happenings(step.at), step.name).toHaveLength(
       step.baseVersion === null ? 0 : step.events,
     );
-    if (step.pushed)
+    if (step.answer.type === "ControlsPage")
       expect(subscriber.happenings().some(([, id]) => id.endsWith(":erased"))).toBe(false);
     expect(grant.gaps, step.name).toHaveLength(step.gaps);
     if (step.gaps) {
@@ -163,7 +155,11 @@ describe("controls and retained history", () => {
     const final = {
       ...controls,
       controls: [
-        { ...erase, at: { version: 103, ordinal: 2 }, position: events!["events"][1].position },
+        {
+          ...erase,
+          at: { ...erase.at, ordinal: erase.at.ordinal + 1 },
+          position: events!["events"][1].position,
+        },
       ],
     };
     subscriber.take(subscriber.askForErasures(source), final, at);
@@ -340,16 +336,7 @@ it("shows the rest when the last page withheld a record, and forgets what it hel
   expect(asked.find((c) => c["grant"] === last["grant"])!["base"]).toBe(last["done"].base);
 });
 
-function reset(subscriber: Subscriber, highWaterMark = "9007199254740992.9") {
-  return {
-    epoch: subscriber.history!.epoch,
-    highWaterMark,
-    orderedItems: [],
-    gap: { reason: "restricted", reset: true, scope: "a".repeat(64), classes: ["situation"] },
-  };
-}
-
-it("waits for the overlap after an exit overtakes a replacement page", () => {
+it("waits at a switch of origin for what changed behind the pages it had read", () => {
   const index = vector.steps.findIndex((s) => /first page of the situations/.test(s.name));
   const subscriber = follow(index);
   const { at, answer: first } = vector.steps[index]!;
@@ -357,24 +344,16 @@ it("waits for the overlap after an exit overtakes a replacement page", () => {
   subscriber.beginHandover(source);
   const request = subscriber.page(source);
   const item = first!["intervals"][0].items[0];
-  const exit = {
-    operation: "exit",
-    sourceId: source,
-    sourceEpoch: first!["epoch"],
-    position: item.at,
-    version: 99,
-    recordClass: "situation",
-    recordId: item.record.id,
-  };
-  subscriber.pushed({ orderedItems: [exit] }, at);
   subscriber.take(request, first!, at);
   const last = vector.steps[index + 1]!.answer!;
-  subscriber.take(subscriber.page(source), last, at);
+  // The first record changes while the second page is being made: only its
+  // version says so.
+  subscriber.take(subscriber.page(source), { ...last, version: 99 }, at);
   expect(subscriber.holds(at)).toEqual([]);
   expect(subscriber.check()["checks"][0].base).toBeUndefined();
   const overlap = subscriber.page(source);
   expect(overlap["base"]).toBe(last["done"].base);
-  const update = convergence.steps[0]!.beforeAnswer!.orderedItems[0]!;
+  const [update] = convergence.steps[0]!.answer.intervals![0]!.items;
   subscriber.take(
     overlap,
     {
@@ -390,7 +369,7 @@ it("waits for the overlap after an exit overtakes a replacement page", () => {
           after: 0,
           through: 1006,
           mode: "changes",
-          items: [{ at: item.at, version: 99, record: update.record }],
+          items: [{ at: item.at, version: 99, record: update!.record }],
         },
       ],
     },
@@ -398,81 +377,6 @@ it("waits for the overlap after an exit overtakes a replacement page", () => {
   );
   expect(subscriber.holds(at)).toHaveLength(5);
   expect(subscriber.holds(at).find((r) => r.id === item.record.id)?.says).toBe("changes, and did");
-});
-
-function resetAndRepair() {
-  const index = vector.steps.findIndex((s) => /first page of the situations/.test(s.name));
-  const subscriber = follow(index + 2);
-  const { at } = vector.steps[index]!;
-  const page = reset(subscriber);
-  subscriber.pushed(page, at);
-  expect(subscriber.holds(at)).toEqual([]);
-  for (const step of vector.steps.slice(index, index + 2)) {
-    const current = subscriber.page(step.answer!["source"]);
-    subscriber.take(current, { ...step.answer, walk: current["walk"] }, at);
-  }
-  expect(subscriber.holds(at)).toHaveLength(5);
-  return { subscriber, page, at };
-}
-
-it("applies a reset once per verified history and channel but always processes erasures", () => {
-  const { subscriber, page, at } = resetAndRepair();
-  subscriber.pushed(page, at);
-  subscriber.pushed(reset(subscriber, "9007199254740991.99"), at);
-  subscriber.pushed(
-    { ...page, epoch: crypto.randomUUID(), highWaterMark: "9007199254740993.0" },
-    at,
-  );
-  expect(subscriber.holds(at)).toHaveLength(5);
-  const erase = convergence.steps[2]!.pushed!.orderedItems;
-  subscriber.pushed({ ...page, orderedItems: erase }, at);
-  expect(subscriber.holds(at)).toHaveLength(4);
-  expect(subscriber.holds(at).some((r) => r.id.endsWith(":erased"))).toBe(false);
-  subscriber.pushed(reset(subscriber, "9007199254740992.10"), at);
-  expect(subscriber.holds(at)).toEqual([]);
-});
-
-it.each([
-  ["priority", { priorityRestricted: true }],
-  ["scope", { scope: "b".repeat(64) }],
-  ["classes", { classes: ["situation", "feature"] }],
-  ["next transaction", { highWaterMark: "9007199254740993.0" }],
-] as const)("keeps reset cursors distinct by %s", (_channel, change) => {
-  const { subscriber, page, at } = resetAndRepair();
-  const next =
-    "scope" in change || "classes" in change
-      ? { ...page, gap: { ...page.gap, ...change } }
-      : { ...page, ...change };
-  subscriber.pushed(next, at);
-  expect(subscriber.holds(at)).toEqual([]);
-});
-
-it("rejects an incomplete reset before applying even a valid entry", () => {
-  const { subscriber, page, at } = resetAndRepair();
-  const erase = convergence.steps[2]!.pushed!.orderedItems;
-  const before = subscriber.holds(at);
-  for (const invalid of [
-    { gap: { reset: true, reason: "restricted" } },
-    { highWaterMark: "09.1" },
-    { epoch: "unknown" },
-  ]) {
-    expect(() => subscriber.pushed({ ...page, orderedItems: erase, ...invalid }, at)).toThrow(
-      ProtocolError,
-    );
-    expect(subscriber.holds(at)).toEqual(before);
-  }
-});
-
-it("keeps the readings and sites when a situations-only subscription resets", () => {
-  const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
-  const subscriber = follow(index);
-  const { at } = vector.steps[index]!;
-  const before = subscriber.holds(at).filter((r) => r.source === "nl-ndw-flow");
-  expect(before).toHaveLength(3);
-  subscriber.pushed(reset(subscriber), at);
-  expect(subscriber.holds(at)).toEqual(before);
-  expect(subscriber.happenings(at)).toEqual([]);
-  expect(subscriber.happenings()).toHaveLength(7);
 });
 
 it("hides only the pending source, cancels its walk and ignores the late answer", () => {
@@ -502,65 +406,6 @@ it("hides only the pending source, cancels its walk and ignores the late answer"
   expect(subscriber.page(source)["base"]).toBeUndefined();
 });
 
-it.each(["item", "end", "unstated", "renewal"])(
-  "does not let an older changes page affect a newer pushed body (%s)",
-  (kind) => {
-    const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
-    const subscriber = follow(index);
-    const { request, answer, at } = vector.steps[index]!;
-    const page = structuredClone(answer!);
-    const interval = page["intervals"][0];
-    const item = interval.items.shift();
-    if (kind === "item") interval.items.unshift(item);
-    if (kind === "end") interval.ends.push(item.at);
-    if (kind === "renewal") interval.renewals.push({ expiresAt: at, at: [item.at] });
-    const asked = asks(subscriber, request!);
-    subscriber.pushed(
-      {
-        orderedItems: [
-          {
-            operation: "update",
-            sourceId: page["source"],
-            sourceEpoch: page["epoch"],
-            recordClass: interval.class,
-            position: item.at,
-            version: page["version"] + 1,
-            recordId: item.record.id,
-            record: { ...item.record, headline: [{ lang: "en", text: "newer" }] },
-          },
-        ],
-      },
-      at,
-    );
-    const latest = () => subscriber.holds(at).find((row) => row.id === item.record.id)?.says;
-    expect(latest()).toBe("newer");
-    subscriber.take(asked, page, at);
-    expect(latest()).toBe("newer");
-  },
-);
-
-it("does not revive an erased position whose first body arrives after the push", () => {
-  const index = vector.steps.findIndex((s) => /takes a pushed record early/.test(s.name));
-  const subscriber = follow(index);
-  const { pushed, at } = vector.steps[index]!;
-  const incoming = pushed!["orderedItems"][1];
-  const { base } = subscriber.page(incoming.sourceId);
-  const erase = {
-    operation: "erase",
-    version: incoming.version + 1,
-    recordClass: incoming.recordClass,
-    sourceId: incoming.sourceId,
-    sourceEpoch: incoming.sourceEpoch,
-    position: incoming.position,
-  };
-  subscriber.pushed({ orderedItems: [erase] }, at);
-  subscriber.pushed(pushed!, at);
-  expect(subscriber.holds(at).some((r) => r.id === incoming.recordId)).toBe(false);
-  // Hidden until the changes since the last finished walk are read, and no more than those.
-  expect(subscriber.holds(at).filter((r) => r.source === incoming.sourceId)).toEqual([]);
-  expect(subscriber.page(incoming.sourceId)["base"]).toBe(base);
-});
-
 it("retains a shorter limit from a check that crossed a walk", () => {
   const end = vector.steps.findIndex((step) => /last page, and shows/.test(step.name));
   const subscriber = follow(end);
@@ -571,50 +416,6 @@ it("retains a shorter limit from a check that crossed a walk", () => {
   subscriber.take(subscriber.check(), changed, at);
   subscriber.take(asked, answer!, at);
   expect(subscriber.holds(at)).toEqual([]);
-});
-
-it("takes an equal-version body under its grant after an exit, then resets on a gap", () => {
-  const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
-  const subscriber = follow(index);
-  const { request, answer, at } = vector.steps[index]!;
-  const page = answer!;
-  const interval = page["intervals"][0];
-  const item = interval.items[0];
-  const has = () => subscriber.holds(at).some((r) => r.id === item.record.id);
-  expect(has()).toBe(true);
-  subscriber.pushed(
-    {
-      orderedItems: [
-        {
-          operation: "exit",
-          sourceId: page["source"],
-          sourceEpoch: page["epoch"],
-          position: item.at,
-          version: item.version,
-          recordClass: interval.class,
-          recordId: item.record.id,
-        },
-      ],
-    },
-    at,
-  );
-  expect(has()).toBe(false);
-  expect(
-    subscriber.check()["checks"].find((c: Json) => c["grant"] === page["grant"]).base,
-  ).toBeUndefined();
-  const asked = asks(subscriber, request!);
-  subscriber.take(asked, page, at);
-  expect(has()).toBe(true);
-  const events = subscriber.happenings();
-  subscriber.pushed(
-    {
-      ...reset(subscriber),
-      gap: { reason: "unproven", reset: true, scope: "b".repeat(64) },
-    },
-    at,
-  );
-  expect(subscriber.holds(at)).toEqual([]);
-  expect(subscriber.happenings()).toEqual(events);
 });
 
 it("does not ask for a named absence again after a renewal at the same version", () => {

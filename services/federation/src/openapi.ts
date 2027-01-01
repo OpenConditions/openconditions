@@ -3,7 +3,6 @@ import {
   type ContractMessage,
   contractSchemas,
   DEFAULT_MIN_EVIDENCE_TIER,
-  DELIVERY_MODES,
   EVIDENCE_TIERS,
   FEDERATION_JSON,
   FEDERATION_REASON_HEADER,
@@ -11,13 +10,12 @@ import {
   OUTBOX_DEFAULT_LIMIT,
   OUTBOX_MAX_LIMIT,
   PEERS_WELL_KNOWN_PATH,
-  SUBSCRIPTION_LEASE_SEC,
 } from "@openconditions/federation";
 import { RECORD_CLASSES } from "@openconditions/model";
 import { PULL_ROUTES } from "./pull-routes.js";
 
 /** HTTP method of a route in the federation service. */
-type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+type HttpMethod = "GET" | "POST";
 
 /** One OpenAPI parameter (path, query or header) on a route. */
 interface ParameterSpec {
@@ -58,7 +56,6 @@ export interface FederationRoute {
 }
 
 const JSON_MEDIA = [FEDERATION_JSON] as const;
-const SSE_MEDIA = ["text/event-stream"] as const;
 
 const NO_SCOPES: readonly string[] = Object.freeze([]);
 const PUBLIC_SECURITY = Object.freeze([Object.freeze({})]);
@@ -154,83 +151,6 @@ const OUTBOX_QUERY_PARAMETERS: readonly ParameterSpec[] = [
   ...RECORD_FILTER_QUERY_PARAMETERS,
 ];
 
-const NON_EMPTY_TRIMMED_STRING_SCHEMA = Object.freeze({
-  type: "string",
-  minLength: 1,
-  pattern: "\\S",
-});
-
-const NON_EMPTY_STRING_LIST = Object.freeze({
-  type: "array",
-  minItems: 1,
-  items: NON_EMPTY_TRIMMED_STRING_SCHEMA,
-});
-
-const BOUNDED_FILTER_CONSTRAINT: Record<string, unknown> = {
-  anyOf: [
-    { required: ["bbox"] },
-    { required: ["kinds"] },
-    { required: ["domains"] },
-    { required: ["privacyClasses"] },
-    { required: ["maxAgeSec"] },
-  ],
-};
-
-/** Encodes `condition => consequence` in JSON Schema as `anyOf: [{ not: condition }, consequence]`. */
-function schemaImplies(
-  condition: Record<string, unknown>,
-  consequence: Record<string, unknown>,
-): Record<string, unknown> {
-  return {
-    anyOf: [{ not: condition }, consequence],
-  };
-}
-
-const SUBSCRIPTION_FILTER_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    bbox: {
-      type: "array",
-      prefixItems: [
-        { type: "number", minimum: -180, maximum: 180 },
-        { type: "number", minimum: -90, maximum: 90 },
-        { type: "number", minimum: -180, maximum: 180 },
-        { type: "number", minimum: -90, maximum: 90 },
-      ],
-      items: false,
-      minItems: 4,
-      maxItems: 4,
-      description:
-        "[west, south, east, north] in WGS84 degrees; requires west < east and south < north.",
-    },
-    classes: {
-      type: "array",
-      minItems: 1,
-      items: { type: "string", enum: [...EVENT_CLASSES] },
-      description: "Non-empty record class allow-list. Readings have no events to push.",
-    },
-    kinds: NON_EMPTY_STRING_LIST,
-    domains: NON_EMPTY_STRING_LIST,
-    privacyClasses: NON_EMPTY_STRING_LIST,
-    minEvidenceTier: { type: "string", enum: [...EVIDENCE_TIERS] },
-    maxAgeSec: {
-      type: "number",
-      exclusiveMinimum: 0,
-      description:
-        "Finite number strictly greater than 0: drop records last stated more than this many seconds ago.",
-    },
-  },
-};
-
-const SUBSCRIPTION_ID_PARAM: ParameterSpec = {
-  name: "id",
-  in: "path",
-  required: true,
-  description: "Subscription id owned by the authenticated peer.",
-  schema: { type: "string", minLength: 1 },
-};
-
 const PEER_AUTH_401: ResponseSpec = {
   description: `Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (\`${FEDERATION_REASON_HEADER}\` names the failure reason)`,
   mediaTypes: JSON_MEDIA,
@@ -238,11 +158,6 @@ const PEER_AUTH_401: ResponseSpec = {
 
 const PEER_BLOCKED_OR_MTLS_403: ResponseSpec = {
   description: `Peer is on the operator block list (\`reason: "blocked"\`) or failed the additive per-peer mTLS check (\`${FEDERATION_REASON_HEADER}\`)`,
-  mediaTypes: JSON_MEDIA,
-};
-
-const PEER_OWNERSHIP_OR_GATE_403: ResponseSpec = {
-  description: `Peer is blocked, failed the additive per-peer mTLS check (\`${FEDERATION_REASON_HEADER}\`), or the subscription belongs to another peer`,
   mediaTypes: JSON_MEDIA,
 };
 
@@ -413,7 +328,7 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     path: PEERS_WELL_KNOWN_PATH,
     operationId: "listPeers",
     summary:
-      "Public metadata of this instance's declared peers (`{ peers }`), omitting private `subscribe`, `receive` and `offer` directives.",
+      "Public metadata of this instance's declared peers (`{ peers }`), omitting the private `receive` and `offer` directives.",
     security: PUBLIC_SECURITY,
     responses: {
       "200": {
@@ -471,360 +386,6 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     },
   },
   ...PULL_ROUTE_SPECS,
-  {
-    method: "POST",
-    path: "/peer/inbox",
-    operationId: "deliverInboxPage",
-    summary:
-      "Signed webhook delivery target (the federation trust boundary). " +
-      "Requires an RFC-9421-signed `OrderedCollectionPage` of outbox entries from a pinned peer whose capabilities have been verified. " +
-      "Each entry lands under the grants this instance holds of the peer; one no grant covers is dropped. " +
-      "Malformed or unauthorized individual items are skipped and reported, never blocking the rest.",
-    security: PEER_SECURITY,
-    requestBody: {
-      description:
-        "Signed `OrderedCollectionPage` of federation outbox entries (`orderedItems` array), covered by `Content-Digest` and RFC 9421 `Signature`.",
-      required: true,
-      mediaType: FEDERATION_JSON,
-      schema: {
-        type: "object",
-        required: ["orderedItems"],
-        properties: {
-          type: { type: "string" },
-          epoch: { type: "string" },
-          highWaterMark: COMPOSITE_CURSOR_SCHEMA,
-          gap: {
-            type: "object",
-            description:
-              "Reset this subscription after processing orderedItems and before acknowledging the page.",
-            required: ["reason", "reset"],
-            properties: {
-              reason: { type: "string", enum: ["restricted", "oversize", "unproven"] },
-              reset: { type: "boolean", enum: [true] },
-              classes: {
-                type: "array",
-                minItems: 1,
-                items: { type: "string", enum: ["situation", "feature", "offer"] },
-                description: "The webhook subscription's class filter, if set.",
-              },
-            },
-          },
-          orderedItems: {
-            type: "array",
-            items: { type: "object" },
-            description: "Outbox entries delivered from the peer.",
-          },
-        },
-      },
-    },
-    responses: {
-      "200": {
-        description: "What became of the page (`{ landed, unused, skipped }`)",
-        mediaTypes: JSON_MEDIA,
-      },
-      "400": {
-        description: "Invalid JSON, missing `orderedItems` array, or malformed page structure",
-        mediaTypes: JSON_MEDIA,
-      },
-      "401": PEER_AUTH_401,
-      "403": PEER_BLOCKED_OR_MTLS_403,
-      "404": DISABLED_404,
-      "429": {
-        description: `Inbox rate limit exceeded (\`Retry-After\`, \`${FEDERATION_REASON_HEADER}: rate-limited\`)`,
-        mediaTypes: JSON_MEDIA,
-      },
-      "503": {
-        description: `Peer capabilities not yet verified against its Actor document (\`Retry-After: 60\`, \`${FEDERATION_REASON_HEADER}: capabilities-unknown\`)`,
-        mediaTypes: JSON_MEDIA,
-      },
-    },
-  },
-  {
-    method: "POST",
-    path: "/peer/subscriptions",
-    operationId: "createSubscription",
-    summary:
-      `Creates a peer subscription with a ${SUBSCRIPTION_LEASE_SEC}-second lease (renewed by PATCH). ` +
-      "Push modes (`webhook`, `sse`) require a narrow filter (no firehose), readings cannot be subscribed to, and `webhook` requires a public HTTPS `inboxUrl`.",
-    security: PEER_SECURITY,
-    requestBody: {
-      description: "Subscription filter, delivery mode and optional webhook target.",
-      required: true,
-      mediaType: FEDERATION_JSON,
-      schema: {
-        type: "object",
-        properties: {
-          filter: SUBSCRIPTION_FILTER_SCHEMA,
-          deliveryMode: {
-            type: "string",
-            enum: [...DELIVERY_MODES],
-            default: "pull",
-            description: "Delivery mode: `pull`, `webhook` or `sse` (default `pull`).",
-          },
-          inboxUrl: {
-            type: "string",
-            minLength: 1,
-            format: "uri",
-            description:
-              "Public HTTPS webhook inbox URL (required for `webhook` delivery mode; plain HTTP is permitted only on the subscribing peer's own allowed private host).",
-          },
-          priorityOnly: {
-            type: "boolean",
-            default: true,
-            description:
-              "When true (default), the push channel delivers priority entries (closures, incidents and all deletes) only.",
-          },
-        },
-        allOf: [
-          schemaImplies(
-            {
-              type: "object",
-              required: ["deliveryMode"],
-              properties: {
-                deliveryMode: { const: "webhook" },
-              },
-            },
-            {
-              required: ["filter", "inboxUrl"],
-              properties: {
-                filter: BOUNDED_FILTER_CONSTRAINT,
-                inboxUrl: { type: "string", minLength: 1 },
-              },
-            },
-          ),
-          schemaImplies(
-            {
-              type: "object",
-              required: ["deliveryMode"],
-              properties: {
-                deliveryMode: { const: "sse" },
-              },
-            },
-            {
-              required: ["filter"],
-              properties: {
-                filter: BOUNDED_FILTER_CONSTRAINT,
-              },
-            },
-          ),
-        ],
-      },
-    },
-    responses: {
-      "201": {
-        description: "Created subscription with lease `expiresAt`",
-        mediaTypes: JSON_MEDIA,
-      },
-      "400": {
-        description: "Request body is not a valid JSON object",
-        mediaTypes: JSON_MEDIA,
-      },
-      "401": PEER_AUTH_401,
-      "403": PEER_BLOCKED_OR_MTLS_403,
-      "404": DISABLED_404,
-      "409": {
-        description:
-          "Peer already holds a subscription with this delivery target (`{ error, existingId }`)",
-        mediaTypes: JSON_MEDIA,
-      },
-      "422": {
-        description:
-          "Invalid delivery mode, invalid or over-broad filter (with optional `recommended` narrower filter), or missing/non-public `inboxUrl`",
-        mediaTypes: JSON_MEDIA,
-      },
-    },
-  },
-  {
-    method: "GET",
-    path: "/peer/subscriptions",
-    operationId: "listSubscriptions",
-    summary:
-      "Lists all active (unexpired) subscriptions owned by the authenticated peer (`{ subscriptions }`).",
-    security: PEER_SECURITY,
-    responses: {
-      "200": {
-        description: "Peer's active subscriptions (`{ subscriptions }`)",
-        mediaTypes: JSON_MEDIA,
-      },
-      "401": PEER_AUTH_401,
-      "403": PEER_BLOCKED_OR_MTLS_403,
-      "404": DISABLED_404,
-    },
-  },
-  {
-    method: "GET",
-    path: "/peer/subscriptions/{id}",
-    operationId: "getSubscription",
-    summary: "Reads a single unexpired subscription owned by the authenticated peer.",
-    security: PEER_SECURITY,
-    parameters: [SUBSCRIPTION_ID_PARAM],
-    responses: {
-      "200": {
-        description: "Subscription record",
-        mediaTypes: JSON_MEDIA,
-      },
-      "401": PEER_AUTH_401,
-      "403": PEER_OWNERSHIP_OR_GATE_403,
-      "404": {
-        description: "Subscription not found, lease expired, or federation disabled",
-        mediaTypes: JSON_MEDIA,
-      },
-    },
-  },
-  {
-    method: "PATCH",
-    path: "/peer/subscriptions/{id}",
-    operationId: "updateSubscription",
-    summary:
-      "Updates a peer-owned subscription's filter, delivery mode, `inboxUrl` or `priorityOnly` flag and renews its lease (`expiresAt`).",
-    security: PEER_SECURITY,
-    parameters: [SUBSCRIPTION_ID_PARAM],
-    requestBody: {
-      description: "Fields to update on the subscription.",
-      required: true,
-      mediaType: FEDERATION_JSON,
-      schema: {
-        type: "object",
-        properties: {
-          filter: SUBSCRIPTION_FILTER_SCHEMA,
-          deliveryMode: { type: "string", enum: [...DELIVERY_MODES] },
-          inboxUrl: { type: ["string", "null"], format: "uri" },
-          priorityOnly: { type: "boolean" },
-        },
-        allOf: [
-          schemaImplies(
-            {
-              type: "object",
-              required: ["deliveryMode", "filter"],
-              properties: {
-                deliveryMode: { enum: ["webhook", "sse"] },
-              },
-            },
-            {
-              properties: {
-                filter: BOUNDED_FILTER_CONSTRAINT,
-              },
-            },
-          ),
-          schemaImplies(
-            {
-              type: "object",
-              required: ["deliveryMode", "inboxUrl"],
-              properties: {
-                deliveryMode: { const: "webhook" },
-              },
-            },
-            {
-              properties: {
-                inboxUrl: { type: "string", minLength: 1, format: "uri" },
-              },
-            },
-          ),
-        ],
-      },
-    },
-    responses: {
-      "200": {
-        description: "Updated subscription with renewed lease",
-        mediaTypes: JSON_MEDIA,
-      },
-      "400": {
-        description: "Request body is not a valid JSON object",
-        mediaTypes: JSON_MEDIA,
-      },
-      "401": PEER_AUTH_401,
-      "403": PEER_OWNERSHIP_OR_GATE_403,
-      "404": {
-        description: "Subscription not found, lease expired, or federation disabled",
-        mediaTypes: JSON_MEDIA,
-      },
-      "409": {
-        description:
-          "Peer already holds another subscription with this delivery target (`{ error, existingId }`)",
-        mediaTypes: JSON_MEDIA,
-      },
-      "422": {
-        description:
-          "Invalid delivery mode, invalid or over-broad filter, or missing/non-public `inboxUrl`",
-        mediaTypes: JSON_MEDIA,
-      },
-    },
-  },
-  {
-    method: "DELETE",
-    path: "/peer/subscriptions/{id}",
-    operationId: "deleteSubscription",
-    summary: "Deletes a peer-owned subscription.",
-    security: PEER_SECURITY,
-    parameters: [SUBSCRIPTION_ID_PARAM],
-    responses: {
-      "204": {
-        description: "Subscription deleted",
-      },
-      "401": PEER_AUTH_401,
-      "403": PEER_OWNERSHIP_OR_GATE_403,
-      "404": {
-        description: "Subscription not found, lease expired, or federation disabled",
-        mediaTypes: JSON_MEDIA,
-      },
-    },
-  },
-  {
-    method: "GET",
-    path: "/peer/stream",
-    operationId: "streamSubscription",
-    summary:
-      "Authenticated Server-Sent Events (SSE) live channel scoped to an existing peer-owned subscription (inheriting its validated filter, `priorityOnly` flag and the peer's trust-tier time floor). " +
-      "Emits an initial `event: journal` naming `{ epoch, cursor, cursorAhead? }`, followed by `event: record` or `event: gap` frames (each carrying the composite `(txid, seq)` cursor as `id`) and periodic `: ping` heartbeats. " +
-      "Reconnects resume after `after` (or `Last-Event-ID`).",
-    security: PEER_SECURITY,
-    parameters: [
-      {
-        name: "subscriptionId",
-        in: "query",
-        required: true,
-        description:
-          "Id of an unexpired subscription owned by the authenticated peer with a bounded push filter.",
-        schema: { type: "string", minLength: 1 },
-      },
-      {
-        name: "after",
-        in: "query",
-        required: false,
-        description:
-          'Composite `"<txid>.<seq>"` cursor to resume after (takes precedence over `Last-Event-ID` and the subscription\'s stored cursor).',
-        schema: COMPOSITE_CURSOR_SCHEMA,
-      },
-      {
-        name: "Last-Event-ID",
-        in: "header",
-        required: false,
-        description:
-          'Composite `"<txid>.<seq>"` cursor sent by EventSource reconnects when `after` is omitted.',
-        schema: COMPOSITE_CURSOR_SCHEMA,
-      },
-    ],
-    responses: {
-      "200": {
-        description: "SSE stream (`event: journal`, `event: record`, `event: gap`)",
-        mediaTypes: SSE_MEDIA,
-      },
-      "400": {
-        description: "Missing `subscriptionId` or malformed `after`/`Last-Event-ID` cursor",
-        mediaTypes: JSON_MEDIA,
-      },
-      "401": PEER_AUTH_401,
-      "403": PEER_OWNERSHIP_OR_GATE_403,
-      "404": {
-        description: "Subscription not found, lease expired, or federation disabled",
-        mediaTypes: JSON_MEDIA,
-      },
-      "422": {
-        description: "The subscription filter is invalid or too broad for push",
-        mediaTypes: JSON_MEDIA,
-      },
-    },
-  },
 ];
 
 function serializeResponses(
@@ -853,8 +414,7 @@ function serializeResponses(
 
 /**
  * The OpenAPI 3.1 document of the OpenConditions federation service:
- * instance discovery, the public outbox, what peers pull under their grants,
- * and the push: signed webhook inbox, subscriptions and SSE live stream.
+ * instance discovery, the public outbox and what peers pull under their grants.
  */
 export function openApiDocument() {
   const paths: Record<string, Record<string, unknown>> = {};
@@ -893,7 +453,7 @@ export function openApiDocument() {
       version: API_VERSION,
       description:
         "Instance-to-instance federation over OpenConditions model records: public identity discovery (`/.well-known/openconditions/*`), " +
-        "the public outbox, signed pulls of what holds now, of ordered events and of erasures under a grant, signed webhook delivery, peer subscriptions and SSE streaming. " +
+        "the public outbox, and signed pulls of what holds now, of ordered events and of erasures under a grant. " +
         "Federation is opt-in (`OPENCONDITIONS_FEDERATION_ENABLED=true`): when disabled, `GET /status` reports `federation: false` and federation endpoints answer 404. " +
         "All peer endpoints verify RFC 9421 HTTP Message Signatures tagged `" +
         FEDERATION_TAG +

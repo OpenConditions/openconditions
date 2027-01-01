@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   type ActorConfig,
   buildActorDocument,
-  DELIVERY_MODES,
   FEDERATION_JSON,
   generateInstanceKey,
   parseActorConfig,
@@ -38,10 +37,7 @@ describe("buildActorDocument", () => {
     expect(doc.operator).toBe("Example Mobility Foundation");
     expect(doc.jurisdiction).toBe("NL");
     expect(doc.outbox).toBe("https://conditions.example.org/peer/outbox");
-    expect(doc.inbox).toBe("https://conditions.example.org/peer/inbox");
-    expect(doc.subscriptions).toBe("https://conditions.example.org/peer/subscriptions");
     expect(doc.pull).toBe("https://conditions.example.org/peer");
-    expect(doc.stream).toBe("https://conditions.example.org/peer/stream");
     expect(doc.coverage).toEqual({ iso3166: ["NL"], bbox: [3.3, 50.7, 7.2, 53.6] });
     expect(doc.capabilities.protocolVersion).toBe("0.4");
     expect(doc.license).toBe("ODbL-1.0");
@@ -49,18 +45,18 @@ describe("buildActorDocument", () => {
     expect(doc.trustAnchor).toEqual([]);
   });
 
-  it("advertises exactly the outbox, inbox, subscriptions, pull and stream endpoints", async () => {
+  it("advertises exactly the outbox and pull endpoints", async () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);
     const endpoints = Object.entries(doc)
       .filter(([, value]) => typeof value === "string" && /\/peer(?:\/|$)/.test(value))
       .map(([field]) => field)
       .sort();
-    expect(endpoints).toEqual(["inbox", "outbox", "pull", "stream", "subscriptions"]);
+    expect(endpoints).toEqual(["outbox", "pull"]);
     expect("supportedTypes" in doc).toBe(false);
   });
 
-  it("advertises what the build does: its wire format, delivery modes and filter keys", async () => {
+  it("advertises what the build does: its wire format and the filter keys of its outbox", async () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);
     expect(doc.capabilities).toEqual({
@@ -68,8 +64,7 @@ describe("buildActorDocument", () => {
       convergenceBound: 300,
       schemaVersions: VERSIONS,
       wireFormats: [FEDERATION_JSON],
-      deliveryModes: ["pull", "webhook", "sse"],
-      subscriptionFilters: [
+      outboxFilters: [
         "bbox",
         "classes",
         "kinds",
@@ -79,8 +74,7 @@ describe("buildActorDocument", () => {
         "maxAgeSec",
       ],
     });
-    expect(doc.capabilities.deliveryModes).toEqual([...DELIVERY_MODES]);
-    expect(doc.capabilities.subscriptionFilters).toEqual([...RECORD_FILTER_KEYS]);
+    expect(doc.capabilities.outboxFilters).toEqual([...RECORD_FILTER_KEYS]);
     expect("maxEventRate" in doc.capabilities).toBe(false);
     expect("mtlsRequired" in doc.capabilities).toBe(false);
   });
@@ -212,7 +206,7 @@ describe("parseActorConfig", () => {
     const cfg = config();
     const configured = (extra: Record<string, unknown>) =>
       parseActorConfig({ ...cfg, capabilities: { ...cfg.capabilities, ...extra } });
-    for (const field of ["wireFormats", "deliveryModes", "subscriptionFilters"]) {
+    for (const field of ["wireFormats", "outboxFilters"]) {
       expect(() => configured({ [field]: [] })).toThrow(
         new RegExp(`capabilities\\.${field} is advertised from the build, not configured`),
       );

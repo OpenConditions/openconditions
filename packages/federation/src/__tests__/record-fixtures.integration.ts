@@ -147,14 +147,6 @@ export async function journalFrontier(sql: postgres.Sql): Promise<OutboxCursor> 
   return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
 
-/** Adds a subscription to everything. */
-export async function subscribe(sql: postgres.Sql, id: string) {
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, filter, delivery_mode, created_at, updated_at)
-    VALUES (${id}, ${`peer-${id}`}, '{}', 'pull', now(), now())`;
-}
-
 const provenance = (sourceId: string, recordId: string) => ({
   origin: "feed",
   sourceId,

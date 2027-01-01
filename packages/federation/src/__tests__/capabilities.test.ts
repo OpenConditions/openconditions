@@ -10,7 +10,6 @@ function caps(overrides: Partial<NegotiableCapabilities> = {}): NegotiableCapabi
     protocolVersion: "1.0",
     schemaVersions: ["kernel@1.0", "situation/incident@1.0"],
     wireFormats: ["application/json"],
-    deliveryModes: ["pull", "webhook"],
     convergenceBound: 300,
     ...overrides,
   };
@@ -32,7 +31,7 @@ describe("negotiateCapabilities", () => {
     expect(negotiated.protocolVersion).toBe("0.1");
   });
 
-  it("shares the schemas both run at one major, and intersects wireFormats and deliveryModes", () => {
+  it("shares the schemas both run at one major, and intersects wireFormats", () => {
     const local = caps({
       schemaVersions: [
         "kernel@1.0",
@@ -41,7 +40,6 @@ describe("negotiateCapabilities", () => {
         "situation/closure@1.0",
       ],
       wireFormats: ["application/json", "application/cbor"],
-      deliveryModes: ["pull", "webhook", "sse", "pull"],
     });
     const peer = caps({
       schemaVersions: [
@@ -51,12 +49,10 @@ describe("negotiateCapabilities", () => {
         "situation/alert@1.0",
       ],
       wireFormats: ["application/cbor"],
-      deliveryModes: ["sse", "pull"],
     });
     const negotiated = negotiateCapabilities(local, peer);
     expect(negotiated.schemaVersions).toEqual(["kernel@1", "situation/incident@1"]);
     expect(negotiated.wireFormats).toEqual(["application/cbor"]);
-    expect(negotiated.deliveryModes).toEqual(["pull", "sse"]);
   });
 
   it("takes the MAX (looser) convergenceBound both can meet", () => {
@@ -82,14 +78,6 @@ describe("negotiateCapabilities", () => {
     const peer = caps({ wireFormats: ["application/cbor"] });
     expect(() => negotiateCapabilities(local, peer)).toThrow(CapabilityNegotiationError);
     expect(() => negotiateCapabilities(local, peer)).toThrow(/no common wire format/);
-  });
-
-  it("agrees with no delivery mode in common: the subscriber asks for none the peer lacks", () => {
-    const negotiated = negotiateCapabilities(
-      caps({ deliveryModes: ["webhook"] }),
-      caps({ deliveryModes: ["pull"] }),
-    );
-    expect(negotiated.deliveryModes).toEqual([]);
   });
 
   it("compares versions numerically, not lexically (10 > 9)", () => {

@@ -24,7 +24,6 @@ import {
   createInMemoryRateLimiter,
   disposeBatch,
   ensureJournalEpoch,
-  expireSubscriptions,
   InMemoryNonceStore,
   type JournalLagWatch,
   journalLagNotice,
@@ -37,7 +36,6 @@ import {
   readJournalLag,
   reclaimReceived,
   reconcileGrants,
-  runWebhookDeliveryCycle,
   suspectedOverlaps,
 } from "@openconditions/federation";
 import { guardedFetch, requireCredential } from "@openconditions/ingest-framework";
@@ -48,7 +46,6 @@ import { resolveFederationSettings } from "./config.js";
 import { federationPoolOptions, pullPools } from "./db.js";
 import { disableExchange } from "./disable-exchange.js";
 import { implausibleGeometry } from "./geometry.js";
-import { outboxFloorIso } from "./outbox-window.js";
 import { PeerBook } from "./peer-book.js";
 import { peerFetch } from "./peer-egress.js";
 import { PeerPull } from "./peer-pull.js";
@@ -59,7 +56,6 @@ import { scheduleDataPull } from "./pull-timer.js";
 import { REGISTRY_RETRY_MS, RegistryDiscovery } from "./registry.js";
 import { build } from "./server.js";
 import { noteSettings } from "./settings-note.js";
-import { warnWithheld } from "./withheld.js";
 
 /** How many days before the registry's trusted root expires each sync warns about it. */
 const REGISTRY_ROOT_WARN_DAYS = 30;
@@ -67,13 +63,10 @@ const REGISTRY_ROOT_WARN_DAYS = 30;
 const PORT = parseInt(process.env["PORT"] || "4300", 10);
 const HOST = process.env["HOST"] || "0.0.0.0";
 
-/** How often the webhook push cron drains active webhook subscriptions. */
-const WEBHOOK_CYCLE_MS = 5_000;
-
 /** How often the transaction id the database has reached is noted. */
 const SEEN_XID_CYCLE_MS = 24 * 60 * 60 * 1000;
 
-/** How often each pinned peer's capabilities are re-verified and its subscriptions mended. */
+/** How often each pinned peer's capabilities are verified again. */
 const CAPABILITIES_CYCLE_MS = 60 * 60 * 1000;
 /** The first wait before peer upkeep that left a peer unverified is tried again. */
 const UPKEEP_RETRY_MS = 60 * 1000;
@@ -87,9 +80,6 @@ const RECLAIM_CYCLE_MS = 5 * 60 * 1000;
 
 /** How often the journal's fence lag is checked against the convergence bound. */
 const LAG_CYCLE_MS = 60_000;
-
-/** How often subscriptions whose lease ran out are deleted. */
-const EXPIRY_CYCLE_MS = 60 * 60 * 1000;
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
@@ -159,7 +149,7 @@ async function boot() {
   // All periodic and retry timers are owned by one scheduler closed in `close()`.
   const scheduler = createManagedScheduler();
 
-  // An erasure can outlive a subscription or the service that received it.
+  // An erasure can outlive the grant or the service that received it.
   // Resume promptly, including while exchange is disabled. Never occupy
   // the connection reserved for controls.
   scheduler.every("peer-erasures", 1000, async (signal) => {
@@ -221,8 +211,7 @@ async function boot() {
     scheduler.every("key", KEY_CYCLE_MS, maintainKey);
   }
 
-  // One per-peer limiter for what peers ask of this instance: their pushes to
-  // the inbox and their journal reads. This instance's own pull is not metered.
+  // One per-peer limiter for what peers ask of this instance. Its own pull is not metered.
   const rateLimiter = createInMemoryRateLimiter();
   const peers = await PeerBook.load(sql, settings.peers);
   // Pages never take the last two connections: a check, an erasure and a
@@ -235,52 +224,6 @@ async function boot() {
     pagesAtOnce: Math.max(1, sql.options.max - 2),
   });
 
-  // Webhook push cron: brings a change sooner than the pull. Egress is SSRF-guarded
-  // (peerFetch), and a run only advances a subscription's cursor on a 2xx. What
-  // a dropped push carried, the pull brings.
-  if (settings.enabled) {
-    const partOf = `${settings.actor.baseUrl}/peer/outbox`;
-    const egress = peerFetch(settings);
-    // A subscriber is pushed its pinned tier's window, as it is served
-    // everywhere else, and nothing once it is no longer pinned.
-    const floorFor = (peerId: string) => {
-      const tier = peers.find(peerId)?.trustTier;
-      return tier === undefined ? null : outboxFloorIso(tier, new Date().toISOString());
-    };
-    // An inbox that asked to retry later is left alone that long.
-    const backoff = new Map<string, number>();
-    // Cycles may overlap, so an inbox that does not answer delays no other peer;
-    // no peer is ever in two of them, so none can regress its own cursor or
-    // failure counter.
-    const busy = new Set<string>();
-    const runCycle = async () => {
-      try {
-        const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
-        if (!signingKey) return;
-        const pushed = await runWebhookDeliveryCycle(sql, {
-          signingKey,
-          fetchImpl: egress,
-          partOf,
-          floorFor,
-          findPeer: (id) => peers.find(id),
-          backoff,
-          busy,
-        });
-        warnWithheld(pushed.withheld);
-        for (const { subscriptionId, peerId, httpStatus } of pushed.disabled) {
-          coreLog.warn(
-            `[federation-api] push to ${peerId} disabled after repeated failures ` +
-              `(subscription ${subscriptionId}, last answer ${httpStatus ?? "none"}): ` +
-              "it stays off until the peer mends its subscription; what it pulls is unaffected",
-          );
-        }
-      } catch (err) {
-        coreLog.error("[federation-api] webhook cycle failed:", err);
-      }
-    };
-    scheduler.every("webhook", WEBHOOK_CYCLE_MS, runCycle, { singleFlight: false });
-  }
-
   // How far the transaction ids got, noted at boot and daily, so the next boot
   // can tell they went back.
   const noteSeenXid = async () => {
@@ -292,27 +235,6 @@ async function boot() {
   };
   void noteSeenXid();
   scheduler.every("seen-xid", SEEN_XID_CYCLE_MS, noteSeenXid);
-
-  // Lease expiry: a subscription its peer stopped renewing is deleted, at boot
-  // and hourly, so this instance stops delivering to a peer that went away.
-  // Single-flight.
-  let expiryRunning = false;
-  const runExpiry = async () => {
-    if (scheduler.isClosed || expiryRunning) return;
-    expiryRunning = true;
-    try {
-      const expired = await expireSubscriptions(sql, new Date().toISOString());
-      for (const { id, peerId } of expired) {
-        coreLog.info(`[federation-api] subscription ${id} of ${peerId} expired: not renewed`);
-      }
-    } catch (err) {
-      coreLog.error("[federation-api] subscription expiry failed:", err);
-    } finally {
-      expiryRunning = false;
-    }
-  };
-  void runExpiry();
-  scheduler.every("expiry", EXPIRY_CYCLE_MS, runExpiry);
 
   // Lag check: the journal's fence holds back every committed entry while an
   // older write transaction is open anywhere on the server. Warns while that
@@ -354,12 +276,10 @@ async function boot() {
 
   // Peer upkeep: what each pinned peer's actor document advertises, verified
   // against its pin and negotiated, at boot and hourly after. Its records are
-  // admitted against them; a peer not yet verified is asked to retry its
-  // inbox delivery. A peer this instance subscribes to is kept pushing to its
-  // inbox: a subscription missing, changed or disabled there is mended. A run
-  // in which a peer could not be verified or a subscription not kept is tried
-  // again after a minute, then after twice as long each time up to the hour,
-  // so a peer that was down at boot is not left unverified for an hour.
+  // admitted against them, and nothing is asked of a peer before. A run in
+  // which a peer could not be verified is tried again after a minute, then
+  // after twice as long each time up to the hour, so a peer that was down at
+  // boot is not left unverified for an hour.
   if (settings.enabled) {
     const egress = peerFetch(settings);
     let upkeepRunning = false;
@@ -373,19 +293,12 @@ async function boot() {
           fetchImpl: egress,
           now: new Date().toISOString(),
         });
-        complete = results.every((r) => r.capabilities.ok && r.subscription?.ok !== false);
-        for (const { peer, capabilities, subscription } of results) {
+        complete = results.every((r) => r.capabilities.ok);
+        for (const { peer, capabilities } of results) {
           if (!capabilities.ok) {
             coreLog.warn(
               `[federation-api] capabilities of ${peer} not refreshed: ${capabilities.reason}`,
             );
-          }
-          if (subscription !== undefined && !subscription.ok) {
-            coreLog.warn(
-              `[federation-api] subscription at ${peer} not kept: ${subscription.reason}`,
-            );
-          } else if (subscription?.ok && subscription.status !== "unchanged") {
-            coreLog.info(`[federation-api] subscription at ${peer} ${subscription.status}`);
           }
         }
       } catch (err) {

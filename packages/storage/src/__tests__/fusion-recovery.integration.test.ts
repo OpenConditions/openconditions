@@ -52,7 +52,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.feature, conditions.feature_canonical, conditions.observation_latest,
     conditions.observation, conditions.source, conditions.source_status, conditions.federation_outbox,
-    conditions.report_evidence, conditions.sub_claim, conditions.federation_subscription CASCADE`;
+    conditions.report_evidence, conditions.sub_claim CASCADE`;
   await seedSources(sql, { [source]: "authoritative" });
   const result = await writeSnapshot(sql, source, drafts, ctx);
   expect(result.rejected).toEqual([]);

@@ -18,8 +18,7 @@ const sec = (n: number) => NOW + n * 1000;
 
 /**
  * A deterministic model of the longest delay, with assumed round trips. It
- * rules schedules out. It is no measurement, and passing it does not pass the
- * latency gate on retiring the push.
+ * rules schedules out. It is no measurement.
  */
 describe("the latency model of a source polled every 120 s whose records stand 180 s", () => {
   const margin = 180 - 120;

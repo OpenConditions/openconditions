@@ -73,8 +73,7 @@ export const EVERY_SOURCE = "*";
 /**
  * The record classes whose changes this instance journals, as the operator
  * configured them (`OPENCONDITIONS_EVENT_CLASSES`): a class of one source, or of
- * all of them (`*`). Read by every publishing transaction; no subscription
- * changes it.
+ * all of them (`*`). Read by every publishing transaction.
  */
 export const eventPublication = conditionsSchema.table(
   "event_publication",

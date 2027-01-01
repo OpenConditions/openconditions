@@ -24,7 +24,6 @@ import {
   controlsRequest,
   landControlsPage,
   landEventsPage,
-  landPushedPage,
   nextPageRequest,
   switchAuthority,
 } from "../receive/index.js";
@@ -206,11 +205,6 @@ function pair(selections: Selection[]) {
     await compare(label);
     return page;
   };
-  const push = async (label: string, message: Rec) => {
-    expect(await landPushedPage(ctx, A, message), label).toMatchObject({ skipped: [] });
-    client.pushed(message, clock.now);
-    await compare(label);
-  };
   return {
     exchange,
     client,
@@ -218,7 +212,6 @@ function pair(selections: Selection[]) {
     page,
     history,
     controls,
-    push,
     ask: (label: string, wanted = selections) =>
       answer(label, client.askForGrants(wanted), () => exchange.ask(wanted)),
     check: (label: string) => answer(label, client.check(), () => exchange.check()),
@@ -240,22 +233,6 @@ const erase = (local: string) =>
     { class: "situation", id: `oc:situation:${EVENTS}:${local}` },
     { registry, instanceId: A, now: clock.advance(1) },
   );
-/** Entries of the publisher's journal, as a webhook pushes them. */
-const entries = async (operation: string, ...names: string[]): Promise<Rec> => {
-  const rows = await a.sql<Rec[]>`
-    SELECT o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch", o.version::int AS version,
-           o.ordinal, o.position::int AS position, o.operation, o.record_class AS "recordClass",
-           o.record_id AS "recordId", o.snapshot AS record, o.tombstone_reason AS reason
-      FROM conditions.federation_outbox o JOIN conditions.source_publication p USING (source_id)
-     WHERE o.operation = ${operation}
-       AND o.record_id = ANY(${names.map((name) => `oc:situation:${EVENTS}:${name}`)}::text[])
-     ORDER BY o.version, o.ordinal`;
-  expect(rows).toHaveLength(names.length);
-  const orderedItems = rows.map((row) =>
-    Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)),
-  );
-  return { orderedItems: JSON.parse(JSON.stringify(orderedItems)) as Rec[] };
-};
 const local = (id: string) => id.split(":").at(-1);
 const historyOf = (client: Subscriber) =>
   client.events(clock.now).map((e) => [e.operation, local(e.id)]);
@@ -384,10 +361,10 @@ it("combines only same-use grants and stops a renewed speed at its fixed validit
   expect(until("display")).toEqual([]);
 });
 
-it("waits for all replacement selections and ignores a reset redelivered after repair", async () => {
+it("shows another origin once all of its selections were read", async () => {
   const broad: Selection = { source: EVENTS, coverage: { situation: "current" } };
   const narrow = { ...broad, area };
-  const { client, ask, page, push, check } = pair([broad, narrow]);
+  const { client, ask, page, check } = pair([broad, narrow]);
   const fixed = closure("fixed", START);
   const moving = closure("moving", START);
   await poll(a, EVENTS, START, { situations: [fixed, moving] });
@@ -397,49 +374,20 @@ it("waits for all replacement selections and ignores a reset redelivered after r
   const origin = () => b.sql`SELECT conditions.source_is_received(${EVENTS}) AS received`;
   client.beginHandover(EVENTS);
   await ask("replace local display");
-  await page("late broad page", broad, async (old) => {
-    const item = old.intervals
-      .flatMap((i) => i.items)
-      .find((i) => i.record["id"] === moving["id"])!;
-    await poll(a, EVENTS, clock.advance(5), {
-      situations: [fixed, closure("moving", clock.now, { lon: 6 })],
-    });
-    await push("exit before the old broad page", {
-      orderedItems: [
-        {
-          operation: "exit",
-          sourceId: EVENTS,
-          sourceEpoch: old.epoch,
-          recordClass: "situation",
-          recordId: moving["id"],
-          position: item.at,
-          version: old.version + 1,
-        },
-      ],
-    });
-    await page("narrow sibling sees only the fixed closure", narrow);
-  });
-  expect(client.holds(clock.now)).toEqual([]);
-  expect(await origin()).toEqual([{ received: false }]);
-  await check("the broad base still owes an overlap");
-  await page("the overlap completes handover", broad);
-  expect(await origin()).toEqual([{ received: true }]);
+  await page("the broad selection", broad);
   const names = () => client.holds(clock.now).map((r) => r.says);
-  expect(names()).toEqual(["fixed", "moving"]);
-  const reset = {
-    epoch: client.history!.epoch,
-    highWaterMark: "7316.44",
-    orderedItems: [],
-    gap: { reason: "restricted", reset: true, scope: "a".repeat(64), classes: ["situation"] },
-  };
-  await push("first reset", reset);
   expect(names()).toEqual([]);
-  await page("repair broad selection", broad);
-  await page("repair narrow selection", narrow);
-  await push("retry after a lost acknowledgement", reset);
+  expect(await origin()).toEqual([{ received: false }]);
+  // One leaves the narrow area before that is read.
+  await poll(a, EVENTS, clock.advance(5), {
+    situations: [fixed, closure("moving", clock.now, { lon: 6 })],
+  });
+  await page("the narrow one has only the fixed closure", narrow);
+  expect(await origin()).toEqual([{ received: true }]);
   expect(names()).toEqual(["fixed", "moving"]);
-  await push("later reset", { ...reset, highWaterMark: "7316.45" });
-  expect(names()).toEqual([]);
+  await check("the broad one is behind");
+  await page("what changed", broad);
+  expect(names()).toEqual(["fixed", "moving"]);
 });
 
 it("names a crowd report after its publisher from its creation to its end", async () => {
@@ -674,48 +622,7 @@ it("keeps the events of others that named an erased record, as a new reader is t
   expect(seen.gaps).toEqual(fresh.gaps(clock.now));
 });
 
-it("takes a pushed end at once while erasures or a walk are still to be read", async () => {
-  const selection: Selection = { source: EVENTS, coverage: { situation: "events" } };
-  const { client, ask, check, page, controls, push } = pair([selection]);
-  const names = ["one", "two", "three", "four"];
-  const some = (...wanted: string[]) => wanted.map((name) => closure(name, START));
-  const shown = () => client.holds(clock.now).map((r) => r.says);
-  await report(...some(...names));
-  await ask("four situations");
-  await page("all of them", selection);
-
-  // An erasure is announced and not read yet. Meanwhile one ends and another begins.
-  await erase("one");
-  await check("an erasure is waiting");
-  clock.advance(5);
-  await report(...some("two", "three", "five"));
-  await push("a beginning waits for it", await entries("create", "five"));
-  expect(shown()).toEqual(["four", "one", "three", "two"]);
-  await push("an end does not", await entries("delete", "four"));
-  expect(shown()).toEqual(["one", "three", "two"]);
-  await push("nor does a delayed creation undo it", await entries("create", "four"));
-  await controls("the erasure");
-  await push("still not", await entries("create", "four"));
-  expect(shown()).toEqual(["three", "two"]);
-
-  await page("the one that had to wait", selection);
-  expect(shown()).toEqual(["five", "three", "two"]);
-
-  // A walk begins after the next end and has not come to it. It may have to wait a while yet.
-  clock.advance(5);
-  const changed = (name: string) =>
-    closure(name, START, { headline: [{ lang: "en", text: `${name}, changed` }] });
-  await report(changed("two"), changed("three"));
-  await page("the first page", selection, undefined, { items: 1, more: true });
-  expect(shown()).toEqual(["five", "three", "two, changed"]);
-  await push("the end that it will cover", await entries("delete", "five"));
-  expect(shown()).toEqual(["three", "two, changed"]);
-  await page("the rest", selection);
-  expect(shown()).toEqual(["three, changed", "two, changed"]);
-  await check("nothing is left to read");
-});
-
-it("holds shapes of every kind against the area, in a page stated whole and in a push", async () => {
+it("holds shapes of every kind against the area", async () => {
   const selection: Selection = { source: EVENTS, coverage: { situation: "events" }, area };
   const [w, s, e, n] = area as [number, number, number, number];
   const at = (type: string, coordinates: unknown) => ({
@@ -758,7 +665,7 @@ it("holds shapes of every kind against the area, in a page stated whole and in a
       .filter(([, shape]) => meetsBox(shape.location.geometry, area!))
       .map(([name]) => name)
       .sort();
-  const { client, ask, check, page, events, push } = pair([selection]);
+  const { client, ask, check, page, events } = pair([selection]);
   const names = () => client.holds(clock.now).map((r) => r.says);
   await report(...drafts());
   await ask("an area");
@@ -790,12 +697,10 @@ it("holds shapes of every kind against the area, in a page stated whole and in a
   expect(names()).toEqual(["edge"]);
   expect(historyOf(client).at(-1)).toEqual(["exit", "through"]);
 
-  // Two at once by push: the one that only surrounds the area with its box is not taken.
+  // Two at once: the one that only surrounds the area with its box is not told.
   clock.advance(60);
   await report(...drafts({ ...gone, outside: around, inside: through }));
-  await push("two new lines", await entries("create", "outside", "inside"));
-  expect(names()).toEqual(["edge", "inside"]);
-  await check("the push is ahead of the base");
-  await page("the same by a page", selection);
+  await check("two new lines");
+  await page("the one that meets it", selection);
   expect(names()).toEqual(["edge", "inside"]);
 });

@@ -27,7 +27,6 @@ const CROWD = "crowd";
 /** Weakest first. */
 const EVIDENCE = ["self_reported", "corroborated", "externally_resolved"];
 const CLASSES = ["feature", "situation", "observation", "offer"];
-const JOURNAL = ["feature", "situation", "offer"];
 const USES = ["display", "alerts", "routing"];
 /** The reasons after which nothing received under a grant is kept. */
 const DELETES = ["withdrawn", "unknown"];
@@ -131,10 +130,9 @@ interface Grant {
   missing: { class: string; at: number }[];
   /** What stands there and is too large to come. Nobody asks for it again until it is stated anew. */
   withheld: Set<string>;
-  ended: Map<string, number>;
   /** Instants in ms; null when the source is never polled, undefined before any was heard. */
   evidence?: Limits | null;
-  /** Highest version seen on a page or push, even if a walk finished behind it. */
+  /** Highest version seen on a page, even if the walk finished behind it. */
   received?: number;
   events: Event[];
   gaps: Json[];
@@ -291,33 +289,6 @@ function bodyOf(record: Json) {
   return JSON.stringify(sorted({ ...record, freshness }));
 }
 
-function resetOf(page: Json) {
-  const gap = page["gap"];
-  if (gap === undefined) return;
-  const classes = gap?.classes === undefined ? JOURNAL : gap.classes;
-  const priority = page["priorityRestricted"];
-  const cursor = page["highWaterMark"];
-  if (
-    gap?.reset !== true ||
-    !["restricted", "oversize", "unproven"].includes(gap.reason) ||
-    !/^[0-9a-f]{64}$/.test(gap.scope) ||
-    !Array.isArray(classes) ||
-    !classes.length ||
-    !classes.every((cls) => JOURNAL.includes(cls)) ||
-    (priority !== undefined && typeof priority !== "boolean") ||
-    !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(page["epoch"]) ||
-    typeof cursor !== "string" ||
-    !/^[1-9]\d{0,19}\.(0|[1-9]\d{0,15})$/.test(cursor)
-  )
-    throw new ProtocolError("invalid webhook reset");
-  const [transaction, sequence] = cursor.split(".");
-  const tx = BigInt(transaction!);
-  const seq = Number(sequence);
-  must(tx < 2n ** 64n && Number.isSafeInteger(seq), "invalid reset cursor");
-  const channel = JSON.stringify([gap.scope, !!priority, [...new Set(classes)].sort()]);
-  return { channel, classes, tx, seq };
-}
-
 export class Subscriber {
   readonly grants = new Map<string, Grant>();
   history: { epoch: string; startedAt: string } | undefined;
@@ -329,7 +300,6 @@ export class Subscriber {
   readonly #issued = new WeakMap<Json, { baseline: number; controls: number }>();
   /** How far the erasures of each grant were read when a check was sent. */
   readonly #asked = new WeakMap<Json, Map<string, number>>();
-  readonly #resets = new Map<string, { tx: bigint; seq: number }>();
   readonly #switching = new Map<string, string[]>();
   /** When each exact body or event arrived, which outlives every grant it came under. */
   readonly #arrivals = new Map<string, string[]>();
@@ -549,7 +519,6 @@ export class Subscriber {
       must(ms(history.startedAt) > ms(known.startedAt), "an installation that was replaced");
       // Nobody can tell any more what was erased of it, so nothing of it stays.
       for (const g of this.grants.values()) this.#discard(g, "epoch");
-      this.#resets.clear();
     }
     this.history = { epoch: history.epoch, startedAt: history.startedAt };
   }
@@ -559,7 +528,6 @@ export class Subscriber {
     g.state = "ended";
     g.reason = reason;
     this.#forgetHistory(g);
-    g.ended.clear();
     if (reason !== "withdrawn") {
       g.controlRevision++;
       delete g.controlsTo;
@@ -620,7 +588,6 @@ export class Subscriber {
           records: new Map(),
           missing: [],
           withheld: new Set(),
-          ended: new Map(),
           events: [],
           gaps: [],
         });
@@ -789,12 +756,17 @@ export class Subscriber {
     for (const p of [...(page["bodies"] ?? []), ...(page["gone"] ?? [])])
       g.withheld.delete(key(p.class, p.at));
     const withheld = ((page["withheld"] ?? []) as Json[]).map((p) => key(p["class"], p["at"]));
+    // What the grant does not cover is left out like what cannot be sent.
+    for (const { class: cls, items } of intervals)
+      for (const { at, record } of items) if (!this.#covers(g, record)) withheld.push(key(cls, at));
     g.missing = g.missing.filter((p) => !answered.includes(key(p.class, p.at)));
 
     for (const interval of intervals) {
       const inside = (at: number) => at > interval.after && at <= interval.through;
       const stated = new Set<number>(interval.items.map((item: Json) => item["at"]));
-      for (const item of interval.items) this.#store(g, interval.class, item, now);
+      for (const item of interval.items)
+        if (!withheld.includes(key(interval.class, item.at)))
+          this.#store(g, interval.class, item, now);
       for (const place of g.withheld) {
         const [of, at] = place.split(" ");
         const told = interval.mode === "whole" ? inside(Number(at)) : stated.has(Number(at));
@@ -864,8 +836,7 @@ export class Subscriber {
     g.state = "current";
     g.base = done.base;
     g.baseVersion = startVersion;
-    g.received = Math.max(version, g.received ?? 0);
-    for (const [place, since] of g.ended) if (since <= startVersion) g.ended.delete(place);
+    g.received = version;
     this.#settle(g.selection["source"], now);
   }
 
@@ -876,7 +847,6 @@ export class Subscriber {
     this.#own(record);
     if (
       this.#suppressed(g, place, record["id"], record) ||
-      (g.ended.get(place) ?? -1) >= item["version"] ||
       (g.records.get(place)?.version ?? -1) > item["version"]
     )
       return;
@@ -1042,7 +1012,7 @@ export class Subscriber {
     return relations.length === 0 ? rest : { ...rest, relations };
   }
 
-  /** Both channels erase the same position. Only a control page advances controlsTo. */
+  /** Two grants of one source are told of the same position. */
   #eraseAt(source: Grant, cls: string, at: number, referred: boolean) {
     const place = key(cls, at);
     const position = this.#position(source, place);
@@ -1084,56 +1054,6 @@ export class Subscriber {
       }
       g.events = g.events.filter((e) => !this.#gone(e.id, e.record));
       for (const e of g.events) if (e.record) e.record = this.#unnamed(e.record);
-    }
-  }
-
-  /** What a push brings: early word, under a grant held, of nothing that has ended. */
-  pushed(page: Json, now: string): void {
-    const reset = resetOf(page);
-    for (const entry of page["orderedItems"] as Json[]) {
-      for (const g of this.grants.values()) {
-        const { recordClass: cls, position, version, operation, recordId, record } = entry as any;
-        if (g.selection["source"] !== entry["sourceId"] || g.epoch !== entry["sourceEpoch"])
-          continue;
-        if (operation === "erase") {
-          this.#eraseAt(g, cls, position, true);
-          break;
-        }
-        if (g.state === "ended" || g.until <= ms(now)) continue;
-        if (g.selection["coverage"][cls] === undefined) continue;
-        const ends = operation === "exit" || operation === "delete" || !this.#covers(g, record);
-        // An end can name nothing that an erasure forbids, and is not sent again once it was
-        // acknowledged. It waits for no erasure, and for no walk that has not finished.
-        if (!ends && g.controls !== "clear") continue;
-        if (version <= Math.max(g.baseVersion ?? 0, ends ? 0 : (g.walk?.startVersion ?? 0)))
-          continue;
-        const place = key(cls, position);
-        const held = g.records.get(place);
-        if (ends) {
-          const through = operation === "exit" ? version - 1 : version;
-          if (operation === "exit") g.received = Math.max(version, g.received ?? 0);
-          g.ended.set(place, Math.max(through, g.ended.get(place) ?? 0));
-          if (held && held.version <= through) g.records.delete(place);
-        } else {
-          if (g.state !== "current" || (held && held.version >= version)) continue;
-          must(record.id === recordId, "another record than it names");
-          this.#store(g, cls, { at: position, version, record }, now);
-          if (g.records.get(place)?.version === version)
-            g.received = Math.max(version, g.received ?? 0);
-        }
-      }
-    }
-    if (!reset || page["epoch"] !== this.history?.epoch) return;
-    const previous = this.#resets.get(reset.channel);
-    if (
-      previous &&
-      (previous.tx > reset.tx || (previous.tx === reset.tx && previous.seq >= reset.seq))
-    )
-      return;
-    this.#resets.set(reset.channel, reset);
-    for (const g of this.grants.values()) {
-      if (g.state !== "ended" && reset.classes.some((cls) => g.selection["coverage"][cls]))
-        this.#void(g);
     }
   }
 

@@ -64,7 +64,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.ingest_role_lease, conditions.source_approval,
     conditions.source_poll_attempt, conditions.source_status, conditions.dispatch_reservation,
-    conditions.federation_outbox, conditions.federation_subscription`;
+    conditions.federation_outbox`;
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -146,11 +146,6 @@ const journalled = async (feed: CatalogFeed) =>
        WHERE record_id LIKE ${`%${feed.id}%`} ORDER BY seq`
   ).map((r) => r.operation);
 
-const subscribeAll = () => sql`
-  INSERT INTO conditions.federation_subscription
-    (id, peer_id, delivery_mode, filter, created_at, updated_at)
-  VALUES ('sub-races', 'peer-races', 'pull', ${sql.json({ sourceLiveness: true })}, now(), now())`;
-
 const deny = (feed: CatalogFeed) =>
   denySources(other, INSTANCE, {
     ids: [feed.id],
@@ -214,7 +209,6 @@ describe("a poll whose authority ends while it runs", () => {
     const feed = polledFeed("race-plain");
     await syncSources(sql, [feed]);
     await approveFeed(sql, feed);
-    await subscribeAll();
     const p = await poller(feed, () => answer(station("a")));
     expect(await p.poll(at(0))).toMatchObject({ outcome: "changed" });
     expect(await stored(feed)).toEqual(["a"]);
@@ -229,7 +223,6 @@ describe("a poll whose authority ends while it runs", () => {
     const feed = polledFeed("race-denied");
     await syncSources(sql, [feed]);
     await approveFeed(sql, feed);
-    await subscribeAll();
     const p = await poller(feed, async () => {
       await deny(feed);
       return answer(station("a"));
@@ -290,7 +283,6 @@ describe("a poll whose authority ends while it runs", () => {
     const feed = polledFeed("race-writing");
     await syncSources(sql, [feed]);
     await approveFeed(sql, feed);
-    await subscribeAll();
     const block = await other.reserve();
     await sql.unsafe(`
       CREATE FUNCTION conditions.pause_write() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -335,8 +327,7 @@ describe("a poll whose authority ends while it runs", () => {
       const feed = polledFeed(operator);
       await syncSources(sql, [feed]);
       await approveFeed(sql, feed);
-      await sql`TRUNCATE conditions.federation_outbox, conditions.federation_subscription`;
-      await subscribeAll();
+      await sql`TRUNCATE conditions.federation_outbox`;
       let conditional = false;
       const p = await poller(feed, async (init) => {
         if (new Headers(init?.headers).get("if-none-match") !== '"v1"') return answer(station("a"));

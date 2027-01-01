@@ -1,9 +1,9 @@
 /**
- * Federation of model records: the subscriber filter applied at source to every page of records before it
- * leaves the instance. Federation is always public scope: only records whose
- * licence is public leave, whatever the subscriber asks. Crowd records pass
- * once corroborated by default, and identifying ends require a prior match.
- * An erasure names a place and no record.
+ * The filter of an outbox read, applied at source to every page before it
+ * leaves the instance. The outbox is public: only records whose licence is
+ * public leave, whatever the reader asks. Crowd records pass once corroborated
+ * by default, and identifying ends require a prior match. An erasure names a
+ * place and no record.
  */
 import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
@@ -90,11 +90,10 @@ const RECORD_FILTER_KEY_SET: Record<keyof RecordFilter, true> = {
 };
 
 /**
- * The filter keys this build knows: the keys a subscription's filter may
- * hold, the filter parameters of an outbox query, and what the
- * actor document advertises as `subscriptionFilters`. Anything else is
- * refused rather than ignored, since ignoring it would send a subscriber more
- * than it asked for.
+ * The filter keys this build knows: the filter parameters of an outbox query,
+ * which the actor document advertises as `outboxFilters`. Anything else is
+ * refused rather than ignored, since ignoring it would send a reader more than
+ * it asked for.
  */
 export const RECORD_FILTER_KEYS = Object.freeze(
   Object.keys(RECORD_FILTER_KEY_SET) as (keyof RecordFilter)[],
@@ -140,7 +139,7 @@ const isCrowd = (record: FederatedRecord) =>
   record.provenance.origin === "crowd" || record.provenance.privacy.class === "crowd_pseudonym";
 
 /**
- * Applies a subscriber's filter to a page of entries. Classes, kinds and
+ * Applies a reader's filter to a page of entries. Classes, kinds and
  * domains are read from the journal columns; a record that fails any
  * constraint is dropped and leaves a gap in the sequence.
  */
@@ -185,7 +184,7 @@ export function applyRecordFilter<E extends OutboxEntry>(
     ) {
       continue;
     }
-    // Federation is always public scope: no subscriber can ask for more.
+    // The outbox is public: no reader can ask for more.
     const [exported] = publicRecords([record]);
     if (exported === undefined) continue;
     out.push({ ...entry, record: exported } as E);

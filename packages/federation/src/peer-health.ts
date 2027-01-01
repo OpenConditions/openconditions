@@ -76,8 +76,7 @@ export async function getPeerHealth(sql: Sql, peerId: string): Promise<PeerHealt
 
 /**
  * Records the outcome of an outbound poll of a peer (availability). Success
- * increments availability_ok; failure increments availability_fail. Wiring note:
- * call from the consumer-side pull of a peer's /peer/outbox on success/failure.
+ * increments availability_ok; failure increments availability_fail.
  */
 export async function recordAvailability(
   sql: Sql,
@@ -96,8 +95,8 @@ export async function recordAvailability(
 
 /**
  * Records a transport failure of `kind` against a peer's health. The
- * signature/replay/schema failures originate on the inbox signature-verify and
- * event-ingest path; a rate violation is recorded when the limiter refuses a
+ * signature and replay failures are of its signed messages, a schema failure of
+ * what an answer says; a rate violation is recorded when the limiter refuses a
  * request. This is a TRANSPORT signal only — it never touches the peer's
  * already-accepted events.
  */

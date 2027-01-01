@@ -19,7 +19,6 @@ import {
   journalSize,
   situationId,
   startDatabase,
-  subscribe,
   writeCtx,
   writeOwn,
 } from "./record-fixtures.integration.js";
@@ -53,15 +52,9 @@ async function identity(): Promise<{
   return row!;
 }
 
-async function subscriptions() {
-  return sql<{ id: string; cursor: string; revision: number }[]>`
-    SELECT id, cursor, revision FROM conditions.federation_subscription ORDER BY id`;
-}
-
-/** One journal entry and a push cursor past it, so a new epoch has something to undo. */
+/** One journal entry, so a new epoch has something to undo. */
 async function journalSomething(local: string): Promise<void> {
   await writeOwn(sql, incidentDraft(local));
-  await sql`UPDATE conditions.federation_subscription SET cursor = '5.1'`;
 }
 
 /** Burns a transaction id, as any write elsewhere does. */
@@ -82,8 +75,6 @@ afterAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.federation_outbox,
     conditions.source_publication CASCADE`;
-  await sql`DELETE FROM conditions.federation_subscription`;
-  await subscribe(sql, "all");
   // Each test starts from a settled journal of its own.
   await ensureJournalEpoch(sql, { now: NOW });
 });
@@ -94,7 +85,7 @@ describe("ensureJournalEpoch", () => {
     expect(BigInt(migrated!.seen_xid)).toBeGreaterThan(0n);
   });
 
-  it("keeps the epoch, the journal and the push cursors, and notes how far the ids got", async () => {
+  it("keeps the epoch and the journal, and notes how far the ids got", async () => {
     await journalSomething("keep");
     const before = await journal();
     await burnXid();
@@ -105,13 +96,11 @@ describe("ensureJournalEpoch", () => {
     const after = await journal();
     expect(BigInt(after!.seen_xid)).toBeGreaterThan(BigInt(before!.seen_xid));
     expect(await journalSize(sql)).toBe(1);
-    expect((await subscriptions())[0]!.cursor).toBe("5.1");
   });
 
   it("starts a new epoch when the stored transaction id is ahead of the database", async () => {
     await journalSomething("ids-back");
     const before = await journal();
-    const [held] = await subscriptions();
     await sql`UPDATE conditions.federation_journal SET seen_xid = '900000000000'::xid8`;
     const lines: string[] = [];
     const started = await ensureJournalEpoch(sql, { now: NOW, log: (line) => lines.push(line) });
@@ -119,9 +108,6 @@ describe("ensureJournalEpoch", () => {
     expect(started.epoch).not.toBe(before!.epoch);
     expect(lines).toEqual([`journal epoch ${started.epoch} started: transaction-ids-went-back`]);
     expect(await journalSize(sql)).toBe(0);
-    expect(await subscriptions()).toEqual([
-      { id: "all", cursor: "0.0", revision: held!.revision + 1 },
-    ]);
     const after = await journal();
     expect(after!.epoch).toBe(started.epoch);
     expect(BigInt(after!.seen_xid)).toBeLessThan(900000000000n);
@@ -138,7 +124,6 @@ describe("ensureJournalEpoch", () => {
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
     expect(await journalSize(sql)).toBe(0);
-    expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
   it("starts each source's own epoch anew, its versions going on and its events forgotten", async () => {
@@ -205,7 +190,6 @@ describe("ensureJournalEpoch", () => {
     expect(started).toMatchObject({ started: true, reason: "requested" });
     expect((await journal())?.epoch).toBe(started.epoch);
     expect(await journalSize(sql)).toBe(0);
-    expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
   it("reads the timeline and starts a new epoch when it changed", async () => {
@@ -250,7 +234,6 @@ describe("ensureJournalEpoch", () => {
     expect(started.epoch).not.toBe(before!.epoch);
     expect(lines).toEqual([`journal epoch ${started.epoch} started: database-replaced`]);
     expect(await journalSize(sql)).toBe(0);
-    expect((await subscriptions())[0]!.cursor).toBe("0.0");
     expect((await identity()).database_oid).toBe(String(Number(stored.database_oid) + 1));
   });
 

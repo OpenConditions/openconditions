@@ -7,7 +7,7 @@ import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import type { Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { PAGE_BUDGET } from "../publish/index.js";
-import { landPushedPage, reclaimReceived } from "../receive/index.js";
+import { reclaimReceived } from "../receive/index.js";
 import {
   A,
   B,
@@ -47,8 +47,6 @@ interface Step {
   request?: Rec;
   status?: 200 | 409;
   answer?: Rec;
-  /** What arrived at the subscriber's inbox instead. */
-  pushed?: Rec;
   holds: Held[];
   /** The ordered events kept, each with what it did. */
   events: [operation: string, id: string][];
@@ -251,32 +249,6 @@ export async function converse(a: Instance, b: Instance, clock: Clock): Promise<
   await tell("reads that it left", () => exchange.events(EVENTS));
 
   clock.advance(60);
-  const pushedEntries = async (...ids: string[]) => {
-    const rows = await a.sql<Rec[]>`
-      SELECT o.seq::int AS seq, o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch",
-             o.version::int AS version, o.ordinal, o.position::int AS position, o.operation,
-             o.record_class AS "recordClass", o.record_id AS "recordId",
-             o.snapshot ->> 'canonicalId' AS "canonicalId", o.kind, o.domain,
-             o.snapshot ->> 'recordedAt' AS "createdAt", o.snapshot AS record
-        FROM conditions.federation_outbox o JOIN conditions.source_publication p USING (source_id)
-       WHERE o.operation = 'create' AND o.record_id = ANY(${ids.map((id) => `oc:situation:${EVENTS}:${id}`)}::text[])
-       ORDER BY o.version, o.ordinal`;
-    return {
-      type: "OrderedCollectionPage",
-      partOf: `https://${A}/peer/outbox`,
-      highWaterMark: "7316.44",
-      epoch: await historyOf(a),
-      orderedItems: rows.map((row, i) => ({ ...row, seq: 43 + i, txid: "7316" })),
-    };
-  };
-  await report(...later, ["pushed"]);
-  const push = await pushedEntries("ends", "pushed");
-  await tell(
-    "takes a pushed record early, and no creation of what has ended",
-    () => landPushedPage(exchange.receiver, A, push),
-    { pushed: JSON.parse(JSON.stringify(push)) as Rec },
-  );
-
   await end("erased", "rights_revoked");
   await tell("is told of an erasure", () => exchange.check());
   await tell("reads which place was erased", () => exchange.controls(EVENTS).then(() => undefined));
@@ -316,9 +288,3 @@ export async function converse(a: Instance, b: Instance, clock: Clock): Promise<
     steps,
   });
 }
-
-const historyOf = async ({ sql }: Instance): Promise<string> => {
-  const [row] = await sql<{ epoch: string }[]>`
-    SELECT epoch::text AS epoch FROM conditions.federation_journal`;
-  return row?.epoch ?? "";
-};

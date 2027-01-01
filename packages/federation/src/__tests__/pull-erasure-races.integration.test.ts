@@ -5,11 +5,9 @@ import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contra
 import { readControls, readEvents } from "../publish/index.js";
 import {
   controlsRequest,
-  DisposalPending,
   disposeBatch,
   landControlsPage,
   landEventsPage,
-  landPushedPage,
   nextPageRequest,
   reclaimReceived,
   switchAuthority,
@@ -265,32 +263,21 @@ it("keeps its events out of a page that lands while it is erased here", async ()
   await nothingLeft();
 });
 
-it("keeps its events out of a page that lands while its publisher's erasure is pushed", async () => {
+it("drops a page of events that lands while its publisher's erasure does", async () => {
   await exchange.walk(EVENTS);
   const { held, request, page } = await fetchEvents();
-  const [event] = page.events;
-  const pushed = {
-    orderedItems: [
-      {
-        seq: 1,
-        txid: "1",
-        sourceId: EVENTS,
-        sourceEpoch: held.epoch,
-        version: 199,
-        ordinal: 1,
-        operation: "erase",
-        recordClass: "situation",
-        position: event?.position,
-        createdAt: clock.now,
-      },
-    ],
-  };
-  const [told] = await meanwhile(
+  await eraseRecordWithOrigins(
+    a.sql,
+    { class: "situation", id: ERASED },
+    { registry, instanceId: A, now: clock.now },
+  );
+  const [told, landed] = await meanwhile(
     writing("federation_tombstone"),
-    () => landPushedPage(receiverOf(b, clock), A, pushed),
+    () => exchange.controls(),
     () => landEventsPage(receiverOf(b, clock), held, request, page),
   );
-  expect(told).toMatchObject({ landed: 1, skipped: [] });
+  expect(told).toMatchObject([{ landed: { status: "landed", erased: 1 } }]);
+  expect(landed).toEqual({ status: "stale" });
   await nothingLeft();
 });
 
@@ -323,80 +310,61 @@ it("lets a page land and another origin be chosen in turn, neither waiting for t
   expect((await shown(b, "situation", clock.now)).size).toBe(2);
 });
 
-it.each(["control", "push"])(
-  "keeps an unseen erased position across a walk and regrant after a %s",
-  async (via) => {
-    clock.advance(5);
-    await poll(a, EVENTS, clock.now, {
-      situations: [
-        closure("still", clock.now),
-        closure("link", clock.now, {
-          relations: [{ ref: { class: "situation", id: ERASED }, relation: "related" }],
-        }),
-      ],
-    });
-    await exchange.walk(EVENTS);
-    const { held, request, page } = await fetchEvents();
-    const gone = page.events.find((e) => e.id === ERASED);
-    if (!gone) throw new Error("expected an event before the erasure");
-    clock.advance(5);
-    await eraseRecordWithOrigins(
-      a.sql,
-      { class: "situation", id: ERASED },
-      { registry, instanceId: A, now: clock.now },
-    );
-    if (via === "control") {
-      expect((await exchange.controls()).flatMap((c) => c.page.controls)).toContainEqual(
-        expect.objectContaining({ position: gone.position, class: "situation" }),
-      );
-    } else {
-      const result = await landPushedPage(exchange.receiver, A, {
-        orderedItems: [
-          {
-            sourceId: EVENTS,
-            sourceEpoch: held.epoch,
-            version: page.through.version + 1,
-            operation: "erase",
-            recordClass: "situation",
-            position: gone.position,
-          },
-        ],
-      });
-      expect(result.skipped).toEqual([]);
-    }
-    await exchange.walk(EVENTS);
-    expect(await landEventsPage(exchange.receiver, held, request, page)).toEqual({
-      status: "stale",
-    });
-    await nothingLeft();
-    await exchange.ask([]);
-    await exchange.ask([{ source: EVENTS, coverage: { situation: "events" } }]);
-    await exchange.walk(EVENTS);
-    // Even a replay under a renewed grant must omit this position. An ordinary
-    // cancellation, at another position on the same page, remains readable.
-    const current = await exchange.grant(EVENTS);
-    expect(current.event_version).toBeNull();
-    const previous = await readInstanceRevision(b.sql);
-    const renewed = { ...request, grant: current.grant_id, generation: current.generation };
-    expect(
-      await landEventsPage(exchange.receiver, current, renewed, {
-        ...page,
-        grant: current.grant_id,
-        generation: current.generation,
+it("keeps an unseen erased position across a walk and regrant", async () => {
+  clock.advance(5);
+  await poll(a, EVENTS, clock.now, {
+    situations: [
+      closure("still", clock.now),
+      closure("link", clock.now, {
+        relations: [{ ref: { class: "situation", id: ERASED }, relation: "related" }],
       }),
-    ).toMatchObject({ status: "landed" });
-    await nothingLeft();
-    expect((await readInstanceRevision(b.sql)).restrictedRevision).toBeGreaterThan(
-      previous.restrictedRevision,
-    );
-    expect(
-      await b.sql`SELECT 1 FROM conditions.peer_event WHERE record::text LIKE ${`%${ERASED}%`}`,
-    ).toEqual([]);
-    expect(
-      await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:two' AND operation='delete'`,
-    ).toHaveLength(1);
-  },
-);
+    ],
+  });
+  await exchange.walk(EVENTS);
+  const { held, request, page } = await fetchEvents();
+  const gone = page.events.find((e) => e.id === ERASED);
+  if (!gone) throw new Error("expected an event before the erasure");
+  clock.advance(5);
+  await eraseRecordWithOrigins(
+    a.sql,
+    { class: "situation", id: ERASED },
+    { registry, instanceId: A, now: clock.now },
+  );
+  expect((await exchange.controls()).flatMap((c) => c.page.controls)).toContainEqual(
+    expect.objectContaining({ position: gone.position, class: "situation" }),
+  );
+  await exchange.walk(EVENTS);
+  expect(await landEventsPage(exchange.receiver, held, request, page)).toEqual({
+    status: "stale",
+  });
+  await nothingLeft();
+  await exchange.ask([]);
+  await exchange.ask([{ source: EVENTS, coverage: { situation: "events" } }]);
+  await exchange.walk(EVENTS);
+  // Even a replay under a renewed grant must omit this position. An ordinary
+  // cancellation, at another position on the same page, remains readable.
+  const current = await exchange.grant(EVENTS);
+  expect(current.event_version).toBeNull();
+  const previous = await readInstanceRevision(b.sql);
+  const renewed = { ...request, grant: current.grant_id, generation: current.generation };
+  expect(
+    await landEventsPage(exchange.receiver, current, renewed, {
+      ...page,
+      grant: current.grant_id,
+      generation: current.generation,
+    }),
+  ).toMatchObject({ status: "landed" });
+  await nothingLeft();
+  expect((await readInstanceRevision(b.sql)).restrictedRevision).toBeGreaterThan(
+    previous.restrictedRevision,
+  );
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record::text LIKE ${`%${ERASED}%`}`,
+  ).toEqual([]);
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:two' AND operation='delete'`,
+  ).toHaveLength(1);
+});
 
 it("keeps records that only refer to an erased id without the reference and rejects a renamed statement, but keeps a coexisting report", async () => {
   const same = (name: string) =>
@@ -480,37 +448,21 @@ it.each(["feature", "observation"] as const)(
     const [place] = await b.sql<
       { position: string }[]
     >`SELECT position FROM conditions.peer_member WHERE class=${cls} LIMIT 1`;
-    if (cls === "feature") {
-      const pushed = await landPushedPage(exchange.receiver, A, {
-        orderedItems: [
-          {
-            sourceId: FLOW,
-            sourceEpoch: held.epoch,
-            version: answer.value.version + 1,
-            operation: "erase",
-            recordClass: cls,
-            position: Number(place?.position),
-          },
+    const readingsOnly = grants.find((g) => !g.selection.coverage.feature)!;
+    const control = controlsRequest(exchange.receiver, readingsOnly);
+    const at = { version: answer.value.version + 1, ordinal: 1 };
+    expect(
+      await landControlsPage(exchange.receiver, readingsOnly, control, {
+        ...control,
+        type: "ControlsPage",
+        history: answer.value.history,
+        through: at,
+        more: false,
+        controls: [
+          { kind: "erase", at, class: cls, position: Number(place?.position), referred: true },
         ],
-      });
-      expect(pushed.skipped).toEqual([]);
-    } else {
-      const readingsOnly = grants.find((g) => !g.selection.coverage.feature)!;
-      const control = controlsRequest(exchange.receiver, readingsOnly);
-      const at = { version: answer.value.version + 1, ordinal: 1 };
-      expect(
-        await landControlsPage(exchange.receiver, readingsOnly, control, {
-          ...control,
-          type: "ControlsPage",
-          history: answer.value.history,
-          through: at,
-          more: false,
-          controls: [
-            { kind: "erase", at, class: cls, position: Number(place?.position), referred: true },
-          ],
-        }),
-      ).toMatchObject({ status: "landed" });
-    }
+      }),
+    ).toMatchObject({ status: "landed" });
     expect((await shown(b, "observation", clock.now)).size).toBe(0);
     await exchange.land(held, request, answer.value);
     expect(
@@ -907,31 +859,15 @@ it("keeps what only refers to a record its own operator erases, now and whenever
   await noReference();
 });
 
-it("takes the reference out of a page that left before the erasure", async () => {
+it("takes the reference out of a page that left before its own operator's erasure", async () => {
   clock.advance(5);
   await publish(link("beside it"));
   clock.advance(5);
   await publish();
   await exchange.walk(EVENTS);
   const { held, request, page } = await fetchEvents();
-  await eraseAtPublisher();
-  const [place] = await a.sql<Record<string, unknown>[]>`
-    SELECT position::int AS position, version::int AS version
-      FROM conditions.federation_erasure WHERE record_class = 'situation'`;
-  // The push is no answer to anything asked, so the page on its way is still the one waited for.
-  expect(
-    await landPushedPage(exchange.receiver, A, {
-      orderedItems: [
-        {
-          ...place,
-          sourceId: EVENTS,
-          sourceEpoch: held.epoch,
-          operation: "erase",
-          recordClass: "situation",
-        },
-      ],
-    }),
-  ).toMatchObject({ landed: 1 });
+  // Nobody asked the publisher anything about it, so the page on its way is still the one waited for.
+  await erase();
   expect(await landEventsPage(exchange.receiver, held, request, page)).toMatchObject({
     status: "landed",
     gaps: 0,
@@ -941,9 +877,9 @@ it("takes the reference out of a page that left before the erasure", async () =>
     event_version: page.through.version,
     event_ordinal: page.through.ordinal,
   });
-  await exchange.events(EVENTS);
-  await expectToldAsAnew(["display"]);
-}, 60_000);
+  const links = (await told(b)).events.filter((e) => e["record_id"] === LINK);
+  expect(links.map((e) => e["operation"])).toEqual(["create", "delete"]);
+});
 
 it("keeps an event its publisher could not tell again", async () => {
   clock.advance(5);
@@ -1097,21 +1033,6 @@ it("suppresses a known site at commit and resumes bounded disposal while another
       const started = performance.now();
       const progress = async () => {
         expect(await disposeBatch(b.sql)).toBeUndefined();
-        await expect(
-          landPushedPage(exchange.receiver, A, {
-            orderedItems: [
-              {
-                sourceId: FLOW,
-                sourceEpoch: grant.epoch,
-                version: 4001,
-                operation: "delete",
-                recordClass: "feature",
-                recordId: id,
-                position: Number(event.position),
-              },
-            ],
-          }),
-        ).rejects.toBeInstanceOf(DisposalPending);
         expect((await independent.check()).due).toMatchObject([{ walk: true }]);
         return independent.walk(EVENTS);
       };

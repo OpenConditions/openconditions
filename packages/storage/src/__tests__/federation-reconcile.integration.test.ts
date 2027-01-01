@@ -144,7 +144,6 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.federation_erasure, conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.federation_outbox, conditions.source,
     conditions.source_publication CASCADE`;
-  await sql`DELETE FROM conditions.federation_subscription`;
   await syncEventPublication(sql, ["situation", "feature", "offer"]);
   await syncRestricted();
 });

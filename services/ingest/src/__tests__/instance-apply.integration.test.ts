@@ -489,7 +489,7 @@ describe("a denial", () => {
     expect(await approvalOf(IRVE)).toMatchObject({ review: null });
   });
 
-  it("counts only this feed's allowed uses, independent of subscribers and their coverage", async () => {
+  it("counts only this feed's allowed uses, whoever is blocked", async () => {
     const file = "feeds/hazards/nz.jsonc";
     const localOnly = CATALOGUE[file]!.replace('"terms": {', '"terms": { "redistribution": false,');
     t = await testInstance({ image: testRelease(1, { files: { [file]: localOnly } }) });
@@ -498,11 +498,6 @@ describe("a denial", () => {
     await t.operations.deny({ ...WHO, ids: [GEONET], uses: ["display"] });
     const repair = { feeds: { [GEONET]: { retained: true as const } } };
     const before = await t.operations.preview(repair);
-    await t.sql`INSERT INTO conditions.federation_subscription
-      (id, peer_id, filter, delivery_mode, status, created_at, updated_at) VALUES
-      ('one', 'same', '{}', 'pull', 'active', now(), now()),
-      ('two', 'same', '{"bbox":[-50,-40,-49,-39]}', 'sse', 'active', now(), now()),
-      ('three', 'other', '{}', 'webhook', 'push_disabled', now(), now())`;
     await t.sql`INSERT INTO conditions.federation_blocklist (peer_id, created_by)
       VALUES ('other', 'test')`;
     const preview = await t.operations.preview(repair);

@@ -16,12 +16,9 @@ import { MAX_SELECTIONS } from "./contract/messages.js";
 import { Selection, SourceId, selectionHash } from "./contract/selection.js";
 import { isHttpUrl } from "./http-url.js";
 import { rawEd25519FromMultibase } from "./multibase.js";
-import type { PeerSubscribe } from "./peer-subscribe.js";
 import type { PeerOffer } from "./publish/grants.js";
 import { isReservedSourceId } from "./receive/authority.js";
 import type { WantedSource } from "./receive/grants.js";
-import type { RecordFilter } from "./record-filter.js";
-import { validateSubscriptionShape } from "./subscriptions.js";
 
 export interface PeerRecord {
   instanceId: string;
@@ -43,13 +40,6 @@ export interface PeerRecord {
    * absent (or empty) means CA-trust only.
    */
   mtlsFingerprints?: string[];
-  /**
-   * What this instance asks the peer to push to its inbox, kept subscribed
-   * by the federation service ({@link ensurePeerSubscription}). Absent: this
-   * instance does not subscribe to the peer. Never served in the public
-   * peers document.
-   */
-  subscribe?: PeerSubscribe;
   /**
    * What this instance reads of the peer: one selection of one source each,
    * with the other ids the source is known by here. Naming a source chooses
@@ -172,31 +162,6 @@ export function loadPeers(source: string | unknown): PeerRecord[] {
         }
       }
       result.mtlsFingerprints = fingerprints as string[];
-    }
-    if (record["subscribe"] !== undefined) {
-      const subscribe = record["subscribe"];
-      if (subscribe === null || typeof subscribe !== "object" || Array.isArray(subscribe)) {
-        fail(index, "subscribe must be an object");
-      }
-      const { filter = {}, priorityOnly } = subscribe as Record<string, unknown>;
-      if (priorityOnly !== undefined && typeof priorityOnly !== "boolean") {
-        fail(index, "subscribe.priorityOnly must be a boolean");
-      }
-      // What the peer will accept of a pushed subscription.
-      try {
-        validateSubscriptionShape({
-          filter: filter as RecordFilter,
-          deliveryMode: "sse",
-          inboxUrl: null,
-          priorityOnly: priorityOnly ?? false,
-        });
-      } catch (err) {
-        fail(index, `subscribe.filter: ${(err as Error).message}`);
-      }
-      result.subscribe = {
-        filter: filter as RecordFilter,
-        ...(priorityOnly === undefined ? {} : { priorityOnly }),
-      };
     }
     if (record["receive"] !== undefined) {
       result.receive = parseReceive(record["receive"], (message) => fail(index, message));

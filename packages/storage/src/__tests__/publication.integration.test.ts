@@ -145,7 +145,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.observation, conditions.federation_outbox,
-    conditions.federation_subscription, conditions.source_publication,
+    conditions.source_publication,
     conditions.source_status, conditions.source,
     conditions.report_evidence, conditions.sub_claim CASCADE`;
   await syncEventPublication(sql, ["situation"]);
