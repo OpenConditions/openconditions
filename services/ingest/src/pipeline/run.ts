@@ -196,15 +196,20 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       run: async (work) => {
         try {
-          const checkInputs = (asks: readonly string[]) => {
-            if (!deps.scheduled) return;
-            const at = Date.parse(attemptAt);
-            const wait = waitingForInput(src, slot, roles?.candidate, asks, at, askedFrom);
-            if (wait) throw new PollWaits("interval", wait);
-          };
+          const at = Date.parse(attemptAt);
+          const missingInput = (asks: readonly string[]) =>
+            deps.scheduled
+              ? waitingForInput(src, slot, roles?.candidate, asks, at, askedFrom)
+              : undefined;
           if (deps.storage) {
-            space = await pollSpace(deps.storage, deps.sql, src, work.permit, { due, checkInputs });
-          } else checkInputs(due);
+            space = await pollSpace(deps.storage, deps.sql, src, work.permit, {
+              due,
+              missingInput,
+            });
+          } else {
+            const missing = missingInput(due);
+            if (missing) throw new PollWaits("interval", missing);
+          }
           const limits = space?.limits ?? src.acquisitionLimits;
           // A process that stops cuts its trial short, and the next one has it instead.
           const ends = [deps.signal, space?.trial ? deps.stopping : undefined];

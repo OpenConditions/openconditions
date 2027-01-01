@@ -40,13 +40,17 @@ it("reserves nothing for a poll whose inputs are not there, nor for what its tri
     const answer = async (query: TemplateStringsArray) =>
       query.join("").includes("storage_qualification") ? [{ ...row, ...over }] : [];
     const sql = Object.assign(answer, { unsafe: () => "" }) as never;
-    const checkInputs = (names: readonly string[]) => {
+    const missingInput = (names: readonly string[]) => {
       asked = names;
-      throw new PollWaits("interval", "stop here");
+      // Everything is there for the whole poll, and something is not for a part of it.
+      return names === due && Object.keys(over).length === 0 ? undefined : "stop here";
     };
-    await expect(
-      pollSpace(guard, sql, feed, stubPermit(feed.id), { due, checkInputs }),
-    ).rejects.toThrow(PollWaits);
+    const wait = pollSpace(guard, sql, feed, stubPermit(feed.id), { due, missingInput });
+    // What a waiting trial leaves out is missing for its sake.
+    await expect(wait).rejects.toThrow(
+      Object.keys(over).length === 0 || over.unfinished ? "begins by itself" : "stop here",
+    );
+    await expect(wait).rejects.toBeInstanceOf(PollWaits);
     return asked;
   };
   // Live status is what the trial needs. The daily files go on without it.

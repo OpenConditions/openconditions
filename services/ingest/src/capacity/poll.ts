@@ -244,8 +244,12 @@ export async function pollSpace(
   permit: WorkPermit,
   {
     due = dataRoles(feed),
-    checkInputs,
-  }: { due?: readonly string[]; checkInputs?: (asks: readonly string[]) => void } = {},
+    missingInput,
+  }: {
+    due?: readonly string[];
+    /** What a poll of these endpoints cannot do without and has not at hand. */
+    missingInput?: (asks: readonly string[]) => string | undefined;
+  } = {},
 ) {
   const reading = readingDigest(feed);
   const row = (await qualifications(sql, [feed.id])).get(feed.id);
@@ -256,9 +260,11 @@ export async function pollSpace(
   const trial = large && !sample;
   const confirming = confirmingRoles(feed);
   let asks = due;
+  let later: PollWaits | undefined;
   if (trial && mine && row.generation === permit.generation && row.retryAt) {
     asks = row.unfinished ? [] : due.filter((role) => !confirming.includes(role));
-    if (asks.length === 0) throw await untilRetry(sql, feed.id, row.failures, row.retryAt);
+    later = await untilRetry(sql, feed.id, row.failures, row.retryAt);
+    if (asks.length === 0) throw later;
   }
   const events = workOf(feed) === "events";
   const work = large ? "bulk" : workOf(feed);
@@ -274,7 +280,9 @@ export async function pollSpace(
     const over = waitsForDay(feed.id, await dayUseOf(guard, sql), capacity, reads);
     if (over) throw waits("budget", dayOver(over));
   }
-  checkInputs?.(asks);
+  const missing = missingInput?.(due);
+  if (missing) throw new PollWaits("interval", missing);
+  if (later && missingInput?.(asks)) throw later;
   const limits = large ? trialLimits(feed) : feed.acquisitionLimits;
   const reserved = large
     ? sample
