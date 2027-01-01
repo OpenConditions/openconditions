@@ -370,13 +370,13 @@ Check each event as you would a record of a page: its class is granted as `event
 
 The publisher names every stretch it can't give in `gaps`.
 
-| Gap              | Meaning                                                 |
-| ---------------- | ------------------------------------------------------- |
-| `retention`      | The events were deleted when their retention ended      |
-| `window`         | They are older than the peer's tier allows              |
-| `not_journalled` | The class had no events at that time                    |
-| `unproven`       | Whether the record was in the selection can't be proved |
-| `oversize`       | One event is larger than a page                         |
+| Gap              | Meaning                                                   |
+| ---------------- | --------------------------------------------------------- |
+| `retention`      | The events were deleted when their retention ended        |
+| `window`         | They are older than the peer's tier allows                |
+| `not_journalled` | The class had no events at that time                      |
+| `unproven`       | The publisher can't prove membership under current rights |
+| `oversize`       | One event is larger than a page                           |
 
 Keep events as history. They never change what holds now, which comes from the current state alone. A delayed creation can't reopen a road whose closure has already ended.
 
@@ -421,11 +421,11 @@ The journal is the publisher's one ordered record of situations across all its s
 
 ### Cursors
 
-A cursor is `"<txid>.<seq>"`. Encode each number in decimal without leading zeros. The PostgreSQL transaction ID ranges from 0 to 2⁶⁴ − 1. The entry sequence number ranges from 0 to 2⁵³ − 1. Start at `"0.0"`. Compare transaction IDs numerically first, then sequence numbers. For example, `"1000.14"` precedes `"1001.11"`. See [cursor examples](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json).
+A cursor is `"<txid>.<seq>"`. Encode each number in decimal without leading zeros. The transaction fence `txid` ranges from 0 to 2⁶⁴ − 1. The entry sequence number ranges from 0 to 2⁵³ − 1. Start at `"0.0"`. Compare `txid` numerically first, then `seq`. For example, `"1000.14"` precedes `"1001.11"`. See [cursor examples](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json).
 
-A publisher serves an entry only when no open transaction can insert an earlier one. Even a transaction elsewhere on the database server can delay publication. Check [journal lag](federation-onboarding.md#journal-lag) if the cursor stops advancing.
+The cursor preserves `version` and `ordinal` order within each source, including across page boundaries. It does not establish a time order between sources. A publisher assigns the fence while it holds the source lock and serves an entry only when no open transaction can insert an earlier one. Even a transaction elsewhere on the database server can delay publication. Check [journal lag](federation-onboarding.md#journal-lag) if the cursor stops advancing.
 
-Save each page's `highWaterMark` and use it as `after` next time. It identifies the last entry scanned, even when the filter excluded that entry. With nothing new settled it usually equals the requested cursor. A page outside the live window can advance it further. A wider filter won't replay earlier entries.
+After handling any [gap](#journal-gaps), save each page's `highWaterMark` and use it as `after` next time. It identifies the last entry scanned, even when the filter excluded that entry. With nothing new settled it usually equals the requested cursor. A page outside the live window can advance it further. A wider filter won't replay earlier entries.
 
 ### Epochs
 
@@ -464,28 +464,35 @@ Host: publisher.example
 | `minEvidenceTier`                    | `self_reported`, `corroborated` or `externally_resolved`. Default `corroborated`. |
 | `maxAgeSec`                          | Maximum age since last statement in whole seconds (zero allowed)                  |
 
-Unknown or malformed parameters return `400` with an `error` naming the parameter. Filter names match `subscriptionFilters` in the actor. Deletes and erasures always pass the filter. No filter can override redistribution restrictions.
+Unknown or malformed parameters return `400` with an `error` naming the parameter. Filter names match `subscriptionFilters` in the actor. An identifying `delete` or `exit` requires a match on the previous record under the current filter and redistribution rights. A move into the filter counts as a `create`. Erasures pass the filter because they identify only a place in a source.
 
 ### The page
 
-| Field                | Meaning                                                                                                            |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `type`               | `"OrderedCollectionPage"`                                                                                          |
-| `partOf`             | `<baseUrl>/peer/outbox`                                                                                            |
-| `highWaterMark`      | a [cursor](#cursors)                                                                                               |
-| `epoch`              | the journal's [epoch](#epochs)                                                                                     |
-| `orderedItems`       | the entries the filter kept, in cursor order                                                                       |
-| `next`               | `<partOf>?after=<highWaterMark>` with the same filters and limit. Present when count or size limits stop the scan. |
-| `cursorAhead`        | `true` when the requested cursor is ahead of the journal                                                           |
-| `beyondWindow`       | `true` when entries after the cursor lie before the requester's window                                             |
-| `archive`            | Latest snapshot, if available, on `beyondWindow` pages                                                             |
-| `priorityRestricted` | only on pushed pages ([push](#8-push))                                                                             |
+| Field                | Meaning                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `type`               | `"OrderedCollectionPage"`                                                                                           |
+| `partOf`             | `<baseUrl>/peer/outbox`                                                                                             |
+| `highWaterMark`      | a [cursor](#cursors)                                                                                                |
+| `epoch`              | the journal's [epoch](#epochs)                                                                                      |
+| `orderedItems`       | the entries the filter kept, in cursor order                                                                        |
+| `next`               | `<partOf>?after=<highWaterMark>` with the same filters and limit. Present when a limit or gap stops the scan early. |
+| `gap`                | A [reset instruction](#journal-gaps) after the last item, including on an empty page                                |
+| `cursorAhead`        | `true` when the requested cursor is ahead of the journal                                                            |
+| `beyondWindow`       | `true` when entries after the cursor lie before the requester's window                                              |
+| `archive`            | Latest snapshot, if available, on `beyondWindow` pages                                                              |
+| `priorityRestricted` | only on pushed pages ([push](#8-push))                                                                              |
 
 The [page vector](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json) includes a change, a retraction and an erasure.
 
-Entries have a combined budget of 900,000 bytes, measured as UTF-8 JSON. This leaves room for the rest of the page under the receiver's cap of 1,048,576 bytes. Before an entry would exceed the budget, stop and issue `next` at the preceding cursor. Skip an entry larger than the budget on its own and advance past it. The publisher logs the record ID.
+Entries have a combined budget of 900,000 bytes, measured as UTF-8 JSON. This leaves room for the rest of the page under the receiver's cap of 1,048,576 bytes. Before an entry would exceed the budget, stop and issue `next` at the preceding cursor. If one entry exceeds the whole budget, advance past it with an `oversize` gap. Only the publisher logs its ID.
 
 An outbox ETag uses `"<highWaterMark>-<hash>"`. The hash includes the epoch, requested cursor, limit, filter, tier, archive `builtAt` and serialized page. A record can age out even at an unchanged cursor. Matching `If-None-Match` returns a signed `304` covering `etag` and no body.
+
+### Journal gaps
+
+A page can end with `"gap": {"reason": "restricted", "reset": true}`. The publisher could not send a change or an identifying withdrawal. It sends no source, record ID or position for the missing change. The reason is `restricted` when the source, class or record is unavailable under current publication rules, `unproven` when the journal cannot establish what the reader may receive, or `oversize` for a single entry over the budget.
+
+Process `orderedItems` first, including any erasures. Before saving `highWaterMark` or acknowledging delivery, discard the state you maintain from this journal subscription and record the need to refresh it. Keep erasure instructions. Resume after `highWaterMark` for later changes. A gap can outlast the journal window, so replay alone cannot establish what holds now. Use a fresh [current read](#current-state) under a grant for that. A gap does not cancel separate grants or prove that any particular record ended.
 
 ### Beyond the live window
 
@@ -500,7 +507,8 @@ Every entry has `seq` (a number), `txid` (a decimal string), `operation`, `recor
 | `operation`        | Further fields                                                                                                                                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create`, `update` | `recordId`, `canonicalId` (string or null), `kind`, `domain`, `record` with any reporter removed                                                                                                                     |
-| `delete`           | The same identifying fields, `tombstone: true`, `reason` (`expired`, `withdrawn`, `superseded`, `cancelled` or `rejected`) and final `revision`. Omit `record`.                                                      |
+| `exit`             | `recordId`, previous `kind` and `domain`, and `revision` when available. Remove the record from this subscription. A wider selection may still include it.                                                           |
+| `delete`           | The identifying fields of a change, `tombstone: true`, `reason` (`expired`, `withdrawn`, `superseded`, `cancelled` or `rejected`) and final `revision`. Omit `record`.                                               |
 | `erase`            | None. Delete everything you keep of the record at the class and position of the source, its entries included, and never take it again. An erasure names no record, so that it tells nobody about one they never had. |
 
 Every earlier entry of an erased record is gone from the journal.
@@ -511,7 +519,7 @@ A withdrawn crowd report appears as a `delete` with reason `withdrawn` or `expir
 
 These rules apply to every record a peer sends, under a grant or pushed. Reject malformed entries individually. See [accepted and refused entries](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json).
 
-- A change MUST carry `record`. A delete MUST NOT. Treat unknown reasons as `withdrawn`. An erasure MUST NOT carry `recordId` or `record`.
+- A change MUST carry `record`. A delete or exit MUST NOT. Treat unknown reasons as `withdrawn`. An erasure MUST NOT carry `recordId` or `record`.
 - An entry MUST name its source, the source's epoch, an integer `version` and an integer `position`, both at least 1. `recordClass` MUST name a class that has events and match `recordId`.
 - `record` MUST be the record the entry names, of the class and source stated.
 - An ID MUST belong to its source. It is `oc:<class>:<source>:<local part>`. For a crowd report the publisher's instance ID stands in place of the source. Refuse any other ID, in changes, deletes, events and pages alike, or one source could replace another's records.
@@ -575,9 +583,9 @@ At expiry the subscription disappears from listings and no longer drives deliver
 
 ### Webhooks
 
-Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It pushes to several peers at once and to each of them one page at a time. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filtered entries without sending empty pages.
+Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It pushes to several peers at once and to each of them one page at a time. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filter misses without a POST. A [gap](#journal-gaps) always requires a POST and acknowledgement, even when `orderedItems` is empty.
 
-A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and every delete. Push is an early word and never the whole of a source. Read the source under a grant to receive everything. The publisher stops pushing to blocked or untrusted peers.
+A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and deletes that match the previous record. A change that loses priority or leaves the filter sends an `exit` without the new body. Push can arrive before the next poll. Read the source under a grant for complete coverage. The publisher stops pushing to blocked or untrusted peers.
 
 | Inbox answer                       | Publisher                                                                                                                     |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -585,7 +593,7 @@ A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incid
 | `429`, or `503` with `Retry-After` | Retries after the indicated seconds (60 when unreadable) without counting a failure.                                          |
 | anything else, or no answer        | Counts a failure and keeps the cursor. After five in a row, sets `status` to `push_disabled` until the subscriber patches it. |
 
-The receiver requires a signature on `POST /peer/inbox`. It applies a pushed entry only under a current grant it holds of the peer for that source, epoch, class and area. The entry has to be newer than the version the last finished walk covers, than the record held at its position and than any end known of that position. Otherwise an old creation that arrives late would bring back what has ended. Note the end that a delete, or a change out of the selection, makes of its position, even if you hold nothing there. A push extends no deadline and moves no base. The next walk states the record again or removes it. An erasure always applies, also under a grant that ended.
+The receiver requires a signature on `POST /peer/inbox`. It applies a pushed entry only under a current grant it holds of the peer for that source, epoch, class and area. The entry has to be newer than the version the last finished walk covers, than the record held at its position and than any end known of that position. Otherwise an old creation that arrives late would bring back what has ended. Remember an authoritative delete even if you hold nothing at that position. For an `exit`, refresh the affected selection under its grant. A covering current read can still include that record at the same version. A push extends no deadline and moves no base. The next walk states the record again or removes it. An erasure always applies, also under a grant that ended.
 
 | Status | When                                                                                                                       |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- |
@@ -619,6 +627,14 @@ Each subsequent event has its cursor as the event ID. For example, this event re
 event: record
 id: 7315.43
 data: {"cursor":"7315.43","entry":{"seq":43,"txid":"7315","sourceId":"nl-ndw-events","sourceEpoch":"8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514","version":15,"ordinal":1,"position":5021,"operation":"delete","recordClass":"situation","recordId":"oc:situation:nl-ndw-events:NDW04_654321","canonicalId":null,"kind":"incident","domain":"roads","createdAt":"2026-01-01T00:20:00.000Z","tombstone":true,"reason":"withdrawn"}}
+```
+
+An `event: gap` frame carries the [reset instruction](#journal-gaps) and the cursor to resume from. Handle the reset before saving that event ID.
+
+```text
+event: gap
+id: 7315.44
+data: {"cursor":"7315.44","reason":"oversize","reset":true}
 ```
 
 The stream respects filters, `priorityOnly` and the tier window. Every three seconds it looks for new entries, reads up to 500 and writes `: ping <cursor>` unless the connection is backed up. Each read counts as a page against the [budget](#3-trust) that your own page requests share, and waits for its turn among them. A stream with nothing new costs none. Without budget left, a stream pauses until the next minute.
