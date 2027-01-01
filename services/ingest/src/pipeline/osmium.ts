@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { OsmWay } from "@openconditions/road-network";
 import { OSM_EXTRACT_WAYS } from "@openconditions/roads/descriptor";
@@ -120,5 +121,6 @@ export async function pbfToWays(
 
   return runAuxiliary(deps.importers ?? importers(), OSM_EXTRACT_WAYS, {
     body: contents(geojson),
+    bytes: (await stat(geojson)).size,
   });
 }

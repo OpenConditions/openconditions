@@ -8,7 +8,9 @@ import {
   ImporterChild,
   ImporterError,
 } from "./child-process.js";
-import { type LaneLayout, type LaneSize, laneLayout, laneOf } from "./lanes.js";
+import { isLarge, type LaneLayout, type LaneSize, laneLayout, laneOf } from "./lanes.js";
+import { Places, type Wanted } from "./places.js";
+import { WorkTurn } from "./work-turn.js";
 
 /** How long an idle child stays for its family's next invocation. */
 const IDLE_MS = 60_000;
@@ -29,8 +31,10 @@ interface RunRequest
     Partial<Pick<ChildRequest, "signal">> {
   /** The lane its slot declares. */
   lane: Lane;
-  /** About how much it reads once its inputs are decoded: a small lane's job too large for it moves. */
+  /** About how much it reads once its inputs are decoded: whether it is large. */
   bytes: number;
+  /** The work it belongs to, which keeps the place of large work past it; without one it is work of its own. */
+  turn?: WorkTurn | undefined;
   invoke: Unsent<Invoke>;
   /** Someone is waiting for the answer: it goes before the polls of its lane. */
   interactive?: boolean;
@@ -55,12 +59,6 @@ export interface ImporterRunner {
   close(): Promise<void>;
 }
 
-interface Waiting {
-  interactive: boolean;
-  start: () => void;
-  fail: (reason: Error) => void;
-}
-
 const closedError = () => new ImporterError("decode", "the importers are closed");
 
 /** One lane: a bounded set of children, each kept warm for its family's next invocation. */
@@ -72,13 +70,13 @@ class LanePool {
   readonly #children = new Set<ImporterChild>();
   /** Children running or being started. */
   #live = 0;
-  #active = 0;
-  #waiting: Waiting[] = [];
+  readonly #places: Places;
   #closed = false;
 
   constructor(size: LaneSize, idleMs: number) {
     this.#size = size;
     this.#idleMs = idleMs;
+    this.#places = new Places(size.active, size.reserved);
   }
 
   get children(): ReadonlySet<ImporterChild> {
@@ -87,11 +85,10 @@ class LanePool {
 
   async run<T>(
     artifact: InstalledArtifact,
-    interactive: boolean,
-    signal: AbortSignal | undefined,
+    wanted: Wanted,
     job: (child: ImporterChild) => Promise<T>,
   ): Promise<T> {
-    await this.#turn(interactive, signal);
+    const release = await this.#places.take(wanted);
     try {
       const child = await this.#take(artifact);
       child.hold(true);
@@ -101,48 +98,15 @@ class LanePool {
         this.#rest(child);
       }
     } finally {
-      this.#active--;
-      this.#waiting.shift()?.start();
+      release();
     }
   }
 
   async close(): Promise<void> {
     this.#closed = true;
-    for (const { fail } of this.#waiting.splice(0)) fail(closedError());
+    this.#places.close(closedError());
     for (const { timer } of this.#idle.splice(0)) clearTimeout(timer);
     await Promise.all([...this.#children].map((child) => this.#end(child)));
-  }
-
-  /** Waits for a free place, first come first served among those equally urgent. */
-  async #turn(interactive: boolean, signal: AbortSignal | undefined): Promise<void> {
-    signal?.throwIfAborted();
-    if (this.#closed) throw closedError();
-    if (this.#active < this.#size.active && this.#waiting.length === 0) {
-      this.#active++;
-      return;
-    }
-    let onAbort: (() => void) | undefined;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const entry: Waiting = {
-          interactive,
-          start: () => {
-            this.#active++;
-            resolve();
-          },
-          fail: reject,
-        };
-        onAbort = () => {
-          this.#waiting = this.#waiting.filter((other) => other !== entry);
-          reject(signal?.reason);
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        const after = interactive ? this.#waiting.findIndex((w) => !w.interactive) : -1;
-        this.#waiting.splice(after < 0 ? this.#waiting.length : after, 0, entry);
-      });
-    } finally {
-      if (onAbort) signal?.removeEventListener("abort", onAbort);
-    }
   }
 
   /** The family's warm child, or a new one in place of the longest idle. */
@@ -216,10 +180,11 @@ class LanePool {
 }
 
 /**
- * Runs readers from `artifacts` in three lanes: small jobs a few at a time,
- * a large one alone, and a stream's child, which keeps the tables it joins
- * against. Every child has a heap of its own, so one that outgrows it ends
- * alone. The bytes of an artifact are checked each time a process starts from
+ * Runs readers from `artifacts` in three lanes: small jobs a few at a time, one
+ * place among them kept for reads, a large one alone, and a stream's child, which
+ * keeps the tables it joins against. Large work of whatever lane is admitted one
+ * piece at a time, for as long as its {@link WorkTurn} lasts. Every child has a
+ * heap of its own, so one that outgrows it ends alone. The bytes of an artifact are checked each time a process starts from
  * them.
  */
 export function createImporterRunner(opts: {
@@ -236,6 +201,8 @@ export function createImporterRunner(opts: {
     large: new LanePool(layout.large, idleMs),
     stream: new LanePool(layout.stream, idleMs),
   };
+  /** The one place of large work. */
+  const large = new Places(1);
   const log = (family: string) => (line: string) => coreLog.warn(`[importer] ${family}: ${line}`);
   /** The native artifacts that ran contained here, by digest. */
   const contained = new Set<string>();
@@ -254,22 +221,30 @@ export function createImporterRunner(opts: {
       await activate(artifact);
       return artifact;
     },
-    run: (artifact, { invoke, bodies, classes, signal, interactive, ...job }) => {
+    run: async (artifact, { invoke, bodies, classes, signal, interactive, ...job }) => {
       const lane = laneOf(job.lane, job.bytes, layout);
-      return lanes[lane].run(artifact, interactive === true, signal, (child) => {
-        const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS[lane];
-        return child.run({
-          invoke: {
-            ...invoke,
-            invocation: randomBytes(8).toString("hex"),
-            deadline: new Date(Date.now() + timeoutMs).toISOString(),
-          },
-          bodies,
-          classes,
-          timeoutMs,
-          ...(signal ? { signal } : {}),
+      const wanted = { interactive: interactive === true, signal };
+      const turn = job.turn ?? new WorkTurn(artifact.family);
+      try {
+        const place = lane === "large" || isLarge(job.bytes, layout) ? large : undefined;
+        await turn.begin(place, wanted);
+        return await lanes[lane].run(artifact, wanted, (child) => {
+          const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS[lane];
+          return child.run({
+            invoke: {
+              ...invoke,
+              invocation: randomBytes(8).toString("hex"),
+              deadline: new Date(Date.now() + timeoutMs).toISOString(),
+            },
+            bodies,
+            classes,
+            timeoutMs,
+            ...(signal ? { signal } : {}),
+          });
         });
-      });
+      } finally {
+        if (job.turn === undefined) turn.end();
+      }
     },
     children: () => {
       const of = (lane: Lane) =>
@@ -282,6 +257,7 @@ export function createImporterRunner(opts: {
       return { small: of("small"), large: of("large"), stream: of("stream") };
     },
     async close() {
+      large.close(closedError());
       await Promise.all([lanes.small.close(), lanes.large.close(), lanes.stream.close()]);
     },
   };

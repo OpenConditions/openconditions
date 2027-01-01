@@ -21,8 +21,8 @@ import {
   importerOf,
 } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { plainPayloads } from "./facts.js";
-import { payloadBytes } from "./parse-gate.js";
 import type { PollSteps } from "./poll-steps.js";
 import { finishPoll, finishStatusPoll } from "./run-finish.js";
 import {
@@ -58,10 +58,19 @@ export interface ParseRolesInput {
 
 /**
  * Decodes the latest payloads of a feed that is not streamed, its live states
- * alone or everything, and hands the drafts to the poll finisher. A large
- * poll holds `parseGate` from its decode through its write.
+ * alone or everything, and hands the drafts to the poll finisher. Both are one
+ * {@link WorkTurn}: a large poll's drafts are written before the next one decodes.
  */
 export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunResult> {
+  const turn = new WorkTurn(input.src.id, () => input.steps.lap("gate"));
+  try {
+    return await parseAndFinish(input, turn);
+  } finally {
+    turn.end();
+  }
+}
+
+async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<RunResult> {
   const {
     src,
     slot,
@@ -90,9 +99,6 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
         keptRoles?.payloads[role] ?? plainPayloads({ [role]: fresh[role] ?? [] })[role] ?? [],
       ]),
     );
-  const bytesOf = (payloads: Readonly<Record<string, readonly HeldPayload[]>>) =>
-    Object.values(payloads).reduce((sum, held) => sum + heldBytes(held), 0);
-
   const live = liveRoles(src);
   const index = deps.roles?.statusIndex;
   // The whole lists of states, and whether this poll fetched each: a held one
@@ -111,46 +117,41 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
     due.every((role) => live.includes(role)) &&
     (await isCurrent(importers, src, index))
   ) {
-    const statusAndFinish = async (): Promise<RunResult> => {
-      steps.lap("gate");
-      let decoded: DecodeResult;
-      try {
-        decoded = await decode(importers, {
-          feed: src,
-          mode: "status",
-          facts,
-          payloads: latest(fetched),
-          statusIndex: index,
-          ...(deps.signal ? { signal: deps.signal } : {}),
-        });
-      } catch (err) {
-        return failParse(err);
-      }
-      steps.lap("parse");
-      const poll = buildPollContext(decoded.importer);
-      // A warning is a failed role, or a list with answers missing.
-      const statesComplete =
-        lists.length > 0 &&
-        listed &&
-        keptRoles.statusIndexWhole === true &&
-        poll.statesComplete &&
-        poll.warning === undefined;
-      const { observations, observationRevisions, rejected = 0, unplaced } = decoded.output;
-      return finishStatusPoll(
-        poll,
-        {
-          observations,
-          rejected,
-          ...(observationRevisions ? { observationRevisions } : {}),
-          ...(unplaced === undefined ? {} : { unplaced }),
-        },
-        statesComplete,
-        decoded.skipped,
-      );
-    };
-    return deps.parseGate
-      ? deps.parseGate.run(bytesOf(latest(fetched)), statusAndFinish, src.id)
-      : statusAndFinish();
+    let decoded: DecodeResult;
+    try {
+      decoded = await decode(importers, {
+        feed: src,
+        mode: "status",
+        facts,
+        payloads: latest(fetched),
+        statusIndex: index,
+        turn,
+        ...(deps.signal ? { signal: deps.signal } : {}),
+      });
+    } catch (err) {
+      return failParse(err);
+    }
+    steps.lap("parse");
+    const poll = buildPollContext(decoded.importer);
+    // A warning is a failed role, or a list with answers missing.
+    const statesComplete =
+      lists.length > 0 &&
+      listed &&
+      keptRoles.statusIndexWhole === true &&
+      poll.statesComplete &&
+      poll.warning === undefined;
+    const { observations, observationRevisions, rejected = 0, unplaced } = decoded.output;
+    return finishStatusPoll(
+      poll,
+      {
+        observations,
+        rejected,
+        ...(observationRevisions ? { observationRevisions } : {}),
+        ...(unplaced === undefined ? {} : { unplaced }),
+      },
+      statesComplete,
+      decoded.skipped,
+    );
   }
 
   const roles = dataRoles(src);
@@ -180,54 +181,44 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
       return failFetch(err);
     }
   }
-  const parseBytes = smnPayloads ? payloadBytes(smnPayloads) : bytesOf(latest(roles));
-
-  const decodeAndFinish = async (): Promise<RunResult> => {
-    deps.acquisitionCheck?.();
-    steps.lap("gate");
-    let decoded: DecodeResult;
-    try {
-      decoded = await decode(importers, {
-        feed: src,
-        mode: "full",
-        facts,
-        payloads: smnPayloads ? plainPayloads(smnPayloads) : latest(roles),
-        reference,
-        ...(deps.signal ? { signal: deps.signal } : {}),
-      });
-    } catch (err) {
-      // Payloads that cannot be read are a fetch that brought nothing usable.
-      if (err instanceof ImporterError && err.stage === "input") return failFetch(err);
-      // The index stands for the publication this decode was to replace; a poll
-      // that fails leaves none, so the next one decodes in full again.
-      if (deps.roles) delete deps.roles.statusIndex;
-      return failParse(err);
-    }
-    if (deps.roles) delete deps.roles.statusIndex;
-    steps.lap("parse");
-    const poll = buildPollContext(decoded.importer, smnWindow);
-    if (!listed) poll.statesComplete = false;
-    const inspection: SnapshotInspection | undefined = decoded.inspection;
-    const { statusIndex } = decoded;
-    const result = await finishPoll(poll, slot, decoded.output, {
-      heldPayload: parseBytes > 0,
-      skipped: decoded.skipped,
-      ...(inspection ? { snapshotInspection: inspection } : {}),
+  const payloads = smnPayloads ? plainPayloads(smnPayloads) : latest(roles);
+  let decoded: DecodeResult;
+  try {
+    decoded = await decode(importers, {
+      feed: src,
+      mode: "full",
+      facts,
+      payloads,
+      reference,
+      turn,
+      ...(deps.signal ? { signal: deps.signal } : {}),
     });
-    // Without its whole lists, the decode may have built an index that lacks
-    // what only they place or replace: the next poll decodes in full instead.
-    if (keptRoles && live.length > 0 && listed && result.error === undefined && statusIndex) {
-      keptRoles.statusIndex = statusIndex;
-      if (lists.length > 0) keptRoles.statusIndexWhole = result.withheld === undefined;
-    }
-    return result;
-  };
-
-  // The drafts of a large payload stay on the heap until their write
-  // commits, so the gate holds through the write, not just the decode.
-  return deps.parseGate
-    ? deps.parseGate.run(parseBytes, decodeAndFinish, src.id)
-    : decodeAndFinish();
+  } catch (err) {
+    // Payloads that cannot be read are a fetch that brought nothing usable.
+    if (err instanceof ImporterError && err.stage === "input") return failFetch(err);
+    // The index stands for the publication this decode was to replace; a poll
+    // that fails leaves none, so the next one decodes in full again.
+    if (deps.roles) delete deps.roles.statusIndex;
+    return failParse(err);
+  }
+  if (deps.roles) delete deps.roles.statusIndex;
+  steps.lap("parse");
+  const poll = buildPollContext(decoded.importer, smnWindow);
+  if (!listed) poll.statesComplete = false;
+  const inspection: SnapshotInspection | undefined = decoded.inspection;
+  const { statusIndex } = decoded;
+  const result = await finishPoll(poll, slot, decoded.output, {
+    heldPayload: heldBytes(Object.values(payloads).flat()) > 0,
+    skipped: decoded.skipped,
+    ...(inspection ? { snapshotInspection: inspection } : {}),
+  });
+  // Without its whole lists, the decode may have built an index that lacks
+  // what only they place or replace: the next poll decodes in full instead.
+  if (keptRoles && live.length > 0 && listed && result.error === undefined && statusIndex) {
+    keptRoles.statusIndex = statusIndex;
+    if (lists.length > 0) keptRoles.statusIndexWhole = result.withheld === undefined;
+  }
+  return result;
 }
 
 /** Whether the reader installed now is the one that built the index. */

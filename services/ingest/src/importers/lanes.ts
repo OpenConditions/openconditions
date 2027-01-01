@@ -5,6 +5,8 @@ import type { Lane } from "@openconditions/importer-contract";
 export interface LaneSize {
   children: number;
   active: number;
+  /** How many of the active ones only an invocation someone waits for may use. */
+  reserved?: number;
   heapMb: number;
 }
 
@@ -25,6 +27,13 @@ const DEFAULT_PART = 0.35;
 const HEAP_PER_BYTE = 16;
 
 /**
+ * Work that reads this much is large on any machine: a national register of
+ * the size (IRVE's 133 MB CSV, BNetzA's 55 MB CSV) turns into hundreds of MB of
+ * drafts on the service's own heap, whatever its reader's holds.
+ */
+export const LARGE_BYTES = 16 * MB;
+
+/**
  * The memory all readers together may use for their heaps, in MB:
  * `OPENCONDITIONS_IMPORTER_MEMORY_MB`; unset, a fixed part of the container's
  * limit, else of the machine's memory.
@@ -43,20 +52,28 @@ export function importerMemoryMb(env: NodeJS.ProcessEnv = process.env): number {
  * keep, idle ones included, fits it at once.
  */
 export function laneLayout(memoryMb = importerMemoryMb()): LaneLayout {
-  const lane = (name: Lane, children: number, active: number): LaneSize => ({
+  const lane = (name: Lane, children: number, active: number, reserved = 0): LaneSize => ({
     children,
     active,
+    reserved,
     heapMb: Math.max(LEAST_MB[name], Math.floor((memoryMb * SHARE[name]) / children)),
   });
-  return { small: lane("small", 4, 2), large: lane("large", 1, 1), stream: lane("stream", 1, 1) };
+  return {
+    small: lane("small", 4, 3, 1),
+    large: lane("large", 1, 1),
+    stream: lane("stream", 1, 1),
+  };
 }
 
 /**
- * The lane of a decode that reads `bytes`: the slot's own, but the large one
- * for what a small child's heap could not hold.
+ * The one rule of what is large: work that reads `bytes` which a small child's
+ * heap could not hold, or whose drafts weigh on the service's own.
  */
+export function isLarge(bytes: number, layout: LaneLayout): boolean {
+  return bytes >= LARGE_BYTES || bytes * HEAP_PER_BYTE > layout.small.heapMb * MB;
+}
+
+/** The lane of a decode that reads `bytes`: the slot's own, but for a large job of the small one. */
 export function laneOf(declared: Lane, bytes: number, layout: LaneLayout): Lane {
-  return declared === "small" && bytes * HEAP_PER_BYTE > layout.small.heapMb * MB
-    ? "large"
-    : declared;
+  return declared === "small" && isLarge(bytes, layout) ? "large" : declared;
 }

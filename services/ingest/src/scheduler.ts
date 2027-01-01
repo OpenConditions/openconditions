@@ -30,7 +30,6 @@ import { drainBindingQueue as defaultDrainBindingQueue } from "./pipeline/bind-r
 import { updateFintrafficNativeBaselines } from "./pipeline/fintraffic-native.js";
 import { overpassInterpreterUrls } from "./pipeline/osm-import.js";
 import { resolveOsmMaxspeed } from "./pipeline/osm-maxspeed.js";
-import { createParseGate } from "./pipeline/parse-gate.js";
 import { rebindOnBoot } from "./pipeline/rebind.js";
 import type { RunDeps, RunResult } from "./pipeline/run.js";
 import {
@@ -560,9 +559,6 @@ export function startScheduler(
   const shutdown = new AbortController();
   const openlrClient = createOpenlrClient();
   const raw = createRawArchive(sql, rawArchiveOptionsFromEnv());
-  // One gate for all feeds: a large payload is parsed and written while no
-  // other large one is, which bounds the heap two national registers need.
-  const parseGate = createParseGate();
   // One holder of the OAuth2 grants, so the feeds of one account share its access token.
   const grants = createOAuthGrants(sql, opts.secretsKey);
   const bindingDrain = primary
@@ -588,7 +584,6 @@ export function startScheduler(
         now: () => new Date().toISOString(),
         openlrClient,
         ...(factsOf(feed).retention.raw === "never" ? {} : { raw }),
-        parseGate,
         grants,
         // A pass over thousands of files may have hours to go: a shutdown does not wait for it.
         ...(factsOf(feed).delivery === "generation" ? { signal: shutdown.signal } : {}),

@@ -85,6 +85,7 @@ describe("an auxiliary operation", { timeout: 60_000 }, () => {
     const orders = `way ${"y".repeat(2700)}\n`.repeat(200);
     const ways = await runAuxiliary(runner, OSM_EXTRACT_WAYS, {
       body: streamed(...Array.from({ length: 30 }, () => orders)),
+      bytes: 30 * orders.length,
     });
     expect(ways).toHaveLength(6000);
     expect(ways.every(({ wayId }, i) => wayId === i)).toBe(true);
@@ -124,7 +125,7 @@ describe("an auxiliary operation", { timeout: 60_000 }, () => {
       throw new Error("the disk went away");
     }
     await expect(
-      runAuxiliary(runnerOf(probe), OSM_EXTRACT_WAYS, { body: broken() }),
+      runAuxiliary(runnerOf(probe), OSM_EXTRACT_WAYS, { body: broken(), bytes: 4 }),
     ).rejects.toThrow("the disk went away");
   });
 
@@ -191,7 +192,8 @@ describe("the roads importers", { timeout: 60_000 }, () => {
     const elements = [
       { type: "way", id: 9, tags, geometry: way.coords.map(([lon, lat]) => ({ lon, lat })) },
     ];
-    expect(await runAuxiliary(runner, OSM_EXTRACT_WAYS, { body: streamed(line) })).toEqual([way]);
+    const file = { body: streamed(line), bytes: line.length };
+    expect(await runAuxiliary(runner, OSM_EXTRACT_WAYS, file)).toEqual([way]);
     const body = Buffer.from(JSON.stringify({ elements }));
     expect(await runAuxiliary(runner, OSM_OVERPASS_WAYS, { body })).toEqual([way]);
   });

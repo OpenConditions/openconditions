@@ -8,7 +8,7 @@ import { text } from "node:stream/consumers";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { afterAll, describe, expect, it } from "vitest";
 import type { InstalledArtifact } from "../importers/artifacts.js";
-import { ImporterError } from "../importers/child-process.js";
+import { ImporterError, type SizedBody } from "../importers/child-process.js";
 import { type Compiled, decode } from "../importers/decode.js";
 import { laneLayout } from "../importers/lanes.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
@@ -54,6 +54,9 @@ interface Poll {
   facts?: typeof facts;
 }
 
+const sized = (body: Body): SizedBody =>
+  Buffer.isBuffer(body) ? { body } : { body: body(), bytes: 0 };
+
 const compile = async (runner: ImporterRunner, feed: CatalogFeed, sites: Body) => {
   const { reference } = await decode(runner, {
     feed,
@@ -61,7 +64,7 @@ const compile = async (runner: ImporterRunner, feed: CatalogFeed, sites: Body) =
     facts,
     table: { role: "sites", decoder: feed.endpoints["sites"]!.decoder! },
     document: {
-      body: Buffer.isBuffer(sites) ? sites : sites(),
+      ...sized(sites),
       gzip: false,
       url: "https://example.org/sites",
     },
@@ -75,7 +78,7 @@ const read = async (runner: ImporterRunner, poll: Poll, table?: Compiled) =>
     mode: "stream",
     facts: poll.facts ?? facts,
     document: {
-      body: Buffer.isBuffer(poll.document) ? poll.document : poll.document(),
+      ...sized(poll.document),
       gzip: false,
       url: "https://example.org/measured.xml",
     },

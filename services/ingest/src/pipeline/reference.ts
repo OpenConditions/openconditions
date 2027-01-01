@@ -12,14 +12,13 @@ import {
   resolveFeedTemplate,
 } from "@openconditions/ingest-framework";
 import { WorkSuperseded } from "../authority/superseded.js";
-import { type Compiled, decode, importerOf } from "../importers/decode.js";
+import { type Compiled, importerOf } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import { bodyStreamFrom } from "./body-stream.js";
+import { downloadDocument, readDocument } from "./held-document.js";
 import { resolveMobilithekReference } from "./mobilithek-reference.js";
-import { withStreamRetry } from "./stream-retry.js";
-import { throughTee } from "./teed-body.js";
 
 interface CacheEntry {
   table: Compiled;
@@ -97,10 +96,9 @@ function requestInit(feed: CatalogFeed, role: string, env: Env): RequestInit | u
  * payload found outdated ({@link referenceOutdated}) is loaded earlier. A `url`
  * endpoint is fetched as written; a Mobilithek `reference` endpoint resolves,
  * each time it is due, to the latest file of its offer. Every request goes
- * through `fetchFn`, the poll's guarded fetch, and the body through the tee,
- * which archives it as a raw reference payload when the poll keeps any, to the
- * reader as it arrives: NDW's 362 MB site table is never held whole. A
- * connection that drops on the way is tried again from the start.
+ * through `fetchFn`, the poll's guarded fetch. The document is downloaded before
+ * it takes a reader's place, and read through the tee, which archives it as a
+ * raw reference payload when the poll keeps any.
  *
  * Otherwise never throws. Returns undefined when the URL names a credential that is not
  * set (a dormant table), or when loading fails with nothing cached; a later
@@ -155,27 +153,27 @@ export async function loadReference(
       reference === undefined ? url : await resolveMobilithekReference(reference, fetchFn);
     if (target === undefined) return undefined;
     const label = redact(target);
-    const open = bodyStreamFrom(fetchFn, redact);
-    const { result } = await withStreamRetry(
-      // The tee opens before the download starts: a stream that errors while the
-      // tee is still being opened would have no listener yet.
-      async () =>
-        throughTee(
-          await teeFor(label),
-          () => open(target, init),
-          gzip,
-          (chunks) =>
-            decode(runner, {
-              feed,
-              mode: "reference",
-              facts: { fetchedAt: new Date(now()).toISOString() },
-              table: { role, decoder },
-              document: { body: chunks, gzip: false, url: label },
-            }),
-        ),
-      `${label} ${decoder}`,
+    const document = await downloadDocument({
+      url: target,
+      init,
+      gzip,
+      label,
+      name: `${label} ${decoder}`,
+      open: bodyStreamFrom(fetchFn, redact),
+      now: () => new Date(now()).toISOString(),
+    });
+    const { decoded } = await readDocument(
+      runner,
+      document,
+      {
+        feed,
+        mode: "reference",
+        facts: { fetchedAt: document.fetchedAt },
+        table: { role, decoder },
+      },
+      teeFor,
     );
-    const table = result.reference;
+    const table = decoded.reference;
     if (table === undefined) throw new Error("the reader returned no table");
     await permitted();
     cache.set(key, { table, fetchedAt: now(), triedAt: now() });

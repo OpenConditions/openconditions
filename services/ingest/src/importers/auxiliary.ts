@@ -5,7 +5,7 @@ import type {
 } from "@openconditions/importer-contract";
 import { instantSchema } from "@openconditions/importer-contract";
 import type { InterpretRegistry } from "@openconditions/ingest-framework";
-import { ImporterError, type InputBody } from "./child-process.js";
+import { ImporterError, type SizedBody } from "./child-process.js";
 import { limitsOf, sha256 } from "./decode.js";
 import { AUXILIARY } from "./registry.js";
 import type { ImporterRunner } from "./runner.js";
@@ -37,12 +37,10 @@ function checkArguments(operation: AuxiliaryDescriptor, given: OperationArgument
 }
 
 /** The body of an auxiliary operation and what it is read with. */
-export interface AuxiliaryRequest {
-  /** Held whole, or arriving while it is read. */
-  body: InputBody;
+export type AuxiliaryRequest = {
   arguments?: OperationArguments;
   signal?: AbortSignal;
-}
+} & SizedBody;
 
 /**
  * Has the installed importer of an operation read one body, and holds every
@@ -53,7 +51,7 @@ export interface AuxiliaryRequest {
 export async function runAuxiliary<T>(
   runner: ImporterRunner,
   operation: AuxiliaryDescriptor<T>,
-  { body, arguments: args = {}, signal }: AuxiliaryRequest,
+  { body, bytes, arguments: args = {}, signal }: AuxiliaryRequest,
 ): Promise<T[]> {
   const key = AUXILIARY.get(operation);
   if (key === undefined) throw new Error(`no domain registers the operation ${operation.id}`);
@@ -66,8 +64,7 @@ export async function runAuxiliary<T>(
   const input = { role: "main", use: "payload", encoding: "identity" } as const;
   const { records } = await runner.run(artifact, {
     lane: "small",
-    // A stream's size shows only as it arrives.
-    bytes: Buffer.isBuffer(body) ? body.length : Number.POSITIVE_INFINITY,
+    bytes: Buffer.isBuffer(body) ? body.length : (bytes ?? 0),
     invoke: {
       type: "invoke",
       operation: "auxiliary",

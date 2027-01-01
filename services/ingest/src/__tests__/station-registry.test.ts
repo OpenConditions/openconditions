@@ -1,10 +1,10 @@
 import { DigestTee } from "@openconditions/ingest-framework";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WorkSuperseded } from "../authority/permit.js";
 import { clearReferenceCaches, loadReference } from "../pipeline/reference.js";
 import type { StreamTeeFactory } from "../raw/stream-tee.js";
 import { testFeed } from "./helpers/catalog.js";
-import { readCompiled } from "./helpers/importers.js";
+import { readCompiled, testImporters } from "./helpers/importers.js";
 
 const geojson = JSON.stringify({
   type: "FeatureCollection",
@@ -103,6 +103,45 @@ describe("loadReference — station registries", () => {
     await loadReference(feed(), "sites", fetchFn, Date.now, teeFor);
     expect(kept).toBe(true);
     expect(Buffer.concat(archived).equals(sent)).toBe(true);
+  });
+
+  it("gives a registry no reader before it is there, and a small one only a small reader", async () => {
+    const runner = testImporters();
+    onTestFinished(() => runner.close());
+    let arrive = () => {};
+    const slow = (async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            arrive = () => {
+              controller.enqueue(Buffer.from(geojson));
+              controller.close();
+            };
+          },
+        }),
+      )) as unknown as typeof fetch;
+    const began = vi.fn();
+    const table = loadReference(
+      feed(),
+      "sites",
+      slow,
+      Date.now,
+      undefined,
+      {},
+      {
+        ...runner,
+        run: (artifact, request) => {
+          began(request.bytes);
+          return runner.run(artifact, request);
+        },
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(began).not.toHaveBeenCalled();
+    arrive();
+    expect((await sitesOf(table)).size).toBe(1);
+    expect(began).toHaveBeenCalledExactlyOnceWith(geojson.length);
+    expect(runner.children()).toMatchObject({ small: [{}], large: [], stream: [] });
   });
 
   it("sends the endpoint's headers on the registry fetch", async () => {

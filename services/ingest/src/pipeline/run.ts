@@ -23,6 +23,7 @@ import { feedErrorMessage } from "../feed-error.js";
 import { ImporterError } from "../importers/child-process.js";
 import { type Compiled, type DecodeResult, importerOf } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import { rawTierFor } from "../raw/tiers.js";
 import { acquisitionBudget } from "./acquisition-budget.js";
@@ -30,8 +31,9 @@ import { bodyStreamFrom } from "./body-stream.js";
 import { cachePacing } from "./cache-pacing.js";
 import { endpointUrls } from "./facts.js";
 import { runGeonet } from "./geonet.js";
+import type { HeldDocument } from "./held-document.js";
 import { runJma } from "./jma-run.js";
-import { fetchStreamedBody, type StreamedBody, streamFeed } from "./measured-data.js";
+import { fetchStreamedBody, streamFeed } from "./measured-data.js";
 import { PollSteps } from "./poll-steps.js";
 import { writeModel } from "./publish.js";
 import { loadReference, referenceOutdated } from "./reference.js";
@@ -479,22 +481,22 @@ async function runAttempt(
     const noteOutdated = (roles: readonly string[] = []) => {
       for (const role of roles) referenceOutdated(src, role);
     };
-    let body: StreamedBody;
+    let body: HeldDocument;
     try {
       body = await fetchStreamedBody(src, bodyStreamFrom(fetchFor("main"), redact), deps.now, env);
       steps.lap("fetch");
     } catch (err) {
       return failStream(err);
     }
-    const parseAndFinish = async (): Promise<RunResult> => {
-      steps.lap("gate");
+    const turn = new WorkTurn(src.id, () => steps.lap("gate"));
+    try {
       let decoded: DecodeResult;
       try {
         const streamed = await streamFeed(
           importers,
           src,
           body,
-          { facts, reference, ...(deps.signal ? { signal: deps.signal } : {}) },
+          { facts, reference, turn, ...(deps.signal ? { signal: deps.signal } : {}) },
           teeFor(feedCapture),
         );
         statusState.payloadHashes = [streamed.payload.sha256];
@@ -506,18 +508,15 @@ async function runAttempt(
         if (err instanceof ImporterError) noteOutdated(err.referenceOutdated);
         return failStream(err);
       }
-      return finishPoll(
+      return await finishPoll(
         buildPollContext({ captureEvidence: true, statesComplete: true, offersLeftOut: false }),
         slot,
         decoded.output,
         { heldPayload: true, skipped: decoded.skipped },
       );
-    };
-    // As for a buffered payload, the drafts stay on the heap until their write
-    // commits, so the gate holds through the write, not just the parse.
-    return deps.parseGate
-      ? deps.parseGate.run(body.bytes, parseAndFinish, src.id)
-      : parseAndFinish();
+    } finally {
+      turn.end();
+    }
   }
 
   const failFetch = (err: unknown) => failAttemptStage("fetch", src, env, start, recordStatus, err);

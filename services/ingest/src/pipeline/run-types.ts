@@ -35,7 +35,6 @@ import type { Compiled } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { CachePacing } from "./cache-pacing.js";
-import type { ParseGate } from "./parse-gate.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
 import type { SmnWindow } from "./smn-messages.js";
@@ -156,11 +155,6 @@ export interface RunDeps {
    * parses the others' latest payloads; without it, every data role is due.
    */
   roles?: RoleState;
-  /**
-   * Shared by the scheduler's feeds, so a large payload is parsed and written
-   * while no other large one is; without it, polls never wait for each other.
-   */
-  parseGate?: ParseGate;
   /** The accounts of publishers whose budget or refusal outlives the process; default the database's. */
   accounts?: ProviderAccounts;
   /** Set by the poll itself for a slot paced by its publisher's cache headers. */

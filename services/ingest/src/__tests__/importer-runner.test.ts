@@ -19,9 +19,10 @@ import {
 } from "../importers/artifacts.js";
 import { ImporterError } from "../importers/child-process.js";
 import { decode, factsFor } from "../importers/decode.js";
-import { importerMemoryMb, laneLayout, laneOf } from "../importers/lanes.js";
+import { importerMemoryMb, isLarge, LARGE_BYTES, laneLayout, laneOf } from "../importers/lanes.js";
 import { SLOTS } from "../importers/registry.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { plainPayloads } from "../pipeline/facts.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { readCompiled, testImporters } from "./helpers/importers.js";
@@ -401,6 +402,45 @@ describe("the lanes", { timeout: 60_000 }, () => {
     expect(finished).toEqual(["poll 1", "read", "poll 2", "poll 3"]);
   });
 
+  it("keep a place for someone waiting while polls fill the others", async () => {
+    const stop = new AbortController();
+    const runner = runnerOf({ "fuel/registers": probe }, { layout: laneLayout(2048) });
+    const polls = Array.from({ length: 5 }, () =>
+      order(runner, { do: "hang" }, { signal: stop.signal }),
+    );
+    const settled = Promise.allSettled(polls);
+    await vi.waitFor(() => expect(runner.children().small).toHaveLength(2), 10_000);
+    expect(await order(runner, { do: "nothing" }, { interactive: true })).toMatchObject({
+      served: 1,
+    });
+    stop.abort(new Error("enough"));
+    await settled;
+  });
+
+  it("admit large work of any lane one piece at a time, until its turn ends", async () => {
+    const small = { children: 2, active: 2, heapMb: 96 };
+    const runner = testImporters({ layout: { ...laneLayout(2048), small } });
+    runners.push(runner);
+    const feed = repoFeed("nl-ndw-charging");
+    const empty = (bytes: number, turn?: WorkTurn) =>
+      decode(runner, {
+        feed,
+        mode: "full",
+        facts,
+        payloads: { main: [{ data: Buffer.from("[]"), gzipped: false, bytes }] },
+        ...(turn ? { turn } : {}),
+      });
+    const log: string[] = [];
+    const register = new WorkTurn("a register");
+    await empty(20e6, register);
+    const next = empty(20e6).then(() => log.push("large"));
+    await empty(1000).then(() => log.push("small"));
+    expect(log).toEqual(["small"]);
+    register.end();
+    await next;
+    expect(log).toEqual(["small", "large"]);
+  });
+
   it("send a decode that would outgrow a small child to the one of the large lane", async () => {
     const small = { children: 1, active: 1, heapMb: 96 };
     const runner = testImporters({ layout: { ...laneLayout(2048), small } });
@@ -428,6 +468,10 @@ describe("the lanes", { timeout: 60_000 }, () => {
     expect(laneOf("small", 1024, layout)).toBe("small");
     expect(laneOf("small", Number.POSITIVE_INFINITY, layout)).toBe("large");
     expect(laneOf("stream", Number.POSITIVE_INFINITY, layout)).toBe("stream");
+    // However large a small child's heap is, the service holds what was decoded as well.
+    expect(isLarge(LARGE_BYTES, laneLayout(1_000_000))).toBe(true);
+    expect(isLarge(LARGE_BYTES - 1, laneLayout(1_000_000))).toBe(false);
+    expect(isLarge(LARGE_BYTES - 1, laneLayout(1000))).toBe(true);
   });
 
   it("give every child they may keep a heap that fits the readers' memory together", () => {

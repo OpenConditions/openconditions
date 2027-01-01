@@ -23,6 +23,7 @@ import { interpretWith } from "../importers/auxiliary.js";
 import { decode, importerOf } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { endpointUrls, plainPayloads } from "../pipeline/facts.js";
 import { logRejections, stampAttribution } from "../pipeline/publish.js";
 import { dataRoles, guardedFeedFetch } from "../pipeline/run.js";
@@ -333,8 +334,13 @@ async function fetchAndWrite(
             throw err;
           });
         const egress = { gate, signal: work.signal, permit };
-        const write = await readCell(feed, cell, deps, now, egress, payloadHashes, start);
-        return write(work);
+        const turn = new WorkTurn(name);
+        try {
+          const write = await readCell(feed, cell, deps, now, egress, payloadHashes, start, turn);
+          return await write(work);
+        } finally {
+          turn.end();
+        }
       },
       unwanted: () =>
         !flight.sent && flight.unwanted.signal.aborted ? "no read wanted it any more" : undefined,
@@ -373,6 +379,7 @@ async function readCell(
   egress: Pick<Work, "gate" | "signal" | "permit">,
   payloadHashes: string[],
   start: number,
+  turn: WorkTurn,
 ): Promise<(work: Work) => Promise<CellAnswer>> {
   const at = now.toISOString();
   const env = deps.env ?? process.env;
@@ -418,6 +425,7 @@ async function readCell(
     },
     payloads: plainPayloads(payloads),
     interactive: true,
+    turn,
   });
   const expiresAt = new Date(now.getTime() + ttlSec * 1000);
   const stamp = (drafts: readonly RecordDraft[]) =>

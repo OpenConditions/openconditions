@@ -44,6 +44,7 @@ function inProcess(readers: Readers, feed: CatalogFeed, payloads: FeedPayloads) 
     output: plain(output),
     inspection: inspectSnapshotCompleteness(feed, payloads["main"] ?? []),
     skipped: drainSkipped(feed.id),
+    importer: expect.stringMatching(/^[0-9a-f]{64}$/),
   };
 }
 

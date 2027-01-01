@@ -826,7 +826,6 @@ describe("status-only polls", () => {
       changes: {} as Record<string, string>,
     };
     const requested: string[] = [];
-    const gate: number[] = [];
     const fetch = (async (url: string | URL | Request) => {
       const href = String(url);
       if (href.endsWith("/sites.json")) {
@@ -857,12 +856,6 @@ describe("status-only polls", () => {
         lookup: fakeLookup,
         model: { registry, instanceId: "test.local" },
         roles,
-        parseGate: {
-          async run(bytes, task) {
-            gate.push(bytes);
-            return task();
-          },
-        },
       });
     const restart = () => {
       roles = createRoleState();
@@ -885,7 +878,6 @@ describe("status-only polls", () => {
       roles: () => roles,
       answer,
       requested,
-      gate,
       tick,
       restart,
       records,
@@ -910,7 +902,6 @@ describe("status-only polls", () => {
 
     h.answer.status = { a: "1.810", b: "1.820", gone: "1.000" };
     h.requested.length = 0;
-    h.gate.length = 0;
     const result = await h.tick(300_000);
 
     expect(h.requested).toEqual(["status"]);
@@ -927,8 +918,6 @@ describe("status-only polls", () => {
     expect(after.last_outcome).toBe("changed");
     expect(after.last_success_at.toISOString()).toBe(at(300_000));
     expect(after.last_row_count).toBe(2);
-    // Only the status answer's bytes are weighed for the gate.
-    expect(h.gate).toEqual([JSON.stringify(h.answer.status).length]);
   }, 60_000);
 
   it("a status tick restating every status writes no reading; a change is dated by its fetch", async () => {

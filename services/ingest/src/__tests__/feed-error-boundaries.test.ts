@@ -66,19 +66,10 @@ function expectSafe(value: unknown, marker = "upstream failed") {
   expect(text).not.toContain("private stack");
 }
 
+/** A poll whose own account of its failure fails as well. */
 function runEscapedPoll(store: FeedStatusStore) {
-  return runFeedOnce(
-    feed,
-    deps({
-      fetch: async () => new Response("<payload/>"),
-      parseGate: {
-        run: async () => {
-          throw failure();
-        },
-      },
-    }),
-    store,
-  );
+  vi.mocked(recordAttempt).mockRejectedValueOnce(failure());
+  return runFeedOnce(feed, deps(), store);
 }
 
 describe("feed error disclosure boundaries", () => {

@@ -1,11 +1,15 @@
 import { readFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import type postgres from "postgres";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createParseGate, type ParseGate } from "../pipeline/parse-gate.js";
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { decode } from "../importers/decode.js";
+import { laneLayout } from "../importers/lanes.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import type { RunDeps } from "../pipeline/run.js";
 import { runSource } from "./helpers/authority.js";
@@ -211,7 +215,7 @@ describe("the NDW travel time feed", () => {
 const readers = testImporters();
 afterAll(() => readers.close());
 
-describe("a streamed feed at the parse gate", () => {
+describe("a streamed feed among large work", () => {
   const flow = repoFeed("nl-ndw-flow");
   const flowFixture = (name: string) =>
     readFileSync(
@@ -240,68 +244,69 @@ describe("a streamed feed at the parse gate", () => {
   const written = async (source: string) =>
     (await sql`SELECT FROM conditions.observation_latest WHERE source_id = ${source}`).length;
   const settled = () => new Promise((resolve) => setTimeout(resolve, 300));
+  /** Readers to whom a job of `bytes` is a large one. */
+  const readersOf = (bytes: number) => {
+    const heapMb = (bytes * 16) / (1024 * 1024);
+    const layout = { ...laneLayout(2048), small: { children: 1, active: 1, heapMb } };
+    const own = testImporters({ layout });
+    onTestFinished(() => own.close());
+    return own;
+  };
+  /** Another register, decoded and not written yet: what returns ends its turn. */
+  const register = async (own: ImporterRunner) => {
+    const turn = new WorkTurn("a register");
+    const body = Readable.from([flowFixture("sites.xml")]);
+    await decode(own, {
+      feed: flow,
+      mode: "reference",
+      facts: { fetchedAt: "2026-10-16T09:56:00.000Z" },
+      table: { role: "sites", decoder: flow.endpoints["sites"]!.decoder! },
+      document: { body, bytes: 1e9, gzip: false, url: "https://example.test/sites.xml" },
+      turn,
+    });
+    return () => turn.end();
+  };
 
-  it("parses and writes one large document at a time, and small ones at once", async () => {
+  it("decodes and writes one large document at a time, and small ones at once", async () => {
     await ensureObservationPartitions(sql, {
       classes: retentionClasses(productionRegistry()),
       now: new Date("2026-10-16T09:56:00Z"),
     });
-    // The fixtures decode to 7 and 26 kB: with this threshold both are large.
-    const gate = createParseGate(5000);
-    const waiting: string[] = [];
-    let running = 0;
-    let most = 0;
-    const counted: ParseGate = {
-      run: (bytes, task, label = "") => {
-        waiting.push(`${label} ${bytes >= 5000}`);
-        return gate.run(
-          bytes,
-          async () => {
-            most = Math.max(most, ++running);
-            try {
-              return await task();
-            } finally {
-              running--;
-            }
-          },
-          label,
-        );
+    // The fixtures decode to 7 and 26 kB: to these readers both are large.
+    const own = readersOf(5000);
+    const begun: { slot: string; written: number }[] = [];
+    const watched: ImporterRunner = {
+      ...own,
+      async run(artifact, request) {
+        const answer = await own.run(artifact, request);
+        const { invoke } = request;
+        if (invoke.type === "invoke" && invoke.operation === "decode" && invoke.mode === "stream") {
+          const stored = (await written(feed.id)) + (await written(flow.id));
+          begun.push({ slot: invoke.slot, written: stored });
+        }
+        return answer;
       },
     };
-    let release!: () => void;
-    const buffered = gate.run(5000, () => new Promise<void>((resolve) => (release = resolve)));
-
-    const times = poll(0, { parseGate: counted });
-    const speeds = pollFlow({ parseGate: counted });
-    await vi.waitFor(() => expect(waiting).toHaveLength(2));
-    expect(waiting.sort()).toEqual(["nl-ndw-flow true", "nl-ndw-traveltimes true"]);
+    const release = await register(own);
+    const times = poll(0, { importers: watched });
+    const speeds = pollFlow({ importers: watched });
     await settled();
-    // Both are downloaded. Neither is parsed beside the large poll under way.
-    expect([running, await written(feed.id), await written(flow.id)]).toEqual([0, 0, 0]);
+    // Neither is decoded beside the register whose records are still to be written.
+    expect([begun, await written(feed.id), await written(flow.id)]).toEqual([[], 0, 0]);
 
     release();
-    await buffered;
     expect((await times).error).toBeUndefined();
     expect((await speeds).error).toBeUndefined();
-    expect(most).toBe(1);
-    expect(await written(flow.id)).toBeGreaterThan(0);
+    expect(begun).toHaveLength(2);
+    expect(begun[0]?.written).toBe(0);
+    // The second was decoded after the first one's records were committed.
+    expect(begun[1]?.written).toBeGreaterThan(0);
 
     // A streamed feed whose document is small does not queue behind a large one.
-    const large = createParseGate(20_000);
-    const held = large.run(20_000, () => new Promise<void>((resolve) => (release = resolve)));
-    const small: string[] = [];
-    const result = await poll(1, {
-      parseGate: {
-        run: (bytes, task, label) => {
-          small.push(label ?? "");
-          return large.run(bytes, task, label);
-        },
-      },
-    });
-    expect(result.error).toBeUndefined();
-    expect(small).toEqual([feed.id]);
-    release();
-    await held;
+    const roomy = readersOf(1_000_000);
+    const end = await register(roomy);
+    expect((await poll(1, { importers: roomy })).error).toBeUndefined();
+    end();
   });
 
   it("sizes a document by what it decodes to and dates it by its download", async () => {
@@ -310,12 +315,17 @@ describe("a streamed feed at the parse gate", () => {
     const result = await poll(0, {
       now: () => new Date(clock).toISOString(),
       fetch: serve(ROUTES, READINGS),
-      parseGate: {
-        async run(bytes, task) {
-          seen.push(bytes);
-          // It waits for 20 minutes. The minute it states is no less current for that.
-          clock += 20 * 60_000;
-          return task();
+      importers: {
+        ...readers,
+        run(artifact, request) {
+          const { invoke } = request;
+          if (invoke.operation === "decode" && invoke.mode === "stream") {
+            const table = invoke.inputs.find(({ use }) => use === "reference");
+            seen.push(request.bytes - 8 * (table?.delivery === "held" ? table.bytes : 0));
+            // It waits for 20 minutes. The minute it states is no less current for that.
+            clock += 20 * 60_000;
+          }
+          return readers.run(artifact, request);
         },
       },
     });

@@ -21,9 +21,10 @@ import {
 import { domainOf, slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import type { InstalledArtifact } from "./artifacts.js";
-import type { InputBody } from "./child-process.js";
+import type { InputBody, SizedBody } from "./child-process.js";
 import { type Answered, receiptsOf } from "./operations.js";
 import type { ImporterRunner } from "./runner.js";
+import type { WorkTurn } from "./work-turn.js";
 
 /**
  * A reference table or status index as the artifact that made it wrote it: the
@@ -37,13 +38,12 @@ export interface Compiled {
   importer: string;
 }
 
-/** A document read as it arrives, instead of a payload held whole. */
-interface StreamedDocument {
-  body: InputBody;
+/** A document read as a stream, instead of a payload held decoded. */
+type StreamedDocument = {
   gzip: boolean;
   /** The URL with credentials scrubbed. */
   url: string;
-}
+} & SizedBody;
 
 /** A slot's state as the host last accepted it. */
 export interface HeldState extends SlotState {
@@ -74,6 +74,8 @@ export interface DecodeRequest {
   state?: HeldState;
   /** Someone is waiting for the answer. */
   interactive?: boolean;
+  /** The work the decode belongs to, where more of it follows: its records are to be committed. */
+  turn?: WorkTurn;
   signal?: AbortSignal;
 }
 
@@ -238,8 +240,7 @@ export async function decode(
       bytes += document.body.length * (document.gzip ? EXPANSION : 1);
       hold(document.body, input);
     } else {
-      // Its size shows only as it arrives.
-      bytes = Number.POSITIVE_INFINITY;
+      bytes += document.bytes ?? 0;
       inputs.push({ ...input, delivery: "stream" });
       bodies.push(document.body);
     }
@@ -285,6 +286,7 @@ export async function decode(
     bodies,
     classes: mode === "reference" ? new Set() : recordClassesOf(slot),
     ...(request.interactive ? { interactive: true } : {}),
+    ...(request.turn ? { turn: request.turn } : {}),
     ...(request.signal ? { signal: request.signal } : {}),
   });
 

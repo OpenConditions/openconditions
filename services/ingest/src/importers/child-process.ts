@@ -51,8 +51,13 @@ export class ImporterError extends Error {
   }
 }
 
-/** The bytes of one input: held whole, or arriving while they are read. */
+/** The bytes of one input: held whole, or opened while they are read. */
 export type InputBody = Buffer | AsyncIterable<Buffer>;
+
+/** An input with what its lane goes by: nothing is given a reader before its size is known. */
+export type SizedBody =
+  | { body: Buffer; bytes?: undefined }
+  | { body: AsyncIterable<Buffer> /** The bytes it decodes to. */; bytes: number };
 
 export interface ChildRequest {
   invoke: Invoke;

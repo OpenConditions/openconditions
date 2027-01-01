@@ -14,8 +14,10 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { importers } from "../importers/installed.js";
+import { laneLayout } from "../importers/lanes.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { clearResolveCache } from "../pipeline/resolve.js";
 import { createRoleState } from "../pipeline/run.js";
@@ -147,29 +149,34 @@ describe("pipeline — payload digests", () => {
   }, 30_000);
 });
 
-describe("pipeline — parse gate", () => {
-  it("parses and writes a fetched payload inside the gate, sized by its bytes", async () => {
-    const payload = readFileSync(NDW_FIXTURE_PATH);
-    const entered: number[] = [];
-    let inside: unknown;
+describe("pipeline — large work", () => {
+  it("lets no other large payload be decoded before the records of one are written", async () => {
+    const layout = { ...laneLayout(2048), small: { children: 2, active: 2, heapMb: 0.01 } };
+    const large = testImporters({ layout });
+    onTestFinished(() => large.close());
+    let other: Promise<unknown> | undefined;
+    let written: Promise<number> | undefined;
     const result = await runSource(ndwFeed, {
       sql,
-      fetch: async () => new Response(payload),
+      fetch: async () => new Response(readFileSync(NDW_FIXTURE_PATH)),
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
-      parseGate: {
-        async run(bytes, task) {
-          entered.push(bytes);
-          inside = await task();
-          return inside as never;
+      importers: {
+        ...large,
+        async run(artifact, request) {
+          const answer = await large.run(artifact, request);
+          // Asked for as soon as the first one is decoded, and begun once its turn is over.
+          const turn = new WorkTurn("another", () => {
+            written = liveSituations(ndwFeed.id);
+          });
+          other = large.run(artifact, { ...request, turn }).finally(() => turn.end());
+          return answer;
         },
       },
     });
-
-    expect(entered).toEqual([payload.length]);
-    expect(result).toBe(inside);
     expect(result.error).toBeUndefined();
-    expect(await liveSituations(ndwFeed.id)).toBeGreaterThan(0);
+    await other;
+    expect(await written).toBeGreaterThan(0);
   }, 30_000);
 });
 

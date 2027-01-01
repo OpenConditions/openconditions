@@ -6,6 +6,8 @@ import type { AttemptTerminal } from "../authority/permit.js";
 import { type DecodeResult, decode, type HeldState } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import { type Acquired, acquire, type OperationPort } from "../importers/plan.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import type { PollAttempt, RunDeps } from "./run-types.js";
 
 /** The scope of a state that covers a source whole. */
@@ -132,17 +134,33 @@ export interface CheckpointedPoll<T> {
  * the way leaves the state as it was, and the next poll starts from it again.
  */
 export async function runCheckpointed<T>(poll: CheckpointedPoll<T>): Promise<T> {
-  const { src, deps, attempt, held, facts, port, signal } = poll;
+  const { src, deps, held, facts, port, signal } = poll;
   const importers = deps.importers ?? sharedImporters();
   const state = held ? { state: held } : {};
   const acquired = await acquire(importers, { feed: src, facts, port, signal, ...state });
+  const turn = new WorkTurn(src.id);
+  try {
+    return await commitDecoded(poll, acquired, turn, importers);
+  } finally {
+    turn.end();
+  }
+}
+
+async function commitDecoded<T>(
+  poll: CheckpointedPoll<T>,
+  acquired: Acquired,
+  turn: WorkTurn,
+  importers: ImporterRunner,
+): Promise<T> {
+  const { src, attempt, held, facts, signal } = poll;
   const decoded = await decode(importers, {
     feed: src,
     mode: "full",
     facts,
     acquired,
     signal,
-    ...state,
+    turn,
+    ...(held ? { state: held } : {}),
   });
   signal.throwIfAborted();
   const { state: next } = decoded;
