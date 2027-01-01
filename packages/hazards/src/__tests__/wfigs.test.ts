@@ -358,7 +358,7 @@ describe("the wfigs format over an answer that is no layer", () => {
 
   test("a body without features fails the parse", () => {
     expect(() => parse({ incidents: [Buffer.from('{"type":"FeatureCollection"}')] })).toThrow(
-      /no feature collection/,
+      /no list at features/,
     );
   });
 });

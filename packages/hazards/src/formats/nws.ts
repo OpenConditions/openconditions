@@ -3,6 +3,7 @@ import type {
   ParseContext,
   ParseOutput,
 } from "@openconditions/ingest-framework/importer";
+import { listAt, readAnswer, setAside } from "@openconditions/ingest-framework/importer";
 import type { Geometry, MultiPolygon, Polygon } from "geojson";
 import { capOutput } from "../cap/accounting.js";
 import { type DerivedShape, vtecEnds, vtecEvents } from "../cap/situations.js";
@@ -91,12 +92,10 @@ interface NwsDecoded {
 }
 
 function decodeNws(body: Buffer): NwsDecoded {
-  const root: unknown = JSON.parse(body.toString("utf8"));
-  const features = isRecord(root) ? root["features"] : undefined;
-  if (!Array.isArray(features)) {
+  const features = readAnswer(body, "the NWS answer", (root) => {
     const title = isRecord(root) ? text(root["title"]) : undefined;
-    throw new Error(`NWS answered no alert collection${title === undefined ? "" : `: ${title}`}`);
-  }
+    return listAt(root, `the NWS answer${title === undefined ? "" : ` (${title})`}`, "features");
+  });
   const alerts: CapAlert[] = [];
   const endsOf = new Map<CapInfo, string>();
   let unreadable = 0;
@@ -179,23 +178,28 @@ export function readNwsAlerts(body: Buffer): CapAlert[] {
 }
 
 /** Zone shapes by zone id, from `/zones/<type>/<id>` payloads; a payload that is no zone with a shape (a 404's problem document) adds nothing. */
-function zoneShapes(bodies: readonly Buffer[]): Map<string, Polygon | MultiPolygon> {
+function zoneShapes(
+  sourceId: string,
+  bodies: readonly Buffer[],
+): Map<string, Polygon | MultiPolygon> {
   const shapes = new Map<string, Polygon | MultiPolygon>();
   for (const body of bodies) {
+    let zone: Record<string, unknown>;
     try {
-      const zone: unknown = JSON.parse(body.toString("utf8"));
-      const properties = isRecord(zone) ? zone["properties"] : undefined;
-      // The zone's own address names its type; a problem document has none.
-      const id = zoneKeyOf(isRecord(properties) ? properties["@id"] : undefined);
-      if (id === undefined || shapes.has(id)) continue;
-      const shape = derivedShape(
-        isRecord(zone) ? zone["geometry"] : undefined,
-        DERIVED_SHAPE_TOLERANCE_DEG,
+      zone = readAnswer(body, "the zone", (doc) =>
+        isRecord(doc) && isRecord(doc["properties"]) ? doc : undefined,
       );
-      if (shape !== null) shapes.set(id, shape);
     } catch {
-      // A zone that does not read leaves its alerts with their codes.
+      // Its alerts keep their codes.
+      setAside(sourceId, body);
+      continue;
     }
+    const properties = zone["properties"];
+    // The zone's own address names its type; a problem document has none.
+    const id = zoneKeyOf(isRecord(properties) ? properties["@id"] : undefined);
+    if (id === undefined || shapes.has(id)) continue;
+    const shape = derivedShape(zone["geometry"], DERIVED_SHAPE_TOLERANCE_DEG);
+    if (shape !== null) shapes.set(id, shape);
   }
   return shapes;
 }
@@ -224,7 +228,7 @@ export function parseNws(
 ): ParseOutput {
   const decoded = (payloads["alerts"] ?? []).map(decodeNws);
   const endsOf = new Map(decoded.flatMap((d) => [...d.endsOf]));
-  const shapes = zoneShapes(payloads["zones"] ?? []);
+  const shapes = zoneShapes(feed.id, payloads["zones"] ?? []);
   const geometryOf = (area: CapArea): DerivedShape | undefined => {
     // Even an empty shell was supplied by NWS and blocks zone fallback.
     if (area.polygon?.length) return undefined;

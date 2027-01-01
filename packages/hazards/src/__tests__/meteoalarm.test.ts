@@ -577,13 +577,15 @@ describe("the meteoalarm format: payloads", () => {
       NOW,
     );
     expect(out.situations).toHaveLength(1);
+    // The warnings of the country whose payload did not read have not ended.
+    expect(out.situationsComplete).toBe(false);
     expect(out.rejected).toBeUndefined();
     expect(drainSkipped(feed.id)).toEqual({ malformed: 2 });
   });
 
   test("when no payload is an envelope, the answer is the publisher's error and the parse fails", () => {
     expect(() => parse({ alerts: [Buffer.from('{"error":"limit"}')] }, NOW)).toThrow(
-      /no warnings envelope/,
+      /no list at warnings/,
     );
     expect(() => parse({ alerts: [Buffer.from("not json")] }, NOW)).toThrow();
   });

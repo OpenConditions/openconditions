@@ -243,7 +243,7 @@ describe("the effis format over an answer that is no layer", () => {
 
   test("a body without features fails the parse", () => {
     expect(() => parse({ main: [Buffer.from('{"message":"Forbidden"}')] })).toThrow(
-      /no feature collection/,
+      /no list at features/,
     );
   });
 });

@@ -1,4 +1,5 @@
 import {
+  accountFor,
   countryAlpha2,
   emptyParseOutput,
   type FeedPayloads,
@@ -9,7 +10,7 @@ import {
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { capPolygon } from "@openconditions/model-hazards";
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
 import type { HazardsReaderFeed } from "../feed-schema.js";
@@ -49,10 +50,14 @@ const parser = new XMLParser({
 function channelOf(body: Buffer, role: string): Record<string, unknown> {
   const raw = body.toString("utf8");
   if (/<!ENTITY/i.test(raw)) throw new Error("GDACS: XML entity declarations are not allowed");
+  // The parser closes whatever a cut document left open.
+  if (XMLValidator.validate(raw) !== true)
+    throw new Error(`GDACS answered no well-formed XML for ${role}`);
   const doc: unknown = parser.parse(raw);
   const rss = isRecord(doc) ? doc["rss"] : undefined;
   const channel = isRecord(rss) ? rss["channel"] : undefined;
   if (!isRecord(channel)) throw new Error(`GDACS answered no RSS channel for ${role}`);
+  accountFor(body);
   return channel;
 }
 

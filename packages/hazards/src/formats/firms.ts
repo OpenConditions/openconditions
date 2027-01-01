@@ -1,4 +1,5 @@
 import {
+  accountForTable,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -183,12 +184,12 @@ export function parseFirms(
   const out = emptyParseOutput();
   const collect = pixelCollector(feed.id, out.observations);
   for (const body of payloads["main"] ?? []) {
-    const lines = body.toString("utf8").split(/\r?\n/);
-    const header = readHeader(lines[0] ?? "");
-    for (const line of lines.slice(1)) {
-      if (line.trim() === "") continue;
-      collect(readRow(line.split(","), header, feed, ctx.fetchedAt));
-    }
+    const text = body.toString("utf8");
+    const [first = "", ...lines] = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+    const header = readHeader(first);
+    const cells = (line: string) => line.split(",");
+    accountForTable(body, text, cells(first).length, lines.slice(-2).map(cells));
+    for (const line of lines) collect(readRow(cells(line), header, feed, ctx.fetchedAt));
   }
   return out;
 }

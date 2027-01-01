@@ -5,6 +5,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   type RecordSkipReason,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
@@ -54,12 +55,7 @@ const epochMs = (value: unknown): number | undefined => {
 };
 
 /** The features of a summary feed; anything but a GeoJSON feature collection fails the parse. */
-function featuresOf(body: Buffer): unknown[] {
-  const root: unknown = JSON.parse(body.toString("utf8"));
-  const features = isRecord(root) ? root["features"] : undefined;
-  if (!Array.isArray(features)) throw new Error("USGS answered no feature collection");
-  return features;
-}
+const featuresOf = (body: Buffer) => readList(body, "the USGS summary", "features");
 
 /**
  * A feature as an event: its own id, a position and an origin time. A

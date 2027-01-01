@@ -570,7 +570,7 @@ describe("the nws format: records and errors", () => {
     const problem = Buffer.from(
       JSON.stringify({ title: "Unexpected Problem", status: 500, detail: "try again" }),
     );
-    expect(() => parse({ alerts: [problem] })).toThrow(/no alert collection: Unexpected Problem/);
+    expect(() => parse({ alerts: [problem] })).toThrow(/Unexpected Problem.*no list at features/);
     expect(() => parse({ alerts: [Buffer.from("<html>busy</html>")] })).toThrow();
   });
 

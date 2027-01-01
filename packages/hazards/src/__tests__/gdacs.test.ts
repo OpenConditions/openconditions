@@ -54,6 +54,16 @@ describe("the gdacs format over the live captures", () => {
     expect(sealFailures(out.situations)).toEqual([]);
   });
 
+  test("a feed cut after any of its events is refused, not read as the others having ended", () => {
+    const whole = fixture("gdacs-rss.xml");
+    let end = -1;
+    for (let n = 0; n < 11; n++) {
+      end = whole.indexOf("</item>", end + 1);
+      const cut = whole.subarray(0, end + "</item>".length);
+      expect(() => parse({ events: [cut] }), `${n + 1} events`).toThrow("no well-formed XML");
+    }
+  });
+
   test("the population is read by its unit: a flood's is its deaths and displaced, a drought's area its severity", () => {
     const details = (id: string) => byId(out, id)["details"] as Record<string, unknown>;
     expect(details("FL1104203")).toMatchObject({ deaths: 2 });

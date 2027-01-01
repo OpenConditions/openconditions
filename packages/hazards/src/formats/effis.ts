@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { accountSituations } from "../accounting.js";
@@ -63,10 +64,7 @@ function featuresOf(body: Buffer): unknown[] {
     const reason = end < 0 ? undefined : raw.slice(start + 1, end).trim();
     throw new Error(`EFFIS answered an OGC exception${reason ? `: ${reason}` : ""}`);
   }
-  const root: unknown = JSON.parse(raw);
-  const features = isRecord(root) ? root["features"] : undefined;
-  if (!Array.isArray(features)) throw new Error("EFFIS answered no feature collection");
-  return features;
+  return readList(body, "the EFFIS answer", "features");
 }
 
 /**

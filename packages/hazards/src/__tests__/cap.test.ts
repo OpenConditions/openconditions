@@ -412,6 +412,25 @@ describe("the cap format: what a parse keeps", () => {
     expect(out.records).toMatchObject({ inputCount: 2, accepted: 1, terminal: 0 });
   });
 
+  test("a captured alert cut after its first area warns of nothing, rather than of that area alone", () => {
+    const whole = fixture("eccc-datamart/T_WHCN13_C_CWTO_202610081959_1129882422.cap");
+    const at = "2026-10-08T21:10:00Z";
+    expect(parse(ecccFeed(), { alerts: [whole] }, at).situations).toHaveLength(2);
+    for (const element of ["</area>", "</info>", "</headline>"]) {
+      const cut = whole.subarray(0, whole.indexOf(element) + element.length);
+      expect(() => parse(ecccFeed(), { alerts: [cut] }, at), element).toThrow(/no well-formed XML/);
+    }
+  });
+
+  test("a message that cannot be read leaves the others published and nothing ended", () => {
+    const good = fixture("dwd-thunderstorm.xml");
+    const read = (alerts: Buffer[]) => parse(dwdFeed(), { alerts }, DWD_FIT_AT);
+    expect(read([good]).situationsComplete).not.toBe(false);
+    const out = read([good, good.subarray(0, good.length / 2)]);
+    expect(out.situations).toEqual(read([good]).situations);
+    expect(out.situationsComplete).toBe(false);
+  });
+
   test("when every payload fails, the answer is the publisher's error and the parse fails", () => {
     expect(() =>
       parse(dwdFeed(), { alerts: [Buffer.from("<html><body>503</body></html>")] }),

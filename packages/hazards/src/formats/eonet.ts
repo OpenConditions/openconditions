@@ -5,6 +5,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   type RecordSkipReason,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
@@ -85,12 +86,7 @@ function datedGeometries(event: Record<string, unknown>): Dated[] {
 }
 
 /** The events of a `/events` answer; anything without an event list fails the parse. */
-function eventsOf(body: Buffer): unknown[] {
-  const root: unknown = JSON.parse(body.toString("utf8"));
-  const events = isRecord(root) ? root["events"] : undefined;
-  if (!Array.isArray(events)) throw new Error("EONET answered no event list");
-  return events;
-}
+const eventsOf = (body: Buffer) => readList(body, "the EONET answer", "events");
 
 const sourcesOf = (event: Record<string, unknown>): Record<string, unknown>[] =>
   Array.isArray(event["sources"]) ? event["sources"].filter(isRecord) : [];

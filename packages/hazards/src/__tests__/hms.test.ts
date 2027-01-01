@@ -205,7 +205,7 @@ describe("the hms format over polygons that do not read", () => {
       /HMS answered an error: 400/,
     );
     expect(() => parse({ main: [Buffer.from('{"type":"FeatureCollection"}')] })).toThrow(
-      /no feature collection/,
+      /no list at features/,
     );
   });
 });

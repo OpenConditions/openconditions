@@ -4,6 +4,7 @@ import type {
   ParseOutput,
   RecordDraft,
 } from "@openconditions/ingest-framework/importer";
+import { accountFor, readList } from "@openconditions/ingest-framework/importer";
 import { AttributionPublisher } from "@openconditions/model";
 import type { Geometry } from "geojson";
 import { capOutput } from "../cap/accounting.js";
@@ -87,9 +88,7 @@ interface MeteoAlarmDecoded {
 }
 
 function decodeMeteoAlarm(body: Buffer): MeteoAlarmDecoded {
-  const root: unknown = JSON.parse(body.toString("utf8"));
-  const warnings = isRecord(root) ? root["warnings"] : undefined;
-  if (!Array.isArray(warnings)) throw new Error("MeteoAlarm answered no warnings envelope");
+  const warnings = readList(body, "the MeteoAlarm envelope", "warnings");
   const alerts: CapAlert[] = [];
   let unreadable = 0;
   for (const warning of warnings) {
@@ -172,8 +171,9 @@ function croatianCounty(name: string, value: string): Geometry | null {
  * (`freshness.expiresAt` is the earlier of its `expires` and that), because
  * MeteoAlarm's terms bar showing its data later than ten minutes behind its
  * site. A country payload that is no envelope, and an entry of one that
- * holds no alert, is skipped as `malformed`; the parse fails only when no
- * payload is an envelope.
+ * holds no alert, is skipped as `malformed`; that country's warnings have not
+ * ended for it, so the situations are then not complete. The parse fails only
+ * when no payload is an envelope.
  */
 export function parseMeteoAlarm(
   feed: HazardsReaderFeed,
@@ -192,12 +192,13 @@ export function parseMeteoAlarm(
       unreadable += decoded.unreadable;
     } catch (error) {
       unreadablePayloads++;
+      accountFor(body);
       firstError ??= error;
     }
   }
   if (bodies.length > 0 && unreadablePayloads === bodies.length) throw firstError;
 
-  const { shapeOf } = areaShapes(payloads["geocodes"] ?? [], (properties) => {
+  const { shapeOf } = areaShapes(feed.id, payloads["geocodes"] ?? [], (properties) => {
     const code = properties["code"];
     return typeof code === "string" ? code : undefined;
   });
@@ -242,6 +243,7 @@ export function parseMeteoAlarm(
     countryOf,
   });
   for (const draft of out.situations) creditIssuer(draft);
+  if (unreadablePayloads > 0) out.situationsComplete = false;
   return out;
 }
 

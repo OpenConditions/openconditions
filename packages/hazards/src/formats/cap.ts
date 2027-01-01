@@ -4,8 +4,8 @@ import type {
   ParseOutput,
   RecordSkipReason,
 } from "@openconditions/ingest-framework/importer";
+import { accountFor } from "@openconditions/ingest-framework/importer";
 import { capReferences } from "@openconditions/model-hazards";
-import { XMLValidator } from "fast-xml-parser";
 import { capOutput } from "../cap/accounting.js";
 import { areaShapes } from "../cap/area-shapes.js";
 import { capDrafts, type DerivedShape } from "../cap/situations.js";
@@ -55,10 +55,11 @@ const LAKE_GROUPS: ReadonlyMap<string, readonly string[]> = new Map([
  * nothing.
  */
 function warnCellGeometry(
+  sourceId: string,
   bodies: readonly Buffer[] | undefined,
 ): ((area: CapArea) => DerivedShape | undefined) | undefined {
   if (bodies === undefined || bodies.length === 0) return undefined;
-  const cells = areaShapes(bodies, (properties) => {
+  const cells = areaShapes(sourceId, bodies, (properties) => {
     const id = properties["WARNCELLID"];
     return typeof id === "number" || typeof id === "string"
       ? String(id).trim() || undefined
@@ -91,9 +92,10 @@ function warnCellGeometry(
  *
  * Each payload is one record: one that is no CAP message is skipped as
  * `malformed`, a message of an earlier CAP version as `unsupported_version`,
- * and the others publish. Only when every payload fails is the answer the
- * publisher's error rather than a bad record, and the parse fails, so the
- * last good publication stands.
+ * and the others publish. What the unreadable message warned of has not ended
+ * for that, so the situations are then not complete. Only when every payload
+ * fails is the answer the publisher's error rather than a bad record, and the
+ * parse fails, so the last good publication stands.
  */
 export function parseCap(
   feed: HazardsReaderFeed,
@@ -101,13 +103,13 @@ export function parseCap(
   ctx: ParseContext,
 ): ParseOutput {
   const bodies = payloads["alerts"] ?? [];
+  // The host has walked the listing to the messages.
+  for (const body of payloads["index"] ?? []) accountFor(body);
   const alerts: CapAlert[] = [];
   const undecoded: Partial<Record<RecordSkipReason, number>> = {};
   let firstError: unknown;
   for (const body of bodies) {
     try {
-      if (feed.endpoints?.["alerts"]?.plan && XMLValidator.validate(body.toString("utf8")) !== true)
-        throw new Error("SMN: malformed CAP XML");
       const alert = readCapXml(body, Boolean(feed.endpoints?.["alerts"]?.plan));
       if (feed.endpoints?.["alerts"]?.plan) {
         const rawReferences = (alert.references ?? "").trim();
@@ -142,13 +144,17 @@ export function parseCap(
       const reason = error instanceof CapReadError ? error.reason : "malformed";
       undecoded[reason] = (undecoded[reason] ?? 0) + 1;
     }
+    accountFor(body);
   }
   if (bodies.length > 0 && alerts.length === 0) throw firstError;
-  const geometryOf = warnCellGeometry(payloads["areas"]);
+  const geometryOf = warnCellGeometry(feed.id, payloads["areas"]);
   if (feed.endpoints?.["alerts"]?.plan) return smnOutput(alerts, bodies, feed, ctx.fetchedAt);
-  return capOutput(alerts, feed, {
+  const out = capOutput(alerts, feed, {
     fetchedAt: ctx.fetchedAt,
     undecoded,
     ...(geometryOf ? { geometryOf } : {}),
   });
+  // The warning in a message that cannot be read has not ended.
+  if (undecoded.malformed) out.situationsComplete = false;
+  return out;
 }

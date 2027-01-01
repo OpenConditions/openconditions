@@ -4,6 +4,7 @@ import type {
   ParseContext,
   ParseOutput,
 } from "@openconditions/ingest-framework/importer";
+import { accountFor } from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
@@ -183,6 +184,7 @@ export function parseNswRfs(
     throw new Error("RFS: malformed XML");
   const roots = normalized(parser.parse(xml) as Node[]);
   if (roots.length !== 1) throw new Error("RFS: single distribution required");
+  accountFor(body);
   const root = children(one(roots, "EDXLDistribution"), "EDXLDistribution");
   only(root, [
     "distributionID",

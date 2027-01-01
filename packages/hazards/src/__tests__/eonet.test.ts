@@ -334,6 +334,6 @@ describe("the eonet format over altered events", () => {
   test("a quiet poll is an accounted zero and a body without events fails the parse", () => {
     const quiet = parse({ open: [Buffer.from('{"events":[]}')] });
     expect(quiet.records).toMatchObject({ inputCount: 0, accepted: 0 });
-    expect(() => parse({ open: [Buffer.from('{"message":"down"}')] })).toThrow(/no event list/);
+    expect(() => parse({ open: [Buffer.from('{"message":"down"}')] })).toThrow(/no list at events/);
   });
 });

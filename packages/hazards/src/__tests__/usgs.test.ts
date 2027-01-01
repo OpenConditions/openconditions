@@ -363,7 +363,7 @@ describe("the usgs format over merged and altered features", () => {
 
   test("a body that is no feature collection fails the parse", () => {
     expect(() => parse({ recent: [Buffer.from('{"error":"down"}')], window: [] })).toThrow(
-      /no feature collection/,
+      /no list at features/,
     );
   });
 });
