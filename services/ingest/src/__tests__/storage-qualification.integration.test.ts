@@ -153,16 +153,17 @@ describe("a trial of readings that come too late for their history", () => {
     expect((await facts())?.qualification?.state).toBe("qualified");
   }, 30000);
 
-  it("is repeated later where nothing at all could be stored, or at once after a resume", async () => {
+  it("is repeated later where nothing at all went into the history, or at once after a resume", async () => {
     const { sql } = db;
     const poll = await start();
     await closed();
     // A station without lanes has its own speed alone.
     expect(await poll(at(1), [{ ...late, speedOnly: true }], history)).toMatchObject({
-      outcome: "failed",
-      error: expect.stringContaining("was refused"),
+      outcome: "changed",
+      pastRollup: 1,
     });
-    expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
+    // It is published as its series' latest, and has measured no history.
+    expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(1);
     expect((await facts())?.qualification).toMatchObject({ state: "failed", failures: 1 });
     expect((await poll(at(2), sites, history)).error).toContain("ended without a measurement");
     await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
