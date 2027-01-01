@@ -3,9 +3,10 @@
  * record or the holder asks for it by its position.
  */
 import { setPermissions } from "@openconditions/test-database";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Place } from "../contract/index.js";
-import { readCurrentPage } from "../publish/index.js";
+import { PAGE_BUDGET, readCurrentPage } from "../publish/index.js";
+import * as rows from "../publish/rows.js";
 import {
   A,
   B,
@@ -100,4 +101,39 @@ describe("a record asked for by its position", () => {
     expect(ids(page.bodies ?? [])).toEqual([`oc:situation:${EVENTS}:near`]);
     expect(page.gone).toEqual(places.slice(0, 2));
   });
+});
+
+it("stops a byte-limited page at the first unsent record and resumes there", async () => {
+  const local = ["one", "two", "six"];
+  await poll(publisher, EVENTS, clock.now, { situations: local.map((s) => closure(s, START)) });
+  await exchange.ask([{ source: EVENTS, coverage: { situation: "current" } }]);
+  const { request, answer } = await exchange.fetchPage(EVENTS);
+  if (!answer.ok) throw new Error("refused");
+  const items = answer.value.intervals.flatMap((i) => i.items);
+  const bytes = Math.ceil(1.6 * Buffer.byteLength(JSON.stringify(items[0])));
+  const budget = { ...PAGE_BUDGET, rows: 30, bytes };
+  const scans = vi.spyOn(rows, "scanRows");
+  const loads = vi.spyOn(rows, "loadGiven");
+  try {
+    const read = await readCurrentPage(exchange.publisher, B, request, budget);
+    if (!read.ok) throw new Error("refused");
+    expect(read.value.examined).toBe(3);
+    expect(scans).toHaveBeenCalledTimes(1);
+    expect(loads).toHaveBeenCalledTimes(1);
+    const bodies = items.map(({ at }) => ({ class: "situation" as const, at }));
+    const named = await readCurrentPage(exchange.publisher, B, { ...request, bodies }, budget);
+    if (!named.ok) throw new Error("refused");
+    expect(named.value.page.bodies).toHaveLength(1);
+    expect(named.value.examined).toBe(3);
+    expect(scans).toHaveBeenCalledTimes(1);
+    expect(loads).toHaveBeenCalledTimes(2);
+  } finally {
+    scans.mockRestore();
+    loads.mockRestore();
+  }
+  const { pages } = await exchange.walk(EVENTS, { budget });
+  expect(pages).toHaveLength(3);
+  expect(ids(pages.flatMap((p) => p.intervals.flatMap((i) => i.items)))).toEqual(
+    local.map((s) => `oc:situation:${EVENTS}:${s}`),
+  );
 });

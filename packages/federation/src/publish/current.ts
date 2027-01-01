@@ -186,7 +186,10 @@ async function buildPage(
   const asked = request.bodies ?? [];
   const named = await answerNamed(tx, { grant, source, asked, at }, spent, budget, deadline);
   withheld.push(...named.withheld);
+  // An unanswered name already filled the page. Do not spend the remaining
+  // few bytes trying to fit the same body again in an interval.
   const full = () =>
+    named.bodies.length + named.gone.length + named.withheld.length < asked.length ||
     spent.rows >= budget.rows ||
     spent.items >= budget.items ||
     spent.bytes >= budget.bytes ||
@@ -233,7 +236,9 @@ async function buildPage(
     withheld.push(...stated.withheld);
     intervals.push(...stated.intervals);
     if (stated.intervals.some((i) => i.items.length > 0 || i.renewals !== undefined)) empty = false;
+    const stopped = stated.through < scan.through || stated.through <= after;
     after = stated.through;
+    if (stopped) break;
     if (after >= fence) {
       index += 1;
       after = 0;
@@ -305,7 +310,7 @@ async function answerNamed(
     asked,
     at: now,
   }: { grant: GrantRow; source: PublishedSource; asked: readonly Place[]; at: string },
-  spent: { items: number; bytes: number },
+  spent: { rows: number; items: number; bytes: number },
   budget: PageBudget,
   deadline: number,
 ) {
@@ -314,8 +319,13 @@ async function answerNamed(
   const withheld: OversizeRecord[] = [];
   const answered = { bodies, gone, withheld };
   for (let i = 0; i < asked.length; i += LOAD_ROWS) {
-    if (i > 0 && performance.now() >= deadline) return answered;
-    const batch = asked.slice(i, i + LOAD_ROWS);
+    if (
+      i > 0 &&
+      (performance.now() >= deadline || spent.rows >= budget.rows || spent.items >= budget.items)
+    )
+      return answered;
+    const batch = asked.slice(i, i + Math.min(LOAD_ROWS, budget.rows - spent.rows));
+    spent.rows += batch.length;
     const rows = new Map<RecordClass, Awaited<ReturnType<typeof loadGiven>>>();
     for (const cls of new Set(batch.map((place) => place.class))) {
       const positions = batch.filter((place) => place.class === cls).map((place) => place.at);
@@ -327,12 +337,16 @@ async function answerNamed(
     for (const { class: cls, at } of batch) {
       const row = rows.get(cls)?.get(at);
       if (row === undefined) {
+        if (spent.bytes + PLACE_BYTES > budget.bytes) return answered;
+        spent.bytes += PLACE_BYTES;
         gone.push({ class: cls, at });
         continue;
       }
       const body = { class: cls, at, version: row.version, record: row.record as never };
       const size = bytesOf(body) + 1;
       if (size > budget.bytes) {
+        if (spent.bytes + PLACE_BYTES > budget.bytes) return answered;
+        spent.bytes += PLACE_BYTES;
         withheld.push({ recordClass: cls, at, recordId: row.record.id, bytes: size });
         continue;
       }
