@@ -653,6 +653,10 @@ describe("the grant", () => {
     await exchange.walk(EVENTS);
     const rows = () => b.sql`SELECT xmin::text, * FROM conditions.peer_grant`;
     const own = () => a.sql`SELECT xmin::text, * FROM conditions.federation_grant`;
+    const bodies = () =>
+      b.sql`SELECT projection FROM conditions.peer_record WHERE source_id = ${EVENTS}`;
+    const original = await bodies();
+    expect(original).toHaveLength(1);
     const before = [await rows(), await own()];
     expect(await exchange.ask([CLOSURES])).toMatchObject([{ status: "held" }]);
     expect([await rows(), await own()]).toEqual(before);
@@ -667,7 +671,14 @@ describe("the grant", () => {
       status: "stale",
     });
     const walked = await exchange.walk(EVENTS);
-    expect(walked.written).toBe(0);
+    // A changed licence changes the signed projection even at the same row
+    // version. Replace the old body once and release its last membership.
+    expect(walked.written).toBe(1);
+    const replacement = await bodies();
+    expect(replacement).toHaveLength(1);
+    expect(replacement).not.toEqual(original);
+    expect((await exchange.walk(EVENTS)).written).toBe(0);
+    expect(await bodies()).toEqual(replacement);
     expect((await shown(b, "situation", clock.now)).size).toBe(1);
   });
 
