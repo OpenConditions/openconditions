@@ -28,4 +28,6 @@ A reader whose next request depends on an answer declares its requests as operat
 
 A slot with a `state` is given the current one, its revision and the poll it is of, and proposes the next. The host stores a proposal with the publication it belongs to and never keeps an older copy beside it. A reader names the versions it reads and the one it writes. If it cannot read the current version, the host refuses the poll before any request. To change a representation, first release a reader of both versions that still writes the current one. Release the one that writes the new version only when the reader you would roll back to can read it.
 
+To [add an ordinary format](../../docs/adding-feeds.md#when-a-parser-is-missing), use a snapshot descriptor the receiving host already supports. See [Publish importer releases](../../docs/importer-publishing.md#qualify-a-core-patch) for host compatibility and the checks on supported pins.
+
 Run `pnpm gen:importer-contract` after a change here and review the diff. `pnpm check:importer-contract` fails on a stale file.

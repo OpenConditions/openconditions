@@ -15,7 +15,7 @@ Ingest never looks for releases by itself. It contacts the release address only 
 instance status
 ```
 
-`release` names the installed release by its number and the start of its digest, `this image` the one the image carries and `previous` the one you can go back to. Below each process you see whether it runs and took up the current state.
+`release` names the installed release by its number and the start of its digest, `this image` the one the image carries and `previous` the one you can go back to. Below each process you see whether it runs and took up the current state. To compare individual importer versions, run `instance status --json` and look under `release.packages`. Each family has one digest across all its platforms. An unreadable release has no package list.
 
 ## Get a release
 
@@ -33,6 +33,8 @@ instance import /tmp/importers.bundle
 ```
 
 Both commands check the publisher's signatures, the age of the information and every byte of the release before they store it. Nothing is installed yet. An image that carries no trust root refuses releases from outside and says so. Its importers then change only with a new image.
+
+If the command reports that the release needs a capability or has not been tested with your version of Core, it leaves the release unstaged. Use a release qualified for this image or [upgrade the service](backup-restore-upgrade.md#upgrading). Ingest still applies any signed withdrawals it received.
 
 ## Install it
 

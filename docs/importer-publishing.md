@@ -53,8 +53,8 @@ Two holders, one after the other, check the key IDs, the thresholds and the publ
 
 ## Publish a release
 
-1. In a pull request, raise `sequence` in [`services/ingest/importer-release.json`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/importer-release.json) above the last published number. Add a `retirements` entry for each feed the release no longer has. Merge it and wait for the full qualification of `main`.
-2. Run the [Importer release workflow](https://github.com/OpenConditions/openconditions/blob/main/.github/workflows/importer-release.yml) on `main` with `review`. Two machines build the release and the run compares every file. The summary lists the manifest digest, each changed part and retired feeds since the last publication.
+1. In a pull request, raise `sequence` in [`services/ingest/importer-release.json`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/importer-release.json) above the last published number. For each feed or slot removed since the last publication, add one `retirements` entry with `kind` (`feed` or `slot`), `id` and `reason`. Use the full slot key, such as `charging/irve`, for a reader or auxiliary operation. If you give a `replacement`, it must exist in the new release and have the same kind. Review and signing check the list even when the previous release was withdrawn. Merge it and wait for the full qualification of `main`.
+2. Run the [Importer release workflow](https://github.com/OpenConditions/openconditions/blob/main/.github/workflows/importer-release.yml) on `main` with `review`. The x64 and arm64 Linux jobs each build the release, check the feed IDs against the bundled catalogue and run the importer fixtures on the built packages. The workflow compares both builds. Check the manifest digest, changed files and retirements in the summary.
 3. Compare the digest with a build of your own if you can. Use an x64 Linux machine, the same commit and `OPENCONDITIONS_SOURCE_COMMIT` set to its full SHA.
 
    ```bash
@@ -73,6 +73,12 @@ The signing job checks that digest again, signs and cannot write to the reposito
 Ship a service image from the same commit if the release needs a newer service. A server with an older one refuses it with an explanation.
 
 Raise `sequence` also before a product release if importers or feeds changed since the last published number. A server that installed the published release keeps it when an image brings other contents under the same number.
+
+## Qualify a Core patch
+
+The workflow supports one Core line. Set `testedHosts` in `services/ingest/importer-release.json` to the exact patch, execution revision and database revision in the [host definition](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/releases/host.ts). A second line needs its own qualification job before you can list it. Matching protocol and model versions alone do not qualify a release.
+
+To support an earlier importer release on a new patch, add its `sequence`, exact manifest SHA-256 `digest` and new host `pair` to [`services/ingest/importer-pins.json`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/importer-pins.json). Use the same fields for `pair` as for one entry in `testedHosts`. Update every retained entry when the host changes. Both native CI jobs must pass with the archived bundles. An empty list means the patch accepts only releases that name it. A compatibility entry grants no approval and cannot undo a withdrawal.
 
 ## Record a publication
 
