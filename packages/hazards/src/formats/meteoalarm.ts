@@ -211,9 +211,11 @@ export function parseMeteoAlarm(
     );
     // The EMMA ids an area names win; its other codes count only without them,
     // and a Croatian county's outline only when MeteoAlarm's files know neither.
-    const emma = codes.flatMap((c) => (c.name === "EMMA_ID" ? [c.value] : []));
-    const aliased = codes.flatMap((c) => emmaAliases().get(`${c.name}:${c.value}`) ?? []);
-    for (const regions of [emma, aliased]) {
+    for (const regionsOf of [
+      (c: { name: string; value: string }) => (c.name === "EMMA_ID" ? [c.value] : []),
+      (c: { name: string; value: string }) => emmaAliases().get(`${c.name}:${c.value}`) ?? [],
+    ]) {
+      const regions = codes.flatMap(regionsOf);
       const found = regions.flatMap((id) => shapeOf(id) ?? []);
       const geometry = unionPolygons(found);
       if (geometry !== null)
