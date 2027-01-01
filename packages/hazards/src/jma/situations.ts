@@ -28,7 +28,7 @@ function details(r: JmaReport, w?: JmaWarning): Record<string, unknown> {
     infoKindVersion: r.infoKindVersion,
     publishingOffice: r.publishingOffice,
     editorialOffice: r.editorialOffice,
-    nativeXml: r.nativeXml,
+    ...(r.nativeXml ? { nativeXml: r.nativeXml } : {}),
     ...(r.earthquake?.shakingAreas ? { shakingAreas: r.earthquake.shakingAreas } : {}),
     ...(r.earthquake?.intensity ? { intensity: r.earthquake.intensity } : {}),
     ...(r.earthquake?.coordinateRaw ? { coordinateRaw: r.earthquake.coordinateRaw } : {}),
@@ -152,7 +152,7 @@ export function jmaSituations(
       family: r.family,
       messageUrl: r.messageUrl,
       controlAt: r.controlAt,
-      nativeXml: r.nativeXml,
+      ...(r.nativeXml ? { nativeXml: r.nativeXml } : {}),
     }));
     drafts.push(d);
   }

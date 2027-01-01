@@ -183,6 +183,7 @@ export async function runSession(
             asOf: attempt.at,
             coverage: checked?.coverage ?? {},
             importer: acquired.importer.digest,
+            documents: slot.state?.documents,
           });
           signal.throwIfAborted();
         },

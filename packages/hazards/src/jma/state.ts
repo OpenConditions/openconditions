@@ -11,9 +11,15 @@ function canonical(value: unknown): string {
       .join(",")}}`;
   return JSON.stringify(value);
 }
-/** Whether two reads are of one report; when each was fetched is not JMA's to say. */
-const same = (a: JmaReport, b: JmaReport): boolean =>
-  canonical({ ...a, acquiredAt: undefined }) === canonical({ ...b, acquiredAt: undefined });
+/**
+ * Whether a read is of the report held; when each was fetched is not JMA's to
+ * say, and a held one whose document had to go is known by all the rest.
+ */
+const same = (held: JmaReport, read: JmaReport): boolean => {
+  const of = (report: JmaReport) =>
+    canonical({ ...report, acquiredAt: undefined, nativeXml: held.nativeXml && report.nativeXml });
+  return of(held) === of(read);
+};
 export type JmaState = Record<string, JmaReport>;
 /** Product identity follows the manual's independent information unit, never Serial. */
 export function jmaUnit(r: JmaReport): string {
@@ -91,6 +97,8 @@ export function applyJmaAreaReports(
         canonical(held.warning) !== canonical(warning)
       )
         throw new Error("JMA: conflicting area in one revision");
+      // The same revision received again says nothing new of the area.
+      if (held && held.report.controlAt === report.controlAt) continue;
       next.areas[key] = {
         report: areaReport,
         warning: structuredClone(warning),

@@ -14,6 +14,7 @@ import {
 import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import {
   ensureObservationPartitions,
+  requestRawPurges,
   retentionClasses,
   sweepRecords,
   syncSources,
@@ -941,6 +942,74 @@ describe("JMA durable worker publication", () => {
       xml.replace(/<OriginTime>[^<]+<\/OriginTime>/, ""),
     );
     expect(omitted?.["validity"]).not.toHaveProperty("start");
+  });
+  it("lets go of its documents with the right to keep them, and brings back nothing that had ended", async () => {
+    const feed = repoFeed("jp-jma-quakes");
+    const event = "20120214150000";
+    await syncSources(sql, [feed]);
+    const reports = new Map<string, Buffer>();
+    const deps = {
+      sql,
+      now: () => clock,
+      lookup: fakeLookup,
+      model: { registry, instanceId: "test.local" },
+      env: { OPENCONDITIONS_JMA_EGRESS_ID: "jma-api-test" },
+      fetch: (async (input) => {
+        const report = reports.get(String(input));
+        const entries = [...reports.keys()].map(
+          (u) => `<entry><id>${u}</id><link href="${u}"/></entry>`,
+        );
+        return new Response(
+          report
+            ? new Uint8Array(report)
+            : `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated>${entries.join("")}</feed>`,
+        );
+      }) as typeof fetch,
+    };
+    const sent = (name: string, at: string) => {
+      clock = at;
+      const stamp = at.replace(/[-:TZ]/g, "").slice(0, 14);
+      const url = `https://www.data.jma.go.jp/developer/xml/data/${stamp}_0_VXSE52_010000.xml`;
+      const body = fixture(`jma/${name}.xml`)
+        .toString()
+        .replace(/<DateTime>[^<]+<\/DateTime>/, `<DateTime>${at}</DateTime>`)
+        .replace(/<EventID>[^<]+<\/EventID>/, `<EventID>${event}</EventID>`)
+        .replace("<Status>訓練</Status>", "<Status>通常</Status>");
+      reports.set(url, Buffer.from(body));
+      return url;
+    };
+    const live = () => sql`
+      SELECT 1 FROM conditions.situation WHERE source_id = ${feed.id} AND tombstoned_at IS NULL
+        AND record #>> '{provenance,recordId}' = ${event}`;
+    const poll = async () => (await runSource(feed, deps)).error;
+    sent("32-35_01_02_240613_VXSE52", "2012-02-14T15:00:00Z");
+    expect(await poll()).toBeUndefined();
+    expect(await live()).toHaveLength(1);
+    const cancellation = sent("32-35_06_02_100915_VXSE52", "2012-02-14T15:02:00Z");
+    expect(await poll()).toBeUndefined();
+    expect(await live()).toHaveLength(0);
+
+    const retain = async (grant: "yes" | "no") => {
+      await sql`UPDATE conditions.source SET raw_retention = 'default', effective_policy =
+          jsonb_set(effective_policy, '{permissions,retain}', ${sql.json(grant)})
+        WHERE id = ${feed.id}`;
+      await sql.begin((tx) => requestRawPurges(tx));
+    };
+    const before = await jmaState(feed.id);
+    expect(JSON.stringify(before)).toContain("<Report");
+    await retain("no");
+    const bare = JSON.stringify(await jmaState(feed.id));
+    expect(bare).not.toContain("<Report");
+    expect(bare).toContain("2012-02-14T15:02:00Z");
+    clock = "2012-02-14T15:04:00Z";
+    await expect(poll()).rejects.toThrow("may be kept no longer");
+
+    // Granted again, the index still lists the report the lost one had cancelled.
+    await retain("yes");
+    reports.delete(cancellation);
+    clock = "2012-02-14T15:06:00Z";
+    expect(await poll()).toBeUndefined();
+    expect(await live()).toHaveLength(0);
   });
   it("publishes each warning family under an explicit incomplete contract and retains empty-index state", async () => {
     const feed = repoFeed("jp-jma-alerts");

@@ -1,6 +1,6 @@
 {
-  "id": "1f222dcd-a637-42df-be70-875056c2ace4",
-  "prevId": "f5f2e728-344a-41f9-a721-c7883e0f2ac6",
+  "id": "854fd9a4-10ac-4c04-9b29-75ae6412f34d",
+  "prevId": "12c9cac6-2350-41cd-a6c0-88d436490afd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -6896,6 +6896,12 @@
           "type": "bytea",
           "primaryKey": false,
           "notNull": true
+        },
+        "documents": {
+          "name": "documents",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

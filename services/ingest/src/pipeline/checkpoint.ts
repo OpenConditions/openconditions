@@ -60,6 +60,8 @@ interface NextCheckpoint {
   asOf: string;
   coverage: Record<string, unknown>;
   importer: string;
+  /** The member of its JSON that holds documents, if any does. */
+  documents?: string | undefined;
 }
 
 /**
@@ -70,7 +72,7 @@ interface NextCheckpoint {
 export async function advanceCheckpoint(
   tx: postgres.TransactionSql,
   sourceId: string,
-  { base, version, data, asOf, coverage, importer }: NextCheckpoint,
+  { base, version, data, asOf, coverage, importer, documents }: NextCheckpoint,
 ): Promise<void> {
   const bytes = Buffer.from(data);
   const kept = tx.json(coverage as postgres.JSONValue);
@@ -78,13 +80,14 @@ export async function advanceCheckpoint(
     base === undefined
       ? await tx`
           INSERT INTO conditions.importer_checkpoint
-            (source_id, scope, version, revision, as_of, coverage, importer, data)
-          VALUES (${sourceId}, ${SOURCE_SCOPE}, ${version}, 1, ${asOf}, ${kept}, ${importer}, ${bytes})
+            (source_id, scope, version, revision, as_of, coverage, importer, data, documents)
+          VALUES (${sourceId}, ${SOURCE_SCOPE}, ${version}, 1, ${asOf}, ${kept}, ${importer}, ${bytes},
+                  ${documents ?? null})
           ON CONFLICT DO NOTHING`
       : await tx`
           UPDATE conditions.importer_checkpoint SET
             version = ${version}, revision = revision + 1, as_of = ${asOf}, coverage = ${kept},
-            importer = ${importer}, data = ${bytes}
+            importer = ${importer}, data = ${bytes}, documents = ${documents ?? null}
            WHERE source_id = ${sourceId} AND scope = ${SOURCE_SCOPE}
              AND revision = ${base.revision}::bigint AND as_of <= ${asOf}::timestamptz`;
   if (stored.count !== 1) {

@@ -878,6 +878,7 @@ CREATE TABLE "conditions"."importer_checkpoint" (
 	"coverage" jsonb NOT NULL,
 	"importer" text NOT NULL,
 	"data" "bytea" NOT NULL,
+	"documents" text,
 	CONSTRAINT "importer_checkpoint_pkey" PRIMARY KEY("source_id","scope"),
 	CONSTRAINT "importer_checkpoint_positive_check" CHECK ("conditions"."importer_checkpoint"."version" > 0 AND "conditions"."importer_checkpoint"."revision" > 0)
 );

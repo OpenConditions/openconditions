@@ -40,7 +40,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       operations: JMA_OPERATIONS,
       acquisition: JMA_ACQUISITION,
       // Each report only means something against the ones before it.
-      state: { version: 1, reads: [1], maxBytes: JMA_STATE_BYTES },
+      state: { version: 1, reads: [1], maxBytes: JMA_STATE_BYTES, documents: "nativeXml" },
       limits: {
         inputBytes: 48_000_000,
         decodedBytes: 48_000_000,

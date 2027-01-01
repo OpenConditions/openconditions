@@ -5,7 +5,9 @@ import { readJmaCheckpoint, reduceJma, writeJmaCheckpoint } from "../jma/checkpo
 import { JMA_DATA } from "../jma/operations.js";
 import { parseJma, planJma } from "../jma/reader.js";
 import { readJmaReport } from "../jma/report.js";
+import { jmaSituations } from "../jma/situations.js";
 import { catalogFeed } from "./helpers/hazards-feed.js";
+import { sealFailures } from "./helpers/seal.js";
 
 const AT = "2026-11-09T11:20:00Z";
 const xml = (name: string) =>
@@ -149,6 +151,27 @@ describe("JMA's state", () => {
     const data = writeJmaCheckpoint(lifecycle, 32_000_000);
     expect(readJmaCheckpoint(data)).toEqual(JSON.parse(JSON.stringify(lifecycle)));
     expect(data.toString().split(JSON.stringify(report.nativeXml))).toHaveLength(2);
+  });
+
+  test("goes on without its documents: nothing ends, and the same report comes back as known", () => {
+    const options = { at, warnings: true };
+    const lifecycle = reduceJma(undefined, [report], options);
+    const stored = JSON.parse(writeJmaCheckpoint(lifecycle, 32_000_000).toString());
+    for (const held of Object.values<Record<string, unknown>>(stored.reports)) {
+      held["nativeXml"] = "";
+    }
+    const bare = readJmaCheckpoint(Buffer.from(JSON.stringify(stored)));
+    const feed = catalogFeed("jp-jma-alerts");
+    const before = jmaSituations(feed, lifecycle.native, AT);
+    const after = jmaSituations(feed, bare.native, AT);
+    expect(before.length).toBeGreaterThan(0);
+    expect(after.map((draft) => draft["id"])).toEqual(before.map((draft) => draft["id"]));
+    expect(JSON.stringify(after)).not.toContain("nativeXml");
+    expect(sealFailures(after)).toEqual([]);
+    const again = { ...report, acquiredAt: "2026-11-09T11:30:00.000Z" };
+    expect(reduceJma(bare, [again], options)).toEqual(bare);
+    const other = { ...again, headline: "another" };
+    expect(() => reduceJma(bare, [other], options)).toThrow("conflicting same-clock report");
   });
 
   test("is bounded in areas and in bytes, and refused whole beyond either", () => {

@@ -1150,6 +1150,8 @@ export const importerCheckpoint = conditionsSchema.table(
     /** The digest of the reader that wrote it. */
     importer: text("importer").notNull(),
     data: bytea("data").notNull(),
+    /** The member of its JSON that holds documents, emptied once the source may keep none. */
+    documents: text("documents"),
   },
   (t) => [
     primaryKey({ name: "importer_checkpoint_pkey", columns: [t.sourceId, t.scope] }),

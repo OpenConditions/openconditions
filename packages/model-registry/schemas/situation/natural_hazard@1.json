@@ -459,8 +459,7 @@
                 "required": [
                   "family",
                   "messageUrl",
-                  "controlAt",
-                  "nativeXml"
+                  "controlAt"
                 ],
                 "additionalProperties": false
               }
@@ -584,8 +583,7 @@
             "infoType",
             "infoKindVersion",
             "publishingOffice",
-            "editorialOffice",
-            "nativeXml"
+            "editorialOffice"
           ],
           "additionalProperties": false
         },

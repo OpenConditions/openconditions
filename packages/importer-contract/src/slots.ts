@@ -213,6 +213,13 @@ export interface StateDescriptor {
   /** The versions it reads, its own included. */
   reads: readonly number[];
   maxBytes: number;
+  /**
+   * The member under which a state written as JSON keeps documents whole, as
+   * strings. They are emptied once the source may keep no document, and the
+   * reader goes on from what is left: its clocks and ids, or what the publisher
+   * ended before could come back.
+   */
+  documents?: string;
 }
 
 /**

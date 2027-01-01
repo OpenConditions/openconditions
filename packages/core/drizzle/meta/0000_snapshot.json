@@ -1,5 +1,5 @@
 {
-  "id": "f5f2e728-344a-41f9-a721-c7883e0f2ac6",
+  "id": "12c9cac6-2350-41cd-a6c0-88d436490afd",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -6896,6 +6896,12 @@
           "type": "bytea",
           "primaryKey": false,
           "notNull": true
+        },
+        "documents": {
+          "name": "documents",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

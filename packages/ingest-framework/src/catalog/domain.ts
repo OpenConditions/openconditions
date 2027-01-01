@@ -80,6 +80,9 @@ function slotIssues(slot: SlotDescriptor): string[] {
   if (slot.state !== undefined && !slot.state.reads.includes(slot.state.version)) {
     issues.push("a slot reads the state version it writes");
   }
+  if (slot.state?.documents !== undefined && !/^\w+$/.test(slot.state.documents)) {
+    issues.push("the documents of a state lie under a plain member name");
+  }
   if (slot.messageWindow !== undefined && !data.includes(slot.messageWindow.role)) {
     issues.push(`its message window is of role ${slot.messageWindow.role}, which it lacks`);
   }

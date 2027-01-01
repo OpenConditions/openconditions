@@ -11,7 +11,11 @@ import {
   permissionsOf,
 } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
-import { readInstanceRevision, reconcileFederation } from "@openconditions/storage";
+import {
+  readInstanceRevision,
+  reconcileFederation,
+  requestRawPurges,
+} from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import postgres from "postgres";
@@ -62,7 +66,7 @@ beforeEach(async () => {
     conditions.instance_identity, conditions.situation, conditions.situation_revision,
     conditions.situation_effect, conditions.federation_outbox, conditions.federation_subscription,
     conditions.raw_payload, conditions.raw_purge, conditions.archive_file,
-    conditions.jma_download, conditions.bulletin_message,
+    conditions.jma_download, conditions.bulletin_message, conditions.importer_checkpoint,
     conditions.archive_erasure, conditions.source_poll_attempt, conditions.ingest_role_lease CASCADE`;
   await sealInstanceId(sql, INSTANCE);
   await sql`
@@ -388,6 +392,41 @@ describe("raw files that may be kept no longer", () => {
     expect(await sql`SELECT source_id FROM conditions.bulletin_message`).toEqual([
       { source_id: OTHER },
     ]);
+  });
+
+  it("go from a reader's state with the rest of it untouched, and from no other state", async () => {
+    await published();
+    const report = {
+      xml: '<Text a="\\">"xml":"quoted"</Text>\n気象庁',
+      title: 'says "xml":"<Text>"',
+      magnitude: 5.0,
+      big: 12345678901234,
+      cancelled: true,
+    };
+    const state = { withheld: { xml: { at: "2026-10-01" } }, reports: [report, report] };
+    const binary = Buffer.from([0xff, 0x00, 0x22]);
+    const put = (source: string, data: Buffer, documents: string | null) => sql`
+      INSERT INTO conditions.importer_checkpoint
+        (source_id, scope, version, revision, as_of, coverage, importer, data, documents)
+      VALUES (${source}, 'source', 1, 7, now(), '{}', 'reader', ${data}, ${documents})`;
+    await put(FEED, Buffer.from(JSON.stringify(state)), "xml");
+    await put(OTHER, Buffer.from(JSON.stringify(state)), "xml");
+    await put(`${FEED}-binary`, binary, null);
+    await deny("--use", "retain", FEED);
+    const stored = async (source: string) => {
+      const [row] = await sql<{ data: Buffer; revision: string }[]>`
+        SELECT data, revision::text FROM conditions.importer_checkpoint WHERE source_id = ${source}`;
+      return row!;
+    };
+    const bare = { ...report, xml: "" };
+    const { data, revision } = await stored(FEED);
+    // A poll that read the state before is refused: it would put the documents back.
+    expect(revision).toBe("8");
+    expect(data.toString()).toBe(JSON.stringify({ ...state, reports: [bare, bare] }));
+    expect((await stored(OTHER)).data.toString()).toBe(JSON.stringify(state));
+    expect((await stored(`${FEED}-binary`)).data).toEqual(binary);
+    await sql.begin((tx) => requestRawPurges(tx));
+    expect((await stored(FEED)).revision).toBe("8");
   });
 
   it("are not written again by a poll under way, which keeps the purge open until it ends", async () => {

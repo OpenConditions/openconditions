@@ -111,7 +111,9 @@ export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention =
 
 /**
  * Deletes what the database itself holds of the documents of the sources whose
- * raw files may be kept no longer: JMA's downloads and SMN's messages. It asks
+ * raw files may be kept no longer: shared downloads, the messages of a bulletin
+ * and the documents within a reader's state, of which the rest stays: a
+ * publisher's cancellations must not be forgotten with them. It asks
  * every role that ever ran to remove what its volume holds, and withdraws the request of one that
  * may keep them again. A volume confirmed clean stays so: the archive indexes
  * nothing of such a source, and no poll from before the request was left. Which
@@ -137,4 +139,19 @@ export async function requestRawPurges(tx: postgres.TransactionSql): Promise<voi
   await tx`
     DELETE FROM conditions.bulletin_message m USING conditions.source s
      WHERE s.id = m.source_id AND ${tx.unsafe(RAW_FORBIDDEN)}`;
+  // Replaced on the text, so that not a byte beside the documents changes. A state a
+  // publication is replacing just now is left to the next run: none waits for the other.
+  await tx`
+    WITH holding AS (
+      SELECT c.source_id, c.scope, '"' || c.documents || '":"(?:[^"\\\\]|\\\\.)+"' AS held
+        FROM conditions.importer_checkpoint c JOIN conditions.source s ON s.id = c.source_id
+       WHERE c.documents IS NOT NULL AND ${tx.unsafe(RAW_FORBIDDEN)}
+         FOR UPDATE OF c SKIP LOCKED)
+    UPDATE conditions.importer_checkpoint c SET
+      data = convert_to(regexp_replace(convert_from(c.data, 'UTF8'), h.held,
+                                       '"' || c.documents || '":""', 'g'), 'UTF8'),
+      revision = c.revision + 1
+     FROM holding h
+    WHERE c.source_id = h.source_id AND c.scope = h.scope
+      AND convert_from(c.data, 'UTF8') ~ h.held`;
 }
