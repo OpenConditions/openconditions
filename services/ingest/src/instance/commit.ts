@@ -23,6 +23,7 @@ import { type Configuration, writeConfiguration } from "./configuration.js";
 import { readStandings } from "./consumers.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
 import { configurationDifferences } from "./difference.js";
+import { type CheckedOwners, holdOwners } from "./preflight.js";
 import { blocksAtOnce, isTrusted, type Prepared, unreadableStates } from "./preview.js";
 
 /**
@@ -31,7 +32,11 @@ import { blocksAtOnce, isTrusted, type Prepared, unreadableStates } from "./prev
  * approvals held no publication, admission or request of any feed either.
  * What a poll moves on by itself is read again after this.
  */
-async function holdBasis(tx: postgres.TransactionSql, basis: Basis): Promise<void> {
+async function holdBasis(
+  tx: postgres.TransactionSql,
+  basis: Basis,
+  owners?: CheckedOwners,
+): Promise<void> {
   const { revision } = basis.revision;
   const now = await lockInstanceRevision(tx);
   if (now.revision !== revision) {
@@ -39,6 +44,7 @@ async function holdBasis(tx: postgres.TransactionSql, basis: Basis): Promise<voi
       `the instance is at revision ${now.revision}, not ${revision}: preview the change again`,
     );
   }
+  if (owners?.size) await holdOwners(tx, owners);
   await tx`SELECT 1 FROM conditions.source_approval ORDER BY source_id FOR UPDATE`;
   const { approvals } = basis.stored;
   const stands = await readApprovals(tx);
@@ -190,12 +196,13 @@ export async function commitPrepared(
   prepared: Prepared,
   record: CommitRecord,
   opened?: Decision,
+  owners?: CheckedOwners,
 ): Promise<Decision | undefined> {
   const { stored, revision, configuration: before } = basis;
   const { next, configuration, target, selection } = prepared;
   const guard = await publisherGuard(ctx.env, basis, prepared);
   return knownCommit(ctx.sql, async (tx) => {
-    await holdBasis(tx, basis);
+    await holdBasis(tx, basis, owners);
     await assertStillDecided(tx, basis, prepared);
     const { release } = target;
     const replaced = before.release !== release.digest;

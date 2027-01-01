@@ -228,7 +228,10 @@ const listedBy = ({ sources, disabled }: Catalog, feed: CatalogFeed): CatalogFee
   [...sources, ...disabled].find(({ id }) => id === feed.parentSourceId) ?? feed;
 
 /** Everything of a release one feed is made of: the readers' families and the files, by path. */
-function partsOf(catalog: Catalog, feed: CatalogFeed): { families: string[]; files: string[] } {
+export function partsOf(
+  catalog: Catalog,
+  feed: CatalogFeed,
+): { families: string[]; files: string[] } {
   const listing = listedBy(catalog, feed);
   const registry =
     listing.catalog && catalogResolverFor(listing, domainOf(listing).resolvers ?? []);

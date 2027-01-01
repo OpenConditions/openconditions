@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { IngestRole } from "@openconditions/core/server";
 import { lockInstanceRevision, StaleRevisionError } from "@openconditions/storage";
 import { CommitUnknown } from "../authority/known-commit.js";
@@ -6,7 +7,13 @@ import { withCapacity } from "./admission.js";
 import type { Basis, InstanceContext, ReleaseView } from "./basis.js";
 import { type CommitRecord, commitPrepared, commitRestrictions } from "./commit.js";
 import { type Decision, recordDecision } from "./decisions.js";
-import { preflightRoles, tryRelease } from "./preflight.js";
+import {
+  type CheckedOwners,
+  checkRole,
+  checksFor,
+  preflightRoles,
+  tryRelease,
+} from "./preflight.js";
 import type { Blocker, Prepared, Preview } from "./preview.js";
 
 /** What an operator accepts of a change besides the change itself. */
@@ -99,6 +106,13 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
     ];
     if (open.length > 0) return await refuse(open);
     const trial = await tryOut(ctx, prepared, change.self);
+    if (trial.owners && change.self) {
+      const holder = basis.roles.get(change.self);
+      trial.owners = new Map([
+        ...trial.owners,
+        [change.self, holder?.live ? holder.incarnation : undefined],
+      ]);
+    }
     if (trial.blockers.length > 0) return await refuse(trial.blockers);
     const last =
       restricted === undefined ? { basis, prepared } : await change.again(prepared.accepted);
@@ -118,7 +132,16 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
       ...(uncertain.length > 0 ? { uncertainCost: uncertain } : {}),
     };
     const record = { ...change.record, result };
-    return { decision: await commitPrepared(ctx, last.basis, last.prepared, record, restricted) };
+    return {
+      decision: await commitPrepared(
+        ctx,
+        last.basis,
+        last.prepared,
+        record,
+        restricted,
+        trial.owners,
+      ),
+    };
   } catch (err) {
     // It may be in force: nobody is told that it is not.
     if (err instanceof CommitUnknown) throw err;
@@ -143,6 +166,7 @@ const failure = (err: unknown): Blocker => ({
 });
 
 interface Trial {
+  owners?: CheckedOwners;
   blockers: Blocker[];
   /** The roles no process holds now, which try the readers themselves once one does. */
   waiting: readonly string[];
@@ -151,13 +175,19 @@ interface Trial {
 /** Tries the readers a change brings: here first, then in every process that would run them. */
 async function tryOut(
   ctx: InstanceContext,
-  { preview, target }: Prepared,
+  prepared: Prepared,
   self: IngestRole | undefined,
 ): Promise<Trial> {
+  const { preview, target } = prepared;
   const families = preview.preflight;
+  const replacement = preview.release !== undefined;
   const every = [...new Set([...families.primary, ...families.heavy])].sort();
-  if (every.length === 0) return { blockers: [], waiting: [] };
-  const own = await tryRelease(ctx.importers, target.release, every);
+  if (!replacement && every.length === 0) return { blockers: [], waiting: [] };
+  const checks = checksFor(prepared);
+  const own =
+    (await checkRole(ctx.sql, target.release, checks.primary)) ??
+    (await checkRole(ctx.sql, target.release, checks.heavy)) ??
+    (await tryRelease(ctx.importers, target.release, every));
   if (own !== undefined) {
     return {
       blockers: [
@@ -171,9 +201,9 @@ async function tryOut(
     };
   }
   const release = await holdRelease(ctx, target);
-  const { problems, waiting } = await preflightRoles(
+  const { problems, waiting, owners } = await preflightRoles(
     ctx.sql,
-    { id: preview.digest, release, families, ...(self ? { except: self } : {}) },
+    { id: randomUUID(), release, checks, replacement, ...(self ? { except: self } : {}) },
     ctx.preflightMs,
   );
   return {
@@ -183,6 +213,7 @@ async function tryOut(
       remedy: `pause the feeds the ${role} process polls with these importers, or stop that process`,
     })),
     waiting,
+    owners,
   };
 }
 

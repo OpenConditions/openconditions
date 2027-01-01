@@ -24,7 +24,7 @@ import { type RequestedFeed, reviewableFeeds, type Selection } from "../acquisit
 import { type Approval, policiesOf, type StoredState } from "../acquisition/stored.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
 import type { CredentialGap } from "../credentials/source.js";
-import { domainOf, factsOf, slotOf } from "../domains.js";
+import { domainOf, factsOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
 import { slotMismatch } from "../importers/registry.js";
 import type { ReleaseVoucher } from "../releases/release.js";
@@ -33,6 +33,7 @@ import {
   type Basis,
   type InstanceContext,
   type KeptState,
+  partsOf,
   type ReleaseView,
   selectUnder,
 } from "./basis.js";
@@ -612,7 +613,11 @@ function changedFamilies(installed: ReleaseView | undefined, target: ReleaseView
   ].sort();
 }
 
-/** What each role has to try before it can take the change up: readers new to it. */
+/** The feeds whose readers have to work on each host. */
+export const roleFeeds = (plan: AcquisitionPlan, role: IngestRole) =>
+  role === "heavy" ? plan.delegated : [...plan.bulk, ...plan.onDemand, ...plan.baseline];
+
+/** Include catalogue resolvers and independently scheduled readers in the primary's trials. */
 function familiesToTry(
   installed: ReleaseView | undefined,
   target: ReleaseView,
@@ -620,18 +625,27 @@ function familiesToTry(
   before: AcquisitionPlan | undefined,
 ): Preview["preflight"] {
   const changed = new Set(changedFamilies(installed, target));
-  const familiesOf = (from: AcquisitionPlan | undefined, role: IngestRole) => {
-    const feeds = from
-      ? role === "heavy"
-        ? from.delegated
-        : [...from.bulk, ...from.onDemand, ...from.baseline]
-      : [];
-    return new Set(feeds.map((feed) => `${feed.domain}/${slotOf(feed).family}`));
+  const familiesOf = (
+    view: ReleaseView | undefined,
+    from: AcquisitionPlan | undefined,
+    role: IngestRole,
+  ) => {
+    const families = new Set(
+      view && from
+        ? roleFeeds(from, role).flatMap((feed) => partsOf(view.catalog, feed).families)
+        : [],
+    );
+    if (role === "primary") {
+      for (const artifact of view?.release.manifest.artifacts ?? []) {
+        if (artifact.auxiliary?.length) families.add(artifact.family);
+      }
+    }
+    return families;
   };
   return Object.fromEntries(
     INGEST_ROLES.map((role) => {
-      const ran = familiesOf(before, role);
-      const runs = [...familiesOf(plan, role)];
+      const ran = familiesOf(installed, before, role);
+      const runs = [...familiesOf(target, plan, role)];
       return [role, runs.filter((family) => changed.has(family) || !ran.has(family)).sort()];
     }),
   ) as Preview["preflight"];

@@ -25,6 +25,7 @@ export interface TestReader {
   family: string;
   code: Buffer;
   slots: ServedSlot[];
+  auxiliary?: string[];
   platform?: "linux-arm64-static" | "linux-x64-static";
 }
 
@@ -52,21 +53,24 @@ export function memoryRelease(
   },
 ): Release & { contents: ReadonlyMap<string, Buffer> } {
   const contents = new Map<string, Buffer>();
-  const artifacts = parts.readers.map(({ family, code, slots, platform }): ImporterArtifact => {
-    const name = family.replace("/", "-");
-    const artifact = {
-      family,
-      file: platform ? `${name}.${platform}` : `${name}.mjs`,
-      digest: sha256(code),
-      bytes: code.length,
-      capabilities: capabilitiesOf(slots),
-      slots,
-      data: [],
-      ...(platform ? { target: "native" as const, platform } : { target: "node" as const }),
-    };
-    contents.set(artifactPath(artifact), code);
-    return artifact;
-  });
+  const artifacts = parts.readers.map(
+    ({ family, code, slots, platform, auxiliary }): ImporterArtifact => {
+      const name = family.replace("/", "-");
+      const artifact = {
+        family,
+        file: platform ? `${name}.${platform}` : `${name}.mjs`,
+        digest: sha256(code),
+        bytes: code.length,
+        capabilities: capabilitiesOf(slots),
+        slots,
+        data: [],
+        ...(auxiliary ? { auxiliary } : {}),
+        ...(platform ? { target: "native" as const, platform } : { target: "node" as const }),
+      };
+      contents.set(artifactPath(artifact), code);
+      return artifact;
+    },
+  );
   const files = Object.entries(parts.files ?? {}).map(([path, text]) => {
     const bytes = Buffer.from(text);
     contents.set(path, bytes);
