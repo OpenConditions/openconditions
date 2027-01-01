@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { coreLog } from "@openconditions/core/server";
 import {
+  type Catalog,
   createFetchState,
   type FeedEndpoint,
   feedSecretValues,
@@ -17,7 +18,7 @@ import {
 import { isVehicleSpecific, situationEffects } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { fetch as undiciFetch } from "undici";
-import { domainOf, loadIngestCatalog } from "../domains.js";
+import { domainOf, loadCheckoutCatalog } from "../domains.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
@@ -54,6 +55,8 @@ export interface RunRestrictionSmokeDeps {
   fetch?: typeof fetch;
   lookup?: LookupFn;
   now?: () => string;
+  /** The catalogue its source is in; default the checkout's. */
+  catalog?: Pick<Catalog, "feeds">;
 }
 
 interface RequestRecord {
@@ -179,9 +182,8 @@ export async function runRestrictionSmoke(
   if (!options.outputDir || options.outputDir.trim() === "") {
     throw new Error("smoke: an output directory is required");
   }
-  const feed = (await loadIngestCatalog()).feeds.find(
-    (candidate) => candidate.id === options.sourceId,
-  );
+  const catalog = deps.catalog ?? loadCheckoutCatalog();
+  const feed = catalog.feeds.find((candidate) => candidate.id === options.sourceId);
   if (!feed) throw new Error(`smoke: restriction smoke source not configured`);
   const checkedAt = (deps.now ?? (() => new Date().toISOString()))();
   if (!Number.isFinite(Date.parse(checkedAt))) throw new Error("smoke: invalid checked time");

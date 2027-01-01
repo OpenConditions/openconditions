@@ -1,11 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { type LookupFn, readCatalogDir } from "@openconditions/ingest-framework";
+import { type LookupFn, loadCatalog, readCatalogDir } from "@openconditions/ingest-framework";
 import { roadsDomain } from "@openconditions/roads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { INGEST_DOMAINS } from "../domains.js";
 import { runRestrictionSmoke } from "../ops/smoke-road-restrictions.js";
 import {
   EMPTY,
@@ -60,18 +61,11 @@ async function credentialFixture(kind: "bearer" | "query-key", value: string) {
     kind === "bearer"
       ? { kind, credential: "api_key" }
       : { kind, param: "api_key", credential: "api_key" };
-  const mount = join(outputDir, "catalogue");
-  await mkdir(join(mount, "roads"), { recursive: true });
-  await writeFile(
-    join(mount, "roads", "fi.jsonc"),
-    JSON.stringify({ $schema: "../schema/roads.schema.json", feeds: [feed] }),
-  );
   savedEnv = process.env;
-  process.env = {
-    OPENCONDITIONS_FEEDS_DIR: mount,
-    OPENCONDITIONS_FEEDS_REMOTE_ENABLED: "false",
-    FI_DIGITRAFFIC_EVENTS_API_KEY: value,
-  };
+  process.env = { FI_DIGITRAFFIC_EVENTS_API_KEY: value };
+  const feeds = fileURLToPath(new URL("../../../../feeds", import.meta.url));
+  const local = [{ domain: "roads", region: "fi", definition: feed }];
+  return loadCatalog(INGEST_DOMAINS, feeds, { local });
 }
 
 beforeEach(async () => {
@@ -87,11 +81,12 @@ afterEach(async () => {
 describe("runRestrictionSmoke", () => {
   it("redacts a declared credential from real header-validation failures", async () => {
     const secret = "smoke-owned-header-value\nsecond-sensitive-part";
-    await credentialFixture("bearer", secret);
+    const catalog = await credentialFixture("bearer", secret);
     let transportCalls = 0;
     const error = await runRestrictionSmoke(
       { sourceId: "fi-digitraffic-events", outputDir },
       {
+        catalog,
         fetch: async () => {
           transportCalls++;
           throw new Error("unexpected transport");
@@ -112,12 +107,13 @@ describe("runRestrictionSmoke", () => {
 
   it("keeps query credentials on requests but out of the shared smoke report", async () => {
     const secret = "smoke-owned-query-value";
-    await credentialFixture("query-key", secret);
+    const catalog = await credentialFixture("query-key", secret);
     const outgoing: string[] = [];
     const inner = serve(roadworks());
     const report = await runRestrictionSmoke(
       { sourceId: "fi-digitraffic-events", outputDir },
       {
+        catalog,
         fetch: async (input, init) => {
           outgoing.push(String(input));
           return inner(input, init);
@@ -140,11 +136,12 @@ describe("runRestrictionSmoke", () => {
   });
 
   it("still rejects an unprintable acquisition failure with a safe diagnostic", async () => {
-    await credentialFixture("bearer", "smoke-owned-bearer-value");
+    const catalog = await credentialFixture("bearer", "smoke-owned-bearer-value");
     let transportCalls = 0;
     const error = await runRestrictionSmoke(
       { sourceId: "fi-digitraffic-events", outputDir },
       {
+        catalog,
         fetch: async () => {
           transportCalls++;
           throw Object.create(null);

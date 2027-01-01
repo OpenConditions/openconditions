@@ -6,7 +6,7 @@ import {
   type Scope,
   type SegmentConditionRow,
 } from "@openconditions/core";
-import { type IngestRole, resolveInstanceId } from "@openconditions/core/server";
+import { type FeedBlock, type IngestRole, resolveInstanceId } from "@openconditions/core/server";
 import {
   type Catalog,
   type CatalogFeed,
@@ -324,7 +324,7 @@ type FeedStatusRow = {
    * until it recorded anything.
    */
   worker?: { credentials: "present" | "missing" | "unknown"; running?: boolean };
-  /** Operator scope: what is reviewed, the entry that approves it, and what changed since the last approval. */
+  /** Operator scope: what is reviewed, the review that approves it, and what changed since the last one. */
   review?: {
     required?: string;
     held?: HeldUse;
@@ -333,16 +333,15 @@ type FeedStatusRow = {
   };
 } & FeedRunStatus;
 
-/** Operator scope: the instance's selection as configured, and the value that approves what can be. */
+/** Operator scope: the instance's selection, and what of it does not work yet. */
 interface SelectionStatus {
   requested: string[];
-  /**
-   * Each selected feed with the review it needs now, ready to configure once
-   * read; absent while one of them is held, since the value would drop it.
-   */
-  required?: string;
-  /** Selected feeds of which a use is held back from what is retained; `feed-review --retained` settles one. */
+  /** The selected feeds that wait for a review, each with the one it needs. */
+  waiting?: { id: string; review: string }[];
+  /** Selected feeds of which a use is held back from what is retained. */
   held?: ({ id: string } & HeldUse)[];
+  /** Approved feeds that stand still. */
+  blocked?: { id: string; why: FeedBlock }[];
   workerFeeds: string[];
   /** Selected ids that no review can approve, with why. */
   unavailable: { id: string; state: FeedState }[];
@@ -373,7 +372,17 @@ interface InstanceStatus {
   /** The revision last committed. */
   revision: number;
   /** Each role that ever ran: whether a process holds it, and the revision that one acts on. */
-  roles: { role: IngestRole; running: boolean; adoptedRevision: number }[];
+  roles: {
+    role: IngestRole;
+    running: boolean;
+    adoptedRevision: number;
+    /** The importer release it runs, by its manifest's digest. */
+    release?: string;
+    /** The feeds it is to poll and cannot, with why. */
+    problems?: Record<string, string>;
+    /** Why it polls none at all. */
+    halted?: string;
+  }[];
   /** Raw files that may be kept no longer, by the volume that may still hold them. */
   rawPurges?: { feed: string; role: IngestRole; since: string }[];
 }
@@ -381,10 +390,12 @@ interface InstanceStatus {
 function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceStatus {
   return {
     revision,
-    roles: [...roles.values()].map(({ role, live, adoptedRevision }) => ({
+    roles: [...roles.values()].map(({ role, live, adoptedRevision, release, report }) => ({
       role,
       running: live,
       adoptedRevision,
+      ...(release === null ? {} : { release }),
+      ...report,
     })),
     ...(purges.length > 0
       ? {
@@ -401,11 +412,15 @@ function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceSt
 function selectionStatus(plan: AcquisitionPlan): SelectionStatus {
   const requested = [...plan.decisions.values()].filter((d) => d.requested);
   const held = requested.flatMap(({ id, held }) => (held ? [{ id, ...held }] : []));
+  const waiting = requested.flatMap(({ id, state, required }) =>
+    state === "review_required" && required ? [{ id, review: required }] : [],
+  );
+  const blocked = [...plan.blocked].map(([id, why]) => ({ id, why }));
   return {
     requested: requested.map((d) => d.id),
-    ...(held.length > 0
-      ? { held }
-      : { required: requested.flatMap((d) => d.required ?? []).join(",") }),
+    ...(waiting.length > 0 ? { waiting } : {}),
+    ...(held.length > 0 ? { held } : {}),
+    ...(blocked.length > 0 ? { blocked } : {}),
     workerFeeds: requested.filter((d) => d.delegated).map((d) => d.id),
     unavailable: requested
       .filter((d) => d.required === undefined && d.held === undefined)

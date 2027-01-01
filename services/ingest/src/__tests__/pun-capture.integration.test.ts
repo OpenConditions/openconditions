@@ -9,7 +9,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
 import { runSource } from "./helpers/authority.js";
 import { testImporters } from "./helpers/importers.js";
 
@@ -40,7 +40,7 @@ it.skipIf(!directory)(
     const cache = join(root, "capture");
     const first = readFileSync(join(cache, "manifest-before.json"));
     const manifest = punManifest(first);
-    const catalog = await loadIngestCatalog({});
+    const catalog = loadCheckoutCatalog();
     const feed = [...catalog.feeds, ...catalog.disabled].find(
       (f) => f.id === "it-agid-pun-charging",
     )!;

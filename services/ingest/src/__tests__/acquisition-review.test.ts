@@ -8,12 +8,12 @@ import {
   reviewOf,
   shownDescription,
 } from "../acquisition/review.js";
-import { reviewableFeeds } from "../acquisition/selection.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
+import { reviewables } from "./helpers/selection.js";
 
 let catalog: Catalog;
 beforeAll(async () => {
-  catalog = await loadIngestCatalog({});
+  catalog = loadCheckoutCatalog();
 });
 
 const feedOf = (id: string) => {
@@ -49,7 +49,7 @@ describe("the review of a feed", () => {
   });
 
   it("belongs to one instance and one feed", () => {
-    const of = (instance: string) => reviewableFeeds(catalog, instance);
+    const of = (instance: string) => reviewables(catalog, instance);
     const [a, b] = [of("a.example.org"), of("b.example.org")];
     expect(a.get("fr-irve-charging")?.fingerprint).not.toBe(b.get("fr-irve-charging")?.fingerprint);
     expect(new Set([...a.values()].map((f) => f.fingerprint)).size).toBe(catalog.feeds.length);

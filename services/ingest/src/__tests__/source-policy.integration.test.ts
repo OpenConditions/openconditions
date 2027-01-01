@@ -16,20 +16,19 @@ import type { TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { commitAcquisition, commitRestrictions } from "../acquisition/approvals.js";
 import { denySources } from "../acquisition/deny.js";
-import { demandOf, policySteps, requiredReview } from "../acquisition/plan.js";
-import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
 import { readApprovals, readState } from "../acquisition/stored.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { loadIngestCatalog } from "../domains.js";
-import { runFeedDenyCommand } from "../ops/feed-deny.js";
-import { runFeedReviewCommand } from "../ops/feed-review.js";
+import { loadCheckoutCatalog } from "../domains.js";
+import { commitRestrictions } from "../instance/commit.js";
+import { runInstanceCommand } from "../ops/instance.js";
 import { runRawCommand } from "../ops/raw.js";
 import { buildDailyArchive, pruneWithdrawnArchives } from "../pipeline/archive-build.js";
 import { createRawArchive } from "../raw/archive.js";
 import { purgeForbiddenRaw } from "../raw/purge.js";
+import { decider, type Selected } from "./helpers/decisions.js";
+import { WHO } from "./helpers/instance.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
@@ -37,17 +36,18 @@ const FEED = "fi-digitraffic-events";
 const OTHER = "nl-ndw-events";
 const INSTANCE = "test.example.org";
 const TOKEN = "operator-token-of-at-least-32-characters";
-const FEEDS = "OPENCONDITIONS_INGEST_FEEDS";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
 let app: ReturnType<typeof Fastify>;
 let catalog: Catalog;
+let decisions: ReturnType<typeof decider>;
 
 beforeAll(async () => {
-  catalog = await loadIngestCatalog({});
+  catalog = loadCheckoutCatalog();
   db = await startOutboxDatabase("source-policy.integration.test.ts");
   sql = db.sql;
+  decisions = decider(sql);
   app = Fastify();
   registerScope(app, TOKEN);
   registerApiRoutes(app, sql, { registry: productionRegistry(), catalog });
@@ -59,6 +59,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.source, conditions.source_approval, conditions.instance_state,
+    conditions.feed_setting, conditions.instance_decision,
     conditions.instance_identity, conditions.situation, conditions.situation_revision,
     conditions.situation_effect, conditions.federation_outbox, conditions.federation_subscription,
     conditions.raw_payload, conditions.raw_purge, conditions.archive_file,
@@ -82,15 +83,17 @@ const stating = (terms: object): Catalog => ({
   }),
 });
 
-const env = (value: string) => ({ [FEEDS]: value });
-const start = (value: string, from = catalog) =>
-  commitAcquisition(sql, readSelection(from, INSTANCE, env(value)));
-const reviewed = (id: string, from = catalog) =>
-  `${id}@${requiredReview(undefined, reviewableFeeds(from, INSTANCE).get(id)!.fingerprint)}`;
+/** The selection of `FEED` alone, by the review a catalogue asks for first. */
+const reviewed = async (from = catalog): Promise<Selected> => ({
+  [FEED]: {
+    review: (await decisions.preview(from, { [FEED]: {} })).preview.feeds[0]?.review ?? "",
+  },
+});
+const start = (selected: Selected, from = catalog) => decisions.select(from, selected);
 
 /** Approves the feed, stores a record of it and one of another, and journals both. */
 async function published() {
-  await start(`${reviewed(FEED)},${reviewed(OTHER)}`);
+  await start({ [FEED]: {}, [OTHER]: {} });
   await writeSituations(sql, FEED, [situationDraft("S1", {}, FEED)]);
   await writeSituations(sql, OTHER, [situationDraft("S1", {}, OTHER)]);
   await reconcileFederation(sql);
@@ -113,19 +116,9 @@ const shared = async (after?: string) => {
     cursor: page.highWaterMark,
   };
 };
-const review = async (args: string[], value = "") => {
-  const out: string[] = [];
-  const err: string[] = [];
-  const code = await runFeedReviewCommand(args, {
-    env: { OPENCONDITIONS_INSTANCE_ID: INSTANCE, DATABASE_URL: db.url, ...env(value) },
-    out: (line) => out.push(line),
-    err: (line) => err.push(line),
-  });
-  return { code, out: out.join("\n"), err: err.join("\n") };
-};
 const deny = async (...args: string[]) => {
   const lines: string[] = [];
-  const code = await runFeedDenyCommand(args, {
+  const code = await runInstanceCommand(["deny", "--reason", "a test", ...args], {
     env: { OPENCONDITIONS_INSTANCE_ID: INSTANCE, DATABASE_URL: db.url },
     out: (line) => lines.push(line),
     err: (line) => lines.push(line),
@@ -134,17 +127,17 @@ const deny = async (...args: string[]) => {
 };
 
 describe("a use withdrawn by the catalogue", () => {
-  it("is out of reach once committed, whatever becomes of the start that brought it", async () => {
+  const keep = { [FEED]: { approve: false as const }, [OTHER]: { approve: false as const } };
+
+  it("is out of reach once committed, whatever becomes of the rest of the change", async () => {
     await published();
     const { cursor } = await shared();
     await sql`INSERT INTO conditions.archive_file (record_class, file_name, sha256, bytes, built_at)
       VALUES ('situation', 'archive-situation-2026-12-30.parquet', 'aa', 1, now())`;
     const narrow = stating({ redistribution: false });
-    const selection = readSelection(narrow, INSTANCE, env(reviewed(FEED)));
-    // The start fails after its restrictions: what it was to share is no longer so.
-    await expect(commitAcquisition(sql, selection, "another authority")).rejects.toThrow(
-      /approvals changed/,
-    );
+    const { basis, prepared } = await decisions.over(narrow, keep);
+    // Nothing follows its restrictions: what it was to share is no longer so.
+    await commitRestrictions(sql, basis, prepared);
     expect([await served(), await served(OTHER)]).toEqual([0, 1]);
     expect((await shared()).operations).toEqual([]);
     expect(await sql`SELECT 1 FROM conditions.archive_file`).toHaveLength(0);
@@ -152,8 +145,8 @@ describe("a use withdrawn by the catalogue", () => {
     const { revision, restrictedRevision } = await readInstanceRevision(sql);
     expect(restrictedRevision).toBe(revision);
 
-    // The next good start spends nothing more and ends the one copy peers hold.
-    await commitAcquisition(sql, selection);
+    // The change that goes through spends nothing more and ends the one copy peers hold.
+    await start(keep, narrow);
     expect((await readApprovals(sql)).get(FEED)).toMatchObject({ epoch: 1, review: null });
     await reconcileFederation(sql);
     expect((await shared(cursor)).operations).toEqual(["delete"]);
@@ -162,52 +155,42 @@ describe("a use withdrawn by the catalogue", () => {
 
   it("does not come back with an older catalogue, nor with an ordinary review", async () => {
     await published();
-    await start(reviewed(FEED), stating({ redistribution: false }));
+    await start(keep, stating({ redistribution: false }));
     await reconcileFederation(sql);
     const before = (await shared()).cursor;
 
-    for (const value of ["", reviewed(FEED)]) {
-      expect((await start(value)).bulk.map((f) => f.id)).not.toContain(FEED);
+    for (const selected of [{}, { [FEED]: {} }]) {
+      expect((await start(selected)).bulk.map((f) => f.id)).not.toContain(FEED);
       expect(await served()).toBe(0);
       await reconcileFederation(sql);
       expect((await shared(before)).operations).toEqual([]);
     }
-    const ordinary = await review(["--json", FEED, OTHER], reviewed(OTHER));
-    expect(ordinary.code).toBe(1);
-    const shown = JSON.parse(ordinary.out) as { value?: string; held: string[]; feeds: object[] };
-    expect(shown.value).toBeUndefined();
-    expect(shown.held).toEqual([FEED]);
-    expect(ordinary.out + ordinary.err).not.toContain("+retained");
-    expect(shown.feeds).toContainEqual(
-      expect.objectContaining({ id: FEED, held: expect.objectContaining({ reason: "terms" }) }),
-    );
+    const { preview } = await decisions.preview(catalog, { [FEED]: {} });
+    expect(preview.feeds).toMatchObject([
+      { id: FEED, actions: ["wait"], held: { uses: ["redistribute"], reason: "terms" } },
+    ]);
+    // The review that would restore it is not handed out beside an ordinary one.
+    expect(JSON.stringify(preview)).not.toContain("+retained");
   });
 
-  it("is restored by the review of that one feed, and only then goes out again", async () => {
+  it("is restored by saying so of that one feed, and only then goes out again", async () => {
     await published();
-    await start(reviewed(FEED), stating({ redistribution: false }));
+    await start(keep, stating({ redistribution: false }));
     await reconcileFederation(sql);
-    await start("");
+    await start({});
     const { cursor } = await shared();
 
-    const repair = await review(["--retained", FEED]);
-    expect(repair.code).toBe(0);
-    expect(repair.out).toMatch(/Held back: redistribute/);
-    expect(repair.out).toMatch(/Because: {3}a definition withdrew it, since 20/);
-    expect(repair.out).toMatch(/1 situations/);
-    const entry = /^fi-digitraffic-events@r1\.\d+\.[0-9a-f]+\+retained$/m.exec(repair.out)![0];
-
-    expect((await start(entry)).bulk.map((f) => f.id)).toEqual([FEED]);
+    const repair = { [FEED]: { retained: true as const } };
+    expect((await start(repair)).bulk.map((f) => f.id)).toEqual([FEED]);
     expect(await served()).toBe(1);
     await reconcileFederation(sql);
     expect((await shared(cursor)).operations).toEqual(["create"]);
     const stored = await readApprovals(sql);
     const { revision } = await readInstanceRevision(sql);
-    // The same configuration again moves nothing.
-    await start(entry);
+    // The same decision again moves nothing.
+    await start(repair);
     expect(await readApprovals(sql)).toEqual(stored);
     expect((await readInstanceRevision(sql)).revision).toBe(revision);
-    expect((await review(["--retained", FEED])).err).toMatch(/nothing is held back/);
   });
 
   it("commits while a publication of the same source is still writing", async () => {
@@ -216,9 +199,10 @@ describe("a use withdrawn by the catalogue", () => {
     try {
       await writer.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${FEED}))`;
-        const selection = readSelection(stating({ redistribution: false }), INSTANCE, env(""));
+        const { basis, prepared } = await decisions.over(stating({ redistribution: false }), keep);
         await sql`SET lock_timeout = '2s'`;
-        expect(await commitRestrictions(sql, selection)).toEqual([FEED]);
+        expect(await commitRestrictions(sql, basis, prepared)).toBeGreaterThan(0);
+        expect((await readApprovals(sql)).get(FEED)).toMatchObject({ review: null });
         expect(await served()).toBe(0);
       });
     } finally {
@@ -227,8 +211,9 @@ describe("a use withdrawn by the catalogue", () => {
   });
 });
 
-describe("feed-deny", () => {
+describe("a denial", () => {
   it("withdraws a feed and its children over a database no process serves", async () => {
+    const first = await reviewed();
     await published();
     await sql`UPDATE conditions.source SET parent_source_id = ${FEED} WHERE id = ${OTHER}`;
     const { code, text } = await deny(FEED);
@@ -253,18 +238,18 @@ describe("feed-deny", () => {
       permissions: { redistribute: "no" },
     });
 
-    // Again, it is no new decision; a restart under the old value revives nothing.
+    // Again, it is no new decision; the review that was accepted before revives nothing.
     const stored = await readApprovals(sql);
     expect((await deny(FEED)).text).toMatch(/^Already denied: fi-/m);
     expect(await readApprovals(sql)).toEqual(stored);
-    expect((await start(reviewed(FEED))).bulk).toEqual([]);
+    expect((await start(first)).bulk).toEqual([]);
     expect(await served()).toBe(0);
   });
 
   it("holds a feed that was never approved as well", async () => {
-    await start("");
+    await start({});
     expect((await deny(FEED)).code).toBe(0);
-    const plan = await start(reviewed(FEED));
+    const plan = await start({ [FEED]: {} });
     expect(plan.bulk).toEqual([]);
     expect(plan.decisions.get(FEED)?.held).toMatchObject({ reason: "operator" });
   });
@@ -273,15 +258,18 @@ describe("feed-deny", () => {
     await published();
     const before = await readInstanceRevision(sql);
     const uses = ["redistribute"] as const;
-    await expect(denySources(sql, "other.example.org", { ids: [FEED], uses })).rejects.toThrow();
-    await expect(denySources(sql, INSTANCE, { ids: [FEED, "xx-no-feed"], uses })).rejects.toThrow(
-      /xx-no-feed/,
-    );
+    await expect(
+      denySources(sql, "other.example.org", { ...WHO, ids: [FEED], uses }),
+    ).rejects.toThrow();
+    await expect(
+      denySources(sql, INSTANCE, { ...WHO, ids: [FEED, "xx-no-feed"], uses }),
+    ).rejects.toThrow(/xx-no-feed/);
     expect(await readInstanceRevision(sql)).toEqual(before);
     expect(await served()).toBe(1);
     await sql`TRUNCATE conditions.instance_identity`;
     expect((await deny(FEED)).text).toMatch(/nothing to deny/);
     expect((await deny("--use", "sell", FEED)).code).toBe(2);
+    expect((await deny()).code).toBe(2);
   });
 });
 
@@ -446,15 +434,4 @@ describe("an archive built around a restriction", () => {
     }
     expect(await pruneWithdrawnArchives(sql, dir, next().toISOString())).toBe(0);
   });
-});
-
-it("asks for the repair a preview foretold", async () => {
-  await published();
-  await deny(FEED);
-  const stored = await readState(sql);
-  const step = policySteps(catalog, stored).get(FEED)!;
-  const { fingerprint } = reviewableFeeds(catalog, INSTANCE).get(FEED)!;
-  const entry = `${FEED}@${requiredReview(stored.approvals.get(FEED), fingerprint, demandOf(step))}`;
-  expect((await start(entry)).bulk.map((f) => f.id)).toEqual([FEED]);
-  expect(await served()).toBe(1);
 });

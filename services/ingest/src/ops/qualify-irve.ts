@@ -9,7 +9,7 @@ import {
   type SkipCounts,
 } from "@openconditions/ingest-framework";
 import { z } from "zod";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
 import { type Compiled, decode } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import { plainPayloads } from "../pipeline/facts.js";
@@ -254,7 +254,7 @@ export async function qualifyIrve(
   fetchFn: FetchFn,
   baseline?: Pick<IrveReport, "counts">,
 ): Promise<IrveReport> {
-  const catalog = await loadIngestCatalog({});
+  const catalog = loadCheckoutCatalog();
   const feed = [...catalog.feeds, ...catalog.disabled].find((f) => f.id === IRVE_FEED);
   if (feed === undefined) throw Error(`${IRVE_FEED} is not in the catalogue`);
   const answer = await fetchFn(HEALTH_URL);

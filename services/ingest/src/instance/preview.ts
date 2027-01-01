@@ -1,0 +1,673 @@
+import { createHash } from "node:crypto";
+import { INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
+import {
+  type ImporterArtifact,
+  type SlotDescriptor,
+  slotAgreement,
+  slotKey,
+} from "@openconditions/importer-contract";
+import { type CatalogFeed, missingCredentials } from "@openconditions/ingest-framework";
+import { jcs } from "@openconditions/model";
+import { scheduleOf } from "../acquisition/execution.js";
+import {
+  type AcquisitionPlan,
+  demandOf,
+  type FeedDecision,
+  type FeedState,
+  type HeldUse,
+  type NextState,
+  nextState,
+  planAcquisition,
+  policySteps,
+  requiredReview,
+  standingPolicies,
+} from "../acquisition/plan.js";
+import { type ReviewChange, type ReviewDescription, reviewChanges } from "../acquisition/review.js";
+import { type RequestedFeed, reviewableFeeds, type Selection } from "../acquisition/selection.js";
+import { type Approval, policiesOf, type StoredState } from "../acquisition/stored.js";
+import { domainOf, slotOf } from "../domains.js";
+import { artifactFor } from "../importers/artifacts.js";
+import { SLOTS } from "../importers/registry.js";
+import type { ReleaseVoucher } from "../releases/release.js";
+import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
+import { type Basis, type InstanceContext, type ReleaseView, selectUnder } from "./basis.js";
+import { type Change, type Configuration, changed, settingIssue } from "./configuration.js";
+
+/** What a change does to one feed. */
+export type FeedAction =
+  /** Its publisher may be contacted from now on, under the review shown. */
+  | "approve"
+  /** Its approval ends; what is kept of it stays. */
+  | "end"
+  /** It is selected and waits for a review. */
+  | "wait"
+  | "pause"
+  | "resume"
+  /** Another process polls it. */
+  | "assign"
+  /** Its interval changes; a poll under way finishes at the one it began with. */
+  | "reschedule"
+  /** It is read another way from now on: a poll under way ends without effect. */
+  | "replace";
+
+export interface FeedPreview {
+  id: string;
+  actions: FeedAction[];
+  state: FeedState;
+  role: IngestRole;
+  /** The review the change approves, or the one the feed waits for. */
+  review?: string;
+  /** What that review covers. */
+  description?: ReviewDescription;
+  /** What changed since the last approval. */
+  changes?: ReviewChange[];
+  /** What is held back of the material kept, which only `retained` restores. */
+  held?: HeldUse;
+  /** Credentials this process finds no value for; the feed waits for them without a request. */
+  missingCredentials?: string[];
+  /** The seconds between polls, before and after, and how long its data then lapses in between. */
+  interval?: { was?: number; now: number; gapSec?: number };
+  /** The state its reader keeps, where the change touches who reads it. */
+  state_version?: { kept: number; reads: number[]; writes: number };
+}
+
+/** Why a change cannot be applied, and what would let it. */
+export interface Blocker {
+  code:
+    | "no_release"
+    | "withdrawn"
+    | "not_offered"
+    | "older_release"
+    | "trust_expired"
+    | "no_importer"
+    | "slot_mismatch"
+    | "state_unreadable"
+    | "no_way_back"
+    | "unknown_feed"
+    | "setting"
+    | "requalify"
+    | "code_approval"
+    | "preflight";
+  feed?: string;
+  message: string;
+  remedy: string;
+}
+
+interface ReleaseSummary {
+  digest: string;
+  sequence: number;
+  origin: ReleaseVoucher["origin"];
+  publisher?: string;
+}
+
+export interface ReleasePreview {
+  from?: ReleaseSummary;
+  to: ReleaseSummary;
+  kind: "data" | "code" | "both" | "same";
+  /** The readers it brings that neither the image nor the installed release has: each needs approval. */
+  code: { family: string; digest: string; platform?: string }[];
+  /** The families whose reader changes. */
+  families: string[];
+  retired: { id: string; reason: string; replacement?: string }[];
+  /** Whether the publisher, as far as known here, still offers it, and until when that is current. */
+  trust?: { offered: boolean; currentUntil?: string };
+}
+
+/** A change as an operator decides on it. Nothing in it is secret, and making it contacts nobody. */
+export interface Preview {
+  /** The revision the change is made against. */
+  revision: number;
+  /** Identifies everything decided on here; an apply names it. */
+  digest: string;
+  change: Change;
+  release?: ReleasePreview;
+  /** The feeds the change does something to, and those that wait. */
+  feeds: FeedPreview[];
+  /** What is taken away first, and stays so even where the rest fails. */
+  restricts: { id: string; what: string }[];
+  blockers: Blocker[];
+  /** The families each role runs anew. */
+  preflight: Record<IngestRole, string[]>;
+  /** Whether images leave the release alone from now on; absent where that stays as it is. */
+  pin?: boolean;
+}
+
+/** A preview with what committing it takes. */
+export interface Prepared {
+  preview: Preview;
+  configuration: Configuration;
+  target: ReleaseView;
+  /** What the catalogue and the approvals come to under the target. */
+  selection: Selection;
+  next: NextState;
+  plan: AcquisitionPlan;
+  /** The feeds whose review the change accepts. */
+  accepted: ReadonlySet<string>;
+}
+
+const summaryOf = ({ release }: ReleaseView): ReleaseSummary => ({
+  digest: release.digest,
+  sequence: release.manifest.sequence,
+  ...release.voucher,
+});
+
+/** Whoever reads a slot in a release, on this kind of host or on another. */
+const readersOf = (view: ReleaseView, slot: string): readonly ImporterArtifact[] =>
+  view.release.manifest.artifacts.filter(({ slots }) => slots.some((s) => s.slot === slot));
+
+const stateOf = (view: ReleaseView | undefined, slot: string) =>
+  view && readersOf(view, slot)[0]?.slots.find((s) => s.slot === slot)?.state;
+
+/**
+ * Foretells what a change comes to over its basis: the one computation a
+ * preview shows and a commit makes. Pure but for the clock of the trust
+ * metadata; it contacts nobody and writes nothing.
+ */
+export function prepare(
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "image">,
+  basis: Basis,
+  change: Change,
+  target: ReleaseView,
+  options: {
+    now?: Date;
+    offers?: TrustDecision["releases"];
+    /** The feeds accepted before, where a part of the change is in force by now. */
+    accepted?: ReadonlySet<string>;
+  } = {},
+): Prepared {
+  const configuration = changed(basis.configuration, change);
+  const { stored, installed } = basis;
+  const accepted = options.accepted ?? acceptedFeeds(ctx, basis, change, target);
+  const offers = offersOf(ctx, basis, change, target, accepted);
+  const selection = selectUnder(ctx, "primary", target, configuration, basis, offers);
+  const next = nextState(selection, stored);
+  const plan = planAcquisition(selection, next.approvals, standingPolicies(stored, next));
+  const before = decisionsBefore(ctx, basis);
+
+  const feeds = [...new Set([...configuration.feeds.keys(), ...stored.approvals.keys()])]
+    .sort()
+    .flatMap((id) => feedPreview(ctx, basis, id, { before, plan, next, target, selection }) ?? []);
+  const release =
+    installed?.release.digest === target.release.digest
+      ? undefined
+      : releasePreview(ctx, basis, target, options);
+  const blockers = [
+    ...releaseBlockers(ctx, basis, change, target, release, options.now ?? new Date()),
+    ...feedBlockers(basis, change, target, configuration, plan),
+  ];
+  const draft: Omit<Preview, "digest"> = {
+    revision: basis.revision.revision,
+    change,
+    ...(release ? { release } : {}),
+    feeds,
+    restricts: restrictionsOf(basis, next, configuration),
+    blockers,
+    preflight: familiesToTry(installed, target, plan, before),
+    ...(configuration.pinned === basis.configuration.pinned ? {} : { pin: configuration.pinned }),
+  };
+  return {
+    preview: { ...draft, digest: digestOf(ctx.instanceId, draft, stored) },
+    configuration,
+    target,
+    selection,
+    next,
+    plan,
+    accepted,
+  };
+}
+
+/** What is decided on, without what is merely said along with it and may differ between two looks. */
+function digestOf(
+  instanceId: string,
+  preview: Omit<Preview, "digest">,
+  stored: StoredState,
+): string {
+  const feeds = preview.feeds.map(({ missingCredentials: _, ...feed }) => feed);
+  const { trust: _, ...release } = preview.release ?? {};
+  const epochs = [...stored.approvals].map(([id, { epoch, generation }]) => [
+    id,
+    epoch,
+    generation,
+  ]);
+  const decided = { instanceId, ...preview, feeds, release, epochs };
+  return createHash("sha256")
+    .update(jcs(JSON.parse(JSON.stringify(decided))))
+    .digest("hex");
+}
+
+/** The feeds whose review a change accepts: those it names, unless it says otherwise. */
+function acceptedFeeds(
+  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  basis: Basis,
+  change: Change,
+  target: ReleaseView,
+): Set<string> {
+  const required = requiredReviews(ctx, basis, change, target);
+  return new Set(
+    Object.entries(change.feeds ?? {}).flatMap(([id, feed]) => {
+      if (feed === null || feed.approve === false) return [];
+      // A review written down for another state, or another instance, accepts nothing here.
+      const meant = feed.review?.replace(/\+retained$/, "");
+      const asked = required.get(id)?.replace(/\+retained$/, "");
+      return asked !== undefined && (meant === undefined || meant === asked) ? [id] : [];
+    }),
+  );
+}
+
+/** The review each feed of a change needs now, by what the target says of it. */
+function requiredReviews(
+  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  { stored }: Basis,
+  change: Change,
+  target: ReleaseView,
+): Map<string, string> {
+  const named = new Set(Object.keys(change.feeds ?? {}));
+  if (named.size === 0) return new Map();
+  const reviewable = reviewableFeeds(target.catalog, {
+    instanceId: ctx.instanceId,
+    env: ctx.env,
+    configuration: { feeds: new Map() },
+  });
+  const steps = policySteps(target.catalog, stored);
+  return new Map(
+    [...named].flatMap((id): [string, string][] => {
+      const candidate = reviewable.get(id);
+      const step = steps.get(id);
+      return candidate === undefined
+        ? []
+        : [
+            [
+              id,
+              requiredReview(
+                stored.approvals.get(id),
+                candidate.fingerprint,
+                step && demandOf(step),
+              ),
+            ],
+          ];
+    }),
+  );
+}
+
+function offersOf(
+  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  basis: Basis,
+  change: Change,
+  target: ReleaseView,
+  accepted: ReadonlySet<string>,
+): Map<string, RequestedFeed> {
+  const required = requiredReviews(ctx, basis, change, target);
+  return new Map(
+    [...accepted].flatMap((id): [string, RequestedFeed][] => {
+      const review = required.get(id)?.replace(/\+retained$/, "");
+      const retained = change.feeds?.[id]?.retained === true;
+      return review === undefined ? [] : [[id, { id, review, ...(retained ? { retained } : {}) }]];
+    }),
+  );
+}
+
+/** How every feed stands under what is installed now. */
+function decisionsBefore(
+  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  basis: Basis,
+): AcquisitionPlan | undefined {
+  const { installed, configuration, stored } = basis;
+  if (installed === undefined) return undefined;
+  const selection = selectUnder(ctx, "primary", installed, configuration, basis);
+  return planAcquisition(selection, stored.approvals, policiesOf(stored));
+}
+
+const isApproved = (decision: FeedDecision | undefined, approval: Approval | undefined) =>
+  approval?.review != null && decision !== undefined;
+
+interface Comparison {
+  before: AcquisitionPlan | undefined;
+  plan: AcquisitionPlan;
+  next: NextState;
+  target: ReleaseView;
+  selection: Selection;
+}
+
+const feedOf = (plan: AcquisitionPlan | undefined, id: string): CatalogFeed | undefined =>
+  plan?.catalog.feeds.find((feed) => feed.id === id);
+
+function feedPreview(
+  ctx: Pick<InstanceContext, "env">,
+  { stored, kept, installed }: Basis,
+  id: string,
+  { before, plan, next, target, selection }: Comparison,
+): FeedPreview | undefined {
+  const was = stored.approvals.get(id);
+  const now = next.approvals.get(id) ?? was;
+  const decision = plan.decisions.get(id);
+  const approved = isApproved(decision, now);
+  const actions: FeedAction[] = [];
+  if (approved && was?.review == null) actions.push("approve");
+  else if (approved && was !== undefined && was.epoch !== now?.epoch) actions.push("approve");
+  if (!approved && was?.review != null) actions.push("end");
+  if (!approved && decision?.requested) actions.push("wait");
+  if (approved && was?.review != null) {
+    if (now?.blocked && !was.blocked) actions.push("pause");
+    if (!now?.blocked && was.blocked) actions.push("resume");
+    if (now?.delegated !== was.delegated) actions.push("assign");
+    if (now?.execution !== was.execution) actions.push("replace");
+    else if (now?.schedule !== was.schedule) actions.push("reschedule");
+  }
+  if (actions.length === 0) return undefined;
+
+  const feed = feedOf(plan, id);
+  const missing = feed && approved ? missingCredentials(feed, ctx.env) : [];
+  const shown = actions.some((action) => ["approve", "wait"].includes(action));
+  const slot = feed && slotKey(feed.domain, feed.format);
+  const state = slot === undefined ? undefined : stateOf(target, slot);
+  const held = kept.find(({ sourceId }) => sourceId === id);
+  const reads = held && state && (actions.includes("replace") || installed === undefined);
+  return {
+    id,
+    actions,
+    state: decision?.state ?? "unknown",
+    role: selection.workerFeeds.has(id) ? "heavy" : "primary",
+    ...(shown && decision?.required ? { review: decision.required } : {}),
+    ...(shown && decision?.description ? { description: decision.description } : {}),
+    ...(shown && was !== undefined && Object.keys(was.reviewed).length > 0
+      ? { changes: reviewChanges(was.reviewed, decision?.description ?? {}) }
+      : {}),
+    ...(decision?.held ? { held: decision.held } : {}),
+    ...(missing.length > 0 ? { missingCredentials: missing } : {}),
+    ...(feed && approved ? intervalOf(feed, feedOf(before, id), was !== undefined) : {}),
+    ...(reads
+      ? { state_version: { kept: held.version, reads: [...state.reads], writes: state.version } }
+      : {}),
+  };
+}
+
+/** The interval where it changes, and the time a reading then lapses before the next poll. */
+function intervalOf(
+  feed: CatalogFeed,
+  prior: CatalogFeed | undefined,
+  known: boolean,
+): Pick<FeedPreview, "interval"> {
+  const now = scheduleOf(feed);
+  const was = known && prior ? scheduleOf(prior) : undefined;
+  const same =
+    was?.cadenceSec === now.cadenceSec && was.slowestCadenceSec === now.slowestCadenceSec;
+  const gapSec = now.cadenceSec - now.freshnessWindowSec;
+  if (same || (was === undefined && gapSec <= 0)) return {};
+  return {
+    interval: {
+      ...(was ? { was: was.cadenceSec } : {}),
+      now: now.cadenceSec,
+      ...(gapSec > 0 ? { gapSec } : {}),
+    },
+  };
+}
+
+function releasePreview(
+  ctx: Pick<InstanceContext, "image">,
+  basis: Basis,
+  target: ReleaseView,
+  { offers }: { offers?: TrustDecision["releases"] },
+): ReleasePreview {
+  const { installed, trust } = basis;
+  const { manifest, voucher, digest } = target.release;
+  const from = installed?.release.manifest;
+  const known = new Set(
+    [...ctx.image.manifest.artifacts, ...(from?.artifacts ?? [])].map((a) => a.digest),
+  );
+  const code = manifest.artifacts
+    .filter((artifact) => voucher.origin === "publisher" && !known.has(artifact.digest))
+    .map((a) => ({
+      family: a.family,
+      digest: a.digest,
+      ...(a.target === "native" ? { platform: a.platform } : {}),
+    }));
+  const filesOf = (files: readonly { path: string; digest: string }[] = []) =>
+    jcs(files.map(({ path, digest }) => [path, digest]));
+  const families = changedFamilies(installed, target);
+  const data = filesOf(from?.files) !== filesOf(manifest.files);
+  return {
+    ...(installed ? { from: summaryOf(installed) } : {}),
+    to: summaryOf(target),
+    kind: families.length > 0 ? (data ? "both" : "code") : data ? "data" : "same",
+    code,
+    families,
+    retired: manifest.retirements
+      .filter(({ kind }) => kind === "feed")
+      .map(({ kind: _, ...retirement }) => retirement),
+    ...(voucher.origin === "publisher"
+      ? {
+          trust: {
+            offered: offers?.get(manifest.sequence)?.digest === digest,
+            ...(trust.length > 0 ? { currentUntil: decisionExpiry(trust).toISOString() } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/** The families whose reader is another one in the target. */
+function changedFamilies(installed: ReleaseView | undefined, target: ReleaseView): string[] {
+  const digests = (view: ReleaseView | undefined) =>
+    new Set(view?.release.manifest.artifacts.map((a) => `${a.family} ${a.digest}`));
+  const known = digests(installed);
+  return [
+    ...new Set(
+      target.release.manifest.artifacts
+        .filter((a) => !known.has(`${a.family} ${a.digest}`))
+        .map(({ family }) => family),
+    ),
+  ].sort();
+}
+
+/** What each role has to try before it can take the change up: readers new to it. */
+function familiesToTry(
+  installed: ReleaseView | undefined,
+  target: ReleaseView,
+  plan: AcquisitionPlan,
+  before: AcquisitionPlan | undefined,
+): Preview["preflight"] {
+  const changed = new Set(changedFamilies(installed, target));
+  const familiesOf = (from: AcquisitionPlan | undefined, role: IngestRole) => {
+    const feeds = from
+      ? role === "heavy"
+        ? from.delegated
+        : [...from.bulk, ...from.onDemand, ...from.baseline]
+      : [];
+    return new Set(feeds.map((feed) => `${feed.domain}/${slotOf(feed).family}`));
+  };
+  return Object.fromEntries(
+    INGEST_ROLES.map((role) => {
+      const ran = familiesOf(before, role);
+      const runs = [...familiesOf(plan, role)];
+      return [role, runs.filter((family) => changed.has(family) || !ran.has(family)).sort()];
+    }),
+  ) as Preview["preflight"];
+}
+
+/** What a change takes away: approvals and uses, the operator's own and the publisher's terms'. */
+function restrictionsOf(
+  { stored, configuration: before }: Basis,
+  next: NextState,
+  configuration: Configuration,
+): Preview["restricts"] {
+  const found: Preview["restricts"] = [];
+  for (const [id, { tightened }] of next.policies) {
+    if (tightened && stored.policies.has(id)) found.push({ id, what: "its terms allow less" });
+  }
+  for (const [id, { review, blocked }] of stored.approvals) {
+    if (review === null) continue;
+    if (before.feeds.has(id) && !configuration.feeds.has(id)) {
+      found.push({ id, what: "it is deselected" });
+    } else if (!blocked && next.approvals.get(id)?.blocked) {
+      found.push({ id, what: `it is ${next.approvals.get(id)?.blocked}` });
+    }
+  }
+  return found.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** Whether what a target's catalogue says may take anything away: only a release that is trusted. */
+export const isTrusted = ({ blockers }: Preview): boolean =>
+  !blockers.some(({ code }) => ["withdrawn", "not_offered", "trust_expired"].includes(code));
+
+function releaseBlockers(
+  ctx: Pick<InstanceContext, "image">,
+  { installed, trust, withdrawals }: Basis,
+  change: Change,
+  target: ReleaseView,
+  preview: ReleasePreview | undefined,
+  now: Date,
+): Blocker[] {
+  if (preview === undefined) return [];
+  const { manifest, digest, voucher } = target.release;
+  const name = `release ${manifest.sequence}`;
+  const blockers: Blocker[] = [];
+  const taken = [digest, ...manifest.artifacts.map((a) => a.digest)].find((d) =>
+    withdrawals.has(d),
+  );
+  if (taken !== undefined) {
+    blockers.push({
+      code: "withdrawn",
+      message: `${name} holds ${taken.slice(0, 12)}, which its publisher withdrew: ${withdrawals.get(taken)}`,
+      remedy: "install a release without it",
+    });
+  }
+  const older = installed !== undefined && manifest.sequence < installed.release.manifest.sequence;
+  if (older && change.release?.downgrade !== true) {
+    blockers.push({
+      code: "older_release",
+      message: `${name} is older than the installed release ${installed.release.manifest.sequence}`,
+      remedy: "ask for a downgrade where going back is what you want",
+    });
+  }
+  // What the image carries came with the image; anything else has to be on offer still.
+  if (voucher.origin === "publisher" && digest !== ctx.image.digest) {
+    if (preview.trust?.offered !== true) {
+      blockers.push({
+        code: "not_offered",
+        message: `${voucher.publisher} does not offer ${name} any more`,
+        remedy: "check for, or import, the current release",
+      });
+    } else if (older && decisionExpiry(trust) <= now) {
+      blockers.push({
+        code: "trust_expired",
+        message: `what is known here of ${voucher.publisher} was current until ${decisionExpiry(trust).toISOString()}`,
+        remedy: "check for, or import, a current bundle before going back",
+      });
+    }
+  }
+  return blockers;
+}
+
+function feedBlockers(
+  basis: Basis,
+  change: Change,
+  target: ReleaseView,
+  configuration: Configuration,
+  plan: AcquisitionPlan,
+): Blocker[] {
+  const { installed, kept } = basis;
+  const blockers: Blocker[] = [];
+  const definitions = new Map(target.catalog.feeds.map((feed) => [feed.id, feed]));
+  for (const [id, asked] of Object.entries(change.feeds ?? {})) {
+    if (asked === null || definitions.has(id)) continue;
+    blockers.push({
+      code: "unknown_feed",
+      feed: id,
+      message: `${id} is no feed the catalogue offers (${plan.decisions.get(id)?.state ?? "unknown"})`,
+      remedy: "check its spelling, or select an approved child of a registry by its own id",
+    });
+  }
+  // What another feed is missing already is nothing this change brings about.
+  const newlyInstalled = installed?.release.digest !== target.release.digest;
+  const named = new Set([...Object.keys(change.feeds ?? {}), ...Object.keys(change.local ?? {})]);
+  const concerns = (id: string) => newlyInstalled || named.has(id);
+  for (const [id, settings] of configuration.feeds) {
+    const definition = definitions.get(id);
+    if (definition === undefined || !concerns(id)) continue;
+    const issue =
+      settings.role === "heavy" && definition.accessMode === "on_demand"
+        ? "it is read on demand, which only the primary does"
+        : settingIssue(definition, settings);
+    if (issue !== undefined) {
+      blockers.push({
+        code: "setting",
+        feed: id,
+        message: `${id}: ${issue}`,
+        remedy: "set it within those bounds",
+      });
+    }
+  }
+
+  const back = new Map<string, Blocker>();
+  for (const feed of [...plan.bulk, ...plan.onDemand, ...plan.delegated]) {
+    if (!concerns(feed.id)) continue;
+    const slot = slotKey(feed.domain, feed.format);
+    const problem = slotProblem(target, slot);
+    if (problem !== undefined) blockers.push({ ...problem, feed: feed.id });
+    const refused = domainOf(feed).refuseFeed?.(feed);
+    const base = definitions.get(feed.id);
+    if (refused !== undefined && base && domainOf(feed).refuseFeed?.(base) === undefined) {
+      blockers.push({
+        code: "requalify",
+        feed: feed.id,
+        message: `${feed.id}: ${refused}`,
+        remedy: "keep the settings it was qualified with, or qualify it with these",
+      });
+    }
+    const state = stateOf(target, slot);
+    const held = kept.find(({ sourceId }) => sourceId === feed.id);
+    if (held !== undefined && state !== undefined && !state.reads.includes(held.version)) {
+      blockers.push({
+        code: "state_unreadable",
+        feed: feed.id,
+        message:
+          `${feed.id} keeps a state of version ${held.version} (of ${held.asOf.toISOString()}), ` +
+          `and release ${target.release.manifest.sequence} reads version ${state.reads.join(", ")}`,
+        remedy: `install a release that reads version ${held.version}, or pause ${feed.id} first`,
+      });
+    }
+    const current = stateOf(installed, slot);
+    if (newlyInstalled && state && current && !current.reads.includes(state.version)) {
+      back.set(slot, {
+        code: "no_way_back",
+        feed: feed.id,
+        message:
+          `release ${target.release.manifest.sequence} writes version ${state.version} of ${slot}'s state, ` +
+          `which the installed release ${installed?.release.manifest.sequence} cannot read: there is no way back`,
+        remedy: `install a release that reads version ${state.version} and still writes ${current.version} first`,
+      });
+    }
+  }
+  return [...blockers, ...back.values()];
+}
+
+/** Why a release's reader of a slot cannot serve this host. */
+function slotProblem(view: ReleaseView, slot: string): Omit<Blocker, "feed"> | undefined {
+  const sequence = view.release.manifest.sequence;
+  const [reader] = readersOf(view, slot);
+  if (reader === undefined) {
+    return {
+      code: "no_importer",
+      message: `release ${sequence} has no importer for ${slot}`,
+      remedy: "deselect or pause the feed, or install a release that reads it",
+    };
+  }
+  try {
+    artifactFor(view.release.manifest.artifacts, reader.family);
+  } catch (err) {
+    return {
+      code: "no_importer",
+      message: (err as Error).message,
+      remedy: "deselect or pause the feed, or run the service on a platform the release supports",
+    };
+  }
+  const described = jcs(view.release.manifest.slots[slot] ?? {});
+  if (described !== jcs(slotAgreement(SLOTS.get(slot) as SlotDescriptor))) {
+    return {
+      code: "slot_mismatch",
+      message: `release ${sequence} was built against another description of ${slot} than this service has`,
+      remedy: "install a release made for this service's version, or the matching service",
+    };
+  }
+  return undefined;
+}

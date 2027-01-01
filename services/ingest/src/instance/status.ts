@@ -1,0 +1,135 @@
+import type { FeedBlock, IngestRole } from "@openconditions/core/server";
+import type { RoleReport } from "../authority/lease.js";
+import type { ReleaseVoucher } from "../releases/release.js";
+import { decisionExpiry, listedReleases } from "../releases/trust.js";
+import { type InstanceContext, readBasis } from "./basis.js";
+import { type Decision, readDecisions } from "./decisions.js";
+
+interface KnownRelease {
+  digest: string;
+  sequence: number;
+  origin?: ReleaseVoucher["origin"];
+  publisher?: string;
+}
+
+/** One role's process, and how far it has followed what is committed. */
+export interface RoleStatus {
+  role: IngestRole;
+  /** Whether a process holds it now. */
+  live: boolean;
+  /** The revision that process acts on, and whether that is the committed one. */
+  adoptedRevision: number;
+  current: boolean;
+  /** The release it runs. */
+  release?: string;
+  problems: NonNullable<RoleReport["problems"]>;
+  halted?: string;
+}
+
+/** One selected feed: what is committed of it, and what actually runs. */
+export interface FeedStatus {
+  id: string;
+  role: IngestRole;
+  approved: boolean;
+  blocked?: FeedBlock;
+  /** Work of it under way, and whether it is the work that is committed now. */
+  running?: { since: string; role: IngestRole; current: boolean };
+  /** Why the process that should work for it does not. */
+  problem?: string;
+}
+
+/** The instance as it is decided, as each process has taken it up, and as it runs. */
+export interface InstanceStatus {
+  instance: string;
+  /** The revision committed last. */
+  revision: number;
+  release?: KnownRelease & { pinned: boolean };
+  /** Why the installed release cannot be read by this version of the service. */
+  unreadable?: string;
+  /** What a rollback goes back to. */
+  previous?: KnownRelease;
+  /** Taken in and not installed. */
+  staged?: KnownRelease;
+  /** What the image this runs from carries. */
+  image: KnownRelease;
+  trust?: {
+    current: boolean;
+    currentUntil: string;
+    offered: { sequence: number; digest: string }[];
+  };
+  withdrawn: { digest: string; reason: string }[];
+  roles: RoleStatus[];
+  feeds: FeedStatus[];
+  /** The last decisions, the newest first. */
+  decisions: Decision[];
+}
+
+export async function readInstanceStatus(
+  ctx: InstanceContext,
+  now: Date = new Date(),
+): Promise<InstanceStatus> {
+  const basis = await readBasis(ctx);
+  const { configuration, held, trust, stored, roles, withdrawals, revision } = basis;
+  const running = await ctx.sql<
+    { source: string; role: IngestRole; generation: number; attempted_at: Date }[]
+  >`
+    SELECT source, role, generation, attempted_at FROM conditions.source_poll_attempt
+     WHERE outcome = 'running' AND purpose IN ('poll', 'cell') ORDER BY id`;
+  const known = (digest: string | null): KnownRelease | undefined => {
+    const release = held.find((entry) => entry.digest === digest);
+    return release && { digest: release.digest, sequence: release.sequence, ...release.voucher };
+  };
+  const installed = known(configuration.release);
+  const previous = known(configuration.previousRelease);
+  const staged = known(held.find((release) => release.staged)?.digest ?? null);
+  return {
+    instance: ctx.instanceId,
+    revision: revision.revision,
+    ...(installed ? { release: { ...installed, pinned: configuration.pinned } } : {}),
+    ...(basis.unreadable === undefined ? {} : { unreadable: basis.unreadable }),
+    ...(previous ? { previous } : {}),
+    ...(staged ? { staged } : {}),
+    image: { digest: ctx.image.digest, sequence: ctx.image.manifest.sequence, origin: "image" },
+    ...(trust.length > 0
+      ? {
+          trust: {
+            current: decisionExpiry(trust) > now,
+            currentUntil: decisionExpiry(trust).toISOString(),
+            offered: listedReleases(trust),
+          },
+        }
+      : {}),
+    withdrawn: [...withdrawals].map(([digest, reason]) => ({ digest, reason })),
+    roles: [...roles.values()].map(({ role, live, adoptedRevision, release, report }) => ({
+      role,
+      live,
+      adoptedRevision,
+      current: live && adoptedRevision === revision.revision,
+      ...(release === null ? {} : { release }),
+      problems: report.problems ?? {},
+      ...(report.halted === undefined ? {} : { halted: report.halted }),
+    })),
+    feeds: [...configuration.feeds].map(([id, { role }]): FeedStatus => {
+      const approval = stored.approvals.get(id);
+      const work = running.find(({ source }) => source === id);
+      const problem = roles.get(role)?.report.problems?.[id];
+      return {
+        id,
+        role,
+        approved: approval?.review != null,
+        ...(approval?.blocked ? { blocked: approval.blocked } : {}),
+        ...(work
+          ? {
+              running: {
+                since: work.attempted_at.toISOString(),
+                role: work.role,
+                current: work.generation === approval?.generation,
+              },
+            }
+          : {}),
+        ...(problem === undefined ? {} : { problem }),
+      };
+    }),
+    decisions: await readDecisions(ctx.sql, 10),
+  };
+}

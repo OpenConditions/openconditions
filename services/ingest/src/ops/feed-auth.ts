@@ -19,7 +19,7 @@ import {
 } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 import { fetch as undiciFetch } from "undici";
-import { loadIngestCatalog } from "../domains.js";
+import { useInstalledRelease } from "../instance/context.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
 
 const USAGE = `usage: feed-auth login <grant>
@@ -223,12 +223,12 @@ async function ask(question: string, opts: { secret: boolean }): Promise<string>
 async function main(): Promise<void> {
   // The ingest container's own key, which the grants' tokens are sealed with.
   const secretsKey = secretsKeyFromEnv(process.env);
-  const sql = postgres(requireCredential(process.env, "DATABASE_URL"), { max: 1 });
+  const sql = postgres(requireCredential(process.env, "DATABASE_URL"), { max: 2 });
   try {
     // A key other than the one the ingest service sealed the check row with
     // stops here, before a login is stored under it.
     await verifySecretsKeyCheck(sql, secretsKey);
-    const catalog = await loadIngestCatalog();
+    const catalog = await useInstalledRelease(sql);
     process.exitCode = await runFeedAuthCommand(process.argv.slice(2), {
       feeds: [...catalog.feeds, ...catalog.disabled],
       grants: createOAuthGrants(sql, secretsKey),
