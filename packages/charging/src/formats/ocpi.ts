@@ -5,6 +5,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  reusableLicense,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -249,13 +250,13 @@ const PLUG_AND_CHARGE: ReadonlySet<string> = new Set([
   "ISO_15118_20_PLUG_AND_CHARGE",
 ]);
 
-/** OCPDB writes its sources' licences in words (`CC BY 4.0`, `CC-0`). */
-function licenseId(written: string): string {
-  const t = written.trim();
-  if (/^CC[- ]?0\b/i.test(t)) return "CC0-1.0";
-  const by = t.match(/^CC[- ]BY(?:[- ](SA))?[- ](\d\.\d)$/i);
-  if (by !== null) return `CC-BY-${by[1] === undefined ? "" : "SA-"}${by[2]}`;
-  return t;
+/**
+ * Whether an OCPDB source names a licence that is not known to let its data be
+ * passed on and used commercially. One that names none is under the bundle's.
+ */
+function withheld(uid: string | undefined, sources?: ReadonlyMap<string, OcpdbSource>): boolean {
+  const license = uid === undefined ? undefined : sources?.get(uid)?.license;
+  return license !== undefined && reusableLicense(license) === undefined;
 }
 
 function upstreamOf(
@@ -264,11 +265,12 @@ function upstreamOf(
   recordId?: string,
 ): Upstream {
   const source = sources?.get(uid);
+  const license = reusableLicense(source?.license);
   return [
     {
       publisher: source?.contributor ?? source?.name ?? uid,
       ...(recordId === undefined ? {} : { recordId }),
-      ...(source?.license === undefined ? {} : { license: licenseId(source.license) }),
+      ...(license === undefined ? {} : { license: license.id }),
     },
   ];
 }
@@ -451,6 +453,10 @@ export function mapOcpi(
     const stationId = stationIdOf(loc);
     if (seen.has(stationId)) continue;
     seen.add(stationId);
+    if (withheld(loc.source, input.sources)) {
+      recordSkipped(feed.id, "unlicensed");
+      continue;
+    }
     const naive = own(PUBLISHER_ZONES, feed.region);
     const zone = naive ?? loc.time_zone ?? "UTC";
     const point: [number, number] = [loc.coordinates.longitude, loc.coordinates.latitude];
@@ -554,10 +560,13 @@ export function mapOcpi(
     const offered = new Set<string>();
     for (const source of tariffs.values()) {
       const tariff = source.read();
+      const barred = withheld(tariff.source, input.sources);
       if (!inspected.has(source)) {
         inspected.add(source);
-        unknown += tariffUnreadValues(tariff);
+        if (barred) recordSkipped(feed.id, "unlicensed");
+        else unknown += tariffUnreadValues(tariff);
       }
+      if (barred) continue;
       if (unreadableTariff(tariff)) {
         unreadable.add(source);
         continue;

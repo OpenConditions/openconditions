@@ -168,6 +168,21 @@ describe("ocpi", () => {
     },
   );
 
+  test("OCPDB: a source under a licence that does not let its records pass on gives none", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const payloads = { ...ocpdbPayloads() };
+    const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8"));
+    for (const source of sources.items)
+      if (source.uid === "datex2_enbw") source.attribution_license = "CC BY-NC 4.0";
+    payloads["sources"] = [Buffer.from(JSON.stringify(sources))];
+    drainSkipped(feed.id);
+    const out = parse(feed, payloads);
+    // The register's site stands, EnBW's two and their readings and prices do not.
+    expect(out.features.map((f) => f["id"])).toEqual(["oc:feature:de-bw-mobidata-charging:72555"]);
+    expect([...out.observations, ...out.offers]).toEqual([]);
+    expect(drainSkipped(feed.id)).toMatchObject({ unlicensed: 2 });
+  });
+
   test("OCPDB: tariff associations put the tariff offer ids on the right connectors", () => {
     const out = ocpdb();
     const site = byId(out.features, "oc:feature:de-bw-mobidata-charging:308745");

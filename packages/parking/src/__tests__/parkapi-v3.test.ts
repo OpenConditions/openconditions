@@ -113,19 +113,26 @@ describe("parkapi-v3", () => {
     },
   );
 
-  test("ParkAPI v3: a licence text longer than the model holds is left out and counted", () => {
+  test("ParkAPI v3: a source under a licence that does not let its sites pass on gives none", () => {
     drainSkipped(mobidataFeed().id);
     const doc = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8"));
-    for (const source of doc.items)
-      if (source.uid === "karlsruhe") source.attribution_license = "x".repeat(1001);
-    const out = parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
-    expect(site(out, "19780")?.["provenance"]).toMatchObject({
-      upstream: [{ publisher: expect.any(String) }],
-    });
-    const provenance = site(out, "19780")?.["provenance"] as { upstream: object[] } | undefined;
-    expect(provenance?.upstream[0]).not.toHaveProperty("license");
+    const karlsruhe = doc.items.find((s: { uid: string }) => s.uid === "karlsruhe");
+    const given = (attribution_license: string, attribution_url: string | null) => {
+      Object.assign(karlsruhe, { attribution_license, attribution_url });
+      return parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
+    };
+    const out = given("CC BY-NC 4.0", "https://creativecommons.org/licenses/by-nc/4.0/");
+    expect(site(out, "19780")).toBeUndefined();
+    // Its other sources name none, and are under the licence of the bundle.
+    expect(out.features.length).toBeGreaterThan(0);
+    expect(JSON.stringify(out.observations)).not.toContain("19780");
     // Once for each of the source's two sites.
-    expect(drainSkipped(mobidataFeed().id)).toEqual({ unknown_value: 2 });
+    expect(drainSkipped(mobidataFeed().id)).toEqual({ unlicensed: 2 });
+    // Words nobody knows beside the page of a licence that does.
+    const paged = given("Offene Daten", "https://creativecommons.org/licenses/by/4.0/deed.de");
+    expect(site(paged, "19780")?.["provenance"]).toMatchObject({
+      upstream: [{ license: "CC-BY-4.0" }],
+    });
   });
 
   test("ParkAPI v3: a publisher name too long for a licensing record leaves it out, not the poll", () => {
