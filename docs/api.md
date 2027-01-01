@@ -119,6 +119,8 @@ Only trusted server clients should send `Authorization: Bearer <operator token>`
 
 Keep operator tokens out of browsers, query strings, logs and shared caches. Honor `Vary: Authorization` and `Cache-Control: private, no-store`.
 
+A use of data can be withdrawn at any time, for instance when a publisher changes its terms. If you keep answers or build something from them, read `GET /status` every few seconds. Its `restricted` is another number after each withdrawal. Drop what you kept and read it again then.
+
 - **400** usually identifies an invalid or unknown parameter. Read `issues` if present.
 - **404** can mean the record has expired, is hidden from your scope or never existed.
 - **429** means the client's request allowance ran out. Wait for `Retry-After` seconds. The default bucket holds 120 requests and refills over 60 seconds. Operator and loopback requests and `/status` bypass it. [Check proxy trust](reverse-proxies.md) if unrelated callers share a limit.

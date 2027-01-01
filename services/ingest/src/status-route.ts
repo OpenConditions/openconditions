@@ -11,6 +11,8 @@ export interface StatusDeps {
   recovering: () => boolean;
   /** Whether no importer works here: it serves what is stored, and nothing new comes in. */
   halted: () => boolean;
+  /** The revision this process follows at which a use was last taken away. */
+  restricted: () => number;
 }
 
 /**
@@ -18,7 +20,9 @@ export interface StatusDeps {
  * should hold its role and cannot be sure of it is not: it asks no publisher,
  * stores nothing and is about to end. One whose importers stand still is fit all the
  * same, since another start would not help it: it says so without the reason,
- * which is the operator's to read.
+ * which is the operator's to read. `restricted` is another number whenever a use
+ * was taken away: whoever keeps a copy of an answer, or something derived from one,
+ * drops it then.
  */
 export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): void {
   app.get("/status", async (_req, reply) => {
@@ -30,6 +34,7 @@ export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): voi
       ...(deps.handover && { work: standby ? "standby" : "active" }),
       ...(deps.recovering() && { recovery: "held" }),
       ...(deps.halted() && { importers: "halted" }),
+      restricted: deps.restricted(),
     });
   });
 }

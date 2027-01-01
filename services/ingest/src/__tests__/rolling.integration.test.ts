@@ -320,7 +320,11 @@ it("keeps the role over a lost connection, and stops once its lease lapsed", asy
 
 it("preserves default health and refuses overlap until both processes opt in", async () => {
   const first = launch("primary", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
-  expect(await first.ready()).toEqual({ status: "ok", service: "openconditions-ingest" });
+  expect(await first.ready()).toEqual({
+    status: "ok",
+    service: "openconditions-ingest",
+    restricted: expect.any(Number),
+  });
   const replacement = launch("primary");
   expect(await replacement.exited).toBe(1);
   expect(replacement.log()).toContain("stop-first");
