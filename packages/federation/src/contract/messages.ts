@@ -36,6 +36,13 @@ export const PAGE_MAX_BODY_BYTES = 900_000;
 export const MAX_SELECTIONS = 500;
 export const MAX_CHECKS = 200;
 
+/**
+ * Different selections a publisher keeps for one instance: those granted now
+ * and those that ended while it may still ask for erasures under them. Room
+ * to change every selection nine times in that while.
+ */
+export const MAX_RETAINED_SELECTIONS = MAX_SELECTIONS * 10;
+
 /** Bytes one grant, or one product, takes at most in its message. */
 export const ENTRY_MAX_BYTES = 8192;
 

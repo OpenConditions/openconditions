@@ -10,7 +10,7 @@ import {
 } from "@openconditions/storage";
 import { storedPolicy } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { PROTOCOL_VERSION } from "../contract/index.js";
+import { MAX_RETAINED_SELECTIONS, PROTOCOL_VERSION } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { readOutbox } from "../outbox.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
@@ -382,21 +382,6 @@ it("serializes capture changes with writers that have already read the old cover
   expect(state?.events_since.situation).toBe(Number(state?.version) + 1);
 });
 
-it("reserves control retention without admitting unlimited new selections", async () => {
-  await write();
-  await exchange.ask([history]);
-  await a.sql`
- INSERT INTO conditions.federation_grant(audience,source_id,selection,selection_hash,generation,since_version,rights_digest,epoch,issued_at,expires_at,closed_at,closed_reason)
- SELECT audience,source_id,selection,'old-'||n,generation,since_version,rights_digest,epoch,issued_at,expires_at,issued_at,'released'
- FROM conditions.federation_grant CROSS JOIN generate_series(1,999) n`;
-  const answer = await requestGrants(exchange.publisher, B, [
-    history,
-    { ...history, kinds: ["incident"] },
-  ]);
-  expect(answer.results[0]).toHaveProperty("granted");
-  expect(answer.results[1]).toHaveProperty("refused");
-});
-
 it("invalidates old publisher work even when a block was lifted between checks", async () => {
   await write();
   await exchange.ask([history]);
@@ -603,4 +588,28 @@ it("withholds a prepared renewal if retention was withdrawn while it was signed"
   await transition(true);
   await transition(false);
   expect(await valid()).toBe(false);
+});
+
+it("names its own limit to a peer that keeps asking for other selections", async () => {
+  const around = (shift: number) => ({
+    ...history,
+    area: [4 + shift, 52, 5 + shift, 53] as [number, number, number, number],
+  });
+  const ask = (...selections: unknown[]) =>
+    requestGrants(exchange.publisher, B, selections).then(({ results }) =>
+      results.map((r) => ("refused" in r ? r.refused : "granted")),
+    );
+  expect(await ask(around(0))).toEqual(["granted"]);
+  // Nine times as many as a peer can hold ended within the last weeks.
+  await a.sql`
+    INSERT INTO conditions.federation_grant
+      (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch,
+       issued_at, expires_at, closed_at, closed_reason)
+    SELECT audience, source_id, selection, 'former ' || n, since_version, rights_digest, epoch,
+           issued_at, expires_at, issued_at, 'released'
+      FROM conditions.federation_grant, generate_series(1, ${MAX_RETAINED_SELECTIONS - 2}) n`;
+  expect(await ask(around(0), around(0.1))).toEqual(["granted", "granted"]);
+  expect(await ask(around(0), around(0.2))).toEqual(["granted", "too_many_selections"]);
+  // One it had before is still the same row, and takes no more room.
+  expect(await ask(around(0), around(0.1))).toEqual(["granted", "granted"]);
 });

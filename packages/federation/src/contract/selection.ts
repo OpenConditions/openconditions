@@ -124,6 +124,7 @@ export const REFUSALS = [
   "guarantee_unsupported",
   "events_not_journalled",
   "use_unsupported",
+  "too_many_selections",
   "invalid_selection",
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];

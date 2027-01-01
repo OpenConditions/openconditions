@@ -257,6 +257,7 @@ The answer's `budget` says how many `pages` the publisher serves you in any one 
 | `guarantee_unsupported` | `every_value`, or `events` for readings. Values between two reads aren't kept for peers.            |
 | `events_not_journalled` | The publisher keeps no events of that class for this source                                         |
 | `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading.    |
+| `too_many_selections`   | You asked for more than 5000 different selections, those that ended within 60 days included         |
 | `invalid_selection`     | The selection contradicts itself or the source                                                      |
 
 A grant lasts seven days. Asking again extends it when less than half its lifetime remains. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself by your own current clock, whatever the publisher states and whatever instant one of your readers asks about.

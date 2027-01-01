@@ -24,6 +24,7 @@ import {
   type History,
   MAX_ALIASES,
   MAX_PRODUCTS,
+  MAX_RETAINED_SELECTIONS,
   MAX_SELECTIONS,
   MESSAGE_MAX_BYTES,
   type ProductsPage,
@@ -487,9 +488,9 @@ export async function requestGrants(
        WHERE audience = ${audience} AND closed_at IS NULL AND expires_at <= ${now}`;
     const selections = asked.map((one) => Selection.safeParse(one));
     const hashes = selections.flatMap((s) => (s.success ? [selectionHash(s.data)] : []));
-    // Reserve room for one complete replacement. Closed grants still owe
-    // controls until their deadline, so refuse more churn before consuming it.
-    const capacity = MAX_SELECTIONS * 2;
+    // An ended grant still owes its erasures until nobody asks for them any more.
+    // Refuse more of them than that before anything is written.
+    const capacity = MAX_RETAINED_SELECTIONS;
     const [count] = await tx<{ n: number }[]>`
       SELECT count(*)::int AS n FROM (
         SELECT 1 FROM conditions.federation_grant WHERE audience=${audience} LIMIT ${capacity}
@@ -539,8 +540,8 @@ export async function requestGrants(
       }
       if (!row && remaining <= 0) {
         results.push({
-          refused: "not_published",
-          detail: "this peer has too many previous selections still owed erasures",
+          refused: "too_many_selections",
+          detail: `this peer has ${capacity} different selections, those that ended within ${ENDED_GRANT_TOLD_SEC / 86_400} days among them`,
         });
         continue;
       }
