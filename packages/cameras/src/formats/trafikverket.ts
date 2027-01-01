@@ -3,11 +3,12 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, lonLat, numberOf, positionSkip, textOf } from "../records.js";
+import { entryOf, isRecord, lonLat, numberOf, positionSkip, textOf } from "../records.js";
 import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** Trafikverket names and describes its cameras in Swedish. */
@@ -89,11 +90,7 @@ function countyOf(feed: CamerasReaderFeed, value: unknown): string | undefined {
 
 /** The `Camera` objects of an object-API answer; an error answer fails the parse. */
 function camerasOf(body: Buffer): unknown[] {
-  const doc = jsonOf(body, "the object API answer");
-  const response = isRecord(doc) ? doc["RESPONSE"] : undefined;
-  const results = isRecord(response) ? response["RESULT"] : undefined;
-  if (!Array.isArray(results)) throw new Error("the object API answer carries no RESULT");
-  return results.flatMap((result) => {
+  return readList(body, "the object API answer", "RESPONSE.RESULT").flatMap((result) => {
     if (!isRecord(result)) return [];
     const error = result["ERROR"];
     if (isRecord(error)) {

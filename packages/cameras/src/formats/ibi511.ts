@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef } from "@openconditions/model";
@@ -15,7 +16,7 @@ import {
   viewKey,
 } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, numberOf, placedCamera, textOf } from "../records.js";
+import { entryOf, isRecord, numberOf, placedCamera, textOf } from "../records.js";
 import type { CameraStatus } from "../vocabulary.js";
 
 /** The IBI 511 systems OpenConditions reads publish in English. */
@@ -127,9 +128,7 @@ export function parseIbi511(
   const out = emptyParseOutput();
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the camera list");
-    if (!Array.isArray(doc)) throw new Error("the camera list is not an array");
-    for (const record of doc) {
+    for (const record of readList(body, "the camera list")) {
       const camera = isRecord(record) ? record : {};
       const placed = placedCamera(feed.id, camera["Id"], camera["Longitude"], camera["Latitude"]);
       if (placed === undefined) continue;

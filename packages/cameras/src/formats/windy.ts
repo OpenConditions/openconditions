@@ -3,11 +3,12 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, lonLat, positionSkip, textOf } from "../records.js";
+import { entryOf, isRecord, lonLat, positionSkip, textOf } from "../records.js";
 import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** An active webcam renews its image at least daily; one that did not is stale. */
@@ -95,11 +96,7 @@ export function parseWindy(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the webcam list");
-    if (!isRecord(doc) || !Array.isArray(doc["webcams"])) {
-      throw new Error("the webcam list carries no webcams");
-    }
-    for (const record of doc["webcams"]) {
+    for (const record of readList(body, "the webcam list", "webcams")) {
       const webcam = isRecord(record) ? record : {};
       const cameraId = textOf(webcam["webcamId"]);
       const updated = textOf(webcam["lastUpdatedOn"]);

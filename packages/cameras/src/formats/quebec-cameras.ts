@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -32,6 +33,7 @@ export function parseQuebecCameras(
     collection["numberMatched"] !== rows.length
   )
     throw new Error("Incomplete Québec camera inventory");
+  accountFor(body);
   const out = emptyParseOutput();
   const seen = new Set<string>();
   for (const row of rows) {

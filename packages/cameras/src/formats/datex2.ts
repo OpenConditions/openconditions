@@ -1,5 +1,6 @@
 import { parseDatexCameraDevices, parseXmlDocument } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -34,7 +35,9 @@ export function parseDatex2Cameras(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   let unplaced = 0;
   for (const body of payloads["main"] ?? []) {
-    for (const device of parseDatexCameraDevices(parseXmlDocument(body), { sourceId: feed.id })) {
+    const devices = parseDatexCameraDevices(parseXmlDocument(body), { sourceId: feed.id });
+    accountFor(body);
+    for (const device of devices) {
       if (device.point === undefined) {
         unplaced++;
         continue;

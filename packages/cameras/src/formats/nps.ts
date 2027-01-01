@@ -3,11 +3,12 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { isRecord, jsonOf, lonLat, positionSkip, textOf } from "../records.js";
+import { isRecord, lonLat, positionSkip, textOf } from "../records.js";
 
 /** The page the air quality cameras share; their descriptions speak of air quality and weather. */
 const AIR_QUALITY_PAGE = "/subjects/air/webcams.htm";
@@ -56,11 +57,7 @@ export function parseNps(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the webcam list");
-    if (!isRecord(doc) || !Array.isArray(doc["data"])) {
-      throw new Error("the webcam list carries no data");
-    }
-    for (const record of doc["data"]) {
+    for (const record of readList(body, "the webcam list", "data")) {
       const webcam = isRecord(record) ? record : {};
       const cameraId = textOf(webcam["id"]);
       if (cameraId === undefined) {

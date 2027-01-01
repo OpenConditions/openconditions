@@ -257,7 +257,7 @@ describe("digitraffic", () => {
         parseContext(FETCHED, 600),
         whole.statusIndex!,
       ),
-    ).toThrow(/carries no stations/);
+    ).toThrow(/no list at stations/);
   });
 
   test("a station without an id or a position is skipped; unknown codes are unknown values", () => {

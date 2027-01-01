@@ -1,8 +1,11 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  getPath,
+  listAt,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { COMPASS_POINTS, type DirectionRef, type RoadRef } from "@openconditions/model";
@@ -14,7 +17,7 @@ import {
   type SiteImageInput,
 } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, placedCamera, textOf } from "../records.js";
+import { entryOf, isRecord, placedCamera, textOf } from "../records.js";
 
 /** TDX's road names and descriptions are in Traditional Chinese. */
 const LANG = "zh-Hant";
@@ -124,11 +127,12 @@ export function parseTdxCameras(
   const out = emptyParseOutput();
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the CCTV list");
-    if (!isRecord(doc) || !Array.isArray(doc["CCTVs"])) {
-      throw new Error("the CCTV list carries no CCTVs");
-    }
-    for (const record of doc["CCTVs"]) {
+    const what = "the CCTV list";
+    const [authority, cctvs] = readAnswer(body, what, (doc) => [
+      textOf(getPath(doc, "AuthorityCode")),
+      listAt(doc, what, "CCTVs"),
+    ]);
+    for (const record of cctvs) {
       const cctv = isRecord(record) ? record : {};
       const placed = placedCamera(
         feed.id,
@@ -157,7 +161,7 @@ export function parseTdxCameras(
       ].flatMap(([system, code]) =>
         code === undefined ? [] : [{ system: system as string, code }],
       );
-      const provider = textOf(cctv["SubAuthorityCode"]) ?? textOf(doc["AuthorityCode"]);
+      const provider = textOf(cctv["SubAuthorityCode"]) ?? authority;
       out.features.push(
         cameraDraft(feed, dc, {
           cameraId,

@@ -1,5 +1,6 @@
 import { isXmlObject, parseXmlDocument, xmlNodeToArray, xmlText } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -28,6 +29,7 @@ function imagesOf(body: Buffer): Image[] {
   const doc = parseXmlDocument(body);
   const list = doc["image-list"];
   if (!isXmlObject(list)) throw new Error("the camera list has no image-list root");
+  accountFor(body);
   return xmlNodeToArray(list["image"]).map((image): Image => {
     if (!isXmlObject(image)) return {};
     const field = (name: string) => clean(xmlText(image[name]));

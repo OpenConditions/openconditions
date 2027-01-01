@@ -5,10 +5,13 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readAnswer,
+  readList,
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
+  setAside,
 } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef, LocalizedText } from "@openconditions/model";
 import {
@@ -24,7 +27,6 @@ import {
   entryOf,
   instantOf,
   isRecord,
-  jsonOf,
   lonLat,
   numberOf,
   positionSkip,
@@ -157,11 +159,8 @@ const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
  * and so is a preset without an id.
  */
 function stationsOf(feed: CamerasReaderFeed, body: Buffer): Station[] {
-  const doc = jsonOf(body, "the weather camera station list");
-  if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-    throw new Error("the weather camera station list carries no features");
-  }
-  return doc["features"].flatMap((feature): Station[] => {
+  const features = readList(body, "the weather camera station list", "features");
+  return features.flatMap((feature): Station[] => {
     const props = isRecord(feature) ? feature["properties"] : undefined;
     const geometry = isRecord(feature) ? feature["geometry"] : undefined;
     const coordinates = isRecord(geometry) ? listOf(geometry["coordinates"]) : [];
@@ -217,19 +216,17 @@ function detailsOf(
 ): Map<string, StationDetails> {
   const details = new Map<string, StationDetails>();
   for (const body of bodies) {
-    let doc: unknown;
+    let props: Record<string, unknown> | undefined;
     try {
-      doc = JSON.parse(body.toString("utf8"));
+      props = readAnswer(body, "the station", (doc) => {
+        const stated = isRecord(doc) ? doc["properties"] : undefined;
+        return isRecord(stated) && textOf(stated["id"]) !== undefined ? stated : undefined;
+      });
     } catch {
-      recordSkipped(feed.id, "malformed");
+      setAside(feed.id, body);
       continue;
     }
-    const props = isRecord(doc) ? doc["properties"] : undefined;
-    const id = isRecord(props) ? textOf(props["id"]) : undefined;
-    if (!isRecord(props) || id === undefined) {
-      recordSkipped(feed.id, "malformed");
-      continue;
-    }
+    const id = String(textOf(props["id"]));
     const names = isRecord(props["names"]) ? props["names"] : {};
     const address = isRecord(props["roadAddress"]) ? props["roadAddress"] : {};
     const number = textOf(address["roadNumber"]);
@@ -294,18 +291,15 @@ function imageTimesOf(
 ): Map<string, string> {
   const times = new Map<string, string>();
   for (const body of bodies) {
-    let doc: unknown;
+    let stations: unknown[];
     try {
-      doc = jsonOf(body, "the weather camera data document");
-      if (!isRecord(doc) || !Array.isArray(doc["stations"])) {
-        throw new Error("the weather camera data document carries no stations");
-      }
+      stations = readList(body, "the weather camera data document", "stations");
     } catch (error) {
       if (!lenient) throw error;
-      recordSkipped(feed.id, "malformed");
+      setAside(feed.id, body);
       continue;
     }
-    for (const station of doc["stations"]) {
+    for (const station of stations) {
       for (const preset of listOf(isRecord(station) ? station["presets"] : undefined)) {
         const id = isRecord(preset) ? textOf(preset["id"]) : undefined;
         if (id === undefined) {

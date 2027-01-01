@@ -1,5 +1,6 @@
 import { isXmlObject, parseXmlDocument, xmlNodeToArray, xmlText } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -89,6 +90,7 @@ function devicesOf(feed: CamerasReaderFeed, body: Buffer): Device[] {
   const doc = parseXmlDocument(body, { removeNSPrefix: true });
   const root = doc["cctvInventories"];
   if (!isXmlObject(root)) throw new Error("the camera inventory has no cctvInventories root");
+  accountFor(body);
   return xmlNodeToArray(root["cctvInventory"]).flatMap((inventory) => {
     if (!isXmlObject(inventory)) return [];
     const owner = isXmlObject(inventory["owner"])
