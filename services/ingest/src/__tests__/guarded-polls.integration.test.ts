@@ -26,6 +26,7 @@ import { type TestInstance, testInstance, WHO } from "./helpers/instance.js";
 import { testStorage } from "./helpers/storage.js";
 
 const feed = repoFeed("fr-irve-charging");
+const day = 86_400;
 const start = Date.now() - 23 * 3600_000;
 const at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
 let db: TestDatabase;
@@ -47,6 +48,11 @@ const qualification = async () => (await qualifications(db.sql, [feed.id])).get(
 const installedFeed = async (role: IngestRole) =>
   (await readRoleView(instance.ctx, role)).plan.bulk.find(({ id }) => id === feed.id)!;
 const pacing = { feeds: { [feed.id]: { approve: false as const, options: { perMinute: 10 } } } };
+const claim = () =>
+  db.sql`SELECT * FROM conditions.storage_qualification WHERE source_id=${feed.id}`;
+const accepted = () => db.sql`
+  SELECT accepted_attempt_id,accepted_finished_at,accepted_readings_at,accepted_offers_at,
+         accepted_records_at FROM conditions.source_status WHERE source=${feed.id}`;
 
 function answer(role: string, national: boolean, now: string) {
   const part = role === "main" ? "static" : role === "tariffs" ? "tariffs" : "dynamic";
@@ -79,6 +85,8 @@ async function worker(
   options: {
     national?: boolean;
     failTariffs?: boolean;
+    /** Every file is new again: no validator matches. */
+    changed?: boolean;
     installed?: boolean;
     memory?: FeedMemory;
     fetchState?: ReturnType<typeof createFetchState>;
@@ -110,7 +118,7 @@ async function worker(
           calls.push(etag ? `${name} ${etag}` : name);
           states.push((await qualification())?.state);
           if (options.failTariffs && name === "tariffs") return new Response(null, { status: 404 });
-          if (etag) return new Response(null, { status: 304 });
+          if (etag && !options.changed) return new Response(null, { status: 304 });
           return new Response(answer(name, !!options.national, now), {
             headers: { etag: `"${name}"` },
           });
@@ -195,10 +203,10 @@ it.each(["primary", "heavy"] as const)(
     expect(await first.tick(0)).toMatchObject({ outcome: "changed" });
     const prior = (await readApprovals(db.sql)).get(feed.id)!;
     const cold = (await qualification())!.sample!;
-    const claim = () =>
+    const measurement = () =>
       db.sql`SELECT attempt_id,measured_at,sample FROM conditions.storage_qualification
         WHERE source_id=${feed.id}`;
-    const before = await claim();
+    const before = await measurement();
     const expected = await instance.operations.preview(pacing);
     expect(expected.blockers).toEqual([]);
     expect(expected.capacity?.feeds).toMatchObject([
@@ -214,7 +222,7 @@ it.each(["primary", "heavy"] as const)(
       generation: prior.generation + 1,
     });
     expect(after.execution).not.toBe(prior.execution);
-    expect(await claim()).toEqual(before);
+    expect(await measurement()).toEqual(before);
     expect(await qualification()).toMatchObject({
       execution: after.execution,
       generation: after.generation,
@@ -314,7 +322,6 @@ it("keeps an unsuccessful trial spent through a rate reduction and restart", asy
 }, 60_000);
 
 it("refuses schedules that outlast qualification and holds an expired sample after downtime", async () => {
-  const day = 86_400;
   const all = (seconds: number) => ({
     feeds: { [feed.id]: { cadence: { main: seconds, status: seconds, tariffs: seconds } } },
   });
@@ -439,15 +446,12 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
 }, 60_000);
 
 it("keeps the moved trial until the optional tariff file is due, even across a restart", async () => {
-  const day = 86_400;
   const slower = permitAcquisition(
     withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { tariffs: 2 * day } }),
   );
   const primary = await worker(slower, "primary");
   expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
   primary.job.retire("delegated");
-  const claim = () =>
-    db.sql`SELECT * FROM conditions.storage_qualification WHERE source_id=${feed.id}`;
   const before = await claim();
   const moved = await worker(slower, "heavy");
   expect(await moved.tick(day)).toMatchObject({
@@ -485,3 +489,53 @@ it("keeps polling status when a qualified worker loses the optional tariff file"
   expect(restarted.calls.slice(3)).toEqual(['status "status"']);
   expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
 }, 60_000);
+
+it.each([
+  { answers: "unchanged files", warm: true, changed: false },
+  { answers: "new files", warm: true, changed: true },
+  { answers: "no retained files", warm: false, changed: false },
+])(
+  "keeps a new reader's trial until live status is due, then qualifies after a restart with $answers",
+  async ({ warm, changed }) => {
+    const slower = permitAcquisition(
+      withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 2 * day } }),
+    );
+    const first = await worker(slower, "primary");
+    expect(await first.tick(0)).toMatchObject({ outcome: "changed" });
+    const replacement = permitAcquisition(readBy(slower, "replacement"));
+    const next = await worker(replacement, "primary", {
+      memory: first.job.retire("replaced"),
+      fetchState: first.fetchState,
+    });
+    const before = { claim: await claim(), accepted: await accepted() };
+    // Both daily files are due, but neither says how the charge points stand.
+    expect(await next.tick(day)).toMatchObject({
+      outcome: "held",
+      error: expect.stringMatching(/^status: not due yet/),
+    });
+    expect(next.job.waitsForRoom).toBe(false);
+    expect(next.calls).toEqual([]);
+    expect({ claim: await claim(), accepted: await accepted() }).toEqual(before);
+
+    const memory = next.job.retire("restart");
+    const restarted = await worker(replacement, "primary", {
+      ...(warm ? { memory, fetchState: next.fetchState } : {}),
+      changed,
+    });
+    expect(await restarted.tick(2 * day - 600)).toMatchObject({
+      outcome: "held",
+      error: expect.stringMatching(/^status: /),
+    });
+    expect(restarted.calls).toEqual([]);
+    expect(await claim()).toEqual(before.claim);
+    expect(await restarted.tick(2 * day)).toMatchObject({ outcome: "changed" });
+    expect(restarted.calls).toEqual(
+      warm
+        ? ['main "main"', 'status "status"', 'tariffs "tariffs"']
+        : ["main", "status", "tariffs"],
+    );
+    expect(await qualification()).toMatchObject({ state: "qualified", generation: 2 });
+    expect(await accepted()).not.toEqual(before.accepted);
+  },
+  60_000,
+);

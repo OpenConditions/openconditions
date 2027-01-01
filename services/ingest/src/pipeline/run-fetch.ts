@@ -21,6 +21,7 @@ import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { listGeneration } from "../importers/generation.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { confirmingRoles } from "./confirmation.js";
 import { plannedRole } from "./planned-role.js";
 import { scheduledRequests } from "./poll-schedule.js";
 import {
@@ -123,8 +124,12 @@ function retainedInputs(
 }
 
 const MISSING = "no retained answer available until the next permitted poll";
+const TRIAL_WAITS = "Storage qualification waits for the next permitted poll";
 
-/** Check the candidate after takeover, before reserving a trial or making any requests. */
+/**
+ * Check the candidate after takeover, before reserving a trial or making any
+ * requests. A spent trial is not repeated, so it waits for a poll that can qualify.
+ */
 export function waitingForInput(
   src: CatalogFeed,
   slot: SlotDescriptor,
@@ -135,7 +140,12 @@ export function waitingForInput(
 ): string | undefined {
   const { holdsPayload } = retainedInputs(src, slot, roles, polledAt);
   for (const role of dataRoles(src)) {
-    if (due.includes(role) || holdsPayload(role)) continue;
+    if (due.includes(role)) continue;
+    if (holdsPayload(role)) {
+      if (trial && roles?.incomplete[role] !== undefined)
+        return `${role}: the retained answer is incomplete. ${TRIAL_WAITS}`;
+      continue;
+    }
     // Missing optional data warns on an ordinary poll, but that same warning
     // would prevent a trial from qualifying even if every request succeeded.
     if (
@@ -145,7 +155,10 @@ export function waitingForInput(
     )
       return `${role}: ${MISSING}`;
   }
-  return undefined;
+  const confirming = confirmingRoles(src);
+  return trial && !confirming.some((role) => due.includes(role))
+    ? `${confirming.join(", ")}: not due yet. ${TRIAL_WAITS}`
+    : undefined;
 }
 
 /**

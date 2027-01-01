@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { publishSituations, writeModel } from "../pipeline/publish.js";
 import { waitingForInput } from "../pipeline/run-fetch.js";
 import { createRoleState } from "../pipeline/run-types.js";
-import { repoFeed } from "./helpers/catalog.js";
+import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { stubPermit } from "./helpers/stub-authority.js";
 
 // Admission reads the daily limits in a transaction before publication.
@@ -40,6 +40,60 @@ it("waits for absent optional inputs only when the scheduled poll must qualify",
   expect(reserve).not.toHaveBeenCalled();
   roles.payloads["tariffs"] = [];
   expect(missing(true)).toBeUndefined();
+});
+
+it("spends a trial only on a poll that asks for live status", async () => {
+  const day = 86_400;
+  const feed = withSettings(repoFeed("fr-irve-charging"), {
+    ...DEFAULT_SETTINGS,
+    cadence: { status: 2 * day },
+  });
+  const roles = createRoleState();
+  for (const role of ["main", "status", "tariffs"]) roles.payloads[role] = [];
+  const waits = (due: string[], trial = true) =>
+    waitingForInput(feed, slotOf(feed), roles, due, 0, trial);
+  expect(waits(["main", "tariffs"])).toMatch(/^status: .*next permitted poll/);
+  // A qualified feed still refreshes its daily files between status requests.
+  expect(waits(["main", "tariffs"], false)).toBeUndefined();
+  expect(waits(["status"])).toBeUndefined();
+  expect(waits(["main", "status", "tariffs"])).toBeUndefined();
+
+  const guard = new StorageGuard(async () => ({}));
+  const reserve = vi.spyOn(guard, "admit");
+  const check = (trial: boolean) => {
+    const reason = waits(["main", "tariffs"], trial);
+    if (reason) throw new Error(reason);
+  };
+  await expect(pollSpace(guard, admissionSql(), feed, stubPermit(feed.id), check)).rejects.toThrow(
+    /^status: /,
+  );
+  expect(reserve).not.toHaveBeenCalled();
+});
+
+it("goes by the quickest required file where a trial has no live status to ask for", () => {
+  const feed = testFeed({
+    endpoints: {
+      main: { url: "https://example.test/feed", cadenceSec: 300 },
+      extra: { url: "https://example.test/extra", cadenceSec: 86_400 },
+    },
+  });
+  const roles = createRoleState();
+  roles.payloads["main"] = [];
+  const waits = (due: string[]) => waitingForInput(feed, slotOf(feed), roles, due, 0, true);
+  expect(waits(["extra"])).toMatch(/^main: /);
+  expect(waits(["main", "extra"])).toBeUndefined();
+});
+
+it("keeps a trial while a retained answer is known to lack records", () => {
+  const feed = repoFeed("fr-irve-charging");
+  const roles = createRoleState();
+  for (const role of ["main", "status", "tariffs"]) roles.payloads[role] = [];
+  roles.incomplete["tariffs"] = "3/40 items failed (left out)";
+  const waits = (due: string[], trial = true) =>
+    waitingForInput(feed, slotOf(feed), roles, due, 0, trial);
+  expect(waits(["status"])).toMatch(/^tariffs: .*incomplete.*next permitted poll/);
+  expect(waits(["status"], false)).toBeUndefined();
+  expect(waits(["status", "tariffs"])).toBeUndefined();
 });
 
 it("keeps a failed trial spent after a schedule-only edit", async () => {
