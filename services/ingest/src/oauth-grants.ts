@@ -11,6 +11,7 @@ import {
   type StoredGrant,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { knownCommit } from "./authority/known-commit.js";
 
 /** How the operator logs an account in, as a failing poll tells them. */
 function grantLoginHint(account: string): string {
@@ -55,7 +56,9 @@ const instant = (ms: number | null): Date | null => (ms === null ? null : new Da
  * The grants in `conditions.oauth_grant`, their tokens sealed with
  * `secrets`. `locked` holds the grant's row (`SELECT … FOR UPDATE`) in a
  * transaction for the whole of `fn`, so two ingest processes never spend one
- * refresh token, and commits what `fn` wrote before it resolves.
+ * refresh token, and commits what `fn` wrote before it resolves. The provider's
+ * last refresh token is the only one that counts, so what could not be committed is
+ * stored once more, unless somebody else wrote the grant since.
  */
 export function pgOAuthGrantStore(sql: postgres.Sql, secrets: SecretsKey): OAuthGrantStore {
   return {
@@ -64,12 +67,34 @@ export function pgOAuthGrantStore(sql: postgres.Sql, secrets: SecretsKey): OAuth
       return row ? storedGrant(row, secrets) : undefined;
     },
     async locked(key, fn) {
-      return (await sql.begin(async (tx) => {
+      const hold = async (tx: postgres.TransactionSql) => {
         const [row] = await tx`
           SELECT * FROM conditions.oauth_grant WHERE grant_key = ${key} FOR UPDATE`;
-        const write = (next: StoredGrant) => writeGrant(tx, secrets, key, next);
-        return fn(row ? storedGrant(row, secrets) : undefined, write);
-      })) as Awaited<ReturnType<typeof fn>>;
+        return row ? storedGrant(row, secrets) : undefined;
+      };
+      type Answer = Awaited<ReturnType<typeof fn>>;
+      let issued: { before: StoredGrant | undefined; next?: StoredGrant } | undefined;
+      let answered: { answer: Answer } | undefined;
+      try {
+        return await knownCommit(sql, async (tx) => {
+          const before = await hold(tx);
+          issued = { before };
+          const answer = (await fn(before, async (next) => {
+            issued = { before, next };
+            await writeGrant(tx, secrets, key, next);
+          })) as Answer;
+          answered = { answer };
+          return answer;
+        });
+      } catch (err) {
+        const { before, next } = issued ?? {};
+        if (answered === undefined || next === undefined) throw err;
+        await knownCommit(sql, async (tx) => {
+          const now = await hold(tx);
+          if (now?.refreshToken === before?.refreshToken) await writeGrant(tx, secrets, key, next);
+        });
+        return answered.answer;
+      }
     },
   };
 }

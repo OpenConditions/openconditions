@@ -11,6 +11,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertGrantsOpen, createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { lossyProxy } from "./helpers/lossy-proxy.js";
 
 /**
  * The OAuth2 grants in the database: two ingest processes that find the
@@ -231,4 +232,38 @@ describe("the grants in conditions.oauth_grant", () => {
     const [row] = await sql`SELECT rejected_at, last_error FROM conditions.oauth_grant`;
     expect(row).toEqual({ rejected_at: new Date(NOW), last_error: "HTTP 400 invalid_grant" });
   });
+});
+
+describe("a provider's last refresh token", () => {
+  const grant = (refreshToken: string): StoredGrant => ({
+    refreshToken,
+    refreshIssuedAt: NOW,
+    accessToken: null,
+    accessExpiresAt: null,
+    rejectedAt: null,
+    lastError: null,
+    lastErrorAt: null,
+    updatedAt: NOW,
+  });
+
+  it.each(["answer", "commit"] as const)(
+    "is stored although the %s of its commit was lost",
+    async (loss) => {
+      const proxy = await lossyProxy(db.url);
+      const lossy = postgres(proxy.url, { max: 1, onnotice: () => {} });
+      try {
+        const store = pgOAuthGrantStore(lossy, secrets);
+        void proxy.loseNext(loss);
+        const answer = await store.locked(KEY, async (_before, write) => {
+          await write(grant("refresh-2"));
+          return "renewed";
+        });
+        expect(answer).toBe("renewed");
+        expect((await pgOAuthGrantStore(sql, secrets).read(KEY))?.refreshToken).toBe("refresh-2");
+      } finally {
+        await lossy.end({ timeout: 1 });
+        await proxy.close();
+      }
+    },
+  );
 });
