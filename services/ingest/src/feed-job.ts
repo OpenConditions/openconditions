@@ -13,6 +13,7 @@ import { type BindingDrain, runFeedOnce } from "./feed-poll.js";
 import type { FeedStatusStore } from "./feed-status.js";
 import type { ImporterRunner } from "./importers/runner.js";
 import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
+import { forgetReferences } from "./pipeline/reference.js";
 import {
   acceptedRoles,
   createRoleState,
@@ -135,6 +136,7 @@ export class FeedJob {
     this.#feed = feed;
     this.#importers = importers ?? this.#importers;
     if (executionDigest(before) !== executionDigest(feed)) {
+      forgetReferences(before.id);
       // A second change before the next poll still counts from what was read last.
       this.#moved ??= this.#memory(before);
       this.#ended.abort(new Error(`${feed.id} is read another way now`));
@@ -159,6 +161,7 @@ export class FeedJob {
   /** Ends the feed's work here, a poll under way included, and hands out what it knew. */
   retire(why: string): FeedMemory {
     this.stop();
+    forgetReferences(this.#feed.id);
     this.#ended.abort(new Error(`${this.#feed.id} ${why}`));
     this.#ctx.metrics?.unschedule(this.#feed);
     return this.#moved ?? this.#memory(this.#feed);

@@ -29,6 +29,8 @@ For example, [Fintraffic](https://github.com/OpenConditions/openconditions/blob/
 
 Give each role a `cadenceSec` and one of `url`, `urls` or `reference`. A Mobilithek `reference` selects a file by `offerId` and `fileNamePrefix` and requires a `decoder`. For ordinary HTTP requests, set `method`, `body`, `headers` or `gzip` as needed. Keep [credential values](adding-feeds.md#credentials) outside the definition.
 
+Ingest can reuse a reference table for its role's `cadenceSec` and fall back to it if a refresh fails. Changing the account, approval, reader or access terms requires a fresh table. Equivalent public requests may share a table. Ingest drops unused tables and evicts the least recently used tables when the cache reaches 256 MiB.
+
 Use `{utcDate}` for the poll's start date in `YYYYMMDD` or `{utcMinute}` for the minute in `YYYY-MM-DDTHH:MM:00Z`. The URL can look back up to seven days (`{utcDate-7}`) or 1,440 minutes (`{utcMinute-1440}`). For a changes role with `changesSince.param`, the query starts one minute before the last answer's poll or its snapshot. A failed request leaves the starting point in place.
 
 | Setting               | Scope                                                                                                                                                                                                                                                                                                        |

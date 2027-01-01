@@ -12,7 +12,10 @@ import {
   resolveEndpointUrls,
   resolveFeedTemplate,
 } from "@openconditions/ingest-framework";
+import { requestDigest } from "../acquisition/execution.js";
+import type { WorkPermit } from "../authority/permit.js";
 import { WorkSuperseded } from "../authority/superseded.js";
+import { feedSecrets } from "../credentials/requirements.js";
 import { type Compiled, importerOf } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -20,15 +23,7 @@ import { digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import { bodyStreamFrom } from "./body-stream.js";
 import { downloadDocument, readDocument } from "./held-document.js";
 import { resolveMobilithekReference } from "./mobilithek-reference.js";
-
-interface CacheEntry {
-  table: Compiled;
-  fetchedAt: number;
-  /** When a load was last started, also one that failed. */
-  triedAt: number;
-  /** A payload named something the table does not hold. */
-  outdated?: true;
-}
+import { ReferenceCache } from "./reference-cache.js";
 
 /**
  * The shortest time between two loads of a table a payload found outdated. A
@@ -37,36 +32,53 @@ interface CacheEntry {
  */
 const OUTDATED_RELOAD_MS = 15 * 60_000;
 
-/**
- * Compiled reference tables by what they were made from. The host holds bytes
- * only its readers can read: decoding and keeping them is a child's work.
- */
-const cache = new Map<string, CacheEntry>();
+// A process may retain at most one maximum-size reader artifact's worth of
+// compiled tables. Under pressure the least recently used table goes first.
+const MAX_TABLE_BYTES = 256 * 1024 * 1024;
+let cache = new ReferenceCache(MAX_TABLE_BYTES);
 
-/** The entry each feed's role was last served from, where a payload may call it outdated. */
-const served = new Map<string, string>();
-
-/** Clears the in-process reference cache (used by tests). */
 export function clearReferenceCaches(): void {
-  cache.clear();
-  served.clear();
+  cache = new ReferenceCache(MAX_TABLE_BYTES);
 }
 
-/**
- * What names a table in the cache: the request that fetches it, the headers
- * choosing its representation included, its decoder and the artifact that
- * decoder belongs to. Not the feed, so two feeds sharing a site table hold one
- * copy of it. Hashed, since a request may carry a credential.
- */
+/** The job has ended or moved to another execution. */
+export function forgetReferences(feed: string): void {
+  cache.forget(feed);
+}
+
+type Approval = Pick<WorkPermit, "approvalEpoch" | "generation">;
+
+/** Only identical public representations may be shared across feeds. The
+ * account identity, its exchanges and its actual inputs all bind private
+ * representations. Only the digest lives beyond this request. */
 function cacheKey(
-  importer: string,
-  decoder: string,
-  gzip: boolean,
-  target: unknown,
-  headers: unknown,
-): string {
+  feed: CatalogFeed,
+  credentials: CredentialValues,
+  approval: Approval | undefined,
+  representation: unknown,
+): string | undefined {
+  if (feed.rawRetention === "none" || feed.rights.retention === false) return undefined;
+  const secrets = feedSecrets(feed);
+  const account =
+    feed.auth || secrets.length
+      ? [feed.id, requestDigest(feed), secrets.map(({ name }) => [name, credentials[name]])]
+      : undefined;
   return createHash("sha256")
-    .update(JSON.stringify([importer, decoder, gzip, target, headers ?? null]))
+    .update(
+      JSON.stringify([
+        representation,
+        account,
+        approval?.approvalEpoch,
+        approval?.generation,
+        feed.license,
+        feed.terms,
+        feed.permissions,
+        feed.rights,
+        feed.keepsRawFiles,
+        feed.rawRetention,
+        feed.policyIds,
+      ]),
+    )
     .digest("hex");
 }
 
@@ -75,8 +87,7 @@ function cacheKey(
  * not up, because a payload names something its table does not hold.
  */
 export function referenceOutdated(feed: Pick<CatalogFeed, "id">, role: string): void {
-  const entry = cache.get(served.get(`${feed.id}\0${role}`) ?? "");
-  if (entry) entry.outdated = true;
+  cache.outdated(feed.id, role);
 }
 
 /** The endpoint's request headers, their `${field}`s filled; undefined when it declares none. */
@@ -123,6 +134,7 @@ export async function loadReference(
   credentials: CredentialValues = NO_CREDENTIALS,
   runner: ImporterRunner = importers(),
   permitted: () => Promise<void> = async () => {},
+  approval?: Approval,
 ): Promise<Compiled | undefined> {
   const endpoint = feedEndpoint(feed, role);
   const { decoder, reference, gzip = false } = endpoint;
@@ -132,63 +144,77 @@ export async function loadReference(
   // the URL itself, and any error message that embeds it.
   const secrets = feedSecretValues(feed, credentials);
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
-  let cached: CacheEntry | undefined;
+  const binding = cache.begin(feed.id, role);
+  let table: Compiled | undefined;
+  let fresh = false;
   try {
-    let url: string | undefined;
-    if (reference === undefined) {
-      try {
-        [url] = resolveEndpointUrls(feed, role, credentials);
-      } catch {
-        return undefined;
-      }
-      if (url === undefined) return undefined;
+    const url =
+      reference === undefined ? resolveEndpointUrls(feed, role, credentials)[0] : undefined;
+    if (reference === undefined && url === undefined) {
+      binding.discard();
+      return undefined;
     }
     const init = requestInit(feed, role, credentials);
     const importer = await importerOf(runner, feed);
-    const key = cacheKey(importer, decoder, gzip, reference ?? url, init?.headers);
-    served.set(`${feed.id}\0${role}`, key);
-    cached = cache.get(key);
-    if (cached) {
-      const early = cached.outdated && now() - cached.triedAt >= OUTDATED_RELOAD_MS;
-      if (now() - cached.fetchedAt < endpoint.cadenceSec * 1000 && !early) return cached.table;
-      cached.triedAt = now();
-    }
-
-    const target =
-      reference === undefined ? url : await resolveMobilithekReference(reference, fetchFn);
-    if (target === undefined) return undefined;
-    const label = redact(target);
-    const document = await downloadDocument({
-      url: target,
-      init,
+    if (!binding.current()) return undefined;
+    const key = cacheKey(feed, credentials, approval, [
+      importer,
+      decoder,
       gzip,
-      label,
-      name: `${label} ${decoder}`,
-      open: bodyStreamFrom(fetchFn, redact),
-      now: () => new Date(now()).toISOString(),
-    });
-    const { decoded } = await readDocument(
-      runner,
-      document,
-      {
-        feed,
-        mode: "reference",
-        facts: { fetchedAt: document.fetchedAt },
-        table: { role, decoder },
-      },
-      teeFor,
-    );
-    const table = decoded.reference;
-    if (table === undefined) throw new Error("the reader returned no table");
-    await permitted();
-    cache.set(key, { table, fetchedAt: now(), triedAt: now() });
-    return table;
+      reference ?? url,
+      init?.headers,
+    ]);
+    const cached = binding.lookup(key);
+    table = cached?.table;
+    const early = cached?.outdated && now() - cached.triedAt >= OUTDATED_RELOAD_MS;
+    if (!cached || now() - cached.fetchedAt >= endpoint.cadenceSec * 1000 || early) {
+      if (cached) cached.triedAt = now();
+      const target =
+        reference === undefined ? url : await resolveMobilithekReference(reference, fetchFn);
+      if (!target) throw new Error("no reference target");
+      const label = redact(target);
+      const document = await downloadDocument({
+        url: target,
+        init,
+        gzip,
+        label,
+        name: `${label} ${decoder}`,
+        open: bodyStreamFrom(fetchFn, redact),
+        now: () => new Date(now()).toISOString(),
+      });
+      const { decoded } = await readDocument(
+        runner,
+        document,
+        {
+          feed,
+          mode: "reference",
+          facts: { fetchedAt: document.fetchedAt },
+          table: { role, decoder },
+        },
+        teeFor,
+      );
+      if (!decoded.reference || decoded.reference.importer !== importer)
+        throw new Error("no table from the selected reader");
+      table = decoded.reference;
+      fresh = true;
+    }
   } catch (err) {
+    if (!table || err instanceof WorkSuperseded) binding.discard();
     if (err instanceof WorkSuperseded) throw err;
     coreLog.warn(
       `[ingest] ${decoder} load failed for ${feed.id} (${role}):`,
       err instanceof Error ? redact(err.message) : err,
     );
-    return cached?.table;
   }
+  if (!table || !binding.current()) return undefined;
+  // A database error while checking permission must never select stale data.
+  try {
+    await permitted();
+  } catch (err) {
+    binding.discard();
+    throw err;
+  }
+  if (!binding.current()) return undefined;
+  if (fresh) binding.store(table, now());
+  return table;
 }

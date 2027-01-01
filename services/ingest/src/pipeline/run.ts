@@ -393,6 +393,7 @@ async function runAttempt(
       credentials,
       importers,
       () => assertPermit(deps.authority.store, attempt.permit),
+      attempt.permit,
     );
     if (table !== undefined) {
       reference[role] = { decoder: endpoint.decoder, table };

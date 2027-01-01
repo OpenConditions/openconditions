@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { DigestTee } from "@openconditions/ingest-framework";
+import { type CatalogFeed, DigestTee } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { readAs } from "../acquisition/execution.js";
 import { WorkSuperseded } from "../authority/permit.js";
 import { clearReferenceCaches, loadReference } from "../pipeline/reference.js";
 import type { StreamTeeFactory } from "../raw/stream-tee.js";
@@ -111,6 +112,76 @@ describe("loadReference — station registries", () => {
     expect(superseded).toHaveBeenCalledOnce();
     // Nothing was kept, so the next poll asks again, and a failure has nothing to fall back on.
     expect(await load(badFetch)).toBeUndefined();
+  });
+
+  it("shares equivalent public tables but never carries one across an account or approval change", async () => {
+    const fetched = vi.fn(okFetch);
+    const load = (src: CatalogFeed, fetchFn: typeof fetch = fetched, approvalEpoch = 1) =>
+      loadReference(src, "sites", fetchFn, Date.now, undefined, {}, undefined, undefined, {
+        approvalEpoch,
+        generation: 1,
+      });
+    const publicTable = await load(feed());
+    expect(publicTable).toBeDefined();
+    expect(await load(feed({}, { id: "second" }))).toBe(publicTable);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    const privateFeed = feed(
+      {},
+      {
+        auth: { kind: "mtls", cert: "client", key: "key" },
+        credentials: { client: { title: "certificate" }, key: { title: "key" } },
+      },
+    );
+    const first = await load(privateFeed);
+    expect(first).toBeDefined();
+    expect(first).not.toBe(publicTable);
+    const other = readAs(privateFeed, { f: 1 });
+    expect(await load(other, badFetch)).toBeUndefined();
+    const next = await load(other);
+    expect(next).toBeDefined();
+    expect(next).not.toBe(first);
+    expect(await load(other, badFetch, 2)).toBeUndefined();
+    expect(await load({ ...other, rawRetention: "none" }, badFetch)).toBeUndefined();
+    expect(fetched).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([0, 24 * 3600_000])(
+    "checks authority before returning a hit or fallback after %i ms",
+    async (delay) => {
+      const denied = new WorkSuperseded({ sourceId: "f", attemptId: 2 }, "revoked");
+      expect(await loadReference(feed(), "sites", okFetch, () => 0)).toBeDefined();
+      await expect(
+        loadReference(
+          feed(),
+          "sites",
+          badFetch,
+          () => delay,
+          undefined,
+          {},
+          undefined,
+          async () => {
+            throw denied;
+          },
+        ),
+      ).rejects.toBe(denied);
+      expect(await loadReference(feed(), "sites", badFetch, () => delay)).toBeUndefined();
+    },
+  );
+
+  it("does not restore a superseded representation when its download completes late", async () => {
+    let arrive!: (response: Response) => void;
+    const waiting = new Promise<Response>((resolve) => {
+      arrive = resolve;
+    });
+    const fetch = vi.fn(async () => waiting);
+    const slow = loadReference(feed(), "sites", fetch);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const newer = feed({ headers: { "Accept-Version": "new" } });
+    const latest = await loadReference(newer, "sites", okFetch);
+    arrive(new Response(geojson));
+    expect(await slow).toBeUndefined();
+    expect(await loadReference(newer, "sites", badFetch)).toBe(latest);
+    expect(await loadReference(feed(), "sites", badFetch)).toBeUndefined();
   });
 
   it("archives the registry byte for byte as it was fetched", async () => {
