@@ -93,7 +93,8 @@ describe("instance", () => {
     expect(applied.out).toMatch(/^Committed at revision 2\./);
     const status = await instance("status");
     expect(status.out).toMatch(/^test\.example\.org, revision 2$/m);
-    expect(status.out).toMatch(/^fr-irve-charging: approved, primary$/m);
+    // No process runs here, so nothing has taken the approval up.
+    expect(status.out).toMatch(/^fr-irve-charging: approved, primary \(which does not run\)$/m);
     expect(status.out).toMatch(/configure by cli:.+: committed at 2 \(read and accepted\)$/m);
     // The same command again finds its decision, and a later one does not take it for its own.
     expect((await instance(...printed(shown.out))).out).toBe(applied.out);
