@@ -10,6 +10,7 @@ export {
   type Reclaimed,
   reclaimReceived,
 } from "./controls.js";
+export { DisposalPending, disposeBatch } from "./disposal.js";
 export {
   type Configured,
   checksRequest,

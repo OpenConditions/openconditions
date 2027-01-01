@@ -5,12 +5,9 @@ import {
   standingErasures,
 } from "@openconditions/core/server";
 import { type RecordClass, sha256Hex } from "@openconditions/model";
-import {
-  advanceInstanceRevision,
-  lockInstanceRevision,
-  removeReceived,
-} from "@openconditions/storage";
+import { lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
+import { DisposalPending, disposeBatch, suppressReceived } from "./disposal.js";
 import type { HeldGrant } from "./grants.js";
 import type { TakenEvent, TakenItem } from "./items.js";
 
@@ -56,15 +53,30 @@ export async function landWithErasures<T>(
   sql: postgres.Sql,
   land: (tx: Tx, erasing: boolean) => Promise<T>,
 ): Promise<T> {
-  try {
-    return (await sql.begin((tx) => land(tx, false))) as T;
-  } catch (error) {
-    if (!(error instanceof NewlyIdentifiedErasure)) throw error;
-    return sql.begin(async (tx) => {
-      await lockInstanceRevision(tx);
-      return land(tx, true);
-    }) as Promise<T>;
-  }
+  // If a landing learns a new id, commit only the suppression. Its page
+  // must be checked afresh against the resulting state, like any other
+  // delayed page. A large disposal continues on the background timer.
+  const attempt = async (erasing: boolean) =>
+    sql.begin(async (tx) => {
+      if (erasing) await lockInstanceRevision(tx);
+      return land(tx, erasing).catch((error: unknown) => {
+        if (error instanceof DisposalPending) return error;
+        throw error;
+      });
+    }) as Promise<T | DisposalPending>;
+  const apply = () =>
+    attempt(false).catch((error: unknown) => {
+      if (!(error instanceof NewlyIdentifiedErasure)) throw error;
+      return attempt(true);
+    });
+  const result = await apply();
+  if (!(result instanceof DisposalPending)) return result;
+  // A concurrent control may already be finishing the disposal. Join
+  // that turn outside the grant and erasure locks, then recheck once.
+  await disposeBatch(sql, result.origin, { join: true });
+  const retry = await apply();
+  if (retry instanceof DisposalPending) throw retry;
+  return retry;
 }
 
 /** Each reference that could cause an otherwise admissible body to be kept out. */
@@ -141,8 +153,8 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
       await recordErasure(tx, id, now, source.origin);
     }
     if (learned.length) {
-      await removeReceived(tx, learned, source.origin);
-      await advanceInstanceRevision(tx, { restricts: true });
+      await suppressReceived(tx, source.origin, learned);
+      throw new DisposalPending(source.origin);
     }
     for (const digest of digests) for (const item of byKey.get(digest) ?? []) erased.add(item);
     // Renew an active peer suppression only once half its retention has passed.

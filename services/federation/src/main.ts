@@ -22,6 +22,7 @@ import {
   assertInstanceKeysOpen,
   closeLapsedGrants,
   createInMemoryRateLimiter,
+  disposeBatch,
   ensureJournalEpoch,
   expireSubscriptions,
   InMemoryNonceStore,
@@ -157,6 +158,16 @@ async function boot() {
 
   // All periodic and retry timers are owned by one scheduler closed in `close()`.
   const scheduler = createManagedScheduler();
+
+  // An erasure can outlive a subscription or the service that received it.
+  // Resume promptly, including while exchange is disabled. Never occupy
+  // the connection reserved for controls.
+  scheduler.every("peer-erasures", 1000, async (signal) => {
+    const until = performance.now() + 500;
+    for (let turn = 0; turn < 32 && !signal.aborted && performance.now() < until; turn++) {
+      if (!(await disposeBatch(sql))) break;
+    }
+  });
 
   if (!settings.enabled) {
     const cleanup = () => disableExchange(sql, new Date().toISOString());

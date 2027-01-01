@@ -1,5 +1,7 @@
 import type postgres from "postgres";
 import { expect, it } from "vitest";
+import { DisposalPending } from "../receive/disposal.js";
+import { landWithErasures } from "../receive/erasures.js";
 import { type HeldGrant, stillHeld, takeChecks } from "../receive/grants.js";
 import { itemSource, landEventsPage, type PageContext } from "../receive/landing.js";
 
@@ -53,6 +55,31 @@ it("admits a data page only after checking retained history and draining control
 it("rejects a page sent before a control even after the last erasure landed", async () => {
   expect(await stillHeld(locked(false, 4), asked, now)).toBeUndefined();
 });
+
+it.each([false, true])(
+  "rechecks the grant after one disposal turn (still pending: %s)",
+  async (pending) => {
+    let commits = 0;
+    const sql = {
+      begin: async (run: (tx: postgres.TransactionSql) => Promise<unknown>) => {
+        // Another worker took the queued batch before this transaction.
+        const result = await run((() => []) as unknown as postgres.TransactionSql);
+        commits++;
+        return result;
+      },
+    } as unknown as postgres.Sql;
+    const at: number[] = [];
+    const landing = landWithErasures(sql, async () => {
+      at.push(commits);
+      if (at.length === 1 || pending) throw new DisposalPending("a.example.org");
+      // The control revision moved during disposal, invalidating the page.
+      return stillHeld(locked(false, 4), asked, now);
+    });
+    if (pending) await expect(landing).rejects.toBeInstanceOf(DisposalPending);
+    else expect(await landing).toBeUndefined();
+    expect(at).toEqual([0, 2]);
+  },
+);
 
 it("keeps a walk due when a quiet check crosses an unfinished control page", async () => {
   const grant = {

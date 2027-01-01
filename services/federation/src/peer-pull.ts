@@ -27,6 +27,7 @@ import {
   checksRequest,
   completeChecks,
   controlsRequest,
+  DisposalPending,
   type Due,
   EventsPage,
   type EventsRequest,
@@ -260,6 +261,7 @@ export class PeerPull {
       if (this.#controlFailures === 0) await recordAvailability(sql, peer.instanceId, true, now());
       return wait;
     } catch (err) {
+      if (err instanceof DisposalPending) return 1000;
       if (err instanceof PeerPaced) return err.retryAfterSec * 1000;
       this.#failures += 1;
       if (err instanceof PeerFault) {
@@ -827,11 +829,15 @@ export class PeerPull {
       request,
     );
     if (!answer.ok) return this.#refused(ctx, peer, grant, answer.refusal);
-    const landed = await landControlsPage(ctx, grant, request, answer.value);
+    // Keep dedicated control turns independent of both a saturated data
+    // pool and a slow disposal. The service resumes queued work every second.
+    const landed = await landControlsPage(ctx, grant, request, answer.value, {
+      deferDisposal: this.deps.controlSql !== undefined,
+    });
     if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
     if (landed.status === "landed" && landed.erased > 0) {
       this.deps.log.info(
-        `${peer.instanceId} erased records of ${grant.source_id}: ${landed.erased} rows deleted`,
+        `${peer.instanceId} erased ${landed.erased} known ids of ${grant.source_id}`,
       );
     }
     return landed.status === "landed" && answer.value.more;

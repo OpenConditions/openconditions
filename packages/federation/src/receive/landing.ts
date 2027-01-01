@@ -17,6 +17,7 @@ import {
 } from "../contract/messages.js";
 import { classesOf, eventClassesOf } from "../contract/selection.js";
 import { closeGrants, settleAuthority } from "./authority.js";
+import { DisposalPending } from "./disposal.js";
 import { erasedAmong, landWithErasures } from "./erasures.js";
 import {
   type HeldGrant,
@@ -185,10 +186,14 @@ export async function lockReceived(
   origin: string,
   sourceId: string,
   erasing = false,
+  reclaiming = false,
 ): Promise<void> {
   if (erasing) await lockPeerErasures(tx);
   else await sharePeerErasures(tx);
-  await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer:${origin}:${sourceId}`}, 0))`;
+  const [row] = await tx`
+    SELECT pg_advisory_xact_lock(hashtextextended(${`peer:${origin}:${sourceId}`}, 0)),
+           EXISTS (SELECT FROM conditions.peer_erasure WHERE origin=${origin}) AS disposing`;
+  if (row?.disposing && !reclaiming) throw new DisposalPending(origin);
 }
 
 /**

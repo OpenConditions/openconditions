@@ -24,6 +24,7 @@
  */
 
 import {
+  DisposalPending,
   FEDERATION_REASON_HEADER,
   type FederationFailureReason,
   landPushedPage,
@@ -153,6 +154,9 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: InboxRouteContext
       }
       return reply.status(200).send(result);
     } catch (err) {
+      if (err instanceof DisposalPending) {
+        return reply.status(503).header("Retry-After", "1").send({ error: err.message });
+      }
       if (err instanceof PushedPageError) {
         return reply.status(400).send({ error: err.message });
       }

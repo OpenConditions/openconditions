@@ -1,14 +1,11 @@
 import { ENDED_GRANT_TOLD_SEC, recordErasure } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
-import {
-  advanceInstanceRevision,
-  lockInstanceRevision,
-  removeReceived,
-} from "@openconditions/storage";
+import { lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
 import { PURGED_REASONS } from "./authority.js";
+import { disposeBatch, suppressReceived } from "./disposal.js";
 import { rememberPlaces } from "./erasures.js";
 import {
   type HeldGrant,
@@ -51,7 +48,9 @@ export interface ErasedPlace {
 /**
  * A position may not have a known id yet, and a grant may have ended.
  * Remember each position independently of grant membership. Resolve all known
- * ids before deleting any bodies, including readings identified by series.
+ * ids before suppressing any bodies, including readings identified by series.
+ * A revisioned position should identify one immutable id. Seek directly
+ * to each distinct id even if two were recorded at the same position.
  * Takes the instance revision, source grants and erasure lock, in that order,
  * in the caller's transaction.
  */
@@ -81,12 +80,22 @@ export async function eraseAt(
       FROM members m JOIN conditions.peer_series s ON m.class='observation' AND s.ref=m.item
       JOIN conditions.peer_reading d ON d.series=s.ref AND d.epoch=${grant.epoch}
     UNION
-    SELECT e.class,e.position,e.record_id FROM conditions.peer_event e
-      JOIN p ON p.class=e.class AND p.position=e.position
-     WHERE e.grant_ref=ANY(${refs}::bigint[]) AND e.epoch=${grant.epoch}`;
+    SELECT p.class,p.position,e.record_id FROM p CROSS JOIN unnest(${refs}::bigint[]) g(ref)
+      CROSS JOIN LATERAL (
+        WITH RECURSIVE known AS (
+          (SELECT record_id FROM conditions.peer_event
+            WHERE grant_ref=g.ref AND epoch=${grant.epoch} AND class=p.class AND position=p.position
+            ORDER BY record_id LIMIT 1)
+          UNION ALL
+          SELECT next_id.record_id FROM known k CROSS JOIN LATERAL (
+            SELECT record_id FROM conditions.peer_event
+             WHERE grant_ref=g.ref AND epoch=${grant.epoch} AND class=p.class AND position=p.position
+               AND record_id > k.record_id ORDER BY record_id LIMIT 1
+          ) next_id
+        ) SELECT record_id FROM known
+      ) e`;
   const ids = [...new Set(held.map((row) => row.id))];
   for (const id of ids) await recordErasure(tx, id, now, grant.origin);
-  const removed = await removeReceived(tx, ids, grant.origin);
   if (
     fresh.some(
       (p) =>
@@ -103,8 +112,8 @@ export async function eraseAt(
         SELECT FROM conditions.peer_event e WHERE e.grant_ref = g.ref
           AND e.history_revision = g.history_revision AND e.dependency_revision = g.dependency_revision)`;
   }
-  await advanceInstanceRevision(tx, { restricts: true });
-  return removed.count;
+  await suppressReceived(tx, grant.origin, ids);
+  return ids.length;
 }
 
 export type ControlsLanded =
@@ -118,6 +127,7 @@ export async function landControlsPage(
   grant: HeldGrant,
   request: ControlsRequest,
   page: ControlsPage,
+  { deferDisposal = false }: { deferDisposal?: boolean } = {},
 ): Promise<ControlsLanded> {
   for (const field of ["grant", "epoch", "origin", "audience"] as const) {
     if (page[field] !== request[field]) {
@@ -142,7 +152,7 @@ export async function landControlsPage(
   if (last && later(last, page.through))
     return { status: "malformed", reason: "the cursor precedes an erasure" };
   const now = ctx.now();
-  return ctx.sql.begin(async (tx): Promise<ControlsLanded> => {
+  const result = await ctx.sql.begin(async (tx): Promise<ControlsLanded> => {
     if (page.controls.length) await lockInstanceRevision(tx);
     await lockSourceGrants(tx, grant);
     const held = await lockGrant(tx, grant.ref);
@@ -168,7 +178,11 @@ export async function landControlsPage(
              controls_pending = ${page.more}, control_revision = control_revision + 1
        WHERE ref = ${held.ref}`;
     return { status: "landed", erased };
-  }) as Promise<ControlsLanded>;
+  });
+  // Release the instance, grants and erasure lock before physical disposal.
+  if (!deferDisposal && result.status === "landed" && result.erased)
+    await disposeBatch(ctx.sql, grant.origin);
+  return result;
 }
 
 export interface Reclaimed {
@@ -230,6 +244,7 @@ export async function reclaimReceived(
       LEFT JOIN conditions.peer_reading d ON m.class = 'observation' AND d.series = m.item
      WHERE (${origin}::text IS NULL OR g.origin = ${origin})
        AND (${source}::text IS NULL OR g.source_id = ${source})
+       AND NOT EXISTS (SELECT FROM conditions.peer_erasure w WHERE w.origin = g.origin)
        AND (g.state = 'closed' OR (g.baseline <> m.baseline AND g.reason IS DISTINCT FROM 'rebuilding')
          OR CASE WHEN m.shared_version IS NOT NULL THEN m.expires_at
                  ELSE LEAST(d.valid_until, r.expires_at, d.expires_at) END < ${lapsedBefore}::timestamptz)
@@ -241,7 +256,7 @@ export async function reclaimReceived(
     for (const { origin, source_id: sourceId } of sources) {
       if (members >= batch) break;
       await sql.begin(async (tx) => {
-        await lockReceived(tx, origin, sourceId);
+        await lockReceived(tx, origin, sourceId, false, true);
         const rows = await tx<{ class: RecordClass; item: string }[]>`
         DELETE FROM conditions.peer_member WHERE ctid IN (
           SELECT place FROM (${candidates(tx, origin, sourceId, batch - members)}) c)
@@ -293,7 +308,16 @@ export async function reclaimReceived(
   // Never budget a larger transaction or revisit a kind that ran out of work.
   const until = performance.now() + (opts.historyBudgetMs ?? 0);
   const pending = new Set(Object.keys(tasks) as (keyof typeof tasks)[]);
-  for (let turn = 0; pending.size && turn < MAX_BATCHES; turn++) {
+  let disposing = true;
+  for (let turn = 0; (disposing || pending.size) && turn < MAX_BATCHES; turn++) {
+    if (disposing) {
+      const removed = await disposeBatch(sql, opts.origin, { batch });
+      if (removed) {
+        total.members += removed.members;
+        total.records += removed.records;
+        total.events += removed.events;
+      } else disposing = false;
+    }
     for (const kind of pending) {
       if (turn > 0 && performance.now() >= until) break;
       const { count } = await tasks[kind]();

@@ -6,6 +6,7 @@ import { type InboundEntry, readInboundEntry } from "../admit.js";
 import { History } from "../contract/messages.js";
 import { decodeOutboxCursor } from "../outbox.js";
 import { eraseAt } from "./controls.js";
+import { DisposalPending, disposeBatch } from "./disposal.js";
 import { erasedAmong, landWithErasures } from "./erasures.js";
 import { type HeldGrant, heldGrants, lockSourceGrants, stillHeld, voidBaseline } from "./grants.js";
 import { admitItem, ConflictingBody, storeItems } from "./items.js";
@@ -84,6 +85,8 @@ export async function landPushedPage(
   const reset = readReset(page);
   const result: PushLanded = { landed: 0, unused: 0, skipped: [] };
   const grants = await heldGrants(ctx.sql, origin, { closed: true });
+  let waiting: DisposalPending | undefined;
+  let erased = false;
   for (const item of items) {
     const read = readInboundEntry(origin, item);
     if (!read.ok) {
@@ -101,10 +104,18 @@ export async function landPushedPage(
     if (entry.operation === "erase") {
       const [grant] = ofSource;
       if (grant !== undefined) landed = await erase(ctx, grant, entry);
+      erased ||= landed;
     } else {
       for (const grant of ofSource) {
         if (grant.state === "closed") continue;
-        const outcome = await landEntry(ctx, grant, entry);
+        // Continue through every erasure and reset before asking the
+        // sender to retry a page whose data has to wait for disposal.
+        if (waiting) break;
+        const outcome = await landEntry(ctx, grant, entry).catch((error: unknown) => {
+          if (!(error instanceof DisposalPending)) throw error;
+          waiting = error;
+          return "unused" as const;
+        });
         if (outcome === "landed") landed = true;
         else if (outcome !== "unused") {
           result.skipped.push({ recordId: entry.recordId, reason: outcome.refused });
@@ -142,6 +153,9 @@ export async function landPushedPage(
       );
     });
   }
+  // Give the page one disposal turn after all its controls have committed.
+  if (erased) await disposeBatch(ctx.sql, origin);
+  if (waiting) throw waiting;
   return result;
 }
 
@@ -155,7 +169,7 @@ async function erase(ctx: PageContext, grant: HeldGrant, entry: Erasure): Promis
     await lockErasures(tx);
     const { recordClass, position, version } = entry;
     return (await eraseAt(tx, grant, [{ class: recordClass, position, version }], ctx.now())) > 0;
-  }) as Promise<boolean>;
+  });
 }
 
 /** The record a grant holds at a place, with the version it is held at. */

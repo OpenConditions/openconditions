@@ -132,6 +132,7 @@ export async function startInstance(
 
 /** Tables a test leaves rows in, each after those that refer to it. */
 const WRITTEN = [
+  "peer_erasure",
   "peer_event_gap",
   "peer_event",
   "peer_mark",

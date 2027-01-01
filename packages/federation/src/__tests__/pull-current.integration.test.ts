@@ -520,9 +520,13 @@ describe("a walk", () => {
       records: 100,
     });
     expect(await sameAs("situation", EVENTS)).toBe(1);
+    // The first unordered batch can include the one record that the
+    // intervening walk takes up again.
+    const obsolete = (await count(b, "peer_member")) - 1;
+    expect([4801, 4802]).toContain(obsolete);
     expect(
       await reclaimReceived(b.sql, { now: clock.now, batch: 1000, historyBudgetMs: 30_000 }),
-    ).toMatchObject({ members: 4801, records: 4801 });
+    ).toMatchObject({ members: obsolete, records: obsolete });
     expect(await count(b, "peer_member")).toBe(1);
     expect(await sameAs("situation", EVENTS)).toBe(1);
   });
