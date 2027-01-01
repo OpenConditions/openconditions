@@ -44,6 +44,8 @@ Use `kind`, `type`, `subtype`, `minSeverity` or `origin` to narrow situations. A
 
 - Use `at` with an ISO timestamp including its UTC offset to evaluate validity. `horizonDays` limits how far ahead a situation may start, from 0 to 366 days.
 - Use `from` and optionally `to` for an overlapping interval of up to 400 days. This includes ended situations but excludes cancellations. Omit `at` and `horizonDays`. Time filters evaluate retained data. To retrieve the newest 500 revisions, use `/history/{class}/{id}`.
+- Use `domain=roads` for a road map or navigation. Weather alerts, earthquakes and other hazards are situations too, and are listed unless you name a domain.
+- Use `order=closures` if you may stop before the last page. Every situation that closes a road then comes before all others. Send it with each page. The default order is by ID.
 - For display, [`dedupe=1`](situation-deduplication.md) can combine reports on the same page. Geometry simplification disables it.
 
 ### Read another page

@@ -20,6 +20,8 @@ curl -fsS "$base/segments.geojson?bbox=4.40,51.90,4.52,51.98" |
 
 An empty collection can mean there are no imported roads in the box. If roads have no measurements, check that sensors matched those roads, that the readings are fresh and that all contributing publishers permit public use. A sensor can have a [current reading](api.md#find-facilities-and-readings) without a matching road segment.
 
+If the response contains `"truncated": true`, the box holds more segments than one response carries. Segments with a speed come first. Ask for smaller boxes to get the rest.
+
 Look at the feature geometry as well as the speed. A counter produces a point on the matched road. A measured link follows the part of the road it covers. Several features can share a `segment_id`. Use `from_fraction` and `to_fraction` to distinguish them. They run from 0 to 1 in the direction of travel along the graph line in longitude and latitude. Equal values identify a point.
 
 Where links overlap, the service splits the line at their endpoints and averages readings from the same source only where they overlap. A nearby counter keeps its own reading. Only measurements covering a whole directed way can supply an estimate for a neighbouring way.
