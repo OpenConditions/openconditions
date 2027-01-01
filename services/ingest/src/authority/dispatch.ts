@@ -128,6 +128,9 @@ export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate
   };
   return {
     async gate(request) {
+      // This also covers token and redirect traffic outside the body reader.
+      const spent = spentBy(permit);
+      spent.storage?.dispatch();
       const reservation = await reserveNow(request).catch(async (err: unknown) => {
         if (!(err instanceof PublisherPaused) || err.waitMs > SHORT_PAUSE_MS) throw err;
         await sleep(err.waitMs, undefined, { signal: authority.signal });
@@ -137,7 +140,6 @@ export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate
         rememberSettled(permit.sourceId, reservation);
         throw new WorkSuperseded(permit, "its role is in doubt");
       }
-      const spent = spentBy(permit);
       spent.requests += 1;
       return (response, receivedBytes) => {
         if (receivedBytes !== undefined) spent.receivedBytes += receivedBytes;

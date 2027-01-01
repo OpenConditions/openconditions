@@ -63,6 +63,16 @@ const WINDOW_DAYS = 7;
 /** Outcomes of ticks and work that asked and wrote nothing. */
 const NO_POLL = ["running", "superseded", "skipped_overlap", "missing_configuration", "held"];
 
+/** Use the same window as the preview even before a feed has its first trial record. */
+export async function largestPoll(sql: Sql, id: string) {
+  const [row] = await sql<{ bytes: string | null }[]>`SELECT max(received_bytes) AS bytes FROM (
+    SELECT received_bytes FROM conditions.source_poll_attempt
+      WHERE source=${id} AND purpose='poll' AND outcome<>ALL(${NO_POLL})
+        AND attempted_at>now()-make_interval(days=>${WINDOW_DAYS})
+      ORDER BY attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) p`;
+  return Number(row?.bytes ?? 0);
+}
+
 type SpreadRow = [low: number | null, mean: number | null, high: number | null];
 
 const spreadOf = ([low, mean, high]: SpreadRow): Spread | undefined =>

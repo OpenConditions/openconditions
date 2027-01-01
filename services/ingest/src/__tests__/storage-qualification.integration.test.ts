@@ -7,7 +7,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { roomReader, StorageGuard } from "../capacity/guard.js";
-import { readMeasured } from "../capacity/measured.js";
+import { largestPoll, readMeasured } from "../capacity/measured.js";
 import { catalogueSources } from "../sources.js";
 import { testAuthority } from "./helpers/authority.js";
 import { testPlan } from "./helpers/catalog.js";
@@ -51,11 +51,34 @@ it("holds an approved high-volume feed without a database budget, then qualifies
     state: "qualified",
     sample: { bytes: expect.any(Number), wal: expect.any(Number) },
   });
+  expect(await largestPoll(sql, FLOW)).toBeGreaterThan(0);
   expect((await poll(at(4), sites)).count).toBeGreaterThan(0);
   await sql`INSERT INTO conditions.observation_rollup_progress (period,finalized_before)
     VALUES ('hourly',now()-interval '2 days')`;
   expect((await poll(at(6), sites)).outcome).toBe("held");
   expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
+}, 30000);
+
+it("holds an already qualified feed when a new budget cannot be verified", async () => {
+  const { sql } = db;
+  const poll = await start();
+  expect((await poll(at(0), sites)).count).toBeGreaterThan(0);
+  await sql`UPDATE conditions.storage_qualification SET sample=sample-'cpuMs'-'peakMemoryBytes'`;
+  for (const [limit, reason] of [
+    ["cpuMsPerDay", "CPU"],
+    ["peakMemoryBytes", "memory"],
+    ["deviceWritesPerDay", "device factor"],
+    ["databaseWritesPerDay", "WAL"],
+  ] as const) {
+    await sql`UPDATE conditions.instance_state SET capacity=jsonb_build_object('databaseBytes',100000000000,${limit}::text,1)`;
+    expect((await poll(at(2), sites)).error).toContain(reason);
+  }
+  await sql`INSERT INTO conditions.federation_grant
+    (audience,source_id,selection,selection_hash,since_version,rights_digest,epoch,issued_at,expires_at)
+    VALUES ('peer.example.org',${FLOW},'{}','h',0,'r',gen_random_uuid(),now(),now()+interval '1 day')`;
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"peerEgressPerDay":100}'`;
+  expect((await poll(at(3), sites)).error).toContain("peer egress");
+  expect(await sql`SELECT 1 FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
 
 it("does not spend its trial when the declared peak cannot fit", async () => {

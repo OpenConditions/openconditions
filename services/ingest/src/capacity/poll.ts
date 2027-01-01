@@ -7,13 +7,13 @@ import { knownCommit } from "../authority/known-commit.js";
 import { type AttemptTerminal, holdPermit, type WorkPermit } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
 import { factsOf } from "../domains.js";
-import { LARGE_BYTES } from "../importers/lanes.js";
+import { isLarge, LARGE_BYTES, laneLayout } from "../importers/lanes.js";
 import type { Weight } from "../importers/work-turn.js";
 import { storedBytes } from "./estimate.js";
 import { NoRoom, type StorageGuard } from "./guard.js";
 import { workOf } from "./held-polls.js";
 import { type Capacity, reserveOf } from "./limits.js";
-import { readMeasured } from "./measured.js";
+import { largestPoll, readMeasured } from "./measured.js";
 import type { Allocation } from "./reservations.js";
 import {
   largeSource,
@@ -161,13 +161,17 @@ export async function pollSpace(
     previous.epoch === permit.approvalEpoch &&
     previous.role === permit.role;
   const sample = same ? previous.sample : undefined;
-  const large = largeSource(feed) || !!previous;
+  const knownLarge = largeSource(feed) || !!previous;
+  const previousBytes = knownLarge ? 0 : await largestPoll(sql, feed.id);
+  const large = knownLarge || (previousBytes > 0 && isLarge(previousBytes, laneLayout()));
   if (same && !sample)
     throw new QualificationHeld(
       "held: storage qualification failed, expired or is running. Check costs, then pause and resume to retry",
     );
   const limits = large ? trialLimits(feed) : feed.acquisitionLimits;
-  const reserved = large ? (sample?.bytes ?? trialLimits(feed).bytes) : 64 * 1024;
+  const reserved = large
+    ? (sample?.bytes ?? trialLimits(feed).bytes)
+    : Math.max(64 * 1024, previousBytes);
   let peak = workingSet(reserved, sample?.wal);
   const work = large ? "bulk" : workOf(feed);
   const db = await guard.admit(work, "database", peak.total);
@@ -192,29 +196,48 @@ export async function pollSpace(
     const started = performance.now();
     const spent = spentBy(permit);
     let nextCheck = 0;
+    let nextTime = 0;
+    let charged = reserved;
     let seen = 0;
-    const resize = async (bytes: number, largeDecode = false) => {
+    const resize = async (bytes: number, largeDecode = false, ahead = 0) => {
       seen = Math.max(seen, bytes);
       if (!large && (largeDecode || seen >= LARGE_BYTES)) {
         // Persist this discovery so a fresh approval can start a bounded trial.
         await startTrial(sql, feed, permit);
         throw held("unexpected large payload needs storage qualification");
       }
-      peak = workingSet(Math.max(seen, reserved), sample?.wal);
+      charged = Math.max(charged, seen + ahead);
+      peak = workingSet(charged, sample?.wal);
       await db.resize(peak.total);
-      await raw?.resize(Math.max(seen, reserved) * 2);
+      await raw?.resize(charged * 2);
     };
     const checkTime = () => {
       if (large && limits && performance.now() - started >= limits.deadlineSec * 1000)
         throw held("poll exceeded its acquisition deadline");
     };
+    let dispatches = 0;
     spent.storage = {
+      dispatch() {
+        checkTime();
+        if (
+          large &&
+          limits &&
+          (++dispatches > limits.requests || spent.receivedBytes >= limits.bytes)
+        )
+          throw held("poll exhausted its acquisition allowance");
+      },
       async hold(tx) {
         checkTime();
+        if (
+          large &&
+          limits &&
+          (spent.receivedBytes > limits.bytes || spent.requests > limits.requests)
+        )
+          throw held("poll exceeded its acquisition allowance");
         await db.hold(tx);
         await checkSpace(tx, await currentLimits(tx), 0, work);
       },
-      async finish(tx, terminal: AttemptTerminal) {
+      async finish(tx, terminal: AttemptTerminal, complete) {
         checkTime();
         const capacity = await currentLimits(tx);
         if (!large && capacity.databaseBytes === undefined) return;
@@ -228,6 +251,8 @@ export async function pollSpace(
         if (!large) return;
         const outputs = (terminal.inserted ?? 0) + (terminal.updated ?? 0);
         if (
+          !complete ||
+          (terminal.partitions?.failed ?? 0) > 0 ||
           !terminal.published ||
           !terminal.networkValidated ||
           terminal.outcome !== "changed" ||
@@ -240,7 +265,11 @@ export async function pollSpace(
           if (!sample) throw held("qualification requires a complete, measured publication");
           return;
         }
-        const growthBytes = sample?.growthBytes ?? (await projectedHistory(tx, feed));
+        const peakOutputs = Math.max(outputs, sample?.peakOutputs ?? 0);
+        const growthBytes =
+          sample && outputs <= sample.peakOutputs
+            ? sample.growthBytes
+            : Math.max(sample?.growthBytes ?? 0, await projectedHistory(tx, feed));
         const after = await counters();
         const cpuMs =
           before.us !== undefined && after.us !== undefined && after.us >= before.us
@@ -248,6 +277,7 @@ export async function pollSpace(
             : undefined;
         const reading: TrialSample = {
           growthBytes,
+          peakOutputs,
           coldBytes: sample?.coldBytes ?? spent.receivedBytes,
           bytes: Math.max(sample?.bytes ?? 0, spent.receivedBytes),
           wal: Math.max(sample?.wal ?? 0, wal),
@@ -257,7 +287,7 @@ export async function pollSpace(
           ...(cpuMs === undefined ? {} : { cpuMs: Math.max(sample?.cpuMs ?? 0, cpuMs) }),
           ...(after.peakMemoryBytes === undefined
             ? {}
-            : { peakMemoryBytes: after.peakMemoryBytes }),
+            : { peakMemoryBytes: Math.max(sample?.peakMemoryBytes ?? 0, after.peakMemoryBytes) }),
         };
         // Serialize promotions so concurrent roles cannot both spend the last daily allowance.
         await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'),hashtext('qualification'))`;
@@ -275,9 +305,15 @@ export async function pollSpace(
     return {
       limits,
       progress: async (bytes: number) => {
-        if (bytes < nextCheck) return;
+        if (bytes < nextCheck && bytes <= charged && performance.now() < nextTime) return;
         nextCheck = bytes + 4 * MIB;
-        await resize(bytes);
+        nextTime = performance.now() + 5000;
+        // A fast stream gets room for its next chunk before crossing the last estimate.
+        await resize(
+          bytes,
+          false,
+          bytes >= charged ? Math.min(4 * MIB, Math.max(0, (limits?.bytes ?? bytes) - bytes)) : 0,
+        );
       },
       room: ({ bytes, large }: Weight) => resize(bytes, large),
       release,

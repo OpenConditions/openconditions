@@ -15,8 +15,13 @@ export interface Spent {
   /** Where the write-ahead log stood when its publication began. */
   walFrom: string | null;
   storage?: {
+    dispatch(): void;
     hold(tx: postgres.TransactionSql): Promise<void>;
-    finish(tx: postgres.TransactionSql, terminal: AttemptTerminal): Promise<void>;
+    finish(
+      tx: postgres.TransactionSql,
+      terminal: AttemptTerminal,
+      complete: boolean,
+    ): Promise<void>;
   };
 }
 

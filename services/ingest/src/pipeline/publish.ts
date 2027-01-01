@@ -276,6 +276,7 @@ interface PublicationInput {
   session?: SessionPublication;
   /** Whether the roles that state what is current have answered; default they have. */
   statesConfirmed?: boolean;
+  incompleteAcquisition?: boolean;
 }
 
 /** Opens a poll's publication, a session's only while the state it was made from stands. */
@@ -296,11 +297,18 @@ async function openPublication(
 /** Closes it with its attempt, a session's with the state it came to. */
 async function closePublication(
   tx: postgres.TransactionSql,
-  { session, poll }: PublicationInput,
+  { session, poll, statesConfirmed, incompleteAcquisition }: PublicationInput,
   terminal: AttemptTerminal,
+  summary: WriteSummary,
 ): Promise<void> {
   await session?.commit(tx);
-  await spentBy(poll.permit).storage?.finish(tx, terminal);
+  await spentBy(poll.permit).storage?.finish(
+    tx,
+    terminal,
+    statesConfirmed !== false &&
+      !incompleteAcquisition &&
+      summary.observations.withheld === undefined,
+  );
   await guardEffects(tx, poll.permit, terminal);
 }
 
@@ -519,7 +527,7 @@ export async function publishSituations(
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
-    await closePublication(tx, input, terminal);
+    await closePublication(tx, input, terminal, summary);
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }
@@ -662,7 +670,7 @@ export async function publishFlows(
     };
     const outcome = "changed";
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
-    await closePublication(tx, input, terminal);
+    await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
   });
   return withCache(cache, published);
@@ -877,7 +885,7 @@ export async function publishFeatures(
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
         WHERE source = ${src.id}`;
     }
-    await closePublication(tx, input, terminal);
+    await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
   });
   return withCache(cache, published);
@@ -944,7 +952,7 @@ export async function publishReadings(
     };
     const outcome = "changed";
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
-    await closePublication(tx, input, terminal);
+    await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
   });
   return withCache(cache, published);

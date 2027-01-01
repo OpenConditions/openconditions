@@ -119,6 +119,7 @@ function publicationInput(poll: PollContext, skipped: SkipCounts) {
     now: poll.deps.now(),
     model: writeModel(poll.deps.model),
     statesConfirmed: poll.states.confirmed || poll.session !== undefined,
+    incompleteAcquisition: poll.incomplete !== undefined,
     ...(poll.session ? { session: poll.session } : {}),
   };
 }

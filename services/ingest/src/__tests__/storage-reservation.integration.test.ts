@@ -35,6 +35,27 @@ it("serializes two roles, retains a live claim over restart and reclaims only an
   expect(await db.sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 });
 
+it("holds bulk work across a stalled rollup and restart without taking the safety reserve", async () => {
+  let stalled = false;
+  const read: RoomReader = async () => ({
+    database: { free: 300 * mib, reserve: 100 * mib, rollupLagSec: stalled ? 86401 : 0 },
+  });
+  const primary = await guard("primary", read);
+  const heavy = await guard("heavy", read);
+  const first = await primary.admit("bulk", "database", 150 * mib);
+  stalled = true;
+  await expect(first!.resize(155 * mib)).rejects.toThrow("rollups");
+  await expect(heavy.admit("bulk", "database", 10 * mib)).rejects.toThrow("rollups");
+  const restart = await guard("heavy", read);
+  const safety = await restart.admit("events", "database", 80 * mib);
+  await expect(heavy.admit("events", "database", 21 * mib)).rejects.toThrow(NoRoom);
+  await safety!.release();
+  await first!.release();
+  stalled = false;
+  const second = await restart.admit("bulk", "database", 150 * mib);
+  await second!.release();
+}, 30000);
+
 it("fails closed on missing telemetry and protects work writing in an open transaction", async () => {
   let readable = true;
   const primary = await guard("primary", async () => (readable ? room() : { database: null }));
