@@ -1,3 +1,4 @@
+import { instantMs } from "@openconditions/ingest-framework/importer";
 import { observationId, sourceRecordId } from "@openconditions/model";
 import {
   CLASS_SPEED,
@@ -54,11 +55,8 @@ const EQUIPMENT = new Set(["loop", "radar", "camera", "bluetooth", "anpr", "prob
 
 /** An instant that names its zone, normalised to UTC; undefined otherwise. */
 export function zonedInstant(value: string | undefined): string | undefined {
-  if (value === undefined || !/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value.trim())) {
-    return undefined;
-  }
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  const ms = value === undefined ? undefined : instantMs(value.trim());
+  return ms === undefined ? undefined : new Date(ms).toISOString();
 }
 
 /** The poll's fetch time floored to the feed cadence: the time of a reading the source does not date. */

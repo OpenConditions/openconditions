@@ -1,4 +1,5 @@
 import { stripXmlNamespace } from "@openconditions/datex2";
+import { instantMs } from "@openconditions/ingest-framework/importer";
 import { SaxesParser } from "saxes";
 
 export type XmlAttributes = Readonly<Record<string, string>>;
@@ -95,8 +96,7 @@ export function zonedTime(text: string | undefined): number | undefined {
     (zoneMinute || 0) > 59
   )
     return undefined;
-  const ms = Date.parse(text);
-  return Number.isFinite(ms) ? ms : undefined;
+  return instantMs(text);
 }
 
 /**

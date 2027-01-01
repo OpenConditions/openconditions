@@ -17,6 +17,7 @@ export type {
   SlotDescriptor,
   StateDescriptor,
 } from "@openconditions/importer-contract";
+export { instantMs } from "@openconditions/importer-contract";
 export * from "./attribution.js";
 export * from "./catalog/cells.js";
 export * from "./catalog/domain.js";
