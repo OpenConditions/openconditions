@@ -42,6 +42,19 @@ CREATE TABLE publication_guard.change (
   id bigint GENERATED ALWAYS AS IDENTITY, table_name text, operation text, source_id text,
   row_key text, shows text, problem text);
 
+-- The transaction that last wrote a source's version. A row's xmin does not say
+-- it: what is written after a savepoint carries an id of its own there.
+CREATE TABLE publication_guard.taken (source_id text PRIMARY KEY, by_xact xid8 NOT NULL);
+CREATE FUNCTION publication_guard.note_version() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO publication_guard.taken VALUES (NEW.source_id, pg_current_xact_id())
+    ON CONFLICT (source_id) DO UPDATE SET by_xact = excluded.by_xact;
+  RETURN NULL;
+END
+$$;
+CREATE TRIGGER guard_versions AFTER INSERT OR UPDATE ON conditions.source_publication
+  FOR EACH ROW EXECUTE FUNCTION publication_guard.note_version();
+
 -- What a reader sees of a row, without the reporter and apart from its deadline.
 CREATE FUNCTION publication_guard.shown(tab text, r jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE WHEN r IS NULL THEN NULL WHEN tab = 'observation_latest' THEN jsonb_build_object(
@@ -86,9 +99,9 @@ DECLARE
   problem text;
 BEGIN
   IF src IN ('@fused', '@fused-public') THEN RETURN NULL; END IF;
-  SELECT version, repair_floor, xmin::text AS xmin INTO p
-    FROM conditions.source_publication WHERE source_id = src;
-  taken := COALESCE(p.xmin = pg_current_xact_id()::xid::text, false);
+  SELECT version, repair_floor INTO p FROM conditions.source_publication WHERE source_id = src;
+  taken := EXISTS (SELECT 1 FROM publication_guard.taken t
+    WHERE t.source_id = src AND t.by_xact = pg_current_xact_id());
   shows := CASE
     WHEN TG_OP <> 'UPDATE' THEN 'change'
     WHEN publication_guard.shown(TG_TABLE_NAME, o) IS DISTINCT FROM publication_guard.shown(TG_TABLE_NAME, n)
