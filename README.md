@@ -16,7 +16,7 @@ Check `/sources` for the server's catalogue and `/coverage` for current data. Re
 
 ## Using OpenConditions with OpenMapX
 
-[Install the extension](docs/openmapx.md) to run local services or read public observations from another operator. Choose which feeds to poll before you start. The default local installation can contact publishers outside your map area.
+[Install the extension](docs/openmapx.md) to run local services or read public observations from another operator. A new installation contacts no publisher until you approve a feed on its administration page.
 
 ## Architecture
 
