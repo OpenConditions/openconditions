@@ -49,6 +49,23 @@ const held = async (id: string = ALFA, ctx = t.ctx) =>
 const approvalOf = async (id: string) => (await readApprovals(t.sql)).get(id)!;
 const revision = async () => (await t.operations.status()).revision;
 
+describe("revoking", () => {
+  it("an account nobody knows here is refused, and says where the names are", async () => {
+    t = await keyed();
+    for (const account of ["pt-keyd", "PT_KEYED key", ACCOUNT]) {
+      await expect(t.operations.revokeCredentials({ ...WHO, account })).rejects.toThrow(
+        /is known here: see instance credentials/,
+      );
+    }
+    expect(await revision()).toBe(1);
+    expect(await t.sql`SELECT 1 FROM conditions.provider_credential`).toHaveLength(0);
+    // An approved feed goes by it: another process may hold what this one does not see.
+    await t.approve(ALFA);
+    const { outcome } = await t.operations.revokeCredentials({ ...WHO, account: ACCOUNT });
+    expect(outcome).toBe("restricted");
+  });
+});
+
 describe("credentials entered here", () => {
   it("serve a provider that only a new release brings, with the image and the deployment as they were", async () => {
     t = await testInstance();

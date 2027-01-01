@@ -322,7 +322,9 @@ const GRANT_LOCK_MS = 2_000;
  * Takes an account's credentials and login away at once, whatever else is
  * broken: no catalogue is read and no process asked. Work under way with them can
  * send nothing more, and new work finds none. Values the deployment provisions are
- * refused as well, until it provisions others.
+ * refused as well, until it provisions others. An account of which nothing is
+ * held and by which no feed was ever approved is refused: whoever mistyped a name
+ * must not take the leaked one for revoked.
  */
 export async function revokeCredentials(
   ctx: CredentialContext & { sql: postgres.Sql },
@@ -335,6 +337,17 @@ export async function revokeCredentials(
   const decision = (await ctx.sql.begin(async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const set = (await readSets(tx, [account])).get(account);
+    const provisioned = deploymentSet(ctx.env, account);
+    const given = Object.keys(provisioned.values).length + provisioned.problems.length > 0;
+    const [used] = await tx<{ known: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM conditions.oauth_grant WHERE grant_key = ${account})
+          OR EXISTS (SELECT 1 FROM conditions.source_approval
+                      WHERE accounts @> ARRAY[${account}]::text[]) AS known`;
+    if (set === undefined && !given && used?.known !== true) {
+      throw new InvalidChange(
+        `nothing of an account "${account}" is known here: see instance credentials for the names`,
+      );
+    }
     const digest = digestOf(ctx, account, set);
     const { version } = await revokeSet(tx, account, digest);
     const stopped = await tx<{ source_id: string }[]>`
