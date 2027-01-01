@@ -19,6 +19,10 @@ catalogue:
   `de-autobahn-<road>-<service>-events`). `file` names the region file it is
   written in.
 
+## Source directory
+
+[`directory/review.json`](directory/review.json) decides which of these sources the public [source directory](../docs/source-directory.md) lists. Each one is under `include` or `withhold` by name, so a new feed stays out until someone decides. Entries under `include` can correct the name, publisher, coverage, evidence or access. `leads` and `unavailable` hold sources written down by hand, and `removed` keeps a source out for good. Run `pnpm gen:directory` after a change and read the diff. `pnpm check:directory` fails while a source is undecided or the page is out of date. Neither command contacts anyone or publishes the site.
+
 ## Regenerate
 
 ```bash

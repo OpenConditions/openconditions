@@ -103,6 +103,9 @@ jobs:
       - name: Importer contract up to date
         run: pnpm check:importer-contract
 
+      - name: Source directory up to date
+        run: pnpm check:directory
+
       - name: Credential guide up to date
         run: pnpm check-credentials
 
