@@ -274,15 +274,21 @@ describe("nightly static archive", () => {
       await erase("erased", "2026-09-07T09:00:00Z");
       expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);
 
-      // Nobody reads what was noted: one spoilt without a trace would be removed.
+      // Restoring size and mtime cannot transfer the receipt to different bytes.
       const pruned = await readFile(dated);
       const second = new Date("2026-09-07T10:00:00Z");
       await utimes(dated, second, second);
       expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
       await writeFile(dated, Buffer.alloc(pruned.length));
       await utimes(dated, second, second);
-      expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
-      expect(await readFile(dated)).toHaveLength(pruned.length);
+      const failed = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
+        await expect(stat(dated)).rejects.toThrow("ENOENT");
+        expect(await notedFiles()).toEqual([]);
+      } finally {
+        failed.mockRestore();
+      }
 
       await writeFile(dated, unpruned);
       expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);

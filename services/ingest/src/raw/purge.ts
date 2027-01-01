@@ -1,9 +1,9 @@
-import { access, readdir, rm } from "node:fs/promises";
+import { access, lstat, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { coreLog, type IngestRole } from "@openconditions/core/server";
-import { RAW_UNARCHIVED, RAW_UNKEPT, requestRawPurges } from "@openconditions/storage";
+import { RAW_SOURCES, RAW_UNARCHIVED, RAW_UNKEPT, requestRawPurges } from "@openconditions/storage";
 import type postgres from "postgres";
-import { clearingRaw } from "./keeping.js";
+import { clearingRaw, RETIRED_RAW } from "./keeping.js";
 
 /** A role's volume that may still hold raw files of a source. */
 export interface PendingPurge {
@@ -31,14 +31,16 @@ export async function pendingPurges(sql: postgres.Sql): Promise<PendingPurge[]> 
 }
 
 /** What the acquisition cache of a source is kept in, files half written included. */
-async function cacheFiles(dir: string, id: string): Promise<string[]> {
+async function cacheFiles(dir: string, id: string, keep: string | null): Promise<string[]> {
   const cache = `${id}.cache`;
+  const current = keep && `${cache}.${keep}`;
   const names = await readdir(join(dir, "acquisition")).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return [];
     throw err;
   });
   return names
     .filter((name) => name === cache || name.startsWith(`${cache}.`))
+    .filter((name) => !current || (name !== current && !name.startsWith(`${current}.`)))
     .map((name) => join(dir, "acquisition", name));
 }
 
@@ -51,23 +53,31 @@ async function cacheFiles(dir: string, id: string): Promise<string[]> {
  * confirms the volume clean, unless a poll that began before the request is still
  * open and could write once more; the next run looks again. A volume no process
  * mounts stays pending, and so does one that cannot be looked at: a failure is
- * logged and leaves the other sources to go on. Payloads left indexed once every
- * volume is clean lie nowhere and are marked evicted.
+ * logged and leaves the other sources to go on. Newly permitted captures
+ * live in a separate directory and keep their index entries.
  */
 export async function purgeForbiddenRaw(
   sql: postgres.Sql,
   opts: { dir: string; role: IngestRole; now: Date },
 ): Promise<PurgeResult> {
   await sql.begin((tx) => requestRawPurges(tx));
-  const forbidden = await sql<{ id: string; pending: boolean; cached: boolean }[]>`
-    SELECT s.id, NOT ${sql.unsafe(RAW_UNKEPT)} AS cached, EXISTS (SELECT 1 FROM conditions.raw_purge p
-                          WHERE p.source_id = s.id AND p.completed_at IS NULL) AS pending
-      FROM conditions.source s WHERE ${sql.unsafe(RAW_UNARCHIVED)} ORDER BY s.id`;
+  const sources = await sql<{ id: string; pending: boolean; cache: boolean }[]>`
+    SELECT s.id, p.source_id IS NOT NULL AS pending, ${sql.unsafe(RAW_UNKEPT)} AS cache
+      FROM ${sql.unsafe(RAW_SOURCES)} s
+      LEFT JOIN conditions.raw_purge p ON p.source_id = s.id
+        AND p.role = ${opts.role} AND p.completed_at IS NULL
+     WHERE p.source_id IS NOT NULL OR ${sql.unsafe(RAW_UNARCHIVED)} ORDER BY s.id`;
   const removed = new Map<string, number>();
-  for (const { id, pending, cached } of forbidden) {
+  for (const { id, pending, cache } of sources) {
     if (!DIRECTORY.test(id)) continue;
     try {
-      const n = await purgeSource(sql, id, pending, cached, opts);
+      if (
+        !pending &&
+        !(await exists(join(opts.dir, id))) &&
+        (!cache || (await cacheFiles(opts.dir, id, null)).length === 0)
+      )
+        continue;
+      const n = await purgeSource(sql, id, opts);
       if (n > 0) removed.set(id, n);
     } catch (err) {
       coreLog.error(`[raw] ${id}: what this volume holds of it could not be removed:`, err);
@@ -80,43 +90,60 @@ export async function purgeForbiddenRaw(
 async function purgeSource(
   sql: postgres.Sql,
   id: string,
-  pending: boolean,
-  cached: boolean,
   opts: { dir: string; role: IngestRole; now: Date },
 ): Promise<number> {
   const payloads = join(opts.dir, id);
-  if (
-    !pending &&
-    !(await exists(payloads)) &&
-    (cached || (await cacheFiles(opts.dir, id)).length === 0)
-  ) {
-    return 0;
-  }
   return sql.begin(async (tx) => {
     await clearingRaw(tx, id);
-    // A capture of one of these payloads waits here, then finds it evicted.
+    // Re-read under the writer lock. After a lift the new directory may
+    // already contain an identical hash, even for the same day and poll time.
+    const [cut] = await tx<
+      {
+        generation: string | null;
+        cache_generation: string | null;
+        pending: boolean;
+        archive: boolean;
+        cache: boolean;
+      }[]
+    >`
+      SELECT p.generation, p.cache_generation, p.source_id IS NOT NULL AND p.completed_at IS NULL AS pending,
+             ${tx.unsafe(RAW_UNARCHIVED)} AS archive, ${tx.unsafe(RAW_UNKEPT)} AS cache
+        FROM ${tx.unsafe(RAW_SOURCES)} s LEFT JOIN conditions.raw_purge p
+          ON p.source_id = s.id AND p.role = ${opts.role}
+       WHERE s.id = ${id}`;
+    if (!cut || (!cut.pending && !cut.archive)) return 0;
+    if (cut.pending && !(await exists(opts.dir)))
+      throw new Error(`there is no volume at ${opts.dir}`);
     const rows = await tx<{ hash: string; storage_key: string }[]>`
-        SELECT hash, storage_key FROM conditions.raw_payload
-         WHERE source_id = ${id} AND evicted_at IS NULL ORDER BY hash FOR UPDATE`;
+        SELECT hash, storage_key FROM conditions.raw_payload h
+         WHERE source_id = ${id} AND evicted_at IS NULL AND ${tx.unsafe(RETIRED_RAW)}
+         ORDER BY hash FOR UPDATE`;
     const here: string[] = [];
     for (const row of rows) {
       if (await exists(join(opts.dir, row.storage_key))) here.push(row.hash);
     }
-    if (rows.length > 0 && !(await exists(opts.dir))) {
-      throw new Error(`there is no ${opts.dir}, and the index names files of the source`);
+    if (cut.archive) {
+      await rm(payloads, { recursive: true, force: true });
+    } else if (await exists(payloads)) {
+      if (!(await lstat(payloads)).isDirectory())
+        throw new Error(`expected a directory at ${payloads}`);
+      for (const name of await readdir(payloads)) {
+        if (name !== cut.generation)
+          await rm(join(payloads, name), { recursive: true, force: true });
+      }
     }
-    await rm(payloads, { recursive: true, force: true });
-    if (!cached) {
-      for (const file of await cacheFiles(opts.dir, id)) await rm(file, { force: true });
+    if (cut.cache || cut.cache_generation) {
+      const files = await cacheFiles(opts.dir, id, cut.cache ? null : cut.cache_generation);
+      for (const file of files) await rm(file, { force: true });
     }
     await evict(tx, id, opts.now, here);
     await tx`
         UPDATE conditions.raw_purge p SET completed_at = ${opts.now}
          WHERE p.source_id = ${id} AND p.role = ${opts.role} AND p.completed_at IS NULL
-           AND p.include_cache = ${!cached}
+           AND p.generation = ${cut.generation}
            AND NOT EXISTS (SELECT 1 FROM conditions.source_poll_attempt a
                             WHERE a.source = p.source_id AND a.outcome = 'running'
-                              AND a.attempted_at <= p.requested_at)`;
+                              AND a.id <= p.through_attempt)`;
     await evictUnheld(tx, id, opts.now);
     return here.length;
   }) as Promise<number>;
@@ -146,11 +173,11 @@ const evict = (tx: postgres.TransactionSql, id: string, now: Date, hashes: reado
   tx`UPDATE conditions.raw_payload SET evicted_at = ${now}, pinned_reason = NULL
       WHERE source_id = ${id} AND hash = ANY(${[...hashes]}::text[]) AND evicted_at IS NULL`;
 
-/** With every volume confirmed clean, a payload still indexed has no file anywhere. */
+/** After every volume confirms, retire only index entries from before the cutoff. */
 const evictUnheld = (tx: postgres.TransactionSql, id: string, now: Date) =>
   tx`UPDATE conditions.raw_payload h SET evicted_at = ${now}, pinned_reason = NULL
       WHERE h.source_id = ${id} AND h.evicted_at IS NULL
-        AND EXISTS (SELECT 1 FROM conditions.raw_purge p WHERE p.source_id = h.source_id)
+        AND ${tx.unsafe(RETIRED_RAW)}
         AND NOT EXISTS (SELECT 1 FROM conditions.raw_purge p
                          WHERE p.source_id = h.source_id AND p.completed_at IS NULL)`;
 

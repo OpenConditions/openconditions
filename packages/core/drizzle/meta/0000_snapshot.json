@@ -1,9 +1,48 @@
 {
-  "id": "042cb3bc-87bb-42db-b128-0671bf836c26",
+  "id": "dde65a7c-e068-4131-ad29-67ef74465b39",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "conditions.checkpoint_purge": {
+      "name": "checkpoint_purge",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "checkpoint_purge_pkey": {
+          "name": "checkpoint_purge_pkey",
+          "columns": [
+            "source_id",
+            "scope"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "conditions.dispatch_reservation": {
       "name": "dispatch_reservation",
       "schema": "conditions",
@@ -439,6 +478,33 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "generation": {
+          "name": "generation",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "cache_generation": {
+          "name": "cache_generation",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "through_attempt": {
+          "name": "through_attempt",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "include_cache": {
           "name": "include_cache",
@@ -6999,6 +7065,55 @@
         "built_at": {
           "name": "built_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.archive_withdrawal": {
+      "name": "archive_withdrawal",
+      "schema": "conditions",
+      "columns": {
+        "generation": {
+          "name": "generation",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "byDefault",
+            "name": "archive_withdrawal_generation_seq",
+            "schema": "conditions",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "marker": {
+          "name": "marker",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "namespace": {
+          "name": "namespace",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         }

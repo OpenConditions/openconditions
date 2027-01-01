@@ -290,6 +290,8 @@ export function recordArchiveBuffer(
 
 /** The instant a file states its build began at, as `archive_file` notes it. */
 const BUILT_AT = "openconditions:built_at";
+/** Last withdrawal visible to the original build. Rewrites never advance it. */
+const GENERATION = "openconditions:archive_generation";
 
 const ROW_GROUP_SIZE = 1000;
 
@@ -299,6 +301,7 @@ async function writeArchiveRows(
   rows: AsyncIterable<Record<string, unknown>>,
   builtAt: string | undefined,
   writer: Writer,
+  generation?: string,
 ): Promise<void> {
   await parquetWriteRows({
     writer,
@@ -312,6 +315,7 @@ async function writeArchiveRows(
     kvMetadata: [
       GEO_METADATA,
       ...(builtAt === undefined ? [] : [{ key: BUILT_AT, value: builtAt }]),
+      ...(generation === undefined ? [] : [{ key: GENERATION, value: generation }]),
     ],
   });
 }
@@ -329,7 +333,7 @@ export async function writeRecordArchive(
   pages: AsyncIterable<readonly ArchivableRecord[]>,
   now: string,
   writer: Writer,
-  opts: ArchiveOptions = {},
+  opts: ArchiveOptions & { generation?: string } = {},
 ): Promise<void> {
   const columns = recordArchiveColumns(cls);
   async function* rows(): AsyncGenerator<Record<string, unknown>> {
@@ -339,7 +343,7 @@ export async function writeRecordArchive(
       }
     }
   }
-  await writeArchiveRows(cls, rows(), now, writer);
+  await writeArchiveRows(cls, rows(), now, writer, opts.generation);
 }
 
 /** The most rows a row group of an archive file read here may hold. */
@@ -438,12 +442,13 @@ export async function archiveBuiltAt(filePath: string): Promise<string | undefin
 export async function pruneRecordArchive(
   cls: RecordClass,
   filePath: string,
-  fate: (row: ArchiveRow) => ArchiveRowFate,
+  fate: (row: ArchiveRow, generation: string | undefined) => ArchiveRowFate,
   writer: () => Writer,
 ): Promise<number> {
   const file = await asyncBufferFromFile(filePath);
   // The geometry is copied as the WKB bytes it was written as.
   const metadata = await parquetMetadataAsync(file, { geoparquet: false });
+  const generation = metadata.key_value_metadata?.find(({ key }) => key === GENERATION)?.value;
   const total = Number(metadata.num_rows);
   const changes = new Map<number, Exclude<ArchiveRowFate, "keep">>();
   for (let start = 0; start < total; start += ROW_GROUP_SIZE) {
@@ -455,11 +460,14 @@ export async function pruneRecordArchive(
       rowEnd: Math.min(start + ROW_GROUP_SIZE, total),
     });
     for (const [i, row] of page.entries()) {
-      const decided = fate({
-        sourceId: row["source_id"] as string,
-        origin: row["origin"] as string,
-        record: row["record"] as string,
-      });
+      const decided = fate(
+        {
+          sourceId: row["source_id"] as string,
+          origin: row["origin"] as string,
+          record: row["record"] as string,
+        },
+        generation,
+      );
       if (decided !== "keep") changes.set(start + i, decided);
     }
   }
@@ -483,6 +491,6 @@ export async function pruneRecordArchive(
       }
     }
   }
-  await writeArchiveRows(cls, rows(), await archiveBuiltAt(filePath), writer());
+  await writeArchiveRows(cls, rows(), await archiveBuiltAt(filePath), writer(), generation);
   return changes.size;
 }

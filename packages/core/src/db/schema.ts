@@ -886,6 +886,20 @@ export const federationNonce = conditionsSchema.table(
 );
 
 /**
+ * Withdrawals that apply to earlier archives, including restored copies.
+ * Decisions serialize on the instance revision. An archive carries only the
+ * last opaque marker visible to its build. A sequence value could recur in
+ * a different history after a restore.
+ */
+export const archiveWithdrawal = conditionsSchema.table("archive_withdrawal", {
+  generation: bigint("generation", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+  marker: uuid("marker").notNull().defaultRandom(),
+  namespace: text("namespace").notNull(),
+  /** A record digest, `source` for all its records or `derived` for its derived records. */
+  target: text("target").notNull(),
+});
+
+/**
  * The archive files that were verified to be free of everything withdrawn, each
  * keyed by a digest of the file (its name, size and time) and of what had been
  * withdrawn by then, so a file is read again only once more is, or another took

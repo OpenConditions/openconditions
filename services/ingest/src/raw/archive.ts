@@ -7,10 +7,10 @@ import {
   type RawPayloadSink,
   type RawPayloadWriter,
 } from "@openconditions/ingest-framework";
-import { RAW_UNARCHIVED } from "@openconditions/storage";
+import { RAW_SOURCES, RAW_UNARCHIVED } from "@openconditions/storage";
 import type postgres from "postgres";
 import { permitHolds, type WorkPermit } from "../authority/permit.js";
-import { keepingRaw } from "./keeping.js";
+import { keepingRaw, RETIRED_RAW } from "./keeping.js";
 
 /** Where one raw payload came from and how long it may be kept. */
 export interface CaptureMeta {
@@ -62,9 +62,12 @@ export function createRawArchive(
   /** True when the payload is held and not evicted; then it is only counted as seen again. */
   async function seenAgain(meta: CaptureMeta, hash: string): Promise<boolean> {
     const rows = await sql`
-      UPDATE conditions.raw_payload
+      UPDATE conditions.raw_payload h
          SET last_seen_at = GREATEST(last_seen_at, ${meta.fetchedAt}), seen_count = seen_count + 1
        WHERE source_id = ${meta.sourceId} AND hash = ${hash} AND evicted_at IS NULL
+         AND NOT ${sql.unsafe(RETIRED_RAW)}
+         AND NOT EXISTS (SELECT 1 FROM ${sql.unsafe(RAW_SOURCES)} s
+                          WHERE s.id = h.source_id AND ${sql.unsafe(RAW_UNARCHIVED)})
          AND ${meta.permit === undefined ? sql`TRUE` : permitHolds(sql, meta.permit)}
        RETURNING hash`;
     return rows.length > 0;
@@ -77,27 +80,46 @@ export function createRawArchive(
   async function index(
     meta: CaptureMeta,
     digest: PayloadDigest,
-    stored: { storageKey: string; bytesStored: number },
+    stored: { storageKey: string; bytesStored: number; created: boolean },
   ) {
-    const kept = await sql`
+    const kept = await keepingRaw(
+      sql,
+      meta.sourceId,
+      async ({ generation }, tx) => {
+        if (generation && !stored.storageKey.startsWith(`${meta.sourceId}/${generation}/`))
+          return false;
+        const result = await tx`
       INSERT INTO conditions.raw_payload (source_id, hash, url_key, fetch_id, bytes_raw,
         bytes_stored, first_fetched_at, last_seen_at, seen_count, tier, storage_key)
       SELECT ${meta.sourceId}, ${digest.sha256}, ${digest.url}, ${meta.fetchId}::bigint,
         ${digest.bytes}::bigint, ${stored.bytesStored}::bigint, ${meta.fetchedAt}::timestamptz,
         ${meta.fetchedAt}::timestamptz, 1, ${meta.tier}, ${stored.storageKey}
-       WHERE ${meta.permit === undefined ? sql`TRUE` : permitHolds(sql, meta.permit)}
-         AND NOT EXISTS (SELECT 1 FROM conditions.source s
-                          WHERE s.id = ${meta.sourceId} AND ${sql.unsafe(RAW_UNARCHIVED)})
+       WHERE ${meta.permit === undefined ? tx`TRUE` : permitHolds(tx, meta.permit)}
       ON CONFLICT (source_id, hash) DO UPDATE SET
         storage_key = excluded.storage_key, bytes_stored = excluded.bytes_stored,
+        fetch_id = excluded.fetch_id, pinned_reason = NULL, base_hash = NULL,
         last_seen_at = excluded.last_seen_at, seen_count = raw_payload.seen_count + 1,
         tier = excluded.tier, evicted_at = NULL`;
-    if (kept.count === 0) await rm(join(opts.dir, stored.storageKey), { force: true });
+        return result.count > 0;
+      },
+      meta,
+    );
+    if (!kept && stored.created) await rm(join(opts.dir, stored.storageKey), { force: true });
   }
 
   /** Opens a writer, its staged file in place, while the source's raw files are kept at all. */
   const begin = (meta: CaptureMeta) =>
-    keepingRaw(sql, meta.sourceId, () => sink.begin({ ...meta, fetchId: String(meta.fetchId) }));
+    keepingRaw(
+      sql,
+      meta.sourceId,
+      ({ generation }) =>
+        sink.begin({
+          ...meta,
+          fetchId: String(meta.fetchId),
+          ...(generation ? { generation } : {}),
+        }),
+      meta,
+    );
 
   const logFailure = (meta: CaptureMeta, err: unknown) =>
     coreLog.warn(

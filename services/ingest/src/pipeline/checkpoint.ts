@@ -21,11 +21,17 @@ export async function readCheckpoint(
       revision: string;
       as_of: Date;
       coverage: Record<string, unknown>;
-      data: Buffer;
+      data: Buffer | null;
     }[]
-  >`SELECT version, revision::text, as_of, coverage, data FROM conditions.importer_checkpoint
-     WHERE source_id = ${sourceId} AND scope = ${scope}`;
-  return row && { ...row, asOf: new Date(row.as_of).toISOString() };
+  >`SELECT c.version, c.revision::text, c.as_of, c.coverage,
+           CASE WHEN p.revision IS NULL THEN c.data END AS data
+      FROM conditions.importer_checkpoint c
+      LEFT JOIN conditions.checkpoint_purge p USING (source_id, scope, revision)
+     WHERE c.source_id = ${sourceId} AND c.scope = ${scope}`;
+  if (!row) return undefined;
+  if (row.data === null)
+    throw new Error(`${sourceId}: checkpoint documents are waiting for removal`);
+  return { ...row, data: row.data, asOf: new Date(row.as_of).toISOString() };
 }
 
 /** The poll's state is no longer the source's: another publication replaced it meanwhile. */

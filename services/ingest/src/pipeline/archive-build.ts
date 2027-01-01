@@ -8,7 +8,7 @@ import {
 } from "@openconditions/core";
 import {
   coreLog,
-  type Erasures,
+  Erasures,
   scanLatestObservations,
   scanRecords,
   standingErasures,
@@ -29,6 +29,7 @@ import { runner } from "../query-runner.js";
 import {
   ARCHIVE_CLASSES,
   alignLatest,
+  archiveState,
   archiveStates,
   datedName,
   exclusively,
@@ -107,6 +108,7 @@ interface Withdrawn {
   /** All of it in one digest, which any withdrawal changes, and the end of one; undefined for nothing. */
   digest: string | undefined;
   erasures: Erasures;
+  history: readonly { namespace: string; target: string; marker: string }[];
   /** The sources withheld from copies, and those of which only what was derived is. */
   sources: ReadonlySet<string>;
   derived: ReadonlySet<string>;
@@ -135,23 +137,57 @@ async function withdrawnNow(sql: Sql): Promise<Withdrawn> {
           key: `${derived ? "derived" : "source"} ${id} ${since.toISOString()}`,
         },
   );
-  const keys = [...erasures.keys, ...sources.map(({ key }) => key)];
+  const history = await sql<{ namespace: string; target: string; marker: string }[]>`
+    SELECT namespace, target, marker FROM conditions.archive_withdrawal ORDER BY generation`;
+  const keys = [
+    ...erasures.keys,
+    ...sources.map(({ key }) => key),
+    ...history.map(({ namespace, target, marker }) => `${namespace} ${target} ${marker}`),
+  ];
   return {
     digest: keys.length === 0 ? undefined : sha256Hex(keys.sort().join("\n")),
     erasures,
+    history,
     sources: new Set(sources.filter((s) => !s.derived).map((s) => s.id)),
     derived: new Set(sources.filter((s) => s.derived).map((s) => s.id)),
   };
 }
 
-/** What becomes of a row of a kept file: what was withdrawn goes, and so does a reference to what was erased. */
-function fateOf({ erasures, sources, derived }: Withdrawn): (row: ArchiveRow) => ArchiveRowFate {
-  return ({ sourceId, origin, record: json }) => {
-    if (sources.has(sourceId) || (origin === "derived" && derived.has(sourceId))) return "drop";
-    if (!erasures.mayConcern(json)) return "keep";
+/**
+ * A dated file remains subject to each withdrawal since it was built, even
+ * after a lift. A build before the first withdrawal has no generation. Its
+ * date, file times and the clocks of the polls are not evidence of permission.
+ */
+function fateOf({ erasures, sources, derived, history }: Withdrawn) {
+  let previous: string | undefined;
+  let older: Erasures | undefined;
+  const all = new Set<string>();
+  const products = new Set<string>();
+  return (
+    { sourceId, origin, record: json }: ArchiveRow,
+    generation: string | undefined,
+  ): ArchiveRowFate => {
+    if (!older || generation !== previous) {
+      previous = generation;
+      // Unknown markers (for example after restoring a different backup)
+      // provide no proof. Check the entire history in that case.
+      const cutoff = history.findIndex((entry) => entry.marker === generation);
+      all.clear();
+      products.clear();
+      const records = [];
+      for (const entry of history.slice(cutoff + 1)) {
+        if (entry.target === "source") all.add(entry.namespace);
+        else if (entry.target === "derived") products.add(entry.namespace);
+        else records.push({ namespace: entry.namespace, digest: entry.target, statement: null });
+      }
+      older = new Erasures(records);
+    }
+    if (sources.has(sourceId) || all.has(sourceId)) return "drop";
+    if (origin === "derived" && (derived.has(sourceId) || products.has(sourceId))) return "drop";
+    if (!erasures.mayConcern(json) && !older.mayConcern(json)) return "keep";
     const record = JSON.parse(json) as ArchivableRecord;
-    if (erasures.concern(record)) return "drop";
-    const bare = erasures.withoutRelations(record);
+    if (erasures.concern(record) || older.concern(record)) return "drop";
+    const bare = older.withoutRelations(erasures.withoutRelations(record));
     return bare === record ? "keep" : { ...bare, contentHash: contentHash(bare) };
   };
 }
@@ -177,7 +213,7 @@ export function pruneWithdrawnArchives(sql: Sql, dir: string): Promise<number> {
 
 /** The files of a build, which hold nothing that was withdrawn at `restrictedRevision`. */
 interface Built {
-  names: readonly string[];
+  states: readonly string[];
   restrictedRevision: number;
 }
 
@@ -195,12 +231,12 @@ async function reconcileArchives(sql: Sql, dir: string, built?: Built): Promise<
         ),
       );
       const states = await archiveStates(dir);
-      const clean = built?.restrictedRevision === restrictedRevision ? built.names : [];
+      const clean = built?.restrictedRevision === restrictedRevision ? built.states : [];
       const freed = await freeArchives(
         dir,
         fateOf(withdrawn),
         (names) =>
-          names.some((name) => clean.includes(name)) ||
+          names.some((name) => clean.includes(states.get(name) ?? "")) ||
           names.every((name) => noted.has(noteOf(states.get(name)))),
       );
       rows += freed.rows;
@@ -405,12 +441,18 @@ async function buildCurrent(
         // Nothing stored is erased, but the files are what leaves here: they are held to it again.
         const erasures = await standingErasures(tx);
         const erased = (record: ArchivableRecord) => erasures.concern(record);
+        const [cut] = await tx<{ marker: string }[]>`
+          SELECT marker FROM conditions.archive_withdrawal ORDER BY generation DESC LIMIT 1`;
         for (const cls of ARCHIVE_CLASSES) {
           const fileName = datedName(cls, now.slice(0, 10));
           const temp = temporaryName(path.join(dir, fileName));
           temporary.push(temp);
           const pages = pagesOf(tx, cls, registry);
-          await writeRecordArchive(cls, pages, now, fileWriter(temp), { ...opts, erased });
+          await writeRecordArchive(cls, pages, now, fileWriter(temp), {
+            ...opts,
+            erased,
+            ...(cut && { generation: cut.marker }),
+          });
           await settle(temp);
           const { size } = await stat(temp);
           const sha256 = await sha256Of(temp);
@@ -424,7 +466,8 @@ async function buildCurrent(
           { path: path.join(dir, fileName), bytes },
         ]),
       ) as ArchiveBuildResult;
-      return { result, built: { names: files.map((f) => f.fileName), restrictedRevision } };
+      const states = await Promise.all(files.map((file) => archiveState(dir, file.fileName)));
+      return { result, built: { states, restrictedRevision } };
     } catch (err) {
       await Promise.all(temporary.map((t) => rm(t, { force: true }).catch(() => {})));
       if (!(err instanceof ArchiveOutdated) || attempt === BUILD_ATTEMPTS) throw err;

@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LookupFn } from "@openconditions/ingest-framework";
+import { eraseRecord, liftRecord } from "@openconditions/storage";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runRawCommand } from "../ops/raw.js";
@@ -10,6 +11,7 @@ import { createRawArchive } from "../raw/archive.js";
 import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
+import { registry } from "./helpers/situations.js";
 
 const NDW = readFileSync(
   path.resolve(
@@ -104,6 +106,26 @@ describe("raw replay", () => {
       created: [],
       gone: [],
     });
+  });
+
+  it("cannot replay an old payload after a lift while the file awaits removal", async () => {
+    const [row] = await sql<
+      { id: string }[]
+    >`SELECT id FROM conditions.situation ORDER BY id LIMIT 1`;
+    if (!row) throw new Error("expected situation row");
+    await eraseRecord(
+      sql,
+      { class: "situation", id: row.id },
+      {
+        registry,
+        instanceId: "test.local",
+        now: new Date().toISOString(),
+      },
+    );
+    await liftRecord(sql, row.id);
+    const [poll] = (await replayRaw(sql, { feed: ndw, from: FROM, dir })).polls;
+    expect(poll?.unavailable).toHaveLength(1);
+    expect(poll?.same).toBe(0);
   });
 
   it("names a situation the current parser reads differently from what was stored", async () => {

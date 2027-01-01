@@ -68,7 +68,7 @@ beforeEach(async () => {
     conditions.situation_effect, conditions.federation_outbox, conditions.federation_subscription,
     conditions.raw_payload, conditions.raw_purge, conditions.archive_file,
     conditions.jma_download, conditions.bulletin_message, conditions.importer_checkpoint,
-    conditions.archive_erasure, conditions.source_poll_attempt, conditions.ingest_role_lease CASCADE`;
+    conditions.archive_withdrawal, conditions.archive_erasure, conditions.source_poll_attempt, conditions.ingest_role_lease CASCADE`;
   await sealInstanceId(sql, INSTANCE);
   await sql`
     INSERT INTO conditions.federation_subscription
@@ -481,6 +481,29 @@ describe("raw files that may be kept no longer", () => {
 
 describe("an archive built around a restriction", () => {
   const files = async (dir: string) => (await readdir(dir)).filter((f) => f.endsWith(".parquet"));
+
+  it("applies a lifted source restriction to prior files only", async () => {
+    await published();
+    const dir = await mkdtemp(join(tmpdir(), "oc-archive-"));
+    const { readRecordArchive } = await import("@openconditions/publishers");
+    const sources = async (night: string) => {
+      const result: string[] = [];
+      for await (const page of readRecordArchive(join(dir, `archive-situation-${night}.parquet`))) {
+        result.push(...page.map((r) => (r["provenance"] as { sourceId: string }).sourceId));
+      }
+      return result.sort();
+    };
+    try {
+      await buildDailyArchive(sql, { outputDir: dir, now: () => new Date("2026-12-30T03:30:00Z") });
+      await start({ [FEED]: { approve: false } }, stating({ redistribution: false }));
+      await start({ [FEED]: { retained: true } });
+      await buildDailyArchive(sql, { outputDir: dir, now: () => new Date("2026-12-31T03:30:00Z") });
+      expect(await sources("2026-12-30")).toEqual([OTHER]);
+      expect(await sources("2026-12-31")).toEqual([FEED, OTHER]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it("is not put in place with what was withdrawn meanwhile, and loses it from kept files", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oc-archive-"));

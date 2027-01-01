@@ -66,8 +66,12 @@ export async function recordErasure(
 /** Ends the operator's erasure of a record; says whether there was one. */
 export async function liftErasure(db: Db, recordId: string): Promise<boolean> {
   const lifted = await db`
-    DELETE FROM conditions.federation_tombstone
-     WHERE record_id_hash = ${sha256Hex(recordId)} AND peer_instance_id = ''`;
+    WITH lifted AS (
+      DELETE FROM conditions.federation_tombstone
+       WHERE record_id_hash = ${sha256Hex(recordId)} AND peer_instance_id = ''
+       RETURNING namespace, record_id_hash)
+    INSERT INTO conditions.archive_withdrawal (namespace, target)
+    SELECT namespace, record_id_hash FROM lifted`;
   return lifted.count > 0;
 }
 

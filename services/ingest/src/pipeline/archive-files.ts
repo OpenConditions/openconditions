@@ -121,6 +121,12 @@ export interface FreedFiles {
   whole: boolean;
 }
 
+/** A replacement, an in-place restore or a changed set of links invalidates the receipt. */
+export async function archiveState(dir: string, name: string): Promise<string> {
+  const { dev, ino, size, mtimeNs, ctimeNs } = await stat(path.join(dir, name), { bigint: true });
+  return `${name} ${dev} ${ino} ${size} ${mtimeNs} ${ctimeNs}`;
+}
+
 /**
  * Each archive file in `dir` by its name, with what tells its contents from any
  * it had under that name before: a file put back from a backup is another one.
@@ -128,8 +134,7 @@ export interface FreedFiles {
 export async function archiveStates(dir: string): Promise<Map<string, string>> {
   const states = new Map<string, string>();
   for (const { name } of await archiveNames(dir)) {
-    const { size, mtimeMs } = await stat(path.join(dir, name));
-    states.set(name, `${name} ${size} ${mtimeMs}`);
+    states.set(name, await archiveState(dir, name));
   }
   return states;
 }
@@ -143,7 +148,7 @@ export async function archiveStates(dir: string): Promise<Map<string, string>> {
  */
 export async function freeArchives(
   dir: string,
-  fate: (row: ArchiveRow) => ArchiveRowFate,
+  fate: (row: ArchiveRow, generation: string | undefined) => ArchiveRowFate,
   free: (names: readonly string[]) => boolean,
 ): Promise<FreedFiles> {
   const files = new Map<string, { cls: RecordClass; names: string[] }>();
@@ -168,6 +173,11 @@ export async function freeArchives(
       if (left !== 0) throw new Error("a rewritten archive could not be verified");
       await settle(temp);
       await rename(temp, file);
+      // A restore may give the same inode several dated names. alignLatest
+      // only repairs the stable alias, so replace every dated link here.
+      for (const other of names.slice(1)) {
+        if (path.basename(other) !== latestName(cls)) await nameAs(file, other);
+      }
       freed.rows += rows;
       coreLog.info(`[archive] took ${rows} withdrawn record(s) out of ${file}`);
     } catch (err) {
