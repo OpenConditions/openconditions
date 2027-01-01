@@ -16,7 +16,20 @@ it("logs the operation, who asked as recorded and the outcome, and never an addr
   for (const level of ["info", "log", "warn", "error"] as const) {
     vi.spyOn(console, level).mockImplementation((...said) => void lines.push(said.join(" ")));
   }
-  const pause = vi.fn(async () => ({ outcome: "applied" }));
+  const pause = vi.fn(
+    async (_ids: string[], { actor, reason }: { actor: string; reason: string }) => ({
+      id: 1,
+      at: "2026-12-31T00:00:00.000Z",
+      actor,
+      reason,
+      action: "configure",
+      baseRevision: 1,
+      revision: 2,
+      outcome: "committed",
+      review: {},
+      result: {},
+    }),
+  );
   app = createAdminServer({
     operations: { pause } as unknown as InstanceOperations,
     instanceId: "test.example.org",
