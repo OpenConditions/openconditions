@@ -87,7 +87,7 @@ The feed keeps selected structured fields and sets `rawRetention: "none"`. Neith
 
 A site can appear without individual charge points. To publish those components, the distinct charge point IDs must match the stated count and have unambiguous owners. A facility's energy use in kWh cannot supply a power rating in kW. Identical versions can coexist. Conflicting facility data rejects the download.
 
-The WFS server can change during paging. Ingest checks counts before and after the daily download but cannot detect every concurrent edit. Missing facilities retain their earlier records until the earlier of two days or the administrative validity end. If a retained site still claims a charge point ID, check `lastRejected` and `lastError`. The new claimant waits until the previous owner expires or returns in a poll. If every facility conflicts, the poll fails.
+The WFS server can change during paging. Ingest checks counts before and after the daily download but cannot detect every concurrent edit. Missing facilities retain their earlier records until the earlier of two days or the administrative validity end. If a retained site still claims a charge point ID, check `lastRejected` and, with the operator token, `lastError`. The new claimant waits until the previous owner expires or returns in a poll. If every facility conflicts, the poll fails.
 
 Keep the linked `@geodanmark` credit, normalization notice and [CC BY 4.0 licence](https://www.geodanmark.dk/home/vejledninger/vilkaar-for-data-anvendelse/). For Italy, see [PUN charging inventory](pun-qualification.md).
 

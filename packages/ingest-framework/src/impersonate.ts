@@ -7,7 +7,9 @@
  * cap on the body.
  */
 
+import { hostOfUrl } from "./addresses.js";
 import {
+  allowedHostsFrom,
   assertPublicUrl,
   BODY_HEADERS,
   CROSS_HOST_HEADERS,
@@ -154,22 +156,24 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
         throw new Error("an impersonated request carries a text or form body only");
       }
       const client = options.client ?? (await defaultClient());
+      let redirectedBy: string | undefined;
 
       for (let hop = 0; hop <= guard.maxRedirects; hop++) {
-        assertPublicUrl(url, guard.allowedHosts);
+        const allowedHosts = allowedHostsFrom(redirectedBy, guard.allowedHosts);
+        assertPublicUrl(url, allowedHosts);
         assertProviderMethod(url, init);
         const parsed = new URL(url);
         if (parsed.protocol !== "https:") {
           throw new Error("Impersonated requests must use https");
         }
-        const host = parsed.hostname.replace(/^\[|\]$/g, "");
+        const host = hostOfUrl(parsed);
         // Residual risk: impit resolves the name again when it connects and
         // cannot be pinned to these addresses, so a short-TTL name could pass
         // this check and then resolve to a private address. The undici guard
         // closes that window; this path cannot.
         await withinDeadline(
           resolvePublicIps(host, options.lookup, {
-            allowPrivate: guard.allowedHosts?.has(host.toLowerCase()) ?? false,
+            allowPrivate: allowedHosts?.has(host) ?? false,
           }),
           signal,
         );
@@ -213,6 +217,7 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
             );
           }
           url = next.toString();
+          redirectedBy = host;
           continue;
         }
 

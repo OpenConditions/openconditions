@@ -33,7 +33,7 @@
  * good.
  */
 
-import { assertPublicUrl } from "@openconditions/ingest-framework";
+import { assertPublicUrl, hostOfUrl } from "@openconditions/ingest-framework";
 import { RECORD_CLASSES } from "@openconditions/model";
 import type postgres from "postgres";
 import { EVIDENCE_TIERS } from "./contract/selection.js";
@@ -317,11 +317,6 @@ export interface InboxHosts {
   actorUrl?: string;
 }
 
-/** A URL's host as the egress guard compares it: lower case, IPv6 unbracketed. */
-function hostOf(url: URL): string {
-  return url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
-}
-
 /** Rejects a non-public or non-https inbox target (the webhook POST egress
  *  re-guards through guardedFetch, but the target is refused up front too). */
 function assertInboxUrl(inboxUrl: string, inboxHosts?: InboxHosts): void {
@@ -331,14 +326,14 @@ function assertInboxUrl(inboxUrl: string, inboxHosts?: InboxHosts): void {
   } catch {
     throw new SubscriptionValidationError("inbox-not-public", "inboxUrl is not a valid URL");
   }
-  const host = hostOf(parsed);
+  const host = hostOfUrl(parsed);
   const actorUrl = inboxHosts?.actorUrl;
   const allowed = inboxHosts?.allowedHosts.has(host) ?? false;
   const own =
     allowed &&
     actorUrl !== undefined &&
     URL.canParse(actorUrl) &&
-    hostOf(new URL(actorUrl)) === host;
+    hostOfUrl(new URL(actorUrl)) === host;
   if (allowed && !own) {
     throw new SubscriptionValidationError(
       "inbox-not-public",

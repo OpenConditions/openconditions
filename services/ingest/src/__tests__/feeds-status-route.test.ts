@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AcquisitionPlan } from "../acquisition/plan.js";
+import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
 import type { BindingMetricsReader } from "../pipeline/binding-metrics.js";
 import type { SourceStatusReader } from "../pipeline/source-status.js";
@@ -124,6 +125,48 @@ describe("GET /feeds/status", () => {
       expect(res.json()).toMatchObject({ instanceId: "conditions.example.org" });
     } finally {
       await named.close();
+    }
+  });
+
+  it("tells operators alone why a poll failed", async () => {
+    const token = "x".repeat(32);
+    const failing = Fastify();
+    registerScope(failing, token);
+    const why = "Hostname cache.internal resolves to a private IP";
+    const at = "2026-07-01T00:05:00.000Z";
+    const memory = new FeedStatusStore();
+    memory.recordError("nl-ndw-events", at, why);
+    const failed = { source: "us-oh-ohgo-flow", publicationRevision: 0, consecutiveFailures: 2 };
+    registerFeedStatusRoute(
+      failing,
+      memory,
+      REPO_CATALOG,
+      async () => new Map(),
+      async () =>
+        new Map([
+          [
+            "us-oh-ohgo-flow",
+            { ...failed, lastOutcome: "failed" as const, lastError: why, lastErrorAt: at },
+          ],
+        ]),
+    );
+    try {
+      const ask = async (headers: Record<string, string>) => {
+        const res = await failing.inject({ url: "/feeds/status", headers });
+        const { feeds } = res.json() as { feeds: Record<string, unknown>[] };
+        return ["nl-ndw-events", "us-oh-ohgo-flow"].map((id) =>
+          feeds.find((feed) => feed["id"] === id),
+        );
+      };
+      for (const feed of await ask({})) {
+        expect(feed).toMatchObject({ lastErrorAt: at });
+        expect(feed).not.toHaveProperty("lastError");
+      }
+      for (const feed of await ask({ authorization: `Bearer ${token}` })) {
+        expect(feed).toMatchObject({ lastErrorAt: at, lastError: why });
+      }
+    } finally {
+      await failing.close();
     }
   });
 

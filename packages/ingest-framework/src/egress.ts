@@ -8,34 +8,22 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createGunzip } from "node:zlib";
 import { Agent, fetch as undiciFetch } from "undici";
+import { hostOfUrl, isAddress, isGlobalAddress } from "./addresses.js";
 import { envInt } from "./env-number.js";
 import { GUNZIP_CHUNK_BYTES } from "./held.js";
 import { assertProviderMethod } from "./provider-policy.js";
 import { redactUrl as redact } from "./redact.js";
 
-const PRIVATE_HOST_RANGES: RegExp[] = [
-  /^127\./,
-  /^10\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^192\.168\./,
-  /^169\.254\./, // link-local incl. the 169.254.169.254 cloud-metadata IP
-  /^0\./,
-  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // 100.64.0.0/10 (CGNAT)
-  /^::1$/,
-  /^f[cd]/, // fc00::/7 unique-local
-  /^fe[89ab]/i, // fe80::/10 link-local (2nd byte 0x80-0xbf: fe8/fe9/fea/feb)
-];
-
 /**
- * Throws unless `url` is a public http(s) URL. Rejects non-http(s) schemes,
- * `localhost`, and any host matching the private/loopback/link-local/CGNAT/ULA
- * denylist. Textual only — DNS resolution is checked separately by
- * {@link assertResolvesToPublicIp} to close the rebinding window.
+ * Throws unless `url` is http(s) and leads to a public host: an address in it is
+ * judged by {@link isGlobalAddress}, and a name must not be one of this machine.
+ * What a name resolves to is checked by {@link resolvePublicIps} before a
+ * connection is made.
  *
  * `allowedHosts` is an operator-configured set of trusted internal hostnames
- * (e.g. a self-hosted Overpass on the compose network) that bypass the
- * private-range denylist — the scheme check always applies. Empty by default,
- * so the guard is strict unless an operator explicitly opts a host in.
+ * (e.g. a self-hosted Overpass on the compose network) that may be private: the
+ * scheme check always applies. Empty by default, so the guard is strict unless
+ * an operator explicitly opts a host in.
  */
 export function assertPublicUrl(url: string, allowedHosts?: ReadonlySet<string>): void {
   let parsed: URL;
@@ -47,10 +35,10 @@ export function assertPublicUrl(url: string, allowedHosts?: ReadonlySet<string>)
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("Only HTTP(S) URLs are allowed");
   }
-  const raw = parsed.hostname;
-  const host = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1) : raw;
-  if (allowedHosts?.has(host.toLowerCase())) return;
-  if (host === "localhost" || host === "" || PRIVATE_HOST_RANGES.some((re) => re.test(host))) {
+  const host = hostOfUrl(parsed);
+  if (allowedHosts?.has(host)) return;
+  const local = /(^|\.)localhost\.?$/.test(host);
+  if (host === "" || local || (isAddress(host) && !isGlobalAddress(host))) {
     throw new Error("URLs targeting internal/private addresses are not allowed");
   }
 }
@@ -65,45 +53,17 @@ export function isPublicUrl(url: string): boolean {
   }
 }
 
-const PRIVATE_IPV4_RANGES: Array<[number, number]> = [
-  [0x00000000, 0x00ffffff], // 0.0.0.0/8
-  [0x0a000000, 0x0affffff], // 10.0.0.0/8
-  [0x7f000000, 0x7fffffff], // 127.0.0.0/8
-  [0xa9fe0000, 0xa9feffff], // 169.254.0.0/16 link-local
-  [0xac100000, 0xac1fffff], // 172.16.0.0/12
-  [0xc0a80000, 0xc0a8ffff], // 192.168.0.0/16
-  [0xe0000000, 0xffffffff], // 224.0.0.0/4 + 240.0.0.0/4 (multicast, reserved)
-  [0x64400000, 0x647fffff], // 100.64.0.0/10 (CGNAT)
-];
-
-function ipv4ToInt(ip: string): number | null {
-  const parts = ip.split(".");
-  if (parts.length !== 4) return null;
-  let out = 0;
-  for (const part of parts) {
-    const n = Number(part);
-    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
-    out = out * 256 + n;
-  }
-  return out >>> 0;
-}
-
-function isPrivateIpv4(address: number): boolean {
-  return PRIVATE_IPV4_RANGES.some(([lo, hi]) => address >= lo && address <= hi);
-}
-
-function isPrivateIpv6(address: string): boolean {
-  const lower = address.toLowerCase();
-  if (lower === "::1" || lower === "::") return true;
-  // fe80::/10 link-local: 2nd byte 0x80-0xbf, i.e. fe8/fe9/fea/feb.
-  if (/^fe[89ab]/.test(lower)) return true;
-  if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
-  const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped?.[1] !== undefined) {
-    const ip = ipv4ToInt(mapped[1]);
-    if (ip !== null && isPrivateIpv4(ip)) return true;
-  }
-  return false;
+/**
+ * The private hosts a request may still go to on its way from `from`, the host
+ * whose redirect it follows: that one only. The operator allows a private host
+ * for what is configured to go there, not for where a publisher sends it.
+ */
+export function allowedHostsFrom(
+  from: string | undefined,
+  allowedHosts: ReadonlySet<string> | undefined,
+): ReadonlySet<string> | undefined {
+  if (from === undefined || allowedHosts === undefined) return allowedHosts;
+  return allowedHosts.has(from) ? new Set([from]) : undefined;
 }
 
 export type LookupAddress = { address: string; family: number };
@@ -116,8 +76,8 @@ const defaultLookup: LookupFn = (hostname, opts) =>
   dnsLookup(hostname, opts) as Promise<LookupAddress[]>;
 
 /**
- * Resolves `hostname`, validates every returned address (rejecting private,
- * loopback, link-local, CGNAT, reserved, and IPv6 ULA/link-local), and RETURNS
+ * Resolves `hostname`, validates every returned address by
+ * {@link isGlobalAddress}, and RETURNS
  * the validated addresses so the caller can PIN the connection to one of them —
  * closing the DNS-rebinding TOCTOU where a second, independent resolution inside
  * the network stack could land the socket on a private address the check never
@@ -137,17 +97,8 @@ export async function resolvePublicIps(
   // private-IP rejection. Trust is explicit and host-scoped, so there is no
   // rebinding gap: we allow the private address AND dial exactly it.
   if (opts.allowPrivate) return addresses;
-  for (const { address, family } of addresses) {
-    if (family === 4) {
-      const int = ipv4ToInt(address);
-      if (int === null || isPrivateIpv4(int)) {
-        throw new Error(`Hostname ${hostname} resolves to private IP ${address}`);
-      }
-    } else if (family === 6) {
-      if (isPrivateIpv6(address)) {
-        throw new Error(`Hostname ${hostname} resolves to private IP ${address}`);
-      }
-    }
+  if (!addresses.every(({ address }) => isGlobalAddress(address))) {
+    throw new Error(`Hostname ${hostname} resolves to a private IP`);
   }
   return addresses;
 }
@@ -200,8 +151,8 @@ export interface FetchGuardOptions {
   /**
    * Operator-configured trusted internal hostnames (lowercased) that bypass the
    * private-IP rejection — every other check (scheme, redirect re-validation,
-   * size/timeout caps) still applies, and a redirect to a NON-allowed host is
-   * still rejected. Undefined/empty keeps the guard strict.
+   * size/timeout caps) still applies, and a redirect reaches one from that host
+   * itself only. Undefined/empty keeps the guard strict.
    */
   allowedHosts?: ReadonlySet<string>;
 }
@@ -404,6 +355,7 @@ export function guardedFetch(
     const startUrl = urlOf(input);
     let currentUrl = startUrl;
     let currentInit: RequestInit = { ...(init ?? {}) };
+    let redirectedBy: string | undefined;
 
     const controller = new AbortController();
     const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -433,22 +385,18 @@ export function guardedFetch(
     try {
       signal.throwIfAborted();
       for (let hop = 0; hop <= opts.maxRedirects; hop++) {
-        assertPublicUrl(currentUrl, opts.allowedHosts);
+        const allowedHosts = allowedHostsFrom(redirectedBy, opts.allowedHosts);
+        assertPublicUrl(currentUrl, allowedHosts);
         assertProviderMethod(currentUrl, currentInit);
         const destination = new URL(currentUrl);
-        const rawHost = destination.hostname;
-        // `URL.hostname` keeps the brackets on an IPv6 literal (e.g. "[::1]"),
-        // which dns.lookup cannot parse; strip them for the DNS check, mirroring
-        // the bracket-strip assertPublicUrl already does.
-        const host =
-          rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+        const host = hostOfUrl(destination);
         // A grant admits direct queries only. Never extend it to an entire
         // hostname or a redirect target.
         const grantedQuery =
           hop === 0 &&
           currentInit.method === "POST" &&
           opts.osmQueryInterpreters?.has(destination.href) === true;
-        const allowPrivate = grantedQuery || (opts.allowedHosts?.has(host.toLowerCase()) ?? false);
+        const allowPrivate = grantedQuery || (allowedHosts?.has(host) ?? false);
         const addrs = await withinDeadline(
           resolvePublicIps(host, lookup, { allowPrivate }),
           signal,
@@ -502,9 +450,6 @@ export function guardedFetch(
             throw new Error(`redirect ${res.status} without Location from ${redact(currentUrl)}`);
           }
           const next = new URL(location, currentUrl).toString();
-          // Re-validate the hop before the next iteration checks DNS. The allowlist
-          // is passed too, so a redirect to a NON-allowed private host is still rejected.
-          assertPublicUrl(next, opts.allowedHosts);
           // As fetch does: a 303 becomes a GET without the body, and so does a
           // 301 or 302 after a POST; 307/308 preserve method + body.
           const method = (currentInit.method ?? "GET").toUpperCase();
@@ -534,6 +479,7 @@ export function guardedFetch(
             currentInit = { ...currentInit, headers: new Headers(kept) };
           }
           currentUrl = next;
+          redirectedBy = host;
           continue;
         }
 

@@ -110,7 +110,7 @@ curl -fsS "$base/feeds/status" | jq '
   .feeds[] | select(.id == "fi-digitraffic-events" or .id == "fi-fintraffic-flow") |
   {id, parentSourceId, acquisition, disabledReason, worker, missingCredentials, cadenceSec,
    lastAttemptAt, lastNetworkSuccessAt, lastPublicationAt, freshnessDeadline,
-   lastOutcome, lastRejected, lastSkipped, lastError}'
+   lastOutcome, lastRejected, lastSkipped, lastErrorAt}'
 curl -fsS "$base/situations?source=fi-digitraffic-events&limit=1" | jq '.records'
 curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.speed&limit=1" |
   jq '.records'
@@ -118,7 +118,7 @@ curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.
 
 `acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. A `lastOutcome` of `held` means that the instance [has no room](capacity.md#when-space-runs-out). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingCredentials` describes the primary.
 
-With the operator token, each selected feed also has a `review` with its terms and requests, the code of the review it needs and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` names the feeds that wait for your review and `selection.blocked` the ones that stand still. Approve them with the [`instance` command](#approve-feeds).
+With the operator token, a feed that failed also has `lastError`, the text of its last failure. Each selected feed has a `review` with its terms and requests, the code of the review it needs and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` names the feeds that wait for your review and `selection.blocked` the ones that stand still. Approve them with the [`instance` command](#approve-feeds).
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${OPENCONDITIONS_OPERATOR_TOKEN:?Set the operator token}" \

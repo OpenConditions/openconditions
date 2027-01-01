@@ -585,12 +585,16 @@ export function registerFeedStatusRoute(
       const persisted = durable.get(feed.id);
       const speedCoverage = speeds?.get(feed.id);
       const travelTimeCoverage = times?.get(feed.id);
+      const { lastError, ...run }: FeedRunStatus = persisted
+        ? { ...runStatusOf(persisted), ...persisted }
+        : (statusStore.get(feed.id) ?? {});
       feeds.push({
         ...configured(feed),
         parentSourceId: feed.parentSourceId,
-        ...(persisted
-          ? { ...runStatusOf(persisted), ...persisted }
-          : (statusStore.get(feed.id) ?? {})),
+        ...run,
+        // It tells what a name resolved to and what answered there, and a publisher chose that
+        // name with a link or a redirect. The public has `lastOutcome` and `lastErrorAt`.
+        ...(operator && lastError !== undefined ? { lastError } : {}),
         ...(binding ? { binding } : {}),
         ...(speedCoverage ? { speedCoverage } : {}),
         ...(travelTimeCoverage ? { travelTimeCoverage } : {}),

@@ -134,6 +134,10 @@ describe("validateSubscriptionShape", () => {
       "https://localhost/inbox",
       "https://10.0.0.5/inbox",
       "https://169.254.169.254/inbox",
+      "https://[::ffff:10.0.0.5]/inbox",
+      "https://[64:ff9b::a9fe:a9fe]/inbox",
+      "https://[2002:7f00:1::]/inbox",
+      "https://198.18.0.1/inbox",
     ]) {
       const e = caught(() =>
         validateSubscriptionShape(

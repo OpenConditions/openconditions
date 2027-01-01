@@ -243,7 +243,7 @@ describe("guardedFetch", () => {
       return calls.length === 1
         ? new Response(null, {
             status: 302,
-            headers: { location: "http://198.51.100.7/resource.png" },
+            headers: { location: "http://93.184.216.99/resource.png" },
           })
         : new Response("third party");
     }) as typeof fetch;
@@ -308,13 +308,13 @@ describe("guardedFetch", () => {
     },
     {
       name: "strips Authorization across hosts",
-      start: "http://198.51.100.7/",
+      start: "http://93.184.216.99/",
       headers: { Authorization: "Bearer SEKRET" },
       expected: {},
     },
     {
       name: "keeps only content-neutral headers across hosts",
-      start: "http://198.51.100.7/",
+      start: "http://93.184.216.99/",
       headers: {
         "X-Api-Key": "SEKRET",
         AccountKey: "SEKRET2",
@@ -364,9 +364,9 @@ describe("guardedFetch", () => {
       }) as unknown as typeof fetch;
     const token = { method: "POST", body: "grant_type=client_credentials&client_secret=SEKRET" };
     await expect(
-      guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)("http://198.51.100.7/", token),
+      guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)("http://93.184.216.99/", token),
     ).rejects.toThrow(/body/);
-    expect(seen).toEqual(["http://198.51.100.7/"]);
+    expect(seen).toEqual(["http://93.184.216.99/"]);
     seen.length = 0;
     await expect(
       guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)(
@@ -396,7 +396,7 @@ describe("guardedFetch", () => {
       }
       return new Response("ok", { status: 200 });
     }) as unknown as typeof fetch;
-    const res = await guardedFetch(base, OPTS)("http://198.51.100.7/", {
+    const res = await guardedFetch(base, OPTS)("http://93.184.216.99/", {
       method: "POST",
       body: "client_secret=SEKRET",
       headers: {

@@ -1,5 +1,6 @@
 export { coreLog } from "@openconditions/core";
 export * from "./acquisition-port.js";
+export { hostOfUrl } from "./addresses.js";
 export type { FeedAnswers } from "./answer-stores.js";
 export * from "./auth.js";
 export * from "./catalog/credentials.js";
