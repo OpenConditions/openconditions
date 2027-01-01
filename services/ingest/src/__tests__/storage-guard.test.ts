@@ -68,6 +68,27 @@ describe("the pressure of a place", () => {
 });
 
 describe("what stops for want of room", () => {
+  it("holds the first allocation through refresh and only settles its own once", async () => {
+    const mib = 2 ** 20;
+    rooms = { database: { free: 300 * mib, reserve: 100 * mib } };
+    await guard.look();
+    const results = await Promise.allSettled(
+      [1, 2].map(() => guard.admit("readings", "database", 150 * mib)),
+    );
+    const taken = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    expect(taken).toHaveLength(1);
+    await guard.look();
+    expect(guard.places()[0]?.free).toBe(150 * mib);
+    await expect(taken[0]!.resize(201 * mib)).rejects.toThrow(NoRoom);
+    const control = await guard.admit("events", "database", 60 * mib);
+    await taken[0]!.release();
+    await taken[0]!.release();
+    await guard.look();
+    expect(guard.places()[0]?.free).toBe(240 * mib);
+    await control!.release();
+    await expect(guard.admit("readings", "database", 150 * mib)).resolves.toBeDefined();
+  });
+
   it("is the most expendable first, and what people are warned by last", async () => {
     const held = async (free: number) => {
       await database(free);

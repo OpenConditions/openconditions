@@ -1,8 +1,10 @@
-import { statfs } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { stat, statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { coreLog, createManagedScheduler } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { type Capacity, reserveOf } from "./limits.js";
+import { type Allocation, NoRoom, Reservations, type SharedStorage } from "./reservations.js";
 
 /**
  * Keeps the instance from filling its disks. Every place it writes to has a
@@ -50,6 +52,8 @@ const EASES = 1.25;
 const MOST_RESERVED = 5 * 2 ** 30;
 
 export interface Room {
+  volume?: string;
+
   free: number;
   reserve: number;
 }
@@ -64,29 +68,26 @@ export function pressureOf({ free, reserve }: Room, before: Pressure): Pressure 
   return standing ?? "none";
 }
 
-/** Work that was not begun, or was ended, for want of room. */
-export class NoRoom extends Error {
-  /** `bytes` is what a large job would have written; 0 where its size was not what stopped it. */
-  constructor(
-    message: string,
-    readonly bytes = 0,
-  ) {
-    super(message);
-  }
-}
+export { NoRoom };
 
 /**
  * Reads how much room each place has: null for one that could not be told just now,
  * and nothing of one that no limit is declared for.
  */
-export type RoomReader = () => Promise<Partial<Record<Place, Room | null>>>;
+export type RoomReader = (
+  tx?: postgres.TransactionSql,
+) => Promise<Partial<Record<Place, Room | null>>>;
 
 /** The room of the volume `dir` lies on, or will once it is made. */
 async function volumeRoom(dir: string): Promise<Room | null> {
   for (let path = dir; ; path = dirname(path)) {
     try {
-      const { bavail, blocks, bsize } = await statfs(path);
-      return { free: bavail * bsize, reserve: Math.min((blocks * bsize) / 10, MOST_RESERVED) };
+      const [{ bavail, blocks, bsize }, { dev }] = await Promise.all([statfs(path), stat(path)]);
+      return {
+        volume: `device:${dev}`,
+        free: bavail * bsize,
+        reserve: Math.min((blocks * bsize) / 10, MOST_RESERVED),
+      };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT" || path === dirname(path)) {
         coreLog.warn(`[storage] could not look at the volume of ${dir}:`, err);
@@ -106,8 +107,11 @@ export function roomReader(
   limits: () => Capacity,
   dirs: { raw: string; archive?: string },
 ): RoomReader {
-  return async () => {
-    const capacity = limits();
+  return async (tx) => {
+    const capacity = tx
+      ? ((await tx<{ capacity: Capacity }[]>`SELECT capacity FROM conditions.instance_state`)[0]
+          ?.capacity ?? limits())
+      : limits();
     const [raw, archive] = await Promise.all([
       volumeRoom(dirs.raw),
       dirs.archive === undefined ? undefined : volumeRoom(dirs.archive),
@@ -116,7 +120,9 @@ export function roomReader(
     const database =
       databaseBytes === undefined
         ? undefined
-        : await sql<{ bytes: string }[]>`SELECT pg_database_size(current_database()) AS bytes`.then(
+        : await (tx ?? sql)<
+            { bytes: string }[]
+          >`SELECT pg_database_size(current_database()) AS bytes`.then(
             ([row]) => ({
               free: databaseBytes - Number(row?.bytes ?? Number.POSITIVE_INFINITY),
               reserve: reserveOf(capacity),
@@ -142,6 +148,7 @@ const STALE_MS = 3 * CHECK_MS;
 
 export class StorageGuard {
   readonly #read: RoomReader;
+  readonly #book: Reservations;
   readonly #now: () => number;
   readonly #rooms = new Map<Place, Room>();
   readonly #pressures = new Map<Place, Pressure>();
@@ -151,7 +158,12 @@ export class StorageGuard {
   #lookedAt = Number.NEGATIVE_INFINITY;
   #looking: Promise<void> | undefined;
 
-  constructor(read: RoomReader, now: () => number = () => performance.now()) {
+  constructor(
+    read: RoomReader,
+    now: () => number = () => performance.now(),
+    shared?: SharedStorage,
+  ) {
+    this.#book = new Reservations(shared);
     this.#read = read;
     this.#now = now;
   }
@@ -169,8 +181,8 @@ export class StorageGuard {
    * known of a place that could not be looked at stands for a little while.
    */
   look(): Promise<void> {
-    this.#looking ??= this.#read()
-      .then((rooms) => {
+    this.#looking ??= this.#book
+      .inspect(this.#read, (rooms) => {
         this.#lookedAt = this.#now();
         for (const place of PLACES) {
           const room = rooms[place];
@@ -259,20 +271,61 @@ export class StorageGuard {
    * Looks again where the last look is old, and throws {@link NoRoom} unless the
    * work may begin and `bytes` of it leave the reserve of `place` alone.
    */
-  async admit(work: Work, place: Place = "database", bytes = 0): Promise<void> {
-    if (this.#now() - this.#lookedAt > FRESH_MS) await this.look();
-    this.check(work);
-    const lacking = this.lacks(place, bytes);
-    if (lacking !== undefined) throw new NoRoom(lacking, bytes);
+  async admit(work: Work, place: Place = "database", bytes = 0): Promise<Allocation | undefined> {
+    if (bytes === 0) {
+      if (this.#now() - this.#lookedAt > FRESH_MS) await this.look();
+      this.check(work);
+      return;
+    }
+    const id = randomUUID();
+    const reserve = async (size: number, replacing: boolean) => {
+      if (!Number.isSafeInteger(size) || size <= 0)
+        throw new NoRoom("held: invalid storage estimate");
+      const started = this.#now();
+      await this.#book
+        .inspect(
+          this.#read,
+          (rooms) => {
+            if (this.#now() - started > FRESH_MS)
+              throw new NoRoom("held: stale storage measurement", size);
+            const room = rooms[place];
+            if (room) this.#seen.set(place, this.#now());
+            if (room === null || (room === undefined && place !== "database")) {
+              throw new NoRoom(`held: nobody could look at the room of the ${place}`, size);
+            }
+            this.#take(rooms);
+            this.check(work);
+            const lacking = this.lacks(place, size, work);
+            if (lacking) throw new NoRoom(lacking, size);
+            this.wrote(place, size);
+          },
+          { id, place, bytes: size },
+          replacing,
+        )
+        .catch((err: unknown) => {
+          if (err instanceof NoRoom) throw err;
+          coreLog.warn("[storage] reservation failed:", err);
+          throw new NoRoom(`held: nobody could look at the room of the ${place}`, size);
+        });
+    };
+    await reserve(bytes, false);
+    return {
+      resize: (size) => reserve(size, true),
+      hold: (tx) => this.#book.hold(id, tx),
+      release: async () => {
+        await this.#book.release(id);
+        this.#lookedAt = Number.NEGATIVE_INFINITY;
+      },
+    };
   }
 
   /** Why `bytes` have no place in `place` now; undefined when they leave its reserve alone. */
-  lacks(place: Place, bytes: number): string | undefined {
+  lacks(place: Place, bytes: number, work?: Work): string | undefined {
     if (bytes > 0 && this.#isStale(place)) {
       return `held: it takes ${bytes} bytes, and nobody could look at the room of the ${place} for a while`;
     }
     const room = this.#rooms.get(place);
-    return room !== undefined && room.free - bytes < room.reserve
+    return room !== undefined && room.free - bytes < room.reserve * (work === "events" ? 0.5 : 1)
       ? `held: it takes ${bytes} bytes, and the ${place} has not that much room`
       : undefined;
   }
