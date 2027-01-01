@@ -113,6 +113,8 @@ export interface HeldGrant {
   /** When its publisher last answered a check of it; null until the first since it was taken. */
   checked_at: Date | null;
   closed_at: Date | null;
+  /** Read for a choice of origin that is not shown yet. */
+  transferring: boolean;
 }
 
 /** `now` is the placeholder of the instant up to which a passed deadline no longer counts. */
@@ -141,6 +143,9 @@ const columns = (now: `$${number}`) =>
     "event_version::float8 AS event_version, event_ordinal",
     "control_version::float8 AS control_version, control_ordinal, controls_pending",
     "control_revision::float8 AS control_revision, walked_at, checked_at, closed_at",
+    `EXISTS (SELECT FROM conditions.source_authority a
+     WHERE a.source_id = g.source_id AND a.origin = g.origin AND a.generation = g.authority_generation
+       AND a.shown_generation < a.generation) AS transferring`,
   ].join(", ");
 
 /**
@@ -316,13 +321,17 @@ export async function takeHistory(
 const lockPeer = (tx: Tx, origin: string) =>
   tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer_grant:${origin}`}, 0))`;
 
-/** The configured selection set, including unsupported or refused products, fences an explicit switch. */
+/**
+ * The configured selection set, including unsupported or refused products,
+ * fences an explicit switch. A narrower one may leave only what was read
+ * already, under any name of the source: its next check finishes the switch.
+ */
 async function requireSelections(tx: Tx, origin: string, wanted: readonly WantedSource[]) {
   const scopes = wanted.map(({ selection }) => ({
     source: selection.source,
     hash: selectionHash(selection),
   }));
-  const changed = await tx<{ source_id: string }[]>`
+  await tx`
     WITH wanted AS (
       SELECT source, array_agg(DISTINCT hash ORDER BY hash) AS hashes
       FROM jsonb_to_recordset(${JSON.stringify(scopes)}::text::jsonb) AS w(source text, hash text)
@@ -333,24 +342,7 @@ async function requireSelections(tx: Tx, origin: string, wanted: readonly Wanted
       WHERE a.origin = ${origin} AND a.shown_generation < a.generation
     )
     UPDATE conditions.source_authority a SET required_selections = r.hashes
-      FROM required r WHERE a.source_id = r.source_id AND a.required_selections <> r.hashes
-      RETURNING a.source_id`;
-  // A narrower configuration may leave only already completed grants. Require
-  // a fresh walk so the next check can finish the handover under that choice.
-  if (changed.length === 0) return;
-  const rows = await tx<{ ref: number }[]>`
-    SELECT g.ref::float8 AS ref FROM conditions.peer_grant g
-    JOIN conditions.source_authority a ON a.source_id=g.source_id AND a.origin=g.origin
-      AND a.generation=g.authority_generation
-    WHERE g.origin=${origin} AND g.state='current'
-      AND g.source_id=ANY(${changed.map((r) => r.source_id)}::text[])
-    ORDER BY g.ref FOR UPDATE OF g`;
-  if (rows.length)
-    await voidBaseline(
-      tx,
-      rows.map((r) => r.ref),
-      "selection",
-    );
+      FROM required r WHERE a.source_id = r.source_id AND a.required_selections <> r.hashes`;
 }
 
 /** Stop serving grants whose next control request has to wait past its safe limit. */

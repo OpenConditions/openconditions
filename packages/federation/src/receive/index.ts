@@ -33,7 +33,12 @@ export {
   takeRefusal,
   type WantedSource,
 } from "./grants.js";
-export { landCurrentPage, landEventsPage, type PageContext } from "./landing.js";
+export {
+  landCurrentPage,
+  landEventsPage,
+  type PageContext,
+  settleChecked,
+} from "./landing.js";
 export { landPushedPage, PushedPageError, type PushLanded } from "./push.js";
 export {
   backoffSec,

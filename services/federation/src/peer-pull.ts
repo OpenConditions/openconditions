@@ -64,6 +64,7 @@ import {
   recordPeerFailure,
   releaseUnserviceable,
   selectionHash,
+  settleChecked,
   signedPeerRequest,
   suspendPacedGrants,
   takeChecks,
@@ -610,6 +611,8 @@ export class PeerPull {
       ) {
         this.#urgent.add(grant.ref);
       }
+      if (current?.transferring && result?.status === "unchanged")
+        await settleChecked(ctx, current);
       await this.#schedule(ctx, current, result);
     }
     if (this.#urgentReady() && this.#flight) {

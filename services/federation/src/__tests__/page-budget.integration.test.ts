@@ -8,12 +8,14 @@ import { listSituations, type QueryRunner } from "@openconditions/core";
 import {
   CONTROL_TIMEOUT_MS,
   type CurrentPage,
+  reconcileGrants,
   reserveDelivery,
   switchAuthority,
 } from "@openconditions/federation";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
+import { runAdminCommand } from "../ops/admin.js";
 import type { PeerPull } from "../peer-pull.js";
 import { situationDraft } from "./ndw-fixtures.js";
 import {
@@ -859,6 +861,69 @@ it("revisits a finished sibling hit by an exit before the second selection lands
     await b.sql`SELECT record #>> '{kind}' AS kind FROM conditions.peer_situations(${clock.now()})
     WHERE id = ${situationDraft("stays").id}`,
   ).toEqual([{ kind: "roadworks" }]);
+});
+
+it.each([
+  {
+    refused: "another name of the source",
+    over: { source: FLOW, coverage: { situation: "current" } },
+  },
+  { refused: "a product of the source", over: { source: EVENTS, coverage: { feature: "events" } } },
+] as const)("finishes a switch of origin once $refused is no longer wanted", async ({ over }) => {
+  await publishCatalogue(a, { [FLOW]: { restricted: true } });
+  const choice = { sourceId: EVENTS, aliases: [FLOW], origin: A, by: "test" };
+  await switchAuthority(b.sql, { ...choice, now: clock.now() });
+  const kept = { selection: { source: EVENTS, coverage: { situation: "current" as const } } };
+  const both = [kept, { selection: over }];
+  const reader: QueryRunner = {
+    execute: async <T>(query: string, params: unknown[] = []) =>
+      (await b.sql.unsafe(query, params as never[])) as unknown as T,
+  };
+  const names = async () =>
+    (
+      await listSituations(reader, { scope: "public", at: new Date(clock.now()), limit: 10 })
+    ).records.map((record) => record["id"]);
+  const switched = async () =>
+    (
+      await b.sql`SELECT shown_origin IS NOT NULL AND shown_generation = generation AS shown
+        FROM conditions.source_authority ORDER BY source_id`
+    ).map((row) => row["shown"]);
+  const received = async () => {
+    const lines: string[] = [];
+    await runAdminCommand(["received"], {
+      sql: b.sql,
+      registry,
+      instanceId: B,
+      operator: "test",
+      now: clock.now,
+      out: (line) => lines.push(line),
+    });
+    return lines.join("\n");
+  };
+  // The source goes on being polled and never has anything new.
+  const confirm = async () => {
+    ahead += CHECK_SEC;
+    await a.sql`UPDATE conditions.source_status SET accepted_finished_at = ${clock.now()}
+      WHERE source = ${EVENTS}`;
+  };
+  const pull = b.pull(A, both);
+  await b.settle(A, pull);
+  asked.length = 0;
+  for (let i = 0; i < 3; i++) {
+    await confirm();
+    await b.settle(A, pull);
+    expect(await switched()).toEqual([false, false]);
+  }
+  expect(await names()).toEqual([]);
+  expect(await received()).toContain("awaits 1 required grants before handover");
+
+  await reconcileGrants(b.sql, new Map([[A, [kept]]]), [A], clock.now());
+  await confirm();
+  await b.settle(A, b.pull(A, [kept]));
+  expect(await switched()).toEqual([true, true]);
+  expect(await names()).toEqual(["erased", "stays"].map((name) => situationDraft(name).id));
+  expect(await received()).not.toMatch(/waiting|awaits/);
+  expect(asked.filter((e) => e.path === "/peer/current")).toEqual([]);
 });
 
 it("services a sibling, history and grant retries while an urgent walk keeps overlapping", async () => {

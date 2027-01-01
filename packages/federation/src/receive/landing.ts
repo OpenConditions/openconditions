@@ -631,6 +631,20 @@ async function settleTransfer(
   if (grants.length > 0 && ready) await settleAuthority(tx, sourceId, now);
 }
 
+/**
+ * Finishes a switch of origin that waits for no page any more: what it waited
+ * for is no longer wanted, or a check just proved again what had been read.
+ */
+export async function settleChecked(ctx: ReceiverContext, grant: HeldGrant): Promise<void> {
+  await ctx.sql.begin(async (tx) => {
+    const held = await stillHeld(tx, grant, () => ctx.now(), { settles: true });
+    if (held === undefined) return;
+    const now = ctx.now();
+    const transferring = await transferringGrants(tx, held.source_id, now);
+    await settleTransfer(tx, held.source_id, transferring, now);
+  });
+}
+
 /** Has the grant hold the items, writing no row that says so already. */
 export async function joinMembers(
   tx: Tx,
