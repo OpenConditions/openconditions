@@ -86,7 +86,7 @@ export const credentialsChangeSchema = z.strictObject({
   values: z
     .record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), z.string().max(MAX_VALUE))
     .optional(),
-  /** Asked for once the account was entered before. */
+  /** Required when replacing managed or deployment credentials. */
   access: accessSchema.optional(),
   /** The account as it was seen; left out, as it is now. */
   seen: seenSchema.optional(),
@@ -223,14 +223,20 @@ function requirementOf(basis: Basis, account: string): RequiredAccount {
 }
 
 /** Who an account's new values belong to, which is asked wherever they take the place of others. */
-function accessOf(basis: Basis, account: string, access: Access | undefined): Access {
+function accessOf(
+  basis: Basis,
+  account: string,
+  access: Access | undefined,
+  deployed = false,
+): Access {
+  if (access !== undefined) return access;
   const known = basis.credentials.sets.has(account) || basis.credentials.grants.has(account);
-  if (known && access === undefined) {
+  if (known || deployed) {
     throw new InvalidChange(
-      `${account} was entered before: say whether the new ones are of the same account with the same access ("same") or not ("changed")`,
+      `${account} ${known ? "was entered before" : "may already be in use"}: say whether the new ones are of the same account with the same access ("same") or not ("changed")`,
     );
   }
-  return known ? (access as Access) : "same";
+  return "same";
 }
 
 /**
@@ -283,7 +289,6 @@ export async function setCredentials(
   const { account, values } = change;
   const basis = await readBasis(ctx);
   const required = requirementOf(basis, account);
-  const access = accessOf(basis, account, change.access);
   const provisioned = deploymentSet(ctx.env, account);
   if (provisioned.problems.length > 0) throw new InvalidChange(provisioned.problems.join("; "));
   const given = Object.keys(provisioned.values);
@@ -331,6 +336,18 @@ export async function setCredentials(
   }
   return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockAccount(tx, basis, account, change.seen);
+    // A previous deployment may have supplied a mapped field to either role,
+    // even if the command no longer sees that variable. Check under the decision lock.
+    const mapped = required.fields.some(({ name }) => variableOf(name) !== undefined);
+    const deployed =
+      given.length > 0 ||
+      (change.access === undefined &&
+        mapped &&
+        (
+          await tx`SELECT 1 FROM conditions.source_approval
+                 WHERE accounts @> ARRAY[${account}]::text[] LIMIT 1`
+        ).length > 0);
+    const access = accessOf(basis, account, change.access, deployed);
     const { version } = await writeSet(
       tx,
       ctx,

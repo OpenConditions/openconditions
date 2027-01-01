@@ -115,8 +115,8 @@ revoking credentials.
 Credentials are entered as one set, which replaces the one before. Each value is
 asked for without showing it, or read from the file --value names; "-" is the
 standard input. Without a value, the deployment's own environment holds new ones.
---access says whether an account that was entered before is the same one with the
-same access, or changed: then the feeds that read by it are reviewed again.
+Use --access same to keep the account and permissions, including credentials
+supplied by the deployment. Use --access changed to require a fresh review.
 
 A setup export holds what the instance was set up as, and nothing that was
 collected. It is restored into an empty database, and the instance then held until

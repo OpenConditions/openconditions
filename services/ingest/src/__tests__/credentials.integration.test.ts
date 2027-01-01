@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { requestDigest } from "../acquisition/execution.js";
 import { reviewableFeeds } from "../acquisition/selection.js";
 import { readApprovals } from "../acquisition/stored.js";
+import { assertPermit, WorkSuperseded } from "../authority/permit.js";
 import { credentialSource } from "../credentials/source.js";
 import { readBasis } from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { readRoleView } from "../instance/view.js";
+import { admitWork, testAuthority } from "./helpers/authority.js";
 import { IRVE, type TestInstance, testInstance, testRelease, WHO } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles, LOGGED_IN, LOGIN, TOKEN_URL } from "./helpers/keyed.js";
 
@@ -49,6 +51,18 @@ const held = async (id: string = ALFA, ctx = t.ctx) =>
   credentialSource(t.sql, ctx).of(await feedOf(id));
 const approvalOf = async (id: string) => (await readApprovals(t.sql)).get(id)!;
 const revision = async () => (await t.operations.status()).revision;
+
+async function admitted(id: string, role: "primary" | "heavy") {
+  const feed = (await readRoleView(t.ctx, role)).plan.bulk.find((feed) => feed.id === id)!;
+  const authority = await testAuthority(t.sql, role);
+  const admission = await admitWork(authority, {
+    feed,
+    purpose: "poll",
+    at: new Date().toISOString(),
+  });
+  if ("refused" in admission) throw new Error(admission.refused.reason);
+  return { feed, permit: admission.permit, authority };
+}
 
 describe("revoking", () => {
   it("an account nobody knows here is refused, and says where the names are", async () => {
@@ -249,6 +263,59 @@ describe("the two places credentials may come from", () => {
     };
   };
   const ohio = (env: NodeJS.ProcessEnv) => ({ ...t.ctx, env: { ...t.ctx.env, ...env } });
+
+  it.each(["deployment", "entered"])(
+    "ends both roles' old work on the first explicit change to %s credentials",
+    async (to) => {
+      t = await keyed(files());
+      const account = "us-oh-ohgo";
+      t.ctx.env["US_OH_OHGO_API_KEY"] = "deployed-key-1";
+      await t.apply({ feeds: { [ALFA]: {}, [BETA]: { role: "heavy" }, [IRVE]: {} } });
+      const first = await admitted(ALFA, "primary");
+      const second = await admitted(BETA, "heavy");
+      const before = await approvalOf(ALFA);
+      expect(await held()).toEqual({ "us-oh-ohgo.api_key": "deployed-key-1" });
+      if (to === "entered") delete t.ctx.env["US_OH_OHGO_API_KEY"];
+      else t.ctx.env["US_OH_OHGO_API_KEY"] = "deployed-key-2";
+      const values = to === "entered" ? { api_key: "entered-key" } : undefined;
+      const decision = await set(values, "changed", account);
+      expect(decision).toMatchObject({
+        review: { account, access: "changed" },
+        result: { ended: [ALFA, BETA] },
+      });
+      expect(await standing(account)).toMatchObject({ version: 1, identity: 2, approved: [] });
+      expect(await approvalOf(ALFA)).toMatchObject({ epoch: before.epoch + 1, review: null });
+      expect((await approvalOf(IRVE)).review).toBeTruthy();
+      for (const { permit } of [first, second]) {
+        await expect(assertPermit(t.sql, permit)).rejects.toThrow(WorkSuperseded);
+      }
+      const preview = await t.operations.preview({ feeds: { [ALFA]: {} } });
+      expect(preview.feeds[0]).toMatchObject({
+        actions: ["approve"],
+        changes: [{ field: "credentials.accountChanges.us-oh-ohgo", now: 1 }],
+      });
+      await t.release("primary");
+      await t.release("heavy");
+      expect((await t.approve(ALFA)).outcome).toBe("committed");
+      const next = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === ALFA)!;
+      expect(requestDigest(next)).not.toBe(requestDigest(first.feed));
+      expect((await approvalOf(ALFA)).review).not.toBe(before.review);
+    },
+  );
+
+  it("requires a choice for a deployed account even after its variable is removed and preserves same access", async () => {
+    t = await keyed(files());
+    const account = "us-oh-ohgo";
+    t.ctx.env["US_OH_OHGO_API_KEY"] = "deployed-key-1";
+    await expect(set(undefined, undefined, account)).rejects.toThrow(/say whether/);
+    await t.approve(ALFA);
+    const before = await approvalOf(ALFA);
+    delete t.ctx.env["US_OH_OHGO_API_KEY"];
+    await expect(set({ api_key: "new" }, undefined, account)).rejects.toThrow(/say whether/);
+    await set({ api_key: "new" }, "same", account);
+    expect(await approvalOf(ALFA)).toEqual(before);
+    expect(await standing(account)).toMatchObject({ version: 1, identity: 1 });
+  });
 
   it("are the deployment or what was entered, never one behind the other", async () => {
     t = await testInstance({ image: testRelease(1, { files: files() }) });
