@@ -64,6 +64,8 @@ If settled journal entries after the requested cursor predate the served window,
 
 When you [erase a record](federation-gdpr.md), the index in `conditions.archive_file` is withdrawn in the same transaction. The federation service then offers no file. Primary ingest goes over its directory within seconds and again each night. A file being built meanwhile is checked before it is installed and built again if needed. The same happens when you [restrict a source](feeds.md#change-or-stop-a-feed).
 
+Turning off `extrasFederate` for a source also withdraws the index. Ingest removes the extra fields from that source’s records in earlier files, including the copies served under stable names. It keeps the rest of each eligible record. Turning the setting back on allows new builds to include the fields again. Ingest still removes them from earlier files even if you turn the setting back on before cleanup runs.
+
 Ingest rewrites each dated file and stable name that holds an erased record or one of a restricted source. It reads the result back and compares it with what stands then. The index returns once every file of the latest night has passed, with new digests. A file that cannot be rewritten is deleted. An interrupted run is repeated from the start by the next one. So a dated file can change or disappear after publication, and `ARCHIVE_CRON=off` stops only the builds.
 
 Check for `[archive] could not remove`. It names a file that may still hold the record and could be neither rewritten nor deleted. Fix the permissions or the disk and restart ingest, or remove the file yourself. Your static server reads the directory, so keep distribution off until then. Replace or remove affected files on mirrors and purge cached copies separately.
