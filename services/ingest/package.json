@@ -15,7 +15,8 @@
     "inspect-feed": "tsx src/ops/feed-inspect-command.ts",
     "feed-auth": "tsx src/ops/feed-auth.ts",
     "bootstrap": "tsx src/ops/bootstrap.ts",
-    "instance": "tsx src/ops/instance.ts"
+    "instance": "tsx src/ops/instance.ts",
+    "importer-release": "tsx tools/publish-release.ts"
   },
   "dependencies": {
     "@fastify/proxy-addr": "^6.0.0",

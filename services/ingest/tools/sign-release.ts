@@ -111,6 +111,58 @@ export function signRoot(root: Buffer, key: KeyObject): Buffer {
   return bytesOf(metadata);
 }
 
+/**
+ * Throws unless a bundle is one this publisher signed, and whole: what is made
+ * from it is signed again, so nothing may have been slipped in. That it has
+ * expired is no objection, since publishing again is how that ends. `rotated`
+ * also takes what the root before the newest allowed to be signed.
+ */
+export function assertPublished(
+  bundle: Bundle,
+  roots: readonly Buffer[],
+  options: { rotated?: boolean } = {},
+): void {
+  const parse = <T extends Root | Targets | Snapshot | Timestamp>(
+    kind: MetadataKind,
+    bytes: Buffer | undefined,
+    name: string,
+  ) => {
+    if (bytes === undefined) throw new Error(`the published bundle has no ${name}`);
+    return Metadata.fromJSON(kind as never, JSON.parse(bytes.toString("utf8"))) as Metadata<T>;
+  };
+  const trusted = roots
+    .slice(options.rotated ? -2 : -1)
+    .map((bytes) => parse<Root>(MetadataKind.Root, bytes, "root"));
+  for (const kind of [MetadataKind.Timestamp, MetadataKind.Snapshot, MetadataKind.Targets]) {
+    const metadata = parse(kind, bundle.metadata.get(`${kind}.json`), kind);
+    const stands = trusted.some((root) => {
+      try {
+        root.verifyDelegate(kind, metadata as Metadata<Targets>);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (!stands) throw new Error(`the published ${kind} is not signed by a key that stands`);
+  }
+  const { signed } = parse<Targets>(
+    MetadataKind.Targets,
+    bundle.metadata.get("targets.json"),
+    "targets",
+  );
+  for (const [path, bytes] of bundle.targets) {
+    if (signed.targets[path]?.hashes["sha256"] !== sha256(bytes)) {
+      throw new Error(`the published ${path} is not what was signed`);
+    }
+  }
+  if (!bundle.targets.has("withdrawals.json")) {
+    throw new Error("the published bundle does not say what was withdrawn");
+  }
+  for (const [digest, bytes] of bundle.content) {
+    if (sha256(bytes) !== digest) throw new Error(`the published content ${digest} was altered`);
+  }
+}
+
 const versionOf = (bytes: Buffer): number =>
   (JSON.parse(bytes.toString("utf8")) as { signed: { version: number } }).signed.version;
 
@@ -134,9 +186,9 @@ export interface Publication {
 
 /**
  * The next bundle: every release that stood before and was not withdrawn, the
- * new one, and the withdrawals so far with the new ones. Without a release the
- * bundle still carries the content of the one before, so its file stays the
- * one a new server starts from.
+ * new one, and the withdrawals so far with the new ones. Without a new release
+ * the bundle carries on with the content of the one before, unless that was
+ * withdrawn, so its file stays the one a new server starts from.
  */
 export async function publish(publication: Publication): Promise<Bundle> {
   const { previous, release, now, releaseKey, timestampKey } = publication;
@@ -188,6 +240,8 @@ export async function publish(publication: Publication): Promise<Bundle> {
       targets.delete(path);
     }
   }
+  // Content nobody is offered a release of would only be carried around.
+  if (![...targets.keys()].some((path) => sequenceOf(path) > 0)) content = new Map();
   const withdrawn = [...withdrawals.values()].sort((a, b) => (a.digest < b.digest ? -1 : 1));
   const withdrawalsFile = Buffer.from(
     `${JSON.stringify(withdrawalsSchema.parse({ withdrawn }), null, 1)}\n`,

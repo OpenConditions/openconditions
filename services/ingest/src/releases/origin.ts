@@ -5,11 +5,10 @@ import { type Bundle, decodeBundle, MAX_BUNDLE_BYTES } from "./bundle.js";
 /** Names another address of the bundle, such as a mirror's: a fixed setting of the deployment. */
 export const RELEASE_ORIGIN = "OPENCONDITIONS_IMPORTER_ORIGIN";
 
-/** The project's own: one file that always holds the newest bundle. */
+/** The project's own: one file, on a branch of its own, that always holds the newest bundle. */
 const PUBLISHED = {
-  url: "https://github.com/OpenConditions/openconditions/releases/download/importers/openconditions-importers.bundle",
-  /** GitHub answers a download with a redirect to its storage. */
-  hosts: ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"],
+  url: "https://raw.githubusercontent.com/OpenConditions/openconditions/importers/openconditions-importers.bundle",
+  hosts: ["raw.githubusercontent.com"],
 };
 
 const TIMEOUT_MS = 10 * 60_000;

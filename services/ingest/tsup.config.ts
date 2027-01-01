@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { cp, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsup";
@@ -18,8 +18,8 @@ const bundledDrizzle = fileURLToPath(new URL("./dist/drizzle", import.meta.url))
 // dist/** cache and the Docker `COPY dist`.
 const release = fileURLToPath(new URL("./dist", import.meta.url));
 
-// The root every published release goes back to, where there is one.
-const repoTrust = fileURLToPath(new URL("./trust/root.json", import.meta.url));
+// The roots published releases go back to, where there are any: an image trusts the newest.
+const repoTrust = fileURLToPath(new URL("./trust", import.meta.url));
 const bundledTrust = fileURLToPath(new URL("./dist/trust/root.json", import.meta.url));
 
 export default defineConfig({
@@ -45,6 +45,9 @@ export default defineConfig({
     await rm(bundledDrizzle, { recursive: true, force: true });
     await cp(coreDrizzle, bundledDrizzle, { recursive: true });
     await buildRelease(release);
-    if (existsSync(repoTrust)) await cp(repoTrust, bundledTrust);
+    const [newest] = readdirSync(repoTrust)
+      .filter((name) => /^\d+\.root\.json$/.test(name))
+      .sort((a, b) => Number.parseInt(b, 10) - Number.parseInt(a, 10));
+    if (newest !== undefined) await cp(`${repoTrust}/${newest}`, bundledTrust);
   },
 });
