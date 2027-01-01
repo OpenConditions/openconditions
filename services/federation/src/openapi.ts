@@ -293,7 +293,10 @@ function pullRoute(
           }
         : {}),
       "429": {
-        description: `Rate limit exceeded (\`Retry-After\`, \`${FEDERATION_REASON_HEADER}: rate-limited\`)`,
+        description:
+          answer === "ChecksAnswer" || answer === "ControlsPage"
+            ? `Rate limit exceeded (\`Retry-After\`, \`${FEDERATION_REASON_HEADER}: rate-limited\`)`
+            : `\`${FEDERATION_REASON_HEADER}\` is \`rate-limited\` or \`delivery-day-spent\` with \`Retry-After\` in seconds, or \`delivery-too-large\` if the response exceeds the full daily limit.`,
         mediaTypes: JSON_MEDIA,
       },
       ...(grantBound && answer !== "ControlsPage"

@@ -2267,7 +2267,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "description": "`Federation-Reason` is `rate-limited` or `delivery-day-spent` with `Retry-After` in seconds, or `delivery-too-large` if the response exceeds the full daily limit.",
             "content": {
               "application/json": {}
             }
@@ -2335,7 +2335,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "description": "`Federation-Reason` is `rate-limited` or `delivery-day-spent` with `Retry-After` in seconds, or `delivery-too-large` if the response exceeds the full daily limit.",
             "content": {
               "application/json": {}
             }
@@ -2559,7 +2559,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "description": "`Federation-Reason` is `rate-limited` or `delivery-day-spent` with `Retry-After` in seconds, or `delivery-too-large` if the response exceeds the full daily limit.",
             "content": {
               "application/json": {}
             }
@@ -2643,7 +2643,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "description": "`Federation-Reason` is `rate-limited` or `delivery-day-spent` with `Retry-After` in seconds, or `delivery-too-large` if the response exceeds the full daily limit.",
             "content": {
               "application/json": {}
             }

@@ -1,10 +1,11 @@
 import {
   type ContractMessage,
   FEDERATION_JSON,
+  FEDERATION_REASON_HEADER,
   type GrantsAnswer,
   type InstanceKey,
   MESSAGE_MAX_BYTES,
-  reserveDelivery,
+  reserveDeliveryWithStatus,
   signMessage,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -21,7 +22,7 @@ export interface SignedReadContext extends MeteredPeerRouteContext {
  * it as a fault.
  */
 export async function sendSigned(
-  ctx: SignedReadContext,
+  ctx: Pick<SignedReadContext, "sql" | "signingKey" | "baseUrl">,
   req: FastifyRequest,
   reply: FastifyReply,
   status: number,
@@ -55,16 +56,26 @@ export async function sendSigned(
     (message.type === "GrantsAnswer" &&
       message.results.length > 0 &&
       message.results.every((result) => "refused" in result));
-  if (!(await reserveDelivery(ctx.sql, body.byteLength, control ? "control" : "data"))) {
-    return reply
-      .status(429)
-      .header("Retry-After", "300")
-      .send({ error: "peer delivery budget reached" });
-  }
+  const delivery = await reserveDeliveryWithStatus(
+    ctx.sql,
+    body.byteLength,
+    control ? "control" : "data",
+  );
   if (!(await valid()))
     return reply
       .status(503)
       .header("Retry-After", "1")
       .send({ error: "publication changed, retry" });
+  if (!delivery.ok) {
+    reply.status(429).header(FEDERATION_REASON_HEADER, delivery.reason);
+    if (delivery.reason === "delivery-too-large")
+      return reply.send({
+        error: `This response needs ${body.byteLength} bytes, more than the full daily limit. Narrow the request or ask the publisher to raise peer-egress.`,
+      });
+    return reply.header("Retry-After", String(delivery.retryAfterSec)).send({
+      error: "This response exceeds today's remaining delivery budget. It resets at midnight UTC.",
+      retryAfterSec: delivery.retryAfterSec,
+    });
+  }
   return reply.status(status).headers(signed.headers).send(body);
 }

@@ -124,8 +124,17 @@ it("delivers and counts a signed withdrawal at the daily ceiling but holds a mix
   await a.sql`INSERT INTO conditions.instance_state (revision, capacity)
     VALUES (0, jsonb_build_object('peerEgressPerDay', ${consumed}::bigint))
     ON CONFLICT (id) DO UPDATE SET capacity=excluded.capacity`;
+  const spent = await ask(EVENTS);
+  expect(spent.statusCode).toBe(429);
+  expect(spent.headers["federation-reason"]).toBe("delivery-day-spent");
+  expect(Number(spent.headers["retry-after"])).toBeGreaterThan(0);
   const mixed = await ask("nl-unknown", EVENTS);
   expect(mixed.statusCode).toBe(429);
+  expect(mixed.headers["federation-reason"]).toBe("delivery-too-large");
+  expect(await bytes()).toBe(consumed);
+  await a.sql`UPDATE conditions.federation_egress SET day = day - interval '24 hours'`;
+  expect((await ask("nl-unknown", EVENTS)).headers["federation-reason"]).toBe("delivery-too-large");
+  expect((await ask(EVENTS)).statusCode).toBe(200);
   expect(await bytes()).toBe(consumed);
   await publishCatalogue(a, { [EVENTS]: { restricted: true } });
   const refused = await ask(EVENTS);
