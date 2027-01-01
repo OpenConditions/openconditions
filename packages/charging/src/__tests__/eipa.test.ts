@@ -252,10 +252,10 @@ describe("eipa", () => {
     );
     expect(drainSkipped("pl-eipa-charging")).toEqual({});
     const pool = site(out, "2");
+    expect(pool?.["operator"]).not.toHaveProperty("email");
     expect(pool).toMatchObject({
       operator: {
         phone: "+48 22 000",
-        email: "kontakt@operator.example.pl",
         ids: [{ scheme: "cpo", id: "PL-2DT", authority: "pl-eipa-charging" }],
       },
       location: { address: { region: "wielkopolskie" } },

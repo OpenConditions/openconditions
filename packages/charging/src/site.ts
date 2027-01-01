@@ -23,7 +23,6 @@ import {
   type EVSE_STATUSES,
 } from "@openconditions/model-charging";
 import { normaliseEmi3 } from "@openconditions/ocpi";
-import { z } from "zod";
 import { type EnergyMixInput, energyMixDraft } from "./energy-mix.js";
 import {
   type ChargingFeed,
@@ -143,13 +142,15 @@ export interface BayInput {
   details: Record<string, unknown>;
 }
 
-/** An organisation as the source names it, with what it publishes of how to reach it. */
+/**
+ * An organisation as the source names it, with its web page and customer line.
+ * An e-mail address has no place here: it may be a person's.
+ */
 export interface OrganisationInput {
   name: string;
   website?: string;
   wikidata?: string;
   phone?: string;
-  email?: string;
   /** Its ids in registers (`siren`). */
   ids?: ExternalId[];
 }
@@ -407,7 +408,6 @@ function organisation(org: OrganisationInput | undefined, role: string, lang: st
   const website = webUrl(org.website);
   const wikidata = clean(org.wikidata);
   const phone = clean(org.phone);
-  const email = clean(org.email);
   const ids = [
     ...(wikidata === undefined ? [] : [{ scheme: "wikidata", id: wikidata }]),
     ...(org.ids ?? []).map((e) => ({ ...e })),
@@ -418,12 +418,8 @@ function organisation(org: OrganisationInput | undefined, role: string, lang: st
     ...(ids.length === 0 ? {} : { ids }),
     ...(website === undefined ? {} : { website }),
     ...(phone === undefined ? {} : { phone }),
-    ...(email === undefined || !EMAIL.safeParse(email).success ? {} : { email }),
   };
 }
-
-/** What the model takes for an e-mail address. */
-const EMAIL = z.email();
 
 /** A bay's component key: `bay:<key>`, apart from every charge point's. */
 export const bayKey = (key: string) => `bay:${key.trim().replace(/[#/]/g, "_")}`;

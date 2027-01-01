@@ -658,7 +658,6 @@ export function capDrafts(
     const instruction = text(infos, (i) => i.instruction);
     const audience = text(infos, (i) => i.audience);
     const senderName = text(infos, (i) => i.senderName);
-    const contact = text(infos, (i) => i.contact);
     drafts.push({
       id: situationId(feed, localId),
       class: "situation",
@@ -721,7 +720,6 @@ export function capDrafts(
           ...optional("web", webOf(info.web)),
           ...optional("localizedWeb", localizedWeb(infos)),
           ...optional("senderName", senderName),
-          ...optional("contact", contact),
           ...optional("source", string(alert.source)),
           ...optional("note", string(alert.note)),
           ...(incidents.length > 0 ? { incidents } : {}),

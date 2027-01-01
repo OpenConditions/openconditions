@@ -473,6 +473,8 @@ export const facts: SlotFacts = {
           admin: { geocodes: [{ scheme: "insee", code: "21603" }] },
         },
         operator: { phone: "+33-9-72-76-22-10" },
+        // Its `contact_amenageur` is a person's address.
+        owner: silentOn("email"),
       },
     },
     {
@@ -655,9 +657,9 @@ export const facts: SlotFacts = {
       },
     },
     {
-      // "unavailable"
+      // "unavailable", and its e-mail address is a person's.
       record: "cy-cynap-charging:OneTower 2301 (22kW)",
-      expect: { lifecycle: "temporarily_closed" },
+      expect: { lifecycle: "temporarily_closed", operator: silentOn("email") },
     },
     {
       record: "cy-cynap-charging:CY*EVP*ENIC0007",

@@ -608,7 +608,6 @@ export function parseEipa(
     const images = imagesOf(pool, "site");
     const website = operatorField("website");
     const phone = operatorField("phone");
-    const email = operatorField("email");
     const input: SiteInput = {
       stationId: poolId,
       point,
@@ -621,7 +620,6 @@ export function parseEipa(
               name: operatorName,
               ...(website === undefined ? {} : { website }),
               ...(phone === undefined ? {} : { phone }),
-              ...(email === undefined ? {} : { email }),
               ...(operatorCode === undefined
                 ? {}
                 : { ids: [{ scheme: "cpo", id: operatorCode, authority: feed.id }] }),

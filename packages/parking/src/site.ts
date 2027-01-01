@@ -37,7 +37,6 @@ import {
   type ParkingUserGroup,
   type ParkingVehicleType,
 } from "@openconditions/model-parking";
-import { z } from "zod";
 
 /** What a parking record takes from its feed. */
 export type ParkingFeed = Pick<
@@ -180,11 +179,10 @@ export interface SpaceInput {
   userGroup?: ParkingUserGroup;
 }
 
-/** An organisation's web page, phone and e-mail. */
+/** An organisation's web page and phone. An e-mail address has no place here: it may be a person's. */
 export interface Contact {
   website?: string;
   phone?: string;
-  email?: string;
 }
 
 /** A reading of a site, or of one of its areas. */
@@ -324,9 +322,6 @@ export function siteId(feed: Pick<ParkingFeed, "id">, stationId: string): string
 
 const UNLOCATED = { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" };
 
-/** An e-mail address the model can hold. */
-const EMAIL = z.email();
-
 function addressOf(input: SiteInput, country: string | undefined) {
   if (country === undefined || input.address === undefined) return undefined;
   const parts = {
@@ -457,13 +452,11 @@ export function siteDraft(feed: ParkingFeed, input: SiteInput, fetchedAt: string
     if (named === undefined) return undefined;
     const website = webUrl(contact?.website);
     const phone = clean(contact?.phone);
-    const email = clean(contact?.email);
     return {
       role,
       name: named,
       ...(website === undefined ? {} : { website }),
       ...(phone === undefined ? {} : { phone }),
-      ...(email !== undefined && EMAIL.safeParse(email).success ? { email } : {}),
     };
   };
   const operator = organisation("operator", input.operator, input.operatorContact);

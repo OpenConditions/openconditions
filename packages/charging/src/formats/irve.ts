@@ -38,9 +38,7 @@ const ZONE = "Europe/Paris";
 const STATION_COLUMNS = [
   "nom_amenageur",
   "siren_amenageur",
-  "contact_amenageur",
   "nom_operateur",
-  "contact_operateur",
   "telephone_operateur",
   "nom_enseigne",
   "nom_station",
@@ -418,7 +416,6 @@ function stationOf(
       : {
           operator: {
             name: operator,
-            email: text(row["contact_operateur"]),
             // QualiCharge writes the number as a `tel:` address.
             phone: text(text(row["telephone_operateur"])?.replace(/^tel:/i, "")),
           },
@@ -428,7 +425,6 @@ function stationOf(
       : {
           owner: {
             name: owner,
-            email: text(row["contact_amenageur"]),
             ...(siren === undefined || !SIREN.test(siren)
               ? {}
               : { ids: [{ scheme: "siren", id: siren }] }),

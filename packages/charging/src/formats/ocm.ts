@@ -168,12 +168,10 @@ function operatorOf(poi: Raw): SiteInput["operator"] {
   }
   const website = text(info["WebsiteURL"]);
   const phone = text(info["PhonePrimaryContact"]);
-  const email = text(info["ContactEmail"]);
   return {
     name,
     ...(website === undefined ? {} : { website }),
     ...(phone === undefined ? {} : { phone }),
-    ...(email === undefined ? {} : { email }),
   };
 }
 

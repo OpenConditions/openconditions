@@ -11,7 +11,7 @@ For a new source, find the exact product and access method. [Catalogue discovery
 
 ## Licences and terms
 
-Read the publisher's terms for the distribution you plan to use. Check who owns the records and whether images, company information or other embedded sources carry separate terms. Record any account requirement, quota and fees. A website's public availability tells you little about permission to automate requests, keep copies or publish data.
+Read the publisher's terms for the distribution you plan to use. Check who owns the records and whether images, company information or other embedded sources carry separate terms. Leave names of contact persons and e-mail addresses out of the mapping, as an address can be a person's. An operator's customer line can stay. Record any account requirement, quota and fees. A website's public availability tells you little about permission to automate requests, keep copies or publish data.
 
 1. Set `license` to the exact ID in the [licence registry](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/licenses.ts). Use an SPDX ID where available or an existing `LicenseRef-…`. A source without an identified licence needs `NOASSERTION` and `terms` explaining what you know.
 2. Set `terms.url` to the publisher's statement covering this dataset and `terms.reviewedAt` to the date you read it. Put review details in `terms.note`. Both appear in `/sources`, so leave private correspondence and credentials out. New enabled feeds need evidence. When you review a previously unevidenced source, remove its ID from [the pending list](https://github.com/OpenConditions/openconditions/blob/main/feeds/rights-pending-review.json).

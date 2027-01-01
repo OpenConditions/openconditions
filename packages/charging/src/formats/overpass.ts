@@ -338,7 +338,6 @@ export function parseOverpassCharging(
       const country = tag(tags, "addr:country");
       const operator = tag(tags, "operator");
       const wikidata = tag(tags, "operator:wikidata");
-      const email = tag(tags, "contact:email") ?? tag(tags, "email");
       const owner = tag(tags, "owner");
       const brand = tag(tags, "brand") ?? tag(tags, "network");
       const covered = own(YES_NO, tag(tags, "covered"));
@@ -359,7 +358,7 @@ export function parseOverpassCharging(
         lang: UNDETERMINED,
         externalIds: [{ scheme: `osm:${element.type}`, id: String(element.id) }, ...crossFeed],
         name: namesOf(tags),
-        operator: operator === undefined ? undefined : { name: operator, wikidata, email },
+        operator: operator === undefined ? undefined : { name: operator, wikidata },
         owner: owner === undefined ? undefined : { name: owner },
         brand,
         website: tag(tags, "website") ?? tag(tags, "contact:website"),

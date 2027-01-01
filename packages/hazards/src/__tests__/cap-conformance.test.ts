@@ -759,7 +759,6 @@ const ELEMENT_CHECKS: Readonly<Record<string, Readonly<Record<string, Check>>>> 
     description: (s) => first(s["description"])?.text === "Strong wind.",
     instruction: (s) => first(s["instruction"])?.text === "Stay inside.",
     web: (_, c) => c["web"] === "https://example.org/warning",
-    contact: (_, c) => first(c["contact"])?.text === "Duty officer",
     parameter: (_, c) => same(c["parameters"], [{ valueName: "gusts", value: "90 km/h" }]),
     resource: (_, c) => (c["resources"] as unknown[] | undefined)?.length === 1,
     area: (s) => locationOf(s).geometry !== null,
@@ -793,6 +792,9 @@ const ELEMENTS_UNSUPPORTED: Readonly<Record<string, Readonly<Record<string, stri
       "for restricted messages only (CAP 1.2, 3.2.1), which are not republished; a public message has none to keep",
     addresses:
       "for restricted and private messages only (CAP 1.2, 3.2.1), which are not republished",
+  },
+  info: {
+    contact: "names a person to call, as CAP's own examples do; `senderName` names the issuer",
   },
   resource: {
     derefUri:

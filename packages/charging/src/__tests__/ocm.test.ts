@@ -236,7 +236,7 @@ describe("ocm", () => {
     const draft = out.features[0];
     expect(draft).toMatchObject({
       lifecycle: "temporarily_closed",
-      operator: { phone: "0800 377 36 83", email: "elektrischrijden@essent.nl" },
+      operator: { phone: "0800 377 36 83" },
       description: [{ text: "Free for customers" }],
       location: {
         address: { street: "Rue de Neudorf, Parking P2", region: "Esch-sur-Alzette" },
@@ -255,6 +255,7 @@ describe("ocm", () => {
         directions: [{ text: "Ground floor" }],
       },
     });
+    expect(draft?.["operator"]).not.toHaveProperty("email");
     // Charge points in the order of their EVSE ids, else their keys.
     expect(plugs(draft).map(([, p]) => (p as { standard: string }).standard)).toEqual([
       "IEC_60309_2_single_16",

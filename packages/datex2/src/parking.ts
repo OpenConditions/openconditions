@@ -83,7 +83,6 @@ export interface DatexOpeningTimes {
 export interface DatexParkingContact {
   name?: string;
   phone?: string;
-  email?: string;
   url?: string;
 }
 
@@ -253,9 +252,10 @@ function facilitiesOf(rec: XmlObject): string[] {
 }
 
 /**
- * The first contact of these elements. Its telephone, e-mail and web page
- * are a contact's details, published only where its `publishingAgreement`
- * is explicitly true: absent, false or unreadable, they are left out. An
+ * The first contact of these elements. Its telephone and web page are a
+ * contact's details, published only where its `publishingAgreement` is
+ * explicitly true: absent, false or unreadable, they are left out. Its e-mail
+ * address, which may be a person's, is never read. An
  * operator's organisation name is the operator's, not a contact's, and is
  * kept; an owner may be a private person, so an owner's name, too, needs
  * the agreement.
@@ -270,12 +270,10 @@ function contactOf(
   const organisation = firstText(localChild(contact, "contactOrganisationName"));
   const name = role === "operator" || published ? organisation : undefined;
   const phone = published ? localChildText(contact, "contactDetailsTelephoneNumber") : undefined;
-  const email = published ? localChildText(contact, "contactDetailsEMail") : undefined;
   const url = published ? localChildText(contact, "urlLinkAddress") : undefined;
   const out = {
     ...(name === undefined ? {} : { name }),
     ...(phone === undefined ? {} : { phone }),
-    ...(email === undefined ? {} : { email }),
     ...(url === undefined ? {} : { url }),
   };
   return Object.keys(out).length === 0 ? undefined : out;

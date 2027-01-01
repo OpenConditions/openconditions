@@ -195,10 +195,9 @@ export function parseCynap(
       if (status !== undefined && status !== "" && lifecycle === undefined) {
         recordSkipped(feed.id, "unknown_value");
       }
-      // The operator's contacts: a support line, and an e-mail address.
+      // The operator's support line. Its e-mail addresses are left unread: some are a person's.
       const contacts = getXmlChildren(getXmlChild(row, "contactInformation"), "contact");
       const phone = contacts.map((c) => getXmlChildText(c, "phoneNumber")?.trim()).find((p) => p);
-      const email = contacts.map((c) => getXmlChildText(c, "emailAddress")?.trim()).find((e) => e);
       const access = getXmlChild(row, "accessInformation");
       const accessText = getXmlChildText(access, "value")?.trim();
       const accessLang = getXmlChildText(access, "lang")?.trim();
@@ -222,9 +221,7 @@ export function parseCynap(
             stationId: id,
             point,
             name: id,
-            ...(operator === undefined
-              ? {}
-              : { operator: { name: operator, ...(email === undefined ? {} : { email }) } }),
+            ...(operator === undefined ? {} : { operator: { name: operator } }),
             ...(owner === undefined ? {} : { owner: { name: owner } }),
             address: { text: valueText(row, "chargingPointAddress") },
             ...hoursOf(valueText(row, "operatingTime")?.trim()),

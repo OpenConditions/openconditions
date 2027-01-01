@@ -149,10 +149,7 @@ const ADDRESS_UNREAD: Readonly<Record<string, [unknown, string]>> = {
   CountryID: [21, "the country is read from its ISO code"],
   Distance: [3.2, "the distance from a query point, no property of the site"],
   DistanceUnit: [2, "the unit of that distance"],
-  ContactEmail: [
-    "site@example.org",
-    "the site's contact address; the model holds e-mail addresses of organisations only",
-  ],
+  ContactEmail: ["site@example.org", "an e-mail address, which may be a person's"],
 };
 
 const CONNECTION_READ: Readonly<Record<string, unknown>> = {

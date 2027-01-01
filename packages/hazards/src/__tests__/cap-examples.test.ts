@@ -279,7 +279,6 @@ describe("OASIS CAP 1.2 Appendix A examples", () => {
           certainty: "observed",
           expires: "2003-06-17T16:00:00-07:00",
           senderName: en("NATIONAL WEATHER SERVICE SACRAMENTO CA"),
-          contact: en("BARUFFALDI/JUSKIE"),
         },
       },
     });
@@ -366,7 +365,6 @@ describe("OASIS CAP 1.2 Appendix A examples", () => {
       { lang: "en-US", text: english },
       { lang: "es-US", text: spanish },
     ];
-    const contact = "DET. SMITH, 77TH DIV, LOS ANGELES POLICE DEPT-LAPD AT 213 485-2389";
     expect(amber).toMatchObject({
       id: "KAR0-0306112239-SW",
       kind: "alert",
@@ -403,10 +401,11 @@ describe("OASIS CAP 1.2 Appendix A examples", () => {
             "Los Angeles Police Dept - LAPD",
             "Departamento de Policía de Los Ángeles - LAPD",
           ),
-          contact: both(contact, contact),
         },
       },
     });
+    // `contact` names the forecasters of the one and the detective of the other.
+    expect(JSON.stringify(out.situations)).not.toMatch(/BARUFFALDI|DET\. SMITH/);
     const description = out.situations[3]!["description"] as { lang: string; text: string }[];
     expect(description.map((d) => d.lang)).toEqual(["en-US", "es-US"]);
     expect(description[1]!.text).toContain("VÍCTIMAS: KHAYRI DOE JR.");

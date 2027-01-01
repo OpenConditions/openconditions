@@ -273,7 +273,6 @@ describe("skips", () => {
         { scheme: "ocm", id: "123", authority: "osm" },
         { scheme: "afdc", id: "456", authority: "osm" },
       ],
-      operator: { email: "info@op.example" },
       owner: { name: [{ text: "Town" }] },
       description: [{ text: "Behind the town hall" }],
       location: { address: { region: "Baden-Württemberg" } },

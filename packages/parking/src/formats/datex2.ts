@@ -444,7 +444,6 @@ function siteInput(
       : {
           ...(c.url === undefined ? {} : { website: c.url }),
           ...(c.phone === undefined ? {} : { phone: c.phone }),
-          ...(c.email === undefined ? {} : { email: c.email }),
         };
   const supervision = entryOf(DATEX2_PARKING_SUPERVISION, record.supervision);
   return {

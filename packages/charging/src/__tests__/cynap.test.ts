@@ -104,12 +104,13 @@ describe("cynap", () => {
       },
       openingHours: { osm: "24/7", twentyFourSeven: true },
     });
-    // Cyprus's zone, the support line and the operator's e-mail.
+    // Cyprus's zone and the support line.
     expect(site(out, "Petrolina GSZ Station (150kW)")).toMatchObject({
       openingHours: { osm: "24/7", twentyFourSeven: true, timezone: "Asia/Nicosia" },
-      operator: { email: "support@pcharge.com.cy" },
       details: { hotline: "+357 70071071" },
     });
+    // The e-mail address of a point may be a person's, as OneTower's is.
+    expect(JSON.stringify(out)).not.toContain("@");
     expect(site(out, "CY*EVP*ENIC0007")?.["openingHours"]).toEqual({
       osm: "Mo-Sa 08:00-20:00; Su 10:00-19:00",
       timezone: "Asia/Nicosia",
