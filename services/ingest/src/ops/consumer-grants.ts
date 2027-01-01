@@ -118,6 +118,7 @@ export const FEDERATION_GRANTS = [
     "federation_peer_health",
     "federation_settings",
     "peer_history",
+    "peer_push_reset",
     "source_authority",
     "source_publication",
   ].flatMap((table) => ["SELECT", "INSERT", "UPDATE"].map((p) => `table ${table} ${p}`)),

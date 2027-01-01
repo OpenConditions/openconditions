@@ -366,7 +366,9 @@ Ask again for a position in none of these fields. A page that answers for no pos
 
 If a current page contains a record you must refuse or the publisher withholds, stop the walk. Hide that grant until a complete read succeeds. A later page cannot fill a hole in an earlier one. While requested bodies are missing, keep the last proven base and don't extend its deadlines or switch origins.
 
-A complete walk finishes with `done`. What you hold then is the source as of `startVersion`, so keep that version with `done.base` and forget the ends up to it. If the last page's `version` exceeds `startVersion`, immediately request changes from `done.base` to cover anything that changed behind the walk. `done.boundary` says when the state changes although nothing is written, because a reading that is known already begins then. An observed reading that begins more than 60 seconds ahead isn't part of the state yet. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
+A complete walk finishes with `done`. Keep `startVersion` with `done.base` and forget the ends up to that version. If the last page or a push shows a newer version, immediately request changes from `done.base`. This includes a webhook `exit` that arrived before the first page. Before switching origins, check that every required selection covers the latest change you received for it.
+
+`done.boundary` says when the state changes although nothing is written, because a reading that is known already begins then. An observed reading that begins more than 60 seconds ahead isn't part of the state yet. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
 
 The reference subscriber starts a full read when it lacks more than 2,000 bodies.
 
@@ -605,7 +607,11 @@ Every five seconds the reference publisher reads up to 100 entries per active we
 
 A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and deletes that match the previous record. A change that loses priority or leaves the filter sends an `exit` without the new body. Push can arrive before the next poll. Read the source under a grant for complete coverage. The publisher stops pushing to blocked or untrusted peers.
 
-On a webhook, `gap.classes` repeats the subscription's class filter if it has one. Otherwise the gap covers all journal classes. Before acknowledging it, hide grants from that peer that cover any affected class until you read them in full again. A grant for readings alone stays current.
+On a webhook, `gap.classes` repeats the subscription's class filter if it has one. Otherwise the gap covers all journal classes. Include `gap.scope`, an opaque identifier of 64 lowercase hexadecimal digits for the subscriber, inbox URL and remaining filters. Keep it stable when renewing or recreating a lease with the same settings. The class list and `priorityRestricted` distinguish separate channels within that scope.
+
+End the page at the reset. Leave later filter misses for the next page so a retry keeps the same `highWaterMark`. Use the journal UUID as the webhook's `epoch`.
+
+Process entries first, including erasures on a retry. For each peer and channel, save the latest reset's `highWaterMark` with the journal `epoch` verified by pull. In the same transaction, hide grants from that peer covering any affected class until a full read succeeds. A grant for readings alone stays current. Acknowledge after commit. If the reset cursor is the same or earlier in that history, acknowledge without hiding repaired grants again. Ignore resets from a previous history.
 
 | Inbox answer                       | Publisher                                                                                                                     |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -618,7 +624,7 @@ The receiver requires a signature on `POST /peer/inbox`. It applies a pushed ent
 | Status | When                                                                                                                       |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- |
 | `200`  | Page applied. `{ landed, unused, skipped: [{ recordId?, reason }] }`                                                       |
-| `400`  | the body is not JSON, or has no `orderedItems` array                                                                       |
+| `400`  | the body is not JSON, has no `orderedItems` array or carries an invalid reset                                              |
 | `401`  | the signature failed (§4)                                                                                                  |
 | `403`  | the peer is blocked here, or fails mutual TLS                                                                              |
 | `429`  | the peer is over its rate budget (§9)                                                                                      |

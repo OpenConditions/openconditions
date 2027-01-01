@@ -1038,7 +1038,7 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
       conditions.federation_peer_capabilities, conditions.federation_peer_health,
       conditions.federation_tombstone, conditions.source_authority, conditions.peer_history,
-      conditions.federation_settings, conditions.federation_egress TO openconditions_federation;
+      conditions.peer_push_reset, conditions.federation_settings, conditions.federation_egress TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key, conditions.federation_nonce
       TO openconditions_federation;
     -- Choosing who speaks for a source ends what was admitted to fetch it, and says so.

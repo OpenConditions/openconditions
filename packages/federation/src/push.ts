@@ -29,8 +29,10 @@
  * flips to `push_disabled` and the publisher stops pushing (the peer stays whole
  * on pull). A recovered peer re-enables push with a PATCH (resets the counter).
  */
+import { sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
 import { FEDERATION_JSON } from "./actor.js";
+import { DEFAULT_MIN_EVIDENCE_TIER } from "./contract/selection.js";
 import { reserveDelivery } from "./delivery.js";
 import { signMessage } from "./http-signature.js";
 import type { InstanceKey } from "./keys.js";
@@ -38,6 +40,7 @@ import { type OutboxPage, readOutbox, type WithheldEntry } from "./outbox.js";
 import { isPeerBlocked } from "./peer-blocklist.js";
 import type { PeerRecord } from "./peers.js";
 import { publicationPermit } from "./publish/permit.js";
+import { sortedKeys } from "./sorted-keys.js";
 import { type FederationSubscription, getSubscription } from "./subscriptions.js";
 
 /** Consecutive push failures that flip a subscription to `push_disabled`. */
@@ -93,6 +96,28 @@ const PEERS_AT_ONCE = 16;
 // Keep the caller's subscription-id to deadline map intact. A lease renewal
 // changes the revision, but only a different inbox invalidates its wait.
 const retryInboxes = new WeakMap<Map<string, number>, Map<string, string | null>>();
+
+/** Classes and priority travel explicitly. Identify the rest of the
+ * subscription without disclosing its filter or tying it to a lease id. */
+function webhookScope({ peerId, inboxUrl, filter }: FederationSubscription): string {
+  const codes = (values?: string[]) => values && [...new Set(values)].sort();
+  return sha256Hex(
+    JSON.stringify(
+      sortedKeys({
+        peerId,
+        inboxUrl,
+        filter: {
+          ...filter,
+          classes: undefined,
+          kinds: codes(filter.kinds),
+          domains: codes(filter.domains),
+          privacyClasses: codes(filter.privacyClasses),
+          minEvidenceTier: filter.minEvidenceTier ?? DEFAULT_MIN_EVIDENCE_TIER,
+        },
+      }),
+    ),
+  );
+}
 
 export type DeliverWebhookOutcome =
   | { status: "obsolete" }
@@ -198,6 +223,7 @@ export async function deliverWebhook(
       ? {
           gap: {
             ...page.gap,
+            scope: webhookScope(subscription),
             ...(subscription.filter.classes
               ? { classes: [...new Set(subscription.filter.classes)] }
               : {}),

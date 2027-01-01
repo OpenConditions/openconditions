@@ -61,6 +61,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "peer_grant",
   "peer_mark",
   "peer_member",
+  "peer_push_reset",
   "peer_reading",
   "peer_record",
   "peer_series",

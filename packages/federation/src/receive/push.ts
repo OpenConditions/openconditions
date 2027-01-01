@@ -1,7 +1,10 @@
 import type { RecordClass } from "@openconditions/model";
 import { lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
+import { z } from "zod";
 import { type InboundEntry, readInboundEntry } from "../admit.js";
+import { History } from "../contract/messages.js";
+import { decodeOutboxCursor } from "../outbox.js";
 import { eraseAt } from "./controls.js";
 import { erasedAmong, landWithErasures } from "./erasures.js";
 import { type HeldGrant, heldGrants, lockSourceGrants, stillHeld, voidBaseline } from "./grants.js";
@@ -45,6 +48,31 @@ export interface PushLanded {
   skipped: { recordId?: string; reason: string }[];
 }
 
+const JOURNAL_CLASSES = ["feature", "offer", "situation"] as const;
+const Reset = z.object({
+  epoch: History.shape.epoch,
+  highWaterMark: z.string().transform(decodeOutboxCursor),
+  priorityRestricted: z.boolean().optional(),
+  gap: z.object({
+    reset: z.literal(true),
+    reason: z.enum(["restricted", "oversize", "unproven"]),
+    scope: z.string().regex(/^[0-9a-f]{64}$/),
+    classes: z.array(z.enum(JOURNAL_CLASSES)).min(1).optional(),
+  }),
+});
+
+function readReset(page: unknown) {
+  if ((page as { gap?: unknown }).gap === undefined) return;
+  const parsed = Reset.safeParse(page);
+  if (!parsed.success || !parsed.data.highWaterMark || parsed.data.highWaterMark.txid === "0") {
+    throw new PushedPageError("invalid push gap");
+  }
+  const { epoch, highWaterMark, priorityRestricted, gap } = parsed.data;
+  const classes = [...new Set(gap.classes ?? JOURNAL_CLASSES)].sort();
+  const scope = [gap.scope, priorityRestricted ? "priority" : "all", ...classes].join(":");
+  return { epoch, scope, classes, ...highWaterMark };
+}
+
 /** Lands one pushed page of `origin`, each entry for itself. */
 export async function landPushedPage(
   ctx: PageContext,
@@ -53,28 +81,7 @@ export async function landPushedPage(
 ): Promise<PushLanded> {
   const items = (page as { orderedItems?: unknown } | null)?.orderedItems;
   if (!Array.isArray(items)) throw new PushedPageError("the page has no orderedItems");
-  const gap = (page as { gap?: { reset?: unknown; reason?: unknown; classes?: unknown } }).gap;
-  const journalClasses = ["situation", "feature", "offer"];
-  let affected = journalClasses;
-  if (gap !== undefined) {
-    if (
-      gap?.reset !== true ||
-      typeof gap.reason !== "string" ||
-      !["restricted", "oversize", "unproven"].includes(gap.reason)
-    ) {
-      throw new PushedPageError("invalid push gap");
-    }
-    if (gap.classes !== undefined) {
-      if (
-        !Array.isArray(gap.classes) ||
-        gap.classes.length === 0 ||
-        !gap.classes.every((cls) => journalClasses.includes(cls))
-      ) {
-        throw new PushedPageError("invalid push gap classes");
-      }
-      affected = gap.classes;
-    }
-  }
+  const reset = readReset(page);
   const result: PushLanded = { landed: 0, unused: 0, skipped: [] };
   const grants = await heldGrants(ctx.sql, origin, { closed: true });
   for (const item of items) {
@@ -107,14 +114,26 @@ export async function landPushedPage(
     if (landed) result.landed += 1;
     else result.unused += 1;
   }
-  if (gap !== undefined) {
-    // A gap names no source. Fence only grants the subscription could have
-    // changed. A journal can never have supplied an observation.
+  if (reset) {
+    // Deduplicate only the reset, never an erasure in the same delivery.
+    // Lock the history established by pull through the invalidation. An
+    // old installation cannot change it or reset its successor's grants.
     await ctx.sql.begin(async (tx) => {
+      const [fresh] = await tx`
+        INSERT INTO conditions.peer_push_reset AS seen (origin, scope, epoch, txid, seq)
+        SELECT peer_instance_id, ${reset.scope}, epoch, ${reset.txid}::xid8, ${reset.seq}
+          FROM conditions.peer_history
+         WHERE peer_instance_id = ${origin} AND epoch = ${reset.epoch} FOR SHARE
+        ON CONFLICT (origin, scope) DO UPDATE
+          SET epoch = excluded.epoch, txid = excluded.txid, seq = excluded.seq
+          WHERE seen.epoch <> excluded.epoch OR (seen.txid, seen.seq) < (excluded.txid, excluded.seq)
+        RETURNING 1`;
+      if (!fresh) return;
+      // A gap names no source. It covers only the subscription's journal classes.
       const grants = await tx<{ ref: number }[]>`
         SELECT ref::float8 AS ref FROM conditions.peer_grant
          WHERE origin = ${origin} AND state <> 'closed'
-           AND selection->'coverage' ?| ${affected}::text[]
+           AND selection->'coverage' ?| ${reset.classes}::text[]
          ORDER BY ref FOR UPDATE`;
       await voidBaseline(
         tx,

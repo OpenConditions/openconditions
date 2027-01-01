@@ -21,7 +21,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { conditionsSchema, geometry, tstz } from "./columns.js";
+import { conditionsSchema, geometry, tstz, xid8 } from "./columns.js";
 
 /**
  * What this instance lets each peer have of its sources: one row per
@@ -129,6 +129,27 @@ export const peerHistory = conditionsSchema.table("peer_history", {
   startedAt: tstz("started_at").notNull(),
   seenAt: tstz("seen_at").notNull().defaultNow(),
 });
+
+/** Last reset applied per webhook scope. A recreated lease can cross it
+ * again even after the receiver has read every affected grant anew. */
+export const peerPushReset = conditionsSchema.table(
+  "peer_push_reset",
+  {
+    origin: text("origin").notNull(),
+    scope: text("scope").notNull(),
+    epoch: uuid("epoch").notNull(),
+    txid: xid8("txid").notNull(),
+    seq: bigint("seq", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "peer_push_reset_pkey", columns: [t.origin, t.scope] }),
+    foreignKey({
+      name: "peer_push_reset_origin_fkey",
+      columns: [t.origin],
+      foreignColumns: [peerHistory.peerInstanceId],
+    }).onDelete("cascade"),
+  ],
+);
 
 /**
  * What the federation service was last started with, one row, for a setup

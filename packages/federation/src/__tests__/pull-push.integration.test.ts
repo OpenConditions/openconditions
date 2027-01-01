@@ -2,12 +2,18 @@ import { listSituations, type QueryRunner } from "@openconditions/core";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
+import { ensureJournalEpoch } from "../journal.js";
 import { generateInstanceKey } from "../keys.js";
 import { readOutbox, wirePage } from "../outbox.js";
 import { readChecks } from "../publish/index.js";
 import { deliverWebhook } from "../push.js";
 import { checksRequest, landPushedPage, switchAuthority, takeChecks } from "../receive/index.js";
-import { createSubscription, getSubscription } from "../subscriptions.js";
+import {
+  createSubscription,
+  deleteSubscription,
+  getSubscription,
+  updateSubscription,
+} from "../subscriptions.js";
 import {
   A,
   B,
@@ -65,8 +71,7 @@ async function pushed(after = 0) {
   };
 }
 
-const push = async (page: { orderedItems: unknown[] }) =>
-  landPushedPage(receiverOf(b, clock), A, page);
+const push = async (page: unknown) => landPushedPage(receiverOf(b, clock), A, page);
 const held = async () => [...(await shown(b, "situation", clock.now)).keys()].sort();
 
 const end = (local: string, reason: string) =>
@@ -101,21 +106,7 @@ it("lands nothing before the source was read whole", async () => {
   expect(await held()).toEqual([]);
 });
 
-it("skips unoffered closures and retries a real withdrawal without restarting readings", async () => {
-  const readings: Selection = {
-    source: FLOW,
-    coverage: { feature: "current", observation: "current" },
-    properties: ["traffic.speed"],
-  };
-  await poll(a, FLOW, clock.now, {
-    features: [site("s1", clock.now)],
-    observations: [speed("s1", 80, clock.now)],
-  });
-  await exchange.ask([readings]);
-  await exchange.walk(FLOW);
-  const before = await exchange.grant(FLOW);
-  const visible = await shown(b, "observation", clock.now);
-  expect(visible.size).toBe(1);
+async function webhook(kinds = ["incident"]) {
   const subscription = await createSubscription(
     a.sql,
     B,
@@ -123,7 +114,7 @@ it("skips unoffered closures and retries a real withdrawal without restarting re
       deliveryMode: "webhook",
       inboxUrl: `https://${B}/peer/inbox`,
       priorityOnly: true,
-      filter: { classes: ["situation"], kinds: ["incident"] },
+      filter: { classes: ["situation"], kinds },
     },
     clock.now,
   );
@@ -149,6 +140,25 @@ it("skips unoffered closures and retries a real withdrawal without restarting re
         return new Response(null, { status });
       }) as typeof fetch,
     });
+  return { current, deliver, posts };
+}
+
+it("skips unoffered closures and retries a real withdrawal without restarting readings", async () => {
+  const readings: Selection = {
+    source: FLOW,
+    coverage: { feature: "current", observation: "current" },
+    properties: ["traffic.speed"],
+  };
+  await poll(a, FLOW, clock.now, {
+    features: [site("s1", clock.now)],
+    observations: [speed("s1", 80, clock.now)],
+  });
+  await exchange.ask([readings]);
+  await exchange.walk(FLOW);
+  const before = await exchange.grant(FLOW);
+  const visible = await shown(b, "observation", clock.now);
+  expect(visible.size).toBe(1);
+  const { current, deliver, posts } = await webhook();
   const change = async (name: string) => {
     clock.advance(5);
     await poll(a, EVENTS, clock.now, { situations: [closure(name, clock.now)] });
@@ -188,6 +198,107 @@ it("skips unoffered closures and retries a real withdrawal without restarting re
       ({ request }) => request["type"] === "CurrentRequest" && request["grant"] === before.grant_id,
     ),
   ).toHaveLength(1);
+});
+
+async function publishOtherClosure() {
+  const other = closure("outside", clock.now);
+  await poll(a, FLOW, clock.now, {
+    situations: [
+      {
+        ...other,
+        id: `oc:situation:${FLOW}:outside`,
+        provenance: { ...(other["provenance"] as object), sourceId: FLOW },
+      },
+    ],
+  });
+}
+
+it("keeps a repaired same-class grant across a lost acknowledgement, restart and lease replacement", async () => {
+  await publishOtherClosure();
+  await exchange.ask([AMSTERDAM, { source: FLOW, coverage: { situation: "current" } }]);
+  await exchange.walk(EVENTS);
+  await exchange.walk(FLOW);
+  expect(await held()).toEqual([id("n1"), `oc:situation:${FLOW}:outside`]);
+  const before = await exchange.grant(EVENTS);
+  const hook = await webhook(["incident", "roadworks"]);
+  expect(await hook.deliver([FLOW, EVENTS])).toMatchObject({ status: "delivered" });
+  // Only FLOW leaves the offer. The reset names no source, so EVENTS must refresh once.
+  expect(await hook.deliver([EVENTS], 500)).toMatchObject({ status: "failed" });
+  const reset = JSON.parse(hook.posts[1]!);
+  expect(reset).toMatchObject({ orderedItems: [], gap: { reset: true, reason: "restricted" } });
+  expect(await held()).toEqual([]);
+  expect(await exchange.grant(EVENTS)).toMatchObject({
+    state: "pending",
+    baseline: before.baseline + 1,
+    base: null,
+  });
+  await exchange.ask([AMSTERDAM]);
+  await exchange.round();
+  const repaired = await exchange.grant(EVENTS);
+  expect(repaired.state).toBe("current");
+  expect(await held()).toEqual([id("n1")]);
+
+  exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+  const lease = await hook.current();
+  await updateSubscription(a.sql, lease, {}, clock.now);
+  expect(await hook.deliver([EVENTS])).toMatchObject({ status: "delivered", delivered: 0 });
+  expect(hook.posts[2]).toBe(hook.posts[1]);
+  expect(await exchange.grant(EVENTS)).toEqual(repaired);
+  expect(await exchange.round()).toEqual([]);
+  expect(exchange.said.some(({ request }) => request["type"] === "CurrentRequest")).toBe(false);
+
+  // A new lease starts at zero. The same reset can follow different entries.
+  const pending = await exchange.fetchPage(EVENTS);
+  if (!pending.answer.ok) throw new Error("expected current page");
+  await deleteSubscription(a.sql, lease.id);
+  const again = await webhook(["roadworks", "incident"]);
+  expect(await again.deliver([EVENTS])).toMatchObject({ status: "delivered", delivered: 1 });
+  expect(JSON.parse(again.posts[0]!)).toMatchObject({
+    highWaterMark: reset.highWaterMark,
+    gap: reset.gap,
+  });
+  expect((await exchange.grant(EVENTS)).walk).toEqual(pending.held.walk);
+  expect(await exchange.land(pending.held, pending.request, pending.answer.value)).toMatchObject({
+    status: "landed",
+    done: true,
+  });
+
+  // A later withdrawal in the same scope still applies. A delayed older one cannot rewind it.
+  await again.deliver([FLOW, EVENTS]);
+  expect(await again.deliver([EVENTS])).toMatchObject({ status: "delivered", delivered: 0 });
+  expect(await exchange.grant(EVENTS)).toMatchObject({
+    state: "pending",
+    baseline: repaired.baseline + 1,
+  });
+  await exchange.round();
+  const latest = await exchange.grant(EVENTS);
+  await push(reset);
+  expect(await exchange.grant(EVENTS)).toEqual(latest);
+  expect(await held()).toEqual([id("n1")]);
+
+  // Another filter on the same inbox is a distinct subscription scope, even at the same cursor.
+  await deleteSubscription(a.sql, (await again.current()).id);
+  const changed = await webhook(["incident"]);
+  expect(await changed.deliver([EVENTS])).toMatchObject({ status: "delivered" });
+  expect(JSON.parse(changed.posts[0]!).highWaterMark).toBe(
+    JSON.parse(again.posts[1]!).highWaterMark,
+  );
+  expect(await held()).toEqual([]);
+});
+
+it("keeps a withheld entry's reset cursor when unrelated traffic arrives before retry", async () => {
+  const hook = await webhook();
+  await a.sql`UPDATE conditions.source_publication SET pending=true WHERE source_id=${EVENTS}`;
+  expect(await hook.deliver([EVENTS], 500)).toMatchObject({ status: "failed" });
+  const reset = JSON.parse(hook.posts[0]!);
+  expect(reset.gap).toMatchObject({ reset: true, reason: "restricted" });
+  await publishOtherClosure();
+  expect(await hook.deliver([EVENTS])).toMatchObject({
+    status: "delivered",
+    advancedTo: reset.highWaterMark,
+  });
+  expect(await hook.deliver([EVENTS])).toMatchObject({ status: "empty" });
+  expect((await hook.current()).cursor).not.toBe(reset.highWaterMark);
 });
 
 it("shows a change and an end at once, and only once", async () => {
@@ -530,20 +641,32 @@ it("takes the new kind from a grant after a webhook stops following it", async (
   expect((await shown(b, "situation", clock.now)).get(id("n1"))?.["kind"]).toBe("roadworks");
 });
 
+async function resetPage(reason = "restricted", highWaterMark = "101.0") {
+  const { epoch } = await readOutbox(a.sql, { now: clock.now });
+  return {
+    epoch,
+    highWaterMark,
+    gap: { reason, reset: true, scope: "a".repeat(64) },
+    orderedItems: [],
+  };
+}
+
 it.each(["restricted", "oversize", "unproven"])(
   "hides the sending peer on a %s gap until a new full read",
   async (reason) => {
     await exchange.walk(EVENTS);
     const { held: asked, request, answer } = await exchange.fetchPage(EVENTS);
     if (!answer.ok) throw new Error("refused");
-    const gap = { reason, reset: true };
-    await landPushedPage(exchange.receiver, "other.example.org", { gap, orderedItems: [] });
+    const page = await resetPage(reason);
+    await landPushedPage(exchange.receiver, "other.example.org", page);
     expect(await held()).toEqual([id("n1")]);
-    await landPushedPage(exchange.receiver, A, { gap, orderedItems: [] });
+    await push(page);
     expect(await held()).toEqual([]);
     expect(await exchange.land(asked, request, answer.value)).toEqual({ status: "stale" });
     expect((await exchange.grant(EVENTS)).base).toBeNull();
     await exchange.round();
+    expect(await held()).toEqual([id("n1")]);
+    await push(page);
     expect(await held()).toEqual([id("n1")]);
   },
 );
@@ -552,23 +675,78 @@ it("processes entries before a final gap and acknowledges only after hiding the 
   await exchange.walk(EVENTS);
   const base = (await exchange.grant(EVENTS)).base_version!;
   await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 4.8 })] });
-  const page = { ...(await pushed(base)), gap: { reason: "restricted", reset: true } };
+  const page = { ...(await resetPage()), ...(await pushed(base)) };
   expect(await push(page)).toEqual({ landed: 1, unused: 0, skipped: [] });
   expect(await held()).toEqual([]);
   await exchange.round();
   expect(await held()).toEqual([id("n1")]);
 });
 
+it("orders reset positions within the accepted history and scope, and still takes erasures on replay", async () => {
+  await exchange.walk(EVENTS);
+  const first = await resetPage("restricted", "9007199254740992.9");
+  await push({ ...first, gap: { ...first.gap, classes: ["feature"] } });
+  expect(await held()).toEqual([id("n1")]);
+  const before = await exchange.grant(EVENTS);
+  await Promise.all([push(first), push(first)]);
+  expect((await exchange.grant(EVENTS)).baseline).toBe(before.baseline + 1);
+  await exchange.round();
+  await push({ ...first, gap: { ...first.gap, classes: ["situation", "offer", "feature"] } });
+  expect(await held()).toEqual([id("n1")]);
+  await push({ ...first, priorityRestricted: true });
+  expect(await held()).toEqual([]);
+  await exchange.round();
+  await push({ ...first, highWaterMark: "9007199254740992.10" });
+  expect(await held()).toEqual([]);
+  await exchange.round();
+  const next = { ...first, highWaterMark: "9007199254740993.0" };
+  await push(next);
+  expect(await held()).toEqual([]);
+  await exchange.round();
+  const repaired = await exchange.grant(EVENTS);
+  await push({ ...next, epoch: crypto.randomUUID(), highWaterMark: "9007199254740994.0" });
+  expect(await exchange.grant(EVENTS)).toEqual(repaired);
+
+  await end("n1", "rights_revoked");
+  const erased = await pushed(repaired.base_version!);
+  expect(erased.orderedItems).toMatchObject([{ operation: "erase" }]);
+  expect(await push({ ...next, ...erased })).toMatchObject({ landed: 1 });
+  expect(await held()).toEqual([]);
+  expect((await exchange.grant(EVENTS)).baseline).toBe(repaired.baseline);
+});
+
 it("refuses an ambiguous push reset before taking any entries", async () => {
   await exchange.walk(EVENTS);
+  const page = await resetPage();
   await expect(
-    landPushedPage(exchange.receiver, A, { gap: { reason: "restricted" }, orderedItems: [] }),
+    push({ ...page, gap: { reason: "restricted", scope: page.gap.scope } }),
   ).rejects.toThrow();
-  await expect(
-    landPushedPage(exchange.receiver, A, {
-      gap: { reason: "restricted", reset: true, classes: ["observation"] },
-      orderedItems: [],
-    }),
-  ).rejects.toThrow();
+  await expect(push({ ...page, gap: { ...page.gap, reset: false } })).rejects.toThrow();
+  await expect(push({ ...page, gap: { ...page.gap, classes: ["observation"] } })).rejects.toThrow();
+  await expect(push({ ...page, epoch: "unknown" })).rejects.toThrow();
+  await expect(push({ ...page, highWaterMark: "09.0" })).rejects.toThrow();
+  await expect(push({ ...page, highWaterMark: "0.0" })).rejects.toThrow();
+  await expect(push({ ...page, gap: { reason: "restricted", reset: true } })).rejects.toThrow();
+  await expect(push({ ...page, gap: { ...page.gap, scope: "" } })).rejects.toThrow();
+  expect(await held()).toEqual([id("n1")]);
+});
+
+it("accepts a lower reset cursor after a verified journal replacement and ignores the former history", async () => {
+  await exchange.walk(EVENTS);
+  const old = await resetPage();
+  await push(old);
+  await exchange.round();
+  await a.sql`DELETE FROM conditions.federation_journal`;
+  await ensureJournalEpoch(a.sql, { now: clock.advance(10) });
+  await exchange.ask([AMSTERDAM]);
+  await exchange.round();
+  expect(await held()).toEqual([id("n1")]);
+  const fresh = await resetPage("restricted", "2.0");
+  expect(fresh.epoch).not.toBe(old.epoch);
+  await push(fresh);
+  expect(await held()).toEqual([]);
+  await exchange.round();
+  await push({ ...old, highWaterMark: "102.0" });
+  await push(fresh);
   expect(await held()).toEqual([id("n1")]);
 });

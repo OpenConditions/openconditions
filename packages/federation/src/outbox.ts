@@ -185,6 +185,8 @@ export interface OutboxPage {
   gap?: {
     reason: "restricted" | "oversize" | "unproven";
     reset: true;
+    /** Webhook target and filter, stable across lease changes. */
+    scope?: string;
     /** On webhooks, the subscription's class filter, never the missing entry's class. */
     classes?: RecordClass[];
   };
@@ -496,9 +498,9 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
       offered && !offered.has(row.source_id)
         ? undefined
         : projectEntry(row, source, await snapshotOf(row), q, now);
-    // A gap is always last. A paused stream can resume at any earlier record
-    // without accidentally acknowledging a reset it has not received.
-    if (gap && entry !== undefined && entry !== gap.reason) {
+    // End at the reset itself. Even a filtered miss after it would change
+    // the reset cursor on retry without a new withdrawal.
+    if (gap && entry !== gap.reason) {
       cut = true;
       break;
     }
