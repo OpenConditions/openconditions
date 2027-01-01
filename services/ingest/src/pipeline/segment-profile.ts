@@ -5,6 +5,7 @@ import {
   rollupRetentionDaysFromEnv,
 } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { BeforeBatch } from "../capacity/jobs.js";
 import { loadOsmRegions, type OsmRegion } from "./osm-import.js";
 
 type Sql = postgres.Sql;
@@ -19,6 +20,7 @@ const SEGMENT_PROFILE_WINDOW_DAYS = rollupRetentionDaysFromEnv().hourly;
 export interface DeriveSegmentProfilesOpts {
   windowDays?: number;
   minSamples?: number;
+  beforeBatch?: BeforeBatch;
 }
 
 /**
@@ -74,9 +76,24 @@ export async function deriveSegmentProfiles(
   const tzCase = regionTzCase(sql, regions);
   const median = histogramPercentileKph(sql, 0.5);
 
-  const result = await deriving(
+  const at = now();
+  return deriving(
     sql,
-    (tx) => tx`
+    async (tx) => {
+      // Take the matching lock before the first snapshot. Include unbound
+      // profiles in the cursor so their final bucket can still be retired.
+      await tx`LOCK TABLE conditions.sensor_segment IN ACCESS SHARE MODE`;
+      await opts.beforeBatch?.(tx);
+      await tx`DECLARE profile_segments NO SCROLL CURSOR FOR
+        SELECT segment_id FROM conditions.sensor_segment
+        UNION SELECT segment_id FROM conditions.segment_profile
+        ORDER BY segment_id`;
+      let upserted = 0;
+      for (;;) {
+        const batch = await tx<{ segment_id: string }[]>`FETCH FORWARD 512 FROM profile_segments`;
+        if (!batch.length) break;
+        const ids = batch.map((row) => row.segment_id);
+        const result = await tx`
     WITH hours AS (
       SELECT ss.segment_id, ss.from_fraction, ss.to_fraction, l.source_id, h.bins, h.counts, h.contributor_receipt_ids,
              conditions.flow_receipt_permissions(h.contributor_receipt_ids,h.lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) AS permission_licenses,
@@ -91,6 +108,7 @@ export async function deriveSegmentProfiles(
         AND (l.location_changed_at IS NULL OR h.hour_utc >= l.location_changed_at)
       -- A counter measures a point. Only links supply a travel speed.
       JOIN conditions.sensor_segment ss ON ss.subject_key = l.subject_key
+        AND ss.segment_id = ANY(${ids}::text[])
         AND ss.from_fraction < ss.to_fraction
         AND ss.location_hash = md5((l.template->'location')::text)
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
@@ -129,20 +147,25 @@ export async function deriveSegmentProfiles(
     ), retired AS (
       -- A bucket can fall below the threshold or lose its binding. Retire
       -- it in the same snapshot as the upsert, even on a same-clock retry.
-      DELETE FROM conditions.segment_profile p WHERE NOT EXISTS (
+      DELETE FROM conditions.segment_profile p WHERE p.segment_id=ANY(${ids}::text[]) AND NOT EXISTS (
         SELECT FROM medians m WHERE (m.segment_id,m.from_fraction,m.to_fraction,m.local_dow,m.local_hour)
           = (p.segment_id,p.from_fraction,p.to_fraction,p.dow,p.tod_hour)
       )
     )
     INSERT INTO conditions.segment_profile
       (segment_id, from_fraction, to_fraction, dow, tod_hour, speed_kph, sample_count, contributing, computed_at, contributor_receipt_ids,lineage_complete,permission_licenses)
-    SELECT m.segment_id,m.from_fraction,m.to_fraction,m.local_dow,m.local_hour,m.speed_kph,m.sample_count,m.contributing,${now()},l.receipt_ids,l.complete,l.permission_licenses
+    SELECT m.segment_id,m.from_fraction,m.to_fraction,m.local_dow,m.local_hour,m.speed_kph,m.sample_count,m.contributing,${at},l.receipt_ids,l.complete,l.permission_licenses
     FROM medians m JOIN lineage l USING(segment_id,from_fraction,to_fraction,local_dow,local_hour)
     ON CONFLICT (segment_id, from_fraction, to_fraction, dow, tod_hour) DO UPDATE SET
       speed_kph = EXCLUDED.speed_kph, sample_count = EXCLUDED.sample_count,
       contributing = EXCLUDED.contributing, computed_at = EXCLUDED.computed_at,
-      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses`,
+      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses`;
+        upserted += result.count;
+        await opts.beforeBatch?.(tx);
+      }
+      await tx`CLOSE profile_segments`;
+      return { upserted };
+    },
+    "isolation level repeatable read",
   );
-
-  return { upserted: result.count };
 }

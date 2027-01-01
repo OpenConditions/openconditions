@@ -14,6 +14,20 @@ afterAll(() => rm(work, { recursive: true, force: true }));
 
 // The export is read by the importer itself, which the first read builds.
 describe("pbfToWays", { timeout: 60_000 }, () => {
+  it("stops an intermediate file at the scratch limit before starting another stage", async () => {
+    const bin = join(work, "test-osmium");
+    await writeFile(bin, `#!${process.execPath}\nprocess.stdout.write("filtered PBF")\n`, {
+      mode: 0o700,
+    });
+    await expect(
+      pbfToWays("/tmp/in.pbf", [0, 0, 1, 1], work, {
+        osmiumBin: bin,
+        beforeWrite: async (bytes) => {
+          if (bytes > 3) throw new Error("scratch limit");
+        },
+      }),
+    ).rejects.toThrow("scratch limit");
+  });
   it("runs filter → complete-ways bbox extract → geojsonseq export, then has it read", async () => {
     const calls: string[][] = [];
     const geojson =

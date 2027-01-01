@@ -1,6 +1,7 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { NoRoom, type RoomReader, StorageGuard } from "../capacity/guard.js";
+import { jobCheckpoint } from "../capacity/jobs.js";
 import { testAuthority } from "./helpers/authority.js";
 
 let db: TestDatabase;
@@ -74,4 +75,26 @@ it("fails closed on missing telemetry and protects work writing in an open trans
   await other.look();
   expect(other.places()[0]?.free).toBe(150 * mib);
   await next!.release();
+});
+
+it("keeps a stalled derivation's bytes pinned but refuses another batch after lease loss", async () => {
+  const { sql } = db;
+  await sql`INSERT INTO conditions.instance_state(revision,capacity) VALUES(1,'{"databaseBytes":10000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+  const primary = await guard("primary");
+  const heavy = await guard("heavy");
+  const claim = await primary.admit("rebuild", "database", 144 * mib);
+  const check = jobCheckpoint(claim!, await testAuthority(sql));
+  try {
+    await sql.begin("isolation level repeatable read", async (tx) => {
+      await check(tx);
+      await sql`UPDATE conditions.ingest_role_lease SET released_at=now() WHERE role='primary'`;
+      await expect(heavy.admit("bulk", "database", 100 * mib)).rejects.toThrow(NoRoom);
+      const urgent = await heavy.admit("events", "database", 80 * mib);
+      await urgent!.release();
+      await expect(check(tx)).rejects.toThrow(NoRoom);
+    });
+  } finally {
+    await claim!.release();
+  }
+  expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 });
