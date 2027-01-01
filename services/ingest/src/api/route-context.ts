@@ -32,12 +32,15 @@ import type postgres from "postgres";
 import type { z } from "zod";
 import type { WorkAuthority } from "../authority/lease.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import type { DemandBudget } from "../on-demand/budget.js";
 import {
   type OnDemandCoverage,
+  type ReadThroughDeps,
   type ReadThroughQuery,
   readThrough,
 } from "../on-demand/read-through.js";
 import { runner } from "../query-runner.js";
+import { clientKey } from "../rate-limit.js";
 import type { InFlight } from "../shutdown.js";
 import { queryError, type StreamQuery } from "./query.js";
 import { scopeOf } from "./scope.js";
@@ -185,6 +188,11 @@ interface OnDemandReads {
   impersonation?: ImpersonationOptions;
   /** Tracks each cell fetch, so shutdown waits for one a read left running. */
   inFlight?: Pick<InFlight, "track">;
+  /** What all reads together may ask of publishers; absent, each is bounded by itself alone. */
+  demand?: DemandBudget;
+  /** See {@link ReadThroughDeps}. */
+  databaseTurns?: ReadThroughDeps["databaseTurns"];
+  held?: ReadThroughDeps["held"];
 }
 
 export interface ApiRoutesDeps {
@@ -335,6 +343,17 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
           ...(reads.lookup ? { lookup: reads.lookup } : {}),
           ...(reads.impersonation ? { impersonation: reads.impersonation } : {}),
           ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),
+          ...(reads.databaseTurns ? { databaseTurns: reads.databaseTurns } : {}),
+          ...(reads.held ? { held: reads.held } : {}),
+          ...(reads.demand
+            ? {
+                demand: {
+                  budget: reads.demand,
+                  // The operator's server reads for everyone behind it.
+                  ...(scopeOf(req) === "public" ? { caller: clientKey(req) } : {}),
+                },
+              }
+            : {}),
         },
       );
     } catch (err) {

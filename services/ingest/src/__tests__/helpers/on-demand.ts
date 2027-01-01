@@ -153,7 +153,7 @@ export function readThroughDeps(
   fetch: typeof globalThis.fetch,
   deadlineMs: number,
   options: Pick<Partial<ReadThroughDeps>, "now" | "env"> = {},
-): Omit<ReadThroughDeps, "authority"> {
+): Omit<ReadThroughDeps, "authority" | "demand"> {
   return {
     fetch,
     deadlineMs,

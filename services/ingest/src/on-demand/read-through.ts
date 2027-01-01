@@ -12,7 +12,7 @@ import type postgres from "postgres";
 import { isPermitted } from "../acquisition/permit.js";
 import { slotOf } from "../domains.js";
 import type { InFlight } from "../shutdown.js";
-import { SearchBudget } from "./budget.js";
+import { type DemandBudget, SearchBudget } from "./budget.js";
 import { type CellInterest, type CellOutcome, type FetchCellDeps, wantCell } from "./fetch-cell.js";
 import { cellState, readLedger } from "./ledger.js";
 
@@ -20,8 +20,8 @@ type BBox = [number, number, number, number];
 
 /**
  * Why an on-demand source did not answer a read in full: the area has more cells
- * than one read may ask for (a smaller one helps), its request limit is spent
- * (time helps), its fetch `failed`, the read did not wait long enough
+ * than one read may ask for (a smaller one helps), a request limit of it, of the
+ * caller or of the instance is spent (time helps), its fetch `failed`, the read did not wait long enough
  * (`deadline`), this process may not ask the publisher now (`unavailable`), a
  * credential is missing (`missing_configuration`), or its answer itself falls
  * short, now and on every read until it expires: the publisher cut it
@@ -37,10 +37,30 @@ type OnDemandShortfall =
   | "capped"
   | "partial";
 
+/**
+ * What would help a shortfall, where anything a reader can do does: ask for a
+ * `smaller_area`, `wait` before asking again, just `retry`, or have the `operator`
+ * set up what is missing. An answer its publisher cut, or wrote partly unusable,
+ * is the same however it is asked for.
+ */
+type ReaderAction = "smaller_area" | "wait" | "retry" | "operator";
+
+const ACTIONS: Readonly<Partial<Record<OnDemandShortfall, ReaderAction>>> = {
+  too_many_cells: "smaller_area",
+  limited: "wait",
+  failed: "wait",
+  unavailable: "wait",
+  deadline: "retry",
+  missing_configuration: "operator",
+};
+
 interface SourceCoverage {
   id: string;
   complete: boolean;
   reason?: OnDemandShortfall;
+  action?: ReaderAction;
+  /** The seconds to wait, where they are known. */
+  retryAfterSec?: number;
   /** The publisher answered, and has nothing in the read's area. */
   empty?: true;
   /** What the source answered for part of the area before has expired and was not renewed. */
@@ -79,6 +99,8 @@ export interface ReadThroughDeps extends FetchCellDeps {
   deadlineMs: number;
   /** The most requests the whole read may cause; default {@link MAX_REQUESTS_PER_READ}. */
   maxRequests?: number;
+  /** What every read of the process shares, and who this one is for; absent, each read is alone. */
+  demand?: { budget: DemandBudget; caller?: string };
   /** Tracks each cell fetch, so shutdown waits for one the read left running. */
   inFlight?: Pick<InFlight, "track">;
 }
@@ -148,6 +170,7 @@ interface CellRead {
   outcome?: CellOutcome;
   /** It was answered before, and that answer no longer holds. */
   answeredBefore: boolean;
+  waitSec?: number;
   interest?: CellInterest;
 }
 
@@ -212,7 +235,9 @@ export async function readThrough(
     timer.unref();
   });
   const track = <T>(work: Promise<T>) => deps.inFlight?.track(work) ?? work;
-  const budget = new SearchBudget(deps.maxRequests);
+  const budget =
+    deps.demand?.budget.forRead(deps.demand.caller, deps.maxRequests) ??
+    new SearchBudget(deps.maxRequests);
   let plans: Plan[];
   try {
     const sources =
@@ -247,16 +272,20 @@ export async function readThrough(
                 return { outcome: entry.answer, answeredBefore: false };
               }
               const read: CellRead = { answeredBefore: entry?.answer != null };
-              if (state === "backoff") return { ...read, outcome: "failed" };
+              if (state === "backoff") {
+                const waitMs = (entry?.retryAt?.getTime() ?? 0) - now.getTime();
+                return { ...read, outcome: "failed", waitSec: Math.ceil(waitMs / 1000) };
+              }
               const interest = wantCell(sql, feed, cell, deps, budget);
               read.interest = interest;
+              if (interest.waitSec !== undefined) read.waitSec = interest.waitSec;
               void track(
                 interest.outcome.then(
                   (outcome) => {
                     read.outcome = outcome;
                   },
                   (err: unknown) => {
-                    coreLog.error(`[on-demand] ${id} cell ${cell.id}: fetch failed`, err);
+                    coreLog.error(`[on-demand] ${id}: a cell's fetch failed`, err);
                     read.outcome = "failed";
                   },
                 ),
@@ -285,7 +314,7 @@ export async function readThrough(
   const reports = plans.map(
     (plan): SourceCoverage =>
       "report" in plan
-        ? { id: plan.id, complete: false, reason: plan.report }
+        ? { id: plan.id, complete: false, ...shortfall(plan.report) }
         : coverageOf(plan.id, plan.cells),
   );
   // A source that cannot run for want of configuration will not answer however
@@ -328,6 +357,11 @@ const SHORTFALLS: readonly [OnDemandShortfall, (cell: CellRead) => boolean][] = 
   ["partial", (c) => c.outcome === "partial"],
 ];
 
+const shortfall = (reason: OnDemandShortfall): Pick<SourceCoverage, "reason" | "action"> => {
+  const action = ACTIONS[reason];
+  return { reason, ...(action === undefined ? {} : { action }) };
+};
+
 const ANSWERS: ReadonlySet<unknown> = new Set(["complete", "empty", "capped", "partial"]);
 
 function coverageOf(id: string, cells: readonly CellRead[]): SourceCoverage {
@@ -337,5 +371,14 @@ function coverageOf(id: string, cells: readonly CellRead[]): SourceCoverage {
     const empty = cells.length > 0 && cells.every((c) => c.outcome === "empty");
     return { id, complete: true, ...(empty ? { empty } : {}) };
   }
-  return { id, complete: false, reason, ...(stale ? { stale } : {}) };
+  const waits = cells.flatMap(({ waitSec }) => waitSec ?? []);
+  return {
+    id,
+    complete: false,
+    ...shortfall(reason),
+    ...(ACTIONS[reason] === "wait" && waits.length > 0
+      ? { retryAfterSec: Math.max(1, ...waits) }
+      : {}),
+    ...(stale ? { stale } : {}),
+  };
 }

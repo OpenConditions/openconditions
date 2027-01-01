@@ -281,6 +281,20 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE": {
+        "type": "string",
+        "title": "On-demand requests per caller",
+        "description": "How many requests to publishers the reads of one public caller may cause in a minute. Empty: 256.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_ON_DEMAND_PER_MINUTE": {
+        "type": "string",
+        "title": "On-demand requests of the instance",
+        "description": "How many requests to publishers all reads of the instance together may cause in a minute. Empty: 1024.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENCONDITIONS_IMPORTER_ORIGIN": {
         "type": "string",
         "title": "Importer release address",

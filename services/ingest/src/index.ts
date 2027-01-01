@@ -21,6 +21,7 @@ import { fetch as undiciFetch } from "undici";
 import { logAcquisition } from "./acquisition/log.js";
 import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { networkJobsFromEnv } from "./acquisition/selection.js";
+import { requestLog } from "./api/request-log.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/lease.js";
@@ -34,6 +35,7 @@ import {
 import { roomReader, StorageGuard } from "./capacity/guard.js";
 import { narrowingKey, removeUnselected } from "./capacity/selection-cleanup.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
+import { resolveIngestPoolLimits } from "./db-pools.js";
 import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
 import { releaseArtifacts } from "./importers/artifacts.js";
@@ -49,6 +51,8 @@ import {
   metricsListenerFromEnv,
   startStatusRefresh,
 } from "./metrics-server.js";
+import { DemandBudget, demandLimitsFromEnv } from "./on-demand/budget.js";
+import { Gate } from "./on-demand/gate.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
 import { archiveDir } from "./pipeline/archive-build.js";
 import { readSourceOperationalStatus } from "./pipeline/source-status.js";
@@ -166,11 +170,11 @@ async function boot() {
   const app = Fastify(
     primary
       ? {
-          logger: true,
+          logger: requestLog,
           routerOptions: recordRouterOptions,
           trustProxy,
         }
-      : { logger: true },
+      : { logger: requestLog },
   );
   const limiter = new RateLimiter({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS });
   if (primary) {
@@ -225,6 +229,10 @@ async function boot() {
         instanceId,
         inFlight,
         authority,
+        demand: new DemandBudget(demandLimitsFromEnv()),
+        // One connection is left to reads of what is stored, where there is more than one.
+        databaseTurns: new Gate(Math.max(1, resolveIngestPoolLimits().api - 1)),
+        held: () => guard.holds("demand"),
       },
     });
   }

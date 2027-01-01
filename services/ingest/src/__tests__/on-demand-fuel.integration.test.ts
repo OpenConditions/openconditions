@@ -134,7 +134,7 @@ describe("on-demand fuel read-through", () => {
     expect(operator["coverage"]).toEqual({
       partial: true,
       sources: [
-        { id: "de-tankerkoenig-fuel", complete: false, reason: "limited" },
+        { id: "de-tankerkoenig-fuel", complete: false, reason: "limited", action: "wait" },
         { id: "osm-fuel", complete: true },
       ],
     });

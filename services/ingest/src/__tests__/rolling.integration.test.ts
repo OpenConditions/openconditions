@@ -391,7 +391,7 @@ it("asks no publisher for a cell, and refreshes source rows, only once it is pro
   first.child.kill("SIGTERM");
   await expect.poll(async () => (await next.ready()).work, { timeout: 10000 }).toBe("active");
   expect(await credit()).toBe("Fixture");
-  expect(await read()).toMatchObject({ complete: false, reason: "deadline" });
+  expect(await read()).toMatchObject({ complete: false, reason: "deadline", action: "retry" });
   expect(await cells()).toEqual(["running"]);
 }, 45000);
 

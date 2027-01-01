@@ -340,6 +340,18 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
       "How long a read waits for its on-demand fetches before it answers from storage. Empty: 3000.",
     default: "",
   },
+  OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE: {
+    title: "On-demand requests per caller",
+    description:
+      "How many requests to publishers the reads of one public caller may cause in a minute. Empty: 256.",
+    default: "",
+  },
+  OPENCONDITIONS_ON_DEMAND_PER_MINUTE: {
+    title: "On-demand requests of the instance",
+    description:
+      "How many requests to publishers all reads of the instance together may cause in a minute. Empty: 1024.",
+    default: "",
+  },
   OPENCONDITIONS_IMPORTER_ORIGIN: {
     title: "Importer release address",
     description:

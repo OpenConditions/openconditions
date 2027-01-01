@@ -54,7 +54,7 @@ describe("on-demand request limits", () => {
 
     expect(await read()).toEqual({
       partial: true,
-      sources: [{ id: feed.id, complete: false, reason: "limited" }],
+      sources: [{ id: feed.id, complete: false, reason: "limited", action: "wait" }],
     });
     expect(up.calls).toHaveLength(1);
     expect(await fetchedCells()).toEqual(["0.1/80/490"]);
@@ -113,7 +113,7 @@ describe("on-demand request limits", () => {
     // Three requests a minute: the first cell's two, and none left for a second cell.
     expect(coverage).toEqual({
       partial: true,
-      sources: [{ id: feed.id, complete: false, reason: "limited" }],
+      sources: [{ id: feed.id, complete: false, reason: "limited", action: "wait" }],
     });
     expect(up.calls.map((u) => u.pathname).sort()).toEqual(["/multiurl/a", "/multiurl/b"]);
   }, 60_000);
@@ -162,7 +162,9 @@ describe("on-demand request limits", () => {
     // Listed with its reason, yet no gap: waiting or zooming in never helps it.
     expect(await read({})).toEqual({
       partial: false,
-      sources: [{ id: feed.id, complete: false, reason: "missing_configuration" }],
+      sources: [
+        { id: feed.id, complete: false, reason: "missing_configuration", action: "operator" },
+      ],
     });
     expect(up.calls).toHaveLength(0);
 
@@ -179,8 +181,8 @@ describe("on-demand request limits", () => {
     ).toEqual({
       partial: true,
       sources: [
-        { id: feed.id, complete: false, reason: "missing_configuration" },
-        { id: limitedFeed.id, complete: false, reason: "limited" },
+        { id: feed.id, complete: false, reason: "missing_configuration", action: "operator" },
+        { id: limitedFeed.id, complete: false, reason: "limited", action: "wait" },
       ],
     });
 

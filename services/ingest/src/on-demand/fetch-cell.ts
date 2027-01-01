@@ -58,13 +58,20 @@ export interface FetchCellDeps {
   impersonation?: ImpersonationOptions;
   /** What decodes the answers; defaults to the process's own runner. */
   importers?: ImporterRunner;
+  /**
+   * The turns cell fetches take at the database, fewer than its connections, so
+   * that a read of what is stored never waits for all of them; absent, unbounded.
+   */
+  databaseTurns?: Gate;
+  /** Why no cell may be fetched now, for want of room; absent, one always may. */
+  held?: () => string | undefined;
 }
 
 /**
  * How a cell read ended: with what is stored for it now ({@link CellAnswer}, by
  * this fetch or another's), or without: the fetch `failed` (or failed recently and
- * backs off), the source's quota left no request (`limited`), or the read's own
- * budget none for this cell (`over_budget`), other work of the cell is under way elsewhere (`busy`), or this
+ * backs off), the quota of the source, the caller or the instance left no request
+ * (`limited`), or the read's own budget none for this cell (`over_budget`), other work of the cell is under way elsewhere (`busy`), or this
  * process may not ask the publisher at all (`unavailable`).
  */
 export type CellOutcome =
@@ -109,9 +116,23 @@ const flights = new Map<string, Flight>();
 /** When each source's quota last refused a cell, by the caller's clock. */
 const refusedAt = new Map<string, number>();
 
+const wasRefused = (sourceId: string, now: Date): boolean => {
+  const at = refusedAt.get(sourceId);
+  return at !== undefined && Math.abs(now.getTime() - at) < REFUSED_FOR_MS;
+};
+
+const NEVER = new AbortController().signal;
+
+/** Runs a transaction of a cell in its turn at the database. */
+const atDatabase = <T>({ databaseTurns }: FetchCellDeps, work: () => Promise<T>): Promise<T> =>
+  // Without a signal a turn always comes, so there is always an answer.
+  databaseTurns === undefined ? work() : (databaseTurns.run(NEVER, work) as Promise<T>);
+
 /** One read's interest in a cell. */
 export interface CellInterest {
   outcome: Promise<CellOutcome>;
+  /** When asking again may help, where that is known. */
+  waitSec?: number;
   /** The read waits no longer. A cell nobody waits for is not fetched if it was not begun. */
   leave: () => void;
 }
@@ -145,18 +166,22 @@ export function wantCell(
   const key = `${feed.id}|${executionDigest(feed)}|${cell.id}`;
   let flight = flights.get(key);
   if (flight === undefined) {
-    if (!deps.authority.assured) return settled("unavailable");
-    if (flights.size >= MAX_WANTED) return settled("limited");
-    if (!budget.take(requestsPerCell(feed))) return settled("over_budget");
+    if (!deps.authority.assured || deps.held?.() !== undefined) return settled("unavailable");
+    // What is known to be refused costs nobody anything.
+    if (flights.size >= MAX_WANTED || wasRefused(feed.id, deps.now())) return settled("limited");
+    const refused = budget.take(requestsPerCell(feed));
+    if (refused?.by === "read") return settled("over_budget");
+    if (refused !== undefined) return { ...settled("limited"), waitSec: refused.waitSec };
     const started: Flight = {
       outcome: Promise.resolve("busy"),
       readers: 0,
       sent: false,
       unwanted: new AbortController(),
     };
-    started.outcome = fetchInTurn(sql, feed, cell, deps, budget, started).finally(() =>
-      flights.delete(key),
-    );
+    started.outcome = fetchInTurn(sql, feed, cell, deps, budget, started).finally(() => {
+      flights.delete(key);
+      if (!started.sent) budget.giveBack(requestsPerCell(feed));
+    });
     flights.set(key, started);
     flight = started;
   }
@@ -193,7 +218,7 @@ async function fetchInTurn(
     everySource.run(signal, async () => {
       const now = deps.now();
       const claimed = await claims.run(signal, () =>
-        claimCell(sql, feed, cell, deps.authority, now),
+        atDatabase(deps, () => claimCell(sql, feed, cell, deps.authority, now)),
       );
       if (claimed === undefined) return undefined;
       if (!("permit" in claimed)) return claimed.outcome;
@@ -223,10 +248,7 @@ async function claimCell(
   now: Date,
 ): Promise<{ permit: WorkPermit } | { outcome: CellOutcome }> {
   if (!authority.assured) return { outcome: "unavailable" };
-  const refused = refusedAt.get(feed.id);
-  if (refused !== undefined && Math.abs(now.getTime() - refused) < REFUSED_FOR_MS) {
-    return { outcome: "limited" };
-  }
+  if (wasRefused(feed.id, now)) return { outcome: "limited" };
   try {
     return (await sql.begin(async (tx) => {
       const admission = await admitWorkIn(
@@ -285,7 +307,7 @@ function meteredGate(
   return async (request) => {
     if (!flight.sent) flight.unwanted.signal.throwIfAborted();
     if (paid > 0) paid -= 1;
-    else if (!budget.take(1) || !(await takeCellTokens(sql, feed, deps.now(), 1))) {
+    else if (budget.take(1) !== undefined || !(await takeCellTokens(sql, feed, deps.now(), 1))) {
       throw new QuotaExhausted("the request limit of the source or the read is spent");
     }
     flight.sent = true;
@@ -373,7 +395,7 @@ async function fetchAndWrite(
       output.features.length === 0 &&
       output.observations.length === 0 &&
       output.offers.length === 0;
-    return (await sql.begin(async (tx) => {
+    const store = async (tx: postgres.TransactionSql) => {
       const publication = await openSourcePublication(tx, [feed.id]);
       const summary = await writeSnapshotIn(publication, feed.id, output, {
         registry: deps.registry,
@@ -409,7 +431,7 @@ async function fetchAndWrite(
         outcome: parse.truncated ? "partial" : empty ? "complete_empty" : "changed",
         ...(parse.truncated
           ? {
-              error: `cell ${cell.id}: the answer reached the result cap; records past it are missing`,
+              error: "an answer reached the result cap; records past it are missing",
             }
           : {}),
         attemptAt: at,
@@ -428,18 +450,19 @@ async function fetchAndWrite(
       });
       await guardEffects(tx, permit, terminal);
       return answer;
-    })) as CellAnswer;
+    };
+    return (await atDatabase(deps, () => sql.begin(store))) as CellAnswer;
   } catch (err) {
     const unwanted = !flight.sent && flight.unwanted.signal.aborted;
     if (err instanceof WorkSuperseded || deps.authority.signal.aborted || unwanted) {
       await closeSuperseded(sql, permit, unwanted ? "no read wanted it any more" : undefined).catch(
         (closeErr: unknown) =>
-          coreLog.error(`[on-demand] ${feed.id} cell ${cell.id}: attempt left open`, closeErr),
+          coreLog.error(`[on-demand] ${feed.id}: attempt ${permit.attemptId} left open`, closeErr),
       );
       return unwanted ? "busy" : "unavailable";
     }
     const error = feedErrorMessage(feed, exhausted ?? err, env);
-    coreLog.warn(`[on-demand] ${feed.id} cell ${cell.id} failed: ${error}`);
+    coreLog.warn(`[on-demand] ${feed.id}: attempt ${permit.attemptId} failed: ${error}`);
     try {
       await sql.begin(async (tx) => {
         await markFailed(tx, permit, cell.id, now);
@@ -461,7 +484,7 @@ async function fetchAndWrite(
       });
     } catch (recordErr) {
       coreLog.error(
-        `[on-demand] ${feed.id} cell ${cell.id}: could not record the failure`,
+        `[on-demand] ${feed.id}: the failure of attempt ${permit.attemptId} was not recorded`,
         recordErr,
       );
       await closeSuperseded(sql, permit).catch(() => {});
