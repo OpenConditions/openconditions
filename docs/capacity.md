@@ -107,6 +107,16 @@ These times come from a laptop that ran both databases. A server with a slow dis
 
 **Select at most 5,000 readings of a source that is polled every minute.** That is about 6 MB a minute and 8 GB a day, for each peer that reads it. At five minutes between polls, 25,000 readings are the same load.
 
+**As a publisher, multiply by your subscribers.** Every one of them gets its own pages. One source, polled every minute and read by 50 peers, takes this much.
+
+| Source                                  | Requests a minute | Sent in a day |
+| --------------------------------------- | ----------------- | ------------- |
+| Nothing changes                         | 50                | 45 MB         |
+| 500 situations, 20 change, with history | 150               | 3.5 GB        |
+| 5,000 readings, all new                 | 400               | 425 GB        |
+
+[Compression at the proxy](federation-onboarding.md#openmapx-network-and-archive) makes readings about eight times smaller. Pages are made a few at a time, so with many subscribers also [raise the number of connections](federation-onboarding.md#database-connections). To stay within a limit, offer each peer [only an area](federation-onboarding.md#select-a-source).
+
 1. Set `properties` to what you use, such as `["traffic.speed"]`, and `area` to the region your users travel in.
 2. After the first read, run `node dist/admin.js received` in the federation container. It shows how many records the selection holds.
 3. If there are more, choose a smaller area. Several selections that share the same region between them cost as much as one.
