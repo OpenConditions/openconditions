@@ -108,6 +108,8 @@ export interface NextState {
   approvals: Map<string, Approval>;
   /** The policy of every source the catalogue describes; a source it no longer names keeps its own. */
   policies: Map<string, PolicyTransition>;
+  /** The transition without the one restoration, for review and the restriction-only commit. */
+  restoring?: { id: string; restricted: PolicyTransition };
 }
 
 /**
@@ -192,6 +194,7 @@ export interface AcquisitionPlan {
 export function nextState(selection: Selection, stored: StoredState): NextState {
   const approvals = new Map<string, Approval>();
   const policies = new Map<string, PolicyTransition>();
+  const next: NextState = { approvals, policies };
   const steps = policySteps(selection.catalog, stored);
   const ids = new Set([...stored.approvals.keys(), ...steps.keys(), ...selection.requested.keys()]);
   for (const id of ids) {
@@ -204,7 +207,11 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
       candidate && requested ? { fingerprint: candidate.fingerprint, ...requested } : undefined,
       step && demandOf(step),
     );
-    if (step) policies.set(id, restores ? step.restored() : step);
+    if (step && restores) {
+      if (next.restoring) throw new Error("only one feed may be restored");
+      next.restoring = { id, restricted: step };
+      policies.set(id, step.restored());
+    } else if (step) policies.set(id, step);
     const before = prior ?? NEVER_APPROVED;
     if (review !== null && candidate) {
       const work = {
@@ -225,7 +232,7 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
       approvals.set(id, { ...before, epoch, review: null, delegated: false, blocked: null });
     }
   }
-  return { approvals, policies };
+  return next;
 }
 
 /** The approvals of `next` that `stored` does not hold as they are. */

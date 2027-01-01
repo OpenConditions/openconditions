@@ -138,6 +138,36 @@ describe("what a change takes away", () => {
     '"terms": { "redistribution": false,',
   );
 
+  it("does not restore a held use in the early transaction that restricts another", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    const before = await approvalOf(IRVE);
+    const release = testRelease(2, { files: { [irveFile]: stricter } });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    t.ctx.importers = tryingRunner(new Map([["charging/irve", "broken"]]));
+    const change = {
+      release: { digest: release.digest },
+      feeds: { [IRVE]: { retained: true as const } },
+    };
+    const outcome = await t.apply(change);
+    expect(outcome).toMatchObject({ outcome: "restricted" });
+    expect(blockersOf(outcome)).toMatchObject([{ code: "preflight" }]);
+    const [row] = await t.sql`SELECT effective_policy -> 'permissions' AS permissions
+      FROM conditions.source WHERE id = ${IRVE}`;
+    expect(row?.["permissions"]).toMatchObject({ display: "no", redistribute: "no" });
+    expect(await approvalOf(IRVE)).toEqual({ ...before, epoch: before!.epoch + 1 });
+    t.ctx.importers = tryingRunner();
+    expect(await t.apply(change)).toMatchObject({ outcome: "committed" });
+    const [repaired] = await t.sql`SELECT effective_policy -> 'permissions' AS permissions
+      FROM conditions.source WHERE id = ${IRVE}`;
+    expect(repaired?.["permissions"]).toMatchObject({ display: "yes", redistribute: "no" });
+    expect(await approvalOf(IRVE)).toMatchObject({
+      epoch: before!.epoch + 1,
+      review: expect.any(String),
+    });
+  });
+
   it("is in force before the rest is tried, and stays so when that fails", async () => {
     t = await testInstance();
     await t.approve(IRVE, MINETUR);
