@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { promises as fs, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { recordErasure, SecretsKey } from "@openconditions/core/server";
 import {
@@ -168,6 +170,57 @@ describe("a stopped migration", () => {
 });
 
 describe("a setup export", () => {
+  it("does not acknowledge an export killed between the write and verification", async () => {
+    const path = join(directory, "interrupted");
+    const preload = join(directory, "stop.mjs");
+    await writeFile(
+      preload,
+      `
+      import {promises as fs} from "node:fs";
+      const write = fs.writeFile;
+      fs.writeFile = async (...args) => {
+        await write(...args);
+        if (args[0] === process.env.TEST_OUTPUT) process.kill(process.pid, "SIGKILL");
+      };
+    `,
+    );
+    const child = spawn(
+      process.execPath,
+      [
+        "--import",
+        preload,
+        resolve(import.meta.dirname, "../../dist/instance.js"),
+        "setup",
+        "export",
+        "--out",
+        path,
+        "--reason",
+        "crash test",
+      ],
+      {
+        cwd: directory,
+        env: {
+          ...t.ctx.env,
+          DATABASE_URL: t.db.url,
+          OPENCONDITIONS_INSTANCE_ID: INSTANCE,
+          OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+          OPENCONDITIONS_RECOVERY_KEY: "5e".repeat(32),
+          OPENCONDITIONS_STATE_DIR: directory,
+          TEST_OUTPUT: path,
+        },
+      },
+    );
+    let log = "";
+    child.stderr.on("data", (bytes) => {
+      log += bytes;
+    });
+    expect(await once(child, "close"), log).toEqual([null, "SIGKILL"]);
+    expect((await openSetup(RECOVERY, readFileSync(path))).header.instance).toBe(INSTANCE);
+    expect((await t.operations.status()).setup).toBeUndefined();
+    await save(t.operations, join(directory, "retry"));
+    expect((await t.operations.status()).setup?.current).toBe(true);
+  }, 60_000);
+
   it("only acknowledges a verified new file and preserves it when recording fails", async () => {
     const path = join(directory, "occupied");
     await writeFile(path, "old file");
