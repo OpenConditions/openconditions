@@ -69,14 +69,7 @@ export async function releaseCatalog(
     readCatalogTexts(`release ${manifest.sequence}`, texts, domains),
     { local, now },
   );
-  for (const feed of [
-    ...catalog.feeds,
-    ...catalog.sources,
-    ...catalog.disabled,
-    ...catalog.discovered,
-    ...catalog.retired,
-    ...catalog.overridden,
-  ]) {
+  for (const feed of allFeeds(catalog)) {
     const slot = added.get(slotKey(feed.domain, feed.format));
     if (!slot) continue;
     if (feed.catalog || feed.endpoints["main"]?.plan)
@@ -84,4 +77,20 @@ export async function releaseCatalog(
     if (!INGEST_DOMAINS.some((domain) => domain.slots[slot.id] === slot)) bindOrdinary(feed, slot);
   }
   return catalog;
+}
+
+function allFeeds(catalog: Catalog) {
+  return [
+    ...catalog.feeds,
+    ...catalog.sources,
+    ...catalog.disabled,
+    ...catalog.discovered,
+    ...catalog.retired,
+    ...catalog.overridden,
+  ];
+}
+
+/** No local definitions participate in the identities the publisher must account for. */
+export function feedIdsOf(catalog: Catalog): string[] {
+  return [...new Set(allFeeds(catalog).map((feed) => feed.id))].sort();
 }

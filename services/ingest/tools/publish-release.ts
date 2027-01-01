@@ -13,6 +13,7 @@ import { type Bundle, encodeBundle, readBundleFile } from "../src/releases/bundl
 import { assertContent, directoryRelease, type Release } from "../src/releases/release.js";
 import { decisionExpiry, verifyTrust } from "../src/releases/trust.js";
 import { assertStands, readRecord, recordOf } from "./published-record.js";
+import { checkRetirements, previousIdentities } from "./retirements.js";
 import { assertPublished, createRoot, publish, refresh, signRoot } from "./sign-release.js";
 
 /**
@@ -195,6 +196,7 @@ async function run(): Promise<string[]> {
     case "describe": {
       const release = await whole(await directoryRelease(need(subject, "the directory")));
       const { previous } = await standing();
+      checkRetirements(previousIdentities(previous), release.manifest);
       return describe(release, previous && manifestOf(previous));
     }
     case "sign": {

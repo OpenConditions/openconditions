@@ -421,6 +421,15 @@
         "additionalProperties": false
       }
     },
+    "feedIds": {
+      "maxItems": 50000,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
     "slots": {
       "type": "object",
       "propertyNames": {
@@ -501,8 +510,8 @@
           },
           "reason": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 500
+            "maxLength": 500,
+            "pattern": "\\S"
           },
           "replacement": {
             "type": "string",
@@ -569,6 +578,7 @@
     "model",
     "artifacts",
     "files",
+    "feedIds",
     "slots",
     "ordinary",
     "auxiliary",

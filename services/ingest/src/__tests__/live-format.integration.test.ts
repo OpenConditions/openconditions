@@ -39,6 +39,7 @@ async function addRiver(live: LiveService, base: Release) {
   });
   const manifest = {
     ...changed.manifest,
+    feedIds: [...changed.manifest.feedIds, bridge].sort(),
     ordinary: [
       ...changed.manifest.ordinary,
       ...ordinaryDeclarations([reader], new Map([[key, slot]])),

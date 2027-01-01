@@ -42,6 +42,7 @@ const manifest = (over: object = {}) => ({
   files: [{ path: "feeds/charging/fr.jsonc", use: "catalogue", digest: digest("b"), bytes: 20 }],
   slots: { "charging/irve": { kind: "features" } },
   auxiliary: {},
+  feedIds: [],
   retirements: [],
   provenance: {
     repository: "https://github.com/OpenConditions/openconditions",

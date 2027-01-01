@@ -95,6 +95,7 @@ export function memoryRelease(
     ),
     auxiliary: {},
     ordinary: [],
+    feedIds: [],
     retirements: [],
     provenance: {
       repository: "https://github.com/OpenConditions/openconditions",

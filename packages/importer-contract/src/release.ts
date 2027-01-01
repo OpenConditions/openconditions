@@ -78,7 +78,7 @@ const retirementSchema = z.strictObject({
   /** A feed's id, or a slot's key. */
   id: z.string().min(1).max(200),
   kind: z.enum(["feed", "slot"]),
-  reason: z.string().min(1).max(500),
+  reason: z.string().max(500).regex(/\S/),
   replacement: z.string().max(200).optional(),
 });
 
@@ -151,6 +151,8 @@ export const releaseManifestSchema = z
     model: z.string().regex(/^\d+\.\d+\.\d+$/),
     artifacts: z.array(importerArtifactSchema).min(1),
     files: z.array(releaseFileSchema),
+    /** All feed identities, including disabled sources and resolved children. */
+    feedIds: z.array(z.string().min(1).max(200)).max(50000),
     /** What each slot agrees on with the host, as its descriptor says; see {@link slotAgreement}. */
     slots: z.record(slotKeySchema, agreementSchema),
     ordinary: z.array(ordinarySchema).max(256),
@@ -188,6 +190,8 @@ function releaseIssues(release: Omit<ReleaseManifest, "format" | "protocol">): s
   const issues = repeated(contents.map(({ path }) => path)).map(
     (path) => `the path ${path} is listed twice`,
   );
+  if (new Set(release.feedIds).size !== release.feedIds.length)
+    issues.push("the release lists a feed twice");
   for (const key of repeated(release.testedHosts.map(hostKey)))
     issues.push(`${key} is listed twice`);
   for (const key of repeated(release.ordinary.map(({ slot }) => slot)))
