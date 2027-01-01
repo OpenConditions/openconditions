@@ -21,6 +21,7 @@ export function ordinary(slot: SlotDescriptor): boolean {
     family,
     products,
     kind,
+    ...(slot.lane === "large" ? { lane: "large" } : {}),
     ...(produces ? { produces } : {}),
     ...(slot.facts ? { facts: { cadenceSec: "required" } } : {}),
     modes: status ? ["full", "status"] : ["full"],
@@ -72,13 +73,20 @@ export function ordinarySlot(
     slots.some((s) => s.id !== id && (s.family === id || sourceFormatsOf(s).has(id))) ||
     Object.values(domain.auxiliary ?? {}).some((op) => op.id === id || op.family === id);
   if (!conflict) {
+    let match: SlotDescriptor | undefined;
     for (const template of compiled ? [compiled] : slots) {
       if (!ordinary(template) || !products.every((product) => template.products.includes(product)))
         continue;
       const slot = { ...template, id, family: id, products };
       if (compiled && !isDeepStrictEqual(compiled, slot)) continue;
-      if (jcs(slotAgreement(slot)) === jcs(agreement)) return compiled ?? slot;
+      if (jcs(slotAgreement(slot)) !== jcs(agreement)) continue;
+      if (compiled) return compiled;
+      // The agreement omits the host's lane. When matching profiles differ
+      // only in size, reserve the larger one before the first download.
+      if (slot.lane === "large") return slot;
+      match ??= slot;
     }
+    if (match) return match;
   }
   throw new InvalidCatalog(`${key} is not an ordinary format supported by this host`);
 }

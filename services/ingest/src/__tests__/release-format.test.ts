@@ -1,6 +1,7 @@
 import { type ReleaseManifest, slotAgreement } from "@openconditions/importer-contract";
 import { describe, expect, it } from "vitest";
 import { requestsOf } from "../acquisition/requests.js";
+import { largeSource } from "../capacity/sizing.js";
 import { slotOf } from "../domains.js";
 import { ordinaryDeclarations, ordinarySlot } from "../importers/ordinary.js";
 import { DOMAINS, SLOTS, slotMismatch } from "../importers/registry.js";
@@ -78,10 +79,19 @@ describe("a format delivered by one release", () => {
     const signed = make();
     const catalog = await releaseCatalog(signed);
     await expect(releaseCatalog(make(true))).rejects.toThrow(/without a plan/);
-    expect(slotOf(catalog.feeds.find((f) => f.id === "fr-irve-charging")!)).toEqual(added);
+    const source = catalog.feeds.find((f) => f.id === "fr-irve-charging")!;
+    expect(slotOf(source)).toEqual(added);
+    expect(largeSource(source)).toBe(true);
+    expect(requestsOf(source).manner).toEqual({ ordinary: slotAgreement(added) });
     expect(ordinaryDeclarations(signed.manifest.artifacts, new Map([[family, added]]))).toEqual(
       signed.manifest.ordinary,
     );
+    expect(ordinarySlot(DOMAINS, "charging/irve", ["charging"], slotAgreement(original))).toBe(
+      original,
+    );
+    expect(() =>
+      ordinarySlot(DOMAINS, family, ["charging"], { ...slotAgreement(added), lane: "small" }),
+    ).toThrow(/irve-new/);
     expect(() =>
       ordinarySlot(DOMAINS, family, ["charging"], {
         ...slotAgreement(added),
