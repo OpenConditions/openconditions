@@ -109,7 +109,7 @@ export function servesNothing(
 }
 
 /** What a grant comes to while its feed is not asked, and what would change that. */
-export const grantsNothing = (peers: readonly string[]): string =>
+const grantsNothing = (peers: readonly string[]): string =>
   `what ${[...new Set(peers)].join(", ")} was granted of it brings nothing new: a grant starts no collection. Collect it for display to have something to hand on`;
 
 /** The outputs among `names` a peer reads something of: history is never handed on. */

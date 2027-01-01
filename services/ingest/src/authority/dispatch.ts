@@ -15,7 +15,7 @@ const SEND_MARGIN_MS = 10_000;
 const SHORT_PAUSE_MS = 5_000;
 
 /** The publisher asked for a pause that is not over: the request was not sent. */
-export class PublisherPaused extends Error {
+class PublisherPaused extends Error {
   constructor(
     host: string,
     readonly waitMs: number,

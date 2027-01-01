@@ -46,7 +46,7 @@ export interface WorkPermit {
 }
 
 /** What the publisher of a source counts its work by. */
-export interface PublisherLimits {
+interface PublisherLimits {
   /** The provider accounts whose credentials the work goes by. */
   accounts: readonly string[];
   /** Its stated rate: the process paces itself by it, and one that takes over leaves the minute free. */
