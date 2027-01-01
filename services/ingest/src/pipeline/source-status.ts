@@ -1,8 +1,9 @@
-import type { SkipCounts } from "@openconditions/ingest-framework";
+import { type SkipCounts, skippedRecords } from "@openconditions/ingest-framework";
 import { clearShrink } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { RoleOwner } from "../authority/lease.js";
 import { type AttemptTerminal, guardRole } from "../authority/permit.js";
+import { spentBy } from "../authority/spent.js";
 import type { Work } from "../authority/work.js";
 import { scrubFeedMessage } from "../feed-error.js";
 
@@ -338,9 +339,32 @@ export async function recordAttempt(
   { permit, close }: Pick<Work, "permit" | "close">,
   update: Omit<SourceStatusUpdate, "attemptId">,
 ): Promise<void> {
-  await close((tx) =>
-    upsertSourceStatus(tx, permit.sourceId, { ...update, attemptId: permit.attemptId }),
-  );
+  await close(async (tx) => {
+    const spent = spentBy(permit);
+    const measure =
+      spent.storage &&
+      (update.outcome === "validated_unchanged" || update.outcome === "complete_empty");
+    // A failed fetch still writes its status. Preserve an earlier publication's WAL on rollback.
+    if (spent.storage && (measure || spent.requests > 0) && spent.walFrom === null) {
+      const [row] = await tx<{ lsn: string }[]>`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
+      spent.walFrom = row?.lsn ?? null;
+    }
+    if (measure) await spent.storage?.hold(tx);
+    const terminal = await upsertSourceStatus(tx, permit.sourceId, {
+      ...update,
+      attemptId: permit.attemptId,
+    });
+    if (measure) {
+      await spent.storage?.finish(
+        tx,
+        terminal,
+        update.publicationFresh !== false &&
+          terminal.error === null &&
+          skippedRecords(update.skipped ?? {}) === 0,
+      );
+    }
+    return terminal;
+  });
 }
 
 /**

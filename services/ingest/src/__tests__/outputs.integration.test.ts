@@ -182,7 +182,12 @@ describe("what a poll took", () => {
       [FLOW, "never-polled"],
       [5, 51.9, 5.06, 52.1],
     );
-    expect(feeds.get("never-polled")).toEqual({ polls: 0, series: [], records: 0, derived: 0 });
+    expect(feeds.get("never-polled")).toEqual({
+      polls: 0,
+      series: [],
+      records: 0,
+      derived: 0,
+    });
     expect(feeds.get(FLOW)).toMatchObject({
       polls: 6,
       requests: { low: 1, mean: 1, high: 1 },
@@ -191,7 +196,8 @@ describe("what a poll took", () => {
       // the line from 5.001 to 5.099 crosses the eastern limit at 5.06.
       records: 4,
       derived: 1,
-      insideArea: 0.5,
+      // Six of the 17 latest readings describe the inside point.
+      insideArea: 8 / 21,
       series: [
         { property: "traffic.los", component: false, series: 1 },
         { property: "traffic.speed", component: false, series: 3 },
@@ -207,6 +213,24 @@ describe("what a poll took", () => {
     const share = async () =>
       (await readMeasured(sql, [FLOW], [5, 51.9, 5.06, 52.1])).feeds.get(FLOW)?.insideArea;
     await sql`UPDATE conditions.situation SET geom = NULL WHERE source_id = ${FLOW}`;
+    expect(await share()).toBeUndefined();
+    await sql`UPDATE conditions.feature SET tombstoned_at = now(), tombstone_reason = 'withdrawn' WHERE source_id=${FLOW}`;
+    await sql`UPDATE conditions.situation SET tombstoned_at = now(), tombstone_reason = 'withdrawn' WHERE source_id=${FLOW}`;
+    expect(await share()).toBe(6 / 17);
+    // A located offer contributes its own geometry, independently of its subject.
+    await sql`INSERT INTO conditions.offer
+      (publication_version,selection_version,deadline_version,id,record,canonical_id,kind,domain,
+       temporality,source_id,source_record_id,origin,access_mode,privacy_class,instance_id,revision,
+       recorded_at,content_hash,fetched_at,subject_class,subject_id,currency,geom)
+      SELECT 1,1,1,'local-offer','{}','local-offer','tariff',domain,temporality,source_id,'local',
+             origin,access_mode,privacy_class,instance_id,1,now(),'h',now(),'feature',id,'EUR',
+             ST_SetSRID(ST_MakePoint(5.01,52),4326)
+        FROM conditions.feature WHERE source_id=${FLOW} LIMIT 1`;
+    expect(await share()).toBe(7 / 18);
+    await sql`UPDATE conditions.offer SET geom = NULL WHERE id='local-offer'`;
+    expect(await share()).toBeUndefined();
+    await sql`DELETE FROM conditions.offer WHERE id='local-offer'`;
+    await sql`UPDATE conditions.observation_latest SET geom = NULL WHERE source_id = ${FLOW} AND property='traffic.los'`;
     expect(await share()).toBeUndefined();
   }, 120_000);
 });

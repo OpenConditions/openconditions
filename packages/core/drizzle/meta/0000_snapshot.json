@@ -1,5 +1,5 @@
 {
-  "id": "afd457a9-0615-45de-acd8-1436e13a5d88",
+  "id": "15eb38fe-1457-4b74-a45e-f0d03b4684bd",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -10565,6 +10565,12 @@
         "wal_bytes": {
           "name": "wal_bytes",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "poll_work": {
+          "name": "poll_work",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

@@ -1,5 +1,6 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
+import { executionDigest, scheduleKey } from "../acquisition/execution.js";
 import {
   type EstimateContext,
   estimateCapacity,
@@ -9,6 +10,7 @@ import {
   uncertainCosts,
 } from "../capacity/estimate.js";
 import type { FeedMeasured, InstanceMeasured } from "../capacity/measured.js";
+import { trialLimits } from "../capacity/sizing.js";
 import { laneLayout } from "../importers/lanes.js";
 import { capacityLines } from "../ops/capacity-text.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
@@ -211,4 +213,89 @@ describe("a whole selection", () => {
     expect(text).toContain("downloads in a day cannot be told to stay within the limit");
     expect(text).toContain("small readers");
   });
+});
+
+it("uses the reviewed multipart and generation envelopes, intersecting tighter feed caps", () => {
+  expect(trialLimits(repoFeed("de-dwd-cdc-weather"))).toEqual({
+    requests: 3000,
+    bytes: 16777216,
+    deadlineSec: 1200,
+  });
+  expect(trialLimits(repoFeed("nz-geonet-quakes"))).toEqual({
+    requests: 1800,
+    bytes: 32000000,
+    deadlineSec: 300,
+  });
+  const feed = repoFeed("it-agid-pun-charging");
+  const acquisitionLimits = { requests: 10, bytes: 999999999, deadlineSec: 90 };
+  expect(trialLimits({ ...feed, acquisitionLimits })).toEqual({
+    requests: 10,
+    bytes: 402653184,
+    deadlineSec: 90,
+  });
+  expect(trialLimits(flowFeed())).toEqual({ requests: 512, bytes: 536870912, deadlineSec: 300 });
+});
+
+it("prices a six-hour reference separately from the five-minute poll and retains measured peaks across 304s", () => {
+  const feed = repoFeed("fi-fintraffic-flow");
+  const transfers = {
+    fastBytes: 100,
+    fastRequests: 2,
+    slow: { sites: { bytes: 900, requests: 1, cadenceSec: 21600 } },
+  };
+  const measure: FeedMeasured = {
+    ...MEASURED,
+    requests: { low: 1, mean: 1, high: 1 },
+    receivedBytes: { low: 0, mean: 0, high: 0 },
+    walBytes: { low: 20, mean: 20, high: 20 },
+    qualification: {
+      execution: executionDigest(feed),
+      schedule: scheduleKey(feed),
+      role: "primary",
+      generation: 1,
+      epoch: 0,
+      state: "qualified",
+      sample: {
+        coldBytes: 1000,
+        growthBytes: 0,
+        bytes: 1000,
+        wal: 100,
+        outputs: 1,
+        cadenceSec: 300,
+        durationMs: 2000,
+        transfers,
+      },
+    },
+  };
+  const cost = feedCost(feed, feed, measure, ROWS, ctx({ deviceWriteFactor: 2 }));
+  expect(cost.downloadPerDay).toMatchObject({ low: 0, high: 100 * 288 + 900 * 4 });
+  expect(cost.requestsPerDay).toMatchObject({ low: 288, high: 2 * 288 + 4 });
+  expect(cost.recoveryBytes.expected).toBe(1000);
+  expect(cost.deviceWritesPerDay.high).toBe(2 * 100 * 288);
+});
+
+it("uses ordinary role counters without promoting the source to a high-volume trial", () => {
+  const src = repoFeed("fi-digitraffic-events");
+  const ordinary = { ...MEASURED, role: "primary", cpuMs: 5, peakMemoryBytes: 2048 };
+  const cost = feedCost(src, src, ordinary, ROWS, ctx());
+  expect(cost.large).toBe(false);
+  expect(cost.qualification).toBeUndefined();
+  expect(cost.cpuMsPerDay.high).toBe(5 * 720);
+  expect(cost.peakMemoryBytes.high).toBe(2048);
+});
+
+it("includes recent other work once, converts WAL once, and never blocks a reduction", () => {
+  const values = measured({ other: { download: 5000, wal: 10000 } });
+  const limits = ctx({
+    downloadPerDay: 900 * 1440 + 1,
+    databaseWritesPerDay: 7000 * 1440 + 1,
+    deviceWriteFactor: 2,
+  });
+  const full = estimateCapacity([whole], new Map(), values, limits);
+  expect(full.totals.downloadPerDay.low).toBe(900 * 1440 + 5000);
+  expect(full.totals.databaseWritesPerDay.low).toBe(7000 * 1440 + 10000);
+  expect(full.totals.deviceWritesPerDay.low).toBe(2 * (7000 * 1440 + 10000));
+  const empty = estimateCapacity([], new Map(), values, limits);
+  expect(overCapacity(full, empty)).toHaveLength(2);
+  expect(overCapacity(empty, full)).toEqual([]);
 });

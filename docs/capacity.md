@@ -49,12 +49,12 @@ instance costs
 Each figure is a range with its source in parentheses.
 
 - **declared** comes from the feed's definition, such as its interval and request limits.
-- **measured** comes from up to 300 of the feed's polls on your instance in the last seven days.
+- **measured** uses up to 300 of the feed's polls in the last seven days. The upper end also allows for peaks recorded during the current qualification. A slower endpoint, such as a station list, counts at its own interval.
 - **unknown** means that neither can tell. A new feed has no measured downloads, writes or storage until it has been polled. The total then shows a lower bound.
 
 Database writes count the database's write-ahead log while a poll is stored. Other work at the same time is included, so the low end is closer to the feed's own share. Device writes stay unknown until you [measure them](#measure-your-own-hardware). The reader figures show how much heap readers of each size may use together. The ingest peak includes the parent, children and buffers in each Linux cgroup. The CPU figure includes work that ran in that group at the same time. Ingest reports CPU and peak memory as unknown when it cannot read the cgroup v2 counters.
 
-Most publishers offer one file for their whole area. Tell the instance which area you need, as west, south, east and north, and the preview names the feeds that fetch more than that. The area does not filter the download. The preview reports a feed as inside only when its declared bounds fit. The percentage counts current records that lie entirely inside the area. It stays unknown if any record lacks a location. Even 100% says nothing about where the next incident will be.
+Most publishers offer one file for their whole area. Tell the instance which area you need, as west, south, east and north, and the preview names the feeds that fetch more than that. The area does not filter the download. The preview reports a feed as inside only when its declared bounds fit. The percentage counts live features, situations and offers, plus the latest reading of each series. A record counts as local only if its entire geometry lies inside the area. The percentage stays unknown if any of these records lacks a location. Even 100% says nothing about where the next incident will be.
 
 ```bash
 instance preview --area 4.7,52.2,5.1,52.5
@@ -101,9 +101,9 @@ Declare a database limit before the first poll. Preview the feed with the output
 instance preview --approve fi-fintraffic-flow --outputs fi-fintraffic-flow=speeds,history --limit database=200GB --costs
 ```
 
-Applying the printed command authorizes ingest to contact the publisher. Acknowledging an unknown cost allows one trial at the next scheduled poll. The trial and subsequent high-volume polls each have a limit of 512 requests, 512 MiB of responses and 300 seconds. Tighter feed limits take precedence. Ingest checks the space before starting and as the work progresses. An hourly rollup more than a day behind holds high-volume polls.
+Applying the printed command authorizes ingest to contact the publisher. Acknowledging an unknown cost allows one trial at the next scheduled poll. The trial and later polls use the limits in the acquisition plan and the feed definition. Where both specify a limit, the tighter one applies. For each missing limit, ingest uses the corresponding default of 512 requests, 512 MiB of responses or 300 seconds. For example, [Italy's PUN inventory](pun-qualification.md) allows four hours by default to read thousands of municipal files. Ingest checks the space before starting and as the work progresses. An hourly rollup more than a day behind holds high-volume polls.
 
-Run `instance costs`. Look for `qualified` after a complete publication fits the budgets. The trial reports bytes per inserted or updated record and the transfer and time for that poll. A restore may also need another base download, a quota reset and time to refill history. Measure those separately.
+Run `instance costs`. Look for `qualified` after a complete publication fits the budgets. The trial reports the transfer and time for that poll, plus bytes per inserted or updated record if any changed. A complete unchanged or empty answer can qualify. A later HTTP 304 can renew that measurement. For a rolling bulletin, qualification covers the messages in the window. An alert missing from the window may still be active. A restore may also need another base download, a quota reset and time to refill history. Measure those separately.
 
 - `required` means the current selection still needs its trial. Check the database limit and the reason in `/feeds/status`.
 - `running` means the trial is underway.
@@ -125,7 +125,7 @@ Ingest keeps deleting expired data, applying withdrawals and answering reads fro
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
 
-Daily budgets compare projected costs with declared limits. High-volume polls need enough room for other qualified feeds too. If you declare a CPU, memory or device budget, the corresponding measurement must be available. Keep separate allowances for PostgreSQL, other services and full recovery. Check actual disk and network counters on the host. A projection cannot enforce a daily limit on all activity.
+Daily budgets include ordinary and high-volume polls. Ingest counts retries and work spent on failed and partial polls. It also allows for downloads and database writes recorded for other jobs and unsuccessful trials in the past day. If you declare a CPU, memory or device budget, the corresponding measurement must be available. Keep separate allowances for PostgreSQL, other services and full recovery. Check actual disk and network counters on the host. A projection cannot enforce a daily limit on all activity.
 
 The peer budget applies at delivery. An unused grant does not stop local polls. Each signed data response, public journal page, stream batch of records or webhook reserves its payload bytes before sending. Retries count again, and a disconnected client can leave part of a reservation unused. When a page no longer fits, requests return HTTP 429, streams close and webhooks wait. A page larger than the daily limit needs a smaller request or a higher limit.
 

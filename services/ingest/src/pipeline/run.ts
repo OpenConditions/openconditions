@@ -10,6 +10,7 @@ import {
 import {
   type CatalogFeed,
   feedSecretValues,
+  forgetAnswers,
   NO_CREDENTIALS,
   redactSecrets,
   redactUrl,
@@ -19,6 +20,7 @@ import { readerOf } from "../acquisition/execution.js";
 import { assertPermitted } from "../acquisition/permit.js";
 import { admitWorkIn, assertPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
+import { beginTransfer, spentBy } from "../authority/spent.js";
 import { admit, carryOut } from "../authority/work.js";
 import { NoRoom } from "../capacity/guard.js";
 import { pollSpace, QualificationHeld } from "../capacity/poll.js";
@@ -183,6 +185,8 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       run: async (work) => {
         try {
           if (deps.storage) space = await pollSpace(deps.storage, deps.sql, src, work.permit);
+          // Measure a real body at the next permitted fetch. Keep all pacing and provider debts.
+          if (space?.trial) forgetAnswers(src.id, deps.fetchState);
           const limits = space?.limits ?? src.acquisitionLimits;
           if (limits) budget = acquisitionBudget(limits, deps.fetch, deps.signal, space?.progress);
           return await runAdmitted(
@@ -435,6 +439,12 @@ async function runAttempt(
   const reference: Record<string, { decoder: string; table: Compiled }> = {};
   for (const [role, endpoint] of Object.entries(src.endpoints)) {
     if (endpoint.decoder === undefined) continue;
+    const received =
+      endpoint.cadenceSec > src.cadenceSec &&
+      src.rawRetention !== "none" &&
+      src.rights.retention !== false
+        ? beginTransfer(spentBy(attempt.permit), role, endpoint.cadenceSec)
+        : undefined;
     const table = await loadReference(
       src,
       role,
@@ -447,6 +457,7 @@ async function runAttempt(
       attempt.permit,
     );
     if (table !== undefined) {
+      received?.();
       reference[role] = { decoder: endpoint.decoder, table };
       continue;
     }
@@ -559,6 +570,7 @@ async function runAttempt(
     failAttemptStage("parse", src, credentials, start, recordStatus, err);
 
   const fetched = await fetchDataRoles({
+    spent: spentBy(attempt.permit),
     src,
     slot,
     deps,

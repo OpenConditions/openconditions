@@ -61,6 +61,29 @@ async function clock<T>(work: () => Promise<T>) {
   }
 }
 describe("PUN acquisition", () => {
+  it("paces and verifies a full 5,618-file listing between its two manifests", async () => {
+    // Match the catalogue's shard count with synthetic municipal keys and small valid file bodies.
+    const files = Array.from({ length: 5618 }, (_, i) => ({
+      ...entry,
+      key: `pun/${String(i + 1).padStart(6, "0")}.json`,
+    }));
+    const index = manifest(files);
+    const calls: number[] = [];
+    const result = await clock(() =>
+      run(async (input) => {
+        calls.push(Date.now());
+        return new Response(String(input).endsWith("manifest.json") ? index : shard);
+      }),
+    );
+    expect(result.status).toBe("fetched");
+    if (result.status !== "fetched") throw Error(result.status);
+    expect(result.partitions).toEqual({ succeeded: 5618, failed: 0, total: 5618 });
+    expect(result.buffers).toHaveLength(5620);
+    expect(calls).toHaveLength(5620);
+    expect(calls.every((time, i) => i === 0 || time - calls[i - 1]! >= 1000)).toBe(true);
+    expect(calls.at(-1)! - calls[0]!).toBeLessThan(PUN_BUDGET.elapsedMs);
+    result.accept();
+  }, 30000);
   it("freezes and rechecks the digest-checked bundle with default settings and no assertion flags", async () => {
     const urls: string[] = [];
     const result = await clock(() =>

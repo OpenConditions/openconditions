@@ -14,6 +14,7 @@ import {
   holdPages,
   holdPayload,
 } from "@openconditions/ingest-framework";
+import { beginTransfer, type Spent } from "../authority/spent.js";
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
@@ -42,6 +43,7 @@ import type { SourceStatusUpdate } from "./source-status.js";
 const CHANGES_OVERLAP_MS = 60_000;
 
 export interface FetchRolesInput {
+  spent?: Spent;
   src: CatalogFeed;
   slot: SlotDescriptor;
   deps: RunDeps;
@@ -315,6 +317,11 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           src.endpoints[role]?.timeoutSec,
           src.endpoints[role]?.maxResponseBytes,
         );
+        const cadence = src.endpoints[role]?.cadenceSec ?? src.cadenceSec;
+        const received =
+          deps.roles && input.spent && cadence > src.cadenceSec
+            ? beginTransfer(input.spent, role, cadence)
+            : undefined;
         result = await fetchEndpoint(
           src,
           role,
@@ -345,6 +352,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             ...(scheduled.egress ? { dispatch: scheduled.egress.gate } : {}),
           },
         );
+        if (result.status !== "partial") received?.();
       } catch (err) {
         deps.acquisitionCheck?.();
         const reason = feedErrorMessage(src, err, credentials);

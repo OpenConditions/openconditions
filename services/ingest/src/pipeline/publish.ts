@@ -301,6 +301,7 @@ async function closePublication(
   { session, poll, statesConfirmed, incompleteAcquisition }: PublicationInput,
   terminal: AttemptTerminal,
   summary: WriteSummary,
+  completeWindow = false,
 ): Promise<void> {
   await session?.commit(tx);
   await spentBy(poll.permit).storage?.finish(
@@ -308,7 +309,12 @@ async function closePublication(
     terminal,
     statesConfirmed !== false &&
       !incompleteAcquisition &&
-      summary.observations.withheld === undefined,
+      summary.observations.withheld === undefined &&
+      summary.observations.pastRollup === 0 &&
+      summary.observations.outsideRetention === 0 &&
+      (completeWindow ||
+        (terminal.error === null &&
+          (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
   );
   await guardEffects(tx, poll.permit, terminal);
 }
@@ -528,7 +534,10 @@ export async function publishSituations(
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
-    await closePublication(tx, input, terminal, summary);
+    // A checked bulletin can account for its entire window. It still cannot prove absence beyond it.
+    const completeWindow =
+      !!window && !!bulletin && bulletin.withheld === 0 && !input.warning && !session?.partial;
+    await closePublication(tx, input, terminal, summary, completeWindow);
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }

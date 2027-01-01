@@ -23,6 +23,7 @@ interface Lane {
   count: number;
 }
 export interface Site {
+  measuredAt?: string;
   id: string;
   line: [number, number][];
   lanes: Lane[];
@@ -97,7 +98,7 @@ function parsed(sites: readonly Site[], fetchedAt: string, missingGeometry: bool
         property,
         subject: { kind: "feature", featureId, ...(componentKey ? { componentKey } : {}) },
         result,
-        phenomenonTime: { instant: fetchedAt },
+        phenomenonTime: { instant: site.measuredAt ?? fetchedAt },
         aggregation: property === "traffic.los" ? "instantaneous" : "mean",
         ...common(componentKey ? `${site.id}/${componentKey}` : site.id),
         ...(count === undefined ? {} : { quality: { sampleCount: count } }),

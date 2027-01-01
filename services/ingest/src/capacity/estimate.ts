@@ -6,6 +6,7 @@ import { factsOf, slotOf } from "../domains.js";
 import { type LaneLayout, laneOf } from "../importers/lanes.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } from "./measured.js";
+import { recurringCosts } from "./recurring.js";
 import {
   largeSource,
   MAX_FRONTIER_AGE_SEC,
@@ -177,7 +178,7 @@ function declaredRequests(feed: CatalogFeed): Amount {
     0,
   );
   const planned = plannedBy(slotOf(feed), feed);
-  const perPoll = planned?.requests ?? feed.acquisitionLimits?.requests;
+  const perPoll = planned || feed.acquisitionLimits ? trialLimits(feed).requests : undefined;
   if (perPoll !== undefined) return { low, high: perPoll * pollsPerDay(feed), basis: "declared" };
   // Pages, items, links and values of a field are only counted by asking.
   const open =
@@ -188,7 +189,7 @@ function declaredRequests(feed: CatalogFeed): Amount {
 
 function declaredDownload(feed: CatalogFeed): Amount {
   const perPoll =
-    plannedBy(slotOf(feed), feed)?.totalBytes ?? feed.acquisitionLimits?.bytes ?? undefined;
+    plannedBy(slotOf(feed), feed) || feed.acquisitionLimits ? trialLimits(feed).bytes : undefined;
   return perPoll === undefined
     ? UNKNOWN
     : { low: 0, high: perPoll * pollsPerDay(feed), basis: "declared" };
@@ -251,7 +252,7 @@ function writesPerDay(
 export function storedBytes(
   feed: CatalogFeed,
   now: CatalogFeed | undefined,
-  measured: FeedMeasured | undefined,
+  measured: Pick<FeedMeasured, "series" | "records"> | undefined,
   rows: RowBytes,
   { registry, hourlyDays }: Pick<EstimateContext, "registry" | "hourlyDays">,
 ): Amount {
@@ -329,22 +330,6 @@ export function feedCost(
   const facts = factsOf(feed);
   const schedule = scheduleOf(feed);
   const polled = feed.accessMode !== "on_demand";
-  const perDay = (spread: Spread | undefined, declared: Amount): Amount =>
-    polled && spread ? times(spread, pollsPerDay(feed)) : declared;
-  const databaseWritesPerDay = polled ? writesPerDay(feed, now, measured, ctx) : UNKNOWN;
-  const factor = capacity.deviceWriteFactor;
-  const scaled = (n: number | undefined) => (n === undefined ? undefined : n * (factor ?? 0));
-  const deviceWritesPerDay: Amount =
-    factor === undefined || databaseWritesPerDay.basis === "unknown"
-      ? UNKNOWN
-      : (Object.fromEntries(
-          Object.entries({
-            low: scaled(databaseWritesPerDay.low),
-            expected: scaled(databaseWritesPerDay.expected),
-            high: scaled(databaseWritesPerDay.high),
-            basis: "declared",
-          }).filter(([, value]) => value !== undefined),
-        ) as unknown as Amount);
   const lane = laneOf(slotOf(feed).lane ?? "small", measured?.receivedBytes?.high ?? 0, lanes);
   const large =
     lane !== "small" ||
@@ -363,6 +348,30 @@ export function feedCost(
       ? prior
       : undefined;
   const sample = trial?.sample;
+  const costs = recurringCosts(schedule.cadenceSec, measured, sample);
+  const transfers = (
+    range: ReturnType<typeof recurringCosts>["downloads"],
+    declared: Amount,
+  ): Amount => (polled && range ? { ...range, basis: "measured" } : declared);
+  const databaseWritesPerDay = { ...(polled ? writesPerDay(feed, now, measured, ctx) : UNKNOWN) };
+  if (polled && costs.wal !== undefined && !adds(feed, now)) {
+    databaseWritesPerDay.high = costs.wal * pollsPerDay(feed);
+    databaseWritesPerDay.basis = "measured";
+  }
+  const factor = capacity.deviceWriteFactor;
+  const scaled = (n: number | undefined) => (n === undefined ? undefined : n * (factor ?? 0));
+  const deviceWritesPerDay: Amount =
+    factor === undefined || databaseWritesPerDay.basis === "unknown"
+      ? UNKNOWN
+      : (Object.fromEntries(
+          Object.entries({
+            low: scaled(databaseWritesPerDay.low),
+            expected: scaled(databaseWritesPerDay.expected),
+            high: scaled(databaseWritesPerDay.high),
+            basis: "declared",
+          }).filter(([, value]) => value !== undefined),
+        ) as unknown as Amount);
+
   const took = measured?.durationMs;
   const seconds = (ms: number) => Math.ceil(ms / 1000);
   const { perMinute, perDay: stated } = feed.requestLimits ?? {};
@@ -379,8 +388,10 @@ export function feedCost(
   return {
     id: feed.id,
     polls: measured?.polls ?? 0,
-    requestsPerDay: perDay(measured?.requests, declaredRequests(feed)),
-    downloadPerDay: perDay(measured?.receivedBytes, declaredDownload(feed)),
+    requestsPerDay: transfers(costs.requests, declaredRequests(feed)),
+    downloadPerDay: measured?.unmeasured
+      ? UNKNOWN
+      : transfers(costs.downloads, declaredDownload(feed)),
     databaseWritesPerDay,
     deviceWritesPerDay,
     storedBytes: storedBytes(feed, now, measured, rows, ctx),
@@ -390,9 +401,9 @@ export function feedCost(
     large,
     expands: expandsSelection(feed, now),
     ...(polled && large ? { qualification: trial?.state ?? "required" } : {}),
-    cpuMs: point(sample?.cpuMs),
-    cpuMsPerDay: point(sample?.cpuMs === undefined ? undefined : sample.cpuMs * pollsPerDay(feed)),
-    peakMemoryBytes: point(sample?.peakMemoryBytes),
+    cpuMs: point(costs.cpuMs),
+    cpuMsPerDay: point(costs.cpuMs === undefined ? undefined : costs.cpuMs * pollsPerDay(feed)),
+    peakMemoryBytes: point(costs.peakMemoryBytes),
     // A grant is not evidence that a peer downloaded anything.
     peerEgressPerDay: UNKNOWN,
     bytesPerOutput: point(
@@ -425,14 +436,24 @@ export function totalOf(amounts: readonly Amount[]): Total {
     : { low, high: amounts.reduce((sum, { high = 0 }) => sum + high, 0), parts };
 }
 
-const totalsOf = (feeds: readonly FeedCost[], measured: InstanceMeasured) => {
+const totalsOf = (feeds: readonly FeedCost[], measured: InstanceMeasured, factor?: number) => {
   const totals = Object.fromEntries(
     DIMENSIONS.map((name) => [name, totalOf(feeds.map((feed) => feed[name]))]),
   ) as Record<Dimension, Total>;
+  if (measured.other) {
+    const allow = (total: Total, bytes: number) => {
+      total.low += bytes;
+      if (total.high !== undefined) total.high += bytes;
+    };
+    allow(totals.downloadPerDay, measured.other.download);
+    allow(totals.databaseWritesPerDay, measured.other.wal);
+    if (factor !== undefined) allow(totals.deviceWritesPerDay, measured.other.wal * factor);
+  }
   // A cgroup peak includes all overlapping readers of its role. Count it once.
   const peaks = new Map<string, Amount>();
   for (const feed of feeds) {
-    const role = measured.feeds.get(feed.id)?.qualification?.role;
+    const history = measured.feeds.get(feed.id);
+    const role = history?.qualification?.role ?? history?.role;
     const key = role && feed.peakMemoryBytes.high !== undefined ? role : `unknown:${feed.id}`;
     if ((peaks.get(key)?.low ?? -1) < feed.peakMemoryBytes.low)
       peaks.set(key, feed.peakMemoryBytes);
@@ -528,7 +549,7 @@ export function estimateCapacity(
       ...(measured.rollupLagSec === undefined ? {} : { rollupLagSec: measured.rollupLagSec }),
     },
     feeds: costs,
-    totals: totalsOf(costs, measured),
+    totals: totalsOf(costs, measured, ctx.capacity.deviceWriteFactor),
     memory: memoryOf(costs, ctx.lanes),
     databaseBytes: measured.databaseBytes,
     limits: ctx.capacity,

@@ -1,5 +1,6 @@
 import { plannedBy } from "@openconditions/importer-contract";
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { type CatalogFeed, punElapsedMs } from "@openconditions/ingest-framework";
+import type { Transfers } from "../authority/spent.js";
 import { slotOf } from "../domains.js";
 import { LARGE_BYTES } from "../importers/lanes.js";
 import type { Capacity } from "./limits.js";
@@ -30,17 +31,21 @@ export function largeSource(feed: CatalogFeed, received = 0) {
   );
 }
 
-/** A cold poll gets one finite envelope across all endpoints, including retries. */
+/** Intersect the feed and the reader's aggregate limits. Use defaults only for undeclared work. */
 export function trialLimits(feed: CatalogFeed) {
-  const plan = plannedBy(slotOf(feed), feed);
+  const slot = slotOf(feed);
+  const plan = plannedBy(slot, feed);
+  const limits = feed.acquisitionLimits;
+  const deadlineSec =
+    slot.delivery === "generation" && process.env["OPENCONDITIONS_PUN_TIMEOUT_MS"]
+      ? punElapsedMs(process.env) / 1000
+      : plan?.timeoutSec;
+  const bound = (a: number | undefined, b: number | undefined, fallback: number) =>
+    a === undefined ? (b ?? fallback) : Math.min(a, b ?? a);
   return {
-    requests: Math.min(512, plan?.requests ?? 512, feed.acquisitionLimits?.requests ?? 512),
-    bytes: Math.min(
-      512 * MIB,
-      declaredBytes(feed) ?? 512 * MIB,
-      feed.acquisitionLimits?.bytes ?? 512 * MIB,
-    ),
-    deadlineSec: Math.min(feed.acquisitionLimits?.deadlineSec ?? 300, 300),
+    requests: bound(plan?.requests, limits?.requests, 512),
+    bytes: bound(plan?.totalBytes, limits?.bytes, 512 * MIB),
+    deadlineSec: bound(deadlineSec, limits?.deadlineSec, 300),
   };
 }
 
@@ -59,12 +64,12 @@ export function workingSet(input: number, wal = 0) {
 }
 
 export interface TrialSample {
+  transfers?: Transfers;
   coldBytes: number;
   growthBytes: number;
   bytes: number;
   wal: number;
   outputs: number;
-  peakOutputs: number;
   cadenceSec: number;
   durationMs: number;
   cpuMs?: number;
