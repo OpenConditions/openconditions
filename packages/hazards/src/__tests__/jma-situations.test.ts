@@ -116,18 +116,23 @@ test.each([
       JSON.stringify(applyJmaAreaReports({ products: {}, areas: {} }, sequence)),
     );
     const [draft] = jmaSituations(feed, state, "2012-02-14T13:00:00Z");
-    if (origin) expect(draft?.["validity"]).not.toHaveProperty("start");
-    else expect(draft?.["validity"]).toMatchObject({ start: "2009-10-01T13:45:00+09:00" });
+    const ended = {
+      status: "ended",
+      start: "2009-10-01T13:45:00+09:00",
+      end: "2009-10-01T13:45:00+09:00",
+    };
+    // An earthquake is over when it is reported, so one without its time ended by then.
+    const undated = { status: "ended", end: newer.reportAt };
+    expect(draft?.["validity"]).toEqual(origin ? undated : ended);
     const cancelled = { ...newer, cancelled: true, controlAt: "2012-02-14T12:04:00Z" };
     const afterCancel = applyJmaAreaReports(state, [cancelled]);
-    expect(jmaSituations(feed, afterCancel, "2012-02-14T13:00:00Z")[0]?.["validity"]).toMatchObject(
-      { start: "2009-10-01T13:45:00+09:00" },
+    expect(jmaSituations(feed, afterCancel, "2012-02-14T13:00:00Z")[0]?.["validity"]).toEqual(
+      ended,
     );
     const restored = applyJmaAreaReports(JSON.parse(JSON.stringify(afterCancel)), [
       { ...newer, controlAt: "2012-02-14T12:06:00Z" },
     ]);
     const final = jmaSituations(feed, restored, "2012-02-14T13:00:00Z")[0];
-    if (origin) expect(final?.["validity"]).not.toHaveProperty("start");
-    else expect(final?.["validity"]).toMatchObject({ start: "2009-10-01T13:45:00+09:00" });
+    expect(final?.["validity"]).toEqual(origin ? undated : ended);
   }
 });
