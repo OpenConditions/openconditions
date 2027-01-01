@@ -150,6 +150,8 @@ Reject with `expired` a signature without `created` or `expires`, one that is go
 
 Cover an [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530) `Content-Digest` for every body. The reference signer sends one `sha-256` member. Check any supplied digest against the received bytes before parsing, including an empty body. At least one of `sha-256` and `sha-512` MUST be present. Every such member MUST match. Ignore other algorithms. Reject missing, incorrect or unsigned body digests with `bad-digest`. See the [digest vectors](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/content-digest.json).
 
+Here a digest and every size limit are those of the JSON before any content coding, so that a server or a proxy on the way can compress an answer. Undo a coding you accepted before you check the digest, and stop decoding at the size limit. To get answers as they are, send `Accept-Encoding: identity`. Send requests without a content coding.
+
 ### What is signed
 
 | Message                                                                                                                         | Signed                               |
