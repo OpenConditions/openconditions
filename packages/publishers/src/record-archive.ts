@@ -490,28 +490,32 @@ export async function pruneRecordArchive(
   const metadata = await parquetMetadataAsync(file, { geoparquet: false });
   const generation = metadata.key_value_metadata?.find(({ key }) => key === GENERATION)?.value;
   const total = Number(metadata.num_rows);
-  const changes = new Map<number, Exclude<ArchiveRowFate, "keep">>();
-  for (let start = 0; start < total; start += ROW_GROUP_SIZE) {
+  const decide = (row: Record<string, unknown>) =>
+    fate(
+      {
+        sourceId: row["source_id"] as string,
+        origin: row["origin"] as string,
+        record: row["record"] as string,
+      },
+      generation,
+    );
+  // A withdrawal of extras can replace every record. Keep just the first
+  // affected group of decisions, then decide later rows as we write them.
+  let first = 0;
+  let decisions: ArchiveRowFate[] = [];
+  for (; first < total; first += ROW_GROUP_SIZE) {
     const page = await parquetReadObjects({
       file,
       metadata,
       columns: ["source_id", "origin", "record"],
-      rowStart: start,
-      rowEnd: Math.min(start + ROW_GROUP_SIZE, total),
+      rowStart: first,
+      rowEnd: Math.min(first + ROW_GROUP_SIZE, total),
     });
-    for (const [i, row] of page.entries()) {
-      const decided = fate(
-        {
-          sourceId: row["source_id"] as string,
-          origin: row["origin"] as string,
-          record: row["record"] as string,
-        },
-        generation,
-      );
-      if (decided !== "keep") changes.set(start + i, decided);
-    }
+    decisions = page.map(decide);
+    if (decisions.some((change) => change !== "keep")) break;
   }
-  if (changes.size === 0) return 0;
+  if (first >= total) return 0;
+  let changed = 0;
   const columns = recordArchiveColumns(cls);
   async function* rows(): AsyncGenerator<Record<string, unknown>> {
     for (let start = 0; start < total; start += ROW_GROUP_SIZE) {
@@ -524,14 +528,22 @@ export async function pruneRecordArchive(
         geoparquet: false,
         utf8: false,
       });
-      for (const [i, row] of page.entries()) {
-        const change = changes.get(start + i);
-        if (change === undefined) yield row;
-        else if (change !== "drop") yield rowOf(columns, change);
+      if (start < first) {
+        yield* page;
+        continue;
       }
+      for (const [i, row] of page.entries()) {
+        const change = decisions[i] ?? decide(row);
+        if (change === "keep") yield row;
+        else {
+          changed++;
+          if (change !== "drop") yield rowOf(columns, change);
+        }
+      }
+      decisions = [];
     }
   }
   const build = await archiveBuild(filePath);
   await writeArchiveRows(cls, rows(), writer(), { ...build, generation });
-  return changes.size;
+  return changed;
 }

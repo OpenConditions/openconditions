@@ -67,6 +67,50 @@ const crowd = (state: string, expiresAt = "2026-10-01T13:00:00Z") =>
   });
 
 describe("the archive of model records", () => {
+  it("starts rewriting withdrawn extras before collecting the rest of the night", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "oc-extras-"));
+    try {
+      const file = path.join(dir, "night.parquet");
+      const rewritten = path.join(dir, "pruned.parquet");
+      const ids = Array.from({ length: 2003 }, (_, i) => `oc:situation:nl-ndw-events:${i}`);
+      async function* pages() {
+        yield ids.map((id, i) => record({ id, ...(i >= 1000 && { extras: { note: i } }) }));
+      }
+      await writeRecordArchive("situation", pages(), NOW, fileWriter(file), {
+        federateExtras: () => true,
+        generation: "before",
+      });
+      let seen = 0;
+      let startedAt = 0;
+      const changed = await pruneRecordArchive(
+        "situation",
+        file,
+        ({ record: json }, generation) => {
+          const { extras, ...rest } = JSON.parse(json);
+          expect(generation).toBe("before");
+          expect(rest.id).toBe(ids[seen++]);
+          if (extras === undefined) return "keep";
+          return extras.note === 2001 ? "drop" : rest;
+        },
+        () => {
+          startedAt = seen;
+          return fileWriter(rewritten);
+        },
+      );
+      expect(startedAt).toBeLessThan(ids.length);
+      expect(seen).toBe(ids.length);
+      expect(changed).toBe(1003);
+      const result = [];
+      for await (const page of readRecordArchive(rewritten)) {
+        expect(page.every((r) => r["extras"] === undefined)).toBe(true);
+        result.push(...page.map((r) => r["id"]));
+      }
+      expect(result).toEqual(ids.filter((_, i) => i !== 2001));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("writes only confirmed features after restore and keeps the partial marker through erasure", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "oc-partial-"));
     try {
