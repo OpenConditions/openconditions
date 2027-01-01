@@ -184,11 +184,11 @@ describe("each keep and held payload age", () => {
       },
     );
 
+    // One level is asked for after the other, and what is on one side by side.
+    const levels = (...sizes: number[]) => sizes.map((n) => h.requested.splice(0, n).sort());
     const first = await h.tick(0);
     expect(first.error).toBeUndefined();
-    // One level is asked for after the other, and what is on one side by side.
-    const levels = [1, 1, 2, 2].map((n) => h.requested.splice(0, n).sort());
-    expect(levels).toEqual([
+    expect(levels(1, 1, 2, 2)).toEqual([
       [root],
       [`${root}CWTO/`],
       [`${root}CWTO/09/`, `${root}CWTO/10/`],
@@ -207,13 +207,13 @@ describe("each keep and held payload age", () => {
     const second = await h.tick(120_000);
     expect(second.error).toBeUndefined();
     // Hour 09 is listed once more: its minute-resolution version is trusted only once it repeats.
-    expect(h.requested).toEqual([
-      root,
-      `${root}CWTO/`,
-      `${root}CWTO/09/`,
-      `${root}CWTO/10/`,
-      `${root}CWTO/10/c.cap`,
+    expect(levels(1, 1, 2, 1)).toEqual([
+      [root],
+      [`${root}CWTO/`],
+      [`${root}CWTO/09/`, `${root}CWTO/10/`],
+      [`${root}CWTO/10/c.cap`],
     ]);
+    expect(h.requested).toEqual([]);
     expect(await h.liveFeatures()).toEqual(["a", "c"]);
     // The source and office listings are kept too, to stand in should they fail to answer.
     expect([...(h.roles.items["detail"]?.keys() ?? [])].sort()).toEqual([
