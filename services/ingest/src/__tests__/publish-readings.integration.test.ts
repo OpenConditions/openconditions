@@ -55,7 +55,7 @@ beforeEach(async () => {
   liveCounts = 0;
   await sql`TRUNCATE conditions.observation_latest, conditions.feature, conditions.source_status,
     conditions.source_poll_attempt CASCADE`;
-  await sql`TRUNCATE conditions.observation`;
+  await sql`TRUNCATE conditions.observation, conditions.observation_rollup_progress`;
 });
 
 const provenance = {
@@ -329,4 +329,40 @@ it("quarantines repeated same-size station renames before replacing the publicat
   expect(await sql`SELECT series_id FROM conditions.observation_latest`).toHaveLength(2);
   const renewed = await flow(["c", "d"], "2026-10-01T10:05:05.000Z", false);
   expect(renewed.summary.observations.turnover?.births).toBe(2);
+});
+
+it("rolls back an atomic publication when one measurement is already closed", async () => {
+  await seedFeatures("held");
+  const poll = await pollOf(sql, source, T1);
+  await sql`INSERT INTO conditions.observation_rollup_progress VALUES ('hourly','2026-10-01T10:00:00Z')`;
+  const observations = [reading(40, "2026-10-01T09:30:00Z"), reading(50, T1)];
+  await expect(
+    publishFlows(sql, source, {
+      poll,
+      now: T1,
+      model,
+      durationMs: 25,
+      atomic: true,
+      rejected: 0,
+      output: { features: [feature("s1")], observations, situations: [] },
+      featuresComplete: true,
+      situationsComplete: true,
+    }),
+  ).rejects.toThrow(/1 reading.*rollup/);
+  expect(await sql`SELECT id FROM conditions.feature WHERE tombstoned_at IS NULL`).toEqual([
+    { id: feature("held").id },
+  ]);
+  expect(await sql`SELECT series_id FROM conditions.observation`).toHaveLength(0);
+  expect(
+    await sql`SELECT published FROM conditions.source_poll_attempt WHERE id=${poll.id}`,
+  ).toEqual([{ published: false }]);
+  await expect(
+    writeSnapshot(
+      sql,
+      source.id,
+      { observations },
+      { ...model, now: T1, complete: false, atomicCandidate: true },
+    ),
+  ).rejects.toThrow(/1 reading.*rollup/);
+  expect(await sql`SELECT series_id FROM conditions.observation_latest`).toHaveLength(0);
 });
