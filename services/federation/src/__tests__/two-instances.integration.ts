@@ -9,6 +9,7 @@ import {
   encodeOutboxCursor,
   ensureJournalEpoch,
   landPushedPage,
+  nextCheck,
   type OutboxCursor,
   readOutbox,
   reclaimReceived,
@@ -20,9 +21,11 @@ import { reconcileFederation, sweepRecords } from "@openconditions/storage";
 import { copyTestDatabase, setPermissions, type TestDatabase } from "@openconditions/test-database";
 import type { PeerPull } from "../peer-pull.js";
 import {
+  AREA,
   catalogue,
   EVENTS,
   FLOW,
+  KIND,
   PARKING,
   type Random,
   RECEIVE,
@@ -73,6 +76,7 @@ export class TwoInstances {
   #base = 0;
   #ahead = 0;
   #steps = 0;
+  #lapsed = new Set<SourceName>();
   #decided!: Decided;
   #copies: {
     a?: { db: TestDatabase; decided: Decided };
@@ -141,7 +145,7 @@ export class TwoInstances {
 
   standing(source: SourceName): Standing {
     if (this.#decided.collected.has(source)) return "collected";
-    return this.#decided.handedOver.has(source) ? "denied" : "received";
+    return this.#decided.handedOver.has(source) || this.#lapsed.has(source) ? "denied" : "received";
   }
 
   /** Whether a record is of something its source still reports. */
@@ -179,9 +183,61 @@ export class TwoInstances {
     await this.#receive();
   }
 
+  async #predictLapsedSelections(): Promise<void> {
+    // Predict whether the selected products can survive a lost reply using
+    // publisher evidence and the trial's own events, before the receiver runs.
+    // The feature and offer selections each include a faster-expiring reading.
+    this.#lapsed.clear();
+    const now = this.nowMs();
+    const evidence = await this.publisher.sql<
+      {
+        source: SourceName;
+        polled_at: Date;
+        cadence_sec: number;
+        deadline: Date;
+      }[]
+    >`
+      SELECT source, polled_at, cadence_sec,
+             CASE WHEN source = ${EVENTS} THEN records_until
+                  WHEN source = ${FLOW} THEN LEAST(readings_until, records_until)
+                  ELSE LEAST(readings_until, offers_until) END AS deadline
+      FROM conditions.source_evidence`;
+    const [west, south, east, north] = AREA;
+    const expiries = [...this.#world.situations.values()].flatMap(
+      ({ place: [x, y], kind, expiresAt }) =>
+        kind === KIND &&
+        x >= west &&
+        x <= east &&
+        y >= south &&
+        y <= north &&
+        expiresAt &&
+        Date.parse(expiresAt) > now
+          ? [Date.parse(expiresAt)]
+          : [],
+    );
+    for (const row of evidence) {
+      const deadline = Math.min(row.deadline.getTime(), ...(row.source === EVENTS ? expiries : []));
+      const clock = {
+        polledAt: row.polled_at.getTime(),
+        cadenceSec: row.cadence_sec,
+        deadline,
+        boundary: null,
+      };
+      if (!nextCheck(clock, now).keepsDeadline) this.#lapsed.add(row.source);
+    }
+    // A previous member can have missed its renewal while the network was down.
+    const missed = await this.receiver.sql<{ source: SourceName }[]>`
+      SELECT DISTINCT g.source_id AS source FROM conditions.peer_grant g
+      JOIN conditions.peer_member m ON g.ref = m.grant_ref AND g.baseline = m.baseline
+       WHERE g.state = 'current' AND m.shared_version IS NOT NULL AND m.expires_at <= ${this.#clock.now()}
+         AND (m.ends_at IS NULL OR m.expires_at < m.ends_at)`;
+    for (const { source } of missed) this.#lapsed.add(source);
+  }
+
   /** Lets the receiver read all there is to read, over a network that works. */
   async settle(): Promise<void> {
     this.#net.tamper = undefined;
+    await this.#predictLapsedSelections();
     this.receiver.log.length = 0;
     this.#pull = await this.receiver.settle(A);
     this.#note(`settled${this.receiver.log.length > 0 ? `: ${this.receiver.log.join("; ")}` : ""}`);
