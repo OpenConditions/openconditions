@@ -37,6 +37,7 @@ import { endpointUrls } from "./facts.js";
 import type { HeldDocument } from "./held-document.js";
 import { fetchStreamedBody, streamFeed } from "./measured-data.js";
 import type { MessageWindow } from "./message-window.js";
+import { discardReplaced, lastRequests, scheduledRequests } from "./poll-schedule.js";
 import { PollSteps } from "./poll-steps.js";
 import { loadReference, referenceOutdated } from "./reference.js";
 import { fetchDataRoles } from "./run-fetch.js";
@@ -139,21 +140,39 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     deps.roles.incomplete = {};
     deps.roles.answers = {};
   }
-  const due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
+  let due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
+  let requested: Record<string, number> = {};
   if (due.length === 0) return { count: 0, durationMs: 0, notDue: true };
   const admission = await admit(
     deps.authority,
     (tx, owner, options) =>
-      admitWorkIn(tx, owner, { feed: src, purpose: "poll", at: attemptAt }, options),
+      admitWorkIn(
+        tx,
+        owner,
+        { feed: src, purpose: "poll", at: attemptAt },
+        {
+          ...options,
+          async ready() {
+            if (!deps.scheduled) return true;
+            requested = await lastRequests(tx, src, attemptAt);
+            due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing, requested);
+            return due.length > 0;
+          },
+        },
+      ),
     // A feed polled once a day should not lose its day to the last request before a restart.
     {
       withinMs: MAX_ADMISSION_WAIT_MS,
       signal: AbortSignal.any([deps.retired, deps.signal].filter((s) => s !== undefined)),
     },
   );
-  if ("refused" in admission) return { count: 0, durationMs: 0, refused: admission.refused };
+  if ("refused" in admission) {
+    if (admission.refused.reason === "not_due") return { count: 0, durationMs: 0, notDue: true };
+    return { count: 0, durationMs: 0, refused: admission.refused };
+  }
   const started = Date.now();
   const roles = pollRoles(src, deps.roles);
+  if (roles) discardReplaced(roles.candidate, requested);
   let budget: ReturnType<typeof acquisitionBudget> | undefined;
   let space: Awaited<ReturnType<typeof pollSpace>> | undefined;
   try {
@@ -253,6 +272,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   const candidate: RoleState = {
     ...accepted,
     lastFetchedAt: { ...accepted.lastFetchedAt },
+    ...(accepted.requestedAt ? { requestedAt: { ...accepted.requestedAt } } : {}),
     payloads: { ...accepted.payloads },
     urls: { ...accepted.urls },
     unaccepted: { ...accepted.unaccepted },
@@ -331,7 +351,7 @@ async function acquire(
   }
   return session === undefined
     ? runAttempt(src, deps, attempt, due)
-    : runSession(src, session, deps, attempt, TRUSTED_CHECKS[key]);
+    : runSession(src, session, scheduledRequests(deps, src, due), attempt, TRUSTED_CHECKS[key]);
 }
 
 /** Refuses a poll that builds on bodies of earlier ones while its source may keep none. */
@@ -394,7 +414,11 @@ async function runAttempt(
   // Every egress path (feed, catalog, site-table, OAuth, mTLS) goes through
   // one guarded, authorized fetch per role; the scheduler passes undici's fetch.
   const credentials = deps.credentials ?? NO_CREDENTIALS;
-  const fetchFor = (role: string) => feedFetch(src, { ...deps, credentials }, role);
+  const fetchFor = (role: string) => {
+    const request =
+      src.endpoints[role]?.decoder === undefined ? scheduledRequests(deps, src, [role]) : deps;
+    return feedFetch(src, { ...request, credentials }, role);
+  };
   // Nothing is asked of a publisher whose answer could not be decoded.
   let reader: string;
   try {

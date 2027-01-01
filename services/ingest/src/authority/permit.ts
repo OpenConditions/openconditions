@@ -10,6 +10,7 @@ import type postgres from "postgres";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import { feedAccounts } from "../credentials/requirements.js";
 import { dataHosts } from "../feed-host.js";
+import { boundParts, partsAllowed } from "../releases/dependencies.js";
 import { type RoleOwner, roleIsHeld, type WorkAuthority } from "./lease.js";
 import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
 import { pauseOfWork } from "./pause.js";
@@ -64,7 +65,7 @@ interface PublisherLimits {
 export type Refusal =
   | {
       /** The process does not hold its role; the instance is held after restore; the feed is not approved, or not for this role; its definition or timing is not the committed one; other work of the scope runs. */
-      reason: "not_owner" | "recovery" | "not_approved" | "outdated" | "busy";
+      reason: "not_owner" | "recovery" | "not_approved" | "outdated" | "busy" | "not_due";
     }
   | {
       /**
@@ -141,9 +142,10 @@ export function admitWorkIn(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
   { feed, purpose, scope = SOURCE_SCOPE, at }: WorkRequest,
-  options: { build?: string } = {},
+  options: { build?: string; ready?: () => Promise<boolean> } = {},
 ): Promise<Admission> {
   return open(tx, owner, {
+    ready: options.ready,
     sourceId: feed.id,
     scope,
     purpose,
@@ -158,6 +160,7 @@ export function admitWorkIn(
       ...(purpose === "cell" ? {} : { perMinute: feed.requestLimits?.perMinute }),
     },
     schedule: scheduleOf(feed),
+    dependencies: boundParts(feed),
     async grounds() {
       const [state] = await tx<
         {
@@ -258,6 +261,9 @@ interface OpenWork {
   at: string;
   schedule: ReturnType<typeof scheduleOf> | null;
   build: string | null;
+  dependencies?: string[] | undefined;
+  /** Recheck a scheduled poll once no earlier attempt can reserve another request. */
+  ready?: (() => Promise<boolean>) | undefined;
   /** Whom it will ask, as far as that is known before. */
   hosts: readonly string[];
   publisher: PublisherLimits;
@@ -280,6 +286,13 @@ async function open(
   // A command may have neither a source nor an approval row to lock. Serialize
   // its admission with decisions so they always see and end its attempt.
   if (purpose === "operator") await lockInstanceRevision(tx);
+  if (work.dependencies) {
+    // Share the revision lock with other admissions. A withdrawal either
+    // sees this attempt, or was already committed when we check its parts.
+    await tx`SELECT 1 FROM conditions.instance_state FOR SHARE`;
+    if (!(await partsAllowed(tx, work.dependencies)))
+      return { refused: { reason: "not_approved" } };
+  }
   await lockAdmission(tx, sourceId, scope);
   await shareRole(tx, owner.role);
   await shareApproval(tx, sourceId);
@@ -306,6 +319,7 @@ async function open(
     tx,
     running.map((a) => Number(a.id)),
   );
+  if (work.ready && !(await work.ready())) return { refused: { reason: "not_due" } };
   // What was reserved before the clock was set back counts from now on, for as long as it was.
   await tx`
     UPDATE conditions.dispatch_reservation d SET
@@ -324,7 +338,8 @@ async function open(
      WHERE source_id = ${sourceId} AND clear_at > clock_timestamp()
        AND CASE WHEN settled_at IS NULL
              THEN id <> ALL(${over}::bigint[])
-              AND (scope = ${scope} OR role <> ${owner.role} OR generation <> ${generation})
+              AND (scope = ${scope} OR role <> ${owner.role} OR generation <> ${generation}
+                   OR (incarnation <> ${owner.incarnation} AND ${work.publisher.perMinute !== undefined}))
              ELSE role <> ${owner.role} OR incarnation <> ${owner.incarnation} END`;
   if (outstanding?.wait_ms != null) {
     return { refused: { reason: "outstanding", waitMs: Math.max(0, outstanding.wait_ms) } };
@@ -340,11 +355,11 @@ async function open(
   const [row] = await tx<{ id: string }[]>`
     INSERT INTO conditions.source_poll_attempt
       (source, attempted_at, outcome, network_validated, purpose, scope, role, incarnation,
-       approval_epoch, generation, cadence_sec, slowest_cadence_sec, freshness_window_sec, build)
+       approval_epoch, generation, cadence_sec, slowest_cadence_sec, freshness_window_sec, build, release_dependencies)
     VALUES (${sourceId}, ${work.at}, 'running', false, ${purpose}, ${scope}, ${owner.role},
             ${owner.incarnation}, ${epoch}, ${generation}, ${work.schedule?.cadenceSec ?? null},
             ${work.schedule?.slowestCadenceSec ?? null},
-            ${work.schedule?.freshnessWindowSec ?? null}, ${work.build})
+            ${work.schedule?.freshnessWindowSec ?? null}, ${work.build}, ${work.dependencies ?? null}::text[])
     RETURNING id`;
   if (row === undefined) throw new Error(`no attempt was opened for ${sourceId}`);
   return {

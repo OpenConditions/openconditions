@@ -255,7 +255,7 @@ type RoomNeed = Parameters<StorageGuard["admit"]>;
 /** What the scheduler works by: the part of a process's plan its jobs read. */
 export type ScheduledPlan = Pick<
   AcquisitionPlan,
-  "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources"
+  "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources" | "approvals"
 > &
   Partial<Pick<AcquisitionPlan, "blocked" | "unprovided">>;
 
@@ -570,15 +570,17 @@ export function startScheduler(
     // Fills sensors that still lack any baseline (native/derived always win —
     // this only runs after both, so it never clobbers a better method). Off
     // unless the operator turned it on: the plan then names the sources.
-    if (plan.maxspeedSources.length === 0) return;
+    const { maxspeedSources, approvals } = plan;
+    if (maxspeedSources.length === 0) return;
     const readers = importers;
     const osm = await runJob(
       { ...jobDeps, importers: readers },
       { name: "@osm-maxspeed" },
-      ({ fetch, commit }) =>
-        resolveOsmMaxspeed(maintenanceSql, plan.maxspeedSources, {
+      ({ fetchFor, commit }) =>
+        resolveOsmMaxspeed(maintenanceSql, maxspeedSources, {
           ...(readers ? { importers: readers } : {}),
-          fetch,
+          approvals,
+          fetchFor,
           commit,
           now: () => new Date().toISOString(),
           batchCap: 200,

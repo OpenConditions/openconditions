@@ -29,7 +29,9 @@ describe("scheduleFeed", () => {
     });
     vi.mocked(saveAcquisitionCache).mockReturnValueOnce(writing);
     // Nothing forbids to keep what the source sent: the save runs within that answer.
-    const tx = Object.assign(async () => [], { unsafe: () => "" });
+    const tx = Object.assign(async () => [{ generation: null, cacheGeneration: null }], {
+      unsafe: () => "",
+    });
     const sql = { begin: (work: (tx: unknown) => unknown) => work(tx) } as never;
     const inFlight = new InFlight();
     const job = scheduleFeed(

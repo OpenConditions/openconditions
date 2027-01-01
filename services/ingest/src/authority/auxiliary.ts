@@ -9,6 +9,7 @@ import { lockInstanceRevision } from "@openconditions/storage";
 import type { ImporterRunner } from "../importers/runner.js";
 import { acquisitionBudget } from "../pipeline/acquisition-budget.js";
 import { jobDependencies } from "../releases/dependencies.js";
+import type { DispatchCheck } from "./dispatch.js";
 import { admitAuxiliaryIn, admitOperatorIn, admitWorkIn } from "./permit.js";
 import { storedAccounts } from "./provider-account.js";
 import { admit, carryOut, type Work, type WorkDeps } from "./work.js";
@@ -17,6 +18,8 @@ import { admit, carryOut, type Work, type WorkDeps } from "./work.js";
 export interface JobWork extends Pick<Work, "gate" | "signal" | "commit"> {
   /** The guarded fetch, each request of it checked and reserved like a poll's. */
   fetch: typeof fetch;
+  /** Check a particular target again at every redirect and retry. */
+  fetchFor: (check: DispatchCheck) => typeof fetch;
   /** The accounts of publishers with a budget, the same ones the polls spend from. */
   accounts: ProviderAccounts;
 }
@@ -111,21 +114,25 @@ export async function runJob<T>(
       name,
       ...(budget ? { ends: [budget.signal] } : {}),
       run: ({ gate, signal, commit }) => {
-        const guarded = guardedFetch(budget?.fetch ?? transport, {
-          ...guardOptionsFromEnv(),
-          dispatch: gate,
-        });
+        const fetchFor = (check?: DispatchCheck): typeof fetch => {
+          const guarded = guardedFetch(budget?.fetch ?? transport, {
+            ...guardOptionsFromEnv(),
+            dispatch: (request) => gate(request, { check }),
+          });
+          return ((input, init) =>
+            guarded(input, {
+              ...init,
+              signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
+            })) as typeof fetch;
+        };
         return run({
           permit: admission.permit,
           gate,
           signal,
           commit,
           accounts: storedAccounts(authority.store),
-          fetch: ((input, init) =>
-            guarded(input, {
-              ...init,
-              signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
-            })) as typeof fetch,
+          fetch: fetchFor(),
+          fetchFor,
         });
       },
     });

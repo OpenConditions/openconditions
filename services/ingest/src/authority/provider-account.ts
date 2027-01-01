@@ -69,11 +69,15 @@ export async function chargeDaily(
   tx: postgres.TransactionSql,
   { sourceId, publisher, purpose }: WorkPermit,
   marginMs: number,
+  cellDay?: string | null,
 ): Promise<void> {
   const { perDay, dailyByAccount, accounts } = publisher;
   if (perDay === undefined && !dailyByAccount) return;
   const charges = new Map<string, number>();
-  if (purpose !== "cell" && perDay !== undefined) charges.set(`daily source ${sourceId}`, perDay);
+  if (perDay !== undefined) {
+    if (purpose === "cell") await checkCellDay(tx, sourceId, perDay, marginMs, cellDay);
+    else charges.set(`daily source ${sourceId}`, perDay);
+  }
   for (const account of accounts) {
     const limit = dailyByAccount?.[account] ?? perDay;
     if (limit !== undefined) charges.set(`daily account ${account}`, limit);
@@ -100,4 +104,30 @@ export async function chargeDaily(
       "publisher daily request limit reached or the UTC day is changing",
     );
   }
+}
+
+/** A cell can wait after its claim or between pages. Move exactly the prepaid
+ * request if the day changed, atomically with the reservation and account charges. */
+async function checkCellDay(
+  tx: postgres.TransactionSql,
+  source: string,
+  limit: number,
+  marginMs: number,
+  paid: string | null | undefined,
+) {
+  const [window] = await tx<{ day: string }[]>`
+    SELECT to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS day
+     WHERE statement_timestamp() + make_interval(secs => ${marginMs / 1000})
+         < date_trunc('day',statement_timestamp(),'UTC') + interval '24 hours'`;
+  if (!paid || !window)
+    throw new ProviderBudgetSpent("no daily cell debit or the UTC day is changing");
+  if (window.day === paid) return;
+  const [moved] = await tx`
+    UPDATE conditions.on_demand_quota SET days = days || jsonb_build_object(
+       ${paid}::text, (days->>${paid}::text)::int - 1,
+       ${window.day}::text, COALESCE((days->>${window.day}::text)::int,0) + 1)
+     WHERE source_id=${source} AND (days->>${paid}::text)::int > 0
+       AND COALESCE((days->>${window.day}::text)::int,0)<${limit}
+    RETURNING 1`;
+  if (!moved) throw new ProviderBudgetSpent("publisher daily cell request limit reached");
 }

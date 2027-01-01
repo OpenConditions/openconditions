@@ -224,6 +224,7 @@ export class FeedJob {
         ...(this.#importers ? { importers: this.#importers } : {}),
         env: this.#env,
         roles: this.#roles,
+        scheduled: true,
         retired,
       };
       result = await runFeedOnce(feed, deps, statusStore, {

@@ -106,7 +106,7 @@ export const testRelease = (
   });
 
 /** An independently scheduled reader with no feed slots of its own. */
-export const osmRelease = (sequence: number) => {
+export const osmRelease = (sequence: number, version = sequence) => {
   const auxiliary = Object.fromEntries(
     [...AUXILIARY]
       .filter(([operation]) => operation.family === "osm")
@@ -118,7 +118,7 @@ export const osmRelease = (sequence: number) => {
         family: "roads/osm",
         slots: [],
         auxiliary: Object.keys(auxiliary),
-        code: Buffer.from(`ways ${sequence}`),
+        code: Buffer.from(`ways ${version}`),
       },
     }),
     over: { auxiliary },

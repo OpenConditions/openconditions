@@ -8,7 +8,12 @@ import type {
   LookupFn,
   RecordDraft,
 } from "@openconditions/ingest-framework";
-import { fetchEndpoint, NO_CREDENTIALS, skippedRecords } from "@openconditions/ingest-framework";
+import {
+  fetchEndpoint,
+  NO_CREDENTIALS,
+  ProviderBudgetSpent,
+  skippedRecords,
+} from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { openSourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -246,6 +251,7 @@ async function fetchInTurn(
           deps,
           now,
           claimed.permit,
+          claimed.cellDay,
           budget,
           flight,
           claim,
@@ -297,7 +303,8 @@ async function claimCell(
   cell: Cell,
   authority: WorkAuthority,
   now: Date,
-): Promise<{ permit: WorkPermit } | { outcome: CellOutcome }> {
+): Promise<{ permit: WorkPermit; cellDay: string | null } | { outcome: CellOutcome }> {
+  let cellDay: string | null = null;
   if (wasRefused(feed.id, now)) return { outcome: "limited" };
   try {
     const admission = await admit(authority, async (tx, owner, options) => {
@@ -313,10 +320,12 @@ async function claimCell(
       const state = cellState(entry, now);
       if (state === "fresh" && entry?.answer) throw new NotClaimed(entry.answer);
       if (state === "backoff") throw new NotClaimed("failed");
-      if (!(await takeCellTokens(tx, feed))) throw new NotClaimed("limited");
+      const paid = await takeCellTokens(tx, feed);
+      if (!paid) throw new NotClaimed("limited");
+      cellDay = paid.day;
       return admitted;
     });
-    if ("permit" in admission) return admission;
+    if ("permit" in admission) return { ...admission, cellDay };
     const { reason } = admission.refused;
     if (reason === "paused") return { outcome: "limited" };
     return { outcome: reason === "busy" || reason === "outstanding" ? "busy" : "unavailable" };
@@ -351,20 +360,22 @@ function meteredGate(
   deps: FetchCellDeps,
   budget: SearchBudget,
   flight: Flight,
-  gate: DispatchGate,
+  gate: Work["gate"],
+  prepaidDay: string | null,
 ): DispatchGate {
   let paid = requestsPerCell(feed);
   return async (request) => {
     if (!flight.sent) flight.unwanted.signal.throwIfAborted();
+    let cellDay = prepaidDay;
     if (paid > 0) paid -= 1;
-    else if (
-      budget.take(1) !== undefined ||
-      !(await takeCellTokens(deps.authority.store, feed, 1))
-    ) {
-      throw new QuotaExhausted("the request limit of the source or the read is spent");
+    else {
+      const extra =
+        budget.take(1) === undefined && (await takeCellTokens(deps.authority.store, feed, 1));
+      if (!extra) throw new QuotaExhausted("the request limit of the source or the read is spent");
+      cellDay = extra.day;
     }
     flight.sent = true;
-    return gate(request);
+    return gate(request, { cellDay });
   };
 }
 
@@ -376,6 +387,7 @@ async function fetchAndWrite(
   deps: FetchCellDeps,
   now: Date,
   permit: WorkPermit,
+  cellDay: string | null,
   budget: SearchBudget,
   flight: Flight,
   claim?: Allocation,
@@ -393,10 +405,11 @@ async function fetchAndWrite(
       name,
       describe: (err) => feedErrorMessage(feed, err, credentials),
       run: async (work) => {
-        const metered = meteredGate(feed, deps, budget, flight, work.gate);
+        const metered = meteredGate(feed, deps, budget, flight, work.gate, cellDay);
         const gate: DispatchGate = (request) =>
           metered(request).catch((err: unknown) => {
-            if (err instanceof QuotaExhausted) exhausted = err;
+            if (err instanceof QuotaExhausted || err instanceof ProviderBudgetSpent)
+              exhausted = err;
             throw err;
           });
         // Read under the permit, so a revocation is seen here or ends the fetch at its next request.

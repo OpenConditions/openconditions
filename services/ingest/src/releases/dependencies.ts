@@ -1,13 +1,51 @@
+import { isDeepStrictEqual } from "node:util";
+import { slotKey } from "@openconditions/importer-contract";
 import {
   type Catalog,
   type CatalogFeed,
   catalogResolverFor,
 } from "@openconditions/ingest-framework";
+import {
+  OSM_EXTRACT_WAYS,
+  OSM_OVERPASS_MAXSPEED,
+  OSM_OVERPASS_WAYS,
+} from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
 import { domainOf, slotOf } from "../domains.js";
 import type { ReleaseView } from "../instance/basis.js";
 
 type Tx = postgres.TransactionSql;
+
+const JOBS = {
+  "@road-graph": [OSM_EXTRACT_WAYS, OSM_OVERPASS_WAYS],
+  "@osm-maxspeed": [OSM_OVERPASS_MAXSPEED],
+} as const;
+
+/** A change of catalogue, or of another reader in the same release, leaves this work alone. */
+function interpretation(view: ReleaseView | undefined, job: keyof typeof JOBS) {
+  const manifest = view?.release.manifest;
+  return JOBS[job].map(({ id }) => {
+    const key = slotKey("roads", id);
+    const reader = manifest?.artifacts.find((a) => a.auxiliary?.includes(key));
+    return [reader?.digest, manifest?.auxiliary[key]];
+  });
+}
+
+/** Under the revision lock. Closing the exact attempts also fences a rollback to identical bytes. */
+export async function retireChangedJobs(
+  tx: Tx,
+  before: ReleaseView | undefined,
+  after: ReleaseView,
+) {
+  const jobs = (Object.keys(JOBS) as (keyof typeof JOBS)[]).filter(
+    (job) => !before || !isDeepStrictEqual(interpretation(before, job), interpretation(after, job)),
+  );
+  if (!jobs.length) return;
+  await tx`
+    UPDATE conditions.source_poll_attempt SET outcome='superseded', finished_at=clock_timestamp(),
+           error='its auxiliary reader changed'
+     WHERE purpose='auxiliary' AND outcome='running' AND source=ANY(${jobs}::text[])`;
+}
 
 /** The feed whose registry lists a child, as the catalogue has it; the feed itself for any other. */
 const listedBy = ({ sources, disabled }: Catalog, feed: CatalogFeed): CatalogFeed =>
@@ -68,8 +106,7 @@ export function dependenciesOf({
       for (const reader of families.get(family) ?? []) used.add(reader);
     consumers.set(feed.id, used);
   }
-  for (const job of ["@road-graph", "@osm-maxspeed"])
-    consumers.set(job, new Set(families.get("roads/osm")));
+  for (const job of Object.keys(JOBS)) consumers.set(job, new Set(families.get("roads/osm")));
   // Unrecognised files, including shared settings and credentials, may serve any feed.
   const shared = [
     digest,
@@ -79,6 +116,26 @@ export function dependenciesOf({
     shared,
     consumers: Object.fromEntries([...consumers].map(([id, parts]) => [id, [...parts]])),
   };
+}
+
+const PARTS: unique symbol = Symbol("release dependencies");
+
+/** Keep the actual release with the adopted feed, independently of its execution digest. */
+export function bindParts<T extends CatalogFeed>(feed: T, index: Dependencies): T {
+  const parts = index.consumers[feed.id];
+  if (!parts) throw new Error(`no release dependencies for ${feed.id}`);
+  return { ...feed, [PARTS]: [...new Set([...index.shared, ...parts])] };
+}
+
+export function boundParts(feed: CatalogFeed): string[] | undefined {
+  return (feed as CatalogFeed & { readonly [PARTS]?: string[] })[PARTS];
+}
+
+/** No withdrawal can commit between this check and registration of the attempt. */
+export async function partsAllowed(tx: Tx, digests: readonly string[]) {
+  const [taken] =
+    await tx`SELECT 1 FROM conditions.importer_withdrawal WHERE digest=ANY(${[...digests]}::text[]) LIMIT 1`;
+  return !taken;
 }
 
 /** A missing map or an unresolved consumer depends conservatively on every part of this release. */
@@ -118,9 +175,7 @@ export async function jobDependencies(
   const used = parts && index ? [...index.shared, ...parts] : ((await installed?.all()) ?? []);
   const digests = [...new Set([...used, ...extra])];
   if (!digests.length) return [];
-  const [taken] =
-    await tx`SELECT 1 FROM conditions.importer_withdrawal WHERE digest=ANY(${digests}::text[]) LIMIT 1`;
-  return taken ? undefined : digests;
+  return (await partsAllowed(tx, digests)) ? digests : undefined;
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { FeedBlock, IngestRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import { familyImporters } from "../acquisition/selection.js";
 import type { Approval } from "../acquisition/stored.js";
 import type { FeedProblem, ProcessHolder, RoleReport } from "../authority/lease.js";
@@ -165,10 +166,13 @@ export async function readInstanceStatus(
   const basis = await readBasis(ctx);
   const { configuration, held, trust, stored, roles, withdrawals, revision } = basis;
   const running = await ctx.sql<
-    { source: string; role: IngestRole; generation: number; attempted_at: Date }[]
+    { source: string; role: IngestRole; authorized: boolean; attempted_at: Date }[]
   >`
-    SELECT source, role, generation, attempted_at FROM conditions.source_poll_attempt
-     WHERE outcome = 'running' AND purpose IN ('poll', 'cell') ORDER BY id`;
+    SELECT DISTINCT ON (a.source) a.source, a.role, a.attempted_at,
+           ${ctx.sql.unsafe(ATTEMPT_AUTHORIZED)} AS authorized
+      FROM conditions.source_poll_attempt a
+     WHERE a.outcome = 'running' AND a.purpose IN ('poll', 'cell')
+     ORDER BY a.source, authorized DESC, a.id`;
   const known = (digest: string | null): KnownRelease | undefined => {
     const release = held.find((entry) => entry.digest === digest);
     return release && { digest: release.digest, sequence: release.sequence, ...release.voucher };
@@ -240,7 +244,7 @@ export async function readInstanceStatus(
               running: {
                 since: work.attempted_at.toISOString(),
                 role: work.role,
-                current: work.generation === approval?.generation,
+                current: work.authorized,
               },
             }
           : {}),

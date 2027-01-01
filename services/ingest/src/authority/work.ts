@@ -1,9 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { coreLog } from "@openconditions/core/server";
-import { type DispatchGate, FRAMEWORK_VERSION } from "@openconditions/ingest-framework";
+import { FRAMEWORK_VERSION } from "@openconditions/ingest-framework";
 import { isLockTimeout } from "@openconditions/storage";
 import type postgres from "postgres";
-import { workGate } from "./dispatch.js";
+import { type WorkGate, workGate } from "./dispatch.js";
 import { knownCommit } from "./known-commit.js";
 import type { RoleOwner, WorkAuthority } from "./lease.js";
 import {
@@ -24,7 +24,7 @@ import {
 export interface Work {
   permit: WorkPermit;
   /** Passed by every request of the work, before it is sent. */
-  gate: DispatchGate;
+  gate: WorkGate["gate"];
   /** Aborts when the work's authority ends: nothing more may be sent or stored. */
   signal: AbortSignal;
   /** Runs `write` in one transaction that commits only while the work has its authority. */
@@ -151,8 +151,8 @@ export async function carryOut<T>(
     permit,
     signal,
     // Once one request was refused, the rest of a fan-out need not ask.
-    gate: (request) =>
-      gate(request).catch((err: unknown) => {
+    gate: (request, options) =>
+      gate(request, options).catch((err: unknown) => {
         if (err instanceof WorkSuperseded) refused.abort(err);
         throw err;
       }),

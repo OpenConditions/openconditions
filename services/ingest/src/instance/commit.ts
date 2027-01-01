@@ -18,7 +18,7 @@ import {
 } from "../acquisition/stored.js";
 import { knownCommit } from "../authority/known-commit.js";
 import { queueRemoval } from "../capacity/selection-cleanup.js";
-import { dependenciesOf } from "../releases/dependencies.js";
+import { dependenciesOf, retireChangedJobs } from "../releases/dependencies.js";
 import { storedTrust, storeRelease } from "../releases/store.js";
 import { decisionExpiry, readTrustRoot, verifiedOffers } from "../releases/trust.js";
 import { catalogueSources } from "../sources.js";
@@ -228,6 +228,7 @@ export async function commitPrepared(
       UPDATE conditions.importer_release SET dependencies = d.parts
         FROM (SELECT ${tx.json(dependencies)}::jsonb AS parts) d
        WHERE digest = ${release.digest} AND dependencies IS DISTINCT FROM d.parts`;
+    if (replaced) await retireChangedJobs(tx, basis.installed, target);
     const approvals = movedApprovals(stored, next);
     const policies = movedPolicies(stored, next);
     await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);

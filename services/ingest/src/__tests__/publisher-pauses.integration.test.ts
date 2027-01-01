@@ -298,3 +298,45 @@ it("leaves the minute of a stated rate free for a whole source, and only to whoe
   const baseline = { feed, purpose: "baseline", scope: "baseline", at: AT } as const;
   expect(await admitWork(next, baseline)).toMatchObject({ refused: { reason: "outstanding" } });
 });
+
+it.each(["missing", "failed"])(
+  "protects the full minute after %s settlement and takeover",
+  async (end) => {
+    const feed = feedOf("uncertain", "https://rate.example.test/all", {
+      requestLimits: { perMinute: 1 },
+    });
+    await approveFeed(sql, feed);
+    const first = await primary();
+    const poll = { feed, purpose: "poll", at: AT } as const;
+    const permit = permitOf(await admitWork(first, poll));
+    const { gate, drained } = workGate(first, permit);
+    const request = { host: "rate.example.test", timeoutMs: 12_000 };
+    const settled = await gate(request);
+    if (end === "failed") {
+      await sql`ALTER TABLE conditions.dispatch_reservation ADD CONSTRAINT refuse_settlement CHECK (settled_at IS NULL)`;
+      try {
+        settled?.(new Response("ok"));
+        await drained();
+      } finally {
+        await sql`ALTER TABLE conditions.dispatch_reservation DROP CONSTRAINT refuse_settlement`;
+      }
+    }
+    const shift = (seconds: number) => sql`
+    UPDATE conditions.dispatch_reservation SET reserved_at=reserved_at-make_interval(secs=>${seconds}),
+      clear_at=clear_at-make_interval(secs=>${seconds})`;
+    await shift(36);
+    await sql`UPDATE conditions.ingest_role_lease SET expires_at = now() - interval '6 seconds'`;
+    const next = await primary("next");
+    expect(
+      await admitWork(next, { ...poll, purpose: "baseline", scope: "baseline" }),
+    ).toMatchObject({ refused: { reason: "outstanding" } });
+    expect(await admitWork(next, poll)).toMatchObject({ refused: { reason: "outstanding" } });
+    await shift(25);
+    expect(await admitWork(next, poll)).toMatchObject({ refused: { reason: "outstanding" } });
+    await shift(10);
+    const after = permitOf(await admitWork(next, poll));
+    const allowed = workGate(next, after);
+    (await allowed.gate(request))?.(new Response("ok"));
+    await allowed.drained();
+  },
+);
