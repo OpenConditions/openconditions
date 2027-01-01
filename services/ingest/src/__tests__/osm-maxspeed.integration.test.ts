@@ -1,8 +1,16 @@
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { sealInstanceId } from "@openconditions/core/server";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { denySources } from "../acquisition/deny.js";
+import { runJob } from "../authority/auxiliary.js";
 import { loadBaselineMap } from "../pipeline/baseline-store.js";
 import { resolveOsmMaxspeed } from "../pipeline/osm-maxspeed.js";
+import { testAuthority } from "./helpers/authority.js";
 import { seedSpeedHour } from "./helpers/flow-series.js";
 
 let db: TestDatabase;
@@ -18,6 +26,8 @@ const OVERPASS = "http://overpass:80/api/interpreter";
 async function seedSample(site: string, source: string): Promise<string> {
   const hour = new Date(Date.now() - 2 * 3_600_000);
   hour.setUTCMinutes(0, 0, 0);
+  await sql`INSERT INTO conditions.source_approval (source_id,review,reviewed,execution,schedule,epoch,generation)
+    VALUES (${source},'approved','{}','test','test',1,1) ON CONFLICT DO NOTHING`;
   return seedSpeedHour(sql, source, site, [70], hour, {
     type: "LineString",
     coordinates: [
@@ -39,6 +49,7 @@ const commit = <T>(write: (tx: postgres.TransactionSql) => Promise<T>) =>
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 3 } });
   sql = db.sql;
+  await sealInstanceId(sql, "test.example.org");
 });
 
 afterAll(async () => {
@@ -46,9 +57,24 @@ afterAll(async () => {
 }, 30_000);
 
 afterEach(async () => {
+  await sql`TRUNCATE conditions.source_approval`;
   await sql`DELETE FROM conditions.sensor_baseline`;
   await sql`TRUNCATE conditions.observation_latest CASCADE`;
 });
+
+const approvals = new Map(
+  ["src", "former", "active", "changed"].map((id) => [id, { epoch: 1, generation: 1 }]),
+);
+function fixture(transport: typeof fetch) {
+  return {
+    approvals,
+    fetchFor: (check: (tx: postgres.TransactionSql) => Promise<void>) =>
+      (async (input, init) => {
+        await sql.begin(check);
+        return transport(input, init);
+      }) as typeof fetch,
+  };
+}
 
 describe("resolveOsmMaxspeed", () => {
   it("upserts an osm_maxspeed overall baseline for a sensor lacking any baseline", async () => {
@@ -62,7 +88,7 @@ describe("resolveOsmMaxspeed", () => {
     }) as unknown as typeof fetch;
     const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
       commit,
-      fetch: recording,
+      ...fixture(recording),
       now: () => new Date().toISOString(),
       batchCap: 50,
       overpassUrl: OVERPASS,
@@ -87,11 +113,11 @@ describe("resolveOsmMaxspeed", () => {
       now: () => new Date().toISOString(),
       batchCap: 1,
       overpassUrl: OVERPASS,
-      fetch: (async () => {
+      ...fixture((async () => {
         await sql`UPDATE conditions.observation_latest SET location_changed_at=now(),
           template=jsonb_set(template,'{location,geometry,coordinates}','[[5,52],[5.01,52]]') WHERE subject_key=${key}`;
         return new Response(overpass);
-      }) as typeof fetch,
+      }) as typeof fetch),
     });
     expect(result.updated).toBe(0);
     expect((await loadBaselineMap(sql, "src")).has(key)).toBe(false);
@@ -113,7 +139,7 @@ describe("resolveOsmMaxspeed", () => {
     }) as unknown as typeof fetch;
     const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
       commit,
-      fetch: bad,
+      ...fixture(bad),
       now: () => new Date().toISOString(),
       batchCap: 50,
       overpassUrl: OVERPASS,
@@ -135,7 +161,7 @@ describe("resolveOsmMaxspeed", () => {
     const run = (sources: string[]) =>
       resolveOsmMaxspeed(sql, sources, {
         commit,
-        fetch: asked,
+        ...fixture(asked),
         now: () => new Date().toISOString(),
         batchCap: 1,
         overpassUrl: OVERPASS,
@@ -160,7 +186,7 @@ describe("resolveOsmMaxspeed", () => {
     }) as unknown as typeof fetch;
     const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
       commit,
-      fetch: flaky,
+      ...fixture(flaky),
       now: () => new Date().toISOString(),
       batchCap: 50,
       overpassUrl: OVERPASS,
@@ -168,3 +194,64 @@ describe("resolveOsmMaxspeed", () => {
     expect(updated).toBe(1);
   }, 30_000);
 });
+
+it.each(["before", "pending", "retry", "decoded", "reapproved", "generation"] as const)(
+  "checks each location independently when a source changes (%s)",
+  async (phase) => {
+    const first = "changed";
+    const control = "zz-control";
+    const ids = [first, control];
+    const approvals = new Map(ids.map((id) => [id, { epoch: 1, generation: 1 }]));
+    await seedSample("1", first);
+    await seedSample("2", first);
+    await seedSample("3", control);
+    await setPermissions(sql, first, {});
+    const deny = async () => {
+      if (phase === "generation") {
+        await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${first}`;
+        return;
+      }
+      await denySources(sql, "test.example.org", {
+        actor: "cli:test",
+        reason: "stop",
+        ids: [first],
+        uses: ["derive"],
+      });
+      if (phase === "reapproved") {
+        await setPermissions(sql, first, {});
+        await sql`UPDATE conditions.source_approval SET review='fresh' WHERE source_id=${first}`;
+      }
+    };
+    if (phase === "before") await deny();
+    const sent: string[] = [];
+    const transport = (async (url: string | URL | Request) => {
+      sent.push(String(url));
+      if (sent.length === 1 && phase !== "before" && phase !== "decoded") {
+        await deny();
+        if (phase === "retry") return new Response(null, { status: 503 });
+      }
+      return new Response(overpass);
+    }) as typeof fetch;
+    const authority = await testAuthority(sql);
+    let writes = 0;
+    const result = await runJob(
+      { sql, authority, fetch: transport },
+      { name: "@osm-maxspeed" },
+      (work) =>
+        resolveOsmMaxspeed(sql, ids, {
+          approvals,
+          fetchFor: work.fetchFor,
+          async commit(write) {
+            if (++writes === 1 && phase === "decoded") await deny();
+            return work.commit(write);
+          },
+          now: () => new Date().toISOString(),
+          batchCap: 3,
+          overpassUrl: ["https://93.184.216.34/query", "https://93.184.216.35/query"],
+        }),
+    );
+    expect(result).toEqual({ updated: 1 });
+    expect(sent).toHaveLength(phase === "before" ? 1 : 2);
+    expect(await sql`SELECT source FROM conditions.sensor_baseline`).toEqual([{ source: control }]);
+  },
+);

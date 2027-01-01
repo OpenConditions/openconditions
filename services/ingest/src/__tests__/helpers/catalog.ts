@@ -33,13 +33,17 @@ export const permittedFeed = (...args: Parameters<typeof toCatalogFeed>): Permit
 export function testPlan(
   bulk: readonly CatalogFeed[],
   over: Partial<AcquisitionPlan> = {},
-): Pick<AcquisitionPlan, "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources"> {
+): Pick<
+  AcquisitionPlan,
+  "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources" | "approvals"
+> {
   return {
     role: "primary",
     catalog: REPO_CATALOG,
     bulk: bulk.map(permitAcquisition),
     baseline: [],
     maxspeedSources: [],
+    approvals: new Map(),
     ...over,
   };
 }

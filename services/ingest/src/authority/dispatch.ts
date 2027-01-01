@@ -40,6 +40,7 @@ async function reserve(
   sql: postgres.Sql,
   permit: WorkPermit,
   { host, timeoutMs }: DispatchRequest,
+  check?: DispatchCheck,
 ): Promise<number> {
   const { accounts } = permit.publisher;
   // A crash leaves no settlement. Protect both the latest possible start's
@@ -50,6 +51,7 @@ async function reserve(
   let wall = 0;
   try {
     const id = await knownCommit(sql, async (tx) => {
+      await check?.(tx);
       await holdPermit(tx, permit, "share");
       const pauseMs = await pauseOfRequest(tx, { hosts: [host], accounts });
       if (pauseMs > 0) throw new PublisherPaused(host, pauseMs);
@@ -102,9 +104,12 @@ export async function settleDispatch(
      WHERE id = ${reservation}`;
 }
 
+/** Additional authority of one request, checked in its transaction before taking the permit locks. */
+export type DispatchCheck = (tx: postgres.TransactionSql) => Promise<void>;
+
 /** The gate of one piece of work, and the end of what it noted meanwhile. */
 export interface WorkGate {
-  gate: DispatchGate;
+  gate: (request: DispatchRequest, check?: DispatchCheck) => ReturnType<DispatchGate>;
   /** Settles once every confirmed end is stored, so work that follows does not wait for it. */
   drained(): Promise<void>;
 }
@@ -121,25 +126,25 @@ export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate
   const sql = authority.store;
   const settling = new Set<Promise<void>>();
   const paceMs = paceOf(permit);
-  const reserveNow = async (request: DispatchRequest) => {
+  const reserveNow = async (request: DispatchRequest, check?: DispatchCheck) => {
     authority.signal.throwIfAborted();
     if (!authority.assured) throw new WorkSuperseded(permit, "its role is in doubt");
     await storePauses(sql);
-    return reserve(sql, permit, request);
+    return reserve(sql, permit, request, check);
   };
   const end = async (reservation: number) => {
     await storePauses(sql);
     await settleDispatch(sql, reservation, paceMs);
   };
   return {
-    async gate(request) {
+    async gate(request, check) {
       // This also covers token and redirect traffic outside the body reader.
       const spent = spentBy(permit);
       spent.storage?.dispatch();
-      const reservation = await reserveNow(request).catch(async (err: unknown) => {
+      const reservation = await reserveNow(request, check).catch(async (err: unknown) => {
         if (!(err instanceof PublisherPaused) || err.waitMs > SHORT_PAUSE_MS) throw err;
         await sleep(err.waitMs, undefined, { signal: authority.signal });
-        return reserveNow(request);
+        return reserveNow(request, check);
       });
       if (!authority.assured || authority.signal.aborted) {
         rememberSettled(permit.sourceId, reservation);
