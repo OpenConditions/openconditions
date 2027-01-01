@@ -419,6 +419,16 @@ describe("what a page sequence proves (OCPDB)", () => {
     },
   );
 
+  it.each(["A", "A,B,B", "A,B,C"])("does not send a changed status set (%s)", async (statuses) => {
+    const { fn, calls } = server([
+      { ids: ["a", "b"], total: 3, next: `${NEXT}&statuses=${statuses}` },
+      { ids: ["c"], total: 3 },
+    ]);
+    const url = `${base}&statuses=A,B`;
+    await expect(fetched(pagedFeed({}, url), fn)).rejects.toThrow(/statuses/);
+    expect(calls).toEqual([url]);
+  });
+
   it("takes the same filter in another spelling", async () => {
     const url = `${base}&statuses=A,B&since=2026-12-30T00:00:00Z`;
     const { fn } = server([

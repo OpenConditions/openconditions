@@ -145,6 +145,16 @@ describe("loadReference — station registries", () => {
     expect(fetched).toHaveBeenCalledTimes(3);
   });
 
+  it("cannot fall back to a public table under a different policy or retain a forbidden table", async () => {
+    const publicFeed = feed();
+    expect(await loadReference(publicFeed, "sites", okFetch)).toBeDefined();
+    const scoped = { ...publicFeed, policyIds: ["new-policy"] };
+    expect(await loadReference(scoped, "sites", badFetch)).toBeUndefined();
+    const forbidden = { ...scoped, rights: { ...scoped.rights, retention: false } };
+    expect(await loadReference(forbidden, "sites", okFetch)).toBeDefined();
+    expect(await loadReference(forbidden, "sites", badFetch)).toBeUndefined();
+  });
+
   it.each([0, 24 * 3600_000])(
     "checks authority before returning a hit or fallback after %i ms",
     async (delay) => {
