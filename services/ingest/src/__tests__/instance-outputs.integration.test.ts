@@ -270,5 +270,10 @@ describe("what a selection takes to run", () => {
     expect(file.capacity).toEqual({ area: [24, 60, 26, 61] });
     const change = await t.operations.changeOf(file);
     expect((await t.operations.preview(change)).feeds.map(({ id }) => id)).toEqual([TMS, IRVE]);
+    await t.apply(change);
+    const national = await t.operations.preset("national");
+    expect(national.feeds[IRVE]).not.toHaveProperty("options");
+    expect(national.feeds[TMS]?.options).not.toHaveProperty("keepRaw");
+    expect(national.capacity).toEqual(file.capacity);
   }, 60_000);
 });

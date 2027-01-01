@@ -32,7 +32,8 @@ export function presetOf(
   const feeds = Object.entries(file.feeds).map(([id, feed]) => {
     const definition = definitions.get(id);
     if (definition === undefined) return [id, feed];
-    const { outputs: _, keepRaw: __, ...kept } = feed.options ?? {};
+    const { options: previous, ...selection } = feed;
+    const { outputs: _, keepRaw: __, ...kept } = previous ?? {};
     const chosen = Object.keys(factsOf(definition).outputs).filter((name) =>
       (outputs as readonly string[]).includes(name),
     );
@@ -41,7 +42,7 @@ export function presetOf(
       ...(chosen.length > 0 ? { outputs: chosen } : {}),
       ...(keepRaw ? {} : { keepRaw: false as const }),
     };
-    return [id, { ...feed, ...(Object.keys(options).length > 0 ? { options } : {}) }];
+    return [id, { ...selection, ...(Object.keys(options).length > 0 ? { options } : {}) }];
   });
   return {
     ...file,
