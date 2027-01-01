@@ -139,7 +139,7 @@ export interface ReleasePreview {
 }
 
 /** One thing a change takes away from a feed. */
-export interface Restriction {
+interface Restriction {
   id: string;
   why: "terms" | "deselected" | FeedBlock;
   what: string;

@@ -89,10 +89,10 @@ export interface CapacityPreview {
 }
 
 /** A limit a selection is measured against. */
-export type MeasuredLimit =
+type MeasuredLimit =
   "downloadPerDay" | "databaseWritesPerDay" | "deviceWritesPerDay" | "databaseBytes";
 
-export interface CapacityWarning {
+interface CapacityWarning {
   /**
    * `may_exceed`: the most it can come to is past `limit`. `unknown`: part of it
    * is, so nobody can say. `over_budget`: `feed` may ask more than its publisher
