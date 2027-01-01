@@ -781,7 +781,7 @@ describe("state its reader keeps", () => {
     });
 
   function reassigned(sequence: number, format: "jma-xml" | "usgs") {
-    const [region, family] = format === "jma-xml" ? ["jp", "jma"] : ["global", "events"];
+    const region = format === "jma-xml" ? "jp" : "global";
     const file = new URL(`../../../../feeds/hazards/${region}.jsonc`, import.meta.url);
     const { feeds, $schema } = parseJsonc(readFileSync(file, "utf8"), [], {
       allowTrailingComma: true,
@@ -793,10 +793,16 @@ describe("state its reader keeps", () => {
     return testRelease(sequence, {
       files: { "feeds/hazards/nz.jsonc": JSON.stringify({ $schema, feeds: [definition] }) },
       readers: readers({
-        replacement: {
-          family: `hazards/${family}`,
-          code: Buffer.from(format),
-          slots: servedBy(`hazards/${format}`),
+        // Change just the feed assignment. Neither slot is retired.
+        jma: {
+          family: "hazards/jma",
+          code: Buffer.from("jma-xml"),
+          slots: servedBy("hazards/jma-xml"),
+        },
+        usgs: {
+          family: "hazards/events",
+          code: Buffer.from("usgs"),
+          slots: servedBy("hazards/usgs"),
         },
       }),
     });
