@@ -50,6 +50,8 @@ export interface ParseRolesInput {
   facts: Facts;
   /** What the sweep ended is to be published again: everything held is decoded. */
   reread?: boolean;
+  /** The roles of which a URL did not answer this poll. */
+  stoodIn: ReadonlySet<string>;
   bulletin?: readonly BulletinMessage[];
   /** The context of the poll's last stages, its payloads decoded by the reader of that digest. */
   buildPollContext: (decodedBy: string, window?: MessageWindow) => PollContext;
@@ -86,6 +88,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     reference,
     facts,
     reread,
+    stoodIn,
     bulletin,
     buildPollContext,
     failFetch,
@@ -136,13 +139,12 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     }
     steps.lap("parse");
     const poll = buildPollContext(decoded.importer);
-    // A warning is a failed role, or a list with answers missing.
     const states =
       lists.length > 0 &&
       listed &&
+      !lists.some((role) => stoodIn.has(role)) &&
       keptRoles.statusIndexWhole === true &&
-      poll.statesComplete &&
-      poll.warning === undefined;
+      poll.statesComplete;
     const { incomplete } = poll;
     const acquired = { feed: src, incomplete, statesComplete: states };
     const statesComplete = wholeOf(slot, decoded.output, acquired).states;

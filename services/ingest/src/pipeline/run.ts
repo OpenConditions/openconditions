@@ -663,6 +663,7 @@ async function runAttempt(
     reference,
     facts,
     reread: fetched.reread,
+    stoodIn: fetched.stoodIn,
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
     buildPollContext: (decodedBy, window) =>
       buildPollContext({

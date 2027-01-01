@@ -82,6 +82,8 @@ interface FetchedRoles {
   incomplete?: string;
   /** Whether the poll can end readings that it no longer reports. */
   statesComplete: boolean;
+  /** The roles of which a URL did not answer, its held answer standing in for it or not. */
+  stoodIn: ReadonlySet<string>;
   /** What it heard of what is current. */
   states: StatesHeard;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
@@ -204,13 +206,17 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const warnings: string[] = [];
   /** Why this poll's answers may not hold every record there is, by role; its status says so too. */
   const incomplete: Record<string, string> = {};
+  /** Whether a role only describes what others list: without it they say as much. */
+  const beside = (role: string) => slot.roles[role]?.beside === true;
   const doubt = (role: string, why: string) => {
     incomplete[role] = incomplete[role] === undefined ? why : `${incomplete[role]}; ${why}`;
-    coreLog.warn(
-      `[ingest] ${src.id}: ${role} may lack records, so nothing ends by being absent: ${why}`,
-      { feed: src.id, role },
-    );
+    const so = beside(role)
+      ? "is not whole, and no record depends on it"
+      : "may lack records, so nothing ends by being absent";
+    coreLog.warn(`[ingest] ${src.id}: ${role} ${so}: ${why}`, { feed: src.id, role });
   };
+  /** The lists of several URLs of which not every one answered this poll. */
+  const stoodIn = new Set<string>();
   let statesComplete = true;
   let bulletin: readonly BulletinMessage[] | undefined;
   const polledAt = Date.parse(attemptAt);
@@ -287,6 +293,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       }
     }
     if (failedUrls.length > 0) {
+      stoodIn.add(role);
       const note = `${failedUrls.length}/${asked.size} URLs failed, ${failedUrls.length - gone} held answers stood in, ${gone} left out`;
       warnings.push(`${role}: ${note}`);
       coreLog.warn(`[ingest] ${src.id}: ${role}: ${note}`, { feed: src.id, role });
@@ -322,7 +329,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   function leftOut(role: string, reason: string) {
     const spec = slot.roles[role];
     // A missing price file has no bearing on availability. Some roles supply both.
-    if (!spec?.offers || spec.status) statesComplete = false;
+    if ((!spec?.offers && !spec?.beside) || spec.status) statesComplete = false;
     // What a role of states or offers lacks is known; any other may have placed or named a record.
     if (!spec?.offers && !spec?.status) doubt(role, `${reason} (left out)`);
     else warnings.push(`${role}: ${reason} (left out)`);
@@ -754,8 +761,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           (keptRoles?.payloads[role]?.length ?? 0) > 0,
       ),
     };
-    const doubts = byRole({ ...keptRoles?.incomplete, ...incomplete });
-    const warning = [...warnings, ...doubts].join("; ");
+    const lacking = Object.entries({ ...keptRoles?.incomplete, ...incomplete });
+    const doubts = byRole(Object.fromEntries(lacking.filter(([role]) => !beside(role))));
+    const warning = [...warnings, ...byRole(Object.fromEntries(lacking))].join("; ");
     statusState.sourceClockNetworkValidated = renewed.size > 0 && trouble === "";
     if (fetched.length === 0 && !unread && !reread && !slot.sourceClock && !slot.reparseUnchanged) {
       if (!states.confirmed && warnings.length > 0) {
@@ -811,6 +819,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       ...(warning !== "" ? { warning } : {}),
       ...(doubts.length > 0 ? { incomplete: doubts.join("; ") } : {}),
       statesComplete,
+      stoodIn,
       states,
       offersLeftOut,
       reread,
