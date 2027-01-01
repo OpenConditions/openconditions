@@ -152,7 +152,7 @@ The heaps of all importers running at once, short trials included, stay within t
 | `OPENCONDITIONS_LATEST_CACHE_MB`           | 8% of the heap limit    | Bound the memory used to avoid rereading unchanged series. A source must fit as a whole. `0` disables this cache.                                                |
 | `OPENCONDITIONS_DB_WRITE_BATCH_SIZE`       | 1000                    | Use 1 to 1000 rows per bulk statement. Lower values can reduce PostgreSQL memory use and lengthen writes. A poll still commits as one transaction.               |
 | `OPENCONDITIONS_MAX_OBSERVATIONS_PER_POLL` | 1000000                 | Reject polls above this reading count. Other record classes have a separate 100,000-row limit per source and class.                                              |
-| `OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO`     | 0                       | Hold a sudden drop to zero in an event snapshot until repeated complete polls confirm it. Set `0.1` to flag a count at or below 10% of the previous publication. |
+| `OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO`     | 0                       | Hold a sudden drop to zero in an event snapshot until repeated polls confirm it. `0.1` also holds a drop to 10% or less. Formats such as CSV use at least `0.5`. |
 
 ## Roads and crowd reports
 
