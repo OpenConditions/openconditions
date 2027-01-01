@@ -178,7 +178,7 @@ To make room, narrow outputs, deselect feeds or shorten [retention](configuratio
 | `budget`      | The selection passes a daily budget, or a figure for it is missing. Compare `instance costs` with your limits.                             |
 | `allowance`   | One poll took more requests, data or time than it may.                                                                                     |
 | `trial`       | Its first measured poll did not succeed or has expired. [Correct the reason, then pause and resume the feed](#qualify-a-high-volume-feed). |
-| `interval`    | The publisher asks for a longer interval. Nothing to do.                                                                                   |
+| `interval`    | An endpoint the feed needs may not be asked again yet. The line names it and the time. Nothing to do.                                      |
 | `interrupted` | The poll was interrupted. The next one starts over.                                                                                        |
 
 ### If the disk is already full

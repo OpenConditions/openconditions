@@ -85,7 +85,7 @@ import {
 import { exportOf } from "./export.js";
 import { type FeedDetail, type FeedView, feedDetail, feedVersion, feedViews } from "./feeds.js";
 import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
-import { withIntervalCoverage } from "./interval-coverage.js";
+import { withIntervalCoverage, withTakeovers } from "./interval-coverage.js";
 import { type Preset, presetOf } from "./presets.js";
 import { type Prepared, type Preview, prepare } from "./preview.js";
 import { resealing, stillUnreadable } from "./reseal.js";
@@ -160,7 +160,8 @@ export class InstanceOperations {
   async preview(change: Change): Promise<Preview> {
     const { prepared } = await this.#prepare(parsed(change));
     const preview = await withCapacity(this.ctx, prepared);
-    return withIntervalCoverage(this.ctx.sql, prepared, preview);
+    const covered = await withIntervalCoverage(this.ctx.sql, prepared, preview);
+    return withTakeovers(this.ctx.sql, prepared, covered);
   }
 
   /** The change that brings about what a configuration file says. */

@@ -1570,6 +1570,10 @@
                             "type": "string",
                             "enum": ["readings", "offers", "records"]
                           },
+                          "endpoint": {
+                            "type": "string",
+                            "description": "The endpoint the part waits for last"
+                          },
                           "until": {
                             "description": "Deadline from the accepted poll, if known",
                             "type": "string"
@@ -1586,11 +1590,27 @@
                             "type": "number"
                           }
                         },
-                        "required": ["part"]
+                        "required": ["part", "endpoint"]
                       }
                     }
                   },
                   "required": ["now"]
+                },
+                "waits": {
+                  "description": "Inputs the process that takes the feed over has to wait for, unless it still has them",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "endpoint": {
+                        "type": "string"
+                      },
+                      "requestFrom": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["endpoint", "requestFrom"]
+                  }
                 },
                 "outputs": {
                   "description": "What is kept of the feed: removals leave the API, history, exports and peers",
@@ -3204,7 +3224,7 @@
                       ]
                     },
                     "held": {
-                      "description": "What a feed whose last poll was held waits for. no_limit: a database limit has to be set. no_room: storage has to be freed or its limit raised. unmeasured: the storage could not be measured. rollups: the hourly rollups are more than a day behind. budget: the selection exceeds a daily budget. allowance: one poll took more than it may. trial: its first measured poll has to be approved again. interval: its publisher asks for a longer interval. interrupted: the next poll begins anew.",
+                      "description": "What a feed whose last poll was held waits for. no_limit: a database limit has to be set. no_room: storage has to be freed or its limit raised. unmeasured: the storage could not be measured. rollups: the hourly rollups are more than a day behind. budget: the selection exceeds a daily budget. allowance: one poll took more than it may. trial: its first measured poll has to be approved again. interval: an endpoint it needs may not be asked again yet, and the message names it. interrupted: the next poll begins anew.",
                       "type": "object",
                       "properties": {
                         "reason": {

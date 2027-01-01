@@ -79,9 +79,17 @@ export interface OutputsPreview {
   stored?: { readings: number; situations: number };
 }
 
+/** What a process that takes a feed over asks for again, unless it still has it from before. */
+export interface InputWait {
+  endpoint: string;
+  requestFrom: string;
+}
+
 /** Observed at preview time only. Neither request timing nor a new answer is guaranteed. */
 export interface IntervalCoverage {
   part: "readings" | "offers" | "records";
+  /** The endpoint that answers last for it, which the part waits for. */
+  endpoint: string;
   until?: string;
   expired?: boolean;
   requestFrom?: string;
@@ -109,6 +117,8 @@ export interface FeedPreview {
   credentials?: CredentialGap;
   /** Configured poll interval and excess over the health window, in seconds. */
   interval?: { was?: number; now: number; gapSec?: number; coverage?: IntervalCoverage[] };
+  /** The inputs another process has to wait for when the feed moves to it; absent while none. */
+  waits?: InputWait[];
   /** What is kept of it, where the change selects that. */
   outputs?: OutputsPreview;
   /** Why it is not asked although it is approved: what is selected of it serves nothing. */

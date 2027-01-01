@@ -133,21 +133,30 @@ function feedLines(feed: FeedPreview): string[] {
             (interval.gapSec ? ` (${interval.gapSec} s beyond the health window)` : ""),
         )
       : []),
-    ...(interval?.coverage ?? []).flatMap(({ part, until, expired, requestFrom, gapSec }) =>
-      line(
-        part,
-        [
-          until ? `${expired ? "expired" : "valid until"} ${until}` : "no accepted deadline",
-          requestFrom ? `earliest request ${requestFrom}` : "request time unknown",
-          ...(gapSec ? [`possible gap of ${gapSec} s`] : []),
-        ].join(", "),
-      ),
+    ...(interval?.coverage ?? []).flatMap(
+      ({ part, endpoint, until, expired, requestFrom, gapSec }) =>
+        line(
+          part,
+          [
+            until ? `${expired ? "expired" : "valid until"} ${until}` : "no accepted deadline",
+            requestFrom
+              ? `earliest request for ${endpoint} ${requestFrom}`
+              : `request time of ${endpoint} unknown`,
+            ...(gapSec ? [`possible gap of ${gapSec} s`] : []),
+          ].join(", "),
+        ),
     ),
     ...(interval?.coverage
       ? [
           "  These are source deadlines. Individual records can expire sooner and the next poll can run later.",
         ]
       : []),
+    ...(feed.waits ?? []).flatMap(({ endpoint, requestFrom }) =>
+      line(
+        "waits for",
+        `${endpoint}, which the ${feed.role} process may ask for from ${requestFrom} unless it still has it`,
+      ),
+    ),
     ...line("not asked", feed.unused),
     ...(feed.outputs ? outputLines(feed.outputs) : []),
     ...(state

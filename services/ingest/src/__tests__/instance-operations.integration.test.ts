@@ -215,6 +215,7 @@ describe("settings", () => {
       expect(reading.requestFrom).toBe(
         new Date(start.getTime() + (seconds - 10) * 1000).toISOString(),
       );
+      expect(reading.endpoint).toBe("status");
       expect(reading.gapSec).toBe(seconds > 1800 ? seconds - 1810 : undefined);
       expect(interval.coverage).toContainEqual(
         expect.objectContaining({ part: "records", expired: true }),
@@ -233,6 +234,29 @@ describe("settings", () => {
       await sql`SELECT 1 FROM conditions.source_poll_attempt WHERE source=${IRVE}`,
     ).toHaveLength(0);
     expect(await current()).toBe(new Date(Date.parse(until) - 3600_000).toISOString());
+  }, 60_000);
+
+  it("names what another process would wait for, and until when", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const { sql } = t;
+    const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === IRVE)!;
+    const asked = new Date(Date.now() - 20 * 60_000);
+    const earlier = new Date(Date.now() - 2 * 3600_000);
+    await sql`INSERT INTO conditions.provider_account (key, opened_at) VALUES
+      (${pollKey(feed, "main")}, ${asked}), (${pollKey(feed, "status")}, ${asked}),
+      (${pollKey(feed, "tariffs")}, ${earlier})`;
+    const preview = previewSchema.parse(
+      await t.operations.preview({ feeds: { [IRVE]: { role: "heavy" } } }),
+    );
+    // Status may be asked already, and the prices were last asked more than an hour ago.
+    const from = new Date(asked.getTime() + 3600_000).toISOString();
+    expect(preview.feeds[0]!.waits).toEqual([{ endpoint: "main", requestFrom: from }]);
+    expect(previewLines(preview as never).join("\n")).toContain(
+      `main, which the heavy process may ask for from ${from} unless it still has it`,
+    );
+    const stays = await t.operations.preview({ feeds: { [IRVE]: { cadence: { status: 900 } } } });
+    expect(stays.feeds[0]!.waits).toBeUndefined();
   }, 60_000);
 
   it("shows a scheduled catch-up before the next full live list", async () => {

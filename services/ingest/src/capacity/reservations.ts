@@ -36,7 +36,7 @@ export const HOLD_REASONS = [
   "allowance",
   /** Its bounded first poll is under way, failed or has to be approved again. */
   "trial",
-  /** Its publisher asks for a longer interval between two requests. */
+  /** An endpoint it cannot do without may not be asked again yet. */
   "interval",
   /** It lost its reservation or its claim; the next poll begins anew. */
   "interrupted",
