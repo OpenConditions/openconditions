@@ -60,7 +60,7 @@ const SLOTS: SlotDescriptor[] = [
   sites("parkapi-v3", "operators", {
     main: { required: true },
     sources: { required: true },
-    spots: { required: false },
+    spots: { required: false, live: true },
   }),
   sites("datex2", "datex2", LIVE_SITES),
   sites("datex2-light", "datex2"),

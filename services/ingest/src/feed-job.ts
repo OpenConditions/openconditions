@@ -14,6 +14,7 @@ import type { FeedStatusStore } from "./feed-status.js";
 import type { ImporterRunner } from "./importers/runner.js";
 import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
 import {
+  acceptedRoles,
   createRoleState,
   type runSource as defaultRunSource,
   type RoleState,
@@ -273,7 +274,7 @@ export class FeedJob {
     if (path === undefined || this.#loaded) return;
     const cache = await loadAcquisitionCache(path, requestDigest(feed));
     this.#fetchState = cache?.state ?? createFetchState();
-    if (cache) this.#roles = cache.roles;
+    if (cache) this.#roles = { ...createRoleState(), ...cache.roles };
     // Previous process starts may still occupy the shared IP's request window.
     this.#fetchState.pacers.set(feed.id, {
       starts: Array.from({ length: feed.requestLimits?.perMinute ?? 1 }, () => Date.now()),
@@ -285,8 +286,10 @@ export class FeedJob {
   async #saveCache(feed: PermittedFeed): Promise<void> {
     const path = this.#cachePath(feed);
     if (path === undefined || this.#fetchState === undefined) return;
-    await saveAcquisitionCache(path, requestDigest(feed), this.#roles, this.#fetchState).catch(
-      (error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error),
+    // What no poll accepted is not written down: the next process asks for it again in its time.
+    const roles = acceptedRoles(this.#roles);
+    await saveAcquisitionCache(path, requestDigest(feed), roles, this.#fetchState).catch((error) =>
+      coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error),
     );
   }
 }

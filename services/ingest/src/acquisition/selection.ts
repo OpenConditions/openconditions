@@ -12,6 +12,7 @@ import {
 } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import {
+  atOneInterval,
   type Configuration,
   outputsKept,
   settingIssue,
@@ -126,7 +127,8 @@ export function reviewableFeeds(
             ? { ...feed, outputs }
             : feed;
       const importer = importers?.get(`${feed.domain}/${slotOf(feed).family}`);
-      const read = importer === undefined ? set : readBy(set, importer);
+      const paced = atOneInterval(set);
+      const read = importer === undefined ? paced : readBy(paced, importer);
       return [feed.id, { feed: read, description, fingerprint }];
     }),
   );

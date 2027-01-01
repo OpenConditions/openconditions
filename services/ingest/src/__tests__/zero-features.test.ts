@@ -29,6 +29,7 @@ function finishEmpty(skipped: SkipCounts = {}) {
       },
       recordStatus,
       statesComplete: true,
+      states: { confirmed: true, standIn: false },
       offersLeftOut: false,
       atomicCandidate: false,
     },

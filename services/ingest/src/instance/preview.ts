@@ -478,7 +478,7 @@ function feedPreview(
 
 /** Whether two states of a feed differ in what is kept of it alone. */
 function sameReading(a: CatalogFeed, b: CatalogFeed): boolean {
-  const whole = ({ outputs: _, ...feed }: CatalogFeed): CatalogFeed => feed;
+  const whole = ({ outputs: _, keepsRawFiles: __, ...feed }: CatalogFeed): CatalogFeed => feed;
   return executionDigest(whole(a)) === executionDigest(whole(b));
 }
 

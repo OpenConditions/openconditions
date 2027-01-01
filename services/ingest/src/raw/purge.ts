@@ -1,7 +1,7 @@
 import { access, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { IngestRole } from "@openconditions/core/server";
-import { RAW_FORBIDDEN, requestRawPurges } from "@openconditions/storage";
+import { RAW_FORBIDDEN, RAW_UNARCHIVED, requestRawPurges } from "@openconditions/storage";
 import type postgres from "postgres";
 
 /** A role's volume that may still hold raw files of a source. */
@@ -43,16 +43,18 @@ export async function purgeForbiddenRaw(
   opts: { dir: string; role: IngestRole; now: Date },
 ): Promise<PurgeResult> {
   await sql.begin((tx) => requestRawPurges(tx));
-  const forbidden = await sql<{ id: string; pending: boolean }[]>`
-    SELECT s.id, EXISTS (SELECT 1 FROM conditions.raw_purge p
+  const forbidden = await sql<{ id: string; pending: boolean; cached: boolean }[]>`
+    SELECT s.id, NOT ${sql.unsafe(RAW_FORBIDDEN)} AS cached, EXISTS (SELECT 1 FROM conditions.raw_purge p
                           WHERE p.source_id = s.id AND p.completed_at IS NULL) AS pending
-      FROM conditions.source s WHERE ${sql.unsafe(RAW_FORBIDDEN)} ORDER BY s.id`;
+      FROM conditions.source s WHERE ${sql.unsafe(RAW_UNARCHIVED)} ORDER BY s.id`;
   const removed = new Map<string, number>();
-  for (const { id, pending } of forbidden) {
+  for (const { id, pending, cached } of forbidden) {
     if (!DIRECTORY.test(id)) continue;
     const payloads = join(opts.dir, id);
     const cache = join(opts.dir, "acquisition", `${id}.cache`);
-    if (!pending && !(await exists(payloads)) && !(await exists(cache))) continue;
+    // What polls go on from is no archive: it goes where nothing at all may be kept.
+    const cacheGoes = !cached && (await exists(cache));
+    if (!pending && !(await exists(payloads)) && !cacheGoes) continue;
     const n = (await sql.begin(async (tx) => {
       // A capture of one of these payloads waits here, then finds it evicted.
       const rows = await tx<{ hash: string; storage_key: string }[]>`
@@ -63,7 +65,7 @@ export async function purgeForbiddenRaw(
         if (await exists(join(opts.dir, row.storage_key))) here.push(row.hash);
       }
       await rm(payloads, { recursive: true, force: true });
-      await rm(cache, { force: true });
+      if (!cached) await rm(cache, { force: true });
       await evict(tx, id, opts.now, here);
       await tx`
         UPDATE conditions.raw_purge p SET completed_at = ${opts.now}

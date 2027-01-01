@@ -22,6 +22,7 @@ import type { ImporterRunner } from "../importers/runner.js";
 import { plannedRole } from "./planned-role.js";
 import {
   type AttemptStatusState,
+  acceptedAnswer,
   dataRoles,
   fetchOrder,
   guardedFeedFetch,
@@ -30,6 +31,9 @@ import {
   type RoleState,
   type RunDeps,
   type RunResult,
+  returnToAccepted,
+  type StatesHeard,
+  statingRoles,
 } from "./run-types.js";
 import type { SourceStatusUpdate } from "./source-status.js";
 
@@ -66,6 +70,8 @@ interface FetchedRoles {
   warning?: string;
   /** Whether the poll can end readings that it no longer reports. */
   statesComplete: boolean;
+  /** What it heard of what is current. */
+  states: StatesHeard;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
   offersLeftOut: boolean;
   /** The messages of a rolling bulletin the poll acquired. */
@@ -107,7 +113,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const fresh: Record<string, readonly Buffer[]> = {};
   /** The URL of each fresh payload, same order. */
   const freshUrls: Record<string, readonly string[]> = {};
-  const accepts: ((decodedBy: string) => void)[] = [];
+  const accepts = new Map<string, (decodedBy: string) => void>();
   /** An unchanged answer was last read another way than now: the held payloads are decoded again. */
   let unread = false;
   const keptRoles =
@@ -277,7 +283,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
               listGeneration(importers, src, index, fetchedAt, deps.signal),
             state: deps.fetchState,
             reader,
-            holdsAnswer: keptRoles?.payloads[role] !== undefined,
+            holdsAnswer: keptRoles !== undefined && acceptedAnswer(keptRoles, role) !== undefined,
+            decodesHeld: keptRoles !== undefined,
             resolvers: domainOf(src).resolvers,
             interpret: interpretWith(importers),
             planned: plannedRole(importers, facts),
@@ -434,14 +441,18 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           result: { count: 0, durationMs: Date.now() - start, outcome: "partial", error },
         };
       }
-      if (result.status === "not-modified" && result.unread) {
-        unread = true;
-        accepts.push(result.unread.accept);
+      if (result.status === "not-modified") {
+        // It is the accepted answer that still stands, whatever came after it and failed.
+        if (keptRoles?.unaccepted[role]) returnToAccepted(keptRoles, role);
+        if (result.unread) {
+          unread = true;
+          accepts.set(role, result.unread.accept);
+        }
       }
       if (result.status === "fetched") {
         if (result.publicationExpiresAt !== undefined)
           facts.publicationExpiresAt = result.publicationExpiresAt;
-        accepts.push(result.accept);
+        accepts.set(role, result.accept);
       }
       if (result.status === "fetched" || result.status === "partial") {
         fresh[role] = result.buffers;
@@ -501,6 +512,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           : await holdAll(buffers);
       }
       deps.signal?.throwIfAborted();
+      // Their validators are accepted with them, and not before.
+      for (const role of Object.keys(prepared)) {
+        keptRoles.unaccepted[role] = {
+          before: acceptedAnswer(keptRoles, role),
+          accept: accepts.get(role) ?? (() => {}),
+          failures: 0,
+        };
+        accepts.delete(role);
+      }
       for (const [role, spec] of Object.entries(slot.roles)) {
         // A snapshot answered anew (or confirmed unchanged) starts its roles
         // of changes over, failed ones included.
@@ -556,13 +576,42 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       };
     }
 
+    const asked = statingRoles(src).filter((role) => due.includes(role));
+    const states: StatesHeard = {
+      confirmed: asked.length > 0 && asked.every((role) => renewed.has(role)),
+      // Answers held address by address stand in only for as long as each of them may.
+      standIn: asked.some(
+        (role) =>
+          failed.includes(role) &&
+          !fetched.includes(role) &&
+          (keptRoles?.payloads[role]?.length ?? 0) > 0,
+      ),
+    };
     statusState.sourceClockNetworkValidated = renewed.size > 0 && warnings.length === 0;
     if (fetched.length === 0 && !unread && !slot.sourceClock && !slot.reparseUnchanged) {
+      if (!states.confirmed && warnings.length > 0) {
+        // The publisher confirmed what there is, and how it stands is not known.
+        const error = warnings.join("; ");
+        await recordStatus({
+          freshnessWindowSec: src.freshnessWindowSec,
+          outcome: "failed",
+          attemptAt,
+          networkValidated: true,
+          publicationFresh: false,
+          durationMs: Date.now() - start,
+          error,
+        });
+        return {
+          status: "done",
+          result: { count: 0, durationMs: Date.now() - start, outcome: "failed", error },
+        };
+      }
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "validated_unchanged",
         attemptAt,
         networkValidated: true,
+        publicationFresh: states.confirmed,
         durationMs: Date.now() - start,
         ...(warnings.length > 0 ? { error: warnings.join("; ") } : {}),
       });
@@ -573,7 +622,12 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
 
     const acceptFetch = (decodedBy: string) => {
-      for (const accept of accepts) accept(decodedBy);
+      for (const accept of accepts.values()) accept(decodedBy);
+      // What an earlier poll fetched and failed with has been read now as well.
+      for (const [role, { accept }] of Object.entries(keptRoles?.unaccepted ?? {})) {
+        accept(decodedBy);
+        delete keptRoles?.unaccepted[role];
+      }
     };
     if (warnings.length > 0 && slot.coherent)
       throw new Error(`incomplete acquisition: ${warnings.join("; ")}`);
@@ -586,6 +640,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       acceptFetch,
       ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
       statesComplete,
+      states,
       offersLeftOut,
       ...(bulletin !== undefined ? { bulletin } : {}),
     };

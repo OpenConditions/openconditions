@@ -119,8 +119,11 @@ export async function applySourcePolicies(
   await requestRawPurges(tx);
 }
 
-/** A source whose raw files may not be kept, by its policy or by its definition. */
+/** A source of whose documents nothing may be kept, by its policy or by its definition. */
 export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention = 'none')`;
+
+/** A source of which no raw file is kept: one of those, or one whose operator wants none. */
+export const RAW_UNARCHIVED = `(${RAW_FORBIDDEN} OR s.raw_retention = 'unarchived')`;
 
 /**
  * Deletes what the database itself holds of the documents of the sources whose
@@ -136,13 +139,13 @@ export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention =
 export async function requestRawPurges(tx: postgres.TransactionSql): Promise<void> {
   await tx`
     DELETE FROM conditions.raw_purge p USING conditions.source s
-     WHERE s.id = p.source_id AND NOT ${tx.unsafe(RAW_FORBIDDEN)}`;
+     WHERE s.id = p.source_id AND NOT ${tx.unsafe(RAW_UNARCHIVED)}`;
   await tx`
     INSERT INTO conditions.raw_purge (source_id, role)
     SELECT s.id, r.role FROM conditions.source s
      CROSS JOIN (SELECT 'primary' AS role UNION SELECT role FROM conditions.ingest_role_lease
                   WHERE role <> 'operator') r
-     WHERE ${tx.unsafe(RAW_FORBIDDEN)}
+     WHERE ${tx.unsafe(RAW_UNARCHIVED)}
        AND EXISTS (SELECT 1 FROM conditions.raw_payload h
                     WHERE h.source_id = s.id AND h.evicted_at IS NULL)
      ORDER BY s.id, r.role

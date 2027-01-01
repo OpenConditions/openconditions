@@ -81,7 +81,8 @@ const EXPIRED = `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.expire
 
 /**
  * A live record of a feed whose source has had no successful
- * poll for the max age and is not polling now: a national register's first
+ * poll for the max age, nor one in which its publisher confirmed what there is
+ * though not how it stands, and is not polling now: a national register's first
  * publish may run past the max age, and its source is not gone while it does. A
  * poll that lost its authority publishes nothing, so it holds nothing up.
  * ($1 = now, $2 = max age in seconds)
@@ -90,7 +91,8 @@ const ORPHANED = `r.tombstoned_at IS NULL AND r.origin IN ('feed', 'derived')
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_status ss
      WHERE ss.source = r.source_id
-       AND ss.last_success_at >= $1::timestamptz - make_interval(
+       AND GREATEST(ss.last_success_at, ss.last_network_success_at)
+           >= $1::timestamptz - make_interval(
              secs => GREATEST($2::int, 2 * COALESCE(ss.accepted_slowest_cadence_sec, 0))))
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_poll_attempt a

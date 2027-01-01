@@ -268,6 +268,8 @@ interface PublicationInput {
   now: string;
   model: WriteModel;
   session?: SessionPublication;
+  /** Whether the roles that state what is current have answered; default they have. */
+  statesConfirmed?: boolean;
 }
 
 /** Opens a poll's publication, a session's only while the state it was made from stands. */
@@ -346,6 +348,7 @@ async function recordPublication(
     outcome,
     attemptAt: input.poll.at,
     networkValidated: input.session?.networkValidated ?? true,
+    ...(input.statesConfirmed === false ? { publicationFresh: false } : {}),
     durationMs: input.durationMs,
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),

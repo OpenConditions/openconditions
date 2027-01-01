@@ -21,7 +21,9 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NoRoom } from "../capacity/guard.js";
+import { atOneInterval, type FeedSettings, withSettings } from "../instance/configuration.js";
 import { createRoleState } from "../pipeline/run.js";
+import { rawTierFor } from "../raw/tiers.js";
 import { ORPHAN_MAX_AGE_SEC } from "../record-jobs.js";
 import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
@@ -63,6 +65,14 @@ function parseSitesAndStatus(
   feed: CatalogFeed,
   payloads: Readonly<Record<string, readonly Buffer[]>>,
 ) {
+  return joinedAt(feed, payloads, "2026-10-03T10:00:00Z");
+}
+
+function joinedAt(
+  feed: CatalogFeed,
+  payloads: Readonly<Record<string, readonly Buffer[]>>,
+  readAt: string,
+) {
   const sites = (payloads["sites"] ?? []).flatMap(
     (b) => JSON.parse(b.toString("utf8")) as { id: string; lon: number; lat: number }[],
   );
@@ -71,8 +81,15 @@ function parseSitesAndStatus(
     ...(payloads["status"] ?? []).map((b) => JSON.parse(b.toString("utf8")) as object),
   ) as Record<string, string>;
   const joined = sites.map((s) => ({ ...s, e5: prices[s.id] ?? "1.999" }));
-  return parseStations(feed, { main: [Buffer.from(JSON.stringify(joined))] });
+  return stationsAt(feed, { main: [Buffer.from(JSON.stringify(joined))] }, readAt);
 }
+
+/** As {@link TWO_ROLE_FORMAT}, its states without a time of their own: they are as of the poll. */
+const DATED_FORMAT = "station-sites-status-dated";
+const parseDated = vi.fn(
+  (feed: CatalogFeed, payloads: Readonly<Record<string, readonly Buffer[]>>, ctx: ParseContext) =>
+    joinedAt(feed, payloads, ctx.fetchedAt),
+);
 
 /** Sites, and a status role read alone through `parseStatus` when the sites are not due. */
 const LIVE_FORMAT = "station-sites-live";
@@ -148,6 +165,12 @@ const testDomain = defineStubDomain({
       products: ["fuel"],
       roles: { sites: { required: true }, status: { required: true } },
       parse: parseSitesAndStatus,
+    },
+    [DATED_FORMAT]: {
+      kind: "features",
+      products: ["fuel"],
+      roles: { sites: { required: true }, status: { required: true } },
+      parse: parseDated,
     },
     [OPTIONAL_STATUS_FORMAT]: {
       kind: "features",
@@ -812,6 +835,234 @@ describe("features poll with a slow endpoint", () => {
   }, 60_000);
 });
 
+describe("what a poll goes on from, and what it confirms", () => {
+  const T0 = Date.parse("2026-10-03T10:00:00.000Z");
+  const DAY = 86_400_000;
+  const TICK = 300_000;
+  const at = (offsetMs: number) => new Date(T0 + offsetMs).toISOString();
+
+  afterEach(() => {
+    parseDated.mockClear();
+    vi.restoreAllMocks();
+  });
+
+  /** A daily register with a validator for each version of it, and states every five minutes. */
+  function publisher(name: string, over: Partial<CatalogFeed> = {}, format = DATED_FORMAT) {
+    const feed = { ...sitesAndStatusFeed(name, format), ...over } as CatalogFeed;
+    const roles = createRoleState();
+    const says = { version: "a", statusFails: false, price: "1.700" };
+    /** Each version of the register: the ids it lists, or something nobody can read. */
+    const versions: Record<string, string[] | "broken"> = {
+      a: ["one", "two"],
+      b: "broken",
+      c: ["one", "two", "three"],
+    };
+    /** The validator each request for the register named, and what it was answered. */
+    const asked: [validator: string | null, status: number][] = [];
+    const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (!String(url).endsWith("/sites.json")) {
+        if (says.statusFails) throw new Error("connect ETIMEDOUT");
+        return new Response(
+          JSON.stringify({ one: says.price, two: says.price, three: says.price }),
+        );
+      }
+      const validator = new Headers(init?.headers).get("if-none-match");
+      const etag = `"${says.version}"`;
+      asked.push([validator, validator === etag ? 304 : 200]);
+      if (validator === etag) return new Response(null, { status: 304 });
+      const ids = versions[says.version]!;
+      const body =
+        ids === "broken"
+          ? "<html>"
+          : JSON.stringify(ids.map((id, i) => ({ id, lon: 8 + i / 100, lat: 50 })));
+      return new Response(body, { headers: { etag } });
+    }) as typeof globalThis.fetch;
+    const tick = tickFor(feed, { sql, fetch, roles, registry, at });
+    const status = async () =>
+      (
+        await sql`
+          SELECT last_success_at, freshness_deadline, accepted_finished_at, accepted_attempt_id,
+                 last_network_success_at, last_outcome, consecutive_failures, last_error
+            FROM conditions.source_status WHERE source = ${feed.id}`
+      )[0]!;
+    const readings = async () =>
+      (
+        await sql<{ price: string; at: string }[]>`
+          SELECT DISTINCT reading->'result'->>'amount' AS price,
+                 reading #>> '{phenomenonTime,instant}' AS at
+            FROM conditions.observation_latest WHERE source_id = ${feed.id}`
+      ).map((r) => [r.price, r.at]);
+    const sites = async () =>
+      (
+        await sql`SELECT 1 FROM conditions.feature
+                   WHERE source_id = ${feed.id} AND tombstoned_at IS NULL`
+      ).length;
+    return { feed, roles, says, versions, asked, tick, status, readings, sites };
+  }
+
+  /** What confirms the states: none of it moves while nobody heard of them. */
+  const confirmation = (row: postgres.Row) => [
+    row["last_success_at"],
+    row["freshness_deadline"],
+    row["accepted_finished_at"],
+    row["accepted_attempt_id"],
+  ];
+
+  it("reads the register its validator speaks of, whatever came after it and failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const p = publisher("validator-pair");
+    expect((await p.tick(0)).error).toBeUndefined();
+    p.says.version = "b";
+    expect((await p.tick(DAY)).error).toBeDefined();
+    // The publisher takes it back: what stood before stands again, by its own validator.
+    p.says.version = "a";
+    p.says.price = "1.800";
+    const again = await p.tick(2 * DAY);
+    expect(p.asked).toEqual([
+      [null, 200],
+      ['"a"', 200],
+      ['"a"', 304],
+    ]);
+    expect(again.error).toBeUndefined();
+    expect(await p.readings()).toEqual([["1.800", at(2 * DAY)]]);
+    expect(await p.sites()).toBe(2);
+    expect(p.roles.unaccepted).toEqual({});
+  }, 60_000);
+
+  it("tries a register that failed again without asking for it, and then goes on with the last good one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const p = publisher("given-up");
+    await p.tick(0);
+    p.says.version = "b";
+    p.says.price = "1.800";
+    const failed: boolean[] = [];
+    for (let i = 0; i < 5; i++) failed.push((await p.tick(DAY + i * TICK)).error !== undefined);
+    expect(failed).toEqual([true, true, true, false, false]);
+    // Its states are current again, and the register was asked for once in its day.
+    expect(await p.readings()).toEqual([["1.800", at(DAY + 3 * TICK)]]);
+    expect(p.asked).toHaveLength(2);
+    await p.tick(2 * DAY);
+    expect(p.asked.at(-1)).toEqual(['"a"', 200]);
+  }, 60_000);
+
+  it("accepts a register with its validator once it is published, though that took a second poll", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const p = publisher("second-try");
+    await p.tick(0);
+    p.says.version = "c";
+    await sql.unsafe(`
+      CREATE FUNCTION conditions.refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'not now'; END $$;
+      CREATE TRIGGER refuse_write BEFORE INSERT ON conditions.feature
+        FOR EACH STATEMENT EXECUTE FUNCTION conditions.refuse_write()`);
+    try {
+      expect((await p.tick(DAY)).error).toMatch(/not now/);
+    } finally {
+      await sql`DROP FUNCTION conditions.refuse_write CASCADE`;
+    }
+    expect(await p.sites()).toBe(2);
+    expect((await p.tick(DAY + TICK)).error).toBeUndefined();
+    expect(await p.sites()).toBe(3);
+    expect(p.asked).toHaveLength(2);
+    await p.tick(2 * DAY);
+    expect(p.asked.at(-1)).toEqual(['"c"', 304]);
+    expect(await p.sites()).toBe(3);
+  }, 60_000);
+
+  it("is not confirmed by a register that is unchanged while its states do not come", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const p = publisher("outage-unchanged");
+    await p.tick(0);
+    const before = await p.status();
+    p.says.statusFails = true;
+    const result = await p.tick(DAY);
+    expect(result).toMatchObject({ outcome: "failed", error: expect.stringMatching(/ETIMEDOUT/) });
+    expect(p.asked.at(-1)).toEqual(['"a"', 304]);
+    const after = await p.status();
+    expect(confirmation(after)).toEqual(confirmation(before));
+    expect(after).toMatchObject({ last_outcome: "failed", consecutive_failures: 1 });
+    // What there is was confirmed all the same: its records are not taken for abandoned.
+    expect(after["last_network_success_at"]).toEqual(new Date(T0 + DAY));
+    p.says.statusFails = false;
+    await p.tick(DAY + TICK);
+    expect((await p.status())["last_success_at"]).toEqual(new Date(T0 + DAY + TICK));
+  }, 60_000);
+
+  it("takes a new register without dating old states as of now", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const p = publisher("outage-changed");
+    await p.tick(0);
+    const before = await p.status();
+    p.says.statusFails = true;
+    p.says.version = "c";
+    expect((await p.tick(DAY)).error).toBeUndefined();
+    expect(await p.sites()).toBe(3);
+    expect(await p.readings()).toEqual([["1.700", at(0)]]);
+    expect(confirmation(await p.status())).toEqual(confirmation(before));
+  }, 60_000);
+
+  it("is confirmed by every role of live states, not by some of them", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const feed = feedNamed("outage-partial", LIVE_LIST_CHANGES_FORMAT, {
+      sites: { url: "https://example.test/partial/sites.json", cadenceSec: 86_400 },
+      status: { url: "https://example.test/partial/status.json", cadenceSec: 300 },
+      changes: { url: "https://example.test/partial/changes.json", cadenceSec: 300 },
+    });
+    let fails = "";
+    const fetch = (async (url: string | URL | Request) => {
+      const role = /(\w+)\.json$/.exec(String(url))![1]!;
+      if (role === fails) throw new Error("connect ETIMEDOUT");
+      return new Response(
+        role === "sites"
+          ? JSON.stringify([{ id: "one", lon: 8, lat: 50 }])
+          : JSON.stringify(role === "status" ? { one: "1.700" } : {}),
+      );
+    }) as typeof globalThis.fetch;
+    const tick = tickFor(feed, { sql, fetch, roles: createRoleState(), registry, at });
+    const success = async () =>
+      (
+        await sql`SELECT last_success_at FROM conditions.source_status WHERE source = ${feed.id}`
+      )[0]!["last_success_at"];
+    await tick(0);
+    for (const [i, role] of ["changes", "status"].entries()) {
+      fails = role;
+      await tick((i + 1) * TICK);
+      expect(await success()).toEqual(new Date(T0));
+    }
+    fails = "";
+    await tick(3 * TICK);
+    expect(await success()).toEqual(new Date(T0 + 3 * TICK));
+  }, 60_000);
+
+  it("keeps no raw file where the operator wants none, and asks for the register once a day all the same", async () => {
+    const plain = sitesAndStatusFeed("no-raw", DATED_FORMAT);
+    const settings = { role: "primary", paused: false, cadence: {}, options: { keepRaw: false } };
+    const p = publisher("no-raw", withSettings(plain, settings as FeedSettings));
+    for (let t = 0; t < DAY; t += 12 * TICK) {
+      expect((await p.tick(t)).error).toBeUndefined();
+      await p.tick(t + TICK);
+    }
+    expect(p.asked).toEqual([[null, 200]]);
+    await p.tick(DAY);
+    expect(p.asked.at(-1)).toEqual(['"a"', 304]);
+    expect(rawTierFor(p.feed, "feed")).toBeUndefined();
+  }, 60_000);
+
+  it("keeps nothing at all where that is forbidden, and then asks for everything at the longest interval", async () => {
+    const strict = { ...sitesAndStatusFeed("nothing-kept", DATED_FORMAT), rawRetention: "none" };
+    const p = publisher("nothing-kept", atOneInterval(strict as CatalogFeed));
+    expect(p.feed.cadenceSec).toBe(86_400);
+    for (let t = 0; t <= 2 * DAY; t += 3_600_000) await p.tick(t);
+    expect(p.asked).toEqual([
+      [null, 200],
+      [null, 200],
+      [null, 200],
+    ]);
+    expect(parseDated).toHaveBeenCalledTimes(3);
+    expect(p.roles).toMatchObject({ payloads: {}, urls: {}, unaccepted: {} });
+  }, 60_000);
+});
+
 describe("status-only polls", () => {
   const T0 = Date.parse("2026-10-07T10:00:00.000Z");
   const DAY = 86_400_000;
@@ -1225,8 +1476,10 @@ describe("status-only polls", () => {
       "lastFetchedAt",
       "payloads",
       "statusIndex",
+      "unaccepted",
       "urls",
     ]);
+    expect(roles.unaccepted).toEqual({});
     const held = roles.payloads as Record<string, readonly HeldPayload[]>;
     expect(Object.keys(held).sort()).toEqual(["sites", "status"]);
     // Beside each held payload its URL, and no per-item role keeps anything.

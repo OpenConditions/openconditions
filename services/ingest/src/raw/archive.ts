@@ -7,7 +7,7 @@ import {
   type RawPayloadSink,
   type RawPayloadWriter,
 } from "@openconditions/ingest-framework";
-import { RAW_FORBIDDEN } from "@openconditions/storage";
+import { RAW_UNARCHIVED } from "@openconditions/storage";
 import type postgres from "postgres";
 import { permitHolds, type WorkPermit } from "../authority/permit.js";
 
@@ -86,7 +86,7 @@ export function createRawArchive(
         ${meta.fetchedAt}::timestamptz, 1, ${meta.tier}, ${stored.storageKey}
        WHERE ${meta.permit === undefined ? sql`TRUE` : permitHolds(sql, meta.permit)}
          AND NOT EXISTS (SELECT 1 FROM conditions.source s
-                          WHERE s.id = ${meta.sourceId} AND ${sql.unsafe(RAW_FORBIDDEN)})
+                          WHERE s.id = ${meta.sourceId} AND ${sql.unsafe(RAW_UNARCHIVED)})
       ON CONFLICT (source_id, hash) DO UPDATE SET
         storage_key = excluded.storage_key, bytes_stored = excluded.bytes_stored,
         last_seen_at = excluded.last_seen_at, seen_count = raw_payload.seen_count + 1,

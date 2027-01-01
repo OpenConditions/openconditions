@@ -110,12 +110,15 @@ async function fail(
   poll: PollContext,
   outcome: "failed" | "error",
   error: string,
+  /** The publisher answered for what there is, though not for how it stands. */
+  answered = false,
 ): Promise<RunResult> {
   await poll.recordStatus({
     freshnessWindowSec: poll.src.freshnessWindowSec,
     outcome,
     attemptAt: poll.identity.at,
-    networkValidated: false,
+    networkValidated: answered,
+    ...(answered ? { publicationFresh: false } : {}),
     durationMs: Date.now() - poll.start,
     error,
   });
@@ -171,6 +174,7 @@ function publicationInput(poll: PollContext, skipped: SkipCounts) {
     durationMs: Date.now() - poll.start,
     now: poll.deps.now(),
     model: writeModel(poll.deps.model),
+    statesConfirmed: poll.states.confirmed || poll.session !== undefined,
     ...(poll.session ? { session: poll.session } : {}),
   };
 }
@@ -199,8 +203,18 @@ export function finishPoll(
 ): Promise<RunResult> {
   poll.deps.acquisitionCheck?.();
   const { skipped } = options;
+  if (poll.states.standIn && slot.kind !== "features") {
+    // Nothing of it is news: the decode read again, as of now, what was current at an earlier poll.
+    return fail(poll, "failed", poll.warning ?? "its live data was not answered", true);
+  }
   if (slot.kind === "features") {
-    return finishFeaturePoll(poll, slot, parse, options.heldPayload, skipped);
+    return finishFeaturePoll(
+      poll,
+      slot,
+      poll.states.standIn ? withoutStates(poll, parse) : parse,
+      options.heldPayload,
+      skipped,
+    );
   }
   return slot.kind === "measurements"
     ? finishFlowPoll(
@@ -215,6 +229,16 @@ export function finishPoll(
         skipped,
       )
     : finishEventPoll(poll, parse, slot, options.snapshotInspection, skipped);
+}
+
+/**
+ * A decode without its readings, where what states them failed and its payload of
+ * an earlier poll stood in: read again they would be dated as of now. What is
+ * stored of them stands until it lapses by itself; the register beside them is news.
+ */
+function withoutStates(poll: PollContext, parse: DecodedRecords): DecodedRecords {
+  poll.statesComplete = false;
+  return { ...parse, observations: [] };
 }
 
 /**
@@ -414,6 +438,7 @@ async function finishFlowPoll(
       ...skipsOf(skipped),
       attemptAt: poll.identity.at,
       networkValidated: true,
+      publicationFresh: poll.states.confirmed,
       durationMs: Date.now() - poll.start,
       ...(poll.warning ? { error: poll.warning } : {}),
     });

@@ -87,7 +87,7 @@ function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
   const told = slotOf(feed).facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
   const digest = {
     requests: sha256(definition),
-    execution: `${EXECUTION_VERSION}.${sha256({ ...definition, importer: importerOf(feed), told, outputs: feed.outputs })}`,
+    execution: `${EXECUTION_VERSION}.${sha256({ ...definition, importer: importerOf(feed), told, outputs: feed.outputs, keepsRawFiles: feed.keepsRawFiles })}`,
   };
   digests.set(feed, digest);
   return digest;

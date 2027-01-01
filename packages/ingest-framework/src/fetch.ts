@@ -437,10 +437,11 @@ async function fetchRole(
   // tens of MB of off-heap Buffer per feed for nothing.
   // Downloads are provisional: a failed parse, completeness check or transaction
   // must retry against the last published validators, including mixed 200/304 batches.
-  const { reader, holdsAnswer = false } = opts;
+  const { reader, holdsAnswer = false, decodesHeld = false } = opts;
   const priors = urls.flatMap((url) => {
     const prior = reuse ? state.conditional.get(cacheKey(url)) : undefined;
-    const serves = prior?.reader === reader || holdsAnswer || prior?.body !== undefined;
+    const serves =
+      holdsAnswer || prior?.body !== undefined || (prior?.reader === reader && !decodesHeld);
     return prior && serves ? [[url, prior] as const] : [];
   });
   const unread = priors.some(([, prior]) => prior.reader !== reader);

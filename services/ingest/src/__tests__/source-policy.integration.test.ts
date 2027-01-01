@@ -439,6 +439,29 @@ describe("raw files that may be kept no longer", () => {
     expect(later.pending).toEqual([]);
   });
 
+  it("alone go where the operator wants none kept, and not what polls go on from", async () => {
+    const dir = join(root, "primary");
+    await published();
+    await capture(dir, "one");
+    const cache = join(dir, "acquisition", `${FEED}.cache`);
+    await mkdir(join(dir, "acquisition"), { recursive: true });
+    await writeFile(cache, "answers and validators");
+    await sql`INSERT INTO conditions.jma_download (url, source_id, value) VALUES ('u', ${FEED}, '{}')`;
+    await sql`UPDATE conditions.source SET raw_retention = 'unarchived' WHERE id = ${FEED}`;
+    expect((await purgeForbiddenRaw(sql, { dir, role: "primary", now: at })).pending).toEqual([]);
+    expect(await kept()).toBe(0);
+    await capture(dir, "two");
+    expect(await kept()).toBe(0);
+    expect((await files(dir)).filter((name) => name.endsWith(".zst"))).toEqual([]);
+    expect(await readFile(cache, "utf8")).toBe("answers and validators");
+    expect(await sql`SELECT url FROM conditions.jma_download`).toHaveLength(1);
+    // Where nothing at all may be kept, that goes as well.
+    await sql`UPDATE conditions.source SET raw_retention = 'none' WHERE id = ${FEED}`;
+    await purgeForbiddenRaw(sql, { dir, role: "primary", now: at });
+    expect(await sql`SELECT url FROM conditions.jma_download`).toHaveLength(0);
+    await expect(readFile(cache)).rejects.toThrow("ENOENT");
+  });
+
   it("are settled on the operator's word once a volume no longer exists", async () => {
     await published();
     await capture(join(root, "gone"), "one");

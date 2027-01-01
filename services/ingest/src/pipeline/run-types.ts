@@ -189,6 +189,12 @@ export interface RoleState {
    */
   payloads: Record<string, readonly HeldPayload[]>;
   /**
+   * The roles whose latest payloads no poll has accepted yet, since the ones
+   * that read them failed: each with the accepted ones they stand in front of, which
+   * are what the role's validators speak of, and with what accepts them with their own.
+   */
+  unaccepted: Record<string, UnacceptedAnswer>;
+  /**
    * The URL each held payload came from, same order: where a role that walks
    * another's listings resolves their links.
    */
@@ -219,6 +225,52 @@ export interface RoleState {
    * stored one and a list read through it may end those it does not state.
    */
   statusIndexWhole?: boolean;
+}
+
+/** One role's payloads, and where each came from. */
+export interface RoleAnswer {
+  payloads: readonly HeldPayload[];
+  urls: readonly string[];
+}
+
+interface UnacceptedAnswer {
+  before: RoleAnswer | undefined;
+  accept: (decodedBy: string) => void;
+  /** The decodes that failed with it. */
+  failures: number;
+}
+
+/** What a role was last accepted with, which an answer of "not modified" confirms; undefined when nothing of it is held. */
+export function acceptedAnswer(roles: RoleState, role: string): RoleAnswer | undefined {
+  const waiting = roles.unaccepted[role];
+  if (waiting !== undefined) return waiting.before;
+  const payloads = roles.payloads[role];
+  return payloads && { payloads, urls: roles.urls[role] ?? [] };
+}
+
+/** Puts a role back to what it was last accepted with. */
+export function returnToAccepted(roles: RoleState, role: string): void {
+  const before = acceptedAnswer(roles, role);
+  delete roles.unaccepted[role];
+  if (before === undefined) {
+    delete roles.payloads[role];
+    delete roles.urls[role];
+  } else {
+    roles.payloads[role] = before.payloads;
+    roles.urls[role] = before.urls;
+  }
+}
+
+/** A feed's memory as its polls accepted it, for a process that starts from it. */
+export function acceptedRoles(roles: RoleState): RoleState {
+  const accepted = {
+    ...roles,
+    payloads: { ...roles.payloads },
+    urls: { ...roles.urls },
+    unaccepted: { ...roles.unaccepted },
+  };
+  for (const role of Object.keys(roles.unaccepted)) returnToAccepted(accepted, role);
+  return accepted;
 }
 
 /** A poll as admitted work, whose attempt a status update or its publication closes. */
@@ -260,6 +312,8 @@ export interface PollContext {
   warning?: string;
   /** Every data role's states are in the parse: none was left out. */
   statesComplete: boolean;
+  /** What the poll heard of what is current ({@link statingRoles}): what it confirms goes by this alone. */
+  states: StatesHeard;
   /** The role the offers are read from is not in the parse: the stored ones stand while valid. */
   offersLeftOut: boolean;
   atomicCandidate: boolean;
@@ -268,7 +322,15 @@ export interface PollContext {
 }
 
 export function createRoleState(): RoleState {
-  return { lastFetchedAt: {}, payloads: {}, urls: {}, items: {}, failing: {}, answers: {} };
+  return {
+    lastFetchedAt: {},
+    payloads: {},
+    unaccepted: {},
+    urls: {},
+    items: {},
+    failing: {},
+    answers: {},
+  };
 }
 
 /**
@@ -359,6 +421,32 @@ export function liveRoles(src: CatalogFeed): string[] {
 }
 
 /**
+ * The roles of a feed that state what is current: those of live states, and where
+ * the format reads none apart, the required ones at the feed's own interval. A
+ * slower register beside them says what there is, and not how it stands.
+ */
+export function statingRoles(src: CatalogFeed): string[] {
+  const { roles } = slotOf(src);
+  const live = liveRoles(src);
+  if (live.length > 0) return live;
+  const data = dataRoles(src);
+  const quickest = data.filter((role) => (src.endpoints[role]?.cadenceSec ?? 0) <= src.cadenceSec);
+  const required = quickest.filter(
+    (role) => roles[role]?.required !== false && roles[role]?.offers !== true,
+  );
+  const also = data.filter((role) => roles[role]?.live === true);
+  return [...new Set([...(required.length > 0 ? required : quickest), ...also])];
+}
+
+/** What one poll heard of the roles that state what is current. */
+export interface StatesHeard {
+  /** Each of them it asked has answered, and it asked one at least: only then is what is stored confirmed. */
+  confirmed: boolean;
+  /** One it asked failed as a whole, and the decode reads what it said at an earlier poll. */
+  standIn: boolean;
+}
+
+/**
  * The seconds between a feed's scheduler ticks: its cadence, at most an hour.
  * Cron steps cannot span more than an hour of minutes, so a feed slower than
  * that ticks hourly and polls on the tick its cadence ends.
@@ -367,10 +455,14 @@ export function pollTickSec(cadenceSec: number): number {
   return Math.min(cadenceSec, 3600);
 }
 
+/** How much sooner than another tick one may fire: a timer's own lateness, and nothing an interval could be cut by. */
+const TICK_JITTER_MS = 10_000;
+
 /**
- * The data roles due this poll. A cron tick fires a little after its slot, so
- * a role counts as due half a tick early: the roles on the feed's own cadence
- * are due every tick, and a slower role on the tick its cadence ends.
+ * The data roles due this poll. A cron tick fires a little after its slot, now
+ * more and now less, so a role counts as due that much early: the roles on the
+ * feed's own cadence are due every tick, and a slower role on the first tick at
+ * which its cadence has ended. No setting makes one due sooner.
  */
 export function rolesDue(
   src: CatalogFeed,
@@ -379,11 +471,17 @@ export function rolesDue(
   pacing?: CachePacing,
 ): string[] {
   if (!roles) return dataRoles(src);
-  const due = dueRoles(src, roles.lastFetchedAt, now + pollTickSec(src.cadenceSec) * 500);
+  // Fetched by a clock that was ahead: the interval counts from now on.
+  for (const [role, at] of Object.entries(roles.lastFetchedAt)) {
+    if (at > now) roles.lastFetchedAt[role] = now;
+  }
+  const early = Math.min(pollTickSec(src.cadenceSec) * 500, TICK_JITTER_MS);
+  const due = dueRoles(src, roles.lastFetchedAt, now + early);
   const ready = due.filter(
     (role) => pacing?.ready(src.endpoints[role]?.urls ?? [], Date.now()) !== false,
   );
-  return ready.length > 0 && src.rawRetention === "none" ? dataRoles(src) : ready;
+  // Of one of which nothing may be kept a poll asks for everything, and so not before all of it is due.
+  return src.rawRetention === "none" && ready.length < dataRoles(src).length ? [] : ready;
 }
 
 /**
