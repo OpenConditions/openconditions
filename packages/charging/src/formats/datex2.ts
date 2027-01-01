@@ -22,6 +22,7 @@ import {
 } from "@openconditions/ingest-framework/importer";
 import type { AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import {
+  type CHARGING_BAY_VEHICLE_TYPES,
   DATEX2_CONNECTOR_FORMATS,
   DATEX2_CONNECTOR_STANDARDS,
   DATEX2_REFILL_POINT_STATUSES,
@@ -33,6 +34,7 @@ import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
 import { detached, lookup, own } from "../records.js";
 import {
+  type BayInput,
   type ChargingMode,
   type ConnectorInput,
   type EvseInput,
@@ -437,6 +439,70 @@ const bicyclesOnly = (site: DatexEnergySite) =>
   site.vehicleTypes.length > 0 &&
   site.vehicleTypes.every((t) => t === "bicycle");
 
+/** What DATEX names beside a site's chargers or the site belongs to; a value it lists as unknown or other names nothing. */
+const FACILITIES: Readonly<Record<string, string | null>> = {
+  "serviceFacilityType:cafe": "cafe",
+  "serviceFacilityType:carWash": "car_wash",
+  "serviceFacilityType:foodShopping": "food_shopping",
+  "serviceFacilityType:hotel": "hotel",
+  "serviceFacilityType:kiosk": "kiosk",
+  "serviceFacilityType:motel": "motel",
+  "serviceFacilityType:other": null,
+  "serviceFacilityType:petrolStation": "petrol_station",
+  "serviceFacilityType:pharmacy": "pharmacy",
+  "serviceFacilityType:restaurant": "restaurant",
+  "serviceFacilityType:restaurantSelfService": "self_service_restaurant",
+  "serviceFacilityType:shop": "shop",
+  "serviceFacilityType:unknown": null,
+  "equipmentType:freshWater": "fresh_water",
+  "equipmentType:internetWireless": "wifi",
+  "equipmentType:other": null,
+  "equipmentType:playground": "playground",
+  "equipmentType:refuseBin": "refuse_bin",
+  "equipmentType:shower": "shower",
+  "equipmentType:toilet": "toilets",
+  "equipmentType:unknown": null,
+  "equipmentType:vendingMachine": "vending_machine",
+  "equipmentType:wasteDisposal": "waste_disposal",
+  "facilityType:carPark": "parking",
+  "facilityType:parkingSite": "parking",
+};
+
+/** DATEX vehicle types as a charging bay's; `anyVehicle` limits nothing, and a bicycle has no bay. */
+const VEHICLE_TYPES: Readonly<Record<string, (typeof CHARGING_BAY_VEHICLE_TYPES)[number] | null>> =
+  {
+    anyVehicle: null,
+    articulatedVehicle: "semi_tractor",
+    bicycle: null,
+    bus: "bus",
+    car: "personal_vehicle",
+    carWithTrailer: "personal_vehicle_with_trailer",
+    lorry: "rigid",
+    motorcycle: "motorcycle",
+    other: null,
+    unknown: null,
+    van: "van",
+  };
+
+/** The bay a site's charge points share: the vehicles it serves and the largest it takes. */
+function bayOf(site: DatexEnergySite, unknown: Unknown): BayInput | undefined {
+  const vehicleTypes = (site.vehicleTypes ?? []).flatMap(
+    (type) => lookup(VEHICLE_TYPES, type, unknown) ?? [],
+  );
+  const { weight, height, length, width } = site.maxVehicle ?? {};
+  const metres = (value: number | undefined) =>
+    value === undefined ? undefined : { value, unit: "m" };
+  const details = Object.entries({
+    vehicleTypes: vehicleTypes.length === 0 ? undefined : vehicleTypes,
+    maxVehicleWeight:
+      weight === undefined ? undefined : { value: Math.round(weight * 1000), unit: "kg" },
+    maxVehicleHeight: metres(height),
+    maxVehicleLength: metres(length),
+    maxVehicleWidth: metres(width),
+  }).filter(([, value]) => value !== undefined);
+  return details.length === 0 ? undefined : { key: "1", details: Object.fromEntries(details) };
+}
+
 /**
  * A DATEX II v3 energy infrastructure table (`main`) and, optionally, its
  * status publication (`status`): a site per energy infrastructure site, an
@@ -569,6 +635,13 @@ export function parseDatex2(
         else connector.tariffIds = ids;
       }
     }
+    const bay = evses.length === 0 ? undefined : bayOf(site, unknown);
+    if (bay !== undefined) for (const evse of evses) evse.bays = [{ key: bay.key }];
+    const amenities = (site.facilities ?? []).flatMap(
+      (code) => lookup(FACILITIES, code, unknown) ?? [],
+    );
+    // How many spaces the car park has is no property of a charging site.
+    if (site.carParkingCapacity !== undefined) recordSkipped(feed.id, "unknown_value");
     const name = site.names[0];
     const methods = site.stations.flatMap((s) => s.authMethods);
     const authentication = [
@@ -603,6 +676,8 @@ export function parseDatex2(
       ...(parkingType === undefined ? {} : { parkingType }),
       ...(site.siteType === "siteType:roofedStation" ? { roofed: true } : {}),
       ...(energyMix === undefined ? {} : { energyMix }),
+      ...(amenities.length === 0 ? {} : { amenities }),
+      ...(bay === undefined ? {} : { bays: [bay] }),
       ...(evses.length > 0 && evses.every((e) => e.lifecycle === "planned")
         ? { lifecycle: "planned" as const }
         : {}),

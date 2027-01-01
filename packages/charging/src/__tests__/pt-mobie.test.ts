@@ -66,7 +66,27 @@ describe("pt-mobie-charging", () => {
   test("the status file's prices, which do not say what they cover, are no offers", () => {
     expect(datexFixture("pt-mobie-status.xml").toString()).toContain("minimumDeliveryFee");
     expect(parse().offers).toEqual([]);
-    expect(drainSkipped(FEED)).toEqual({});
+  });
+
+  test("what a site offers, the vehicles it takes and the largest of them", () => {
+    const aljustrel = site(parse(), "CNT-0207PL0001");
+    expect(aljustrel?.["amenities"]).toEqual(["cafe", "food_shopping", "toilets", "parking"]);
+    const parts = components(aljustrel);
+    expect(parts.find((c) => c.kind === "charging_bay")).toMatchObject({
+      key: "bay:1",
+      details: {
+        vehicleTypes: ["personal_vehicle", "van"],
+        // 3.5 t, in kilograms as OCPI's limits are.
+        maxVehicleWeight: { value: 3500, unit: "kg" },
+        maxVehicleHeight: { value: 2.1, unit: "m" },
+        maxVehicleLength: { value: 5, unit: "m" },
+        maxVehicleWidth: { value: 2.1, unit: "m" },
+      },
+    });
+    for (const evse of parts.filter((c) => c.kind === "evse"))
+      expect(evse.details["bays"]).toEqual([{ key: "bay:1" }]);
+    // The model holds no number of spaces of a charging site's car park: two sites state one.
+    expect(drainSkipped(FEED)).toEqual({ unknown_value: 2 });
   });
 
   test("an operator's stations at one place are one site", () => {

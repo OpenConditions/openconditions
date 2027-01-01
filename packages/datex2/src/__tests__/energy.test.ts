@@ -109,6 +109,29 @@ describe("parseDatexEnergyTable", () => {
     expect(drainSkipped("pt")).toEqual({});
   });
 
+  test("the facilities beside a site, its car park's spaces and its vehicles' upper limits", () => {
+    const xml = fixture("pt-mobie-table.xml");
+    const site = (body: string) =>
+      parseDatexEnergyTable(parseXmlDocument(body)).find((s) => s.id === "CNT-0207PL0001");
+    expect(site(xml)).toMatchObject({
+      vehicleTypes: ["car", "van"],
+      maxVehicle: { weight: 3.5, height: 2.1, length: 5, width: 2.1 },
+      facilities: [
+        "serviceFacilityType:cafe",
+        "serviceFacilityType:foodShopping",
+        "equipmentType:toilet",
+        "facilityType:carPark",
+      ],
+      carParkingCapacity: 2,
+    });
+    // A lower bound is no limit of the largest vehicle.
+    const atLeast = xml.replace(
+      /<comparisonOperator>lessThanOrEqualTo<\/comparisonOperator>(\s*<vehicleHeight>)/,
+      "<comparisonOperator>greaterThan</comparisonOperator>$1",
+    );
+    expect(site(atLeast)?.maxVehicle).toEqual({ weight: 3.5, length: 5, width: 2.1 });
+  });
+
   test("operating hours of the type OpenAllHours are 24/7", () => {
     const sites = parseDatexEnergyTable(parseXmlDocument(fixture("pt-mobie-table.xml")));
     const hours = new Map(sites.map((s) => [s.id, s.openingHours]));
