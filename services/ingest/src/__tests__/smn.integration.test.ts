@@ -72,9 +72,9 @@ it("retains rolling messages across restart, applies cancel without info and ref
   broken = true;
   expect((await tick()).error).toBeDefined();
   broken = false;
-  expect((await tick()).error).toContain("qualification failed");
+  expect((await tick()).error).toMatch(/ended without a measurement .*HTTP 503.*begins by itself/);
   expect(await live()).toHaveLength(0);
-  await db.sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${feed.id}`;
+  await db.sql`UPDATE conditions.storage_qualification SET retry_at=now() WHERE source_id=${feed.id}`;
   expect((await tick()).error).toBeUndefined();
   expect(parser.children().small).toHaveLength(1);
   expect(await live()).toHaveLength(1);

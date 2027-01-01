@@ -352,8 +352,54 @@
                   "type": "boolean"
                 },
                 "qualification": {
+                  "description": "The trial that measures a high-volume feed. required: its next poll is one. failed: the last one ended without a measurement and the next begins by itself. over_limit: it was measured, does not fit `overLimit` and polls no more until something changes",
                   "type": "string",
-                  "enum": ["required", "running", "failed", "qualified"]
+                  "enum": ["required", "running", "failed", "qualified", "over_limit"]
+                },
+                "retry": {
+                  "description": "The trials in a row without a measurement, and when the next may begin",
+                  "type": "object",
+                  "properties": {
+                    "failures": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "after": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": ["failures"]
+                },
+                "overLimit": {
+                  "type": "object",
+                  "properties": {
+                    "limit": {
+                      "type": "string",
+                      "enum": [
+                        "downloadPerDay",
+                        "databaseWritesPerDay",
+                        "deviceWritesPerDay",
+                        "cpuMsPerDay",
+                        "peakMemoryBytes",
+                        "databaseBytes"
+                      ]
+                    },
+                    "allowed": {
+                      "type": "number"
+                    },
+                    "needs": {
+                      "description": "Absent where the limit cannot be checked",
+                      "type": "number"
+                    },
+                    "own": {
+                      "description": "What of it the feed takes",
+                      "type": "number"
+                    }
+                  },
+                  "required": ["limit", "allowed"]
                 },
                 "cpuMs": {
                   "type": "object",
@@ -1018,8 +1064,15 @@
               "properties": {
                 "code": {
                   "type": "string",
-                  "enum": ["may_exceed", "unknown", "over_budget", "beyond_area", "no_limit"],
-                  "description": "may_exceed: the most it can come to is past `limit`. unknown: part of it is unknown. over_budget: `feed` may ask more than its publisher allows. beyond_area: `feed` is fetched whole, however small the area. no_limit: `limit` is not declared"
+                  "enum": [
+                    "may_exceed",
+                    "unknown",
+                    "over_budget",
+                    "beyond_area",
+                    "no_limit",
+                    "stopped"
+                  ],
+                  "description": "may_exceed: the most it can come to is past `limit`. unknown: part of it is unknown. over_budget: `feed` may ask more than its publisher allows. beyond_area: `feed` is fetched whole, however small the area. no_limit: `limit` is not declared. stopped: `feed` was measured, does not fit `limit` and polls no more until it does"
                 },
                 "limit": {
                   "type": "string",

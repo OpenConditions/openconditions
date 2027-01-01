@@ -9,12 +9,13 @@ import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
 import { pollKey, readAs, readBy, scheduleKey } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { readApprovals } from "../acquisition/stored.js";
-import { NOTHING_PUBLISHED, WorkSuperseded } from "../authority/permit.js";
+import { guardEffects, NOTHING_PUBLISHED, WorkSuperseded } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
 import { readPollCosts } from "../capacity/measured.js";
 import { pollSpace } from "../capacity/poll.js";
 import { recurringCosts } from "../capacity/recurring.js";
-import { qualifications } from "../capacity/telemetry.js";
+import { coldBytes } from "../capacity/sizing.js";
+import { qualifications } from "../capacity/trials.js";
 import { FeedJob, type FeedMemory } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
@@ -48,14 +49,6 @@ const qualification = async () => (await qualifications(db.sql, [feed.id])).get(
 const installedFeed = async (role: IngestRole) =>
   (await readRoleView(instance.ctx, role)).plan.bulk.find(({ id }) => id === feed.id)!;
 const pacing = { feeds: { [feed.id]: { approve: false as const, options: { perMinute: 10 } } } };
-const claim = () =>
-  db.sql`SELECT * FROM conditions.storage_qualification WHERE source_id=${feed.id}`;
-const accepted = () => db.sql`
-  SELECT accepted_attempt_id,accepted_finished_at,accepted_readings_at,accepted_offers_at,
-         accepted_records_at FROM conditions.source_status WHERE source=${feed.id}`;
-const agePolls = () =>
-  db.sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days'
-    WHERE source=${feed.id}`;
 
 function answer(role: string, national: boolean, now: string, unidentified = false) {
   const part = role === "main" ? "static" : role === "tariffs" ? "tariffs" : "dynamic";
@@ -220,11 +213,7 @@ it.each([900, 1800])(
     });
     expect(await next.tick(86_400)).toMatchObject({ outcome: "validated_unchanged" });
     expect(next.calls).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
-    expect(await qualification()).toMatchObject({
-      state: "qualified",
-      schedule: scheduleKey(edited),
-      sample: { cadenceSec: status, coldBytes: cold.coldBytes, transfers: cold.transfers },
-    });
+    expect(await qualification()).toMatchObject({ state: "qualified", sample: cold });
   },
   60_000,
 );
@@ -241,13 +230,13 @@ it.each(["primary", "heavy"] as const)(
     const prior = (await readApprovals(db.sql)).get(feed.id)!;
     const cold = (await qualification())!.sample!;
     const measurement = () =>
-      db.sql`SELECT attempt_id,measured_at,sample FROM conditions.storage_qualification
+      db.sql`SELECT reading,role,measured_at,sample FROM conditions.storage_qualification
         WHERE source_id=${feed.id}`;
     const before = await measurement();
     const expected = await instance.operations.preview(pacing);
     expect(expected.blockers).toEqual([]);
     expect(expected.capacity?.feeds).toMatchObject([
-      { id: feed.id, qualification: "qualified", recoveryBytes: { expected: cold.coldBytes } },
+      { id: feed.id, qualification: "qualified", recoveryBytes: { expected: coldBytes(cold) } },
     ]);
     expect(await instance.operations.apply({ ...WHO, change: pacing, expected })).toMatchObject({
       outcome: "committed",
@@ -260,12 +249,7 @@ it.each(["primary", "heavy"] as const)(
     });
     expect(after.execution).not.toBe(prior.execution);
     expect(await measurement()).toEqual(before);
-    expect(await qualification()).toMatchObject({
-      execution: after.execution,
-      generation: after.generation,
-      state: "qualified",
-      role,
-    });
+    expect(await qualification()).toMatchObject({ state: "qualified", role });
     expect(await first.tick(600)).toMatchObject({ refused: { reason: "outdated" } });
     const limited = await installedFeed(role);
     first.job.adopt(limited);
@@ -280,15 +264,12 @@ it.each(["primary", "heavy"] as const)(
     });
     expect(await restarted.tick(86_400)).toMatchObject({ outcome: "validated_unchanged" });
     expect(restarted.calls).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
-    expect(await qualification()).toMatchObject({
-      state: "qualified",
-      sample: { coldBytes: cold.coldBytes, outputs: cold.outputs },
-    });
+    expect(await measurement()).toEqual(before);
   },
   60_000,
 );
 
-it("fences an in-flight trial without giving the new rate a second trial", async () => {
+it("fences an in-flight trial when the rate changes, and begins another at once", async () => {
   await instance.approve(feed.id);
   const src = await installedFeed("primary");
   const admitted = await admitWork(await testAuthority(db.sql), {
@@ -313,89 +294,38 @@ it("fences an in-flight trial without giving the new rate a second trial", async
           { lsn: string }[]
         >`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
         spent.walFrom = start!.lsn;
-        await spent.storage!.finish(
-          tx,
-          {
-            ...NOTHING_PUBLISHED,
-            outcome: "changed",
-            published: true,
-            networkValidated: true,
-            error: null,
-            durationMs: 1,
-          },
-          true,
-        );
+        const terminal = {
+          ...NOTHING_PUBLISHED,
+          outcome: "changed",
+          published: true,
+          networkValidated: true,
+          error: null,
+          durationMs: 1,
+        };
+        await spent.storage!.finish(tx, terminal, true);
+        await guardEffects(tx, permit, terminal);
       }),
     ).rejects.toThrow(WorkSuperseded);
   } finally {
     await space.release();
   }
   const next = await worker(await installedFeed("primary"), "primary", { installed: true });
-  expect(await next.tick(600)).toMatchObject({ outcome: "held", held: { qualification: true } });
-  expect(next.calls).toEqual([]);
+  expect(await next.tick(600)).toMatchObject({ outcome: "changed" });
   expect(await qualification()).toMatchObject({
-    state: "failed",
+    state: "qualified",
     generation: permit.generation + 1,
   });
 }, 60_000);
 
-it("keeps an unsuccessful trial spent through a rate reduction and restart", async () => {
+it("measures a feed whose optional price file does not answer", async () => {
   await instance.approve(feed.id);
   const first = await worker(await installedFeed("primary"), "primary", {
     installed: true,
     failTariffs: true,
   });
-  expect(await first.tick(0)).toMatchObject({ outcome: "held" });
-  first.job.retire("restart");
-  expect(await qualification()).toMatchObject({ state: "failed" });
-  expect((await instance.operations.preview(pacing)).capacity?.feeds).toMatchObject([
-    { qualification: "failed" },
-  ]);
-  expect(await instance.apply(pacing)).toMatchObject({ outcome: "committed" });
-  const next = await worker(await installedFeed("primary"), "primary", { installed: true });
-  expect(await next.tick(86_400)).toMatchObject({ outcome: "held", held: { qualification: true } });
-  expect(next.calls).toEqual([]);
-  expect(await qualification()).toMatchObject({ state: "failed", generation: 2 });
-}, 60_000);
-
-it("refuses schedules that outlast qualification and holds an expired sample after downtime", async () => {
-  const edit = (cadence: Record<string, number>) => ({ feeds: { [feed.id]: { cadence } } });
-  const all = (seconds: number) => edit({ main: seconds, status: seconds, tariffs: seconds });
-  // Daily files alone cannot renew what only an answer about live status measures.
-  const outlasting = [7, 8].flatMap((days) => [all(days * day), edit({ status: days * day })]);
-  for (const change of outlasting) {
-    const preview = await instance.operations.preview(change);
-    expect(preview.blockers).toMatchObject([
-      { code: "over_capacity", feed: feed.id, message: expect.stringContaining("qualification") },
-    ]);
-    expect(await instance.apply(change)).toMatchObject({ outcome: "refused" });
-    expect((await readApprovals(db.sql)).has(feed.id)).toBe(false);
-    expect(await qualification()).toBeUndefined();
-  }
-  expect((await instance.operations.preview(edit({ status: 7 * day - 3600 }))).blockers).toEqual(
-    [],
-  );
-  expect(await instance.apply(edit({ tariffs: 8 * day }))).toMatchObject({ outcome: "committed" });
-  const primary = await worker(await installedFeed("primary"), "primary", { installed: true });
-  expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
-  expect(await qualification()).toMatchObject({ state: "qualified" });
-  const standing = (await readApprovals(db.sql)).get(feed.id);
-  const slowed = edit({ status: 8 * day });
-  expect((await instance.operations.preview(slowed)).blockers).toMatchObject([
-    { code: "over_capacity", feed: feed.id },
-  ]);
-  expect(await instance.apply(slowed)).toMatchObject({ outcome: "refused" });
-  expect((await readApprovals(db.sql)).get(feed.id)).toEqual(standing);
-  await db.sql`UPDATE conditions.storage_qualification
-    SET measured_at=clock_timestamp()-interval '7 days 1 second' WHERE source_id=${feed.id}`;
-  expect(await instance.apply(pacing)).toMatchObject({ outcome: "committed" });
-  primary.job.adopt(await installedFeed("primary"));
-  expect(await primary.tick(7 * day + 1)).toMatchObject({
-    outcome: "held",
-    held: { qualification: true },
-  });
-  expect(primary.calls).toEqual(["main", "status", "tariffs"]);
-  expect(await qualification()).toMatchObject({ state: "failed" });
+  expect(await first.tick(0)).toMatchObject({ outcome: "changed" });
+  expect(first.calls).toEqual(["main", "status", "tariffs"]);
+  expect(await qualification()).toMatchObject({ state: "qualified", failures: 0 });
 }, 60_000);
 
 it("claims a new reader trial and measures a complete re-decode of unchanged held answers", async () => {
@@ -408,10 +338,11 @@ it("claims a new reader trial and measures a complete re-decode of unchanged hel
   expect(await primary.tick(600)).toMatchObject({ outcome: "changed" });
   expect(primary.calls.slice(3)).toEqual(['status "status"']);
   expect(primary.states.at(-1)).toBe("running");
+  // The status answered without a body. It counts as it last was, like the files that are held.
   expect(await qualification()).toMatchObject({
     state: "qualified",
     generation: 2,
-    sample: { coldBytes: cold.coldBytes, transfers: cold.transfers },
+    sample: { transfers: cold.transfers },
   });
 }, 60_000);
 
@@ -463,7 +394,8 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
   const replaced = (await qualification())!.sample!;
   expect(replaced.transfers.byRole).toMatchObject({ main, tariffs });
   expect(replaced.transfers.byRole["status"]!.key).not.toBe(cold.transfers.byRole["status"]!.key);
-  expect(replaced.coldBytes).toBe(replaced.transfers.byRole["status"]!.bytes);
+  const status1 = replaced.transfers.byRole["status"]!.bytes;
+  expect(coldBytes(replaced)).toBe(main.bytes + tariffs.bytes + status1);
 
   await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
   // The earlier daily validators still belong to the previous reader. The
@@ -474,7 +406,7 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
   expect(history.receivedBytes?.high).toBe(0);
   const updated = (await qualification())!.sample!;
   const costs = recurringCosts(moved.cadenceSec, history, updated, scheduleKey(moved));
-  expect(costs.downloads?.high).toBe(main.bytes + tariffs.bytes + 144 * replaced.coldBytes);
+  expect(costs.downloads?.high).toBe(main.bytes + tariffs.bytes + 144 * status1);
   expect(costs.requests?.high).toBe(146);
 
   expect(await next.tick(172_800)).toMatchObject({ outcome: "validated_unchanged" });
@@ -491,39 +423,28 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
     expect(refreshed.transfers.byRole[name]!.key).not.toBe(part.key);
 }, 60_000);
 
-it("keeps the moved trial until the optional tariff file may be asked for, even across a restart", async () => {
+it("measures a moved feed without waiting for the optional tariff file", async () => {
   const slower = permitAcquisition(
     withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { tariffs: 2 * day } }),
   );
   const primary = await worker(slower, "primary");
   expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
   primary.job.retire("delegated");
+  // The publisher was asked for it a while ago, and nothing of that answer was kept.
   await db.sql`UPDATE conditions.provider_account SET opened_at=${at(2400)}
     WHERE key=${pollKey(slower, "tariffs")}`;
-  const before = await claim();
   const moved = await worker(slower, "heavy");
-  expect(await moved.tick(3600)).toMatchObject({
-    outcome: "held",
-    error: `tariffs: no retained answer available until the next permitted poll, from ${at(6000)}`,
-  });
-  expect(moved.calls).toEqual([]);
-  expect(moved.job.waitsForRoom).toBe(false);
-  expect(await claim()).toEqual(before);
-  moved.job.stop();
-
-  const restarted = await worker(slower, "heavy");
-  expect(await restarted.tick(5400)).toMatchObject({ outcome: "held" });
-  expect(restarted.calls).toEqual([]);
-  expect(await claim()).toEqual(before);
-  expect(await restarted.tick(6000)).toMatchObject({ outcome: "changed" });
-  expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
-  expect(restarted.states).toEqual(["running", "running", "running"]);
-  expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy", generation: 2 });
+  expect(await moved.tick(3600)).toMatchObject({ outcome: "changed" });
+  expect(moved.calls).toEqual(["main", "status"]);
+  expect(moved.states).toEqual(["running", "running"]);
+  expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy" });
+  expect(await moved.tick(5400)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(moved.calls.slice(2)).toEqual(['status "status"']);
+  expect(await moved.tick(6000)).toMatchObject({ outcome: "changed" });
+  expect(moved.calls.slice(3)).toEqual(['status "status"', "tariffs"]);
   expect(
     await db.sql`SELECT 1 FROM conditions.offer WHERE source_id=${feed.id} AND tombstoned_at IS NULL`,
   ).toHaveLength(1);
-  expect(await restarted.tick(6600)).toMatchObject({ outcome: "validated_unchanged" });
-  expect(restarted.calls.slice(3)).toEqual(['status "status"']);
 }, 60_000);
 
 it("keeps polling status when a qualified worker loses the optional tariff file", async () => {
@@ -544,7 +465,7 @@ it.each([
   { answers: "new files", warm: true, changed: true },
   { answers: "no retained files", warm: false, changed: false },
 ])(
-  "keeps a new reader's trial until live status is due, then qualifies after a restart with $answers",
+  "goes on with the daily files until a new reader's trial can hear of live status, then measures it with $answers",
   async ({ warm, changed }) => {
     const slower = permitAcquisition(
       withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 2 * day } }),
@@ -556,71 +477,29 @@ it.each([
       memory: first.job.retire("replaced"),
       fetchState: first.fetchState,
     });
-    const before = { claim: await claim(), accepted: await accepted() };
-    // Both daily files are due, but neither says how the charge points stand.
-    expect(await next.tick(day)).toMatchObject({
-      outcome: "held",
-      error: expect.stringMatching(/^status: not due yet/),
-    });
-    expect(next.job.waitsForRoom).toBe(false);
-    expect(next.calls).toEqual([]);
-    expect({ claim: await claim(), accepted: await accepted() }).toEqual(before);
+    // Both daily files go on, though neither says how the charge points stand.
+    expect(await next.tick(day)).toMatchObject({ outcome: "changed" });
+    expect(next.calls).toEqual(['main "main"', 'tariffs "tariffs"']);
+    expect(await qualification()).toMatchObject({ state: "required", failures: 0 });
 
     const memory = next.job.retire("restart");
     const restarted = await worker(replacement, "primary", {
       ...(warm ? { memory, fetchState: next.fetchState } : {}),
       changed,
     });
-    if (warm) {
-      expect(await restarted.tick(2 * day - 600)).toMatchObject({
-        outcome: "held",
-        error: `status: not due yet. Storage qualification waits for the next permitted poll, from ${at(2 * day)}`,
-      });
-      expect(restarted.calls).toEqual([]);
-      expect(await claim()).toEqual(before.claim);
-    }
-    // Without any of its answers it asks for live status as well, and has its trial at once.
-    expect(await restarted.tick(warm ? 2 * day : day + 600)).toMatchObject({ outcome: "changed" });
-    expect(restarted.calls).toEqual(
-      warm
-        ? ['main "main"', 'status "status"', 'tariffs "tariffs"']
-        : ["main", "status", "tariffs"],
-    );
+    // Without any of its answers it asks for all of them an hour after the last request.
+    expect(await restarted.tick(warm ? 2 * day : day + 3600)).toMatchObject({
+      outcome: "changed",
+    });
+    // The trial of a reader that decoded the files already asks for bodies.
+    expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
     expect(await qualification()).toMatchObject({ state: "qualified", generation: 2 });
-    expect(await accepted()).not.toEqual(before.accepted);
   },
   60_000,
 );
 
-it("renews a measurement only with live status, up to its longest permitted interval", async () => {
-  const last = 7 * day - 3600;
-  const slower = permitAcquisition(
-    withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: last } }),
-  );
-  const primary = await worker(slower, "primary");
-  expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
-  const measuredAt = async () => (await claim())[0]!["measured_at"] as Date;
-  const age = (hours: number) =>
-    db.sql`UPDATE conditions.storage_qualification SET measured_at=measured_at-make_interval(hours=>${hours})
-      WHERE source_id=${feed.id}`;
-  for (let n = 1; n <= 6; n++) {
-    await age(24);
-    const before = await measuredAt();
-    // A qualified feed keeps refreshing its daily files in between.
-    expect((await primary.tick(n * day))?.error).toBeUndefined();
-    expect(primary.calls.slice(-2)).toEqual(['main "main"', 'tariffs "tariffs"']);
-    expect(await measuredAt()).toEqual(before);
-    expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
-  }
-  await age(23);
-  const before = await measuredAt();
-  expect((await primary.tick(last))?.error).toBeUndefined();
-  expect(primary.calls.at(-1)).toBe('status "status"');
-  expect((await measuredAt()).getTime()).toBeGreaterThan(before.getTime() + 6 * day * 1000);
-}, 60_000);
-
 it.each(["a corrected reader", "a pause and resume"])(
-  "keeps the daily transfers through a failed trial and %s, then holds the feed to a limit that counts them",
+  "keeps what the daily files take through a failed trial and %s",
   async (remedy) => {
     const { sql } = db;
     const first = await worker(feed, "primary");
@@ -634,13 +513,11 @@ it.each(["a corrected reader", "a pause and resume"])(
     });
     expect(await failing.tick(600)).toMatchObject({ outcome: "failed" });
     expect(failing.states).toEqual(["running"]);
-    const spent = (await qualification())!;
-    expect(spent.state).toBe("failed");
-    expect(spent.sample).toBeUndefined();
-    expect(await failing.tick(1200)).toMatchObject({
-      outcome: "held",
-      held: { qualification: true },
-    });
+    // What was measured before is still there, and qualifies nothing.
+    expect(await qualification()).toMatchObject({ state: "failed", failures: 1, sample: cold });
+    const waiting = await failing.tick(1200);
+    expect(waiting).toMatchObject({ outcome: "held" });
+    expect(waiting?.held).toBeUndefined();
 
     if (remedy === "a pause and resume")
       await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${feed.id}`;
@@ -650,37 +527,21 @@ it.each(["a corrected reader", "a pause and resume"])(
       memory: failing.job.retire("corrected"),
       fetchState: failing.fetchState,
     });
-    // The trial asks for a status body and decodes both daily files from memory.
+    // Both daily files are decoded from memory. Another reader may hear that the status is
+    // unchanged, since it reads what is held anew. The same one needs a body to measure anything.
     expect(await next.tick(1800)).toMatchObject({ outcome: "changed" });
-    expect(next.calls).toEqual(["status"]);
+    expect(next.calls).toEqual(remedy === "a pause and resume" ? ["status"] : ['status "status"']);
     expect(await qualification()).toMatchObject({
       state: "qualified",
       generation: 3,
-      sample: { transfers: cold.transfers, coldBytes: cold.coldBytes },
-    });
-    expect(await claim()).toMatchObject([{ prior_sample: null }]);
-
-    await agePolls();
-    expect(await next.tick(day)).toMatchObject({ outcome: "changed", count: 0 });
-    expect(next.calls.slice(1)).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
-    const { main, status, tariffs } = cold.transfers.byRole;
-    const total = main!.bytes + tariffs!.bytes + 144 * status!.bytes;
-    const limit = (bytes: number) =>
-      sql`UPDATE conditions.instance_state
-        SET capacity=${sql.json({ databaseBytes: 100_000_000_000, downloadPerDay: bytes })}`;
-    await limit(total);
-    expect(await next.tick(day + 600)).toMatchObject({ outcome: "validated_unchanged" });
-    await limit(total - 1);
-    expect(await next.tick(day + 1200)).toMatchObject({
-      outcome: "held",
-      error: expect.stringContaining("daily budget"),
+      sample: { transfers: cold.transfers },
     });
   },
   60_000,
 );
 
 it.each(["during the pause", "with the resume"])(
-  "asks a resumed feed for bodies after its rate changed %s",
+  "keeps a measurement through a pause in which the rate changed %s",
   async (when) => {
     await instance.approve(feed.id);
     const first = await worker(await installedFeed("primary"), "primary", { installed: true });
@@ -702,13 +563,10 @@ it.each(["during the pause", "with the resume"])(
       memory,
       fetchState: first.fetchState,
     });
-    // The reader is the same one: a 304 would leave it nothing to decode and measure.
-    expect(await resumed.tick(600)).toMatchObject({ outcome: "changed" });
-    expect(resumed.calls).toEqual(["status"]);
-    expect(await qualification()).toMatchObject({
-      state: "qualified",
-      sample: { transfers: cold.transfers, coldBytes: cold.coldBytes },
-    });
+    // The same reader for the same requests: there is nothing to measure again.
+    expect(await resumed.tick(600)).toMatchObject({ outcome: "validated_unchanged" });
+    expect(resumed.calls).toEqual(['status "status"']);
+    expect(await qualification()).toMatchObject({ state: "qualified", sample: cold });
   },
   60_000,
 );

@@ -3,9 +3,8 @@ import { expect, it } from "vitest";
 import { readAs, requestDigest, scheduleKey } from "../acquisition/execution.js";
 import { beginTransfer, spentBy, transfersOf } from "../authority/spent.js";
 import { observedRoles } from "../capacity/measured.js";
-import { recurringCosts, transferPeaks } from "../capacity/recurring.js";
-import type { TrialSample } from "../capacity/sizing.js";
-import { qualifications } from "../capacity/telemetry.js";
+import { recurringCosts, trialTransfers } from "../capacity/recurring.js";
+import { coldBytes, type TrialSample } from "../capacity/sizing.js";
 import { slotOf } from "../domains.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { fetchDataRoles } from "../pipeline/run-fetch.js";
@@ -67,16 +66,13 @@ function worker(incompleteRole?: string) {
     });
     if (result.status === "fetched") result.acceptFetch("fixture");
     else expect(result.result.outcome).toBe("validated_unchanged");
-    const transfer = prior?.requestDigest === requestDigest(src) ? prior : undefined;
     return {
       requestDigest: requestDigest(src),
-      transfers: transferPeaks(src, transfersOf(spent), prior),
-      coldBytes: transfer?.coldBytes ?? spent.receivedBytes,
-      bytes: Math.max(transfer?.bytes ?? 0, spent.receivedBytes),
+      transfers: trialTransfers(src, transfersOf(spent), prior),
+      bytes: spent.receivedBytes,
       growthBytes: 0,
       wal: 100,
       outputs: 1,
-      cadenceSec: src.cadenceSec,
       durationMs: 100,
     };
   };
@@ -158,6 +154,8 @@ it("reprices only the replacement status file through held daily inputs and late
   expect(costs(moved, unchanged)).toEqual([146, 182_000]);
   const larger = await poll(moved, { main: 200_000, status: 0, tariffs: 0 }, unchanged);
   expect(costs(moved, larger)).toEqual([146, 282_000]);
+  const smaller = await poll(moved, { main: 90_000, status: 0, tariffs: 0 }, larger);
+  expect(costs(moved, smaller)).toEqual([146, 172_000]);
 });
 
 it("discards the previous account's peaks in qualification and recent history", async () => {
@@ -182,28 +180,26 @@ it("keeps an incomplete daily answer on the poll interval, even when the HTTP re
   expect(costs(feed, reading)).toEqual([289, 18_920]);
 });
 
-it("keeps the transfers of an unchanged feed when a trial in between measured nothing, and after expiry", async () => {
+it("goes by the last body of each endpoint, so that one unusually large answer does not stay", async () => {
   const poll = worker();
   const cold = await poll(feed, bodies);
-  const stored = async (state: string, sample: unknown, prior_sample: unknown) =>
-    (
-      await qualifications(
-        (async () => [{ source_id: feed.id, state, sample, prior_sample }]) as never,
-        [feed.id],
-      )
-    ).get(feed.id)!;
-  for (const held of [await stored("failed", null, cold), await stored("failed", cold, null)]) {
-    // Neither qualifies anything. Only what the same requests transferred still counts.
-    expect(held.sample).toBeUndefined();
-    const transfers = transferPeaks(feed, { ...NOTHING, byRole: {} }, held.evidence);
-    expect(costs(feed, { ...cold, transfers })).toEqual([146, 254_000]);
-    const other = readAs(feed, { publisher: 2 });
-    expect(transferPeaks(other, { ...NOTHING, byRole: {} }, held.evidence).byRole).toEqual({});
-  }
-  const qualified = await stored("qualified", cold, null);
-  expect(qualified.sample).toEqual(cold);
-  expect(qualified.evidence).toBeUndefined();
-  expect((await stored("failed", null, null)).evidence).toBeUndefined();
+  const outlier = await poll(feed, { main: 0, status: 50_000, tariffs: 0 }, cold);
+  expect(costs(feed, outlier)).toEqual([146, 110_000 + 144 * 50_000]);
+  const usual = await poll(feed, { status: 1000 }, outlier);
+  expect(costs(feed, usual)).toEqual([146, 254_000]);
+  // A start with nothing needs all three files, whichever of them this poll had already.
+  expect(coldBytes(usual)).toBe(111_000);
+  const other = readAs(feed, { publisher: 2 });
+  expect(trialTransfers(other, { ...NOTHING, byRole: {} }, usual).byRole).toEqual({});
+});
+
+it("counts an outlier once on average, and as the most a poll may take", () => {
+  const window = {
+    polls: 100,
+    receivedBytes: { low: 1000, mean: 1390, high: 40_000 },
+  };
+  const { downloads } = recurringCosts(300, window, undefined);
+  expect(downloads).toEqual({ low: 288_000, expected: 1390 * 288, high: 40_000 * 288 });
 });
 
 it("counts the files a failed first trial fetched once another reader decodes them from memory", async () => {
@@ -211,8 +207,8 @@ it("counts the files a failed first trial fetched once another reader decodes th
   const status = { status: failed.transfers.byRole["status"]! };
   const recent = observedRoles([failed.transfers.byRole], 1);
   const current = { ...NOTHING, byRole: status };
-  const transfers = transferPeaks(feed, current, undefined, recent);
+  const transfers = trialTransfers(feed, current, undefined, recent);
   expect(costs(feed, { ...failed, transfers })).toEqual([146, 254_000]);
   const other = readAs(feed, { publisher: 2 });
-  expect(transferPeaks(other, { ...NOTHING, byRole: {} }, undefined, recent).byRole).toEqual({});
+  expect(trialTransfers(other, { ...NOTHING, byRole: {} }, undefined, recent).byRole).toEqual({});
 });

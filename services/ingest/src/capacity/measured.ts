@@ -1,8 +1,8 @@
 import type postgres from "postgres";
 
 import type { RoleTransfer, Transfers } from "../authority/spent.js";
-import type { Qualification } from "./sizing.js";
-import { databaseLoad, qualifications } from "./telemetry.js";
+import { databaseLoad } from "./telemetry.js";
+import { type Qualification, qualifications } from "./trials.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -24,7 +24,9 @@ export interface PollCosts {
   polls: number;
   cadenceSec?: number;
   role?: string;
+  /** The most a poll took, and what one takes on average. */
   cpuMs?: number;
+  cpuMsMean?: number;
   peakMemoryBytes?: number;
   unmeasured?: boolean;
   commonBytes?: Spread;
@@ -75,14 +77,15 @@ const WINDOW_DAYS = 7;
 /** Outcomes of ticks and work that asked and wrote nothing. */
 const NO_POLL = ["running", "superseded", "skipped_overlap", "missing_configuration", "held"];
 
-/** Use the same window as the preview even before a feed has its first trial record. */
+/** The most a poll of the source took lately, by the window the preview goes by; 0 where none tells. */
 export async function largestPoll(sql: Sql, id: string) {
-  const [row] = await sql<{ bytes: string | null }[]>`SELECT max(received_bytes) AS bytes FROM (
-    SELECT received_bytes FROM conditions.source_poll_attempt
+  const [row] = await sql<{ bytes: string | null; wal: string | null }[]>`
+    SELECT max(received_bytes) AS bytes, max(wal_bytes) AS wal FROM (
+    SELECT received_bytes, wal_bytes FROM conditions.source_poll_attempt
       WHERE source=${id} AND purpose='poll' AND (outcome<>ALL(${NO_POLL}) OR requests>0 OR wal_bytes>0)
         AND attempted_at>now()-make_interval(days=>${WINDOW_DAYS})
       ORDER BY attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) p`;
-  return Number(row?.bytes ?? 0);
+  return { bytes: Number(row?.bytes ?? 0), wal: Number(row?.wal ?? 0) };
 }
 
 type SpreadRow = [low: number | null, mean: number | null, high: number | null];
@@ -228,7 +231,7 @@ export function observedRoles(readings: Transfers["byRole"][], polls: number) {
   );
 }
 
-/** A single bounded history for previews, initial qualification and subsequent polls. */
+/** A single bounded history for previews and trials. */
 export async function readPollCosts(sql: Sql, list: string[]) {
   const spread = (column: string) =>
     sql.unsafe(`json_build_array(min(a.${column}), avg(a.${column}), max(a.${column}))`);
@@ -242,6 +245,7 @@ export async function readPollCosts(sql: Sql, list: string[]) {
       role: string | null;
       cadence: number | null;
       cpu: number | null;
+      cpu_mean: number | null;
       memory: string | null;
       by_role: Transfers["byRole"][] | null;
       unmeasured: boolean | null;
@@ -255,17 +259,17 @@ export async function readPollCosts(sql: Sql, list: string[]) {
            (array_agg(a.role ORDER BY a.attempted_at DESC))[1] AS role,
            (array_agg(a.cadence_sec ORDER BY a.attempted_at DESC))[1] AS cadence,
            max((a.poll_work->>'cpuMs')::float8) AS cpu,
+           avg((a.poll_work->>'cpuMs')::float8) AS cpu_mean,
            max((a.poll_work->>'peakMemoryBytes')::bigint) AS memory,
            json_agg(a.poll_work->'byRole' ORDER BY a.attempted_at DESC, a.id DESC)
              FILTER (WHERE a.poll_work ? 'byRole') AS by_role
       FROM unnest(${list}::text[]) AS q(id)
-      LEFT JOIN conditions.storage_qualification trial ON trial.source_id=q.id AND trial.sample IS NULL
       LEFT JOIN LATERAL (
         SELECT id, attempted_at, role, cadence_sec, received_bytes, requests, duration_ms, wal_bytes, poll_work,
                COALESCE((poll_work->>'commonBytes')::bigint, received_bytes) AS common_bytes,
                COALESCE((poll_work->>'commonRequests')::int, requests) AS common_requests
           FROM conditions.source_poll_attempt p
-         WHERE p.source = q.id AND p.purpose = 'poll' AND p.id IS DISTINCT FROM trial.attempt_id
+         WHERE p.source = q.id AND p.purpose = 'poll'
            AND (p.outcome <> ALL(${NO_POLL}) OR p.requests > 0 OR p.wal_bytes > 0)
            AND p.attempted_at > now() - make_interval(days => ${WINDOW_DAYS})
          ORDER BY p.attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) a ON true
@@ -287,6 +291,7 @@ export async function readPollCosts(sql: Sql, list: string[]) {
           ...(row.role ? { role: row.role } : {}),
           ...(row.cadence ? { cadenceSec: row.cadence } : {}),
           ...(row.cpu === null ? {} : { cpuMs: row.cpu }),
+          ...(row.cpu_mean === null ? {} : { cpuMsMean: row.cpu_mean }),
           ...(row.memory === null ? {} : { peakMemoryBytes: Number(row.memory) }),
           ...(row.unmeasured ? { unmeasured: true } : {}),
           ...(row.by_role
@@ -302,15 +307,11 @@ export async function readPollCosts(sql: Sql, list: string[]) {
   );
 }
 
-/** Other jobs and a spent, unsuccessful trial have no continuing poll cadence. Charge them once. */
+/** What is no poll has no interval to be counted by. It counts as it was in the last day. */
 export async function otherWork(sql: Sql) {
   const [row] = await sql<{ received: string | null; wal: string | null }[]>`
     SELECT sum(received_bytes) AS received, sum(wal_bytes) AS wal
-      FROM (SELECT received_bytes,wal_bytes FROM conditions.source_poll_attempt
-             WHERE attempted_at>now()-interval '1 day' AND purpose<>'poll'
-            UNION ALL
-            SELECT p.received_bytes,p.wal_bytes FROM conditions.storage_qualification q
-              JOIN conditions.source_poll_attempt p ON p.id=q.attempt_id AND p.source=q.source_id
-             WHERE q.sample IS NULL AND p.attempted_at>now()-interval '1 day') work`;
+      FROM conditions.source_poll_attempt
+     WHERE attempted_at > now() - interval '1 day' AND purpose <> 'poll'`;
   return { download: Number(row?.received ?? 0), wal: Number(row?.wal ?? 0) };
 }

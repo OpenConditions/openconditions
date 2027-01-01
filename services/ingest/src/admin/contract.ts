@@ -11,7 +11,9 @@ import { z } from "zod";
 import type { Denial } from "../acquisition/deny.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
 import { capacitySchema } from "../capacity/limits.js";
+import { STOPPING_LIMITS } from "../capacity/over-limit.js";
 import { HOLD_REASONS } from "../capacity/reservations.js";
+import { QUALIFICATION_STATES } from "../capacity/trials.js";
 import {
   type AccountStanding,
   accountSchema,
@@ -430,7 +432,24 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
           .describe("Its answers are large, or each poll writes the readings of a whole network"),
         ageSec: amountSchema,
         expands: z.boolean(),
-        qualification: z.enum(["required", "running", "failed", "qualified"]).optional(),
+        qualification: z
+          .enum(QUALIFICATION_STATES)
+          .optional()
+          .describe(
+            "The trial that measures a high-volume feed. required: its next poll is one. failed: the last one ended without a measurement and the next begins by itself. over_limit: it was measured, does not fit `overLimit` and polls no more until something changes",
+          ),
+        retry: z
+          .object({ failures: count, after: instant.optional() })
+          .optional()
+          .describe("The trials in a row without a measurement, and when the next may begin"),
+        overLimit: z
+          .object({
+            limit: z.enum(STOPPING_LIMITS),
+            allowed: z.number(),
+            needs: z.number().optional().describe("Absent where the limit cannot be checked"),
+            own: z.number().optional().describe("What of it the feed takes"),
+          })
+          .optional(),
         cpuMs: amountSchema,
         bytesPerOutput: amountSchema,
         recoveryBytes: amountSchema,
@@ -455,9 +474,9 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
     warnings: z.array(
       z.object({
         code: z
-          .enum(["may_exceed", "unknown", "over_budget", "beyond_area", "no_limit"])
+          .enum(["may_exceed", "unknown", "over_budget", "beyond_area", "no_limit", "stopped"])
           .describe(
-            "may_exceed: the most it can come to is past `limit`. unknown: part of it is unknown. over_budget: `feed` may ask more than its publisher allows. beyond_area: `feed` is fetched whole, however small the area. no_limit: `limit` is not declared",
+            "may_exceed: the most it can come to is past `limit`. unknown: part of it is unknown. over_budget: `feed` may ask more than its publisher allows. beyond_area: `feed` is fetched whole, however small the area. no_limit: `limit` is not declared. stopped: `feed` was measured, does not fit `limit` and polls no more until it does",
           ),
         limit: z
           .enum([

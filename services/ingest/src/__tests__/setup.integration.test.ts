@@ -16,7 +16,7 @@ import {
 } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { qualifications } from "../capacity/telemetry.js";
+import { qualifications } from "../capacity/trials.js";
 import { credentialSource } from "../credentials/source.js";
 import type { InstanceContext } from "../instance/basis.js";
 import { readBasis } from "../instance/basis.js";

@@ -29,6 +29,7 @@ vi.mock("../pipeline/source-status.js", async (original) => ({
 const noSwapSql = Object.assign(
   ((..._args: unknown[]) => Promise.resolve([{ id: "1" }])) as unknown as Record<string, unknown>,
   {
+    unsafe: () => "",
     begin: vi.fn(async () => {
       throw new Error("the publication opened a transaction for a blocked feed");
     }),

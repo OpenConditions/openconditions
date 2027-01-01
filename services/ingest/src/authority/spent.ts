@@ -22,7 +22,7 @@ export interface Spent {
   storage?: {
     /** A cold trial needs a body at each due URL, even where an old validator remains. */
     forceBody: boolean;
-    counters(): Promise<{ cpuMs?: number; peakMemoryBytes?: number }>;
+    counters(): Promise<{ cpuMs?: number; peakMemoryBytes?: number; raisedMemory?: true }>;
     dispatch(): void;
     prepare(decodedBytes: number, overhead: number): Promise<void>;
     hold(tx: postgres.TransactionSql, batchBytes?: number): Promise<void>;

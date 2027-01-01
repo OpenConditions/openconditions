@@ -1,59 +1,48 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { answerKeys, requestDigest } from "../acquisition/execution.js";
-import type { Transfers } from "../authority/spent.js";
+import type { RoleTransfer, Transfers } from "../authority/spent.js";
 import type { PollCosts, Spread } from "./measured.js";
-import type { TransferEvidence, TrialSample } from "./sizing.js";
+import type { TrialSample } from "./sizing.js";
 
 /**
- * A replacement reader must measure its own work. The transfers of unchanged
- * inputs still count, even across a new review of a different endpoint or a
- * trial that failed in between. `recent` is what earlier polls transferred: a
- * trial may decode files from memory that only a failed one requested.
+ * What a measured poll transferred, endpoint by endpoint. One that answered
+ * without a body, or was not asked since its last answer is held, counts as it was when it
+ * last sent one: lately (`recent`), or to the measurement before (`prior`).
  */
-export function transferPeaks(
+export function trialTransfers(
   feed: CatalogFeed,
   current: Transfers,
-  prior?: TransferEvidence,
+  prior?: Pick<TrialSample, "requestDigest" | "transfers">,
   recent: PollCosts["byRole"] = {},
 ): Transfers {
-  const byRole = { ...current.byRole };
-  const keys = answerKeys(feed);
-  const earlier = [
-    ...Object.entries(prior?.transfers.byRole ?? {}),
-    ...Object.entries(recent).map(
-      ([role, { bytes, requests, ...part }]) =>
-        [role, { ...part, bytes: bytes.high, requests: requests.high }] as const,
-    ),
-  ];
-  for (const [role, before] of earlier) {
-    if (keys[role] !== before.key) continue;
-    const part = byRole[role];
-    byRole[role] = part
-      ? {
-          key: part.key,
-          cadenceSec: Math.min(part.cadenceSec, before.cadenceSec),
-          requests: Math.max(part.requests, before.requests),
-          bytes: Math.max(part.bytes, before.bytes),
-        }
-      : before;
+  const byRole: Transfers["byRole"] = {};
+  for (const [role, key] of Object.entries(answerKeys(feed))) {
+    const lately = recent[role];
+    const known = [
+      current.byRole[role],
+      lately && { ...lately, bytes: lately.bytes.high, requests: lately.requests.high },
+      prior?.transfers.byRole[role],
+    ].filter((part): part is RoleTransfer => part?.key === key);
+    const part = known.find(({ bytes }) => bytes > 0) ?? known[0];
+    if (part) byRole[role] = part;
   }
   // Common work cannot be attributed to an individual endpoint.
   const common = prior?.requestDigest === requestDigest(feed) ? prior.transfers : undefined;
   return {
-    commonBytes: Math.max(current.commonBytes, common?.commonBytes ?? 0),
-    commonRequests: Math.max(current.commonRequests, common?.commonRequests ?? 0),
+    commonBytes: current.commonBytes || (common?.commonBytes ?? 0),
+    commonRequests: current.commonRequests || (common?.commonRequests ?? 0),
     byRole,
   };
 }
 
-const maximum = (a?: number, b?: number) =>
-  a === undefined ? b : b === undefined ? a : Math.max(a, b);
-
-/** Keep the observed window and the last qualified peak. Never count the same poll twice. */
+/**
+ * What a feed's polls come to in a day. The poll history tells it. What that does
+ * not reach back to, or only saw answered without a body, is known from the trial.
+ */
 export function recurringCosts(
   cadenceSec: number,
   measured?: PollCosts,
-  sample?: TrialSample,
+  sample?: Partial<TrialSample>,
   schedule?: string | null,
   transfers = sample?.transfers,
 ) {
@@ -62,35 +51,36 @@ export function recurringCosts(
     ...Object.keys(measured?.byRole ?? {}),
     ...Object.keys(transfers?.byRole ?? {}),
   ]);
-  // The byte peaks survive timer changes. Price them at the approved endpoint
+  // Transfers survive timer changes. Price them at the approved endpoint
   // intervals (scheduleKey), even before the next answer arrives.
   const intervals = new Map<string, number>();
   for (const pair of schedule?.split(";")[0]?.split(",") ?? []) {
     const [role, seconds] = pair.split("=");
     if (role && Number(seconds) > 0) intervals.set(role, Number(seconds));
   }
-  const transfer = (kind: "bytes" | "requests", common?: Spread, peak?: number) => {
-    const shared = maximum(common?.high, peak);
-    if (shared === undefined) return undefined;
+  const transfer = (kind: "bytes" | "requests", common?: Spread, once?: number) => {
+    if (common === undefined && once === undefined) return undefined;
     let low = (common?.low ?? 0) * runs;
-    let expected = common && common.mean * runs;
-    let high = shared * runs;
+    let expected = (common?.mean ?? once ?? 0) * runs;
+    let high = (common?.high || (once ?? 0)) * runs;
     for (const role of roles) {
       if (intervals.size && !intervals.has(role)) continue;
-      const qualified = transfers?.byRole[role];
+      const trial = transfers?.byRole[role];
       const recent = measured?.byRole?.[role];
-      // During promotion the window can still end with the old request.
-      const observed = qualified && recent?.key !== qualified.key ? undefined : recent;
+      // The window can still end with an earlier request of this endpoint.
+      const observed = trial && recent?.key !== trial.key ? undefined : recent;
       const interval =
-        intervals.get(role) ?? observed?.cadenceSec ?? qualified?.cadenceSec ?? cadenceSec;
+        intervals.get(role) ?? observed?.cadenceSec ?? trial?.cadenceSec ?? cadenceSec;
       const rate = 86400 / interval;
       const range = observed?.[kind];
+      const before = trial?.[kind] ?? 0;
       low += (range?.low ?? 0) * rate;
-      expected = expected !== undefined && range ? expected + range.mean * rate : undefined;
-      high += Math.max(range?.high ?? 0, qualified?.[kind] ?? 0) * rate;
+      expected += (range?.mean ?? before) * rate;
+      high += (range?.high || before) * rate;
     }
-    return { low, ...(expected === undefined ? {} : { expected }), high };
+    return { low, expected, high };
   };
+  const wal = measured?.walBytes;
   return {
     downloads: transfer(
       "bytes",
@@ -102,8 +92,11 @@ export function recurringCosts(
       measured?.commonRequests ?? measured?.requests,
       transfers?.commonRequests,
     ),
-    wal: maximum(measured?.walBytes?.high, sample?.wal),
-    cpuMs: maximum(measured?.cpuMs, sample?.cpuMs),
-    peakMemoryBytes: maximum(measured?.peakMemoryBytes, sample?.peakMemoryBytes),
+    /** Of one poll: the most it took lately, and what it takes on average. */
+    wal: wal?.high ?? sample?.wal,
+    walMean: wal?.mean ?? sample?.wal,
+    cpuMs: measured?.cpuMs ?? sample?.cpuMs,
+    cpuMsMean: measured?.cpuMsMean ?? sample?.cpuMs,
+    peakMemoryBytes: measured?.peakMemoryBytes ?? sample?.peakMemoryBytes,
   };
 }

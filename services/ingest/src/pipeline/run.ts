@@ -22,7 +22,7 @@ import { storedAccounts } from "../authority/provider-account.js";
 import { beginTransfer, spentBy } from "../authority/spent.js";
 import { admit, carryOut } from "../authority/work.js";
 import { NoRoom } from "../capacity/guard.js";
-import { pollSpace, QualificationHeld } from "../capacity/poll.js";
+import { PollWaits, pollSpace } from "../capacity/poll.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { ImporterError } from "../importers/child-process.js";
@@ -81,9 +81,6 @@ export {
   guardedFeedFetch,
   pollTickSec,
 } from "./run-types.js";
-
-/** A publisher interval will end this wait, independently of storage pressure. */
-class InputWait extends Error {}
 
 /**
  * Runs the full ingest pipeline for one feed source:
@@ -199,22 +196,15 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       run: async (work) => {
         try {
-          const checkInputs = (trial: boolean) => {
+          const checkInputs = (asks: readonly string[]) => {
             if (!deps.scheduled) return;
-            const wait = waitingForInput(
-              src,
-              slot,
-              roles?.candidate,
-              due,
-              Date.parse(attemptAt),
-              trial,
-              askedFrom,
-            );
-            if (wait) throw new InputWait(wait);
+            const at = Date.parse(attemptAt);
+            const wait = waitingForInput(src, slot, roles?.candidate, asks, at, false, askedFrom);
+            if (wait) throw new PollWaits("interval", wait);
           };
-          if (deps.storage)
-            space = await pollSpace(deps.storage, deps.sql, src, work.permit, checkInputs);
-          else checkInputs(false);
+          if (deps.storage) {
+            space = await pollSpace(deps.storage, deps.sql, src, work.permit, { due, checkInputs });
+          } else checkInputs(due);
           const limits = space?.limits ?? src.acquisitionLimits;
           // A process that stops cuts its trial short, and the next one has it instead.
           const ends = [deps.signal, space?.trial ? deps.stopping : undefined];
@@ -235,13 +225,13 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
                 : {}),
             },
             Object.assign(work, { id: work.permit.attemptId, at: attemptAt }),
-            due,
+            space?.asks ?? due,
           );
         } catch (error) {
-          if (!(error instanceof NoRoom || error instanceof InputWait) || work.closed) throw error;
+          if (!(error instanceof NoRoom || error instanceof PollWaits) || work.closed) throw error;
           await recordAttempt(work, {
             outcome: "held",
-            held: error instanceof NoRoom ? error.reason : "interval",
+            held: error.reason,
             attemptAt,
             freshnessWindowSec: src.freshnessWindowSec,
             error: error.message,
@@ -251,13 +241,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
             durationMs: Date.now() - started,
             outcome: "held" as const,
             ...(error instanceof NoRoom
-              ? {
-                  held: {
-                    bytes: error.bytes,
-                    reason: error.reason,
-                    ...(error instanceof QualificationHeld ? { qualification: true as const } : {}),
-                  },
-                }
+              ? { held: { bytes: error.bytes, reason: error.reason } }
               : {}),
             error: error.message,
           };

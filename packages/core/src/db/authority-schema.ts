@@ -233,33 +233,40 @@ export const storageReservation = conditionsSchema.table(
 );
 
 /**
- * One bounded trial per selected execution. A crash leaves the trial spent.
- * `prior_sample` is the last measurement before a trial that has none of its own yet.
- * It qualifies nothing, but the transfers of unchanged inputs still count.
+ * What a high-volume feed takes here, one row per source, and how far the trials
+ * are that measure it. `measured_at` is when the reader and role named here were
+ * measured. `sample` is the last measurement there was, whoever's: until a new
+ * reader has one of its own it only says what the same requests transferred.
+ *
+ * A trial is noted before its first request: `failures` counts the ones in a row
+ * without a measurement, and none begins before `retry_at`. `attempt_id` names one
+ * nobody has seen end, as after a crash or a rollback. Another approval starts anew.
+ * `over_limit` is the operator's limit that a finished measurement does not fit.
  */
 export const storageQualification = conditionsSchema.table(
   "storage_qualification",
   {
     sourceId: text("source_id").primaryKey(),
-    execution: text("execution").notNull(),
-    schedule: text("schedule").notNull(),
-    generation: integer("generation").notNull(),
-    epoch: integer("epoch").notNull(),
+    reading: text("reading").notNull(),
     role: text("role").notNull(),
-    attemptId: bigint("attempt_id", { mode: "number" }).notNull(),
+    generation: integer("generation").notNull(),
+    attemptId: bigint("attempt_id", { mode: "number" }),
+    failures: integer("failures").notNull().default(0),
+    retryAt: tstz("retry_at"),
     measuredAt: tstz("measured_at"),
     sample: jsonb("sample"),
-    priorSample: jsonb("prior_sample"),
+    overLimit: jsonb("over_limit"),
   },
   (t) => [
     check("storage_qualification_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+    check("storage_qualification_failures_check", sql`${t.failures} >= 0`),
     check(
-      "storage_qualification_sample_check",
-      sql`(${t.measuredAt} IS NULL) = (${t.sample} IS NULL)`,
+      "storage_qualification_measured_check",
+      sql`${t.measuredAt} IS NULL OR (${t.sample} IS NOT NULL AND ${t.failures} = 0 AND ${t.retryAt} IS NULL AND ${t.attemptId} IS NULL)`,
     ),
     check(
-      "storage_qualification_prior_check",
-      sql`${t.sample} IS NULL OR ${t.priorSample} IS NULL`,
+      "storage_qualification_over_check",
+      sql`${t.overLimit} IS NULL OR ${t.measuredAt} IS NOT NULL`,
     ),
   ],
 );

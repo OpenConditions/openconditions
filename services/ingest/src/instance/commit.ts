@@ -8,7 +8,6 @@ import {
   syncSourcesIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import { changedOnlyPacing, executionDigest } from "../acquisition/execution.js";
 import { movedApprovals, movedPolicies } from "../acquisition/plan.js";
 import {
   type Approval,
@@ -251,19 +250,6 @@ export async function commitPrepared(
       const feed = selection.reviewable.get(id)?.feed;
       if (approval.review === null || !feed) continue;
       const prior = previous.get(id);
-      if (prior && changedOnlyPacing(prior, feed)) {
-        // Move only the immediately preceding claim, including a spent or expired one.
-        // Neither the attempt nor its original measurement time changes on approval.
-        // An older one keeps its generation, so a feed resumed after a pause still gets a
-        // new trial. Its reader is the same, and a 304 would leave it nothing to decode.
-        await tx`UPDATE conditions.storage_qualification
-          SET execution=${approval.execution},
-              generation=CASE WHEN ${!approval.blocked} AND generation=${approval.generation - 1}
-                THEN ${approval.generation} ELSE generation END
-          WHERE source_id=${id} AND epoch=${approval.epoch}
-            AND role=${approval.delegated ? "heavy" : "primary"}
-            AND execution=${executionDigest(prior)}`;
-      }
       if (!feed.outputs) continue;
       const had = stored.approvals.get(id)?.review ? prior?.outputs : undefined;
       if (had?.every((output) => feed.outputs?.includes(output))) continue;

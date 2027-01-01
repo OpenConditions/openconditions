@@ -3,11 +3,10 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
 import {
   answerKeys,
-  executionDigest,
   readAs,
   readBy,
+  readingDigest,
   requestDigest,
-  scheduleKey,
 } from "../acquisition/execution.js";
 import {
   type EstimateContext,
@@ -19,6 +18,7 @@ import {
 } from "../capacity/estimate.js";
 import type { FeedMeasured, InstanceMeasured } from "../capacity/measured.js";
 import { trialLimits } from "../capacity/sizing.js";
+import type { Qualification } from "../capacity/trials.js";
 import { laneLayout } from "../importers/lanes.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { capacityLines } from "../ops/capacity-text.js";
@@ -55,85 +55,86 @@ const measured = (over: Partial<InstanceMeasured> = {}): InstanceMeasured => ({
   ...over,
 });
 const whole = flowFeed();
+/** What is known of the trials of a feed as it is read by `feed`. */
+const tried = (feed: CatalogFeed, over: Partial<Qualification>): Qualification => ({
+  reading: readingDigest(feed),
+  role: "primary",
+  generation: 1,
+  state: "qualified",
+  failures: 0,
+  unfinished: false,
+  ...over,
+});
 
 describe("what a feed takes to run", () => {
-  it("leaves a tick to renew high-volume measurements before the seven-day limit", () => {
-    const feed = repoFeed("fr-irve-charging");
+  it("refuses no schedule for being slow, since a measurement does not expire", () => {
+    const clean = measured({ feeds: new Map() });
+    const before = estimateCapacity([], new Map(), clean, ctx());
     const week = 7 * 86_400;
-    const clean = measured({ feeds: new Map() });
-    const before = estimateCapacity([], new Map(), clean, ctx());
-    const issues = (selected: CatalogFeed) =>
-      overCapacity(estimateCapacity([selected], new Map(), clean, ctx()), before, [selected]);
-    const all = (seconds: number) =>
-      withSettings(feed, {
-        ...DEFAULT_SETTINGS,
-        cadence: { main: seconds, status: seconds, tariffs: seconds },
-      });
-    for (const seconds of [8 * 86_400, week, week - 60]) {
-      expect(issues(all(seconds))).toMatchObject([
-        { feed: feed.id, message: expect.stringContaining("qualification") },
-      ]);
+    const schedules: Record<string, number>[] = [
+      { status: 2 * week },
+      { main: week, status: week, tariffs: week },
+    ];
+    for (const cadence of schedules) {
+      const slow = withSettings(repoFeed("fr-irve-charging"), { ...DEFAULT_SETTINGS, cadence });
+      expect(overCapacity(estimateCapacity([slow], new Map(), clean, ctx()), before)).toEqual([]);
     }
-    expect(issues(all(week - 3600))).toEqual([]);
-    expect(
-      issues(withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { tariffs: 8 * 86_400 } })),
-    ).toEqual([]);
-    // Only an answer about live status renews the measurement. Daily files cannot stand in for it.
-    const slow = (cadence: Record<string, number>) =>
-      issues(withSettings(feed, { ...DEFAULT_SETTINGS, cadence }));
-    for (const status of [8 * 86_400, week, week - 60]) {
-      expect(slow({ status })).toMatchObject([
-        {
-          feed: feed.id,
-          message: expect.stringContaining("qualification"),
-          remedy: expect.stringMatching(/interval of status at 601200 seconds or less/),
-        },
-      ]);
-    }
-    expect(slow({ status: week - 3600 })).toEqual([]);
-    expect(slow({ main: 8 * 86_400, tariffs: 8 * 86_400 })).toEqual([]);
-    expect(issues(repoFeed("at-9-vienna-parking"))).toEqual([]);
   });
 
-  it("counts every interval where nothing is kept between polls", () => {
-    const feed = { ...repoFeed("fr-irve-charging"), rawRetention: "none" as const };
-    const clean = measured({ feeds: new Map() });
-    const before = estimateCapacity([], new Map(), clean, ctx());
-    const issues = (selected: CatalogFeed) =>
-      overCapacity(estimateCapacity([selected], new Map(), clean, ctx()), before, [selected]);
-    const slow = { ...DEFAULT_SETTINGS, cadence: { tariffs: 8 * 86_400 } };
-    expect(issues(withSettings(feed, slow))).toMatchObject([
-      { feed: feed.id, remedy: expect.stringContaining("main, status, tariffs") },
-    ]);
-    expect(issues(feed)).toEqual([]);
-  });
-
-  it("keeps a spent trial across a pacing edit only for the same reader and owner", () => {
+  it("knows a trial by its reader, outputs and role, whatever its rate and approval", () => {
     const feed = flowFeed();
     const paced = withSettings(feed, { ...DEFAULT_SETTINGS, options: { perMinute: 10 } });
-    const prior: FeedMeasured = {
+    const retryAt = new Date("2027-01-01T12:00:00Z");
+    const prior = {
       ...MEASURED,
-      qualification: {
-        execution: executionDigest(feed),
-        schedule: scheduleKey(feed),
-        role: "primary",
-        generation: 1,
-        epoch: 0,
-        state: "failed",
-      },
+      qualification: tried(feed, { state: "failed", failures: 2, retryAt }),
     };
-    const decision = { epoch: 0, generation: 2, delegated: false };
-    const preview = (next = paced, approval = decision) =>
+    const preview = (next = paced, delegated = false) =>
       feedCost(next, feed, prior, ROWS, {
         ...ctx(),
-        approvals: new Map([[feed.id, approval]]),
-      }).qualification;
-    expect(preview()).toBe("failed");
-    expect(preview(readBy(paced, "replacement"))).toBe("required");
-    expect(preview({ ...paced, outputs: ["speeds"] })).toBe("required");
-    expect(preview(paced, { ...decision, delegated: true })).toBe("required");
-    expect(preview(paced, { ...decision, epoch: 1 })).toBe("required");
-    expect(preview(paced, { ...decision, generation: 3 })).toBe("required");
+        approvals: new Map([[feed.id, { delegated }]]),
+      });
+    expect(preview()).toMatchObject({
+      qualification: "failed",
+      retry: { failures: 2, after: retryAt.toISOString() },
+    });
+    for (const next of [
+      preview(readBy(paced, "replacement")),
+      preview({ ...paced, outputs: ["speeds"] }),
+      preview(paced, true),
+    ]) {
+      expect(next.qualification).toBe("required");
+      expect(next.retry).toBeUndefined();
+    }
+  });
+
+  it("shows what a measurement does not fit, with the trial that comes by itself", () => {
+    const feed = flowFeed();
+    const lines = (over: Partial<Qualification>) =>
+      capacityLines(
+        estimateCapacity(
+          [feed],
+          new Map([[feed.id, feed]]),
+          measured({
+            feeds: new Map([[feed.id, { ...MEASURED, qualification: tried(feed, over) }]]),
+          }),
+          ctx(),
+        ),
+        { feeds: true },
+      ).join("\n");
+    expect(
+      lines({ state: "failed", failures: 3, retryAt: new Date("2027-01-01T12:00:00Z") }),
+    ).toMatch(
+      /next trial +by itself after 2027-01-01T12:00:00\.000Z; 3 in a row ended without a measurement/,
+    );
+    const stopped = lines({
+      state: "over_limit",
+      overLimit: { limit: "downloadPerDay", allowed: 1e9, needs: 1.5e9, own: 1.5e9 },
+    });
+    expect(stopped).toMatch(/qualification +over limit/);
+    expect(stopped).toMatch(
+      /Worth knowing:\n {2}- nl-test-flow stands still: its trial measured 1\.5 GB.*500 MB more than the limit/,
+    );
   });
 
   it("plans a bounded large trial for the national IRVE files before receiving any bytes", () => {
@@ -156,21 +157,14 @@ describe("what a feed takes to run", () => {
         records: 5,
         derived: 0,
         series: [],
-        qualification: {
-          execution: executionDigest(feed),
-          schedule: scheduleKey(feed),
-          role: "primary",
-          generation: 1,
-          epoch: 0,
+        qualification: tried(feed, {
           state: "qualified",
           sample: {
             requestDigest: requestDigest(feed),
-            coldBytes: 152_100,
             growthBytes: 0,
             bytes: 152_100,
             wal: 100,
             outputs: 5,
-            cadenceSec: 600,
             durationMs: 2000,
             transfers: {
               commonBytes: 0,
@@ -197,7 +191,7 @@ describe("what a feed takes to run", () => {
               },
             },
           },
-        },
+        }),
       };
       const replacement = feedCost(readBy(edited, "replacement"), feed, history, ROWS, ctx());
       expect(replacement.qualification).toBe("required");
@@ -225,14 +219,9 @@ describe("what a feed takes to run", () => {
       });
       const prior: FeedMeasured = {
         ...MEASURED,
-        qualification: {
-          execution: executionDigest(feed),
-          schedule: scheduleKey(feed),
-          role: "primary",
-          generation: 1,
-          epoch: 0,
+        qualification: tried(feed, {
           state: "failed",
-        },
+        }),
       };
       expect(feedCost(changed, feed, prior, ROWS, ctx()).qualification).toBe("required");
     },
@@ -426,7 +415,7 @@ it("uses the reviewed multipart and generation envelopes, intersecting tighter f
   expect(trialLimits(flowFeed())).toEqual({ requests: 512, bytes: 536870912, deadlineSec: 300 });
 });
 
-it("prices a six-hour reference separately from the five-minute poll and retains measured peaks across 304s", () => {
+it("prices a six-hour reference separately from the five-minute poll, by the trial where the last polls saw no body", () => {
   const feed = repoFeed("fi-fintraffic-flow");
   const transfers = {
     commonBytes: 100,
@@ -440,31 +429,25 @@ it("prices a six-hour reference separately from the five-minute poll and retains
     requests: { low: 1, mean: 1, high: 1 },
     receivedBytes: { low: 0, mean: 0, high: 0 },
     walBytes: { low: 20, mean: 20, high: 20 },
-    qualification: {
-      execution: executionDigest(feed),
-      schedule: scheduleKey(feed),
-      role: "primary",
-      generation: 1,
-      epoch: 0,
+    qualification: tried(feed, {
       state: "qualified",
       sample: {
         requestDigest: requestDigest(feed),
-        coldBytes: 1000,
         growthBytes: 0,
         bytes: 1000,
         wal: 100,
         outputs: 1,
-        cadenceSec: 300,
         durationMs: 2000,
         transfers,
       },
-    },
+    }),
   };
   const cost = feedCost(feed, feed, measure, ROWS, ctx({ deviceWriteFactor: 2 }));
   expect(cost.downloadPerDay).toMatchObject({ low: 0, high: 100 * 288 + 900 * 4 });
-  expect(cost.requestsPerDay).toMatchObject({ low: 288, high: 2 * 288 + 4 });
+  // What the last polls do say replaces what the trial took.
+  expect(cost.requestsPerDay).toMatchObject({ low: 288, high: 288 + 4 });
   expect(cost.recoveryBytes.expected).toBe(1000);
-  expect(cost.deviceWritesPerDay.high).toBe(2 * 100 * 288);
+  expect(cost.deviceWritesPerDay.high).toBe(2 * 20 * 288);
 });
 
 it("still prices the daily files of a feed whose last trial failed, and not those of another account", () => {
@@ -478,16 +461,15 @@ it("still prices the daily files of a feed whose last trial failed, and not thos
     records: 5,
     derived: 0,
     series: [],
-    qualification: {
-      execution: executionDigest(feed),
-      schedule: scheduleKey(feed),
-      role: "primary",
-      generation: 1,
-      epoch: 0,
+    qualification: tried(feed, {
       state: "failed",
-      evidence: {
+      sample: {
+        growthBytes: 0,
+        bytes: 111_000,
+        wal: 100,
+        outputs: 5,
+        durationMs: 2000,
         requestDigest: requestDigest(feed),
-        coldBytes: 111_000,
         transfers: {
           commonBytes: 0,
           commonRequests: 0,
@@ -498,7 +480,7 @@ it("still prices the daily files of a feed whose last trial failed, and not thos
           },
         },
       },
-    },
+    }),
   };
   const cost = feedCost(feed, feed, history, ROWS, ctx());
   expect(cost.qualification).toBe("failed");

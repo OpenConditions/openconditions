@@ -3,28 +3,27 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import {
   answerKeys,
-  changedOnlyPacing,
-  executionDigest,
+  readingDigest,
   requestDigest,
   scheduleKey,
   scheduleOf,
 } from "../acquisition/execution.js";
 import { factsOf, slotOf } from "../domains.js";
 import { type LaneLayout, laneOf } from "../importers/lanes.js";
-import { confirmationSec, confirmingRoles } from "../pipeline/confirmation.js";
 import { partCadence } from "../pipeline/roles.js";
-import { dataRoles } from "../pipeline/run-types.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } from "./measured.js";
+import { type OverLimit, trialOver } from "./over-limit.js";
 import { recurringCosts } from "./recurring.js";
 import {
+  coldBytes,
   largeSource,
   MAX_FRONTIER_AGE_SEC,
   maintenanceOf,
   trialLimits,
   workingSet,
 } from "./sizing.js";
-import { QUALIFICATION_DAYS } from "./telemetry.js";
+import { isMeasured, type QualificationState } from "./trials.js";
 
 /**
  * What a selection takes to run, as far as it can be told without asking
@@ -67,7 +66,12 @@ type Dimension = (typeof DIMENSIONS)[number];
 
 export interface FeedCost extends Record<Dimension, Amount> {
   id: string;
-  qualification?: "required" | "running" | "failed" | "qualified";
+  /** How far the trial is that measures a high-volume feed; absent for any other. */
+  qualification?: QualificationState;
+  /** The trials in a row that ended without a measurement, and when the next may begin. */
+  retry?: { failures: number; after?: string };
+  /** What its measurement does not fit, while that keeps it from polling. */
+  overLimit?: OverLimit;
   cpuMs: Amount;
   bytesPerOutput: Amount;
   recoveryBytes: Amount;
@@ -147,8 +151,9 @@ interface CapacityWarning {
    * is, so nobody can say. `over_budget`: `feed` may ask more than its publisher
    * allows. `beyond_area`: `feed` is fetched whole, however small the area.
    * `no_limit`: `limit` is not declared, and nothing stops the instance before it has to.
+   * `stopped`: `feed` was measured, does not fit `limit` and polls no more until it does.
    */
-  code: "may_exceed" | "unknown" | "over_budget" | "beyond_area" | "no_limit";
+  code: "may_exceed" | "unknown" | "over_budget" | "beyond_area" | "no_limit" | "stopped";
   limit?: MeasuredLimit;
   feed?: string;
   message: string;
@@ -171,7 +176,7 @@ export interface EstimateContext {
   capacity: Capacity;
   /** Days the hourly summaries are kept. */
   hourlyDays: number;
-  approvals?: ReadonlyMap<string, { generation: number; epoch: number; delegated: boolean }>;
+  approvals?: ReadonlyMap<string, { delegated: boolean }>;
 }
 
 const pollsPerDay = (feed: CatalogFeed) => DAY_SEC / scheduleOf(feed).cadenceSec;
@@ -350,27 +355,20 @@ export function feedCost(
     !!measured?.qualification;
   const prior = measured?.qualification;
   const approval = ctx.approvals?.get(feed.id);
-  // A rate edit moves the existing claim forward exactly one generation at commit.
-  const paced = prior && now && changedOnlyPacing(now, feed) ? now : undefined;
   const trial =
     prior &&
-    prior.execution === executionDigest(paced ?? feed) &&
-    (!approval ||
-      (approval.generation === prior.generation + (paced ? 1 : 0) &&
-        approval.epoch === prior.epoch &&
-        prior.role === (approval.delegated ? "heavy" : "primary")))
+    prior.reading === readingDigest(feed) &&
+    (!approval || prior.role === (approval.delegated ? "heavy" : "primary"))
       ? prior
       : undefined;
-  const sample = trial?.sample;
-  // A new reader can use prior transfer sizes without inheriting qualification.
+  const sample = trial && isMeasured(trial) ? trial.sample : undefined;
+  // A new reader can go by what the same requests transferred before, but was not measured itself.
   // A changed request has no measured range until the new endpoint answers.
   const requests = requestDigest(feed);
-  const last = prior?.sample ?? prior?.evidence;
-  const known = last?.requestDigest === requests ? last.transfers : undefined;
+  const known = prior?.sample?.requestDigest === requests ? prior.sample.transfers : undefined;
   const changed =
     !known &&
     ((now && requestDigest(now) !== requests) ||
-      (prior?.sample && prior.sample.requestDigest !== requests) ||
       Object.entries(measured?.byRole ?? {}).some(
         ([role, part]) => answerKeys(feed)[role] !== part.key,
       ));
@@ -427,15 +425,24 @@ export function feedCost(
     large,
     expands: expandsSelection(feed, now),
     ...(polled && large ? { qualification: trial?.state ?? "required" } : {}),
+    ...(trial && trial.failures > 0
+      ? {
+          retry: {
+            failures: trial.failures,
+            ...(trial.retryAt ? { after: trial.retryAt.toISOString() } : {}),
+          },
+        }
+      : {}),
+    ...(trial?.overLimit ? { overLimit: trial.overLimit } : {}),
     cpuMs: point(costs.cpuMs),
     cpuMsPerDay: point(costs.cpuMs === undefined ? undefined : costs.cpuMs * pollsPerDay(feed)),
     peakMemoryBytes: point(costs.peakMemoryBytes),
     // A grant is not evidence that a peer downloaded anything.
     peerEgressPerDay: UNKNOWN,
     bytesPerOutput: point(
-      sample && sample.outputs > 0 ? sample.coldBytes / sample.outputs : undefined,
+      sample && sample.outputs > 0 ? coldBytes(sample) / sample.outputs : undefined,
     ),
-    recoveryBytes: sample ? { low: 0, expected: sample.coldBytes, basis: "measured" } : UNKNOWN,
+    recoveryBytes: sample ? { low: 0, expected: coldBytes(sample), basis: "measured" } : UNKNOWN,
     ageSec: took
       ? {
           low: 0,
@@ -656,18 +663,8 @@ export interface OverCapacity {
   remedy: string;
 }
 
-// Slow feeds tick hourly. A tick exactly at expiry cannot reliably renew the measurement.
-const LAST_RENEWAL_SEC = (QUALIFICATION_DAYS * 24 - 1) * 3600;
-
-/**
- * Check increased load against declared limits and the affected schedules
- * against the lifetime of a high-volume qualification.
- */
-export function overCapacity(
-  after: CapacityPreview,
-  before: CapacityPreview,
-  concerned: readonly CatalogFeed[] = [],
-): OverCapacity[] {
+/** Checks increased load against the declared limits. */
+export function overCapacity(after: CapacityPreview, before: CapacityPreview): OverCapacity[] {
   const prior = new Map(
     measuresOf({ ...before, limits: after.limits }).map(({ what, total }) => [what, total]),
   );
@@ -688,19 +685,6 @@ export function overCapacity(
         : [];
     },
   );
-  const trials = new Set(after.feeds.filter((feed) => feed.qualification).map((feed) => feed.id));
-  for (const feed of concerned) {
-    if (!trials.has(feed.id) || confirmationSec(feed) <= LAST_RENEWAL_SEC) continue;
-    const endpoints =
-      feed.rawRetention === "none"
-        ? dataRoles(feed).join(", ")
-        : confirmingRoles(feed).join(" or ");
-    found.push({
-      feed: feed.id,
-      message: `${feed.id} has no scheduled poll that can renew its storage qualification before it expires after ${QUALIFICATION_DAYS} days`,
-      remedy: `keep the interval of ${endpoints} at ${LAST_RENEWAL_SEC} seconds or less within the publisher's limits, or pause the feed`,
-    });
-  }
   const { databaseBytes: size } = after.limits;
   const room = size === undefined ? undefined : size - reserveOf(after.limits);
   if (
@@ -821,5 +805,17 @@ function warningsOf(preview: CapacityPreview): CapacityWarning[] {
           },
         ]
       : [];
-  return [...tight, ...overBudget, ...beyond, ...undeclared];
+  const stopped = preview.feeds.flatMap(({ id, overLimit }): CapacityWarning[] =>
+    overLimit
+      ? [
+          {
+            code: "stopped",
+            feed: id,
+            limit: overLimit.limit,
+            message: `${id} stands still: ${trialOver(overLimit)}`,
+          },
+        ]
+      : [],
+  );
+  return [...stopped, ...tight, ...overBudget, ...beyond, ...undeclared];
 }

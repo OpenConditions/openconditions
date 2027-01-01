@@ -10,6 +10,8 @@ import { estimateCapacity } from "../capacity/estimate.js";
 import { readMeasured, readPollCosts } from "../capacity/measured.js";
 import { pollSpace } from "../capacity/poll.js";
 import { recurringCosts } from "../capacity/recurring.js";
+import { coldBytes } from "../capacity/sizing.js";
+import { qualifications } from "../capacity/trials.js";
 import { laneLayout } from "../importers/lanes.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { capacityLines } from "../ops/capacity-text.js";
@@ -85,10 +87,12 @@ async function claim(
       await space.release();
     }
   };
-  return { publish, spent, receive, space };
+  return { publish, spent, receive, space, permit };
 }
 
-it("blocks a genuinely unexpected large decode and keeps its claim across retries", async () => {
+const trialOf = async (id: string) => (await qualifications(db.sql, [id])).get(id);
+
+it("holds back a genuinely unexpected large decode and measures it with the next poll", async () => {
   const ordinary = repoFeed("fi-digitraffic-events");
   const poll = await claim(ordinary, 100);
   try {
@@ -99,44 +103,80 @@ it("blocks a genuinely unexpected large decode and keeps its claim across retrie
     await poll.space.release();
     await endAttempts(db.sql, ordinary.id);
   }
-  expect(await db.sql`SELECT sample FROM conditions.storage_qualification`).toEqual([
-    { sample: null },
-  ]);
-  await expect(claim(ordinary, 100)).rejects.toThrow("qualification failed");
+  // Its next poll is a trial with the bounds of one, and needs nobody to allow it.
+  expect(await trialOf(ordinary.id)).toMatchObject({ state: "required", failures: 0 });
+  const next = await claim(ordinary, 100);
+  expect(next.space).toMatchObject({ trial: true, limits: { requests: 512 } });
+  await next.publish();
+  expect(await trialOf(ordinary.id)).toMatchObject({ state: "qualified" });
 });
 
-it("refuses a bare 304 as a new reader's qualification even with compatible transfer evidence", async () => {
+it("takes no bare 304 for the measurement of a new reader, and asks for a body the next time", async () => {
   const feed = flowFeed();
   await (await claim(feed, 60)).publish();
-  const changed = await claim(readBy(feed, "replacement"), 0);
-  expect(changed.spent.storage!.forceBody).toBe(false);
-  await expect(changed.publish("validated_unchanged")).rejects.toThrow(
-    "complete, measured publication",
-  );
-  await expect(claim(readBy(feed, "replacement"), 60)).rejects.toThrow("qualification failed");
+  const reader = readBy(feed, "replacement");
+  const first = await claim(reader, 0);
+  // Another reader has to decode what it holds, so it may hear that nothing changed.
+  expect(first.spent.storage!.forceBody).toBe(false);
+  await first.publish("validated_unchanged");
+  expect(await trialOf(FLOW)).toMatchObject({ state: "failed", failures: 1, unfinished: false });
+  await db.sql`UPDATE conditions.storage_qualification SET retry_at = now()`;
+  const next = await claim(reader, 60);
+  expect(next.spent.storage!.forceBody).toBe(true);
+  await next.publish();
+  expect(await trialOf(FLOW)).toMatchObject({ state: "qualified", failures: 0 });
 });
 
-it("prices an approved faster schedule before its next poll and when admitting another feed", async () => {
+it("prices a feed at its approved intervals before its next poll, and counts the others as they are", async () => {
   const feed = repoFeed("fr-irve-charging");
   const slower = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 900 } });
   await syncSources(db.sql, [slower]);
-  // 96 polls at 1,200 bytes fit the daily allowance. 144 do not.
-  await (await claim(slower, 1200)).publish();
-  // Only the qualification still has the peak after the history window closes.
-  await db.sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  // 96 polls at 1,000 bytes leave room for another 48,000 bytes a day.
+  await (await claim(slower, 1000)).publish();
+  const other = (id: string) => {
+    const main = { ...flowFeed().endpoints["main"]!, cadenceSec: 3600 };
+    return { ...flowFeed(), id, cadenceSec: 3600, endpoints: { main } };
+  };
+  await (await claim(other("nl-small-flow"), 1900)).publish();
+  // Asked for every ten minutes it takes half as much again, and the same flow no longer fits.
   await syncSources(db.sql, [feed]);
   await approveFeed(db.sql, feed);
-  await expect(claim(repoFeed("fi-digitraffic-events"), 1)).rejects.toThrow("daily budget");
-  await expect(claim(feed, 1)).rejects.toThrow("daily budget");
-  expect(
-    await db.sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
-  ).toHaveLength(1);
+  await expect((await claim(other("nl-next-flow"), 1900)).publish()).rejects.toThrow(
+    /more than the limit of 144 kB/,
+  );
 });
 
-it("charges ordinary requests and retries once before qualifying a second feed, and releases paused work", async () => {
+it("never stops closures for what another feed takes, and holds that feed alone", async () => {
   const { sql } = db;
-  const ordinary = repoFeed("fi-digitraffic-events");
-  const poll = await claim(ordinary, 80);
+  const events = repoFeed("fi-digitraffic-events");
+  const parking = repoFeed("lu-cita-parking");
+  const flow = flowFeed();
+  await syncSources(sql, [events, parking, flow]);
+  for (const src of [events, parking, flow]) await (await claim(src, 30)).publish();
+  // One answer a thousand times as large as usual, two hours ago.
+  await sql`UPDATE conditions.source_poll_attempt
+    SET received_bytes = 200_000, attempted_at = now() - interval '2 hours' WHERE source = ${FLOW}`;
+  await expect(claim(flow, 60)).rejects.toThrow(
+    /last 24 hours took 200 kB of downloads, and the limit is 144 kB/,
+  );
+  await endAttempts(sql, FLOW);
+  // Neither the warnings nor the small feed beside it pay for that.
+  await (await claim(events, 60)).publish();
+  await (await claim(parking, 60)).publish();
+  // It counts for a day, and not as if every poll had brought as much.
+  await sql`UPDATE conditions.source_poll_attempt
+    SET attempted_at = attempted_at - interval '23 hours' WHERE source = ${FLOW}`;
+  await (await claim(flow, 60)).publish();
+  // Closures go on even where they alone are past the limit.
+  await sql`UPDATE conditions.source_poll_attempt SET received_bytes = 500_000 WHERE source = ${events.id}`;
+  await (await claim(events, 60)).publish();
+});
+
+it("charges ordinary requests and retries once before measuring a second feed, and releases paused work", async () => {
+  const { sql } = db;
+  const ordinary = repoFeed("lu-cita-parking");
+  await syncSources(sql, [ordinary]);
+  const poll = await claim(ordinary, 260);
   poll.receive(20);
   poll.receive(20);
   await poll.publish();
@@ -144,31 +184,43 @@ it("charges ordinary requests and retries once before qualifying a second feed, 
   expect(prior.requests?.high).toBe(3);
   expect(recurringCosts(ordinary.cadenceSec, prior).downloads?.high).toBe(86400);
   expect(await sql`SELECT 1 FROM conditions.storage_qualification`).toHaveLength(0);
-  await expect((await claim(flowFeed(), 60)).publish()).rejects.toThrow("daily budget");
-  expect(
-    await sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
-  ).toHaveLength(0);
-  // Only the 60 bytes actually transferred by the failed trial are still due. The ordinary poll fits.
-  await (await claim(ordinary, 120)).publish();
+  const measured = await claim(flowFeed(), 60);
+  await expect(measured.publish()).rejects.toThrow(
+    "its trial measured 86.4 kB of downloads a day. With everything else that makes 173 kB, 28.8 kB more than the limit of 144 kB",
+  );
+  expect(await trialOf(FLOW)).toMatchObject({ state: "over_limit", failures: 0 });
+  // It stands still without another request, and the ordinary feed goes on.
+  await expect(claim(flowFeed(), 60)).rejects.toThrow("its trial measured");
+  await endAttempts(sql, FLOW);
+  await (await claim(ordinary, 300)).publish();
+  // Once something else makes room it goes on by what it measured, without another trial.
   await sql`UPDATE conditions.source_approval SET blocked='paused' WHERE source_id=${ordinary.id}`;
-  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
-  await (await claim(flowFeed(), 60)).publish();
-  expect(
-    await sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
-  ).toHaveLength(1);
+  const next = await claim(flowFeed(), 60);
+  expect(next.space.trial).toBe(false);
+  await next.publish();
+  expect(await trialOf(FLOW)).toMatchObject({ state: "qualified" });
 });
 
-it("allows only one role to qualify when the remaining budget fits either trial", async () => {
+it("does not count a feed that stands still at a limit against the next one", async () => {
+  const large = { ...flowFeed(), id: "nl-large-flow" };
+  await expect((await claim(large, 5000)).publish()).rejects.toThrow("more than the limit");
+  await (await claim(flowFeed(), 60)).publish();
+  expect([(await trialOf(large.id))?.state, (await trialOf(FLOW))?.state]).toEqual([
+    "over_limit",
+    "qualified",
+  ]);
+});
+
+it("lets only one role in when what is left of a limit fits either trial", async () => {
   const first = await claim(flowFeed(), 60);
   const second = await claim({ ...flowFeed(), id: "nl-other-flow" }, 60, "heavy");
   const results = await Promise.allSettled([first.publish(), second.publish()]);
   expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
   expect(results.find((result) => result.status === "rejected")?.reason.message).toMatch(
-    /daily budget/,
+    /more than the limit/,
   );
-  expect(
-    await db.sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
-  ).toHaveLength(1);
+  const states = [await trialOf(FLOW), await trialOf("nl-other-flow")].map((t) => t?.state);
+  expect(states.sort()).toEqual(["over_limit", "qualified"]);
   expect(await db.sql`SELECT 1 FROM conditions.storage_reservation`).toHaveLength(0);
 });
 
@@ -182,31 +234,29 @@ it("keeps the cold transfer for recovery but charges a station table at its own 
   const usage = (await readPollCosts(db.sql, [feed.id])).get(feed.id)!;
   expect(usage.receivedBytes?.high).toBe(1000);
   expect(recurringCosts(feed.cadenceSec, usage).downloads?.high).toBe(32400);
-  expect(
-    await db.sql`SELECT sample->>'coldBytes' AS bytes FROM conditions.storage_qualification`,
-  ).toEqual([{ bytes: "1000" }]);
+  expect(coldBytes((await trialOf(feed.id))!.sample!)).toBe(1000);
 });
 
 it("counts failed, partial and held work including rolled-back WAL, and ages it out", async () => {
   const { sql } = db;
-  const ordinary = repoFeed("fi-digitraffic-events");
+  const ordinary = repoFeed("lu-cita-parking");
+  await syncSources(sql, [ordinary]);
   await approveFeed(sql, ordinary);
   await sql`INSERT INTO conditions.source_poll_attempt
       (source,attempted_at,outcome,network_validated,cadence_sec,requests,received_bytes,wal_bytes)
-    VALUES (${ordinary.id},now(),'held',false,120,0,0,null),
-           (${ordinary.id},now(),'held',false,120,2,100,501),
-           (${ordinary.id},now(),'partial',true,120,2,110,502),
-           (${ordinary.id},now(),'failed',false,120,3,120,500)`;
+    VALUES (${ordinary.id},now(),'held',false,300,0,0,null),
+           (${ordinary.id},now(),'held',false,300,2,200,501),
+           (${ordinary.id},now(),'partial',true,300,2,210,502),
+           (${ordinary.id},now(),'failed',false,300,3,220,500)`;
   const costs = async () => (await readPollCosts(sql, [ordinary.id])).get(ordinary.id)!;
   expect(await costs()).toMatchObject({
     polls: 3,
-    receivedBytes: { high: 120 },
+    receivedBytes: { high: 220 },
     walBytes: { high: 502 },
   });
-  await expect((await claim(flowFeed(), 60)).publish()).rejects.toThrow("daily budget");
+  await expect((await claim(flowFeed(), 60)).publish()).rejects.toThrow("more than the limit");
   await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${ordinary.id}`;
   expect((await costs()).polls).toBe(0);
-  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
   await (await claim(flowFeed(), 60)).publish();
 });
 
@@ -229,105 +279,46 @@ it("reprices IRVE once per endpoint in preview and admission through both change
   expect(faster.totals.requestsPerDay.high).toBe(146);
   expect(faster.totals.downloadPerDay.high).toBe(254_000);
   expect(capacityLines(faster, { feeds: true }).join("\n")).toContain("254 kB");
-  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"downloadPerDay":254000}'`;
   await syncSources(sql, [feed]);
+  await approveFeed(sql, feed);
   await (await claim(feed, { status: 0 })).publish("validated_unchanged");
   expect((await preview(feed, daily)).totals.downloadPerDay.high).toBe(111_000);
-  await syncSources(sql, [daily]);
-  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"downloadPerDay":111000}'`;
-  await (await claim(daily, bodies)).publish();
+  // The history may close: the trial still knows what each file takes.
   await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
   expect((await preview(daily, feed)).totals.downloadPerDay.high).toBe(254_000);
-  await (await claim(daily, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
-  await syncSources(sql, [feed]);
-  await expect(claim(feed, { status: 0 })).rejects.toThrow("daily budget");
 });
 
-it("replaces only the moved endpoint's peak and still charges both retained bodies after pruning", async () => {
-  const { sql } = db;
-  const feed = repoFeed("fr-irve-charging");
-  const status = { ...feed.endpoints["status"]!, url: "https://example.org/status" };
-  const moved = { ...feed, endpoints: { ...feed.endpoints, status } };
-  await (await claim(feed, { main: 10_000, status: 800, tariffs: 2500 })).publish();
-  await sql`UPDATE conditions.source_approval SET epoch=epoch+1 WHERE source_id=${feed.id}`;
-  // The new status fits at 144 x 100 plus both daily files. Its predecessor would not.
-  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"downloadPerDay":26900}'`;
-  await (await claim(moved, { status: 100 })).publish();
-  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
-  await (await claim(moved, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
-  const larger = await claim(moved, { main: 10_001, status: 0, tariffs: 0 });
-  await expect(larger.publish()).rejects.toThrow("daily budget");
-});
-
-it("prices retained daily files after a failed trial, in the preview and in admission, but never another account's", async () => {
-  const { sql } = db;
-  const feed = repoFeed("fr-irve-charging");
-  const limit = (downloadPerDay: number) =>
-    sql`UPDATE conditions.instance_state SET capacity=${sql.json({ databaseBytes: 100_000_000_000, downloadPerDay })}`;
-  const preview = async (src: CatalogFeed) =>
-    estimateCapacity([src], new Map([[feed.id, src]]), await readMeasured(sql, [feed.id]), {
-      registry: productionRegistry(),
-      lanes: laneLayout(2048),
-      capacity: { downloadPerDay: 200_000 },
-      hourlyDays: 35,
-    });
-  const aged = () =>
-    sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
-  await limit(254_000);
-  await (await claim(feed, { main: 100_000, status: 1000, tariffs: 10_000 })).publish();
-  const broken = readBy(feed, "broken");
-  await expect((await claim(broken, {})).publish("validated_unchanged")).rejects.toThrow(
-    "complete, measured publication",
-  );
-  await aged();
-  // The trial is spent and the history gone. The daily files cost what they did.
-  expect((await preview(broken)).feeds).toMatchObject([
-    { qualification: "failed", downloadPerDay: { high: 254_000, basis: "measured" } },
-  ]);
-  const corrected = readBy(feed, "corrected");
-  await (await claim(corrected, { status: 1000 })).publish();
-  await aged();
-  await (await claim(corrected, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
-  const standing = await preview(corrected);
-  expect(standing.totals.downloadPerDay.high).toBe(254_000);
-  expect(standing.warnings).toContainEqual(
-    expect.objectContaining({ code: "may_exceed", limit: "downloadPerDay" }),
-  );
-  // Between the price of status alone and that of all three files.
-  await limit(200_000);
-  await expect(claim(corrected, { status: 0 })).rejects.toThrow("daily budget");
-  await endAttempts(sql, feed.id);
-
-  const other = readAs(feed, { publisher: 2 });
-  await (await claim(other, { main: 300, status: 50, tariffs: 100 })).publish();
-  await aged();
-  expect((await preview(other)).totals.downloadPerDay.high).toBe(7600);
-});
-
-it("keeps the peaks of an expired measurement for the next trial", async () => {
+it("keeps what each endpoint takes through a new reader and a moved one, but never another account's", async () => {
   const { sql } = db;
   const feed = repoFeed("fr-irve-charging");
   await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000}'`;
+  const bytesOf = async () =>
+    Object.fromEntries(
+      Object.entries((await trialOf(feed.id))!.sample!.transfers.byRole).map(([role, part]) => [
+        role,
+        part.bytes,
+      ]),
+    );
+  const aged = () =>
+    sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
   await (await claim(feed, { main: 100_000, status: 1000, tariffs: 10_000 })).publish();
-  await sql`UPDATE conditions.storage_qualification SET measured_at=now()-interval '8 days'`;
-  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
-  await expect(claim(feed, { status: 1000 })).rejects.toThrow("qualification failed, expired");
-  await endAttempts(sql, feed.id);
-  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${feed.id}`;
-  await (await claim(feed, { status: 1000 })).publish();
-  expect(
-    await sql`SELECT sample->'coldBytes' AS cold, sample->'transfers'->'byRole' AS roles,
-      prior_sample FROM conditions.storage_qualification`,
-  ).toMatchObject([
-    {
-      cold: 111_000,
-      roles: { main: { bytes: 100_000 }, status: { bytes: 1000 }, tariffs: { bytes: 10_000 } },
-      prior_sample: null,
-    },
-  ]);
+  await aged();
+  // A new reader decodes both daily files from memory.
+  const corrected = readBy(feed, "corrected");
+  await (await claim(corrected, { status: 900 })).publish();
+  expect(await bytesOf()).toEqual({ main: 100_000, status: 900, tariffs: 10_000 });
+  const status = { ...feed.endpoints["status"]!, url: "https://example.org/status" };
+  const moved = { ...feed, endpoints: { ...feed.endpoints, status } };
+  await aged();
+  await (await claim(moved, { status: 100 })).publish();
+  expect(await bytesOf()).toEqual({ main: 100_000, status: 100, tariffs: 10_000 });
+  await (
+    await claim(readAs(feed, { publisher: 2 }), { main: 300, status: 50, tariffs: 100 })
+  ).publish();
+  expect(await bytesOf()).toEqual({ main: 300, status: 50, tariffs: 100 });
 });
 
-it("keeps what a failed first trial transferred for the reader that decodes it from memory", async () => {
+it("counts what a failed first trial fetched for the reader that decodes it from memory", async () => {
   const { sql } = db;
   const feed = repoFeed("fr-irve-charging");
   await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000}'`;
@@ -336,27 +327,17 @@ it("keeps what a failed first trial transferred for the reader that decodes it f
     status: 1000,
     tariffs: 10_000,
   });
-  await expect(first.publish("validated_unchanged")).rejects.toThrow("complete");
-  const corrected = readBy(feed, "corrected");
-  await (await claim(corrected, { status: 1000 })).publish();
-  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
-  await (await claim(corrected, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
-  const measured = (await readMeasured(sql, [feed.id])).feeds.get(feed.id)!;
-  expect(
-    recurringCosts(
-      feed.cadenceSec,
-      measured,
-      measured.qualification!.sample,
-      measured.qualification!.schedule,
-    ).downloads?.high,
-  ).toBe(254_000);
+  await first.publish("validated_unchanged");
+  await (await claim(readBy(feed, "corrected"), { status: 1000 })).publish();
+  const { transfers } = (await trialOf(feed.id))!.sample!;
+  expect(coldBytes({ transfers })).toBe(111_000);
 });
 
-it("keeps an unknown transfer from passing a download limit despite earlier measured peaks", async () => {
+it("holds only the feed whose transfers nobody counts while a download limit is declared", async () => {
   const feed = repoFeed("fr-irve-charging");
-  await (await claim(feed, { main: 10_000, status: 100, tariffs: 2500 })).publish();
-  const next = await claim(feed, { status: 0 });
+  const next = await claim(feed, { main: 100, status: 10, tariffs: 25 });
   next.spent.unmeasured = true;
-  await expect(next.publish()).rejects.toThrow("transfer telemetry is missing");
-  await expect(claim(feed, { status: 0 })).rejects.toThrow("transfer telemetry is missing");
+  await next.publish();
+  await expect(claim(feed, { status: 0 })).rejects.toThrow("cannot be checked: the client");
+  await (await claim(repoFeed("lu-cita-parking"), 10)).publish();
 });

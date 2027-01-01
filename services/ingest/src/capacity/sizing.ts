@@ -63,32 +63,21 @@ export function workingSet(input: number, wal = 0) {
   return { stageBytes, walBytes, growthBytes, total: stageBytes + walBytes + growthBytes };
 }
 
+/** What the poll that measured a feed took. Later ones are in the poll history. */
 export interface TrialSample {
-  /** Which requests, including the provider accounts, the transfer peaks came from. */
+  /** Which requests, including the provider accounts, the transfers came from. */
   requestDigest: string;
+  /** What each endpoint sent with a body, also where this poll had it from an earlier one. */
   transfers: Transfers;
-  coldBytes: number;
   growthBytes: number;
   bytes: number;
   wal: number;
   outputs: number;
-  cadenceSec: number;
   durationMs: number;
   cpuMs?: number;
   peakMemoryBytes?: number;
 }
 
-/** What of a measurement outlives its reader and its seven days: what the same requests transferred. */
-export type TransferEvidence = Pick<TrialSample, "requestDigest" | "transfers" | "coldBytes">;
-
-export interface Qualification {
-  generation: number;
-  epoch: number;
-  execution: string;
-  schedule: string;
-  role: string;
-  state: "failed" | "running" | "qualified";
-  sample?: TrialSample;
-  /** In place of a sample, from the last one there was. It qualifies nothing. */
-  evidence?: TransferEvidence;
-}
+/** What a start with nothing has to fetch. */
+export const coldBytes = ({ transfers }: Pick<TrialSample, "transfers">): number =>
+  Object.values(transfers.byRole).reduce((sum, { bytes }) => sum + bytes, transfers.commonBytes);

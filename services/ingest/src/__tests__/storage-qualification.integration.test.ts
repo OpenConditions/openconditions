@@ -7,6 +7,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { largestPoll, readMeasured } from "../capacity/measured.js";
+import { counters } from "../capacity/telemetry.js";
 import { catalogueSources } from "../sources.js";
 import { testPlan } from "./helpers/catalog.js";
 import { FLOW, flowFeed, flowPoller, type Site } from "./helpers/flow-poll.js";
@@ -45,7 +46,7 @@ it("holds an approved high-volume feed without a database budget, then qualifies
     state: "qualified",
     sample: { bytes: expect.any(Number), wal: expect.any(Number) },
   });
-  expect(await largestPoll(sql, FLOW)).toBeGreaterThan(0);
+  expect((await largestPoll(sql, FLOW)).bytes).toBeGreaterThan(0);
   expect((await poll(at(4), sites)).count).toBeGreaterThan(0);
   await sql`INSERT INTO conditions.observation_rollup_progress (period,finalized_before)
     VALUES ('hourly',now()-interval '2 days')`;
@@ -53,19 +54,20 @@ it("holds an approved high-volume feed without a database budget, then qualifies
   expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
 
-it("holds an already qualified feed when a new budget cannot be verified", async () => {
+it("holds a measured feed where a new limit cannot be checked or what it took does not fit", async () => {
   const { sql } = db;
   const poll = await start();
   expect((await poll(at(0), sites)).count).toBeGreaterThan(0);
-  await sql`UPDATE conditions.storage_qualification SET sample=sample-'cpuMs'-'peakMemoryBytes'`;
+  const counted = (await counters()).us !== undefined;
   for (const [limit, reason] of [
-    ["cpuMsPerDay", "CPU"],
-    ["peakMemoryBytes", "memory"],
-    ["deviceWritesPerDay", "device factor"],
-    ["databaseWritesPerDay", "WAL"],
+    ["cpuMsPerDay", counted ? "of CPU time" : "cannot read the CPU counter"],
+    ["peakMemoryBytes", counted ? "peak memory" : "cannot read the memory peak"],
+    ["deviceWritesPerDay", "no device factor is declared"],
+    ["databaseWritesPerDay", "of database writes, and the limit is 1 B"],
   ] as const) {
     await sql`UPDATE conditions.instance_state SET capacity=jsonb_build_object('databaseBytes',100000000000,${limit}::text,1)`;
-    expect((await poll(at(2), sites)).error).toContain(reason);
+    const again = await start();
+    expect((await again(at(2), sites)).error).toContain(reason);
   }
   await sql`INSERT INTO conditions.federation_grant
     (audience,source_id,selection,selection_hash,since_version,rights_digest,epoch,issued_at,expires_at)
@@ -86,67 +88,39 @@ it("does not spend its trial when the declared peak cannot fit", async () => {
   expect((await poll(at(2), sites)).count).toBeGreaterThan(0);
 }, 30000);
 
-it("does not turn a failed trial or stale evidence into continuous polling after restart", async () => {
+it("repeats a trial without a measurement later, by itself and after a restart", async () => {
   const { sql } = db;
   const poll = await start();
   await poll(at(0), []);
+  expect((await facts())?.qualification).toMatchObject({ state: "failed", failures: 1 });
   const again = await start();
   expect((await again(at(2), sites)).outcome).toBe("held");
-  expect((await facts())?.qualification?.state).toBe("failed");
+  await sql`UPDATE conditions.storage_qualification SET retry_at=now()`;
+  expect((await again(at(3), sites)).count).toBeGreaterThan(0);
+  expect((await facts())?.qualification?.state).toBe("qualified");
+  // Other outputs are another measurement, and an old one is as good as a new one.
   expect((await again(at(4), sites, ["speeds", "history"])).count).toBeGreaterThan(0);
-  await sql`UPDATE conditions.storage_qualification SET measured_at=now()-interval '8 days'`;
-  expect((await again(at(6), sites, ["speeds", "history"])).outcome).toBe("held");
+  await sql`UPDATE conditions.storage_qualification SET measured_at=now()-interval '80 days'`;
+  expect((await again(at(6), sites, ["speeds", "history"])).outcome).toBe("changed");
   expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
 
-it.each([
-  {
-    why: "an exceeded budget",
-    capacity: { databaseBytes: 1e11, downloadPerDay: 1 },
-    of: sites,
-    error: "daily budget",
-  },
-  {
-    why: "a document whose every record is refused",
-    capacity: { databaseBytes: 1e11 },
-    // No such latitude: the reader passes the site on, and the model refuses it.
-    of: [{ ...sites[0]!, line: [[5, 152]] as [number, number][] }],
-    error: "complete",
-  },
-])(
-  "rolls back $why and refuses an automatic second trial",
-  async ({ capacity, of, error }) => {
-    const { sql } = db;
-    await sql`UPDATE conditions.instance_state SET capacity=${sql.json(capacity)}`;
-    const poll = await start();
-    const result = await poll(at(1), of);
-    expect(result.outcome).toBe("held");
-    expect(result.error).toContain(error);
-    expect((await poll(at(3), sites)).error).toContain("qualification failed");
-    expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
-    expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
-  },
-  30000,
-);
-
-it("qualifies and renews with a record it has to skip, also where nothing else is new", async () => {
+it("rolls back what does not fit a limit and asks for nothing more until it does", async () => {
   const { sql } = db;
+  const limit = (downloadPerDay: number) =>
+    sql`UPDATE conditions.instance_state SET capacity=${sql.json({ databaseBytes: 1e11, downloadPerDay })}`;
+  await limit(1);
   const poll = await start();
-  const still = sites.map((site) => ({ ...site, measuredAt: at(0) }));
-  expect(await poll(at(1), still)).toMatchObject({ outcome: "changed", rejected: 1 });
+  const result = await poll(at(1), sites);
+  expect(result.outcome).toBe("held");
+  expect(result.error).toContain("more than the limit of 1 B. Raise the limit");
+  expect((await facts())?.qualification?.state).toBe("over_limit");
+  expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
+  expect((await (await start())(at(3), sites)).error).toContain("its trial measured");
+  await limit(1e9);
+  expect((await (await start())(at(5), sites)).count).toBeGreaterThan(0);
   expect((await facts())?.qualification?.state).toBe("qualified");
-
-  const age = () =>
-    sql`UPDATE conditions.storage_qualification SET measured_at=measured_at-interval '6 days'`;
-  for (const n of [2, 3]) {
-    await age();
-    expect(await poll(at(n), still)).toMatchObject({ rejected: 1 });
-    expect((await facts())?.qualification?.state).toBe("qualified");
-  }
-  // A new trial of the very same document writes nothing, and measured a whole publication.
-  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
-  expect(await poll(at(5), still)).toMatchObject({ outcome: "changed", count: 0, rejected: 1 });
-  expect((await facts())?.qualification).toMatchObject({ state: "qualified", generation: 2 });
+  expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
 
 describe("a trial of readings that come too late for their history", () => {
@@ -166,6 +140,10 @@ describe("a trial of readings that come too late for their history", () => {
       rejected: 2,
     });
     expect((await facts())?.qualification?.state).toBe("qualified");
+    for (const n of [2, 3]) {
+      expect((await poll(at(n), [...sites, late], history)).outcome).toBe("changed");
+      expect((await facts())?.qualification?.state).toBe("qualified");
+    }
   }, 30000);
 
   it("qualifies although one station has reported nothing new for a year", async () => {
@@ -175,35 +153,34 @@ describe("a trial of readings that come too late for their history", () => {
     expect((await facts())?.qualification?.state).toBe("qualified");
   }, 30000);
 
-  it("holds one of which nothing at all could be stored, then accepts a fresh decision", async () => {
+  it("is repeated later where nothing at all could be stored, or at once after a resume", async () => {
     const { sql } = db;
     const poll = await start();
     await closed();
     // A station without lanes has its own speed alone.
     expect(await poll(at(1), [{ ...late, speedOnly: true }], history)).toMatchObject({
-      outcome: "held",
-      error: expect.stringContaining("complete"),
+      outcome: "failed",
+      error: expect.stringContaining("was refused"),
     });
     expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
-    expect((await facts())?.qualification?.state).toBe("failed");
+    expect((await facts())?.qualification).toMatchObject({ state: "failed", failures: 1 });
+    expect((await poll(at(2), sites, history)).error).toContain("ended without a measurement");
     await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
     expect((await poll(at(3), sites, history)).count).toBeGreaterThan(0);
     expect((await facts())?.qualification?.state).toBe("qualified");
   }, 30000);
 });
 
-it("does not take what an earlier release published for a publication of its own", async () => {
+it("does not take what stands from before for a publication of its own", async () => {
   const { sql } = db;
   const poll = await start();
   expect((await poll(at(1), sites)).outcome).toBe("changed");
-  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
+  // No such latitude: the reader passes the site on, and the model refuses it. Other
+  // outputs need another measurement.
   const refused = [{ ...sites[0]!, line: [[5, 152]] as [number, number][] }];
-  expect(await poll(at(3), refused)).toMatchObject({
-    outcome: "held",
-    error: expect.stringContaining("complete"),
-  });
+  expect((await poll(at(3), refused, ["speeds", "history"])).count).toBe(0);
   expect(await sql`SELECT 1 FROM conditions.feature WHERE tombstoned_at IS NULL`).toHaveLength(1);
-  expect((await facts())?.qualification?.state).toBe("failed");
+  expect((await facts())?.qualification).toMatchObject({ state: "failed", failures: 1 });
 }, 30000);
 
 it("reserves cumulative speed history when small additions never exceed the first mutation count", async () => {

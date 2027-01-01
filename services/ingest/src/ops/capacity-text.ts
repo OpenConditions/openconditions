@@ -1,19 +1,7 @@
+import { bytes, count } from "../capacity/amounts.js";
 import type { Amount, CapacityPreview, FeedCost, Total } from "../capacity/estimate.js";
 
 /** What a selection takes to run, as a terminal shows it: ranges, each with what it rests on. */
-
-const UNITS = ["B", "kB", "MB", "GB", "TB", "PB"];
-
-function bytes(n: number): string {
-  let at = 0;
-  let value = n;
-  while (value >= 1000 && at < UNITS.length - 1) {
-    value /= 1000;
-    at += 1;
-  }
-  return `${value >= 100 || at === 0 ? Math.round(value) : value.toFixed(1)} ${UNITS[at]}`;
-}
-const count = (n: number): string => Math.round(n).toLocaleString("en");
 
 function span(sec: number): string {
   if (sec < 120) return `${Math.round(sec)} s`;
@@ -46,6 +34,22 @@ function total({ low, high, parts }: Total, as: (n: number) => string): string {
 
 const line = (label: string, value: string) => `  ${label.padEnd(16)} ${value}`;
 
+/** How far a high-volume feed's trial is, and what its operator has to know of it. */
+function trialLines({ qualification, retry }: FeedCost): string[] {
+  if (!qualification) return [];
+  return [
+    line("qualification", qualification.replace("_", " ")),
+    ...(retry && qualification === "failed"
+      ? [
+          line(
+            "next trial",
+            `by itself${retry.after ? ` after ${retry.after}` : " with its next poll"}; ${retry.failures} in a row ended without a measurement`,
+          ),
+        ]
+      : []),
+  ];
+}
+
 function feedLines(feed: FeedCost): string[] {
   const { acquires, budget, polls } = feed;
   const allowed = [
@@ -67,7 +71,7 @@ function feedLines(feed: FeedCost): string[] {
         }`;
   return [
     `${feed.id}:`,
-    ...(feed.qualification ? [line("qualification", feed.qualification)] : []),
+    ...trialLines(feed),
     line(
       "CPU per poll",
       amount(feed.cpuMs, (n) => `${count(n)} ms`),
