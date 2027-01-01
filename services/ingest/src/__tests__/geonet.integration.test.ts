@@ -156,7 +156,7 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
           fetch: fakeFetch,
           lookup,
           now: () => now,
-          model: { registry, instanceId: "geonet-enabled" },
+          model: { registry, instanceId: "geonet-test" },
           roles: createRoleState(),
         })
       ).error,
@@ -174,7 +174,7 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
         reviewed: true,
       },
       provenance: { sourceFormat: "geonet" },
-      freshness: { fetchedAt: now },
+      freshness: { fetchedAt: "2026-11-07T12:00:00Z" },
     });
     const capturedPayloads =
       await db.sql`SELECT hash, url_key, fetch_id, storage_key FROM conditions.raw_payload WHERE source_id = ${feed.id}`;

@@ -21,8 +21,7 @@
     "environment": {
       "PORT": "4300",
       "HOST": "0.0.0.0",
-      "OPENCONDITIONS_FEDERATION_REGISTRY_CACHE": "/data/registry",
-      "TMPDIR": "/data"
+      "OPENCONDITIONS_FEDERATION_REGISTRY_CACHE": "/data/registry"
     },
     "memory": "512m",
     "restart": "unless-stopped",
@@ -112,7 +111,7 @@
       "OPENCONDITIONS_DB_WRITE_BATCH_SIZE": {
         "type": "string",
         "title": "Database write batch",
-        "description": "Rows one bulk statement storing records sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement. Any other value stops the start. Empty: 1000.",
+        "description": "Rows one bulk statement of an erasure sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement. Any other value stops the start. Empty: 1000.",
         "default": "",
         "x-openmapx-secret": false
       },

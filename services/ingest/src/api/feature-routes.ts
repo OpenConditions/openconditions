@@ -1,10 +1,12 @@
 import {
+  clusterOfOne,
   type ExpandedFeature,
   latestOfFeatures,
   listCanonicalFeatures,
   listFeatures,
   listOffers,
   offersOfFeatures,
+  readReceivedRecord,
   type Scope,
   withoutComponents,
 } from "@openconditions/core";
@@ -37,7 +39,7 @@ import { scopeOf } from "./scope.js";
  * offer collection/single-record routes.
  */
 export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const { sql, db, deps, now, readOnDemand, servable, restrictedFeatures } = ctx;
+  const { sql, db, deps, now, readOnDemand, servable, withheldFeatures, readCurrent } = ctx;
 
   /**
    * One page of features as the egress serves them in `scope`: per source,
@@ -125,16 +127,20 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
    * records it would have served had they not expired.
    */
   async function readFeature(id: string, scope: Scope, at: Date) {
-    const cluster = await readCanonical(sql, id);
-    // In the public scope a restricted source's member is not even read.
-    const withheld =
-      cluster === undefined || scope === "operator"
-        ? new Set<string>()
-        : await restrictedFeatures(cluster.memberIds);
-    const visible = cluster?.memberIds.filter((m) => !withheld.has(m)) ?? [];
-    const stored = (await Promise.all(visible.map((m) => readRecord(sql, "feature", m)))).filter(
-      (m): m is Rec => m !== undefined && m["tombstone"] === undefined,
-    );
+    const own = await readCanonical(sql, id);
+    // A withheld member is not even read: a restricted source's in the public
+    // scope, and in either one whose source is read from a peer.
+    const withheld = await withheldFeatures(own?.memberIds ?? [], scope);
+    const visible = own?.memberIds.filter((m) => !withheld.has(m)) ?? [];
+    const sent = visible.length > 0 ? undefined : await readReceivedRecord(db, "feature", id, at);
+    const [received] = await servable(sent === undefined ? [] : [sent], scope);
+    const cluster = received === undefined ? own : clusterOfOne(received);
+    const stored =
+      received !== undefined
+        ? [received]
+        : (await Promise.all(visible.map((m) => readRecord(sql, "feature", m)))).filter(
+            (m): m is Rec => m !== undefined && m["tombstone"] === undefined,
+          );
     const live = stored.filter((m) => currentAt(m, at));
     const expired = stored.filter((m) => !currentAt(m, at));
     const memberIds = egress(live, scope).map((m) => m["id"] as string);
@@ -146,11 +152,11 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       record = shown?.record;
       if (shown) feature = shown.feature;
     } else {
-      const own = await readRecord(sql, "feature", id);
-      if (own !== undefined && !currentAt(own, at)) {
-        if (!expired.some((m) => m["id"] === id)) expired.push(own);
+      const alone = await readCurrent("feature", id, at);
+      if (alone !== undefined && !currentAt(alone, at)) {
+        if (!expired.some((m) => m["id"] === id)) expired.push(alone);
       } else {
-        [record] = egress(await servable(own === undefined ? [] : [own], scope), scope);
+        [record] = egress(await servable(alone === undefined ? [] : [alone], scope), scope);
       }
     }
     return { cluster, canonical, record, feature, memberIds, expired };
@@ -306,8 +312,9 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
   app.get("/offers/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
-    const stored = await readRecord(sql, "offer", id);
-    const live = stored !== undefined && currentAt(stored, now()) ? [stored] : [];
+    const at = now();
+    const stored = await readCurrent("offer", id, at);
+    const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
     const [record] = egress(await servable(live, scope), scope);
     if (record === undefined) return reply.status(404).send({ error: "no such offer" });
     cacheRecords(reply);

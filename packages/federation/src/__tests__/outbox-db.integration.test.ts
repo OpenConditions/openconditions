@@ -1,23 +1,17 @@
-import { REVISIONED_CLASSES } from "@openconditions/core/server";
 import {
-  journalSourceLiveness,
   openSourcePublication,
   pruneOutbox,
   publishSources,
   reconcileFederation,
   type SelectionFacts,
-  SOURCE_LIVENESS_INTERVAL_SEC,
   type SourcePublication,
-  seedFederation,
   syncSources as syncCatalogue,
-  syncEventPublication,
   tombstoneRecords,
-  writeRecord,
   writeRecordIn,
   writeSnapshot,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ensureJournalEpoch } from "../journal.js";
 import {
   decodeOutboxCursor,
@@ -33,7 +27,7 @@ import {
   readOutbox,
   wirePage,
 } from "../outbox.js";
-import type { OutboxEntry, RecordOutboxEntry } from "../record-filter.js";
+import type { OutboxEntry } from "../record-filter.js";
 import {
   crowdReportDraft,
   featureDraft,
@@ -44,14 +38,11 @@ import {
   laneRestriction,
   offerDraft,
   offerId,
-  peerSituation,
   REPORTER_KEY,
   roadworksDraft,
   setEvidence,
   situationId,
-  speedReading,
   startDatabase,
-  subscribe,
   WRITTEN_AT,
   writeCtx,
   writeOwn,
@@ -73,7 +64,7 @@ const syncSources = (client: postgres.Sql, sources: Parameters<typeof syncCatalo
 function source(
   id: string,
   product: "events" | "flow",
-  options: { restricted?: boolean; accessMode?: "on_demand"; extrasFederate?: boolean } = {},
+  options: { restricted?: boolean; extrasFederate?: boolean } = {},
 ) {
   return {
     id,
@@ -86,7 +77,6 @@ function source(
     license: "CC0-1.0",
     attribution: "Test",
     restricted: options.restricted ?? false,
-    ...(options.accessMode ? { accessMode: options.accessMode } : {}),
     cadenceSec: 60,
     freshnessWindowSec: 600,
     ...(options.extrasFederate === undefined
@@ -123,13 +113,7 @@ async function journalFor(recordId: string): Promise<JournalRow[]> {
 
 const cursorOf = (entry: OutboxEntry) => encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
 
-/** What each entry is about: a record's id, or the source of a liveness entry. */
-const ids = (entries: readonly OutboxEntry[]) =>
-  entries.map((e) => (e.operation === "liveness" ? e.sourceId : e.recordId));
-
-/** A page's record entries. */
-const records = (page: OutboxPage) =>
-  page.orderedItems.filter((e): e is RecordOutboxEntry => e.operation !== "liveness");
+const ids = (entries: readonly OutboxEntry[]) => entries.map((e) => e.recordId);
 
 /** A tombstone of stored records, in its own transaction, as the sweep or an erasure writes it. */
 async function tombstone(cls: "situation" | "feature" | "offer", id: string, reason: string) {
@@ -152,7 +136,6 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.federation_outbox,
     conditions.source_publication CASCADE`;
-  await sql`DELETE FROM conditions.federation_subscription`;
 });
 
 describe("capture in the writing transaction", () => {
@@ -304,21 +287,6 @@ describe("capture in the writing transaction", () => {
     expect(JSON.stringify(entries)).not.toContain(REPORTER_KEY);
   });
 
-  it("never journals a peer's record, its update or its tombstone", async () => {
-    const ctx = writeCtx();
-    expect((await writeRecord(sql, { stored: peerSituation("p1", 1) }, ctx)).status).toBe(
-      "created",
-    );
-    expect((await writeRecord(sql, { stored: peerSituation("p1", 2) }, ctx)).status).toBe(
-      "updated",
-    );
-    const tombstoned = { ...peerSituation("p1", 3), tombstone: { reason: "cancelled", at: LATER } };
-    expect((await writeRecord(sql, { stored: tombstoned }, ctx)).status).toBe("updated");
-    const [row] = await sql`SELECT instance_id, tombstone_reason FROM conditions.situation`;
-    expect(row).toEqual({ instance_id: "peer.example.net", tombstone_reason: "cancelled" });
-    expect(await journalSize(sql)).toBe(0);
-  });
-
   it("never journals an on-demand answer", async () => {
     const draft = incidentDraft("on-demand");
     await writeOwn(sql, {
@@ -391,7 +359,7 @@ describe("readOutbox maps journal rows to record entries", () => {
     await tombstone("situation", id, "withdrawn");
 
     const page = await readOutbox(sql, { after: base, now: NOW });
-    const [change, del] = records(page);
+    const [change, del] = page.orderedItems;
     const [stored] = await sql<{ canonical_id: string; domain: string }[]>`
       SELECT canonical_id, domain FROM conditions.situation WHERE id = ${id}`;
     expect(change).toMatchObject({
@@ -402,7 +370,16 @@ describe("readOutbox maps journal rows to record entries", () => {
       kind: "incident",
       domain: stored!.domain,
     });
-    expect(change).not.toHaveProperty("property");
+    // Its place among the changes of its source, as the events of a grant state it.
+    const [publication] = await sql<{ epoch: string }[]>`
+      SELECT epoch::text AS epoch FROM conditions.source_publication
+       WHERE source_id = 'nl-ndw-events'`;
+    const place = (e: OutboxEntry | undefined) => [e?.sourceId, e?.sourceEpoch, e?.ordinal];
+    expect([place(change), place(del)]).toEqual([
+      ["nl-ndw-events", publication!.epoch, 1],
+      ["nl-ndw-events", publication!.epoch, 1],
+    ]);
+    expect(del!.version).toBeGreaterThan(change!.version);
     expect(change!.record).toMatchObject({
       id,
       class: "situation",
@@ -430,18 +407,18 @@ describe("readOutbox maps journal rows to record entries", () => {
     await setEvidence(sql, id, "corroborated", 1);
 
     const byDefault = await readOutbox(sql, { after: base, now: NOW });
-    expect(records(byDefault).map((e) => e.record?.evidence?.state)).toEqual(["corroborated"]);
+    expect(byDefault.orderedItems.map((e) => e.record?.evidence?.state)).toEqual(["corroborated"]);
     const asked = await readOutbox(sql, {
       after: base,
       now: NOW,
       filter: { minEvidenceTier: "self_reported" },
     });
-    expect(records(asked).map((e) => e.record?.evidence?.state)).toEqual([
+    expect(asked.orderedItems.map((e) => e.record?.evidence?.state)).toEqual([
       "self_reported",
       "corroborated",
     ]);
     expect(JSON.stringify([byDefault, asked])).not.toContain(REPORTER_KEY);
-    for (const entry of records(asked)) {
+    for (const entry of asked.orderedItems) {
       expect(entry.record!.provenance).not.toHaveProperty("reporter");
     }
     expect(byDefault.highWaterMark).toBe(asked.highWaterMark);
@@ -457,7 +434,7 @@ describe("readOutbox maps journal rows to record entries", () => {
     await writeOwn(sql, incidentDraft("shared", { ...extras, sourceId: "nl-rws" }));
 
     const page = await readOutbox(sql, { after: base, now: NOW });
-    const byId = new Map(records(page).map((e) => [e.recordId, e.record]));
+    const byId = new Map(page.orderedItems.map((e) => [e.recordId, e.record]));
     expect(byId.get(situationId("kept-home"))).not.toHaveProperty("extras");
     expect(byId.get(situationId("shared", "nl-rws"))!.extras).toEqual({
       situationRecordExtension: "x",
@@ -479,7 +456,7 @@ describe("readOutbox maps journal rows to record entries", () => {
     try {
       await sync(true);
       const page = await readOutbox(sql, { after: base, now: NOW });
-      expect(records(page).map((e) => [e.operation, e.recordId])).toEqual([
+      expect(page.orderedItems.map((e) => [e.operation, e.recordId])).toEqual([
         ["create", situationId("public", "nl-rws")],
         ["delete", situationId("ended-before")],
       ]);
@@ -517,7 +494,7 @@ describe("readOutbox maps journal rows to record entries", () => {
       await reconcileFederation(sql);
 
       const page = await readOutbox(sql, { now: NOW });
-      const served = records(page).filter((e) => e.recordId === id);
+      const served = page.orderedItems.filter((e) => e.recordId === id);
       expect(served.map((e) => [e.operation, e.reason])).toEqual([
         ["delete", "withdrawn"],
         ["delete", "rights_revoked"],
@@ -697,7 +674,7 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
     await tombstone("situation", situationId("pri-works"), "withdrawn");
 
     const page = await readOutbox(sql, { after: base, now: NOW, priorityOnly: true });
-    expect(records(page).map((e) => [e.recordId, e.operation])).toEqual([
+    expect(page.orderedItems.map((e) => [e.recordId, e.operation])).toEqual([
       [situationId("pri-incident"), "create"],
       [situationId("pri-works"), "delete"],
     ]);
@@ -892,7 +869,7 @@ describe("readOutbox: the xmin fence (no permanent skip)", () => {
     const after = await readOutbox(sql, { after: base, limit: 500, now: NOW });
     expect(ids(after.orderedItems)).toContain(situationId("fence-slow"));
     expect(ids(after.orderedItems)).toContain(situationId("fence-fast", "nl-rws"));
-    const slowEntry = records(after).find((e) => e.recordId === situationId("fence-slow"))!;
+    const slowEntry = after.orderedItems.find((e) => e.recordId === situationId("fence-slow"))!;
     expect(slowEntry.seq).toBe(slowSeq);
   });
 });
@@ -959,140 +936,6 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
       situationId("r1-second"),
       situationId("r2-only", "nl-rws"),
     ]);
-  });
-});
-
-describe("source liveness", () => {
-  const FLOW = "nl-ndw-flow";
-  const LIVE = {
-    classes: ["observation" as const],
-    properties: ["traffic.speed"],
-    sourceLiveness: true,
-  };
-  const journalled = async (sourceId: string) =>
-    sql.begin((tx) => journalSourceLiveness(tx, sourceId)) as Promise<boolean>;
-
-  beforeEach(async () => {
-    await syncSources(sql, [
-      source(FLOW, "flow"),
-      source("nl-restricted-flow", "flow", { restricted: true }),
-      source("nl-on-demand", "flow", { accessMode: "on_demand" }),
-    ]);
-  });
-
-  afterEach(async () => {
-    await syncSources(sql, [source(FLOW, "flow")]);
-  });
-
-  it("journals a poll of a public bulk source only for a subscription asking for it", async () => {
-    expect(await journalled(FLOW)).toBe(false);
-    await subscribe(sql, "situations-live", { classes: ["situation"], sourceLiveness: true });
-    expect(await journalled(FLOW)).toBe(false);
-
-    await subscribe(sql, "live", LIVE);
-    expect(await journalled(FLOW)).toBe(true);
-    expect(await journalled("nl-restricted-flow")).toBe(false);
-    expect(await journalled("nl-on-demand")).toBe(false);
-    expect(await journalled("not-in-the-catalogue")).toBe(false);
-    const [row] = await journalFor(FLOW);
-    expect(row).toMatchObject({
-      operation: "liveness",
-      record_class: null,
-      record_id: FLOW,
-      kind: "liveness",
-      domain: "roads",
-      tombstone_reason: null,
-      snapshot: { sourceId: FLOW, polledAt: expect.any(String) },
-    });
-  });
-
-  it("journals at most one entry of a source per interval", async () => {
-    await subscribe(sql, "live", LIVE);
-    expect(await journalled(FLOW)).toBe(true);
-    expect(await journalled(FLOW)).toBe(false);
-    await sql`
-      UPDATE conditions.federation_outbox
-         SET created_at = now() - make_interval(secs => ${SOURCE_LIVENESS_INTERVAL_SEC + 1})
-       WHERE operation = 'liveness'`;
-    expect(await journalled(FLOW)).toBe(true);
-    expect((await journalFor(FLOW)).map((r) => r.operation)).toEqual(["liveness", "liveness"]);
-  });
-
-  it("serves it after what the poll changed, only to a subscriber asking for it", async () => {
-    await subscribe(sql, "live", LIVE);
-    const site = featureId("live");
-    await publishSources(sql, [FLOW], async (publication) => {
-      await writeRecordIn(publication, { draft: featureDraft("live") }, writeCtx());
-      await journalSourceLiveness(publication.tx, FLOW);
-    });
-
-    const plain = await readOutbox(sql, { after: base, now: NOW });
-    expect(ids(plain.orderedItems)).toEqual([site]);
-    const asked = await readOutbox(sql, {
-      after: base,
-      now: NOW,
-      filter: { classes: ["feature", "observation"], sourceLiveness: true },
-    });
-    expect(ids(asked.orderedItems)).toEqual([site, FLOW]);
-    expect(asked.orderedItems[1]).toEqual({
-      seq: expect.any(Number),
-      txid: asked.orderedItems[0]!.txid,
-      operation: "liveness",
-      sourceId: FLOW,
-      domain: "roads",
-      polledAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
-      // How often this instance polls it, so a peer holds the readings as long.
-      cadenceSec: 60,
-      createdAt: expect.any(String),
-    });
-    expect(plain.highWaterMark).toBe(asked.highWaterMark);
-
-    const otherDomain = await readOutbox(sql, {
-      after: base,
-      now: NOW,
-      filter: { ...LIVE, domains: ["weather"] },
-    });
-    expect(ids(otherDomain.orderedItems)).toEqual([]);
-    const situations = await readOutbox(sql, {
-      after: base,
-      now: NOW,
-      filter: { classes: ["situation"], sourceLiveness: true },
-    });
-    expect(ids(situations.orderedItems)).toEqual([]);
-  });
-
-  it("withholds the liveness of a source turned restricted", async () => {
-    await subscribe(sql, "live", LIVE);
-    expect(await journalled(FLOW)).toBe(true);
-    await syncSources(sql, [source(FLOW, "flow", { restricted: true })]);
-    const page = await readOutbox(sql, { after: base, now: NOW, filter: LIVE });
-    expect(page.orderedItems).toEqual([]);
-    expect(page.highWaterMark).not.toBe(encodeOutboxCursor(base));
-  });
-});
-
-describe("seedFederation", () => {
-  it("journals what was stored before its class had events, once", async () => {
-    await syncEventPublication(sql, []);
-    await writeOwn(sql, incidentDraft("seed-live"));
-    await writeOwn(sql, incidentDraft("seed-ended"));
-    await tombstone("situation", situationId("seed-ended"), "cancelled");
-    await writeOwn(sql, featureDraft("seed-site"));
-    await writeOwn(sql, speedReading(70, "2026-10-01T10:00:00Z"));
-    await writeRecord(sql, { stored: peerSituation("seed-peer") }, writeCtx());
-    expect(await journalSize(sql)).toBe(0);
-
-    await syncEventPublication(sql, REVISIONED_CLASSES);
-    expect(await seedFederation(sql, { batchSize: 1 })).toEqual({ journalled: 2, busy: [] });
-    for (const id of [situationId("seed-live"), featureId("seed-site")]) {
-      expect(
-        (await journalFor(id)).map((r) => r.operation),
-        id,
-      ).toEqual(["create"]);
-    }
-    expect(await journalFor(situationId("seed-ended"))).toEqual([]);
-    expect(await seedFederation(sql)).toEqual({ journalled: 0, busy: [] });
-    expect(await journalSize(sql)).toBe(2);
   });
 });
 

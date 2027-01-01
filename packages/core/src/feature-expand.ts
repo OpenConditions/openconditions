@@ -14,6 +14,7 @@ import {
   readingColumns,
 } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
+import { receivedRelation } from "./received.js";
 import { binder, type Scope, scopeClauses } from "./record-filters.js";
 import { withPolledValidity } from "./validity.js";
 
@@ -155,7 +156,10 @@ function readingComponentKey(
  * its fused reading, as `listLatestObservations` serves it. A polled feed's
  * reading of a change-only property, and a fusion of such readings, carries
  * the validity its sources' polling gives it (`withPolledValidity`).
- * An empty page needs no queries. Otherwise one query reads the page, one may fetch missing canonical components and up to two look up local and federated polling times, regardless of page size.
+ * What peers sent of the features is served beside it, unfused. An empty
+ * page needs no queries. Otherwise one query reads this instance's readings
+ * and one the received, one may fetch missing canonical components and one
+ * looks up polling times, whatever the page's size.
  */
 export async function latestOfFeatures(
   db: QueryRunner,
@@ -226,6 +230,16 @@ export async function latestOfFeatures(
       WHERE ${clauses.join(" AND ")}
       ORDER BY l.property, l.component_key NULLS FIRST, l.qualifier_key, l.source_id, l.feature_id`,
     params,
+  );
+  const receivedParams: unknown[] = [q.at.toISOString(), [...ownerOf.keys()]];
+  rows.push(
+    ...(await db.execute<ReadingRow[]>(
+      `SELECT l.feature_id, l.component_key, l.qualifier_key, l.source_id, NULL AS fused_sources, l.record
+         FROM ${receivedRelation.observation("$1")} l
+        WHERE ${["l.feature_id = ANY($2::text[])", ...scopeClauses("l", q.scope)].join(" AND ")}
+        ORDER BY l.property, l.component_key NULLS FIRST, l.qualifier_key, l.source_id, l.feature_id`,
+      receivedParams,
+    )),
   );
   // Validity before the egress, as every reader computes it: the egress may
   // drop a fused row's non-public contributors.
@@ -352,6 +366,19 @@ export async function offersOfFeatures(
       WHERE ${clauses.join(" AND ")}
       ORDER BY o.id`,
     params,
+  );
+  rows.push(
+    ...(await db.execute<{ subject_id: string; record: Rec }[]>(
+      `SELECT o.subject_id, o.record FROM ${receivedRelation.offer("$1")} o
+        WHERE ${[
+          "o.subject_id = ANY($2::text[])",
+          "o.record #>> '{subject,class}' = 'feature'",
+          "(o.valid_to IS NULL OR o.valid_to > $1::timestamptz)",
+          ...scopeClauses("o", q.scope),
+        ].join(" AND ")}
+        ORDER BY o.id`,
+      [q.at.toISOString(), [...ownerOf.keys()]],
+    )),
   );
   for (const row of rows) {
     const owner = ownerOf.get(row.subject_id);

@@ -1,0 +1,136 @@
+import type { RecordClass } from "@openconditions/model";
+import { boxStanding } from "../contract/area.js";
+import {
+  CONTROL_PAGE_LIMIT,
+  type Control,
+  type ControlsPage,
+  type ControlsRequest,
+  LAST_ORDINAL,
+} from "../contract/messages.js";
+import { admittedEvidence, PROTOCOL_VERSION, type Selection } from "../contract/selection.js";
+import {
+  type Answered,
+  CROWD_SOURCE_ID,
+  type PublisherContext,
+  refusal,
+  resolveGrant,
+} from "./grants.js";
+
+/** Who could see a record at one moment, as its events keep it. */
+export interface RecordFacts {
+  bbox: [number, number, number, number] | null;
+  evidence?: string;
+}
+
+/**
+ * Whether a record with these facts was in a selection by its place and
+ * evidence: `in`, `out`, or `unclear` when only the record itself would tell.
+ */
+export function factsStanding(
+  facts: RecordFacts | null,
+  selection: Selection,
+): "in" | "out" | "unclear" {
+  if (facts === null) return "out";
+  if (
+    selection.source === CROWD_SOURCE_ID &&
+    !(admittedEvidence(selection) as string[]).includes(facts.evidence ?? "")
+  ) {
+    return "out";
+  }
+  const standing = boxStanding(facts.bbox, selection.area);
+  return standing === "within" ? "in" : standing === "apart" ? "out" : "unclear";
+}
+
+/** Whether a selection covers a record of the class and kind at all. */
+export const coversKind = (selection: Selection, cls: RecordClass, kind: string): boolean =>
+  selection.coverage[cls] !== undefined && (selection.kinds?.includes(kind) ?? true);
+
+/**
+ * The erasures of a grant's source that concern its holder, in order. They
+ * are read apart from everything else, so no history and no page ever stands
+ * in front of one, and a grant that ended is still told of them. An erased
+ * record is named only to whom it was provably given. Where that cannot be
+ * proved either way the holder is told to delete everything of the grant and
+ * read it anew, and is given no name. Nothing is said of a record that
+ * provably never was in the grant.
+ */
+export async function readControls(
+  ctx: PublisherContext,
+  audience: string,
+  request: ControlsRequest,
+  limit = CONTROL_PAGE_LIMIT,
+): Promise<Answered<ControlsPage>> {
+  return ctx.sql.begin("isolation level repeatable read read only", async (tx) => {
+    const resolved = await resolveGrant(tx, ctx, audience, {
+      grant: request.grant,
+      generation: 0,
+      epoch: request.epoch,
+    });
+    const grant = resolved.grant;
+    if (grant === undefined) {
+      return {
+        ok: false,
+        refusal: refusal(ctx, audience, request.grant, { status: "ended", reason: "unknown" }),
+      };
+    }
+    // Positions of an earlier history say nothing in this one.
+    const epoch = resolved.source?.epoch ?? grant.epoch;
+    const after =
+      request.after !== undefined && request.epoch === epoch
+        ? request.after
+        : { version: 0, ordinal: 0 };
+    const rows = await tx<
+      {
+        version: string;
+        ordinal: number;
+        record_class: RecordClass;
+        record_id: string;
+        kind: string;
+        before: (RecordFacts & { past?: RecordFacts[] }) | null;
+        created_at: Date;
+      }[]
+    >`
+      SELECT version::text AS version, ordinal, record_class, record_id, kind, before, created_at
+        FROM conditions.federation_outbox
+       WHERE source_id = ${grant.source_id} AND tombstone_reason = 'rights_revoked'
+         AND (version, ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
+       ORDER BY version, ordinal LIMIT ${limit + 1}`;
+    const page = rows.slice(0, limit);
+    const controls: Control[] = [];
+    for (const row of page) {
+      if (!coversKind(grant.selection, row.record_class, row.kind)) continue;
+      const at = { version: Number(row.version), ordinal: row.ordinal };
+      const standings = (row.before === null ? [] : [row.before, ...(row.before.past ?? [])]).map(
+        (facts) => factsStanding(facts, grant.selection),
+      );
+      if (standings.includes("in")) {
+        controls.push({
+          at,
+          kind: "erase",
+          class: row.record_class,
+          id: row.record_id,
+          erasedAt: row.created_at.toISOString(),
+        });
+      } else if (standings.includes("unclear")) {
+        controls.push({ at, kind: "repair" });
+      }
+    }
+    const last = page.at(-1);
+    const more = rows.length > limit;
+    const value: ControlsPage = {
+      type: "ControlsPage",
+      protocol: PROTOCOL_VERSION,
+      origin: ctx.origin,
+      audience,
+      grant: grant.id,
+      epoch,
+      controls,
+      through:
+        last === undefined
+          ? after
+          : { version: Number(last.version), ordinal: more ? last.ordinal : LAST_ORDINAL },
+      more,
+    };
+    return { ok: true, value };
+  }) as Promise<Answered<ControlsPage>>;
+}

@@ -21,6 +21,6 @@ Keep [crowd credit](../../docs/contributions.md#start-the-service) and [police r
 
 [Configure enrollment and read limits](../../docs/contributions.md#behind-a-relay) according to whether the service receives the original client's address. Keep reviewer requests off the public relay.
 
-## Federation inbox
+## Erasure
 
-The federation service owns `POST /peer/inbox`. It imports `@openconditions/contributions-api/federation/inbox` to admit records and apply local evidence policy to peer reports. It can do this without a running contributions server. Use the [operator command](../../docs/federation-gdpr.md) for erasure.
+The federation service's [operator command](../../docs/federation-gdpr.md) erases a record through `@openconditions/contributions-api/federation/tombstone`. It works without a running contributions server. Reports that peers send are no evidence for the ones collected here.

@@ -18,14 +18,13 @@ import {
 } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ownsObservationPartitions } from "../db.js";
 import { build } from "../server.js";
 import { routeEnv } from "./actor-fixtures.js";
-import { pageOf, peerSituation, registry } from "./record-fixtures.js";
+import { holdGrant, pageOf, peerSituation, registry, shownSituations } from "./record-fixtures.js";
 import { signed } from "./signed-requests.js";
 
 /** A deliberately tiny budget so a second record trips the limiter in-test. */
-const TIGHT_POLICY: PeerRatePolicy = { inboxPerMin: 1, backfillPerMin: 1 };
+const TIGHT_POLICY: PeerRatePolicy = { inbox: 1, read: 1, walk: 1, control: 1 };
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -36,7 +35,11 @@ let stranger: InstanceKey;
 
 let enabledEnv: Record<string, string>;
 
-const idOf = (local: string) => `oc:situation:nl-ndw-events:${local}`;
+/** Each peer is the origin of one source: a source is read from one peer at a time. */
+const A_SOURCE = "nl-ndw-events";
+const B_SOURCE = "nl-rws";
+const idOf = (local: string) => `oc:situation:${A_SOURCE}:${local}`;
+const ofB = (local: string) => peerSituation("peer-b", local, 1, B_SOURCE);
 
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 4 } });
@@ -49,6 +52,8 @@ beforeAll(async () => {
   peerB = await generateInstanceKey(now);
   peerC = await generateInstanceKey(now);
   stranger = await generateInstanceKey(now);
+  await holdGrant(db.sql, "peer-a", A_SOURCE);
+  await holdGrant(db.sql, "peer-b", B_SOURCE);
   // Peers A and B have had their actor documents verified; peer C has not.
   await storePeerVersions(sql, "peer-a", schemaVersions(registry), now);
   await storePeerVersions(sql, "peer-b", schemaVersions(registry), now);
@@ -66,9 +71,7 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-it("starts a journal epoch while leaving partition upkeep to the owner", async () => {
-  expect(await ownsObservationPartitions(db.sql)).toBe(true);
-  expect(await ownsObservationPartitions(sql)).toBe(false);
+it("starts a journal epoch as the service's own role", async () => {
   await db.sql`DELETE FROM conditions.federation_journal`;
   expect((await ensureJournalEpoch(sql, { now: new Date().toISOString() })).started).toBe(true);
 });
@@ -131,14 +134,13 @@ describe("POST /peer/inbox — the trust boundary", () => {
       expect(res.statusCode).toBe(503);
       expect(Number(res.headers["retry-after"])).toBeGreaterThan(0);
       expect(res.headers["federation-reason"]).toBe("capabilities-unknown");
-      expect(res.json()).not.toHaveProperty("maxCursor");
       expect(await countRows(idOf("cap-1"))).toBe(0);
     } finally {
       await app.close();
     }
   }, 30_000);
 
-  it("lands a valid signed page from a pinned peer and returns counts + maxCursor", async () => {
+  it("lands a valid signed page from a pinned peer under the grant held of it", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
       const page = pageOf([
@@ -148,18 +150,10 @@ describe("POST /peer/inbox — the trust boundary", () => {
       const req = await signed(peerA, "POST", "/peer/inbox", page);
       const res = await app.inject({ method: "POST", url: "/peer/inbox", ...req });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({
-        accepted: 2,
-        stale: 0,
-        tombstoned: 0,
-        liveness: 0,
-        skipped: [],
-        maxCursor: "201.9",
-      });
-
-      const rows = await sql<{ instance_id: string; privacy_class: string }[]>`
-        SELECT instance_id, privacy_class FROM conditions.situation WHERE id = ${idOf("in-1")}`;
-      expect(rows[0]).toEqual({ instance_id: "peer-a", privacy_class: "authoritative" });
+      expect(res.json()).toEqual({ landed: 2, unused: 0, skipped: [] });
+      expect((await shownSituations(sql)).get(idOf("in-1"))).toBe("peer-a");
+      // Never among this instance's own records.
+      expect(await sql`SELECT id FROM conditions.situation`).toEqual([]);
     } finally {
       await app.close();
     }
@@ -173,13 +167,13 @@ describe("POST /peer/inbox — the trust boundary", () => {
       const app = await build({ sql, env: enabledEnv, logger: false });
       await db.sql`CREATE FUNCTION conditions.fail_inbox_retry_test() RETURNS trigger AS $$
       BEGIN
-        IF NEW.id LIKE 'oc:situation:nl-ndw-events:retry-second-%' THEN
+        IF NEW.record_id LIKE 'oc:situation:nl-ndw-events:retry-second-%' THEN
           RAISE EXCEPTION 'temporary local failure' USING ERRCODE = TG_ARGV[0];
         END IF;
         RETURN NEW;
       END;
     $$ LANGUAGE plpgsql`;
-      await db.sql.unsafe(`CREATE TRIGGER fail_inbox_retry_test BEFORE INSERT ON conditions.situation
+      await db.sql.unsafe(`CREATE TRIGGER fail_inbox_retry_test BEFORE INSERT ON conditions.peer_record
       FOR EACH ROW EXECUTE FUNCTION conditions.fail_inbox_retry_test('${code}')`);
       try {
         const page = pageOf([
@@ -190,29 +184,21 @@ describe("POST /peer/inbox — the trust boundary", () => {
         const first = await signed(peerA, "POST", "/peer/inbox", page);
         const failed = await app.inject({ method: "POST", url: "/peer/inbox", ...first });
         expect(failed.statusCode).toBe(500);
-        expect(failed.json()).not.toHaveProperty("maxCursor");
         expect(await getPeerHealth(sql, "peer-a")).toEqual(before);
         expect(await countRows(idOf(firstLocal))).toBe(1);
         expect(await countRows(idOf(secondLocal))).toBe(0);
 
-        await db.sql`DROP TRIGGER fail_inbox_retry_test ON conditions.situation`;
+        await db.sql`DROP TRIGGER fail_inbox_retry_test ON conditions.peer_record`;
         const retry = await signed(peerA, "POST", "/peer/inbox", page);
         const succeeded = await app.inject({ method: "POST", url: "/peer/inbox", ...retry });
         expect(succeeded.statusCode).toBe(200);
-        // The record that landed before the failure is a stale redelivery now.
-        expect(succeeded.json()).toEqual({
-          accepted: 1,
-          stale: 1,
-          tombstoned: 0,
-          liveness: 0,
-          skipped: [],
-          maxCursor: "290.2",
-        });
+        // The record that landed before the failure is held already.
+        expect(succeeded.json()).toEqual({ landed: 1, unused: 1, skipped: [] });
         expect(await countRows(idOf(firstLocal))).toBe(1);
         expect(await countRows(idOf(secondLocal))).toBe(1);
         expect(await getPeerHealth(sql, "peer-a")).toEqual(before);
       } finally {
-        await db.sql`DROP TRIGGER IF EXISTS fail_inbox_retry_test ON conditions.situation`;
+        await db.sql`DROP TRIGGER IF EXISTS fail_inbox_retry_test ON conditions.peer_record`;
         await db.sql`DROP FUNCTION conditions.fail_inbox_retry_test()`;
         await app.close();
       }
@@ -234,13 +220,11 @@ describe("POST /peer/inbox — the trust boundary", () => {
       const res = await app.inject({ method: "POST", url: "/peer/inbox", ...req });
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(body.accepted).toBe(1);
+      expect(body.landed).toBe(1);
       expect(body.skipped).toEqual([
         { recordId: idOf("relay"), reason: expect.stringMatching(/peer-b's/) },
         { reason: "malformed entry" },
       ]);
-      // The skipped entries still advance the processed cursor.
-      expect(body.maxCursor).toBe("300.3");
       expect(await countRows(idOf("relay"))).toBe(0);
       expect((await getPeerHealth(sql, "peer-a"))!.schemaFailures).toBe(before + 2);
     } finally {
@@ -248,7 +232,7 @@ describe("POST /peer/inbox — the trust boundary", () => {
     }
   }, 30_000);
 
-  it("never lets one peer's record replace another instance's under the same id", async () => {
+  it("lands nothing of a source read from another peer, or from this instance", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
       const first = pageOf([{ seq: 1, txid: "400", record: peerSituation("peer-a", "shared") }]);
@@ -259,15 +243,18 @@ describe("POST /peer/inbox — the trust boundary", () => {
       const reqB = await signed(peerB, "POST", "/peer/inbox", second);
       const res = await app.inject({ method: "POST", url: "/peer/inbox", ...reqB });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({
-        accepted: 0,
-        skipped: [
-          { recordId: idOf("shared"), reason: "another instance's record holds this id here" },
-        ],
-      });
-      const rows = await sql<{ instance_id: string; revision: number }[]>`
-        SELECT instance_id, revision FROM conditions.situation WHERE id = ${idOf("shared")}`;
-      expect(rows).toEqual([{ instance_id: "peer-a", revision: 1 }]);
+      expect(res.json()).toEqual({ landed: 0, unused: 1, skipped: [] });
+      expect((await shownSituations(sql)).get(idOf("shared"))).toBe("peer-a");
+
+      const own = peerSituation("peer-a", "of-ours", 1, "de-autobahn-events");
+      const reqOwn = await signed(
+        peerA,
+        "POST",
+        "/peer/inbox",
+        pageOf([{ seq: 1, txid: "51", record: own }]),
+      );
+      const ours = await app.inject({ method: "POST", url: "/peer/inbox", ...reqOwn });
+      expect(ours.json()).toEqual({ landed: 0, unused: 1, skipped: [] });
     } finally {
       await app.close();
     }
@@ -306,7 +293,7 @@ describe("POST /peer/inbox — the trust boundary", () => {
       expect(await countRows(idOf("rl-2"))).toBe(0);
 
       // The cap is per PEER: peer B is unaffected by peer A's exhaustion.
-      const third = pageOf([{ seq: 1, txid: "502", record: peerSituation("peer-b", "rl-3") }]);
+      const third = pageOf([{ seq: 1, txid: "502", record: ofB("rl-3") }]);
       const req3 = await signed(peerB, "POST", "/peer/inbox", third);
       const res3 = await app.inject({ method: "POST", url: "/peer/inbox", ...req3 });
       expect(res3.statusCode).toBe(200);
@@ -368,7 +355,7 @@ describe("POST /peer/inbox — the trust boundary", () => {
       const replayBefore = before?.replayFailures ?? 0;
 
       // A first valid page lands and consumes the tight budget's single slot.
-      const first = pageOf([{ seq: 1, txid: "700", record: peerSituation("peer-b", "h-1") }]);
+      const first = pageOf([{ seq: 1, txid: "700", record: ofB("h-1") }]);
       const r1 = await signed(peerB, "POST", "/peer/inbox", first);
       const ok = await app.inject({ method: "POST", url: "/peer/inbox", ...r1 });
       expect(ok.statusCode).toBe(200);
@@ -376,11 +363,11 @@ describe("POST /peer/inbox — the trust boundary", () => {
       // A second (freshly-signed) page authenticates but trips the limiter → 429
       // and a rate violation counted against health. The record that DID land
       // is untouched — a transport refusal never unwinds truth.
-      const second = pageOf([{ seq: 2, txid: "701", record: peerSituation("peer-b", "h-2") }]);
+      const second = pageOf([{ seq: 2, txid: "701", record: ofB("h-2") }]);
       const r2 = await signed(peerB, "POST", "/peer/inbox", second);
       const over = await app.inject({ method: "POST", url: "/peer/inbox", ...r2 });
       expect(over.statusCode).toBe(429);
-      expect(await countRows(idOf("h-1"))).toBe(1);
+      expect(await countRows(ofB("h-1")["id"] as string)).toBe(1);
 
       // Replaying the first request (same signed nonce) fails on the verify path
       // under peer-b's pinned key → a replay failure counted against health.
@@ -397,8 +384,5 @@ describe("POST /peer/inbox — the trust boundary", () => {
   }, 30_000);
 });
 
-async function countRows(id: string): Promise<number> {
-  const rows = await sql<{ n: string }[]>`
-    SELECT count(*)::text AS n FROM conditions.situation WHERE id = ${id}`;
-  return Number(rows[0]!.n);
-}
+/** How many peer situations are shown under an id. */
+const countRows = async (id: string) => ((await shownSituations(sql)).has(id) ? 1 : 0);

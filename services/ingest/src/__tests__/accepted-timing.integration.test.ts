@@ -237,17 +237,4 @@ describe("a feed of several intervals", () => {
     await age(1.5 * day);
     expect(await sweep()).toBe(1);
   });
-
-  it("tells peers the interval the poll was admitted at", async () => {
-    await catalogued(1800);
-    await sql`
-      INSERT INTO conditions.federation_subscription
-        (id, peer_id, delivery_mode, filter, created_at, updated_at)
-      VALUES ('sub', 'peer', 'pull', ${sql.json({ sourceLiveness: true })}, now(), now())`;
-    await success(timing(600));
-    const [entry] = await sql`
-      SELECT snapshot->'cadenceSec' AS cadence FROM conditions.federation_outbox
-       WHERE operation = 'liveness'`;
-    expect(entry).toEqual({ cadence: 600 });
-  });
 });

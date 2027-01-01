@@ -444,6 +444,20 @@ describe("GET /segments/conditions.json", () => {
     });
   }, 30_000);
 
+  it("routes on nothing of a source read from a peer, what was collected here included", async () => {
+    await sql`
+      INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
+      VALUES (${SOURCE}, ${SOURCE}, 'peer.example.org', ${NOW}, 'test')`;
+    try {
+      await withApp(async (app) => {
+        const res = await app.inject({ method: "GET", url: AT_10 });
+        expect((res.json() as ConditionsBody).conditions).toEqual([]);
+      });
+    } finally {
+      await sql`DELETE FROM conditions.source_authority`;
+    }
+  }, 30_000);
+
   it("carries the bound span with its geometry cut in travel direction", async () => {
     await withApp(async (app) => {
       const body = (await app.inject({ method: "GET", url: AT_10 })).json() as ConditionsBody;

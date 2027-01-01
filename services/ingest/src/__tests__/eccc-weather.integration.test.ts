@@ -359,7 +359,7 @@ test.each([false, true])(
     const own = entries.filter((e) => JSON.stringify(e).includes(isolated.id));
     expect(own.length).toBeGreaterThan(0);
     // The stations have events; what they measure is read from its rows alone.
-    expect(own.every((e) => e.operation !== "liveness" && e.recordClass === "feature")).toBe(true);
+    expect(own.every((e) => e.recordClass === "feature")).toBe(true);
     expect(entries.every((e) => !JSON.stringify(e).includes("NOASSERTION"))).toBe(true);
     // The correction ends the earlier public reading, at a version of its own.
     const [corrected] = await db.sql`

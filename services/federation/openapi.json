@@ -2,10 +2,1707 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenConditions Federation API",
-    "version": "1.0.0",
-    "description": "Instance-to-instance federation over OpenConditions model records: public identity discovery (`/.well-known/openconditions/*`), RFC-9421-signed outbox pull and tier-bounded backfill, signed webhook inbox delivery, peer subscriptions, SSE streaming and state reconciliation. Federation is opt-in (`OPENCONDITIONS_FEDERATION_ENABLED=true`): when disabled, `GET /status` reports `federation: false` and federation endpoints answer 404. All peer endpoints verify RFC 9421 HTTP Message Signatures tagged `openconditions-federation` against pinned Ed25519 peer keys (with optional additive per-peer mTLS) and enforce public-scope egress."
+    "version": "2.0.0",
+    "description": "Instance-to-instance federation over OpenConditions model records: public identity discovery (`/.well-known/openconditions/*`), the public outbox, signed pulls of what holds now, of ordered events and of erasures under a grant, signed webhook delivery, peer subscriptions and SSE streaming. Federation is opt-in (`OPENCONDITIONS_FEDERATION_ENABLED=true`): when disabled, `GET /status` reports `federation: false` and federation endpoints answer 404. All peer endpoints verify RFC 9421 HTTP Message Signatures tagged `openconditions-federation` against pinned Ed25519 peer keys (with optional additive per-peer mTLS) and enforce public-scope egress."
   },
   "components": {
+    "schemas": {
+      "ProductsRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ProductsRequest"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "after": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience"],
+        "additionalProperties": false,
+        "title": "ProductsRequest",
+        "x-openconditions-protocol": "0.4"
+      },
+      "ProductsPage": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ProductsPage"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "products": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "aliases": {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "product": {
+                  "type": "string"
+                },
+                "operator": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "country": {
+                  "type": "string"
+                },
+                "license": {
+                  "type": "string"
+                },
+                "cadenceSec": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "classes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["feature", "situation", "observation", "offer"]
+                  }
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["feature", "situation", "observation", "offer"]
+                  }
+                }
+              },
+              "required": [
+                "source",
+                "aliases",
+                "product",
+                "operator",
+                "license",
+                "cadenceSec",
+                "classes",
+                "events"
+              ]
+            }
+          },
+          "next": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "products"],
+        "title": "ProductsPage",
+        "x-openconditions-protocol": "0.4"
+      },
+      "GrantsRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "GrantsRequest"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "selections": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "coverage": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": ["feature", "situation", "observation", "offer"]
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "enum": ["current", "events", "every_value"]
+                  }
+                },
+                "kinds": {
+                  "minItems": 1,
+                  "maxItems": 200,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "pattern": "^[a-z][a-z0-9_.-]*$"
+                  }
+                },
+                "properties": {
+                  "minItems": 1,
+                  "maxItems": 200,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "pattern": "^[a-z][a-z0-9_.-]*$"
+                  }
+                },
+                "area": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number",
+                      "minimum": -180,
+                      "maximum": 180
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -90,
+                      "maximum": 90
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -180,
+                      "maximum": 180
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -90,
+                      "maximum": 90
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "minEvidenceTier": {
+                  "type": "string",
+                  "enum": ["self_reported", "corroborated", "externally_resolved"]
+                },
+                "uses": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["display", "alerts", "routing"]
+                  }
+                }
+              },
+              "required": ["source", "coverage"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "selections"],
+        "additionalProperties": false,
+        "title": "GrantsRequest",
+        "x-openconditions-protocol": "0.4"
+      },
+      "GrantsAnswer": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "GrantsAnswer"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "results": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "granted": {
+                      "type": "object",
+                      "properties": {
+                        "grant": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "epoch": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "origin": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 253
+                        },
+                        "audience": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 253
+                        },
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "aliases": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "product": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "operator": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "selection": {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "coverage": {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string",
+                                "enum": ["feature", "situation", "observation", "offer"]
+                              },
+                              "additionalProperties": {
+                                "type": "string",
+                                "enum": ["current", "events", "every_value"]
+                              }
+                            },
+                            "kinds": {
+                              "minItems": 1,
+                              "maxItems": 200,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "maxLength": 100,
+                                "pattern": "^[a-z][a-z0-9_.-]*$"
+                              }
+                            },
+                            "properties": {
+                              "minItems": 1,
+                              "maxItems": 200,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "maxLength": 100,
+                                "pattern": "^[a-z][a-z0-9_.-]*$"
+                              }
+                            },
+                            "area": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "number",
+                                  "minimum": -180,
+                                  "maximum": 180
+                                },
+                                {
+                                  "type": "number",
+                                  "minimum": -90,
+                                  "maximum": 90
+                                },
+                                {
+                                  "type": "number",
+                                  "minimum": -180,
+                                  "maximum": 180
+                                },
+                                {
+                                  "type": "number",
+                                  "minimum": -90,
+                                  "maximum": 90
+                                }
+                              ],
+                              "items": false,
+                              "minItems": 4,
+                              "maxItems": 4
+                            },
+                            "minEvidenceTier": {
+                              "type": "string",
+                              "enum": ["self_reported", "corroborated", "externally_resolved"]
+                            },
+                            "uses": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": ["display", "alerts", "routing"]
+                              }
+                            }
+                          },
+                          "required": ["source", "coverage"],
+                          "additionalProperties": false
+                        },
+                        "uses": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["display", "alerts", "routing"]
+                          }
+                        },
+                        "projection": {
+                          "type": "string",
+                          "const": "public"
+                        },
+                        "cadenceSec": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "holds": {
+                          "type": "object",
+                          "properties": {
+                            "stateSec": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "recordSec": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": ["stateSec", "recordSec"]
+                        },
+                        "eventWindowSec": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "rights": {
+                          "type": "object",
+                          "properties": {
+                            "digest": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{32}$"
+                            },
+                            "license": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "attribution": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["digest", "license", "attribution"]
+                        },
+                        "issuedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        }
+                      },
+                      "required": [
+                        "grant",
+                        "generation",
+                        "epoch",
+                        "origin",
+                        "audience",
+                        "source",
+                        "aliases",
+                        "product",
+                        "operator",
+                        "selection",
+                        "uses",
+                        "projection",
+                        "cadenceSec",
+                        "holds",
+                        "eventWindowSec",
+                        "rights",
+                        "issuedAt",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": ["granted"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "refused": {
+                      "type": "string",
+                      "enum": [
+                        "unknown_source",
+                        "not_published",
+                        "guarantee_unsupported",
+                        "events_not_journalled",
+                        "use_unsupported",
+                        "invalid_selection",
+                        "too_many_grants"
+                      ]
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "detail": {
+                      "type": "string",
+                      "maxLength": 500
+                    }
+                  },
+                  "required": ["refused", "source", "detail"]
+                }
+              ]
+            }
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "results"],
+        "title": "GrantsAnswer",
+        "x-openconditions-protocol": "0.4"
+      },
+      "GrantRefusal": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "GrantRefusal"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "grant": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["stale", "ended", "pending", "invalid"]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "denied",
+              "withdrawn",
+              "expired",
+              "released",
+              "unknown",
+              "generation",
+              "epoch",
+              "rebuilding",
+              "token"
+            ]
+          },
+          "retryAfterSec": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "grant", "status", "reason"],
+        "title": "GrantRefusal",
+        "x-openconditions-protocol": "0.4"
+      },
+      "ChecksRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ChecksRequest"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "checks": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "grant": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "generation": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "epoch": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "base": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "controls": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ordinal": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": ["version", "ordinal"]
+                },
+                "events": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ordinal": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": ["version", "ordinal"]
+                }
+              },
+              "required": ["grant", "generation", "epoch"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "checks"],
+        "additionalProperties": false,
+        "title": "ChecksRequest",
+        "x-openconditions-protocol": "0.4"
+      },
+      "ChecksAnswer": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ChecksAnswer"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "results": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "grant": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": ["unchanged", "changed", "pending", "stale", "ended", "invalid"]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "denied",
+                    "withdrawn",
+                    "expired",
+                    "released",
+                    "unknown",
+                    "generation",
+                    "epoch",
+                    "rebuilding",
+                    "token"
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "base": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "boundary": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "evidence": {
+                  "type": "object",
+                  "properties": {
+                    "polledAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "confirmed": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "scope": {
+                            "type": "string",
+                            "enum": ["situation", "feature", "offer", "state", "transient"]
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "polledAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          }
+                        },
+                        "required": ["scope", "version", "polledAt"]
+                      }
+                    }
+                  },
+                  "required": ["polledAt", "confirmed"]
+                },
+                "controls": {
+                  "type": "boolean"
+                },
+                "events": {
+                  "type": "boolean"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                }
+              },
+              "required": ["grant", "status", "controls", "events"]
+            }
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "checkedAt", "results"],
+        "title": "ChecksAnswer",
+        "x-openconditions-protocol": "0.4"
+      },
+      "CurrentRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "CurrentRequest"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "grant": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "epoch": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "walk": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "next": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "bodies": {
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "class": {
+                  "type": "string",
+                  "enum": ["feature", "situation", "observation", "offer"]
+                },
+                "at": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                }
+              },
+              "required": ["class", "at"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "type",
+          "protocol",
+          "origin",
+          "audience",
+          "grant",
+          "generation",
+          "epoch",
+          "walk",
+          "page"
+        ],
+        "additionalProperties": false,
+        "title": "CurrentRequest",
+        "x-openconditions-protocol": "0.4"
+      },
+      "CurrentPage": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "CurrentPage"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "grant": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "epoch": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "walk": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "baseVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "class": {
+                  "type": "string",
+                  "enum": ["feature", "situation", "observation", "offer"]
+                },
+                "after": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "through": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": ["changes", "whole"]
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "record": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": ["at", "version", "record"]
+                  }
+                },
+                "ends": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "renewals": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "expiresAt": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "at": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      }
+                    },
+                    "required": ["expiresAt", "at"]
+                  }
+                }
+              },
+              "required": ["class", "after", "through", "mode", "items"]
+            }
+          },
+          "bodies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "record": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "class": {
+                  "type": "string",
+                  "enum": ["feature", "situation", "observation", "offer"]
+                }
+              },
+              "required": ["at", "version", "record", "class"]
+            }
+          },
+          "next": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "done": {
+            "type": "object",
+            "properties": {
+              "base": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "boundary": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "polledAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "confirmed": {
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "scope": {
+                          "type": "string",
+                          "enum": ["situation", "feature", "offer", "state", "transient"]
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "polledAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        }
+                      },
+                      "required": ["scope", "version", "polledAt"]
+                    }
+                  }
+                },
+                "required": ["polledAt", "confirmed"]
+              }
+            },
+            "required": ["base", "boundary", "evidence"]
+          }
+        },
+        "required": [
+          "type",
+          "protocol",
+          "origin",
+          "audience",
+          "grant",
+          "generation",
+          "epoch",
+          "source",
+          "walk",
+          "page",
+          "baseVersion",
+          "startVersion",
+          "version",
+          "at",
+          "intervals"
+        ],
+        "title": "CurrentPage",
+        "x-openconditions-protocol": "0.4"
+      },
+      "EventsRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "EventsRequest"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "grant": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "epoch": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "after": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": ["version", "ordinal"]
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "grant", "generation", "epoch"],
+        "additionalProperties": false,
+        "title": "EventsRequest",
+        "x-openconditions-protocol": "0.4"
+      },
+      "EventsPage": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "EventsPage"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "grant": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "epoch": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ordinal": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": ["version", "ordinal"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "through": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": ["version", "ordinal"]
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ordinal": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": ["version", "ordinal"]
+                },
+                "operation": {
+                  "type": "string",
+                  "enum": ["create", "update", "exit", "delete"]
+                },
+                "class": {
+                  "type": "string",
+                  "enum": ["feature", "situation", "observation", "offer"]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "journalledAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "record": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "expired",
+                    "withdrawn",
+                    "superseded",
+                    "cancelled",
+                    "rights_revoked",
+                    "rejected"
+                  ]
+                }
+              },
+              "required": ["at", "operation", "class", "id", "revision", "journalledAt"]
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "retention",
+                    "window",
+                    "not_journalled",
+                    "unproven",
+                    "oversize",
+                    "restore"
+                  ]
+                },
+                "after": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ordinal": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": ["version", "ordinal"]
+                },
+                "through": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ordinal": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": ["version", "ordinal"]
+                },
+                "class": {
+                  "type": "string",
+                  "enum": ["feature", "situation", "observation", "offer"]
+                }
+              },
+              "required": ["reason", "after", "through"]
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "protocol",
+          "origin",
+          "audience",
+          "grant",
+          "generation",
+          "epoch",
+          "source",
+          "after",
+          "through",
+          "events",
+          "gaps",
+          "more"
+        ],
+        "title": "EventsPage",
+        "x-openconditions-protocol": "0.4"
+      },
+      "ControlsRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ControlsRequest"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "grant": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "epoch": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "after": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": ["version", "ordinal"]
+          }
+        },
+        "required": ["type", "protocol", "origin", "audience", "grant", "epoch"],
+        "additionalProperties": false,
+        "title": "ControlsRequest",
+        "x-openconditions-protocol": "0.4"
+      },
+      "ControlsPage": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ControlsPage"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "0.4"
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "grant": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "epoch": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "controls": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ordinal": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": ["version", "ordinal"]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "erase"
+                    },
+                    "class": {
+                      "type": "string",
+                      "enum": ["feature", "situation", "observation", "offer"]
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "erasedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    }
+                  },
+                  "required": ["at", "kind", "class", "id", "erasedAt"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ordinal": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": ["version", "ordinal"]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "repair"
+                    }
+                  },
+                  "required": ["at", "kind"]
+                }
+              ]
+            }
+          },
+          "through": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": ["version", "ordinal"]
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "protocol",
+          "origin",
+          "audience",
+          "grant",
+          "epoch",
+          "controls",
+          "through",
+          "more"
+        ],
+        "title": "ControlsPage",
+        "x-openconditions-protocol": "0.4"
+      }
+    },
     "securitySchemes": {
       "httpSignature": {
         "type": "apiKey",
@@ -80,7 +1777,7 @@
     "/.well-known/openconditions/peers.json": {
       "get": {
         "operationId": "listPeers",
-        "summary": "Public metadata of this instance's declared peers (`{ peers }`), omitting private `subscribe` and `pull` directives.",
+        "summary": "Public metadata of this instance's declared peers (`{ peers }`), omitting private `subscribe`, `receive` and `offer` directives.",
         "security": [{}],
         "responses": {
           "200": {
@@ -101,7 +1798,7 @@
     "/peer/outbox": {
       "get": {
         "operationId": "readOutbox",
-        "summary": "Pull-side peer exchange over the append-only outbox journal using a gap-free composite `(txid, seq)` cursor. Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. When settled entries exist strictly after `after` prior to the served floor, the 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
+        "summary": "Public events of every source over the append-only outbox journal using a gap-free composite `(txid, seq)` cursor. Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the snapshot frontier. When settled entries exist strictly after `after` prior to the served floor, the 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
         "parameters": [
           {
             "name": "after",
@@ -138,7 +1835,7 @@
             "name": "classes",
             "in": "query",
             "required": false,
-            "description": "Comma-separated record class allow-list (feature, situation, observation, offer).",
+            "description": "Comma-separated record class allow-list (feature, situation, offer). A reading has no entry.",
             "schema": {
               "type": "string"
             }
@@ -157,15 +1854,6 @@
             "in": "query",
             "required": false,
             "description": "Comma-separated domain allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "properties",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated observation property allow-list.",
             "schema": {
               "type": "string"
             }
@@ -198,16 +1886,6 @@
             "schema": {
               "type": "integer",
               "minimum": 0
-            }
-          },
-          {
-            "name": "sourceLiveness",
-            "in": "query",
-            "required": false,
-            "description": "Set `\"true\"` to include source-liveness journal entries alongside record entries (default `\"false\"`).",
-            "schema": {
-              "type": "string",
-              "enum": ["true", "false"]
             }
           },
           {
@@ -273,119 +1951,21 @@
         }
       }
     },
-    "/peer/backfill": {
-      "get": {
-        "operationId": "readBackfill",
-        "summary": "Authenticated, trust-tier-bounded history read over the outbox journal (same composite `(txid, seq)` cursor and filters as `/peer/outbox`, with a lower time floor determined from the pinned peer record). When settled entries exist strictly after `after` prior to the served floor, the RFC-9421-signed 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
-        "parameters": [
-          {
-            "name": "after",
-            "in": "query",
-            "required": false,
-            "description": "Composite `\"<txid>.<seq>\"` cursor to read strictly after (default `\"0.0\"`).",
-            "schema": {
-              "type": "string",
-              "pattern": "^(0|[1-9]\\d{0,19})\\.(0|[1-9]\\d{0,15})$"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Maximum journal entries per page (clamped to [1, 500], default 100).",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 500,
-              "default": 100
-            }
-          },
-          {
-            "name": "bbox",
-            "in": "query",
-            "required": false,
-            "description": "Bounding box as four comma-separated WGS84 numbers (`west,south,east,north`); keeps records whose geometry intersects.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "classes",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated record class allow-list (feature, situation, observation, offer).",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "kinds",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated record kind allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "domains",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated domain allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "properties",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated observation property allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "privacyClasses",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated privacy class allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "minEvidenceTier",
-            "in": "query",
-            "required": false,
-            "description": "Weakest crowd evidence tier to pass (default `corroborated`); feed records and withdrawn crowd states are not gated by it.",
-            "schema": {
-              "type": "string",
-              "enum": ["self_reported", "corroborated", "externally_resolved"],
-              "default": "corroborated"
-            }
-          },
-          {
-            "name": "maxAgeSec",
-            "in": "query",
-            "required": false,
-            "description": "Non-negative integer: drop records last stated more than this many seconds ago.",
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "sourceLiveness",
-            "in": "query",
-            "required": false,
-            "description": "Set `\"true\"` to include source-liveness journal entries alongside record entries (default `\"false\"`).",
-            "schema": {
-              "type": "string",
-              "enum": ["true", "false"]
+    "/peer/products": {
+      "post": {
+        "operationId": "listProducts",
+        "summary": "Lists the sources the peer could be granted, with the classes each publishes and those whose events are journalled.",
+        "requestBody": {
+          "description": "A `ProductsRequest`, covered by `Content-Digest` and the signature.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductsRequest"
+              }
             }
           }
-        ],
+        },
         "security": [
           {
             "httpSignature": []
@@ -397,13 +1977,17 @@
         ],
         "responses": {
           "200": {
-            "description": "RFC-9421-signed backfill `OrderedCollectionPage` (`Content-Digest`, `Signature`, `Signature-Input`)",
+            "description": "Signed `ProductsPage`",
             "content": {
-              "application/json": {}
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductsPage"
+                }
+              }
             }
           },
           "400": {
-            "description": "Malformed or unknown query parameter (fail-closed)",
+            "description": "Not JSON, another protocol version, or not the message this route takes",
             "content": {
               "application/json": {}
             }
@@ -415,7 +1999,7 @@
             }
           },
           "403": {
-            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
+            "description": "Peer is blocked, failed the per-peer mTLS check (`Federation-Reason`), or the message names two other instances",
             "content": {
               "application/json": {}
             }
@@ -427,7 +2011,389 @@
             }
           },
           "429": {
-            "description": "Backfill rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/grants": {
+      "post": {
+        "operationId": "requestGrants",
+        "summary": "Brings what the peer holds here to the selections it names: each is granted or refused by name, and a grant none of them names again is released.",
+        "requestBody": {
+          "description": "A `GrantsRequest`, covered by `Content-Digest` and the signature.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantsRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed `GrantsAnswer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantsAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON, another protocol version, or not the message this route takes",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the per-peer mTLS check (`Federation-Reason`), or the message names two other instances",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/checks": {
+      "post": {
+        "operationId": "checkGrants",
+        "summary": "Says for each grant whether what the peer last read still answers for the present, with the polls that prove it, and whether erasures or events wait. Builds no page.",
+        "requestBody": {
+          "description": "A `ChecksRequest`, covered by `Content-Digest` and the signature.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChecksRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed `ChecksAnswer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChecksAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON, another protocol version, or not the message this route takes",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the per-peer mTLS check (`Federation-Reason`), or the message names two other instances",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/controls": {
+      "post": {
+        "operationId": "readControls",
+        "summary": "Reads the erasures that concern a grant, also one that ended. They are to be applied before anything else.",
+        "requestBody": {
+          "description": "A `ControlsRequest`, covered by `Content-Digest` and the signature.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlsRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed `ControlsPage`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON, another protocol version, or not the message this route takes",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the per-peer mTLS check (`Federation-Reason`), or the message names two other instances",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Signed `GrantRefusal`: the grant named does not carry the request now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantRefusal"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/current": {
+      "post": {
+        "operationId": "readCurrent",
+        "summary": "Reads one page of what holds now under a grant: everything, or what changed since the peer's last finished walk.",
+        "requestBody": {
+          "description": "A `CurrentRequest`, covered by `Content-Digest` and the signature.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CurrentRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed `CurrentPage`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON, another protocol version, or not the message this route takes",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the per-peer mTLS check (`Federation-Reason`), or the message names two other instances",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Signed `GrantRefusal`: the grant named does not carry the request now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantRefusal"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "Too many pages are being read (`Retry-After`)",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/peer/events": {
+      "post": {
+        "operationId": "readEvents",
+        "summary": "Reads one page of a source's ordered events under a grant, naming every stretch that is missing.",
+        "requestBody": {
+          "description": "A `EventsRequest`, covered by `Content-Digest` and the signature.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventsRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "httpSignature": []
+          },
+          {
+            "httpSignature": [],
+            "peerMtls": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed `EventsPage`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON, another protocol version, or not the message this route takes",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "Peer is blocked, failed the per-peer mTLS check (`Federation-Reason`), or the message names two other instances",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Federation is disabled on this instance",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Signed `GrantRefusal`: the grant named does not carry the request now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantRefusal"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "Too many pages are being read (`Retry-After`)",
             "content": {
               "application/json": {}
             }
@@ -438,7 +2404,7 @@
     "/peer/inbox": {
       "post": {
         "operationId": "deliverInboxPage",
-        "summary": "Signed webhook delivery target (the federation trust boundary). Requires an RFC-9421-signed `OrderedCollectionPage` of outbox entries from a pinned peer whose capabilities have been verified. Malformed or unauthorized individual items are skip-and-reported (never blocking valid entries in the same page) so the peer can advance its cursor on `maxCursor`.",
+        "summary": "Signed webhook delivery target (the federation trust boundary). Requires an RFC-9421-signed `OrderedCollectionPage` of outbox entries from a pinned peer whose capabilities have been verified. Each entry lands under the grants this instance holds of the peer; one no grant covers is dropped. Malformed or unauthorized individual items are skipped and reported, never blocking the rest.",
         "requestBody": {
           "description": "Signed `OrderedCollectionPage` of federation outbox entries (`orderedItems` array), covered by `Content-Digest` and RFC 9421 `Signature`.",
           "required": true,
@@ -481,7 +2447,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Page ingestion result (accepted/skipped items and `maxCursor`)",
+            "description": "What became of the page (`{ landed, unused, skipped }`)",
             "content": {
               "application/json": {}
             }
@@ -528,7 +2494,7 @@
     "/peer/subscriptions": {
       "post": {
         "operationId": "createSubscription",
-        "summary": "Creates a peer subscription with a 2592000-second lease (renewed by PATCH). Push modes (`webhook`, `sse`) require a narrow filter (no firehose), observations require explicit `properties`, and `webhook` requires a public HTTPS `inboxUrl`.",
+        "summary": "Creates a peer subscription with a 2592000-second lease (renewed by PATCH). Push modes (`webhook`, `sse`) require a narrow filter (no firehose), readings cannot be subscribed to, and `webhook` requires a public HTTPS `inboxUrl`.",
         "requestBody": {
           "description": "Subscription filter, delivery mode and optional webhook target.",
           "required": true,
@@ -575,9 +2541,9 @@
                         "minItems": 1,
                         "items": {
                           "type": "string",
-                          "enum": ["feature", "situation", "observation", "offer"]
+                          "enum": ["feature", "situation", "offer"]
                         },
-                        "description": "Non-empty record class allow-list. Including `\"observation\"` requires `properties` to be present."
+                        "description": "Non-empty record class allow-list. Readings have no events to push."
                       },
                       "kinds": {
                         "type": "array",
@@ -589,15 +2555,6 @@
                         }
                       },
                       "domains": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "\\S"
-                        }
-                      },
-                      "properties": {
                         "type": "array",
                         "minItems": 1,
                         "items": {
@@ -623,34 +2580,8 @@
                         "type": "number",
                         "exclusiveMinimum": 0,
                         "description": "Finite number strictly greater than 0: drop records last stated more than this many seconds ago."
-                      },
-                      "sourceLiveness": {
-                        "type": "boolean"
                       }
-                    },
-                    "allOf": [
-                      {
-                        "anyOf": [
-                          {
-                            "not": {
-                              "type": "object",
-                              "required": ["classes"],
-                              "properties": {
-                                "classes": {
-                                  "type": "array",
-                                  "contains": {
-                                    "const": "observation"
-                                  }
-                                }
-                              }
-                            }
-                          },
-                          {
-                            "required": ["properties"]
-                          }
-                        ]
-                      }
-                    ]
+                    }
                   },
                   "deliveryMode": {
                     "type": "string",
@@ -699,9 +2630,6 @@
                                 "required": ["domains"]
                               },
                               {
-                                "required": ["properties"]
-                              },
-                              {
                                 "required": ["privacyClasses"]
                               },
                               {
@@ -743,9 +2671,6 @@
                               },
                               {
                                 "required": ["domains"]
-                              },
-                              {
-                                "required": ["properties"]
                               },
                               {
                                 "required": ["privacyClasses"]
@@ -971,9 +2896,9 @@
                         "minItems": 1,
                         "items": {
                           "type": "string",
-                          "enum": ["feature", "situation", "observation", "offer"]
+                          "enum": ["feature", "situation", "offer"]
                         },
-                        "description": "Non-empty record class allow-list. Including `\"observation\"` requires `properties` to be present."
+                        "description": "Non-empty record class allow-list. Readings have no events to push."
                       },
                       "kinds": {
                         "type": "array",
@@ -985,15 +2910,6 @@
                         }
                       },
                       "domains": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "\\S"
-                        }
-                      },
-                      "properties": {
                         "type": "array",
                         "minItems": 1,
                         "items": {
@@ -1019,34 +2935,8 @@
                         "type": "number",
                         "exclusiveMinimum": 0,
                         "description": "Finite number strictly greater than 0: drop records last stated more than this many seconds ago."
-                      },
-                      "sourceLiveness": {
-                        "type": "boolean"
                       }
-                    },
-                    "allOf": [
-                      {
-                        "anyOf": [
-                          {
-                            "not": {
-                              "type": "object",
-                              "required": ["classes"],
-                              "properties": {
-                                "classes": {
-                                  "type": "array",
-                                  "contains": {
-                                    "const": "observation"
-                                  }
-                                }
-                              }
-                            }
-                          },
-                          {
-                            "required": ["properties"]
-                          }
-                        ]
-                      }
-                    ]
+                    }
                   },
                   "deliveryMode": {
                     "type": "string",
@@ -1086,9 +2976,6 @@
                               },
                               {
                                 "required": ["domains"]
-                              },
-                              {
-                                "required": ["properties"]
                               },
                               {
                                 "required": ["privacyClasses"]
@@ -1237,7 +3124,7 @@
     "/peer/stream": {
       "get": {
         "operationId": "streamSubscription",
-        "summary": "Authenticated Server-Sent Events (SSE) live channel scoped to an existing peer-owned subscription (inheriting its validated filter, `priorityOnly` flag and the peer's trust-tier time floor). Emits an initial `event: journal` naming `{ epoch, cursor, cursorAhead? }`, followed by `event: record` and `event: liveness` frames (each carrying the composite `(txid, seq)` cursor as `id`) and periodic `: ping` heartbeats. Reconnects resume after `after` (or `Last-Event-ID`).",
+        "summary": "Authenticated Server-Sent Events (SSE) live channel scoped to an existing peer-owned subscription (inheriting its validated filter, `priorityOnly` flag and the peer's trust-tier time floor). Emits an initial `event: journal` naming `{ epoch, cursor, cursorAhead? }`, followed by `event: record` frames (each carrying the composite `(txid, seq)` cursor as `id`) and periodic `: ping` heartbeats. Reconnects resume after `after` (or `Last-Event-ID`).",
         "parameters": [
           {
             "name": "subscriptionId",
@@ -1281,7 +3168,7 @@
         ],
         "responses": {
           "200": {
-            "description": "SSE stream (`event: journal`, `event: record`, `event: liveness`)",
+            "description": "SSE stream (`event: journal`, `event: record`)",
             "content": {
               "text/event-stream": {}
             }
@@ -1312,264 +3199,6 @@
           },
           "422": {
             "description": "The subscription filter is invalid or too broad for push",
-            "content": {
-              "application/json": {}
-            }
-          }
-        }
-      }
-    },
-    "/peer/state": {
-      "get": {
-        "operationId": "listRecordState",
-        "summary": "Lists live federation-eligible records of one class (`feature`, `situation` or `offer`) as `(id, revision, recordedAt)` in UTF-8 byte order of record id, for subscriber reconciliation after a journal epoch change or beyond-window cursor. Not bounded by the peer's journal window; draws on the peer's journal-read rate budget and returns an RFC-9421-signed `RecordStatePage`.",
-        "parameters": [
-          {
-            "name": "class",
-            "in": "query",
-            "required": true,
-            "description": "Record class to list (feature, situation, offer).",
-            "schema": {
-              "type": "string",
-              "enum": ["feature", "situation", "offer"]
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "required": false,
-            "description": "Record id (at most 512 UTF-8 bytes) to continue strictly after in UTF-8 byte order.",
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Maximum rows to scan per page (clamped to [1, 1000], default 1000).",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000,
-              "default": 1000
-            }
-          },
-          {
-            "name": "bbox",
-            "in": "query",
-            "required": false,
-            "description": "Bounding box as four comma-separated WGS84 numbers (`west,south,east,north`); keeps records whose geometry intersects.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "classes",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated record class allow-list (feature, situation, observation, offer).",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "kinds",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated record kind allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "domains",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated domain allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "properties",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated observation property allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "privacyClasses",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated privacy class allow-list.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "minEvidenceTier",
-            "in": "query",
-            "required": false,
-            "description": "Weakest crowd evidence tier to pass (default `corroborated`); feed records and withdrawn crowd states are not gated by it.",
-            "schema": {
-              "type": "string",
-              "enum": ["self_reported", "corroborated", "externally_resolved"],
-              "default": "corroborated"
-            }
-          },
-          {
-            "name": "maxAgeSec",
-            "in": "query",
-            "required": false,
-            "description": "Non-negative integer: drop records last stated more than this many seconds ago.",
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "sourceLiveness",
-            "in": "query",
-            "required": false,
-            "description": "Set `\"true\"` to include source-liveness journal entries alongside record entries (default `\"false\"`).",
-            "schema": {
-              "type": "string",
-              "enum": ["true", "false"]
-            }
-          }
-        ],
-        "security": [
-          {
-            "httpSignature": []
-          },
-          {
-            "httpSignature": [],
-            "peerMtls": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "RFC-9421-signed `RecordStatePage` (`{ type, epoch, class, items, through?, next? }`)",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "400": {
-            "description": "Invalid `class`, `after`, `limit` or filter parameter",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "401": {
-            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "403": {
-            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "404": {
-            "description": "Federation is disabled on this instance",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "429": {
-            "description": "Journal read rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
-            "content": {
-              "application/json": {}
-            }
-          }
-        }
-      }
-    },
-    "/peer/records": {
-      "post": {
-        "operationId": "fetchRecords",
-        "summary": "Fetches the publisher's current outbox entry (`create` or `delete`) for up to 100 named record ids of one class (`feature`, `situation` or `offer`), alongside `unknown`, `unanswered` (byte-budget overflow) and `withheld` id lists. Draws on the peer's journal-read rate budget and returns an RFC-9421-signed `RecordsPage`.",
-        "requestBody": {
-          "description": "Target record class and distinct record ids to fetch (no additional keys).",
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["class", "ids"],
-                "properties": {
-                  "class": {
-                    "type": "string",
-                    "enum": ["feature", "situation", "offer"],
-                    "description": "Record class (feature, situation, offer)."
-                  },
-                  "ids": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 100,
-                    "uniqueItems": true,
-                    "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 512
-                    },
-                    "description": "1 to 100 distinct non-empty record ids (each at most 512 UTF-8 bytes)."
-                  }
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "httpSignature": []
-          },
-          {
-            "httpSignature": [],
-            "peerMtls": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "RFC-9421-signed `RecordsPage` (`{ type, epoch, class, orderedItems, unknown, unanswered, withheld }`)",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "400": {
-            "description": "Invalid JSON, unknown body field, invalid `class` or invalid/duplicate `ids`",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "401": {
-            "description": "Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (`Federation-Reason` names the failure reason)",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "403": {
-            "description": "Peer is on the operator block list (`reason: \"blocked\"`) or failed the additive per-peer mTLS check (`Federation-Reason`)",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "404": {
-            "description": "Federation is disabled on this instance",
-            "content": {
-              "application/json": {}
-            }
-          },
-          "429": {
-            "description": "Journal read rate limit exceeded (`Retry-After`, `Federation-Reason: rate-limited`)",
             "content": {
               "application/json": {}
             }

@@ -2,9 +2,14 @@ import {
   canonicalFeatureRecord,
   type ExpandedFeature,
   type QueryRunner,
+  readReceivedRecord,
   type Scope,
 } from "@openconditions/core";
-import type { CanonicalFeature } from "@openconditions/core/server";
+import {
+  type CanonicalFeature,
+  type RevisionedClass,
+  readRecord,
+} from "@openconditions/core/server";
 import {
   type Catalog,
   type CrowdCredit,
@@ -280,7 +285,8 @@ export interface ApiContext {
   readOnDemand: (req: FastifyRequest, q: OnDemandRequest) => Promise<OnDemandCoverage | undefined>;
   restrictedOf: (sourceIds: readonly string[]) => Promise<Set<string>>;
   servable: (records: readonly Rec[], scope: Scope) => Promise<Rec[]>;
-  restrictedFeatures: (featureIds: readonly string[]) => Promise<Set<string>>;
+  withheldFeatures: (featureIds: readonly string[], scope: Scope) => Promise<Set<string>>;
+  readCurrent: (cls: RevisionedClass, id: string, at: Date) => Promise<Rec | undefined>;
 }
 
 export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiContext {
@@ -357,14 +363,35 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     return records.filter((r) => !restricted.has(sourceIdOf(r)));
   }
 
-  /** The ids of `featureIds` whose source is restricted. */
-  async function restrictedFeatures(featureIds: readonly string[]): Promise<Set<string>> {
+  /**
+   * The ids of `featureIds` that `scope` is not served: in the public scope
+   * those of a restricted source, in either those of a source read from a peer.
+   */
+  async function withheldFeatures(
+    featureIds: readonly string[],
+    scope: Scope,
+  ): Promise<Set<string>> {
     if (featureIds.length === 0) return new Set();
     const rows = await sql<{ id: string }[]>`
       SELECT f.id FROM conditions.feature f
-        JOIN conditions.source s ON s.id = f.source_id
-       WHERE f.id = ANY(${[...featureIds]}::text[]) AND s.restricted`;
+        LEFT JOIN conditions.source s ON s.id = f.source_id
+       WHERE f.id = ANY(${[...featureIds]}::text[])
+         AND ((${scope === "public"} AND s.restricted) OR conditions.source_is_received(f.source_id))`;
     return new Set(rows.map((r) => r.id));
+  }
+
+  /**
+   * A record by its id from whoever its source is read from: this instance's
+   * own, ended or not, or else one a peer sent that holds at `at`.
+   */
+  async function readCurrent(cls: RevisionedClass, id: string, at: Date): Promise<Rec | undefined> {
+    const own = await readRecord(sql, cls, id);
+    if (own !== undefined) {
+      const [row] = await sql<{ received: boolean }[]>`
+        SELECT conditions.source_is_received(${sourceIdOf(own)}) AS received`;
+      if (row?.received !== true) return own;
+    }
+    return readReceivedRecord(db, cls, id, at);
   }
 
   return {
@@ -375,6 +402,7 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     readOnDemand,
     restrictedOf,
     servable,
-    restrictedFeatures,
+    withheldFeatures,
+    readCurrent,
   };
 }

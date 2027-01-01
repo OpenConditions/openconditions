@@ -178,6 +178,10 @@ describe("GET /peer/stream disconnect lifecycle", () => {
           {
             seq: 1,
             txid: "10",
+            sourceId: "nl-ndw-events",
+            sourceEpoch: "00000000-0000-4000-8000-000000000000",
+            version: 1,
+            ordinal: 1,
             operation: "delete",
             recordClass: "situation",
             recordId: "oc:situation:test:s1",

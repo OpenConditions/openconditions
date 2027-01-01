@@ -1,6 +1,5 @@
 import { REVISIONED_CLASSES, type RevisionedClass } from "@openconditions/core/server";
 import type postgres from "postgres";
-import { isLockTimeout } from "./db-timeouts.js";
 import { maintenanceBatchSize } from "./maintenance-batch.js";
 import { publishSources, type SourcePublication } from "./publication.js";
 
@@ -155,57 +154,4 @@ export async function reconcileFederation(
     }
   }
   return counts;
-}
-
-export interface FederationSeedOptions {
-  /** Records scanned per transaction; default 500. */
-  batchSize?: number;
-  /** Stops the seed before its next batch. */
-  signal?: AbortSignal;
-}
-
-/**
- * Journals what a reader of the events would otherwise never be told: a
- * record stored before its class had events, or whose events were pruned, is
- * in the journal only once it next changes, a long-lived one perhaps never.
- * Each live record whose latest event is not a change is journalled as a
- * create, exactly as its capture would be (the same rule as a source turned
- * public). Idempotent: a second run journals nothing new. Pages of one
- * source's records, one transaction each, as the reconcile; a source whose
- * lock stays held past `lock_timeout` (a long poll) is passed over and named
- * in `busy`, for a later run.
- */
-export async function seedFederation(
-  sql: postgres.Sql,
-  opts: FederationSeedOptions = {},
-): Promise<{ journalled: number; busy: string[] }> {
-  const size = maintenanceBatchSize(opts.batchSize);
-  const classes = await sql<{ record_class: RevisionedClass }[]>`
-    SELECT record_class FROM conditions.event_publication ORDER BY record_class`;
-  const result = { journalled: 0, busy: [] as string[] };
-  const busy = new Set<string>();
-  for (const { record_class: cls } of classes) {
-    const sources = await sql.unsafe<{ source_id: string }[]>(
-      `SELECT DISTINCT source_id FROM conditions.${cls} ORDER BY source_id`,
-    );
-    for (const { source_id: source } of sources) {
-      let after: number | undefined = 0;
-      try {
-        while (after !== undefined) {
-          if (opts.signal?.aborted === true) return result;
-          const from: number = after;
-          const page = await publishSources(sql, [source], (publication) =>
-            journalPage(publication, source, cls, "publish", from, size),
-          );
-          result.journalled += page.journalled;
-          after = page.next;
-        }
-      } catch (err) {
-        if (!isLockTimeout(err)) throw err;
-        if (!busy.has(source)) result.busy.push(source);
-        busy.add(source);
-      }
-    }
-  }
-  return result;
 }

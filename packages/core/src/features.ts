@@ -7,6 +7,7 @@ import {
 } from "@openconditions/model";
 import type { CanonicalFeature } from "./db/records.js";
 import type { QueryRunner } from "./query-runner.js";
+import { ownOriginClause, pageOverBoth, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
@@ -41,16 +42,57 @@ function liveClauses(t: string, at: string, f: RecordFilters, p: (v: unknown) =>
   return [
     `${t}.tombstoned_at IS NULL`,
     `(${t}.expires_at IS NULL OR ${t}.expires_at > ${p(at)}::timestamptz)`,
+    ownOriginClause(t),
     ...recordFilterClauses(t, f, p),
   ];
 }
 
 /**
- * The live features matching `q`, one keyset page ordered by id, each whole
- * (components included). Each page is one statement, so a walk never returns
- * a feature twice and never skips one that exists throughout it.
+ * The live features matching `q`, one keyset page: this instance's own
+ * ordered by id, then those received from peers, each whole (components
+ * included). Each part of a page is one statement, so a walk never returns a
+ * feature twice and never skips one that exists throughout it.
  */
 export async function listFeatures(db: QueryRunner, q: FeatureQuery): Promise<FeaturePage> {
+  const page = await pageOverBoth(
+    q.cursor,
+    q.limit,
+    (cursor, limit) => ownFeaturePage(db, { ...q, cursor, limit }),
+    (cursor, limit) => receivedFeaturePage(db, { ...q, cursor, limit }),
+  );
+  return { records: page.rows, next: page.next };
+}
+
+type PagedQuery = Omit<FeatureQuery, "cursor"> & { cursor: string | undefined };
+
+/** One page of the features received from peers that match `q`, in id order. */
+async function receivedFeaturePage(
+  db: QueryRunner,
+  q: PagedQuery,
+): Promise<{ rows: Rec[]; next: string | null }> {
+  const params: unknown[] = [];
+  const p = binder(params);
+  const relation = receivedRelation.feature(p((q.at ?? new Date()).toISOString()));
+  const clauses = recordFilterClauses("f", q, p);
+  if (q.cursor !== undefined) clauses.push(`f.id > ${p(q.cursor)}`);
+  const rows = await db.execute<{ id: string; record: Rec }[]>(
+    `SELECT f.id, f.record FROM ${relation} f
+      WHERE ${clauses.length === 0 ? "true" : clauses.join(" AND ")}
+      ORDER BY f.id LIMIT ${p(q.limit + 1)}`,
+    params,
+  );
+  const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
+  return {
+    rows: page.map((r) => r.record),
+    next: rows.length > q.limit && last !== undefined ? last.id : null,
+  };
+}
+
+async function ownFeaturePage(
+  db: QueryRunner,
+  q: PagedQuery,
+): Promise<{ rows: Rec[]; next: string | null }> {
   const params: unknown[] = [];
   const p = binder(params);
   const clauses = liveClauses("f", (q.at ?? new Date()).toISOString(), q, p);
@@ -65,7 +107,7 @@ export async function listFeatures(db: QueryRunner, q: FeatureQuery): Promise<Fe
   const page = rows.slice(0, q.limit);
   const last = page.at(-1);
   return {
-    records: page.map((r) => r.record),
+    rows: page.map((r) => r.record),
     next: rows.length > q.limit && last !== undefined ? last.id : null,
   };
 }
@@ -82,7 +124,7 @@ export interface CanonicalPage {
 }
 
 function boxedClusterIds(
-  q: FeatureQuery,
+  q: PagedQuery,
   clauses: string[],
   after: string,
   limit: string,
@@ -144,12 +186,48 @@ function boxedClusterIds(
  * The clusters of the canonical view with a live member matching `q`, one
  * keyset page ordered by canonical feature id, each with all its live
  * members the scope allows (whether they match or not). Every feature has a
- * cluster, a lone one included, so the view is complete.
+ * cluster, a lone one included, so the view is complete. Features received
+ * from peers follow, each a cluster of its own: whether one is the same thing
+ * as a feature here is not decided on a peer's word.
  */
 export async function listCanonicalFeatures(
   db: QueryRunner,
   q: FeatureQuery,
 ): Promise<CanonicalPage> {
+  const page = await pageOverBoth(
+    q.cursor,
+    q.limit,
+    (cursor, limit) => clusterPage(db, { ...q, cursor, limit }),
+    async (cursor, limit) => {
+      const received = await receivedFeaturePage(db, { ...q, cursor, limit });
+      return { rows: received.rows.map(clusterOfOne), next: received.next };
+    },
+  );
+  return { clusters: page.rows, next: page.next };
+}
+
+/** A feature that is linked to no other, as the canonical view holds one. */
+export function clusterOfOne(feature: Rec): CanonicalCluster {
+  const id = feature["id"] as string;
+  const components = (feature["components"] as Rec[] | undefined) ?? [];
+  return {
+    canonicalFeatureId: id,
+    survivorId: id,
+    memberIds: [id],
+    components: components.map((c) => ({
+      key: c["key"] as string,
+      kind: c["kind"] as string,
+      ...(c["parentKey"] === undefined ? {} : { parentKey: c["parentKey"] as string }),
+      members: [{ featureId: id, key: c["key"] as string }],
+    })),
+    members: [feature],
+  };
+}
+
+async function clusterPage(
+  db: QueryRunner,
+  q: PagedQuery,
+): Promise<{ rows: CanonicalCluster[]; next: string | null }> {
   const params: unknown[] = [];
   const p = binder(params);
   const at = (q.at ?? new Date()).toISOString();
@@ -186,7 +264,7 @@ export async function listCanonicalFeatures(
   const page = rows.slice(0, q.limit);
   const last = page.at(-1);
   return {
-    clusters: page.map((r) => ({
+    rows: page.map((r) => ({
       canonicalFeatureId: r.canonical_feature_id,
       survivorId: r.survivor_id,
       memberIds: r.member_ids,
@@ -201,7 +279,7 @@ export async function listCanonicalFeatures(
 const MAX_SOURCE_LOOKUP = 1000;
 
 function canonicalClusterRows(
-  q: FeatureQuery,
+  q: PagedQuery,
   clauses: string[],
   matching: string[],
   p: (v: unknown) => string,

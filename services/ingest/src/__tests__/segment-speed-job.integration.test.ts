@@ -80,4 +80,21 @@ describe("refreshSegmentSpeed", () => {
     expect(Number(estimated[0]!.current_kph)).toBeCloseTo(40, 5);
     expect(Number(estimated[0]!.free_flow_kph)).toBeCloseTo(120, 5);
   }, 30_000);
+
+  it("measures no segment by a source read from a peer", async () => {
+    await seedRefSegment("950:f", 950, "f", "job-c1", "LINESTRING(7.0 50.0, 7.1 50.0)", 100);
+    const site = await seedFlow("job-sensor:2", "job-peer-src", 40, 100);
+    await seedSensorSegment(site, "950:f");
+    await sql`
+      INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
+      VALUES ('job-peer-src', 'job-peer-src', 'peer.example.org', ${NOW}, 'test')`;
+    const measured = () =>
+      sql`SELECT 1 FROM conditions.segment_speed WHERE segment_id = '950:f' AND NOT is_estimated`;
+    await refreshSegmentSpeed(sql, () => NOW);
+    expect(await measured()).toHaveLength(0);
+
+    await sql`UPDATE conditions.source_authority SET origin = NULL`;
+    await refreshSegmentSpeed(sql, () => NOW);
+    expect(await measured()).toHaveLength(1);
+  }, 30_000);
 });

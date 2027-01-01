@@ -10,8 +10,6 @@ export {
 export * from "./canonical-view.js";
 export * from "./caps.js";
 export * from "./db-timeouts.js";
-export * from "./federation-lapse.js";
-export * from "./federation-liveness.js";
 export * from "./federation-reconcile.js";
 export * from "./fused-rows.js";
 export * from "./instance-state.js";
@@ -26,7 +24,7 @@ export {
   moveDeadlines,
   storeEvidence,
 } from "./published-rows.js";
-export { isPeerCopy, type SelectionFacts } from "./record-events.js";
+export type { SelectionFacts } from "./record-events.js";
 export * from "./record-rows.js";
 export * from "./revision-retention.js";
 export * from "./shrink.js";

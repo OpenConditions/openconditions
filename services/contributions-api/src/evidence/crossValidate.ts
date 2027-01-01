@@ -9,18 +9,9 @@
  * corroboration ({@link autoCorroborateOnLanding}) stays the primary
  * validator for short-lived events that never reach a feed, and NEVER routes.
  *
- * Trust boundary: only this instance's own feeds cross-validate. A feed
- * record a peer federated carries ≥1 `provenance.originChain` hop; it is a
- * weaker, peer-dependent signal and can never grant local routing
- * eligibility (a peer-echo trust hole otherwise).
- *
- * Federated CROWD target (`deps.allowFederatedTarget`): a peer strips the
- * reporter, so its crowd report is keyless and the STRICT guard skips it.
- * The federation inbox and its sweep opt into routing such a report on a
- * LOCAL feed — a route-without-training in the federated-only case (no key
- * to train), though a local reporter whose report merged into it is still
- * trained, exactly as on any external resolution. The trust anchor stays our
- * own feed, never the peer's word.
+ * Trust boundary: only this instance's own feeds cross-validate. What a peer
+ * sent is in no table this reads: it is a weaker, peer-dependent signal and
+ * can never grant local routing eligibility.
  */
 
 import { crowdRulesFor, type Registry, situationsAgree } from "@openconditions/model";
@@ -33,13 +24,6 @@ type Sql = postgres.Sql;
 /** Injection seam for the routing function (defaults to the real resolution). */
 export interface CrossValidateDeps {
   applyExternalResolution?: typeof applyExternalResolution;
-  /**
-   * Also route a genuinely FEDERATED crowd report (keyless, with a non-empty
-   * `originChain`). Defaults false; only the federation inbox and its sweep
-   * set it. A keyless crowd report without an origin chain (a local anomaly)
-   * is still refused.
-   */
-  allowFederatedTarget?: boolean;
 }
 
 /**
@@ -66,9 +50,7 @@ export async function crossValidateAgainstFeeds(
   }
   const actor = actorOf(target.record);
   if (actor.origin !== "crowd") return null;
-  if (actor.keyId === undefined) {
-    if (deps.allowFederatedTarget !== true || actor.originChain.length === 0) return null;
-  }
+  if (actor.keyId === undefined) return null;
   const rules = crowdRulesFor(registry, {
     class: "situation",
     kind: target.kind,
@@ -76,9 +58,7 @@ export async function crossValidateAgainstFeeds(
   });
   if (rules?.matchMetres === undefined) return null;
 
-  const feeds = (
-    await nearbySituations(sql, target, rules.matchMetres, { origins: ["feed"] })
-  ).filter((s) => actorOf(s.record).originChain.length === 0);
+  const feeds = await nearbySituations(sql, target, rules.matchMetres, { origins: ["feed"] });
   const match = feeds.find((feed) => situationsAgree(registry, agreeing(target), agreeing(feed)));
   if (match === undefined) return null;
 

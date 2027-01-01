@@ -1,5 +1,5 @@
 import { dedupeSituations, listSituations, type Scope } from "@openconditions/core";
-import { readRecord, readRevisions } from "@openconditions/core/server";
+import { readRevisions } from "@openconditions/core/server";
 import {
   hasTraffRoutingEvidence,
   situationsToCifsJson,
@@ -59,7 +59,7 @@ const STREAM_MAX = 20_000;
  * revision history.
  */
 export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const { sql, db, deps, now, restrictedOf, servable } = ctx;
+  const { sql, db, deps, now, restrictedOf, servable, readCurrent } = ctx;
 
   /**
    * Parses a situation collection query, answering 400 for a time window
@@ -277,13 +277,13 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
     const at = q.at ? new Date(q.at) : now();
-    const stored = await readRecord(sql, "situation", id);
+    const stored = await readCurrent("situation", id, at);
     const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
     const [record] = egress(await servable(live, scope), scope);
     if (record === undefined) return reply.status(404).send({ error: "no such situation" });
     // The situation's place binds as effect '', and each effect with a place
     // or a direction of its own binds on its own: that binding is the one
-    // routing reads.
+    // routing reads. A record a peer sent is bound to nothing here.
     const bindings = await sql<
       {
         effect_id: string;
@@ -297,6 +297,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       SELECT effect_id, status, confidence, direction_mode, reason, bound_at
         FROM conditions.record_binding
        WHERE record_class = 'situation' AND record_id = ${id}
+         AND NOT conditions.source_is_received(${sourceIdOf(record)})
        ORDER BY effect_id`;
     // `reason` says why a location was not bound, or why a binding was kept
     // off routing; null on a binding that needs no explaining.

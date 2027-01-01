@@ -160,7 +160,7 @@ SELECT conditions.grant_consumer_roles();
 docker compose run --rm --no-deps federation node dist/admin.js blocked
 ```
 
-Replace `blocked` with `block <instanceId>`, `unblock <instanceId>` or `erase <situation|feature|offer> <recordId>` for each decision. Check `blocked` again. Expect `erased` or `already erased` for each [erasure](federation-gdpr.md). Resolve `not found` against the log and retained copies.
+Replace `blocked` with `block <instanceId>`, `unblock <instanceId>` or `erase <situation|feature|offer> <recordId>` for each decision. Check `blocked` again. Expect `erased` or `already erased` for each [erasure](federation-gdpr.md), or the peers whose copies were erased. Choose the [origin of a source](federation-onboarding.md#choose-or-switch-the-origin-of-a-source) again if it changed after the backup. Resolve `not found` against the log and retained copies.
 
 **Reporter keys.** Repeat [manual reporter deletions](crowd-reporting-limitations.md#retention-and-deletion) separately. Deleting a reporter leaves any block in place. To replay a block or unblock, enter `\prompt 'Reporter key ID: ' reporter_id` in interactive `psql` and supply the verified key ID. Repeat this for each decision.
 
@@ -244,8 +244,8 @@ Restore the latest trusted registry cache or [re-establish trust](federation-onb
 
 1. Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). Wait for `GET /status` to report healthy. Ingest runs migrations and refreshes the other roles' grants. Check feed logins with `node dist/feed-auth.js status` in the ingest container. A provider may have replaced a refresh token since the backup. Log in again where needed.
 2. Start the heavy-feeds process and contributions if used, still privately. Check a known record and a successful poll as in [the rehearsal](#rehearsing-a-restore). Check that erased content and reporter data have not returned. A read by ID may still serve a tombstone without the erased content.
-3. Before starting federation, [verify the four indexed files](archive.md#nightly-build) and all erasures in private. If rebuilding, wait for the job and check its logs for failed writes or erasure rewrites. To run without an archive, disable the job, confirm `conditions.archive_file` is empty and keep distribution off. Peers then lack archive backfill.
-4. Once these checks pass, start federation if used. Verify the new journal epoch in the logs before allowing peer traffic. Restore the public routes and archive distribution only for verified data. Check peer reconciliation as described in the [federation guide](federation-onboarding.md#restoring-or-moving-the-database).
+3. Before starting federation, [verify the four indexed files](archive.md#nightly-build) and all erasures in private. If rebuilding, wait for the job and check its logs for failed writes or erasure rewrites. To run without an archive, disable the job, confirm `conditions.archive_file` is empty and keep distribution off. Readers of the public outbox then have no snapshot for older changes.
+4. Once these checks pass, start federation if used. Verify the new journal epoch in the logs before allowing peer traffic. Restore the public routes and archive distribution only for verified data. Check that peers read your sources again as described in the [federation guide](federation-onboarding.md#restoring-or-moving-the-database).
 
 ## Upgrading
 

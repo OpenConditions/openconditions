@@ -151,7 +151,7 @@ describe("database client attribution", () => {
     const { federationPoolOptions, federationLockPoolOptions } = await federationPools();
     expect(federationPoolOptions({})).toEqual({
       ...pool,
-      max: 2,
+      max: 4,
       connection: { application_name: "openconditions-federation-api", ...serviceTimeouts },
     });
     expect(federationLockPoolOptions()).toMatchObject({

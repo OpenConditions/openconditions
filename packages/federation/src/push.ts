@@ -15,8 +15,8 @@
  *    event is simply not part of the push channel. This closes the skip where a
  *    matching-but-non-priority event would be stranded behind an advanced cursor.
  *  - COMPLETENESS (every matching event, priority AND non-priority) is guaranteed
- *    by the peer's OWN independent pull of `/peer/outbox` with the peer's own
- *    cursor — pull is NOT restricted by `priorityOnly`. A push failure loses
+ *    by the peer's OWN read of each source under its grants, which
+ *    `priorityOnly` does not restrict. A push failure loses
  *    nothing: the publisher does not advance the push cursor (so the same priority
  *    events re-push, idempotently — the peer dedups on the composite cursor), and
  *    the peer's next pull covers everything regardless.

@@ -4,7 +4,6 @@ import type postgres from "postgres";
 import { ATTEMPT_AUTHORIZED } from "./attempt-authority.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { isLockTimeout } from "./db-timeouts.js";
-import { PEER_LAPSED, PEER_LIVENESS_LAPSE_SEC, recordLapsedCopies } from "./federation-lapse.js";
 import { refreshFused } from "./fused-rows.js";
 import {
   CROWD_SOURCE_ID,
@@ -17,7 +16,6 @@ import { tombstoneRecords } from "./write-records.js";
 
 export interface SweepOptions {
   registry: Registry;
-  /** This instance's id: only its own feed records depend on its polling. */
   instanceId: string;
   now: string;
   /**
@@ -29,11 +27,6 @@ export interface SweepOptions {
   maxAgeSec: number;
   /** How long a tombstoned record and its revisions are kept for the history API (see `pruneRevisions` for a live one's). */
   historyDays: number;
-  /**
-   * How long a peer that sends liveness may stay silent about a source before
-   * its copies of the source end (default {@link PEER_LIVENESS_LAPSE_SEC}).
-   */
-  peerLapseSec?: number;
   /** The last step of every transaction that ends records: throws where the caller may not any more. */
   guard?: (tx: postgres.TransactionSql) => Promise<void>;
 }
@@ -43,8 +36,6 @@ export interface SweepCounts {
   expired: number;
   /** Feed records tombstoned because their source stopped polling. */
   orphaned: number;
-  /** Peers' copies tombstoned because the peer fell silent about their source. */
-  lapsed: number;
   /** Tombstoned records purged, with their revisions. */
   purged: number;
   /** On-demand rows (records and series) deleted at expiry. */
@@ -91,18 +82,18 @@ const CLASSES: readonly RevisionedClass[] = ["situation", "feature", "offer"];
 const EXPIRED = `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.expires_at < $1`;
 
 /**
- * A live record of this instance's feeds whose source has had no successful
+ * A live record of a feed whose source has had no successful
  * poll for the max age and is not polling now: a national register's first
  * publish may run past the max age, and its source is not gone while it does. A
  * poll that lost its authority publishes nothing, so it holds nothing up.
- * ($1 = now, $2 = instance id, $3 = max age in seconds)
+ * ($1 = now, $2 = max age in seconds)
  */
-const ORPHANED = `r.tombstoned_at IS NULL AND r.instance_id = $2 AND r.origin IN ('feed', 'derived')
+const ORPHANED = `r.tombstoned_at IS NULL AND r.origin IN ('feed', 'derived')
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_status ss
      WHERE ss.source = r.source_id
        AND ss.last_success_at >= $1::timestamptz - make_interval(
-             secs => GREATEST($3::int, 2 * COALESCE(ss.accepted_slowest_cadence_sec, 0))))
+             secs => GREATEST($2::int, 2 * COALESCE(ss.accepted_slowest_cadence_sec, 0))))
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_poll_attempt a
      WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;
@@ -111,14 +102,10 @@ const ORPHANED = `r.tombstoned_at IS NULL AND r.instance_id = $2 AND r.origin IN
  * Ends what should no longer be served, without losing its history:
  *  - a record whose `freshness.expiresAt` has passed is tombstoned `expired`
  *    (a crowd report's lifetime, a feed's own expiry);
- *  - a feed record of this instance whose source has had no successful poll
+ *  - a feed record whose source has had no successful poll
  *    for `maxAgeSec` (twice its slowest interval when longer), and is not
  *    polling now, is tombstoned `expired` — a still-polling source ends
  *    its records itself, by leaving them out of its snapshot;
- *  - a peer's copy without an expiry, of a peer that sends liveness of its
- *    source but has been silent about it past the lapse window, is
- *    tombstoned `expired` at the peer's revision and noted, so the peer's
- *    returning liveness brings it back ({@link restoreLapsedCopies});
  *  - a record tombstoned more than `historyDays` ago is purged with its
  *    revisions, effects, components, bindings, crowd evidence and votes;
  *  - an on-demand row is deleted at expiry: it was a cache, with no history;
@@ -144,7 +131,6 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
   const counts: SweepCounts = {
     expired: 0,
     orphaned: 0,
-    lapsed: 0,
     purged: 0,
     dropped: 0,
     crowdExpired: 0,
@@ -156,7 +142,7 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     busy: 0,
   };
   const busy = () => counts.busy++;
-  const params = [opts.now, opts.instanceId, opts.maxAgeSec];
+  const params = [opts.now, opts.maxAgeSec];
   const relink = (publication: SourcePublication, sourceId: string, featureIds: string[]) =>
     updateCanonicalView(
       publication,
@@ -183,7 +169,6 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
         "record_binding",
         "binding_queue",
         "report_evidence",
-        "federation_lapsed_copy",
       ]) {
         await tx.unsafe(
           `DELETE FROM conditions.${table} WHERE record_class = $1 AND record_id = ANY($2::text[])`,
@@ -226,15 +211,6 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     counts.dropped += await end(rows, ON_DEMAND_EXPIRED, [opts.now], dropOnDemand(cls));
     counts.expired += await end(rows, EXPIRED, [opts.now], tombstone(cls));
     counts.orphaned += await end(rows, ORPHANED, params, tombstone(cls));
-    counts.lapsed += await end(
-      rows,
-      PEER_LAPSED,
-      [opts.now, opts.instanceId, opts.peerLapseSec ?? PEER_LIVENESS_LAPSE_SEC],
-      async (publication, ids, sourceId) => {
-        await tombstone(cls)(publication, ids, sourceId);
-        await recordLapsedCopies(publication.tx, cls, ids, opts.now);
-      },
-    );
     counts.purged += await end(rows, PURGEABLE, [opts.now, opts.historyDays], removeRecords(cls));
   }
   const series = { table: "observation_latest", key: "series_id" };

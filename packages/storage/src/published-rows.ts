@@ -139,15 +139,11 @@ export interface EvidenceSummary {
   expiresAt: string;
 }
 
-/**
- * Writes a crowd report's evidence beside it. `stated` keeps the deadline the
- * report itself states: a peer's is its own instance's to say. Returns
- * whether anything changed.
- */
+/** Writes a crowd report's evidence beside it, and its lifetime with it. Returns whether anything changed. */
 export async function storeEvidence(
   publication: SourcePublication,
   sourceId: string,
-  target: { situation: string; routingEligible: boolean; stated: boolean } | { seriesId: string },
+  target: { situation: string; routingEligible: boolean } | { seriesId: string },
   evidence: EvidenceSummary,
 ): Promise<boolean> {
   const situation = "situation" in target;
@@ -168,16 +164,11 @@ export async function storeEvidence(
     "$5::timestamptz",
     ...(situation ? ["$6::boolean"] : []),
   ];
-  const keeps = situation && target.stated;
   const written = await publication.write(sourceId, (version) =>
     publication.tx.unsafe(
       `UPDATE conditions.${table}
           SET ${columns.map((c, i) => `${c} = ${values[i]}`).join(", ")},
-              ${
-                keeps
-                  ? ""
-                  : `${json} = jsonb_set(${json}, '{freshness,expiresAt}', to_jsonb($${values.length + 2}::text)),`
-              }
+              ${json} = jsonb_set(${json}, '{freshness,expiresAt}', to_jsonb($${values.length + 2}::text)),
               publication_version = ${version},
               ${reselected(table as string, version, "evidence_state IS DISTINCT FROM $2::text")}
         WHERE ${key} AND (${columns.join(", ")}) IS DISTINCT FROM (${values.join(", ")})`,
@@ -188,7 +179,7 @@ export async function storeEvidence(
         evidence.corroborations,
         evidence.expiresAt,
         ...(situation ? [target.routingEligible] : []),
-        ...(keeps ? [] : [evidence.expiresAt]),
+        evidence.expiresAt,
       ],
     ),
   );

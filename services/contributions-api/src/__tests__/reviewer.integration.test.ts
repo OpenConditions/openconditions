@@ -23,7 +23,7 @@ import {
   readPosterior,
   reportAs,
   seedFeedSituation,
-  seedPeerCrowdReport,
+  seedKeylessReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
 
@@ -773,19 +773,19 @@ describe("GET /contrib/reviewer/flagged — originating-reporter advisory trust 
   }, 60_000);
 
   it("leaves reporter null for a flagged situation with no originating key", async () => {
-    // A peer's crowd report: its report row carries no key.
-    const federated = await seedPeerCrowdReport(sql, "trust-federated-1", [12.22, 47.0]);
+    // The reporter deleted their key: the report row names nobody.
+    const keyless = await seedKeylessReport(sql, "trust-keyless-1", [12.22, 47.0]);
     await sql`
       UPDATE conditions.situation SET flagged_at = '2027-02-01T00:00:01.000Z'
-      WHERE id = ${federated}`;
+      WHERE id = ${keyless}`;
     // A keyless auto-flag on a record with no report evidence at all.
     const autoFlag = await insertFlagged("trust-autoflag-1", 13.33, "2027-02-01T00:00:02.000Z");
 
-    const fed = await fetchFlaggedItem(federated);
+    const crowd = await fetchFlaggedItem(keyless);
     const auto = await fetchFlaggedItem(autoFlag);
-    expect(fed).toBeDefined();
-    expect(fed!.origin).toBe("crowd");
-    expect(fed!.reporter).toBeNull();
+    expect(crowd).toBeDefined();
+    expect(crowd!.origin).toBe("crowd");
+    expect(crowd!.reporter).toBeNull();
     expect(auto).toBeDefined();
     expect(auto!.origin).toBe("feed");
     expect(auto!.reporter).toBeNull();

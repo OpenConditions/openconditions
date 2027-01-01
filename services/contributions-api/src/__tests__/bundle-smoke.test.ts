@@ -6,11 +6,7 @@ import { describe, expect, it } from "vitest";
 
 const serviceDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-const SUBPATHS = [
-  "dist/contrib.js",
-  "dist/federation/inbox.js",
-  "dist/federation/tombstone.js",
-] as const;
+const SUBPATHS = ["dist/contrib.js", "dist/federation/tombstone.js"] as const;
 
 describe("contributions-api ESM bundle smoke", () => {
   it.each(SUBPATHS)("imports %s cleanly in a fresh Node ESM process", (relPath) => {

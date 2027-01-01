@@ -3,11 +3,12 @@ import type postgres from "postgres";
 
 /**
  * Default PostgreSQL pool maxima for the federation service. Under OpenMapX,
- * the dedicated role allows 20 connections. The service uses two for HTTP
- * and crons and one for the process lock, leaving room for the admin CLI.
+ * the dedicated role allows 20 connections. The service uses four for HTTP,
+ * the pulls and crons and one for the process lock, leaving room for the
+ * admin CLI.
  */
 export const FEDERATION_POOL_DEFAULTS = {
-  api: 2,
+  api: 4,
   lock: 1,
 } as const;
 
@@ -43,11 +44,4 @@ export function federationLockPoolOptions(): postgres.Options<
     onnotice: () => {},
     connection: { application_name: "openconditions-federation-lock" },
   };
-}
-
-export async function ownsObservationPartitions(sql: postgres.Sql): Promise<boolean> {
-  const [table] = await sql<{ owner: boolean }[]>`
-    SELECT pg_has_role(relowner, 'USAGE') AS owner
-    FROM pg_class WHERE oid = 'conditions.observation'::regclass`;
-  return table?.owner === true;
 }

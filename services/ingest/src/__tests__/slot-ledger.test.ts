@@ -9,7 +9,7 @@ import { listGeneration } from "../importers/generation.js";
 import { AUXILIARY, SLOTS } from "../importers/registry.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
-import { readCompiled, testImporters } from "./helpers/importers.js";
+import { measuredNative, readCompiled, testImporters } from "./helpers/importers.js";
 import { bodyOf, feedOf, given, ledgerRun, plannedRun, readTable } from "./helpers/ledger-run.js";
 import type { Call, SlotEntry } from "./ledger/entry.js";
 import { AUXILIARY_LEDGER, SLOT_LEDGER } from "./ledger/ledger.js";
@@ -170,7 +170,12 @@ describe("a built importer", { timeout: 60_000 }, () => {
       decoder,
       document,
     });
-    expect(readCompiled<Map<string, unknown>>(table).size).toBe(1);
+    // A native reader's table is in a form of its own, which its own tests read.
+    if (SLOTS.get(key)?.target === "native" && (await measuredNative()) !== undefined) {
+      expect(table.data.length).toBeGreaterThan(0);
+    } else {
+      expect(readCompiled<Map<string, unknown>>(table).size).toBe(1);
+    }
   });
 
   it.each([...AUXILIARY])("$id is served, and refuses a sign-in page", async (operation, key) => {

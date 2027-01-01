@@ -38,7 +38,7 @@ import {
   validateSubscriptionShape,
 } from "@openconditions/federation";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { backfillFloorIso } from "./backfill.js";
+import { outboxFloorIso } from "./outbox-window.js";
 import {
   type PeerRouteContext,
   requirePeer,
@@ -65,10 +65,8 @@ const STREAM_POLL_MS = 3_000;
 const STREAM_TICK_LIMIT = 500;
 
 export interface SubscriptionRouteContext extends PeerRouteContext {
-  /** Tier-2 window override in seconds (see backfillWindowForTier). */
+  /** Tier-2 window override in seconds (see outboxWindowForTier). */
   governanceWindowSec?: number;
-  /** Called once a subscription was created or changed: what it wants may need journalling. */
-  onSubscribed?: () => void;
   /** Private hosts this instance may reach (OPENCONDITIONS_EGRESS_ALLOWED_HOSTS): a
    *  peer's webhook inbox may be on its own one. */
   allowedHosts?: ReadonlySet<string>;
@@ -139,7 +137,6 @@ export function registerSubscriptionRoutes(
         ctx.now(),
         inboxHostsOf(ctx, peerId),
       );
-      ctx.onSubscribed?.();
       return reply.status(201).send(subscription);
     } catch (err) {
       if (sendRefusal(reply, err)) return reply;
@@ -182,7 +179,6 @@ export function registerSubscriptionRoutes(
         ctx.now(),
         inboxHostsOf(ctx, peerId),
       );
-      ctx.onSubscribed?.();
       return reply.send(updated);
     } catch (err) {
       if (sendRefusal(reply, err)) return reply;
@@ -239,10 +235,9 @@ export function registerSubscriptionRoutes(
     // The push-channel restriction (priority entries only) when priorityOnly, so
     // the SSE cursor advances over the priority subsequence exactly like webhook.
     const priorityOnly = subscription.priorityOnly;
-    // The tier CEILING is uniform across all three journal channels: the SSE
+    // The tier CEILING is uniform across the journal channels: the SSE
     // snapshot + live loop are floored to the requesting peer's tier window
-    // (from the PINNED record, never a client field), exactly like /peer/outbox
-    // and /peer/backfill. The minCreatedAt floor is the effective start-cursor
+    // (from the PINNED record, never a client field), exactly like /peer/outbox. The minCreatedAt floor is the effective start-cursor
     // clamp — even from a stored cursor of 0.0, an entry older than the window is
     // never scanned, so a Tier-0 peer cannot replay pre-24h history over SSE.
     const tier = ctx.peers.find(peerId)?.trustTier ?? 0;
@@ -300,7 +295,7 @@ export function registerSubscriptionRoutes(
             after,
             filter,
             ...(priorityOnly ? { priorityOnly } : {}),
-            minCreatedAt: backfillFloorIso(tier, ctx.now(), ctx.governanceWindowSec),
+            minCreatedAt: outboxFloorIso(tier, ctx.now(), ctx.governanceWindowSec),
             partOf: `${ctx.baseUrl}${STREAM_PATH}`,
             limit: STREAM_TICK_LIMIT,
             now: ctx.now(),
@@ -340,8 +335,7 @@ export function registerSubscriptionRoutes(
         },
         formatEntry: (entry) => {
           const id = encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
-          const event = entry.operation === "liveness" ? "liveness" : "record";
-          return `event: ${event}\nid: ${id}\ndata: ${JSON.stringify({ cursor: id, entry })}\n\n`;
+          return `event: record\nid: ${id}\ndata: ${JSON.stringify({ cursor: id, entry })}\n\n`;
         },
         onError: (err) => req.log.error(err, "[peer/stream] poll failed"),
       },

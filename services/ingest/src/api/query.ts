@@ -300,8 +300,8 @@ export const LatestObservationQuery = z.strictObject({
   ),
   cursor: z
     .string()
-    .regex(/^\d+$/, "cursor is the `next` of the previous page")
-    .describe("the `next` of the previous page: a series id")
+    .regex(/^(\d+|received:\d*)$/, "cursor is the `next` of the previous page")
+    .describe("the `next` of the previous page")
     .optional(),
   limit,
 });

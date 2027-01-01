@@ -76,8 +76,8 @@ export interface ActorPublicKey {
 }
 
 export interface ActorDocument {
-  /** Older 0.3 documents omit the instance id. It never replaces a pin. */
-  instanceId?: string;
+  /** A name only: it never replaces a pin. */
+  instanceId: string;
   id: string;
   type: ["Service", "MobilityCommonsInstance"];
   operator: string;
@@ -87,7 +87,8 @@ export interface ActorDocument {
   outbox: string;
   inbox: string;
   subscriptions: string;
-  backfill: string;
+  /** Under it: products, grants, checks, controls, current and events. */
+  pull: string;
   stream: string;
   coverage: ActorCoverage;
   capabilities: ActorCapabilities;
@@ -99,7 +100,7 @@ export interface ActorDocument {
 
 /**
  * Media type of every federation document: the actor and peers documents and
- * the outbox, backfill and pushed pages. They are plain JSON, not
+ * the outbox and pushed pages. They are plain JSON, not
  * ActivityStreams, although some field names are borrowed from it.
  */
 export const FEDERATION_JSON = "application/json";
@@ -157,7 +158,7 @@ export function buildActorDocument(
     outbox: `${base}/peer/outbox`,
     inbox: `${base}/peer/inbox`,
     subscriptions: `${base}/peer/subscriptions`,
-    backfill: `${base}/peer/backfill`,
+    pull: `${base}/peer`,
     stream: `${base}/peer/stream`,
     coverage: cfg.coverage,
     capabilities: actorCapabilities(cfg.capabilities, schemaVersions),

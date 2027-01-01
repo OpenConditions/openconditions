@@ -121,7 +121,7 @@ The published host ports bind to loopback by default. Ingest uses 4100, contribu
 | `postgis-data`      | The bundled database                               | postgres |
 | `ingest-data`       | Raw payloads, nightly archive and job state        | uid 1001 |
 | `ingest-heavy-data` | Raw payloads and local state of the second process | uid 1001 |
-| `federation-data`   | Registry cache and temporary files                 | uid 1001 |
+| `federation-data`   | Registry cache                                     | uid 1001 |
 
 `docker compose down` keeps named volumes. **`docker compose down --volumes` deletes them, including the bundled database.**
 

@@ -1,8 +1,8 @@
 /**
  * Operator-controlled federation block list.
  *
- * An operator may block a pinned peer; a blocked peer's inbox / backfill /
- * outbox / subscribe requests are refused with 403. The list is stored per
+ * An operator may block a pinned peer; every request of a blocked peer is
+ * refused with 403. The list is stored per
  * instance and is NEVER auto-synced or propagated across the federation — an
  * operator adopting another instance's recommended list is a separate, explicit
  * opt-in, not enforced here (no code path writes a peer's block to any outbound

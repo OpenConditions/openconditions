@@ -10,9 +10,11 @@
  * extras only from a source that federates them, nothing of a source now
  * restricted, only public licences, and only what the subscriber's filter
  * keeps (`applyRecordFilter`). Delete entries carry the reason and the
- * revision the record ended at, and no record. A liveness entry says a source
- * was polled successfully (`journalSourceLiveness`); only a subscriber that
- * asks for them is served these, and none of a source now restricted.
+ * revision the record ended at, and no record.
+ *
+ * Who reads it: anyone, the last day of it (`GET /peer/outbox`), and the push
+ * to peers. What a peer pulls it pulls under a grant, one source at a time
+ * and in that source's own order (publish/events.ts).
  *
  * THE CURSOR. The events of one source are ordered by its version and their
  * ordinal, and no order holds between sources. A page spans every source, so
@@ -36,7 +38,9 @@
  * A page also stays within a byte budget ({@link OUTBOX_PAGE_MAX_ENTRY_BYTES})
  * a receiver accepts: it ends early, with `next`, before the entry that would
  * take it over, and an entry too large for any page is withheld (left out, the
- * cursor moving past it) and reported to the caller, never sent.
+ * cursor moving past it) and reported to the caller, never sent. The records
+ * are read a few at a time once the rest of their entries says they may be
+ * sent, so a page reads little more than it carries.
  */
 import { createHash } from "node:crypto";
 import { federatedSnapshot } from "@openconditions/ingest-framework";
@@ -128,7 +132,7 @@ export interface OutboxQuery {
    * `>=` this instant are scanned — composed as an ADDITIONAL `WHERE` alongside
    * the composite cursor and the xmin fence, so gap-freeness within the floor is
    * preserved (pre-floor entries are simply never scanned, never counted against
-   * the limit). Used by tier-bounded backfill; the live pull never sets it.
+   * the limit). Set by the tier that reads.
    */
   minCreatedAt?: string;
   /** Page size; default {@link OUTBOX_DEFAULT_LIMIT}, capped at {@link OUTBOX_MAX_LIMIT}. */
@@ -215,48 +219,61 @@ export function entryBytes(entry: unknown): number {
   return Buffer.byteLength(JSON.stringify(entry), "utf8");
 }
 
+/** What an entry says without its record. */
 interface JournalRow {
   seq: string;
   txid: string;
-  operation: OutboxOperation | "liveness";
-  record_class: RecordClass | null;
+  source_id: string;
+  version: string;
+  ordinal: number;
+  operation: OutboxOperation;
+  record_class: RecordClass;
   record_id: string;
   canonical_id: string | null;
   kind: string;
   domain: string;
-  snapshot: FederatedRecord | { sourceId: string; polledAt: string; cadenceSec?: number } | null;
+  after: { bbox: [number, number, number, number] | null } | null;
   tombstone_reason: string | null;
   revision: number | null;
   created_at: Date;
+  source_epoch: string | null;
   extras_federate: boolean | null;
   restricted: boolean | null;
 }
 
+/** Records read at once. */
+const SNAPSHOTS_AT_ONCE = 32;
+
 /**
- * The wire entry of a journal row; undefined for a record the outbox never
- * carries. A change of a source restricted since it was journalled is
- * withheld, as is its liveness; its delete still goes out, so a subscriber
- * ends its copy.
+ * Whether an entry may be sent, as far as it says so without its record: a
+ * change of a source restricted since is not, while a delete always is, so a
+ * subscriber ends its copy.
  */
-function rowToEntry(row: JournalRow): OutboxEntry | undefined {
-  if (row.operation === "liveness" || row.record_class === null) {
-    const stated = row.snapshot as { sourceId: string; polledAt: string; cadenceSec?: number };
-    return row.restricted === false
-      ? {
-          seq: Number(row.seq),
-          txid: row.txid,
-          operation: "liveness",
-          sourceId: row.record_id,
-          domain: row.domain,
-          polledAt: new Date(stated.polledAt).toISOString(),
-          ...(typeof stated.cadenceSec === "number" ? { cadenceSec: stated.cadenceSec } : {}),
-          createdAt: row.created_at.toISOString(),
-        }
-      : undefined;
-  }
+function maySend(row: JournalRow, filter: RecordFilter | undefined): boolean {
+  if (row.operation === "delete") return true;
+  if (row.restricted === true) return false;
+  if (filter?.classes !== undefined && !filter.classes.includes(row.record_class)) return false;
+  if (filter?.kinds !== undefined && !filter.kinds.includes(row.kind)) return false;
+  if (filter?.domains !== undefined && !filter.domains.includes(row.domain)) return false;
+  if (filter?.bbox === undefined) return true;
+  const box = row.after?.bbox ?? null;
+  if (box === null) return false;
+  const [west, south, east, north] = filter.bbox;
+  return box[2] >= west && box[0] <= east && box[3] >= south && box[1] <= north;
+}
+
+/** The wire entry of a journal row; undefined for a record the outbox never carries. */
+function rowToEntry(
+  row: JournalRow,
+  snapshot: FederatedRecord | undefined,
+): OutboxEntry | undefined {
   const base = {
     seq: Number(row.seq),
     txid: row.txid,
+    sourceId: row.source_id,
+    sourceEpoch: row.source_epoch ?? "",
+    version: Number(row.version),
+    ordinal: row.ordinal,
     recordClass: row.record_class,
     recordId: row.record_id,
     canonicalId: row.canonical_id,
@@ -274,11 +291,9 @@ function rowToEntry(row: JournalRow): OutboxEntry | undefined {
     };
   }
   const record =
-    row.snapshot === null || row.restricted === true
+    snapshot === undefined
       ? undefined
-      : federatedSnapshot(row.snapshot as FederatedRecord, {
-          federateExtras: row.extras_federate === true,
-        });
+      : federatedSnapshot(snapshot, { federateExtras: row.extras_federate === true });
   return record === undefined ? undefined : { ...base, operation: row.operation, record };
 }
 
@@ -352,17 +367,19 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     OR 'true' IN (o.before ->> 'priority', o.after ->> 'priority'))`
     : sql``;
 
-  // The tier-bounded backfill floor: only entries at or after this instant are
+  // The floor of the tier that reads: only entries at or after this instant are
   // scanned. Composed with the cursor + fence, so within-floor gap-freeness holds.
   const floorClause =
     q.minCreatedAt !== undefined ? sql`AND o.created_at >= ${q.minCreatedAt}::timestamptz` : sql``;
 
   const rows = await sql<JournalRow[]>`
-    SELECT o.seq::text AS seq, o.txid::text AS txid, o.operation, o.record_class, o.record_id,
-           o.canonical_id, o.kind, o.domain, o.snapshot, o.tombstone_reason,
-           o.revision, o.created_at, src.extras_federate, src.restricted
+    SELECT o.seq::text AS seq, o.txid::text AS txid, o.source_id, o.version::text AS version,
+           o.ordinal, o.operation, o.record_class, o.record_id, o.canonical_id, o.kind, o.domain,
+           o.after, o.tombstone_reason, o.revision, o.created_at, p.epoch::text AS source_epoch,
+           src.extras_federate, src.restricted
     FROM conditions.federation_outbox o
     LEFT JOIN conditions.source src ON src.id = o.source_id
+    LEFT JOIN conditions.source_publication p ON p.source_id = o.source_id
     WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
       ${priorityClause}
@@ -370,12 +387,22 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     ORDER BY o.txid ASC, o.seq ASC
     LIMIT ${limit}`;
 
-  // What the filter keeps, by the cursor of the row each entry came from (the
-  // filter may turn an entry into another, a withdrawn report into a delete).
-  const entries = rows.map(rowToEntry).filter((e): e is OutboxEntry => e !== undefined);
-  const kept = new Map<string, OutboxEntry>(
-    applyRecordFilter(entries, q.filter, now).map((e) => [`${e.txid}.${e.seq}`, e]),
-  );
+  // An entry is never rewritten, so its record is read after it and only if it
+  // may be sent. An erasure may have deleted it since: its own entry follows.
+  const waiting = rows.filter((row) => row.operation !== "delete" && maySend(row, q.filter));
+  const snapshots = new Map<string, FederatedRecord>();
+  const snapshotOf = async (row: JournalRow): Promise<FederatedRecord | undefined> => {
+    const at = waiting.indexOf(row);
+    if (at >= 0) {
+      const batch = waiting.splice(0, at + SNAPSHOTS_AT_ONCE).slice(at);
+      snapshots.clear();
+      const read = await sql<{ seq: string; snapshot: FederatedRecord }[]>`
+        SELECT seq::text AS seq, snapshot FROM conditions.federation_outbox
+         WHERE seq = ANY(${batch.map((r) => r.seq)}::bigint[]) AND snapshot IS NOT NULL`;
+      for (const { seq, snapshot } of read) snapshots.set(seq, snapshot);
+    }
+    return snapshots.get(row.seq);
+  };
 
   let frontier: OutboxCursor = after;
   let bytes = 0;
@@ -383,15 +410,15 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   const orderedItems: OutboxEntry[] = [];
   const withheld: WithheldEntry[] = [];
   for (const row of rows) {
-    const entry = kept.get(`${row.txid}.${row.seq}`);
+    const stated = maySend(row, q.filter)
+      ? rowToEntry(row, row.operation === "delete" ? undefined : await snapshotOf(row))
+      : undefined;
+    // The filter may turn an entry into another: a withdrawn report into a delete.
+    const [entry] = stated === undefined ? [] : applyRecordFilter([stated], q.filter, now);
     if (entry !== undefined) {
       const size = entryBytes(entry);
       if (size > OUTBOX_PAGE_MAX_ENTRY_BYTES) {
-        withheld.push({
-          recordClass: entry.operation === "liveness" ? "source" : entry.recordClass,
-          recordId: entry.operation === "liveness" ? entry.sourceId : entry.recordId,
-          bytes: size,
-        });
+        withheld.push({ recordClass: entry.recordClass, recordId: entry.recordId, bytes: size });
       } else if (bytes + size > OUTBOX_PAGE_MAX_ENTRY_BYTES) {
         cut = true;
         break;

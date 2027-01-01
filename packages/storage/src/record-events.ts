@@ -27,6 +27,12 @@ export interface SelectionFacts {
   priority: boolean;
   /** The evidence state of a crowd report. */
   evidence?: string;
+  /**
+   * On an erasure: the record's earlier places and evidence, from the events
+   * the erasure deletes. Without them nobody could tell any more which peers
+   * were given the record.
+   */
+  past?: Pick<SelectionFacts, "bbox" | "evidence">[];
 }
 
 /** An event before its place in the source's order. */
@@ -66,12 +72,6 @@ interface SourceRights {
   federateExtras: boolean;
 }
 
-/** Whether a stored record is a peer's copy: it carries the origin chain of its receipt. */
-export function isPeerCopy(record: Rec): boolean {
-  const chain = (record["provenance"] as Rec | undefined)?.["originChain"];
-  return Array.isArray(chain) && chain.length > 0;
-}
-
 /** Who a source's record may be shown to, null when to nobody: it ended, or may not leave here. */
 function selectionOf(
   cls: RevisionedClass,
@@ -80,7 +80,7 @@ function selectionOf(
 ): SelectionFacts | null {
   if (record === undefined || record["tombstone"] !== undefined || rights.restricted) return null;
   const stated = record as unknown as FederableRecord;
-  if (isPeerCopy(record) || !federationEligible(stated) || !isPublicRecord(stated)) return null;
+  if (!federationEligible(stated) || !isPublicRecord(stated)) return null;
   const evidence = (record["evidence"] as { state?: string } | undefined)?.state;
   // A crowd report claims nothing until its evidence is weighed.
   if ((record["provenance"] as Rec)["origin"] === "crowd" && evidence === undefined) return null;
@@ -146,6 +146,19 @@ const subjectOf = (record: Rec) => ({
   domain: record["domain"],
   revision: record["revision"],
 });
+
+/**
+ * The delete that erases a record, which may have ended before: who could see
+ * it is told as if it had not.
+ */
+export function erasureOf(
+  cls: RevisionedClass,
+  { before, after }: RecordChange,
+  rights: SourceRights,
+): RecordEvent {
+  const { tombstone: _ended, ...stood } = before ?? {};
+  return endOf(cls, { before: before && stood, after }, rights);
+}
 
 /** The event of one change, or undefined when nobody could see the record before or after it. */
 export function eventOf(

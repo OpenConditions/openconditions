@@ -2,11 +2,13 @@
  * Per-peer, per-kind federation rate limiting — a TRANSPORT control over what
  * peers ask of this instance.
  *
- * A pinned peer gets a tier-aware budget for how many entries it may push to
- * this instance's inbox and how many journal reads (backfill and outbox, under
- * the "backfill" kind) it may make here per minute. This instance's own pull
- * of a peer is never metered here: it fetches one page, lands it, then asks
- * for the next, and the peer meters those reads on its side. Overrun is
+ * A pinned peer gets a tier-aware budget a minute for each thing it may ask
+ * of this instance: entries pushed to the inbox, pages read (records, events
+ * and the outbox), walks of a whole source begun, which cost the most, and
+ * the small requests about its grants. Each has its own, so a peer that used
+ * up its pages still learns of a denial or an erasure. This instance's own
+ * pull of a peer is never metered here: it fetches one page, lands it, then
+ * asks for the next, and the peer meters those reads on its side. Overrun is
  * refused with a 429 + Retry-After, which tells the peer to wait until the
  * window ends. A peer that keeps asking in that window did not wait: a window
  * with a second refusal counts toward the downgrade, and such windows in
@@ -17,7 +19,7 @@
  *
  * BINDING (ADR §8): PEER HEALTH IS SEPARATE FROM EVENT TRUTH. This limiter and
  * the downgrade it applies affect TRANSPORT ONLY — the rate at which a peer may
- * deliver, and its backfill window. They NEVER reject an already-accepted event,
+ * deliver, and how far back it may read. They NEVER reject an already-accepted event,
  * NEVER judge an event's truth, and NEVER feed evidence, confidence, routing, or
  * reputation. A downgraded peer's events that were already ingested stay exactly
  * as trusted as before.
@@ -33,11 +35,14 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { OUTBOX_MAX_LIMIT } from "./outbox.js";
 
-/** A peer's per-minute transport budget, derived from its trust tier. */
-export interface PeerRatePolicy {
-  inboxPerMin: number;
-  backfillPerMin: number;
-}
+/**
+ * What is metered: `inbox` entries pushed here, `read` pages, `walk` a whole
+ * source begun, `control` a request about grants, checks or erasures.
+ */
+export type RateKind = "inbox" | "read" | "walk" | "control";
+
+/** A peer's budget a minute for each kind, derived from its trust tier. */
+export type PeerRatePolicy = Readonly<Record<RateKind, number>>;
 
 /** The fixed metering window, in milliseconds. */
 export const RATE_WINDOW_MS = 60_000;
@@ -58,16 +63,12 @@ export const RATE_DOWNGRADE_COOLDOWN_SEC = 300;
 export const RATE_MAX_PAGE_SIZE = OUTBOX_MAX_LIMIT;
 
 const TIER_POLICIES: Record<0 | 1 | 2, PeerRatePolicy> = {
-  0: { inboxPerMin: 100, backfillPerMin: 100 },
-  1: { inboxPerMin: 1000, backfillPerMin: 300 },
-  2: { inboxPerMin: 2000, backfillPerMin: 600 },
+  0: { inbox: 100, read: 100, walk: 10, control: 60 },
+  1: { inbox: 1000, read: 300, walk: 60, control: 120 },
+  2: { inbox: 2000, read: 600, walk: 120, control: 240 },
 };
 
-/**
- * The per-minute transport budget for a trust tier. Tier-1 is the 1000/min
- * inbox default; Tier-0 keeps a 100/min backfill floor; Tier-2 is never tighter
- * than Tier-1.
- */
+/** The budget of a trust tier. A higher tier's is never tighter. */
 export function ratePolicyForTier(tier: 0 | 1 | 2): PeerRatePolicy {
   return TIER_POLICIES[tier];
 }
@@ -93,7 +94,7 @@ export interface RateLimiter {
    */
   check(
     peerId: string,
-    kind: "inbox" | "backfill",
+    kind: RateKind,
     registeredTier: 0 | 1 | 2,
     count: number,
     now: number,
@@ -205,7 +206,7 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
       sweep(now);
       const tier = effectiveTier(peerId, registeredTier, now);
       const policy = policyForTier(tier);
-      const cap = kind === "inbox" ? policy.inboxPerMin : policy.backfillPerMin;
+      const cap = policy[kind];
 
       const key = `${peerId}\u0000${kind}`;
       const current = windows.get(key);

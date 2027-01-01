@@ -1,0 +1,334 @@
+import { SecretsKey } from "@openconditions/core/server";
+import {
+  heldGrants,
+  landCurrentPage,
+  nextPageRequest,
+  type PublisherContext,
+  readCurrentPage,
+  requestGrants,
+  type Selection,
+  switchAuthority,
+  takeGrants,
+} from "@openconditions/federation";
+import { schemaVersions } from "@openconditions/model";
+import {
+  ensureObservationPartitions,
+  publishSources,
+  retentionClasses,
+  type SnapshotDrafts,
+  syncSources,
+  writeSnapshotIn,
+} from "@openconditions/storage";
+import {
+  createTestDatabase,
+  TEST_SECRETS_KEY,
+  type TestDatabase,
+} from "@openconditions/test-database";
+import Fastify from "fastify";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { registerApiRoutes } from "../api/routes.js";
+import { draft } from "./helpers/flow-series.js";
+import { registry, situationDraft } from "./helpers/situations.js";
+
+/**
+ * The public API over an instance that reads three sources from a peer: what
+ * it lists, what it withholds, and that a peer's data stays out of every
+ * table of its own.
+ */
+type Rec = Record<string, unknown>;
+
+const PEER = "peer.example.org";
+const INSTANCE = "maps.example.org";
+const EVENTS = "nl-ndw-events";
+const FLOW = "nl-ndw-flow";
+const PARKING = "nl-parking";
+const OWN = "de-autobahn-events";
+const FETCHED_AT = "2026-09-06T10:00:00.000Z";
+const SITE = `oc:feature:${FLOW}:s1`;
+
+let now = "2026-09-06T10:01:00.000Z";
+let theirs: TestDatabase;
+let ours: TestDatabase;
+let app: ReturnType<typeof Fastify>;
+
+const source = (id: string) => ({
+  id,
+  domain: "roads",
+  format: "datex2",
+  product: id,
+  tier: "authoritative",
+  country: id === OWN ? "DE" : "NL",
+  operator: id,
+  license: "CC0-1.0",
+  attribution: id,
+  restricted: false,
+  cadenceSec: 60,
+  freshnessWindowSec: 600,
+});
+
+const location = {
+  geometry: { type: "Point", coordinates: [4.9, 52.4] },
+  extent: "point",
+  geometryOrigin: "source",
+  fuzziness: "exact",
+};
+const provenance = (sourceId: string, recordId: string) => ({
+  origin: "feed",
+  sourceId,
+  sourceFormat: "datex2",
+  accessMode: "bulk",
+  recordId,
+  attribution: { provider: "NDW", license: "CC0-1.0" },
+  privacy: { class: "authoritative" },
+});
+const freshness = { fetchedAt: FETCHED_AT };
+
+const site: Rec = {
+  id: SITE,
+  class: "feature",
+  kind: "measurement_site",
+  type: "traffic",
+  temporality: "static",
+  lifecycle: "operational",
+  details: { kind: "measurement_site", v: 1, measuredProperties: ["traffic.speed"] },
+  location,
+  provenance: provenance(FLOW, "s1"),
+  freshness,
+};
+const speed = draft(
+  FLOW,
+  {
+    site: "s1",
+    at: FETCHED_AT,
+    geometry: { type: "Point", coordinates: [4.9, 52.4] },
+    attribution: { provider: "NDW", license: "CC0-1.0" },
+  },
+  "traffic.speed",
+  { type: "quantity", value: 81, unit: "km/h" },
+);
+const rate: Rec = {
+  id: `oc:offer:${PARKING}:r1`,
+  class: "offer",
+  kind: "parking_rate",
+  temporality: "static",
+  subject: { class: "feature", id: `oc:feature:${PARKING}:p1` },
+  currency: "EUR",
+  elements: [
+    { components: [{ type: "parking_time", price: { amount: "2.50", currency: "EUR" } }] },
+  ],
+  validity: { status: "active" },
+  location,
+  provenance: provenance(PARKING, "r1"),
+  freshness,
+};
+
+/** One accepted poll of a source at an instance. */
+async function poll(db: TestDatabase, instanceId: string, id: string, drafts: SnapshotDrafts) {
+  await publishSources(db.sql, [id], async (publication) => {
+    const summary = await writeSnapshotIn(publication, id, drafts, {
+      registry,
+      instanceId,
+      now: FETCHED_AT,
+      complete: true,
+    });
+    expect(summary.rejected).toEqual([]);
+    await publication.tx`
+      INSERT INTO conditions.source_status
+        (source, last_success_at, last_publication_at, accepted_finished_at, accepted_cadence_sec,
+         accepted_slowest_cadence_sec, accepted_freshness_window_sec, updated_at)
+      SELECT s.id, t.at, t.at, t.at, s.cadence_sec, s.cadence_sec, s.freshness_window_sec, t.at
+        FROM conditions.source s, (SELECT ${FETCHED_AT}::timestamptz AS at) t
+       WHERE s.id = ${id} ON CONFLICT DO NOTHING`;
+  });
+}
+
+/** Takes the grants of the peer and reads each whole, as the federation service does. */
+async function pull(selections: Selection[]) {
+  const publisher: PublisherContext = {
+    sql: theirs.sql,
+    key: SecretsKey.parse(TEST_SECRETS_KEY),
+    origin: PEER,
+    now: () => now,
+    offerTo: () => ({}),
+  };
+  const receiver = {
+    sql: ours.sql,
+    registry,
+    localInstanceId: INSTANCE,
+    now: () => now,
+    peerVersions: schemaVersions(registry),
+  };
+  const answer = await requestGrants(publisher, INSTANCE, selections);
+  const taken = await takeGrants(
+    receiver,
+    PEER,
+    selections.map((selection) => ({ selection })),
+    answer,
+  );
+  for (;;) {
+    const waiting = (await heldGrants(ours.sql, PEER)).find((g) => g.state === "pending");
+    if (waiting === undefined) return taken;
+    const next = await nextPageRequest(receiver, waiting);
+    if (next === undefined) throw new Error("the walk cannot go on");
+    const read = await readCurrentPage(publisher, INSTANCE, next.request);
+    if (!read.ok) throw new Error(JSON.stringify(read.refusal));
+    const page = JSON.parse(JSON.stringify(read.value.page)) as typeof read.value.page;
+    const landed = await landCurrentPage(receiver, next.grant, next.request, page);
+    expect(landed).toMatchObject({ status: "landed", refused: [] });
+  }
+}
+
+async function get(url: string): Promise<Rec> {
+  const res = await app.inject({ method: "GET", url });
+  expect(res.statusCode, `${url} ${res.body}`).toBe(200);
+  return res.json() as Rec;
+}
+const status = async (url: string) => (await app.inject({ method: "GET", url })).statusCode;
+const idsOf = (body: Rec) => (body["records"] as Rec[]).map((r) => r["id"]);
+
+/** Every id a walk over `path` returns, one record a page. */
+async function walk(path: string): Promise<unknown[]> {
+  const seen: unknown[] = [];
+  for (let cursor: unknown = ""; cursor !== null; ) {
+    const after = cursor === "" ? "" : `&cursor=${encodeURIComponent(String(cursor))}`;
+    const body = await get(`${path}?limit=1${after}`);
+    seen.push(...idsOf(body));
+    cursor = body["next"];
+  }
+  return seen;
+}
+
+const chooses = (id: string, origin: string | null) =>
+  switchAuthority(ours.sql, { sourceId: id, aliases: [], origin, by: "test", now });
+
+const events = (local: string) => `oc:situation:${EVENTS}:${local}`;
+
+beforeAll(async () => {
+  [theirs, ours] = await Promise.all([createTestDatabase(), createTestDatabase()]);
+  for (const db of [theirs, ours]) {
+    await ensureObservationPartitions(db.sql, {
+      classes: retentionClasses(registry),
+      now: new Date(FETCHED_AT),
+    });
+    await syncSources(db.sql, [EVENTS, FLOW, PARKING, OWN].map(source) as never);
+  }
+  await poll(theirs, PEER, EVENTS, {
+    situations: [situationDraft("n1", {}, EVENTS), situationDraft("n2", {}, EVENTS)],
+  });
+  await poll(theirs, PEER, FLOW, { features: [site], observations: [speed] });
+  await poll(theirs, PEER, PARKING, { offers: [rate] });
+  // This instance collects one source of its own, and collected the peer's events itself before.
+  await poll(ours, INSTANCE, OWN, { situations: [situationDraft("d1"), situationDraft("d2")] });
+  await poll(ours, INSTANCE, EVENTS, { situations: [situationDraft("mine", {}, EVENTS)] });
+  await chooses(EVENTS, PEER);
+
+  app = Fastify();
+  registerApiRoutes(app, ours.sql, { registry, now: () => new Date(now) });
+  await app.ready();
+  const outcomes = await pull([
+    { source: EVENTS, coverage: { situation: "current" } },
+    {
+      source: FLOW,
+      coverage: { feature: "current", observation: "current" },
+      properties: ["traffic.speed"],
+    },
+    { source: PARKING, coverage: { offer: "current" } },
+  ]);
+  expect(outcomes).toHaveLength(3);
+}, 120_000);
+
+afterAll(async () => {
+  await app?.close();
+  await Promise.all([theirs?.close(), ours?.close()]);
+}, 30_000);
+
+it("lists what a peer sent after this instance's own, a source from one origin only", async () => {
+  const own = ["d1", "d2"].map((local) => `oc:situation:${OWN}:${local}`);
+  expect(await walk("/situations")).toEqual([...own, events("n1"), events("n2")]);
+  // What this instance collected of the source itself is neither listed nor found by a filter.
+  expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("n1"), events("n2")]);
+  expect(await status(`/situations/${encodeURIComponent(events("mine"))}`)).toBe(404);
+
+  // What this instance bound to its roads was its own copy of the record.
+  await ours.sql`
+    INSERT INTO conditions.record_binding
+      (record_class, record_id, status, direction_mode, resolver_version, geom_hash,
+       record_revision, bound_at)
+    VALUES ('situation', ${events("n1")}, 'exact', 'both', 'test', '', 1, now())`;
+  const { record, binding } = (await get(`/situations/${encodeURIComponent(events("n1"))}`)) as {
+    record: Rec;
+    binding: unknown;
+  };
+  expect(binding).toBeNull();
+  expect(record).toMatchObject({
+    id: events("n1"),
+    provenance: { instanceId: PEER, originChain: [{ instanceId: PEER, viaPeer: PEER }] },
+    // How long it may be shown without another answer of the peer's.
+    freshness: { expiresAt: "2026-09-06T12:00:00.000Z" },
+  });
+});
+
+it("gives a received feature with its latest reading, and no history of it", async () => {
+  expect(idsOf(await get("/features?kind=measurement_site"))).toEqual([SITE]);
+  const feature = await get(`/features/${encodeURIComponent(SITE)}?expand=latest`);
+  expect(JSON.stringify(feature)).toContain('"value":81');
+
+  const latest = await get("/observations/latest?property=traffic.speed");
+  expect(latest["records"]).toMatchObject([
+    { subject: { featureId: SITE }, result: { value: 81 }, provenance: { instanceId: PEER } },
+  ]);
+  expect(idsOf(await get("/offers"))).toEqual([rate["id"]]);
+});
+
+it("counts what a peer sent in the coverage", async () => {
+  const coverage = JSON.stringify(await get("/coverage"));
+  for (const kind of ["measurement_site", "parking_rate", "traffic.speed"]) {
+    expect(coverage, kind).toContain(kind);
+  }
+});
+
+it("writes nothing a peer sent into this instance's own tables", async () => {
+  const [row] = await ours.sql`
+    SELECT (SELECT count(*)::int FROM conditions.situation WHERE instance_id <> ${INSTANCE}) AS situations,
+           (SELECT count(*)::int FROM conditions.feature) AS features,
+           (SELECT count(*)::int FROM conditions.offer) AS offers,
+           (SELECT count(*)::int FROM conditions.observation_latest) AS latest,
+           (SELECT count(*)::int FROM conditions.observation) AS history,
+           (SELECT count(*)::int FROM conditions.federation_outbox
+             WHERE record_id LIKE ${`%:n1`}) AS journalled,
+           (SELECT count(*)::int FROM conditions.binding_queue
+             WHERE record_id LIKE ${`%:n1`}) AS bound`;
+  expect(row).toEqual({
+    situations: 0,
+    features: 0,
+    offers: 0,
+    latest: 0,
+    history: 0,
+    journalled: 0,
+    bound: 0,
+  });
+});
+
+it("withholds from the public what its own catalogue restricts, whoever sent it", async () => {
+  await ours.sql`UPDATE conditions.source SET restricted = true WHERE id = ${FLOW}`;
+  try {
+    expect(idsOf(await get("/features?kind=measurement_site"))).toEqual([]);
+    expect(idsOf(await get("/observations/latest?property=traffic.speed"))).toEqual([]);
+    expect(await status(`/features/${encodeURIComponent(SITE)}`)).toBe(404);
+  } finally {
+    await ours.sql`UPDATE conditions.source SET restricted = false WHERE id = ${FLOW}`;
+  }
+});
+
+it("shows this instance's own again as soon as the operator says so", async () => {
+  await chooses(EVENTS, null);
+  expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("mine")]);
+  expect(await status(`/situations/${encodeURIComponent(events("n1"))}`)).toBe(404);
+});
+
+it("shows nothing received once the peer has been silent too long", async () => {
+  now = "2026-09-06T12:00:01.000Z";
+  expect(idsOf(await get("/features?kind=measurement_site"))).toEqual([]);
+  expect(idsOf(await get("/observations/latest?property=traffic.speed"))).toEqual([]);
+  expect(idsOf(await get("/offers"))).toEqual([]);
+});

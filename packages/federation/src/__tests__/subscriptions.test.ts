@@ -93,7 +93,6 @@ describe("validateSubscriptionShape", () => {
     const bounded: RecordFilter[] = [
       { kinds: ["closure"] },
       { domains: ["road"] },
-      { classes: ["observation"], properties: ["speed"] },
       { privacyClasses: ["authoritative"] },
       { maxAgeSec: 600 },
     ];
@@ -248,8 +247,8 @@ describe("validateSubscriptionShape: filter values (all delivery modes)", () => 
     reject({ bbox: [4, 50, 6, 91] });
   });
 
-  it("rejects an empty or blank allow-list for kinds, domains, properties and privacyClasses", () => {
-    for (const field of ["kinds", "domains", "properties", "privacyClasses"] as const) {
+  it("rejects an empty or blank allow-list for kinds, domains and privacyClasses", () => {
+    for (const field of ["kinds", "domains", "privacyClasses"] as const) {
       expect(reject({ [field]: [] })).toContain(`filter.${field}`);
       expect(reject({ [field]: ["closure", "  "] })).toContain(`filter.${field}`);
       expect(reject({ [field]: ["closure", 5 as unknown as string] })).toContain(`filter.${field}`);
@@ -259,31 +258,21 @@ describe("validateSubscriptionShape: filter values (all delivery modes)", () => 
 
   it("rejects an empty classes list and a class the model does not have", () => {
     expect(reject({ classes: [] })).toContain("filter.classes");
-    expect(reject({ classes: ["situation", "event" as never] })).toMatch(/record classes.*event/);
-  });
-
-  it("refuses observations without named properties", () => {
-    expect(reject({ classes: ["observation"] })).toMatch(/properties/);
-    expect(reject({ classes: ["situation", "observation"], kinds: ["closure"] })).toMatch(
-      /properties/,
+    expect(reject({ classes: ["situation", "event" as never] })).toMatch(
+      /classes that have events.*not event/,
     );
-    expect(() =>
-      validateSubscriptionShape(
-        shape({ filter: { classes: ["observation"], properties: ["speed", "travel_time"] } }),
-      ),
-    ).not.toThrow();
   });
 
-  it("accepts every record class by name", () => {
+  it("refuses readings, which have no events", () => {
+    expect(reject({ classes: ["observation"] })).toMatch(/classes that have events/);
+    expect(reject({ classes: ["situation", "observation"], kinds: ["closure"] })).toMatch(
+      /classes that have events/,
+    );
+  });
+
+  it("accepts every class that has events by name", () => {
     expect(() =>
-      validateSubscriptionShape(
-        shape({
-          filter: {
-            classes: ["feature", "situation", "offer", "observation"],
-            properties: ["speed"],
-          },
-        }),
-      ),
+      validateSubscriptionShape(shape({ filter: { classes: ["feature", "situation", "offer"] } })),
     ).not.toThrow();
   });
 
@@ -292,17 +281,6 @@ describe("validateSubscriptionShape: filter values (all delivery modes)", () => 
     reject({ maxAgeSec: -1 });
     reject({ maxAgeSec: Number.NaN });
     reject({ maxAgeSec: Number.POSITIVE_INFINITY });
-  });
-
-  it("rejects a sourceLiveness that is not a boolean", () => {
-    reject({ sourceLiveness: "yes" } as unknown as RecordFilter);
-    expect(() =>
-      validateSubscriptionShape(
-        shape({
-          filter: { classes: ["observation"], properties: ["speed"], sourceLiveness: true },
-        }),
-      ),
-    ).not.toThrow();
   });
 
   it("rejects a minEvidenceTier that is not an evidence tier", () => {
@@ -342,10 +320,9 @@ describe("validateSubscriptionShape: filter values (all delivery modes)", () => 
           inboxUrl: INBOX,
           filter: {
             bbox: [4, 50, 6, 54],
-            classes: ["situation", "observation"],
+            classes: ["situation", "feature"],
             kinds: ["closure"],
             domains: ["road"],
-            properties: ["speed"],
             privacyClasses: ["authoritative"],
             minEvidenceTier: "self_reported",
             maxAgeSec: 3600,
@@ -374,7 +351,6 @@ describe("filterIsBounded", () => {
       { bbox: [4, 50, 6, 54] },
       { kinds: ["closure"] },
       { domains: ["road"] },
-      { properties: ["speed"] },
       { privacyClasses: ["authoritative"] },
       { maxAgeSec: 60 },
     ];

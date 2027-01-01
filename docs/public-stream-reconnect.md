@@ -25,7 +25,7 @@ For a `situation` event the SSE ID is the record ID. Several changes can share i
 
 For a temporary overlay, clear or mark old markers stale whenever the connection opens and rebuild them from incoming events. If the application must account for missing records, reconcile against [paged situations](api.md#get-road-events) periodically and after reconnect. Keep changes that arrived during the refresh and repeat the comparison when uncertain.
 
-Each poll reads at most 20,000 matching situations into the stream, in pages of 5,000. There is no truncation notice, end-of-snapshot event or single snapshot spanning the pages. Keep the area small. For durable exchange between operators, evaluate the [federation journal](federation-protocol.md).
+Each poll reads at most 20,000 matching situations into the stream, in pages of 5,000. There is no truncation notice, end-of-snapshot event or single snapshot spanning the pages. Keep the area small. For durable exchange between operators, [read the source from a peer](federation-onboarding.md).
 
 ## When events don't arrive
 

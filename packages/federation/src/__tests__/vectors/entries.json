@@ -1,10 +1,14 @@
 {
-  "description": "Entries as a receiver reads them before it admits any record: what it accepts and reads them as, and what it refuses and why. A retraction's reason outside the model's vocabulary reads as withdrawn; a cadence outside 1 s to 7 days is dropped.",
+  "description": "Entries as a receiver reads them before it admits any record: what it accepts and reads them as, and what it refuses and why. A retraction's reason outside the vocabulary reads as withdrawn.",
   "accepted": [
     {
       "wire": {
         "seq": 41,
         "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
+        "ordinal": 0,
         "operation": "update",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -68,11 +72,11 @@
         }
       },
       "entry": {
-        "seq": 41,
-        "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
-        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
         "operation": "update",
         "record": {
           "id": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -134,6 +138,10 @@
       "wire": {
         "seq": 42,
         "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
+        "ordinal": 0,
         "operation": "delete",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -146,20 +154,23 @@
         "revision": 3
       },
       "entry": {
-        "seq": 42,
-        "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
-        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
         "operation": "delete",
-        "reason": "withdrawn",
-        "revision": 3
+        "reason": "withdrawn"
       }
     },
     {
       "wire": {
         "seq": 43,
         "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
+        "ordinal": 1,
         "operation": "delete",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_654321",
@@ -170,39 +181,23 @@
         "reason": "rights_revoked"
       },
       "entry": {
-        "seq": 43,
-        "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_654321",
-        "canonicalId": null,
         "operation": "delete",
         "reason": "rights_revoked"
-      }
-    },
-    {
-      "wire": {
-        "seq": 44,
-        "txid": "7320",
-        "operation": "liveness",
-        "sourceId": "nl-ndw-events",
-        "domain": "roads",
-        "polledAt": "2026-01-01T00:21:00.000Z",
-        "cadenceSec": 60,
-        "createdAt": "2026-01-01T00:21:00.000Z"
-      },
-      "entry": {
-        "seq": 44,
-        "txid": "7320",
-        "operation": "liveness",
-        "sourceId": "nl-ndw-events",
-        "polledAt": "2026-01-01T00:21:00.000Z",
-        "cadenceSec": 60
       }
     },
     {
       "wire": {
         "seq": 45,
         "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
+        "ordinal": 0,
         "operation": "delete",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -215,33 +210,13 @@
         "revision": 3
       },
       "entry": {
-        "seq": 45,
-        "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
-        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
         "operation": "delete",
-        "reason": "withdrawn",
-        "revision": 3
-      }
-    },
-    {
-      "wire": {
-        "seq": 46,
-        "txid": "7320",
-        "operation": "liveness",
-        "sourceId": "nl-ndw-events",
-        "domain": "roads",
-        "polledAt": "2026-01-01T00:21:00.000Z",
-        "cadenceSec": 2592000,
-        "createdAt": "2026-01-01T00:21:00.000Z"
-      },
-      "entry": {
-        "seq": 46,
-        "txid": "7320",
-        "operation": "liveness",
-        "sourceId": "nl-ndw-events",
-        "polledAt": "2026-01-01T00:21:00.000Z"
+        "reason": "withdrawn"
       }
     }
   ],
@@ -251,6 +226,10 @@
       "wire": {
         "seq": 42,
         "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
+        "ordinal": 0,
         "operation": "delete",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -323,31 +302,14 @@
       }
     },
     {
-      "why": "a retraction without the revision it ended at",
-      "wire": {
-        "seq": 42,
-        "txid": "7315",
-        "operation": "delete",
-        "recordClass": "situation",
-        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
-        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
-        "kind": "incident",
-        "domain": "roads",
-        "createdAt": "2026-01-01T00:20:00.000Z",
-        "tombstone": true,
-        "reason": "withdrawn"
-      },
-      "result": {
-        "ok": false,
-        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
-        "reason": "a delete carries the revision the record ended at"
-      }
-    },
-    {
       "why": "a change without its record",
       "wire": {
         "seq": 41,
         "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
+        "ordinal": 0,
         "operation": "update",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -367,81 +329,12 @@
       "wire": {
         "seq": 41,
         "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
+        "ordinal": 0,
         "operation": "update",
         "recordClass": "parking",
-        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
-        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
-        "kind": "incident",
-        "domain": "roads",
-        "createdAt": "2026-01-01T00:00:00.000Z",
-        "record": {
-          "id": "oc:situation:nl-ndw-events:NDW04_123456",
-          "temporality": "live",
-          "location": {
-            "geometry": {
-              "type": "Point",
-              "coordinates": [5.1214, 52.0907]
-            },
-            "extent": "point",
-            "geometryOrigin": "source",
-            "fuzziness": "exact"
-          },
-          "provenance": {
-            "origin": "feed",
-            "sourceId": "nl-ndw-events",
-            "sourceFormat": "datex2",
-            "accessMode": "bulk",
-            "recordId": "NDW04_123456",
-            "attribution": {
-              "provider": "NDW",
-              "license": "CC0-1.0"
-            },
-            "privacy": {
-              "class": "authoritative"
-            },
-            "instanceId": "publisher.example"
-          },
-          "freshness": {
-            "fetchedAt": "2026-01-01T00:00:00.000Z"
-          },
-          "class": "situation",
-          "kind": "incident",
-          "type": "obstruction",
-          "planned": false,
-          "certainty": "observed",
-          "severity": {
-            "label": "moderate",
-            "source": "derived"
-          },
-          "validity": {
-            "status": "active",
-            "start": "2026-01-01T00:00:00.000Z"
-          },
-          "effects": [],
-          "details": {
-            "kind": "incident",
-            "v": 1
-          },
-          "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
-          "domain": "roads",
-          "revision": 3,
-          "recordedAt": "2026-01-01T00:00:00.000Z",
-          "contentHash": "90048fd3bd1dc1c6af06afc0eafe11de25bffa65b95fff944c084fcb9ca62cd2"
-        }
-      },
-      "result": {
-        "ok": false,
-        "reason": "malformed entry",
-        "recordId": "oc:situation:nl-ndw-events:NDW04_123456"
-      }
-    },
-    {
-      "why": "a txid that is not a string",
-      "wire": {
-        "seq": 41,
-        "txid": 7311,
-        "operation": "update",
-        "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
         "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
         "kind": "incident",
@@ -513,6 +406,10 @@
       "wire": {
         "seq": 41,
         "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
+        "ordinal": 0,
         "operation": "upsert",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -582,27 +479,14 @@
       }
     },
     {
-      "why": "a liveness entry without a usable time",
-      "wire": {
-        "seq": 44,
-        "txid": "7320",
-        "operation": "liveness",
-        "sourceId": "nl-ndw-events",
-        "domain": "roads",
-        "polledAt": "yesterday",
-        "cadenceSec": 60,
-        "createdAt": "2026-01-01T00:21:00.000Z"
-      },
-      "result": {
-        "ok": false,
-        "reason": "malformed liveness entry"
-      }
-    },
-    {
       "why": "record id and class disagree",
       "wire": {
         "seq": 43,
         "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
+        "ordinal": 1,
         "operation": "delete",
         "recordClass": "feature",
         "recordId": "oc:situation:nl-ndw-events:NDW04_654321",
@@ -616,6 +500,313 @@
         "ok": false,
         "recordId": "oc:situation:nl-ndw-events:NDW04_654321",
         "reason": "malformed entry"
+      }
+    },
+    {
+      "why": "a change of no named source",
+      "wire": {
+        "seq": 41,
+        "txid": "7311",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
+        "ordinal": 0,
+        "operation": "update",
+        "recordClass": "situation",
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
+        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+        "kind": "incident",
+        "domain": "roads",
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "record": {
+          "id": "oc:situation:nl-ndw-events:NDW04_123456",
+          "temporality": "live",
+          "location": {
+            "geometry": {
+              "type": "Point",
+              "coordinates": [5.1214, 52.0907]
+            },
+            "extent": "point",
+            "geometryOrigin": "source",
+            "fuzziness": "exact"
+          },
+          "provenance": {
+            "origin": "feed",
+            "sourceId": "nl-ndw-events",
+            "sourceFormat": "datex2",
+            "accessMode": "bulk",
+            "recordId": "NDW04_123456",
+            "attribution": {
+              "provider": "NDW",
+              "license": "CC0-1.0"
+            },
+            "privacy": {
+              "class": "authoritative"
+            },
+            "instanceId": "publisher.example"
+          },
+          "freshness": {
+            "fetchedAt": "2026-01-01T00:00:00.000Z"
+          },
+          "class": "situation",
+          "kind": "incident",
+          "type": "obstruction",
+          "planned": false,
+          "certainty": "observed",
+          "severity": {
+            "label": "moderate",
+            "source": "derived"
+          },
+          "validity": {
+            "status": "active",
+            "start": "2026-01-01T00:00:00.000Z"
+          },
+          "effects": [],
+          "details": {
+            "kind": "incident",
+            "v": 1
+          },
+          "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+          "domain": "roads",
+          "revision": 3,
+          "recordedAt": "2026-01-01T00:00:00.000Z",
+          "contentHash": "90048fd3bd1dc1c6af06afc0eafe11de25bffa65b95fff944c084fcb9ca62cd2"
+        }
+      },
+      "result": {
+        "ok": false,
+        "reason": "malformed entry",
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456"
+      }
+    },
+    {
+      "why": "a change that names no history of its source",
+      "wire": {
+        "seq": 41,
+        "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "",
+        "version": 12,
+        "ordinal": 0,
+        "operation": "update",
+        "recordClass": "situation",
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
+        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+        "kind": "incident",
+        "domain": "roads",
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "record": {
+          "id": "oc:situation:nl-ndw-events:NDW04_123456",
+          "temporality": "live",
+          "location": {
+            "geometry": {
+              "type": "Point",
+              "coordinates": [5.1214, 52.0907]
+            },
+            "extent": "point",
+            "geometryOrigin": "source",
+            "fuzziness": "exact"
+          },
+          "provenance": {
+            "origin": "feed",
+            "sourceId": "nl-ndw-events",
+            "sourceFormat": "datex2",
+            "accessMode": "bulk",
+            "recordId": "NDW04_123456",
+            "attribution": {
+              "provider": "NDW",
+              "license": "CC0-1.0"
+            },
+            "privacy": {
+              "class": "authoritative"
+            },
+            "instanceId": "publisher.example"
+          },
+          "freshness": {
+            "fetchedAt": "2026-01-01T00:00:00.000Z"
+          },
+          "class": "situation",
+          "kind": "incident",
+          "type": "obstruction",
+          "planned": false,
+          "certainty": "observed",
+          "severity": {
+            "label": "moderate",
+            "source": "derived"
+          },
+          "validity": {
+            "status": "active",
+            "start": "2026-01-01T00:00:00.000Z"
+          },
+          "effects": [],
+          "details": {
+            "kind": "incident",
+            "v": 1
+          },
+          "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+          "domain": "roads",
+          "revision": 3,
+          "recordedAt": "2026-01-01T00:00:00.000Z",
+          "contentHash": "90048fd3bd1dc1c6af06afc0eafe11de25bffa65b95fff944c084fcb9ca62cd2"
+        }
+      },
+      "result": {
+        "ok": false,
+        "reason": "malformed entry",
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456"
+      }
+    },
+    {
+      "why": "a version that is not a whole number above zero",
+      "wire": {
+        "seq": 41,
+        "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 0,
+        "ordinal": 0,
+        "operation": "update",
+        "recordClass": "situation",
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
+        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+        "kind": "incident",
+        "domain": "roads",
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "record": {
+          "id": "oc:situation:nl-ndw-events:NDW04_123456",
+          "temporality": "live",
+          "location": {
+            "geometry": {
+              "type": "Point",
+              "coordinates": [5.1214, 52.0907]
+            },
+            "extent": "point",
+            "geometryOrigin": "source",
+            "fuzziness": "exact"
+          },
+          "provenance": {
+            "origin": "feed",
+            "sourceId": "nl-ndw-events",
+            "sourceFormat": "datex2",
+            "accessMode": "bulk",
+            "recordId": "NDW04_123456",
+            "attribution": {
+              "provider": "NDW",
+              "license": "CC0-1.0"
+            },
+            "privacy": {
+              "class": "authoritative"
+            },
+            "instanceId": "publisher.example"
+          },
+          "freshness": {
+            "fetchedAt": "2026-01-01T00:00:00.000Z"
+          },
+          "class": "situation",
+          "kind": "incident",
+          "type": "obstruction",
+          "planned": false,
+          "certainty": "observed",
+          "severity": {
+            "label": "moderate",
+            "source": "derived"
+          },
+          "validity": {
+            "status": "active",
+            "start": "2026-01-01T00:00:00.000Z"
+          },
+          "effects": [],
+          "details": {
+            "kind": "incident",
+            "v": 1
+          },
+          "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+          "domain": "roads",
+          "revision": 3,
+          "recordedAt": "2026-01-01T00:00:00.000Z",
+          "contentHash": "90048fd3bd1dc1c6af06afc0eafe11de25bffa65b95fff944c084fcb9ca62cd2"
+        }
+      },
+      "result": {
+        "ok": false,
+        "reason": "malformed entry",
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456"
+      }
+    },
+    {
+      "why": "a change that carries another record than it names",
+      "wire": {
+        "seq": 41,
+        "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
+        "ordinal": 0,
+        "operation": "update",
+        "recordClass": "situation",
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
+        "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+        "kind": "incident",
+        "domain": "roads",
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "record": {
+          "id": "oc:situation:nl-ndw-events:NDW04_654321",
+          "temporality": "live",
+          "location": {
+            "geometry": {
+              "type": "Point",
+              "coordinates": [5.1214, 52.0907]
+            },
+            "extent": "point",
+            "geometryOrigin": "source",
+            "fuzziness": "exact"
+          },
+          "provenance": {
+            "origin": "feed",
+            "sourceId": "nl-ndw-events",
+            "sourceFormat": "datex2",
+            "accessMode": "bulk",
+            "recordId": "NDW04_123456",
+            "attribution": {
+              "provider": "NDW",
+              "license": "CC0-1.0"
+            },
+            "privacy": {
+              "class": "authoritative"
+            },
+            "instanceId": "publisher.example"
+          },
+          "freshness": {
+            "fetchedAt": "2026-01-01T00:00:00.000Z"
+          },
+          "class": "situation",
+          "kind": "incident",
+          "type": "obstruction",
+          "planned": false,
+          "certainty": "observed",
+          "severity": {
+            "label": "moderate",
+            "source": "derived"
+          },
+          "validity": {
+            "status": "active",
+            "start": "2026-01-01T00:00:00.000Z"
+          },
+          "effects": [],
+          "details": {
+            "kind": "incident",
+            "v": 1
+          },
+          "canonicalId": "fffcec2c3b973dc63d9dfe7119f04f20eda656240033dfa2c4d1a30fc63e1a7b",
+          "domain": "roads",
+          "revision": 3,
+          "recordedAt": "2026-01-01T00:00:00.000Z",
+          "contentHash": "90048fd3bd1dc1c6af06afc0eafe11de25bffa65b95fff944c084fcb9ca62cd2"
+        }
+      },
+      "result": {
+        "ok": false,
+        "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
+        "reason": "the entry carries another record than it names"
       }
     }
   ]

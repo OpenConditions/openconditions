@@ -70,7 +70,7 @@ export async function autoCorroborateOnLanding(
 
   // Match against the SURVIVORS (re-read by id — a survivor may sit outside
   // the just-landed report's match distance). Only keyed reports from another
-  // reporter are independent witnesses: a peer's crowd report carries no key,
+  // reporter are independent witnesses: a deleted reporter's report has no key,
   // and a key never corroborates itself. Never corroborate ONTO a disputed
   // (flagged) survivor either — that waits for a reviewer.
   const survivors = await loadSituations(sql, [...survivorIds]);

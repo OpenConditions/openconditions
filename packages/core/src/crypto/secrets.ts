@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { type CredentialEnv, readCredential } from "../credentials.js";
 
 /**
@@ -70,6 +70,15 @@ export class SecretsKey {
     const hex = text.trim();
     if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new SecretsKeyError(KEY_FORMAT);
     return new SecretsKey(Buffer.from(hex, "hex"));
+  }
+
+  /**
+   * A key of its own for `purpose` (HKDF-SHA-256). What seals many short-lived
+   * values takes one, so the random IVs of those values are never drawn under
+   * the key the stored secrets share.
+   */
+  derive(purpose: string): SecretsKey {
+    return new SecretsKey(Buffer.from(hkdfSync("sha256", this.#key, "", purpose, 32)));
   }
 
   /** Encrypts `plaintext` for storage at `place`, under a fresh random IV. */

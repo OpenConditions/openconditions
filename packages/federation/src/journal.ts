@@ -22,15 +22,15 @@
  *   cluster's identifier stay); the operator deletes the row before starting
  *   the service.
  *
- * In each case {@link ensureJournalEpoch} starts a new epoch at boot: every
+ * In each case {@link ensureJournalEpoch} starts a new epoch at boot. Every
  * source's publication gets a new epoch of its own, since its versions belong
- * to the same history, the journal is emptied of everything but its delete entries (entries of two
- * histories cannot be ordered against each other, so the deletes are carried
- * over under one new transaction id), every push cursor goes back to the
- * start, and the journal seed that runs next journals the current records
- * again for the subscriptions that exist. A subscriber that sees the new epoch
- * reads the journal again from the start: the retractions it may have missed,
- * then what is live, landing what it already holds as stale.
+ * to the same history: a peer's grants are issued again, its events report
+ * the gap, and it walks what holds now from the start. The journal is emptied
+ * of everything but its delete entries (entries of two histories cannot be
+ * ordered against each other, so the deletes are carried over under one new
+ * transaction id), and every push cursor goes back to the start. A reader of
+ * the journal that sees the new epoch reads it from the start: the
+ * retractions it may have missed, then what changed since.
  *
  * The fence (`txid < pg_snapshot_xmin(pg_current_snapshot())`, see
  * outbox.ts) holds back every committed entry while an older write
@@ -116,8 +116,8 @@ class EpochLockTimeout extends Error {}
  * (`timeline-changed`). Otherwise it notes how far the transaction ids got,
  * and the timeline, OID and identifier where they were not yet known. A value
  * that cannot be read now is compared with nothing. `identity` replaces what
- * is read of the database; tests use it to stand for another database. Starting an epoch empties the
- * journal of all but its delete entries and sets every subscription's push
+ * is read of the database; tests use it to stand for another database.
+ * Starting an epoch empties the journal of all but its delete entries and sets every subscription's push
  * cursor back to the start, in one transaction serialized by an advisory
  * lock, so two callers never both start one. Emptying the journal waits for its lock; a wait past the pool's
  * `lock_timeout` is tried again, {@link JOURNAL_EPOCH_ATTEMPTS} times in all,
@@ -209,8 +209,8 @@ async function epochTransaction(
     }
   }
 
-  // The seed journals what is live again, but nothing would journal a
-  // retraction again: a delete or an erasure a subscriber has not read yet
+  // What holds now can be read again, but nothing would journal a
+  // retraction again: a delete or an erasure a reader has not read yet
   // would never reach it. The delete entries are carried into the new epoch
   // under this transaction's id, in their old order, with the time they were
   // journalled at, so each tier's window still decides who is served them.

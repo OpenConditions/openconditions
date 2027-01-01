@@ -8,10 +8,15 @@
  *    requests from then on and leaves what it delivered as it is;
  *  - `erase <class> <recordId>`: erases a record held here (a GDPR request,
  *    a takedown), tombstoning it `rights_revoked` and journalling the
- *    erasure for the peers; prints `erased`, `already erased` or `not found`,
- *    the last exiting non-zero;
- *  - `reconcile <instanceId>`: makes a comparison of this instance's copies
- *    of that peer's records with its present state due.
+ *    erasure for the peers, or deletes what peers sent of it and keeps it
+ *    out; prints what it did, or `not found`, exiting non-zero;
+ *  - `origin <sourceId> <instanceId|local> [--alias <sourceId>]...`: chooses
+ *    who a source is read from here, under every id it is known by. What was
+ *    received of it before is hidden by the same commit; the new origin shows
+ *    nothing until it was read whole;
+ *  - `received`: the sources read from peers, how far each has got, what is
+ *    missing, and pairs that may be one source shown twice;
+ *  - `granted`: what peers were granted here.
  *
  * Each prints one line saying what it did; bad usage or a failure exits
  * non-zero. Nothing secret is read or printed.
@@ -24,18 +29,26 @@ import {
   resolveInstanceId,
   verifyInstanceId,
 } from "@openconditions/core/server";
-import { blockPeer, listBlockedPeers, unblockPeer } from "@openconditions/federation";
+import {
+  blockPeer,
+  eraseReceivedHere,
+  listBlockedPeers,
+  suspectedOverlaps,
+  switchAuthority,
+  unblockPeer,
+} from "@openconditions/federation";
 import { requireCredential } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import postgres from "postgres";
-import { requestReconcile } from "../reconcile.js";
 
 const USAGE = `usage: federation-admin block <instanceId> [--reason <text>]
        federation-admin unblock <instanceId>
        federation-admin blocked
        federation-admin erase <situation|feature|offer> <recordId>
-       federation-admin reconcile <instanceId>`;
+       federation-admin origin <sourceId> <instanceId|local> [--alias <sourceId>]...
+       federation-admin received
+       federation-admin granted`;
 
 const ERASABLE: readonly RevisionedClass[] = ["situation", "feature", "offer"];
 
@@ -110,22 +123,109 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
       deps.now(),
       deps.instanceId,
     );
-    deps.out(outcome);
-    return outcome === "not found" ? 1 : 0;
+    // Not this instance's own: what peers sent of it is erased just the same.
+    const from =
+      outcome === "not found"
+        ? await eraseReceivedHere(deps.sql, cls as RevisionedClass, recordId, deps.now())
+        : [];
+    deps.out(from.length > 0 ? `erased what was received from ${from.join(", ")}` : outcome);
+    return outcome === "not found" && from.length === 0 ? 1 : 0;
   }
 
-  if (command === "reconcile") {
-    const [peerId, ...extra] = rest;
-    if (!peerId || extra.length > 0) return usage();
-    if (await requestReconcile(deps.sql, peerId, deps.now())) {
-      deps.out(`reconcile of ${peerId} due: it runs once the pull reached the peer's live tail`);
-      return 0;
+  if (command === "origin") {
+    const [sourceId, origin, ...flags] = rest;
+    if (!sourceId || !origin || sourceId.startsWith("-") || flags.length % 2 !== 0) return usage();
+    const aliases: string[] = [];
+    for (let i = 0; i < flags.length; i += 2) {
+      const alias = flags[i + 1];
+      if (flags[i] !== "--alias" || !alias) return usage();
+      aliases.push(alias);
     }
-    deps.out(`${peerId} has never been pulled here: there are no copies to compare`);
-    return 1;
+    if (origin === deps.instanceId) {
+      deps.out(`${origin} is this instance: name it as local`);
+      return 2;
+    }
+    const chosen = await switchAuthority(deps.sql, {
+      sourceId,
+      aliases,
+      origin: origin === "local" ? null : origin,
+      by: deps.operator,
+      now: deps.now(),
+    });
+    const names = chosen.sources.join(", ");
+    const from = origin === "local" ? "this instance's own collection" : origin;
+    deps.out(
+      chosen.changed
+        ? `${names}: read from ${from} from now on; what was received before is hidden`
+        : `${names}: already read from ${from}`,
+    );
+    return 0;
+  }
+
+  if (command === "received") {
+    if (rest.length > 0) return usage();
+    for (const line of await receivedLines(deps.sql)) deps.out(line);
+    return 0;
+  }
+
+  if (command === "granted") {
+    if (rest.length > 0) return usage();
+    const grants = await deps.sql<
+      { audience: string; source_id: string; selection: unknown; expires_at: Date }[]
+    >`
+      SELECT audience, source_id, selection, expires_at FROM conditions.federation_grant
+       WHERE closed_at IS NULL ORDER BY audience, source_id`;
+    if (grants.length === 0) deps.out("no peer holds a grant");
+    for (const g of grants) {
+      deps.out(
+        `${g.audience}: ${g.source_id} until ${g.expires_at.toISOString()} ${JSON.stringify(g.selection)}`,
+      );
+    }
+    return 0;
   }
 
   return usage();
+}
+
+/** One line for each source read from a peer, then one for each pair that may be one source. */
+async function receivedLines(sql: postgres.Sql): Promise<string[]> {
+  const grants = await sql<
+    {
+      source_id: string;
+      origin: string;
+      state: string;
+      reason: string | null;
+      walked_at: Date | null;
+      polled_at: Date | null;
+      refused: number;
+      missing: number;
+      gaps: number;
+      members: number;
+    }[]
+  >`
+    SELECT g.source_id, g.origin, g.state, g.reason, g.walked_at, g.polled_at, g.refused,
+           (SELECT COALESCE(sum(jsonb_array_length(m.value)), 0)::int FROM jsonb_each(g.missing) m) AS missing,
+           (SELECT count(*)::int FROM conditions.peer_event_gap e WHERE e.grant_ref = g.ref) AS gaps,
+           (SELECT count(*)::int FROM conditions.peer_member m
+             WHERE m.grant_ref = g.ref AND m.baseline = g.baseline) AS members
+      FROM conditions.peer_grant g WHERE g.state <> 'closed' ORDER BY g.source_id, g.origin`;
+  const at = (t: Date | null) => t?.toISOString() ?? "never";
+  const lines = grants.map(
+    (g) =>
+      `${g.source_id} from ${g.origin}: ${g.state}${g.reason === null ? "" : ` (${g.reason})`}, ` +
+      `${g.members} records, read ${at(g.walked_at)}, source polled ${at(g.polled_at)}` +
+      `${g.refused > 0 ? `, ${g.refused} not taken` : ""}` +
+      `${g.missing > 0 ? `, ${g.missing} missing` : ""}` +
+      `${g.gaps > 0 ? `, ${g.gaps} gaps in its events` : ""}`,
+  );
+  if (lines.length === 0) lines.push("no source is read from a peer");
+  for (const o of await suspectedOverlaps(sql)) {
+    lines.push(
+      `may be one source: ${o.sourceId} from ${o.origin ?? "this instance"} and ` +
+        `${o.otherId} from ${o.otherOrigin ?? "this instance"}`,
+    );
+  }
+  return lines;
 }
 
 /**

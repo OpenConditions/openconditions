@@ -1,6 +1,6 @@
 import type { ConfirmedScope } from "@openconditions/core/server";
 import type { SkipCounts } from "@openconditions/ingest-framework";
-import { clearShrink, confirmUnchanged, journalSourceLiveness } from "@openconditions/storage";
+import { clearShrink, confirmUnchanged } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { RoleOwner } from "../authority/lease.js";
 import {
@@ -254,9 +254,6 @@ export async function upsertSourceStatus(
     await clearShrink(sql, sourceId, "series");
     await confirmUnchanged(sql, sourceId, update.confirms ?? [], attemptedAt);
   }
-  // After the poll's changes, in its transaction when it published: a peer
-  // takes the source as polled only once it has what the poll wrote.
-  if (networkValidated) await journalSourceLiveness(sql, sourceId);
   return {
     outcome,
     networkValidated,

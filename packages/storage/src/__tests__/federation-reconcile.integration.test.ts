@@ -1,12 +1,7 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, test } from "vitest";
-import { journalSourceLiveness } from "../federation-liveness.js";
-import {
-  type FederationReconcileOptions,
-  reconcileFederation,
-  seedFederation,
-} from "../federation-reconcile.js";
+import { type FederationReconcileOptions, reconcileFederation } from "../federation-reconcile.js";
 import { publishSources, syncEventPublication } from "../publication.js";
 import type { SelectionFacts } from "../record-events.js";
 import { type SourceEntry, syncSources } from "../sources.js";
@@ -21,6 +16,7 @@ let sql: postgres.Sql;
 const registry = productionRegistry();
 const T1 = "2026-10-01T10:00:05.000Z";
 const T2 = "2026-10-01T10:05:05.000Z";
+const T3 = "2026-10-01T10:10:05.000Z";
 const ctx = (now = T1) => ({ registry, instanceId: "test.local", now });
 
 const EVENTS = "nl-ndw-events";
@@ -145,33 +141,24 @@ beforeEach(async () => {
 });
 
 describe("reconcileFederation", () => {
-  test("events follow the operator's classes, whoever subscribes, and an erasure outlives them", async () => {
+  test("events follow the operator's classes, and an erasure outlives them", async () => {
     await syncEventPublication(sql, []);
-    // A peer that would take everything, readings by name and liveness.
-    await sql`
-      INSERT INTO conditions.federation_subscription
-        (id, peer_id, filter, delivery_mode, created_at, updated_at, expires_at)
-      VALUES ('all', 'peer-all', ${sql.json({ properties: ["traffic.speed"], sourceLiveness: true })},
-              'pull', now(), now(), now() + interval '30 days')`;
     await write(situationDraft("held"));
     await write(featureDraft("site"));
     await write(speedReading(80, "2026-10-01T10:00:00Z"));
-    expect(await seedFederation(sql)).toEqual({ journalled: 0, busy: [] });
     expect(await journal()).toEqual([]);
 
     await syncEventPublication(sql, ["situation"]);
-    expect(await seedFederation(sql)).toEqual({ journalled: 1, busy: [] });
-    expect(await seedFederation(sql)).toEqual({ journalled: 0, busy: [] });
     await write(speedReading(70, "2026-10-01T10:05:00Z"), T2);
-    expect(await journalSourceLiveness(sql, FLOW)).toBe(true);
+    await write(situationDraft("held", { certainty: "possible" }), T2);
     expect((await journal()).map((e) => [e.operation, e.record_class])).toEqual([
-      ["create", "situation"],
-      ["liveness", null],
+      ["update", "situation"],
     ]);
 
-    // No longer published: its changes stay here, its end goes out to those told of it.
+    // No longer published: its changes stay here, and its erasure, which takes
+    // the event told of it, goes out to those that hold it.
     await syncEventPublication(sql, []);
-    await write(situationDraft("held", { certainty: "possible" }), T2);
+    await write(situationDraft("held", { certainty: "likely" }), T3);
     await tombstone("situation", situationId("held"), "rights_revoked");
     expect(await operations(situationId("held"))).toEqual([["delete", "rights_revoked"]]);
   });

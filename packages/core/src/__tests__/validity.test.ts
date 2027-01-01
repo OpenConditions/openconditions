@@ -24,33 +24,14 @@ const reading = (over: Rec = {}, provenance: Rec = {}): Rec => ({
   ...over,
 });
 
-/**
- * A runner answering the polling query with `untils` (source → valid until)
- * and the receipt query with `receipts` (peer → source → valid until),
- * recording the sources each query asked for.
- */
-function runner(
-  untils: Record<string, string>,
-  receipts: Record<string, Record<string, string>> = {},
-): QueryRunner & { calls: unknown[][] } {
+/** A runner answering the polling query with `untils` (source to valid until), recording the sources each asked for. */
+function runner(untils: Record<string, string>): QueryRunner & { calls: unknown[][] } {
   const calls: unknown[][] = [];
   return {
     calls,
-    execute: async <T>(query: string, params?: unknown[]) => {
+    execute: async <T>(_query: string, params?: unknown[]) => {
       calls.push(params ?? []);
-      const wanted = (params?.[0] as string[]) ?? [];
-      if (query.includes("federation_source_receipt")) {
-        return Object.entries(receipts).flatMap(([peer, bySource]) =>
-          wanted
-            .filter((s) => bySource[s] !== undefined)
-            .map((s) => ({
-              peer_instance_id: peer,
-              source_id: s,
-              valid_until: new Date(bySource[s]!),
-            })),
-        ) as T;
-      }
-      return wanted
+      return ((params?.[0] as string[]) ?? [])
         .filter((s) => untils[s] !== undefined)
         .map((source) => ({ source, valid_until: new Date(untils[source]!) })) as T;
     },
@@ -94,44 +75,11 @@ describe("withPolledValidity", () => {
     );
     const [out] = await withPolledValidity(db, registry, [fused]);
     expect(out).toEqual({ ...fused, validUntil: "2026-10-07T12:30:00.000Z" });
-    // The feeds' own polling; their arrivals from peers in case this instance polls none.
-    expect(db.calls).toEqual([[["a", "b"]], [["a", "b"]]]);
-  });
-
-  it("dates a peer's reading by its source's arrival from that peer, never by polling here", async () => {
-    const peer = (instanceId: string) =>
-      reading(
-        {},
-        { instanceId, originChain: [{ instanceId, receivedAt: "2026-10-07T12:00:00.000Z" }] },
-      );
-    const db = runner(
-      { "fr-irve": "2026-10-07T12:59:00.000Z" },
-      {
-        "peer.a": { "fr-irve": "2026-10-07T12:20:00.000Z" },
-        "peer.b": { "fr-irve": "2026-10-07T12:40:00.000Z" },
-      },
-    );
-    const out = await withPolledValidity(db, registry, [peer("peer.a"), peer("peer.c"), reading()]);
-    expect(out.map((r) => r["validUntil"])).toEqual([
-      "2026-10-07T12:20:00.000Z",
-      undefined,
-      "2026-10-07T12:59:00.000Z",
-    ]);
-    // A fused reading of a source polled nowhere here takes its latest arrival.
-    const fused = reading(
-      {},
-      { origin: "derived", sourceId: "@fused", mergedSources: [{ source: "fr-irve" }] },
-    );
-    const [onlyPeers] = await withPolledValidity(
-      runner({}, { "peer.a": { "fr-irve": "2026-10-07T12:20:00.000Z" } }),
-      registry,
-      [fused],
-    );
-    expect(onlyPeers?.["validUntil"]).toBe("2026-10-07T12:20:00.000Z");
+    expect(db.calls).toEqual([[["a", "b"]]]);
   });
 
   it("gives none where the source never polled successfully, and asks nothing for no such reading", async () => {
-    const unknown = reading({}, { sourceId: "peer-feed" });
+    const unknown = reading({}, { sourceId: "never-polled" });
     expect(await withPolledValidity(runner({}), registry, [unknown])).toEqual([unknown]);
     const db = runner({});
     await withPolledValidity(db, registry, [reading({}, { origin: "crowd", sourceId: "crowd" })]);

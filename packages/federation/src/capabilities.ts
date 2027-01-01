@@ -20,19 +20,14 @@
  * operational policy, not enforced by this pure function.
  */
 import { sharedSchemaMajors } from "@openconditions/model";
+import { PROTOCOL_VERSION } from "./contract/selection.js";
 
 /**
  * The version of the federation protocol this implementation speaks, as
  * docs/federation-protocol.md describes it. An instance advertises it in its
  * actor's `capabilities.protocolVersion` (or `protocolVersions`).
  */
-export const FEDERATION_PROTOCOL_VERSION = "0.3";
-
-/**
- * The first protocol version whose publishers serve the record state routes
- * (`/peer/state` and `/peer/records`) a subscriber compares its copies with.
- */
-export const RECORD_STATE_PROTOCOL_VERSION = "0.3";
+export const FEDERATION_PROTOCOL_VERSION: string = PROTOCOL_VERSION;
 
 /**
  * The negotiation input — the subset of `ActorCapabilities` the intersection

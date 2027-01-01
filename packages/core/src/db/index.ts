@@ -10,6 +10,7 @@ export {
   type WorkRole,
 } from "./authority-schema.js";
 export { bindingQueue, recordBinding, recordSegment } from "./binding-schema.js";
+export { erasureKeptUntil, recordErasure } from "./erasures.js";
 export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
 export {
   observationLatest,

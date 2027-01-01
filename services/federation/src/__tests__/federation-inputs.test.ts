@@ -8,7 +8,7 @@ import { stubSql } from "@openconditions/test-database/openapi";
 import { describe, expect, it, vi } from "vitest";
 import { resolveFederationSettings } from "../config.js";
 import { federationPoolOptions } from "../db.js";
-import { OutboxQueryError, parseOutboxQuery, parseStateQuery } from "../outbox-query.js";
+import { OutboxQueryError, parseOutboxQuery } from "../outbox-query.js";
 import { PeerBook } from "../peer-book.js";
 import { build } from "../server.js";
 import { peerSettingsEnv } from "./actor-fixtures.js";
@@ -82,12 +82,11 @@ describe("federation startup", () => {
   });
 });
 
-describe("journal and state bounding boxes", () => {
+describe("the outbox bounding box", () => {
   it.each([",50,6,54", "4,  ,6,54", "4,50,\t,54", "4,50,6,"])(
     "rejects a blank coordinate in %s",
     (bbox) => {
       expect(() => parseOutboxQuery({ bbox })).toThrow(OutboxQueryError);
-      expect(() => parseStateQuery({ class: "situation", bbox })).toThrow(OutboxQueryError);
     },
   );
   it("accepts a literal zero", () => {
@@ -95,7 +94,7 @@ describe("journal and state bounding boxes", () => {
   });
 });
 
-it("debits one shared read per signed request and retains each route's 429 response", async () => {
+it("debits pages and controls apart, one a signed request, and says when to come back", async () => {
   const now = "2026-07-01T10:00:00Z";
   const key = await generateInstanceKey(now);
   const peers = new PeerBook([
@@ -113,25 +112,25 @@ it("debits one shared read per signed request and retains each route's 429 respo
     logger: false,
     now: () => now,
     rateLimiter: createInMemoryRateLimiter({
-      policyForTier: (tier) => ({ inboxPerMin: 100, backfillPerMin: tier === 1 ? 3 : 1 }),
+      policyForTier: (tier) => ({
+        inbox: 1,
+        read: tier === 1 ? 2 : 1,
+        walk: 1,
+        control: tier === 1 ? 2 : 1,
+      }),
     }),
   });
   const requests = [
-    { method: "GET", url: "/peer/backfill?limit=0", error: "backfill rate limit exceeded" },
-    { method: "GET", url: "/peer/state", error: "journal read rate limit exceeded" },
-    { method: "POST", url: "/peer/records", error: "journal read rate limit exceeded" },
+    { url: "/peer/current", error: "read rate limit exceeded" },
+    { url: "/peer/events", error: "read rate limit exceeded" },
+    { url: "/peer/controls", error: "control rate limit exceeded" },
+    { url: "/peer/checks", error: "control rate limit exceeded" },
   ] as const;
-  const read = async ({ method, url }: (typeof requests)[number]) =>
+  const read = async ({ url }: (typeof requests)[number]) =>
     app.inject({
-      method,
+      method: "POST",
       url,
-      ...(await signed(
-        key,
-        method,
-        url,
-        method === "POST" ? {} : undefined,
-        "https://me.example.org",
-      )),
+      ...(await signed(key, "POST", url, {}, "https://me.example.org")),
     });
   try {
     // These signed malformed reads reach validation after one debit each.

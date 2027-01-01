@@ -47,6 +47,7 @@ describe("baseline schema", () => {
  * PostgreSQL's 63-byte identifier limit is shortened.
  */
 const NAMED_BY_PURPOSE: Record<string, string> = {
+  federation_outbox_erasure_idx: "federation_outbox",
   federation_subscription_target_key: "federation_subscription",
   feature_external_ids_idx: "feature",
   feature_id_bytes_idx: "feature",
@@ -55,6 +56,8 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   observation_latest_value_money_fuel_price_idx: "observation_latest",
   offer_id_bytes_idx: "offer",
   offer_id_rights_revoked_idx: "offer",
+  peer_grant_origin_source_id_selection_hash_key: "peer_grant",
+  peer_series_key: "peer_series",
   report_evidence_merged_idx: "report_evidence",
   situation_evidence_state_crowd_idx: "situation",
   situation_review_queue_idx: "situation",
@@ -298,6 +301,9 @@ describe("schema conventions", () => {
         "federation_outbox.seq",
         "observation_latest.series_id",
         "offer.position",
+        "peer_grant.ref",
+        "peer_record.ref",
+        "peer_series.ref",
         "report_evidence.id",
         "report_refusal.id",
         "situation.position",

@@ -6,12 +6,12 @@ import {
 } from "../db.js";
 
 describe("federation database pool budget", () => {
-  it("sizes federation to 3 connections by default (2 API/cron + 1 process lock)", () => {
+  it("sizes federation to 5 connections by default (4 API/pull + 1 process lock)", () => {
     const api = federationPoolOptions({});
     const lock = federationLockPoolOptions();
     expect(api.max).toBe(FEDERATION_POOL_DEFAULTS.api);
     expect(lock.max).toBe(FEDERATION_POOL_DEFAULTS.lock);
-    expect((api.max ?? 0) + (lock.max ?? 0)).toBe(3);
+    expect((api.max ?? 0) + (lock.max ?? 0)).toBe(5);
     expect(api.connection).toMatchObject({
       application_name: "openconditions-federation-api",
       statement_timeout: 30_000,

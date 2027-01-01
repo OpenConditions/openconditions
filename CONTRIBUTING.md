@@ -93,7 +93,7 @@ pnpm verify:full # full Node verification, including the packed consumer
 
 For the same OpenLR cross-check as CI, install the hash-pinned `packages/openlr/python/requirements.txt` into your Python environment, put it on `PATH` and set `OPENLR_CROSSCHECK=required`. The packed consumer uses the pinned pnpm CLI and may fetch pinned tools and type dependencies from npm. Its receipt records the tarball identity and consumer lock. See [OCPI qualification](packages/ocpi/README.md#qualify-a-tarball-without-publishing) for supplied immutable bytes.
 
-`pnpm test` builds the workspace first. CI and `verify:full` check model artifacts once through `scripts/__tests__/model-artifacts.test.ts`. It compares all generated schema and registry Markdown bytes and rejects missing or obsolete schema files. Model and domain tests check schema semantics and determinism. Use `pnpm check:model` for the standalone check, or `pnpm gen:model` to regenerate artifacts after changing the registry. Neither commit nor push hooks run these workspace checks.
+`pnpm test` builds the workspace first. CI and `verify:full` check model artifacts once through `scripts/__tests__/model-artifacts.test.ts`. It compares all generated schema and registry Markdown bytes and rejects missing or obsolete schema files. Model and domain tests check schema semantics and determinism. Use `pnpm check:model` for the standalone check, or `pnpm gen:model` to regenerate artifacts after changing the registry. After changing a message of the federation contract, run `pnpm gen:federation`. Neither commit nor push hooks run these workspace checks.
 
 ### Additional checks
 

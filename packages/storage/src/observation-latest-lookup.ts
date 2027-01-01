@@ -103,7 +103,7 @@ export interface CacheLookupContext {
  * the comparison reads, and every writer of a row's reading writes its hash
  * anew), its expiry, and for a freshly acquired poll a receipt. A row any
  * other writer changed since (a complete poll ending its series, an expiry
- * moved, a peer's copy of the source, the sweep, an operator), or a write
+ * moved, the sweep, an operator), or a write
  * that rolled back, fails the check, and its series is compared as without
  * the cache. What passes would have been counted unchanged and written
  * nothing, so it is not read back at all.

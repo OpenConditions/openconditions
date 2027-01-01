@@ -500,12 +500,11 @@ describe("service manifests on OpenMapX's config model", () => {
 
   test("federation: off by default, its secrets key and client certificate key the only secrets", () => {
     const m = manifest("federation");
-    // Its registry cache and a peer's archive files while they land live on its volume.
+    // Its registry cache lives on its volume.
     expect(m.container.environment).toEqual({
       PORT: "4300",
       HOST: "0.0.0.0",
       OPENCONDITIONS_FEDERATION_REGISTRY_CACHE: "/data/registry",
-      TMPDIR: "/data",
     });
     expect(secrets(m)).toEqual([
       "OPENCONDITIONS_SECRETS_KEY",
@@ -770,7 +769,7 @@ describe("ingest and federation database connection budgets", () => {
     const total = primaryMax + heavyMax + migrationMax + oneOpsCliMax;
     expect(primaryMax).toBe(10);
     expect(heavyMax).toBe(5);
-    expect(federationMax).toBe(3);
+    expect(federationMax).toBe(5);
     expect(federationMax + oneOpsCliMax).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);
     expect(migrationMax).toBe(1);
     expect(total).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);

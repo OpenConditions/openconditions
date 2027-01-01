@@ -1,16 +1,27 @@
 import { sealInstanceId } from "@openconditions/core/server";
-import { isPeerBlocked } from "@openconditions/federation";
-import { productionRegistry } from "@openconditions/model-registry";
+import { isPeerBlocked, landPushedPage } from "@openconditions/federation";
+import { schemaVersions } from "@openconditions/model";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AdminDeps, runAdminCommand, sealedInstanceId } from "../ops/admin.js";
 import { syncNdwSource } from "./ndw-fixtures.js";
-import { OWN_INSTANCE, ownSituation, situationId, storeSituation } from "./record-fixtures.js";
+import {
+  holdGrant,
+  OWN_INSTANCE,
+  ownSituation,
+  pageOf,
+  peerSituation,
+  registry,
+  shownSituations,
+  situationId,
+  storeSituation,
+} from "./record-fixtures.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
 
+const PEER = "peer.example.net";
 const NOW = "2026-11-17T12:00:00.000Z";
 
 beforeAll(async () => {
@@ -28,7 +39,7 @@ async function run(...args: string[]): Promise<{ code: number; lines: string[] }
   const lines: string[] = [];
   const deps: AdminDeps = {
     sql,
-    registry: productionRegistry(),
+    registry,
     instanceId: OWN_INSTANCE,
     operator: "ops@example.org",
     now: () => NOW,
@@ -74,19 +85,79 @@ describe("the federation admin command", () => {
     });
   });
 
-  it("makes a comparison with a peer due, or says the peer was never pulled", async () => {
-    expect((await run("reconcile", "never.example.net")).code).toBe(1);
+  it("shows what is read from peers, erases a record of theirs and keeps it out", async () => {
+    expect(await run("received")).toEqual({
+      code: 0,
+      lines: ["no source is read from a peer"],
+    });
+    await holdGrant(sql, PEER, "nl-rws");
+    const push = async (local: string, seq: number) =>
+      landPushedPage(
+        {
+          sql,
+          registry,
+          localInstanceId: OWN_INSTANCE,
+          now: () => new Date().toISOString(),
+          peerVersions: schemaVersions(registry),
+        },
+        PEER,
+        pageOf([{ seq, txid: "1", record: peerSituation(PEER, local, 1, "nl-rws") }]),
+      );
+    expect(await push("theirs", 1)).toEqual({ landed: 1, unused: 0, skipped: [] });
+    const received = await run("received");
+    expect(received.lines).toEqual([
+      expect.stringMatching(/^nl-rws from peer\.example\.net: current, 1 records, read never, /),
+    ]);
+
+    const id = "oc:situation:nl-rws:theirs";
+    expect(await run("erase", "situation", id)).toEqual({
+      code: 0,
+      lines: ["erased what was received from peer.example.net"],
+    });
+    expect((await shownSituations(sql)).has(id)).toBe(false);
+    expect(await sql`SELECT 1 FROM conditions.peer_record WHERE record_id = ${id}`).toEqual([]);
+    expect(await push("theirs", 2)).toEqual({ landed: 0, unused: 1, skipped: [] });
+  });
+
+  it("chooses who a source is read from, hiding what the last origin sent at once", async () => {
+    await sql`INSERT INTO conditions.source_authority
+      (source_id, logical_id, origin, chosen_at, chosen_by)
+      VALUES ('nl-rws', 'nl-rws', ${PEER}, now(), 'test') ON CONFLICT DO NOTHING`;
+    expect(await run("origin", "nl-rws", "local", "--alias", "rijkswaterstaat")).toEqual({
+      code: 0,
+      lines: [
+        "nl-rws, rijkswaterstaat: read from this instance's own collection from now on; what was received before is hidden",
+      ],
+    });
+    const shown = await sql`SELECT 1 FROM conditions.peer_grants_in_force(now())`;
+    expect(shown).toEqual([]);
+    expect(await run("origin", "nl-rws", "local")).toEqual({
+      code: 0,
+      lines: [expect.stringMatching(/already read from this instance's own collection$/)],
+    });
+    expect((await run("origin", "nl-rws", PEER)).lines[0]).toMatch(
+      /read from peer\.example\.net from now on/,
+    );
+    const names = await sql`SELECT source_id, origin FROM conditions.source_authority
+      WHERE logical_id = 'nl-rws' ORDER BY source_id`;
+    expect(names).toEqual([
+      { source_id: "nl-rws", origin: PEER },
+      { source_id: "rijkswaterstaat", origin: PEER },
+    ]);
+    // This instance is named as local, so a typing slip never reads it as a peer.
+    expect((await run("origin", "nl-rws", OWN_INSTANCE)).code).toBe(2);
+  });
+
+  it("lists what peers were granted", async () => {
+    expect(await run("granted")).toEqual({ code: 0, lines: ["no peer holds a grant"] });
     await sql`
-      INSERT INTO conditions.federation_peer_cursor (peer_instance_id, cursor, updated_at)
-      VALUES ('pulled.example.net', '7.1', now())`;
-    const done = await run("reconcile", "pulled.example.net");
-    expect(done.code).toBe(0);
-    expect(done.lines).toHaveLength(1);
-    const [row] = await sql<{ due: Date | null; cls: string | null }[]>`
-      SELECT reconcile_due_since AS due, reconcile_class AS cls
-        FROM conditions.federation_peer_cursor WHERE peer_instance_id = 'pulled.example.net'`;
-    expect(row?.due?.toISOString()).toBe(NOW);
-    expect(row?.cls).toBeNull();
+      INSERT INTO conditions.federation_grant
+        (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
+      VALUES (${PEER}, 'nl-ndw-events', ${sql.json({ source: "nl-ndw-events" })}, 'x', '',
+              gen_random_uuid(), ${NOW}, '2026-11-24T12:00:00Z')`;
+    expect((await run("granted")).lines).toEqual([
+      'peer.example.net: nl-ndw-events until 2026-11-24T12:00:00.000Z {"source":"nl-ndw-events"}',
+    ]);
   });
 
   it("prints the usage and exits 2 on bad usage", async () => {
@@ -98,7 +169,9 @@ describe("the federation admin command", () => {
       ["block", "peer", "--why", "x"],
       ["erase", "observation", "x"],
       ["erase", "situation"],
-      ["reconcile"],
+      ["origin", "nl-rws"],
+      ["origin", "nl-rws", "local", "--alias"],
+      ["received", "extra"],
       ["blocked", "extra"],
     ]) {
       const { code, lines } = await run(...args);

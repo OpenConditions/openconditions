@@ -16,7 +16,7 @@ import { applyObservationRevisions, guardRetainedRights } from "./observation-re
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { confirmSource, publishSources, type SourcePublication } from "./publication.js";
 import { type Deadline, endRecords, moveDeadlines, upsertRecords } from "./published-rows.js";
-import { ERASURE_REASON, isPeerCopy, type RecordChange } from "./record-events.js";
+import { ERASURE_REASON, type RecordChange } from "./record-events.js";
 import { componentRows, effectRows, expiryOf, relationRows, rowOf } from "./record-rows.js";
 import { stepTimer } from "./steps.js";
 import {
@@ -414,22 +414,14 @@ interface Stored {
   revision: number;
   tombstoned: boolean;
   expires_at: Date | null;
-  instance_id: string;
 }
 
-/**
- * Whether a draft written here leaves its stored record as it is: same
- * content, live, and this instance's own. A peer's copy of the same content
- * (it reached us before our own first poll of the feed) is taken over and
- * sealed anew as ours: left peer-owned, it would never be journalled to this
- * instance's subscribers, and the peer's retraction could tombstone it.
- */
-export function unchangedOwn(
-  stored: Pick<Stored, "content_hash" | "tombstoned" | "instance_id">,
+/** Whether a draft leaves its stored record as it is: live, with the same content. */
+export function unchanged(
+  stored: Pick<Stored, "content_hash" | "tombstoned">,
   hash: string,
-  instanceId: string,
 ): boolean {
-  return !stored.tombstoned && stored.content_hash === hash && stored.instance_id === instanceId;
+  return !stored.tombstoned && stored.content_hash === hash;
 }
 
 /**
@@ -468,8 +460,7 @@ async function writeClass(
   const existing = new Map(
     (
       await tx.unsafe<(Stored & { id: string })[]>(
-        `SELECT id, content_hash, revision, tombstoned_at IS NOT NULL AS tombstoned, expires_at,
-                instance_id
+        `SELECT id, content_hash, revision, tombstoned_at IS NOT NULL AS tombstoned, expires_at
            FROM conditions.${cls} WHERE source_id = $1${ids ? " AND id = ANY($2::text[])" : ""}`,
         ids ? [sourceId, ids] : [sourceId],
       )
@@ -509,7 +500,7 @@ async function writeClass(
       continue;
     }
     const prev = id === undefined ? undefined : existing.get(id);
-    if (prev !== undefined && unchangedOwn(prev, hash, ctx.instanceId)) {
+    if (prev !== undefined && unchanged(prev, hash)) {
       counts.unchanged++;
       if (expiryOf(draft) !== (prev.expires_at?.getTime() ?? null)) expiryMoved.push(draft);
       continue;
@@ -555,16 +546,8 @@ async function writeClass(
   await insertRows(tx, `${cls}_revision`, REVISION_COLUMNS(cls), revisions);
 
   if (complete) {
-    // Only this instance's own records: a peer's copy of the same source ends
-    // when the peer says so, or two instances polling it would flap.
     const gone = [...existing.entries()]
-      .filter(
-        ([id, r]) =>
-          !r.tombstoned &&
-          !byId.has(id) &&
-          r.instance_id === ctx.instanceId &&
-          ctx.retained?.has(id) !== true,
-      )
+      .filter(([id, r]) => !r.tombstoned && !byId.has(id) && ctx.retained?.has(id) !== true)
       .map(([id]) => id);
     await tombstoneRecords(publication, sourceId, cls, gone, "withdrawn", ctx, summary);
     counts.withdrawn += gone.length;
@@ -601,8 +584,8 @@ export async function loadRecords(tx: Sql, cls: RevisionedClass, ids: readonly s
 /**
  * Upserts sealed records of one source, synchronises a feature's changed
  * components and re-materialises a situation's effects and every record's
- * relations. A tombstoned record (a peer's tombstone) keeps its components for
- * its history but gets no effect or relation rows, as a local tombstone.
+ * relations. A tombstoned record keeps its components for its history but gets
+ * no effect or relation rows.
  * `previous` holds the stored record each replaces, unless it had ended.
  */
 export async function storeRecords(
@@ -724,17 +707,8 @@ async function clearRelationsAndEffects(tx: Sql, cls: RevisionedClass, ids: stri
 }
 
 /**
- * Tombstone reasons that are this instance's decision about a record
- * (a reviewer's rejection, a merge into another report): a peer's copy ended
- * for one stays ended through the peer's later revisions.
- */
-export const DECIDED_TOMBSTONE_REASONS: ReadonlySet<string> = new Set(["rejected", "superseded"]);
-
-/**
  * What an erased record keeps of its provenance: whose and which record it
- * was, under what terms, and where a peer's copy came from — the origin chain
- * keeps a peer's erased copy from being federated as this instance's own, the
- * upstream terms keep its licence what it was.
+ * was, and under what terms.
  */
 const ERASED_PROVENANCE = [
   "origin",
@@ -745,7 +719,6 @@ const ERASED_PROVENANCE = [
   "instanceId",
   "attribution",
   "upstream",
-  "originChain",
   "privacy",
 ] as const;
 
@@ -772,13 +745,6 @@ function erasedStub(record: Rec): Rec {
  * and the effect and relation rows removed so nothing joins a record that no
  * longer exists. A feature keeps its component rows for its history.
  *
- * A peer's copy ended here (expired, withdrawn, rejected, superseded, erased)
- * keeps the peer's revision and takes no history row: its revisions are the
- * peer's to number, and a local one would make the stale check drop the
- * peer's next change. Whether a later revision of the peer's restores it is
- * the reason's ({@link DECIDED_TOMBSTONE_REASONS}). The peer's own retraction
- * (`byOwner`) is a revision of the peer's, numbered as the peer numbered it.
- *
  * An erasure (`rights_revoked`) also removes the record's revision history
  * and its earlier events: the erased content must not outlive the erasure
  * there for the history window. The tombstoned row stays, as the fact that the
@@ -790,11 +756,7 @@ export async function tombstoneRecords(
   cls: RevisionedClass,
   ids: readonly string[],
   reason: string,
-  ctx: Pick<WriteContext, "registry" | "now"> & {
-    byOwner?: boolean;
-    /** With `byOwner`: the revision the owner ended the record at. */
-    ownerRevision?: number;
-  },
+  ctx: Pick<WriteContext, "registry" | "now">,
   summary?: WriteSummary,
 ): Promise<void> {
   if (ids.length === 0) return;
@@ -810,18 +772,11 @@ export async function tombstoneRecords(
     if (before === undefined) continue;
     const { evidence, ...prev } = before;
     const prevRevision = prev["revision"] as number;
-    const keepRevision = ctx.byOwner !== true && isPeerCopy(prev);
-    const revision =
-      ctx.byOwner === true && ctx.ownerRevision !== undefined
-        ? ctx.ownerRevision
-        : prevRevision + (keepRevision ? 0 : 1);
-    const recordedAt = keepRevision ? (prev["recordedAt"] as string) : ctx.now;
+    const revision = prevRevision + 1;
+    const recordedAt = ctx.now;
     const kept = erased ? erasedStub(prev) : prev;
     const next: Rec = { ...kept, tombstone: { reason, at: ctx.now }, revision, recordedAt };
-    if (
-      revision !== prevRevision &&
-      historyEligible(prev as unknown as Parameters<typeof historyEligible>[0])
-    ) {
+    if (historyEligible(prev as unknown as Parameters<typeof historyEligible>[0])) {
       revisions.push(revisionRow(cls, next, computeChangeKinds(ctx.registry, prev, next)));
     }
     summary?.changed.push({ class: cls, id, revision });

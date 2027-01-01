@@ -1,16 +1,20 @@
 {
-  "description": "An outbox page as /peer/outbox or /peer/backfill serves it and a webhook push sends it: one change, a retraction ordered by revision, an erasure and a source's liveness. The record is the publisher's own, sealed for schema kernel and situation/incident as this build registers them.",
-  "protocolVersion": "0.3",
+  "description": "An outbox page as /peer/outbox serves it and a webhook push sends it: one change, a retraction and an erasure, each at its place among the changes of its source. The record is the publisher's own, sealed for schema kernel and situation/incident as this build registers them.",
+  "protocolVersion": "0.4",
   "publisherInstanceId": "publisher.example",
   "page": {
     "type": "OrderedCollectionPage",
     "partOf": "https://publisher.example/peer/outbox",
-    "highWaterMark": "7320.44",
+    "highWaterMark": "7315.43",
     "epoch": "3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93",
     "orderedItems": [
       {
         "seq": 41,
         "txid": "7311",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 12,
+        "ordinal": 0,
         "operation": "update",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -76,6 +80,10 @@
       {
         "seq": 42,
         "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
+        "ordinal": 0,
         "operation": "delete",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_123456",
@@ -90,6 +98,10 @@
       {
         "seq": 43,
         "txid": "7315",
+        "sourceId": "nl-ndw-events",
+        "sourceEpoch": "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
+        "version": 15,
+        "ordinal": 1,
         "operation": "delete",
         "recordClass": "situation",
         "recordId": "oc:situation:nl-ndw-events:NDW04_654321",
@@ -99,16 +111,6 @@
         "createdAt": "2026-01-01T00:20:00.000Z",
         "tombstone": true,
         "reason": "rights_revoked"
-      },
-      {
-        "seq": 44,
-        "txid": "7320",
-        "operation": "liveness",
-        "sourceId": "nl-ndw-events",
-        "domain": "roads",
-        "polledAt": "2026-01-01T00:21:00.000Z",
-        "cadenceSec": 60,
-        "createdAt": "2026-01-01T00:21:00.000Z"
       }
     ]
   }

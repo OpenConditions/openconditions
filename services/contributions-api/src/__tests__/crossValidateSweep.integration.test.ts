@@ -4,16 +4,16 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { autoCorroborateOnLanding } from "../evidence/autoCorroborate.js";
 import { crossValidateAgainstFeeds } from "../evidence/crossValidate.js";
-import { sweepCrossValidate, sweepFederatedCrossValidate } from "../evidence/crossValidateSweep.js";
+import { sweepCrossValidate } from "../evidence/crossValidateSweep.js";
 import {
   enrolledKey,
   evidenceOf,
   externalEvidenceCount,
   landAs,
   registry,
-  reporterSnapshot,
   seedFederatedFeed,
   seedFeedSituation,
+  seedKeylessReport,
   seedPeerCrowdReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
@@ -87,15 +87,11 @@ async function readAlpha(key: ReporterKey): Promise<number> {
   return row!.reputation_alpha;
 }
 
-async function setExpiry(id: string, expiresAt: string | null): Promise<void> {
-  await sql`UPDATE conditions.situation SET expires_at = ${expiresAt} WHERE id = ${id}`;
-}
-
 /** A cross-validation stand-in that records the candidates it was given. */
 function recorder(throwFor?: string) {
-  const seen: { id: string; allowFederatedTarget: boolean | undefined }[] = [];
-  const crossValidate: typeof crossValidateAgainstFeeds = async (_sql, _r, id, _now, deps) => {
-    seen.push({ id, allowFederatedTarget: deps?.allowFederatedTarget });
+  const seen: string[] = [];
+  const crossValidate: typeof crossValidateAgainstFeeds = async (_sql, _r, id) => {
+    seen.push(id);
     if (id === throwFor) throw new Error("boom");
     return null;
   };
@@ -152,12 +148,13 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
     expect(await readAlpha(reporter)).toBe(2);
   }, 30_000);
 
-  it("does NOT enumerate a peer's keyless crowd report (the federated sweep owns it)", async () => {
-    const report = await seedPeerCrowdReport(sql, "sw-peer", east(0), T_REPORT);
+  it("does NOT enumerate a peer's crowd report, nor one whose reporter is gone", async () => {
+    await seedPeerCrowdReport(sql, "sw-peer", east(0), T_REPORT);
+    const gone = await seedKeylessReport(sql, "sw-gone", east(0), T_REPORT);
     await seedFeed("sw-for-peer");
 
     expect(await sweepCrossValidate(sql, registry, T_SWEEP)).toEqual({ scanned: 0, routed: 0 });
-    expect(await evidenceOf(sql, report)).toMatchObject({ routing_eligible: false });
+    expect(await evidenceOf(sql, gone)).toMatchObject({ routing_eligible: false });
   }, 30_000);
 
   it("does NOT enumerate feed situations or reports merged into another", async () => {
@@ -169,7 +166,7 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
 
     const { seen, crossValidate } = recorder();
     await sweepCrossValidate(sql, registry, T_SWEEP, { crossValidateAgainstFeeds: crossValidate });
-    expect(seen.map((s) => s.id)).toEqual([first.id]);
+    expect(seen).toEqual([first.id]);
   }, 30_000);
 
   it("scans a candidate but never routes it against a FEDERATED-only feed", async () => {
@@ -211,7 +208,7 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
 
     expect(result.scanned).toBe(2);
     // reports[2] was made at 08:00, reports[1] at 08:01; reports[0] (08:02) waits.
-    expect(seen.map((s) => s.id)).toEqual([reports[2], reports[1]]);
+    expect(seen).toEqual([reports[2], reports[1]]);
     expect(logs.some((m) => /deferring 1 candidate/.test(m))).toBe(true);
   }, 30_000);
 
@@ -228,129 +225,6 @@ describe("sweepCrossValidate — feed-arrives-later periodic cross-match", () =>
 
     expect(result).toEqual({ scanned: 2, routed: 0 });
     expect(logs.some((m) => m.includes(boom.id))).toBe(true);
-    // The local sweep never opts into the federated target.
-    expect(seen.every((c) => c.allowFederatedTarget === undefined)).toBe(true);
-  }, 30_000);
-});
-
-const T_SOON = "2026-07-12T08:20:00.000Z";
-const T_LATE = "2026-07-12T08:50:00.000Z";
-
-describe("sweepFederatedCrossValidate — starvation-safe federated feed-arrives-later cross-match", () => {
-  it("routes a peer's crowd report whose agreeing LOCAL feed arrived AFTER it landed, training nobody", async () => {
-    await enrolledKey(sql, T_REPORT);
-    const report = await seedPeerCrowdReport(sql, "fsw-late", east(0), T_REPORT);
-    expect(await evidenceOf(sql, report)).toMatchObject({ routing_eligible: false });
-
-    await seedFeed("fsw-late");
-
-    const before = await reporterSnapshot(sql);
-    expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
-      scanned: 1,
-      routed: 1,
-    });
-    expect(await evidenceOf(sql, report)).toMatchObject({
-      evidence_state: "externally_resolved",
-      routing_eligible: true,
-    });
-    expect(await externalEvidenceCount(sql, report)).toBe(1);
-    expect(await reporterSnapshot(sql)).toBe(before);
-  }, 30_000);
-
-  it("scans but does NOT route a peer's crowd report agreeing only with a FEDERATED feed", async () => {
-    const report = await seedPeerCrowdReport(sql, "fsw-vs-fedfeed", east(0), T_REPORT);
-    await seedFederatedFeed(sql, "fsw-fedfeed", pointAt(east(0)), T_FEED);
-
-    expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
-      scanned: 1,
-      routed: 0,
-    });
-    expect(await evidenceOf(sql, report)).toMatchObject({ routing_eligible: false });
-    expect(await externalEvidenceCount(sql, report)).toBe(0);
-  }, 30_000);
-
-  it("does NOT enumerate a LOCAL crowd report (it carries a key; the local sweep owns it)", async () => {
-    const { id, reporter } = await seedCrowdReport();
-    await seedFeed("fsw-local");
-
-    expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
-      scanned: 0,
-      routed: 0,
-    });
-    expect(await evidenceOf(sql, id)).toMatchObject({ routing_eligible: false });
-    expect(await readAlpha(reporter)).toBe(2);
-  }, 30_000);
-
-  it("does NOT enumerate a peer's crowd report with no expiry (NULL > now is not true)", async () => {
-    const report = await seedPeerCrowdReport(sql, "fsw-null-expiry", east(0), T_REPORT);
-    await setExpiry(report, null);
-    await seedFeed("fsw-null-expiry");
-
-    expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
-      scanned: 0,
-      routed: 0,
-    });
-  }, 30_000);
-
-  it("does NOT enumerate an EXPIRED peer crowd report", async () => {
-    const report = await seedPeerCrowdReport(sql, "fsw-expired", east(0), T_REPORT);
-    await setExpiry(report, T_REPORT);
-    await seedFeed("fsw-expired");
-
-    expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
-      scanned: 0,
-      routed: 0,
-    });
-    expect(await evidenceOf(sql, report)).toMatchObject({ routing_eligible: false });
-  }, 30_000);
-
-  it("does NOT enumerate a keyless crowd report WITHOUT an origin chain (not genuinely federated)", async () => {
-    const report = await seedPeerCrowdReport(sql, "fsw-no-chain", east(0), T_REPORT);
-    await sql`
-      UPDATE conditions.situation SET record = record #- '{provenance,originChain}'
-      WHERE id = ${report}`;
-    await seedFeed("fsw-no-chain");
-
-    expect(await sweepFederatedCrossValidate(sql, registry, T_SWEEP)).toEqual({
-      scanned: 0,
-      routed: 0,
-    });
-  }, 30_000);
-
-  it("orders soonest-to-expire FIRST, honours the batch cap, and logs the deferred overflow", async () => {
-    const late = await seedPeerCrowdReport(sql, "fsw-late-expiry", east(1), T_REPORT);
-    await setExpiry(late, T_LATE);
-    await seedFeed("fsw-late-expiry", east(1));
-    const soon = await seedPeerCrowdReport(sql, "fsw-soon-expiry", east(2), T_REPORT);
-    await setExpiry(soon, T_SOON);
-    await seedFeed("fsw-soon-expiry", east(2));
-
-    const logs: string[] = [];
-    const result = await sweepFederatedCrossValidate(sql, registry, T_SWEEP, {
-      maxBatch: 1,
-      log: (m) => logs.push(m),
-    });
-
-    expect(result).toEqual({ scanned: 1, routed: 1 });
-    expect(await evidenceOf(sql, soon)).toMatchObject({ routing_eligible: true });
-    expect(await evidenceOf(sql, late)).toMatchObject({ routing_eligible: false });
-    expect(logs.some((m) => /deferring 1 candidate/.test(m))).toBe(true);
-  }, 30_000);
-
-  it("passes allowFederatedTarget and is best-effort: a throw on one candidate is logged, the sweep continues", async () => {
-    const boom = await seedPeerCrowdReport(sql, "fsw-boom", east(1), T_REPORT);
-    await seedPeerCrowdReport(sql, "fsw-ok", east(2), T_REPORT);
-
-    const logs: string[] = [];
-    const { seen, crossValidate } = recorder(boom);
-    const result = await sweepFederatedCrossValidate(sql, registry, T_SWEEP, {
-      crossValidateAgainstFeeds: crossValidate,
-      log: (m) => logs.push(m),
-    });
-
-    expect(result).toEqual({ scanned: 2, routed: 0 });
-    expect(logs.some((m) => m.includes(boom))).toBe(true);
     expect(seen).toHaveLength(2);
-    expect(seen.every((c) => c.allowFederatedTarget === true)).toBe(true);
   }, 30_000);
 });

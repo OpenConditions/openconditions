@@ -14,7 +14,7 @@ import {
   runWebhookDeliveryCycle,
 } from "../push.js";
 import { createInMemoryRateLimiter } from "../rate.js";
-import type { OutboxEntry, RecordOutboxEntry } from "../record-filter.js";
+import type { OutboxEntry } from "../record-filter.js";
 import {
   createSubscription,
   type FederationSubscription,
@@ -43,7 +43,7 @@ let db: Awaited<ReturnType<typeof startDatabase>>;
 let sql: postgres.Sql;
 let signingKey: InstanceKey;
 
-// Capture triggers compare subscription leases with the PostgreSQL clock.
+// Subscription leases are compared with the PostgreSQL clock.
 const NOW = new Date().toISOString();
 const INBOX_URL = "https://peer.example.org/inbox";
 const PARTOF = "https://conditions.example.org/peer/outbox";
@@ -51,7 +51,7 @@ const PEER_ID = "oc-neighbor";
 
 interface CapturedPush {
   body: Buffer;
-  items: RecordOutboxEntry[];
+  items: OutboxEntry[];
   cursor: string;
   signatureOk: boolean;
 }
@@ -75,7 +75,7 @@ function mockInbox(status: number): {
       nonceStore: new InMemoryNonceStore(),
     });
     const page = JSON.parse(body.toString("utf8")) as {
-      orderedItems: RecordOutboxEntry[];
+      orderedItems: OutboxEntry[];
       highWaterMark: string;
     };
     captured.push({
@@ -100,10 +100,7 @@ async function cursorOfObject(local: string): Promise<string> {
 }
 
 /** The local part of an entry's record id, the name a test wrote it under. */
-const localOf = (entry: OutboxEntry) => {
-  const id = entry.operation === "liveness" ? entry.sourceId : entry.recordId;
-  return id.slice(id.lastIndexOf(":") + 1);
-};
+const localOf = (entry: OutboxEntry) => entry.recordId.slice(entry.recordId.lastIndexOf(":") + 1);
 
 /**
  * Writes this instance's own situation: an incident (a priority entry) by
@@ -309,8 +306,6 @@ describe("deliverWebhook — priorityRestricted self-describing marker", () => {
   it("the pull /peer/outbox page NEVER sets priorityRestricted (it is complete)", async () => {
     const bbox: [number, number, number, number] = [44.0, 51.0, 45.0, 53.0];
     const filter = { bbox };
-    // The capture journals while a subscription wants the record.
-    await createSubscription(sql, PEER_ID, { deliveryMode: "pull", filter }, NOW);
     const start = encodeOutboxCursor(await journalFrontier(sql));
     await insertEvent("mark-pull", { kind: "incident", lon: 44.5 });
 
@@ -762,14 +757,14 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
     // The inbox meters as the receiving service does: three entries a minute,
     // a fresh window admitting one page whatever its size.
     const limiter = createInMemoryRateLimiter({
-      policyForTier: () => ({ inboxPerMin: 3, backfillPerMin: 3 }),
+      policyForTier: () => ({ inbox: 3, read: 3, walk: 3, control: 3 }),
     });
     let clock = Date.parse(NOW);
     const received: string[] = [];
     let downgraded = false;
     const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
       const page = JSON.parse(Buffer.from(init!.body as Buffer).toString("utf8")) as {
-        orderedItems: RecordOutboxEntry[];
+        orderedItems: OutboxEntry[];
       };
       const rate = limiter.check(PEER_ID, "inbox", 1, page.orderedItems.length, clock);
       downgraded ||= rate.downgraded;

@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { backoffSec, nextCheck, OVERHEADS, worstDelaySec } from "../receive/schedule.js";
+
+const NOW = Date.parse("2026-10-01T10:00:00.000Z");
+const sec = (n: number) => NOW + n * 1000;
+
+/**
+ * A deterministic model of the longest delay, with assumed round trips. It
+ * rules schedules out. It is no measurement, and passing it does not pass the
+ * latency gate on retiring the push.
+ */
+describe("the latency model of a source polled every 120 s whose records stand 180 s", () => {
+  const margin = 180 - 120;
+
+  it.each([
+    ["a check every 30 s", 30, OVERHEADS, -33.4],
+    ["a check every 10 s", 10, OVERHEADS, 6.6],
+    ["a check every 10 s behind a whole transfer", 10, { ...OVERHEADS, waitingPages: 456 }, -84.4],
+    ["a check every 10 s over a slow line", 10, { ...OVERHEADS, roundTripSec: 4 }, -1],
+  ])("leaves %s", (_what, slot, overheads, left) => {
+    expect(margin - worstDelaySec(slot, overheads)).toBeCloseTo(left, 6);
+  });
+
+  it("schedules such a source just after its next poll, then often enough to lose an answer", () => {
+    const clock = { polledAt: NOW, cadenceSec: 120, deadline: sec(180), boundary: null };
+    const first = nextCheck(clock, sec(5));
+    expect(first.at).toBe(sec(123));
+    expect(first).toMatchObject({ keepsDeadline: true });
+    expect(first.slotSec).toBeCloseTo((margin - 33.4) / 2, 6);
+    // The poll does not show: the next check comes a slot later.
+    expect(nextCheck(clock, sec(130)).at).toBeCloseTo(sec(130 + first.slotSec), 0);
+  });
+
+  it("says when a deadline cannot be kept, and still never asks more than every 10 s", () => {
+    const tight = { polledAt: NOW, cadenceSec: 120, deadline: sec(150), boundary: null };
+    expect(nextCheck(tight, sec(121))).toMatchObject({ slotSec: 10, keepsDeadline: false });
+    expect(nextCheck(tight, sec(121)).at).toBe(sec(131));
+  });
+});
+
+describe("the next check", () => {
+  it("of a source polled once a day comes within minutes, for the denial that may be waiting", () => {
+    const daily = { polledAt: NOW, cadenceSec: 86_400, deadline: null, boundary: null };
+    expect(nextCheck(daily, sec(1)).at).toBe(sec(301));
+  });
+
+  it("comes when what was read changes by itself", () => {
+    const clock = { polledAt: NOW, cadenceSec: 600, deadline: null, boundary: sec(45) };
+    expect(nextCheck(clock, sec(1)).at).toBe(sec(45));
+  });
+
+  it("of a source nobody polls does not wait for a poll", () => {
+    const crowd = { polledAt: null, cadenceSec: 0, deadline: null, boundary: null };
+    expect(nextCheck(crowd, NOW).at).toBe(sec(60));
+  });
+});
+
+it("a failing peer is left alone twice as long each time, up to ten minutes", () => {
+  expect([1, 2, 3, 7, 50].map(backoffSec)).toEqual([10, 20, 40, 600, 600]);
+});

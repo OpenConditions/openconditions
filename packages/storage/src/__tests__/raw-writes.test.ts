@@ -10,6 +10,9 @@ import { expect, it } from "vitest";
  * or changes only what no reader is shown.
  */
 const WRITERS: Record<string, string> = {
+  "packages/federation/src/receive/controls.ts": "the peer tables, by name",
+  "packages/federation/src/receive/items.ts": "the peer tables, by name",
+  "packages/federation/src/receive/landing.ts": "the peer tables, by name",
   "packages/storage/src/published-rows.ts": "stamps what it writes",
   "packages/storage/src/bulk.ts": "the statements published-rows.ts builds on",
   "packages/storage/src/canonical-view.ts": "a moved crowd reading, in a publication's write",

@@ -20,20 +20,19 @@ const PEER: PeerRecord = {
 };
 
 const WANT: WantedSubscription = {
-  deliveryMode: "pull",
   filter: { bbox: [4, 50, 6, 54] },
   priorityOnly: false,
-  inboxUrl: null,
+  inboxUrl: "https://local.example.org/peer/inbox",
 };
 
-/** The pull subscription the peer holds, matching what is wanted. */
+/** The webhook subscription the peer holds, matching what is wanted. */
 function held(expiresAt: unknown): FederationSubscription {
   return {
     id: "sub-1",
     peerId: "local.example.org",
     filter: WANT.filter,
-    deliveryMode: "pull",
-    inboxUrl: null,
+    deliveryMode: "webhook",
+    inboxUrl: WANT.inboxUrl,
     cursor: "0.0",
     priorityOnly: false,
     pushFailures: 0,

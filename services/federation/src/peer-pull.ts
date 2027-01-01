@@ -1,0 +1,485 @@
+/**
+ * The receiving side of the pull: for each peer whose record says what to
+ * receive, asks for grants, checks them when their sources should have
+ * something new, and reads what changed.
+ *
+ * A round of one peer always does the most urgent thing next: checks that are
+ * due, then erasures, then one page of a walk, then one page of events. So
+ * nothing small ever waits for more than the one page asked for already.
+ * Everything a round has done is in the database, and a restart goes on from
+ * the page it had reached. Each peer has rounds of its own: one that is slow,
+ * failing or far behind delays no other.
+ */
+import {
+  type Answered,
+  backoffSec,
+  type CheckResult,
+  ChecksAnswer,
+  ControlsPage,
+  CurrentPage,
+  checksRequest,
+  controlsRequest,
+  type Due,
+  EventsPage,
+  type EventsRequest,
+  endGrant,
+  FEDERATION_JSON,
+  type GrantOutcome,
+  GrantRefusal,
+  GrantsAnswer,
+  type HeldGrant,
+  heldGrants,
+  type InstanceKey,
+  isPeerBlocked,
+  landControlsPage,
+  landCurrentPage,
+  landEventsPage,
+  loadPeerVersions,
+  MAX_CHECKS,
+  MAX_QUIET_SEC,
+  MESSAGE_MAX_BYTES,
+  type NonceStore,
+  nextCheck,
+  nextPageRequest,
+  type PageContext,
+  type PeerRecord,
+  PROTOCOL_VERSION,
+  peerRouteUrl,
+  recordAvailability,
+  recordPeerFailure,
+  selectionHash,
+  signedPeerRequest,
+  takeChecks,
+  takeGrants,
+  verifyPeerResponse,
+  type WantedSource,
+} from "@openconditions/federation";
+import type { Registry } from "@openconditions/model";
+import type postgres from "postgres";
+import { PULL_ROUTES } from "./pull-routes.js";
+
+/** How long one round goes on before the peer's next, so no round holds its place for good. */
+const ROUND_MS = 20_000;
+
+/** How long a peer's answer may take. */
+const ANSWER_TIMEOUT_MS = 30_000;
+
+/** How often grants held are asked for again: well before half their time is over, when they are extended. */
+const RENEW_MS = 86_400_000;
+
+/** How long to wait before asking again for a source refused. */
+const REFUSED_RETRY_MS = 10 * 60_000;
+/** The same for one not held for a reason of this instance's own, or of which nothing is published yet. */
+const UNHELD_RETRY_MS = 60_000;
+
+/** How often a grant that ended is still asked for erasures. */
+const CLOSED_CHECK_MS = 60 * 60_000;
+
+/** Checks and waits are spread by up to this much, so many receivers do not ask at once. */
+const JITTER_MS = 2000;
+
+export interface PullDeps {
+  sql: postgres.Sql;
+  registry: Registry;
+  localInstanceId: string;
+  signingKey: () => Promise<InstanceKey | undefined>;
+  fetchImpl: typeof fetch;
+  nonceStore: NonceStore;
+  now: () => string;
+  implausible?: (geometry: unknown) => string[];
+  log: { info: (line: string) => void; warn: (line: string) => void };
+  /** Between 0 and 1; `Math.random` unless a test says otherwise. */
+  random?: () => number;
+}
+
+/** The peer did not answer, or asked to be left alone. */
+class PeerUnavailable extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterSec?: number,
+  ) {
+    super(message);
+  }
+}
+
+/** The peer answered with something no conforming peer sends. */
+class PeerFault extends Error {
+  constructor(
+    readonly failure: "signature" | "schema",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Reads a body of at most `max` bytes, cancelling the stream past it. */
+async function readCapped(res: Response, max: number): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > max) throw new PeerFault("schema", `the answer is larger than ${max} bytes`);
+    chunks.push(chunk);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+/** How long a peer that answered 429 or 503 asked not to be asked again. */
+function retryAfterOf(res: Response): number {
+  const asked = Number(res.headers.get("retry-after"));
+  return Number.isFinite(asked) && asked > 0 ? asked : 60;
+}
+
+interface Schema<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false; error: Error };
+}
+
+/** One peer's pull, kept across its rounds. */
+export class PeerPull {
+  /** When each grant is checked next (epoch ms); one not named is due. */
+  readonly #due = new Map<number, number>();
+  readonly #work = new Map<number, Due>();
+  /** When grants were last asked for, and how long to leave one not held since. */
+  #askedAt = Number.NEGATIVE_INFINITY;
+  #retryMs = UNHELD_RETRY_MS;
+  #failures = 0;
+  /** What was last said of each source, so a lasting refusal is said once. */
+  readonly #said = new Map<string, string>();
+
+  constructor(
+    readonly deps: PullDeps,
+    readonly wanted: readonly WantedSource[],
+  ) {}
+
+  /**
+   * One round with the peer as it is trusted now. Returns how long to wait
+   * for the next, in milliseconds. A failure is counted against the peer's
+   * health and answered with patience, never thrown.
+   */
+  async round(peer: PeerRecord): Promise<number> {
+    const { sql, now, log } = this.deps;
+    try {
+      if (await isPeerBlocked(sql, peer.instanceId)) return MAX_QUIET_SEC * 1000;
+      const peerVersions = await loadPeerVersions(sql, peer.instanceId);
+      if (peerVersions === undefined) return 60_000;
+      const wait = await this.#run(peer, peerVersions);
+      if (this.#failures > 0) log.info(`${peer.instanceId} answers again`);
+      this.#failures = 0;
+      await recordAvailability(sql, peer.instanceId, true, now());
+      return wait;
+    } catch (err) {
+      this.#failures += 1;
+      if (err instanceof PeerFault) {
+        await recordPeerFailure(sql, peer.instanceId, err.failure, now());
+      } else if (err instanceof PeerUnavailable) {
+        await recordAvailability(sql, peer.instanceId, false, now());
+      }
+      log.warn(`pull of ${peer.instanceId}: ${err instanceof Error ? err.message : String(err)}`);
+      const asked = err instanceof PeerUnavailable ? (err.retryAfterSec ?? 0) : 0;
+      return Math.max(asked, backoffSec(this.#failures)) * 1000 * (1 + this.#random() / 4);
+    }
+  }
+
+  #random(): number {
+    return (this.deps.random ?? Math.random)();
+  }
+
+  #clock(): number {
+    return Date.parse(this.deps.now());
+  }
+
+  async #run(peer: PeerRecord, peerVersions: readonly string[]): Promise<number> {
+    const { sql, registry, localInstanceId, now, implausible } = this.deps;
+    const ctx: PageContext = {
+      sql,
+      registry,
+      localInstanceId,
+      now,
+      peerVersions,
+      ...(implausible === undefined ? {} : { implausible }),
+    };
+    const started = performance.now();
+    // Bounded by progress as well as by time: each turn does something that was left to do.
+    while (performance.now() - started < ROUND_MS) {
+      const held = await heldGrants(sql, peer.instanceId, { closed: true });
+      if (this.#clock() >= this.#askAt(held)) {
+        await this.#askForGrants(ctx, peer);
+        continue;
+      }
+      const due = held.filter((g) => (this.#due.get(g.ref) ?? 0) <= this.#clock());
+      if (due.length > 0) {
+        await this.#check(ctx, peer, due.slice(0, MAX_CHECKS));
+        continue;
+      }
+      if (!(await this.#workOnce(ctx, peer, held))) break;
+    }
+    if (this.#work.size > 0) return 0;
+    const held = await heldGrants(sql, peer.instanceId, { closed: true });
+    const next = Math.min(
+      this.#askAt(held),
+      this.#clock() + MAX_QUIET_SEC * 1000,
+      ...held.map((g) => this.#due.get(g.ref) ?? 0),
+    );
+    return Math.max(0, next - this.#clock());
+  }
+
+  /** When to ask for grants: once a day, and sooner while something wanted is not held. */
+  #askAt(held: readonly HeldGrant[]): number {
+    const lacking = this.wanted.some(
+      ({ selection }) =>
+        !held.some(
+          (g) =>
+            g.state !== "closed" &&
+            g.source_id === selection.source &&
+            g.selection_hash === selectionHash(selection),
+        ),
+    );
+    return this.#askedAt + (lacking ? this.#retryMs : RENEW_MS);
+  }
+
+  async #askForGrants(ctx: PageContext, peer: PeerRecord): Promise<void> {
+    const answer = await this.#ask(peer, PULL_ROUTES.grants, GrantsAnswer, {
+      type: "GrantsRequest",
+      protocol: PROTOCOL_VERSION,
+      origin: peer.instanceId,
+      audience: ctx.localInstanceId,
+      selections: this.wanted.map((w) => w.selection),
+    });
+    if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
+    const outcomes = await takeGrants(ctx, peer.instanceId, this.wanted, answer.value);
+    for (const outcome of outcomes) this.#say(peer, outcome);
+    this.#askedAt = this.#clock();
+    this.#retryMs = outcomes.some(
+      (o) => (o.status === "refused" && o.reason !== "not_published") || o.status === "malformed",
+    )
+      ? REFUSED_RETRY_MS
+      : UNHELD_RETRY_MS;
+    for (const outcome of outcomes) {
+      if ("ref" in outcome && outcome.status !== "held") this.#due.set(outcome.ref, 0);
+    }
+  }
+
+  /** Says once what became of a source asked for, and again only when it is something else. */
+  #say(peer: PeerRecord, outcome: GrantOutcome): void {
+    const what =
+      outcome.status === "refused"
+        ? `refused (${outcome.reason}): ${outcome.detail}`
+        : outcome.status === "conflict"
+          ? outcome.reason === "collected_here"
+            ? `not read: this instance collects ${outcome.by} itself; choose an origin with federation-admin origin`
+            : `not read: it is read from ${outcome.by}`
+          : outcome.status === "malformed"
+            ? `not read: ${outcome.detail}`
+            : "granted";
+    const key = `${outcome.source} ${outcome.selectionHash}`;
+    if (this.#said.get(key) === what) return;
+    this.#said.set(key, what);
+    const line = `${outcome.source} of ${peer.instanceId} ${what}`;
+    if (what === "granted") this.deps.log.info(line);
+    else this.deps.log.warn(line);
+  }
+
+  async #check(ctx: PageContext, peer: PeerRecord, grants: HeldGrant[]): Promise<void> {
+    const answer = await this.#ask(
+      peer,
+      PULL_ROUTES.checks,
+      ChecksAnswer,
+      checksRequest(ctx, peer.instanceId, grants),
+    );
+    if (!answer.ok) throw new PeerFault("schema", "a check was refused as a grant");
+    const results = new Map(answer.value.results.map((r) => [r.grant, r]));
+    for (const todo of await takeChecks(ctx, grants, answer.value)) {
+      this.#work.set(todo.ref, todo);
+      if (todo.grant) this.#askedAt = Number.NEGATIVE_INFINITY;
+    }
+    const held = new Map(
+      (await heldGrants(ctx.sql, peer.instanceId, { closed: true })).map((g) => [g.ref, g]),
+    );
+    for (const grant of grants) this.#schedule(held.get(grant.ref), results.get(grant.grant_id));
+  }
+
+  #schedule(grant: HeldGrant | undefined, result?: CheckResult): void {
+    if (grant === undefined) return;
+    const now = this.#clock();
+    if (grant.state === "closed") {
+      this.#due.set(grant.ref, now + CLOSED_CHECK_MS);
+      return;
+    }
+    const polledAt = result?.evidence?.polledAt;
+    const next = nextCheck(
+      {
+        polledAt: polledAt == null ? (grant.polled_at?.getTime() ?? null) : Date.parse(polledAt),
+        cadenceSec: grant.cadence_sec,
+        deadline: grant.deadline_at?.getTime() ?? null,
+        boundary: grant.boundary_at?.getTime() ?? null,
+      },
+      now,
+    );
+    if (!next.keepsDeadline) {
+      const line = `${grant.source_id} of ${grant.origin} is renewed too close to its end: a lost answer lets its records lapse until the next`;
+      if (this.#said.get(`deadline ${grant.ref}`) !== line) this.deps.log.warn(line);
+      this.#said.set(`deadline ${grant.ref}`, line);
+    }
+    this.#due.set(grant.ref, next.at + this.#random() * JITTER_MS);
+  }
+
+  /** Does the most urgent thing left to do; false when nothing is. */
+  async #workOnce(ctx: PageContext, peer: PeerRecord, held: HeldGrant[]): Promise<boolean> {
+    for (const step of ["controls", "walk", "events"] as const) {
+      for (const [ref, todo] of this.#work) {
+        if (!todo[step]) continue;
+        const grant = held.find((g) => g.ref === ref);
+        const more =
+          grant !== undefined &&
+          (step === "controls"
+            ? await this.#controls(ctx, peer, grant)
+            : grant.state === "closed"
+              ? false
+              : step === "walk"
+                ? await this.#page(ctx, peer, grant)
+                : await this.#events(ctx, peer, grant));
+        // Moved behind the others, so grants take turns.
+        this.#work.delete(ref);
+        const rest = { ...todo, [step]: more };
+        if (rest.controls || rest.walk || rest.events) this.#work.set(ref, rest);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async #controls(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {
+    const request = controlsRequest(ctx, grant);
+    const answer = await this.#ask(peer, PULL_ROUTES.controls, ControlsPage, request);
+    if (!answer.ok) return this.#refused(ctx, grant, answer.refusal);
+    const landed = await landControlsPage(ctx, grant, request, answer.value);
+    if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
+    if (landed.status === "landed") {
+      if (landed.erased > 0) {
+        this.deps.log.info(
+          `${peer.instanceId} erased ${landed.erased} records of ${grant.source_id}`,
+        );
+      }
+      if (landed.repaired) this.#due.set(grant.ref, 0);
+    }
+    return landed.status === "landed" && answer.value.more;
+  }
+
+  async #page(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {
+    const next = await nextPageRequest(ctx, grant);
+    if (next === undefined) return false;
+    const answer = await this.#ask(peer, PULL_ROUTES.current, CurrentPage, next.request);
+    if (!answer.ok) return this.#refused(ctx, grant, answer.refusal);
+    const landed = await landCurrentPage(ctx, next.grant, next.request, answer.value);
+    if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
+    if (landed.status === "stale") return false;
+    const [first] = landed.refused;
+    if (first !== undefined) {
+      await recordPeerFailure(ctx.sql, peer.instanceId, "schema", ctx.now(), landed.refused.length);
+      this.deps.log.warn(
+        `${landed.refused.length} records of ${grant.source_id} of ${peer.instanceId} not taken, ` +
+          `among them ${first.id}: ${first.reason}`,
+      );
+    }
+    if (!landed.done) return true;
+    const [done] = (await heldGrants(ctx.sql, peer.instanceId)).filter((g) => g.ref === grant.ref);
+    this.#schedule(done);
+    return Object.keys(done?.missing ?? {}).length > 0 || done?.walk != null;
+  }
+
+  async #events(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {
+    const request: EventsRequest = {
+      type: "EventsRequest",
+      protocol: PROTOCOL_VERSION,
+      origin: grant.origin,
+      audience: ctx.localInstanceId,
+      grant: grant.grant_id,
+      generation: grant.generation,
+      epoch: grant.epoch,
+      ...(grant.event_version === null || grant.event_ordinal === null
+        ? {}
+        : { after: { version: grant.event_version, ordinal: grant.event_ordinal } }),
+    };
+    const answer = await this.#ask(peer, PULL_ROUTES.events, EventsPage, request);
+    if (!answer.ok) return this.#refused(ctx, grant, answer.refusal);
+    const landed = await landEventsPage(ctx, grant, request, answer.value);
+    if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
+    if (landed.status === "landed" && landed.gaps > 0) {
+      this.deps.log.warn(
+        `${grant.source_id} of ${peer.instanceId} has ${landed.gaps} gaps in its events here`,
+      );
+    }
+    return landed.status === "landed" && answer.value.more;
+  }
+
+  /** Acts on a grant the peer does not answer under any more: the next check says the rest. */
+  async #refused(ctx: PageContext, grant: HeldGrant, refusal: GrantRefusal): Promise<false> {
+    if (refusal.grant !== grant.grant_id) {
+      throw new PeerFault("schema", "a refusal names another grant");
+    }
+    if (refusal.status === "ended") {
+      await endGrant(ctx, grant.ref, refusal.reason as Parameters<typeof endGrant>[2]);
+    }
+    this.#due.set(grant.ref, refusal.status === "pending" ? this.#clock() + 60_000 : 0);
+    return false;
+  }
+
+  /** Sends a signed message and returns the peer's signed answer, or its refusal. */
+  async #ask<T>(
+    peer: PeerRecord,
+    path: string,
+    schema: Schema<T>,
+    message: unknown,
+  ): Promise<Answered<T>> {
+    const key = await this.deps.signingKey();
+    if (key === undefined) throw new Error("this instance has no active signing key");
+    let res: Response;
+    let body: Uint8Array;
+    let sent: Awaited<ReturnType<typeof signedPeerRequest>>["request"];
+    try {
+      ({ response: res, request: sent } = await signedPeerRequest(
+        this.deps.fetchImpl,
+        key,
+        "POST",
+        peerRouteUrl(peer, path),
+        message,
+        AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+      ));
+      body = await readCapped(res, MESSAGE_MAX_BYTES);
+    } catch (err) {
+      if (err instanceof PeerFault) throw err;
+      throw new PeerUnavailable(`it could not be reached: ${String(err)}`);
+    }
+    if (res.status === 429 || res.status === 503) {
+      throw new PeerUnavailable(`it asked to retry later (${res.status})`, retryAfterOf(res));
+    }
+    if (res.status !== 200 && res.status !== 409) {
+      const said = Buffer.from(body.subarray(0, 300)).toString("utf8");
+      throw new PeerUnavailable(`it answered ${res.status} at ${path}: ${said}`);
+    }
+    const signed = { status: res.status, headers: res.headers, body };
+    if (!(await verifyPeerResponse(peer, signed, sent, this.deps.nonceStore))) {
+      throw new PeerFault("signature", `the answer at ${path} does not carry the peer's signature`);
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(Buffer.from(body).toString("utf8"));
+    } catch {
+      throw new PeerFault("schema", `the answer at ${path} is not ${FEDERATION_JSON}`);
+    }
+    const parsed = (res.status === 409 ? GrantRefusal : schema).safeParse(value);
+    if (!parsed.success) {
+      throw new PeerFault(
+        "schema",
+        `the answer at ${path} is malformed: ${parsed.error.message.slice(0, 300)}`,
+      );
+    }
+    const about = parsed.data as { origin: string; audience: string };
+    if (about.origin !== peer.instanceId || about.audience !== this.deps.localInstanceId) {
+      throw new PeerFault("schema", `the answer at ${path} is between two other instances`);
+    }
+    return res.status === 409
+      ? { ok: false, refusal: parsed.data as GrantRefusal }
+      : { ok: true, value: parsed.data as T };
+  }
+}
