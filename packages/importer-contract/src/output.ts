@@ -14,6 +14,7 @@ const count = z.int().nonnegative();
  *   parser does not read.
  * - `unlicensed`: an aggregator's record whose own source names no licence the
  *   registry knows, or one that bars passing it on or using it commercially.
+ *   The output names these sources (`unlicensed`).
  */
 export const RECORD_SKIP_REASONS = [
   "no_geometry",
@@ -80,6 +81,14 @@ export const snapshotInspectionSchema = z.strictObject({
 });
 
 export type SnapshotInspection = z.infer<typeof snapshotInspectionSchema>;
+
+/** A source of an aggregator whose records are left out as `unlicensed`, and the licence text it states. */
+export const unlicensedSourceSchema = z.strictObject({
+  source: z.string().min(1).max(256),
+  license: z.string().min(1).max(512).optional(),
+});
+
+export type UnlicensedSource = z.infer<typeof unlicensedSourceSchema>;
 
 /**
  * What a decode states besides its records. Each fact is evidence the host
@@ -181,6 +190,21 @@ export const outputFactsSchema = z.strictObject({
    * acquired alone; any other decode says what ended by what it holds whole.
    */
   ended: z.array(z.string().min(1).max(256)).max(65_536).optional(),
+  /**
+   * What was left out as `unlicensed`. Set by every decode that read its
+   * sources' licences, and empty where it left nothing out.
+   */
+  unlicensed: z
+    .strictObject({
+      sources: z.array(unlicensedSourceSchema).max(256),
+      /**
+       * The ids their sites are stored under. What is stored of a site's live
+       * state ends with this poll: the answer holds it, so its absence from the
+       * output is no gap in the answer.
+       */
+      sites: z.array(z.string()),
+    })
+    .optional(),
   /** Source records the decode could not use (a station with no usable position). */
   rejected: count.optional(),
   /** Of `rejected`, the status records the index does not place, where the format tells them apart. */

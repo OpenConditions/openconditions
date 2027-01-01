@@ -559,7 +559,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
         sources: "parking/parkapi-v3-sources.json",
         spots: "parking/parkapi-v3-spots.json",
       },
-      gives: { features: 8, observations: 8 },
+      // Toll Collect's lorry park and its readings are left out for its licence.
+      gives: { features: 7, observations: 6 },
     },
   },
   "parking/datex2": {

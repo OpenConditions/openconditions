@@ -1,3 +1,4 @@
+import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -61,6 +62,8 @@ export interface SourceStatusUpdate {
   confirmedWindow?: boolean;
   publication?: PublicationFacts;
   skipped?: SkipCounts;
+  /** The sources left out for their licence; absent from a poll that read no licences, which leaves the last ones standing. */
+  unlicensedSources?: readonly UnlicensedSource[];
   durationMs?: number;
   error?: string;
   partitions?: { succeeded: number; failed: number; total: number };
@@ -97,6 +100,8 @@ export interface SourceOperationalStatus {
   lastDeleted?: number;
   lastRejected?: number;
   lastSkipped?: SkipCounts;
+  /** Sources of an aggregator whose records are left out for the licence they state, or for stating none. */
+  unlicensedSources?: UnlicensedSource[];
   lastDurationMs?: number;
   consecutiveFailures: number;
   lastError?: string;
@@ -202,8 +207,8 @@ export async function upsertSourceStatus(
       accepted_offers_cadence_sec, accepted_records_cadence_sec, accepted_cadence_sec,
       accepted_slowest_cadence_sec, accepted_freshness_window_sec, accepted_inputs, last_row_count,
       active_event_count,
-      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
-      consecutive_failures, last_error, last_error_at, updated_at
+      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, unlicensed_sources,
+      last_duration_ms, consecutive_failures, last_error, last_error_at, updated_at
     ) VALUES (
       ${sourceId}, ${attemptedAt}, ${fresh ? attemptedAt : null},
       ${networkValidated ? attemptedAt : null},
@@ -219,7 +224,8 @@ export async function upsertSourceStatus(
       ${parts?.inputs ? sql.json(parts.inputs as never) : null}, ${publication?.rowCount ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
-      ${publication?.rejected ?? null}, ${skipped}, ${durationMs}, ${outcome === "failed" ? 1 : 0},
+      ${publication?.rejected ?? null}, ${skipped},
+      ${update.unlicensedSources ? sql.json(update.unlicensedSources as never) : null}, ${durationMs}, ${outcome === "failed" ? 1 : 0},
       ${error ?? null}, ${error ? attemptedAt : null}, now()
     )
     ON CONFLICT (source) DO UPDATE SET
@@ -328,6 +334,10 @@ export async function upsertSourceStatus(
         AND (conditions.source_status.last_network_success_at IS NULL
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.last_skipped ELSE conditions.source_status.last_skipped END,
+      unlicensed_sources = CASE WHEN excluded.unlicensed_sources IS NOT NULL
+        AND (conditions.source_status.last_attempt_at IS NULL
+          OR excluded.last_attempt_at >= conditions.source_status.last_attempt_at)
+        THEN excluded.unlicensed_sources ELSE conditions.source_status.unlicensed_sources END,
       consecutive_failures = CASE
         WHEN excluded.last_attempt_at < conditions.source_status.last_attempt_at THEN conditions.source_status.consecutive_failures
         WHEN excluded.last_outcome = 'failed' THEN conditions.source_status.consecutive_failures + 1
@@ -630,6 +640,7 @@ export async function readSourceOperationalStatus(
       last_deleted: number | null;
       last_rejected: number | null;
       last_skipped: SkipCounts | null;
+      unlicensed_sources: UnlicensedSource[] | null;
       last_duration_ms: number | null;
       consecutive_failures: number;
       last_error: string | null;
@@ -638,8 +649,8 @@ export async function readSourceOperationalStatus(
   >`
     SELECT source, last_attempt_at, last_network_success_at, freshness_deadline,
       last_publication_at, publication_revision, last_outcome, held_reason, active_event_count,
-      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
-      consecutive_failures, last_error, last_error_at FROM conditions.source_status
+      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, unlicensed_sources,
+      last_duration_ms, consecutive_failures, last_error, last_error_at FROM conditions.source_status
   `;
   return new Map(
     rows.map((row) => [
@@ -663,6 +674,7 @@ export async function readSourceOperationalStatus(
         ...(row.last_deleted != null ? { lastDeleted: row.last_deleted } : {}),
         ...(row.last_rejected != null ? { lastRejected: row.last_rejected } : {}),
         ...(row.last_skipped ? { lastSkipped: row.last_skipped } : {}),
+        ...(row.unlicensed_sources?.length ? { unlicensedSources: row.unlicensed_sources } : {}),
         ...(row.last_duration_ms != null ? { lastDurationMs: row.last_duration_ms } : {}),
         consecutiveFailures: row.consecutive_failures,
         ...(row.last_error ? { lastError: row.last_error } : {}),

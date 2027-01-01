@@ -145,13 +145,15 @@ curl -fsS "$base/feeds/status" | jq '
   .feeds[] | select(.id == "fi-digitraffic-events" or .id == "fi-fintraffic-flow") |
   {id, parentSourceId, acquisition, disabledReason, worker, missingCredentials, cadenceSec,
    lastAttemptAt, lastNetworkSuccessAt, lastPublicationAt, freshnessDeadline,
-   lastOutcome, lastRejected, lastSkipped, lastErrorAt}'
+   lastOutcome, lastRejected, lastSkipped, unlicensedSources, lastErrorAt}'
 curl -fsS "$base/situations?source=fi-digitraffic-events&limit=1" | jq '.records'
 curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.speed&limit=1" |
   jq '.records'
 ```
 
 `acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. For a `lastOutcome` of `held`, check [free space](capacity.md#when-space-runs-out) and [high-volume qualification](capacity.md#qualify-a-high-volume-feed). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingCredentials` describes the primary.
+
+A feed that collects from several publishers can have `unlicensedSources`. It lists those whose records are [left out for their licence](licensing.md), with the licence text each one states.
 
 With the operator token, a feed that failed also has `lastError`, the text of its last failure. A selected feed's `review` shows its terms, requests and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` lists ordinary review codes. Feeds in `selection.held` need a [review of stored material](#when-a-feed-needs-another-review) and have no ordinary code. `selection.blocked` lists feeds that stand still.
 

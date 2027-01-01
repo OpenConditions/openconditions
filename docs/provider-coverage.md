@@ -85,7 +85,7 @@ The feed keeps selected structured fields and sets `rawRetention: "none"`. Neith
 
 `ocm-charging` combines entries by Open Charge Map's users with records imported from other registers. Each record comes under the licence of its own data provider, which `provenance.attribution` names with its publisher. Show both, as [Open Charge Map's terms](https://www.openchargemap.org/about/terms) require.
 
-Records of a provider without a licence, or with one that bars redistribution or commercial use, are left out. A missing site can therefore still be on Open Charge Map's own website. Check `lastSkipped.unlicensed` in the [feed status](feeds.md#check-the-result) for their number. The feed answers only with [operator access](api.md#access-and-errors).
+Records of a provider without a licence, or with one that bars redistribution or commercial use, are left out. A missing site can therefore still be on Open Charge Map's own website. The [feed status](feeds.md#check-the-result) names the providers left out of the last answer under `unlicensedSources`. The feed answers only with [operator access](api.md#access-and-errors).
 
 ## Danish GeoFA charging
 

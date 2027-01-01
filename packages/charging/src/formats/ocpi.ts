@@ -2,12 +2,13 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  licenseStanding,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-  reusableLicense,
   type StatusIndex,
   type StatusOutput,
+  UnlicensedSources,
 } from "@openconditions/ingest-framework/importer";
 import {
   CHARGING_BAY_DIRECTIONS,
@@ -45,7 +46,7 @@ import { colocateSites } from "../colocate.js";
 import { ocpiEnergyMix } from "../energy-mix.js";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
-import { languageOf, own, reserveKey, type Upstream } from "../records.js";
+import { languageOf, own, reserveKey, siteId, type Upstream } from "../records.js";
 import {
   type BayInput,
   type BayPosition,
@@ -250,27 +251,18 @@ const PLUG_AND_CHARGE: ReadonlySet<string> = new Set([
   "ISO_15118_20_PLUG_AND_CHARGE",
 ]);
 
-/**
- * Whether an OCPDB source names a licence that is not known to let its data be
- * passed on and used commercially. One that names none is under the bundle's.
- */
-function withheld(uid: string | undefined, sources?: ReadonlyMap<string, OcpdbSource>): boolean {
-  const license = uid === undefined ? undefined : sources?.get(uid)?.license;
-  return license !== undefined && reusableLicense(license) === undefined;
-}
-
 function upstreamOf(
   uid: string,
   sources: ReadonlyMap<string, OcpdbSource> | undefined,
   recordId?: string,
 ): Upstream {
   const source = sources?.get(uid);
-  const license = reusableLicense(source?.license);
+  const license = licenseStanding(source?.license, source?.licenseUrl);
   return [
     {
       publisher: source?.contributor ?? source?.name ?? uid,
       ...(recordId === undefined ? {} : { recordId }),
-      ...(license === undefined ? {} : { license: license.id }),
+      ...(typeof license === "object" ? { license: license.id } : {}),
     },
   ];
 }
@@ -443,6 +435,17 @@ export function mapOcpi(
   const seen = new Set<string>();
   const unreadable = new Set<TariffSource>();
   const inspected = new Set<TariffSource>();
+  const barred = new Set<TariffSource>();
+  const unlicensed = new UnlicensedSources(feed.id);
+  /** Leaves out a record of an OCPDB source whose licence keeps it from others. One that names none is under the bundle's. */
+  const leftOut = (uid: string | undefined, featureId?: string): boolean => {
+    const source = uid === undefined ? undefined : input.sources?.get(uid);
+    if (source === undefined) return false;
+    const standing = licenseStanding(source.license, source.licenseUrl);
+    if (standing === "none" || typeof standing === "object") return false;
+    unlicensed.leaveOut(standing, source.name, source.license ?? source.licenseUrl, featureId);
+    return true;
+  };
   if (input.tariffsLeftOut) out.offersNamedOnly = true;
   let unknown = 0;
   const unread = () => {
@@ -453,10 +456,7 @@ export function mapOcpi(
     const stationId = stationIdOf(loc);
     if (seen.has(stationId)) continue;
     seen.add(stationId);
-    if (withheld(loc.source, input.sources)) {
-      recordSkipped(feed.id, "unlicensed");
-      continue;
-    }
+    if (leftOut(loc.source, siteId(feed, stationId))) continue;
     const naive = own(PUBLISHER_ZONES, feed.region);
     const zone = naive ?? loc.time_zone ?? "UTC";
     const point: [number, number] = [loc.coordinates.longitude, loc.coordinates.latitude];
@@ -562,13 +562,12 @@ export function mapOcpi(
     const priceTexts = new Map<string, Set<string>>();
     for (const source of tariffs.values()) {
       const tariff = source.read();
-      const barred = withheld(tariff.source, input.sources);
       if (!inspected.has(source)) {
         inspected.add(source);
-        if (barred) recordSkipped(feed.id, "unlicensed");
+        if (leftOut(tariff.source)) barred.add(source);
         else unknown += tariffUnreadValues(tariff);
       }
-      if (barred) continue;
+      if (barred.has(source)) continue;
       if (unreadableTariff(tariff)) {
         unreadable.add(source);
         continue;
@@ -678,6 +677,7 @@ export function mapOcpi(
     out.features.push(siteDraft(feed, site, ctx.fetchedAt));
   }
   out.rejected = input.rejected;
+  if (input.sources !== undefined) unlicensed.stateIn(out);
   recordSkipped(feed.id, "malformed", unreadable.size);
   recordSkipped(feed.id, "unknown_value", unknown);
   out.statusIndex = index;

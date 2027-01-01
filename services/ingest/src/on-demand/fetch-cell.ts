@@ -38,6 +38,7 @@ import { logRejections, stampAttribution } from "../pipeline/publish.js";
 import { dataRoles, guardedFeedFetch } from "../pipeline/run.js";
 import { turnGroup } from "../pipeline/run-types.js";
 import { upsertSourceStatus } from "../pipeline/source-status.js";
+import { logUnlicensed } from "../pipeline/unlicensed-sources.js";
 import { mayAcquire, type ReadAccess } from "./access.js";
 import type { SearchBudget } from "./budget.js";
 import { placedRecords } from "./cell-area.js";
@@ -523,6 +524,7 @@ async function readCell(
     interactive: true,
     turn,
   });
+  logUnlicensed(feed.id, parse.unlicensed?.sources);
   const placed = placedRecords(parse, cell, slotOf(feed).cellReach);
   const expiresAt = new Date(now.getTime() + ttlSec * 1000);
   const stamp = (drafts: readonly RecordDraft[]) =>
@@ -577,6 +579,7 @@ async function readCell(
         outcome: shortfall !== "" ? "partial" : none ? "complete_empty" : "changed",
         ...(shortfall !== "" ? { error: shortfall } : {}),
         ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
+        ...(parse.unlicensed ? { unlicensedSources: parse.unlicensed.sources } : {}),
         attemptAt: at,
         networkValidated: true,
         durationMs: Date.now() - start,

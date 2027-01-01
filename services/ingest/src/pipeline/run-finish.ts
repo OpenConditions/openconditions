@@ -35,6 +35,7 @@ import {
 import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
 import { liveChangesBase, liveRoles, type PollContext, type RunResult } from "./run-types.js";
+import { logUnlicensed } from "./unlicensed-sources.js";
 
 /** Fails a poll whose whole snapshot is held back, keeping the last good publication. */
 function failHeldBack(poll: PollContext, error: string): Promise<RunResult> {
@@ -57,6 +58,7 @@ async function fail(
     networkValidated: answered,
     ...(answered ? { publicationFresh: false } : {}),
     durationMs: Date.now() - poll.start,
+    ...(poll.unlicensedSources ? { unlicensedSources: poll.unlicensedSources } : {}),
     error,
   });
   return {
@@ -115,6 +117,7 @@ const wholeIn = (poll: PollContext, slot: SlotDescriptor, parse: DecodedRecords)
 function publicationInput(poll: PollContext, skipped: SkipCounts) {
   return {
     ...skipsOf(skipped),
+    ...(poll.unlicensedSources ? { unlicensedSources: poll.unlicensedSources } : {}),
     poll: poll.identity,
     durationMs: Date.now() - poll.start,
     now: poll.deps.now(),
@@ -199,6 +202,8 @@ export function finishPoll(
 ): Promise<RunResult> {
   poll.deps.acquisitionCheck?.();
   const { skipped } = options;
+  if (parse.unlicensed) poll.unlicensedSources = parse.unlicensed.sources;
+  logUnlicensed(poll.src.id, parse.unlicensed?.sources);
   if (poll.states.standIn && slot.kind !== "features") {
     // Nothing of it is news: the decode read again, as of now, what was current at an earlier poll.
     return fail(poll, "failed", poll.warning ?? "its live data was not answered", true);
@@ -594,6 +599,7 @@ async function finishFeaturePoll(
     observations: stamp(parse.observations),
     offers: stamp(parse.offers),
     ...(parse.offersNamedOnly ? { offersNamedOnly: parse.offersNamedOnly } : {}),
+    ...(parse.unlicensed ? { unlicensed: parse.unlicensed } : {}),
   };
   let published: Awaited<ReturnType<typeof publishFeatures>>;
   poll.steps.lap("prepare");

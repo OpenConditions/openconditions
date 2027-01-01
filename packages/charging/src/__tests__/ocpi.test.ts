@@ -136,7 +136,8 @@ describe("ocpi", () => {
       const payloads = { ...ocpdbPayloads() };
       const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8"));
       for (const source of sources.items)
-        if (source.uid === "datex2_enbw") source.attribution_license = license;
+        if (source.uid === "datex2_enbw")
+          Object.assign(source, { attribution_license: license, attribution_url: null });
       payloads["sources"] = [Buffer.from(JSON.stringify(sources))];
       const feed = catalogFeed("de-bw-mobidata-charging");
       const full = parse(feed, payloads);
@@ -168,19 +169,93 @@ describe("ocpi", () => {
     },
   );
 
+  test("OCPDB: every source MobiData BW lists is kept, under its own licence where it names one", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8")).items as {
+      uid: string;
+    }[];
+    const page = JSON.parse(ocpiFixture("ocpdb-locations.json").toString("utf8"));
+    // One site of each, apart from each other.
+    const items = sources.map(({ uid }, i) => ({
+      ...page.items[0],
+      id: uid,
+      source: uid,
+      coordinates: { latitude: String(48 + i), longitude: "9.6" },
+    }));
+    drainSkipped(feed.id);
+    const out = parse(feed, {
+      main: [Buffer.from(JSON.stringify({ ...page, items }))],
+      sources: [ocpiFixture("ocpdb-sources.json")],
+    });
+    const licenses = Object.fromEntries(
+      out.features.map((f) => [
+        String(f["id"]).split(":").at(-1),
+        (f["provenance"] as { upstream: { license?: string }[] }).upstream[0]?.license,
+      ]),
+    );
+    const under = (license: string | undefined, uids: string[]) =>
+      Object.fromEntries(uids.map((uid) => [uid, license]));
+    expect(licenses).toEqual({
+      ...under("CC-BY-4.0", ["bnetza_api", "datex2_ecomovement", "datex2_enbw"]),
+      ...under("CC0-1.0", [
+        "datex2_chargecloud",
+        "datex2_e_clearing_net",
+        "datex2_ewe",
+        "datex2_inergia",
+        "datex2_smatrics",
+        "datex2_taubert",
+        "datex2_tesla",
+        "datex2_wirelane",
+      ]),
+      ...under(undefined, [
+        "datex2_eulektro",
+        "datex2_midorion",
+        "eaaze_pbw",
+        "heilbronn_neckarbogen",
+        "ochp_albwerk",
+        // Its records are kept out by the address the feed asks.
+        "opendata_swiss",
+      ]),
+    });
+    expect(out.unlicensed).toEqual({ sources: [], sites: [] });
+    expect(out.publication).toBeUndefined();
+    expect(drainSkipped(feed.id)).not.toHaveProperty("unlicensed");
+  });
+
   test("OCPDB: a source under a licence that does not let its records pass on gives none", () => {
     const feed = catalogFeed("de-bw-mobidata-charging");
-    const payloads = { ...ocpdbPayloads() };
-    const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8"));
-    for (const source of sources.items)
-      if (source.uid === "datex2_enbw") source.attribution_license = "CC BY-NC 4.0";
-    payloads["sources"] = [Buffer.from(JSON.stringify(sources))];
-    drainSkipped(feed.id);
-    const out = parse(feed, payloads);
+    const given = (attribution_license: string) => {
+      const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8"));
+      for (const source of sources.items)
+        if (source.uid === "datex2_enbw")
+          Object.assign(source, { attribution_license, attribution_url: null });
+      drainSkipped(feed.id);
+      return parse(feed, {
+        ...ocpdbPayloads(),
+        sources: [Buffer.from(JSON.stringify(sources))],
+      });
+    };
+    const out = given("cc-by-nc/4.0");
     // The register's site stands, EnBW's two and their readings and prices do not.
     expect(out.features.map((f) => f["id"])).toEqual(["oc:feature:de-bw-mobidata-charging:72555"]);
     expect([...out.observations, ...out.offers]).toEqual([]);
     expect(drainSkipped(feed.id)).toMatchObject({ unlicensed: 2 });
+    const sites = [308744, 308745].map((id) => `oc:feature:de-bw-mobidata-charging:${id}`);
+    expect(out.unlicensed).toEqual({
+      sources: [{ source: "EnBW Datex II", license: "cc-by-nc/4.0" }],
+      sites,
+    });
+    // Known to keep them from others: what is stored of the sites ends.
+    expect(out.publication).toBeUndefined();
+    // A text nobody knows publishes nothing either, and lets what is stored stay a while.
+    const unread = given("EnBW-Lizenz 5.0");
+    expect(unread.features).toHaveLength(1);
+    expect(unread.publication?.stated).toEqual({
+      idPrefixes: ["oc:feature:de-bw-mobidata-charging:"],
+      unread: sites,
+      graceSec: 14 * 86_400,
+    });
+    drainSkipped(feed.id);
   });
 
   test("OCPDB: tariff associations put the tariff offer ids on the right connectors", () => {

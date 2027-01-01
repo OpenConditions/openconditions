@@ -122,6 +122,8 @@ export const sourceStatus = conditionsSchema.table(
     lastDeleted: integer("last_deleted"),
     lastRejected: integer("last_rejected"),
     lastSkipped: jsonb("last_skipped").$type<Record<string, number>>(),
+    /** An aggregator's sources left out for their licence, as the last poll that read the licences found them. */
+    unlicensedSources: jsonb("unlicensed_sources").$type<{ source: string; license?: string }[]>(),
     lastDurationMs: integer("last_duration_ms"),
     consecutiveFailures: integer("consecutive_failures").notNull().default(0),
     lastError: text("last_error"),

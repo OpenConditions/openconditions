@@ -549,6 +549,45 @@
                 "maxLength": 256
               }
             },
+            "unlicensed": {
+              "type": "object",
+              "properties": {
+                "sources": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "license": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "sites": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "sources",
+                "sites"
+              ],
+              "additionalProperties": false
+            },
             "rejected": {
               "type": "integer",
               "minimum": 0,

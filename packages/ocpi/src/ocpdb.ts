@@ -4,6 +4,8 @@ import { decodeOcpiList, isRecord, text } from "./decode.js";
 export interface OcpdbSource {
   name: string;
   license?: string;
+  /** The page of the licence. */
+  licenseUrl?: string;
   contributor?: string;
 }
 
@@ -30,7 +32,7 @@ export function ocpdbAssociations(payload: Buffer): Map<string, string[]> {
   return byEvse;
 }
 
-/** The upstream sources an OCPDB location can name, by `uid`, with their licence and contributor. */
+/** The upstream sources an OCPDB location can name, by `uid`, with their licence, its page and their contributor. */
 export function ocpdbSources(payload: Buffer): Map<string, OcpdbSource> {
   const sources = new Map<string, OcpdbSource>();
   for (const entry of decodeOcpiList<unknown>(payload)) {
@@ -40,8 +42,10 @@ export function ocpdbSources(payload: Buffer): Map<string, OcpdbSource> {
     if (uid === undefined || name === undefined) continue;
     const source: OcpdbSource = { name };
     const license = text(entry.attribution_license);
+    const licenseUrl = text(entry.attribution_url);
     const contributor = text(entry.attribution_contributor);
     if (license !== undefined) source.license = license;
+    if (licenseUrl !== undefined) source.licenseUrl = licenseUrl;
     if (contributor !== undefined) source.contributor = contributor;
     sources.set(uid, source);
   }

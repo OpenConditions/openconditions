@@ -1,8 +1,15 @@
-import { type AttributionPolicy, type LicenseDescriptor, Licensing } from "@openconditions/model";
+import {
+  type AttributionPolicy,
+  type LicenseDescriptor,
+  Licensing,
+  sourceRecordId,
+} from "@openconditions/model";
 import { DCAT_AP_DE_LICENSES } from "./catalog/dcat-ap-de.js";
 import { LICENSES, type LicenseInfo, licenseInfo } from "./catalog/licenses.js";
 import type { ResourceTerms } from "./catalog/terms.js";
+import type { ParseOutput } from "./parse-output.js";
 import { reviewedAttributionPolicy } from "./reviewed-attribution-policies.js";
+import { recordSkipped } from "./skips.js";
 
 interface CreditedSource {
   id: string;
@@ -155,4 +162,71 @@ export function licenseStanding(written: string | undefined, page?: string): Lic
 export function reusableLicense(written: string | undefined): LicenseInfo | undefined {
   const standing = licenseStanding(written);
   return typeof standing === "object" ? standing : undefined;
+}
+
+/**
+ * How long a stored record stays once its source states a licence nobody
+ * knows: time for someone to read it and for the registry to learn it. What
+ * was taken under the earlier licence was granted under that one, and nothing
+ * that came since is published.
+ */
+const UNKNOWN_LICENSE_GRACE_SEC = 14 * 86_400;
+
+/** The first `length` characters of a publisher's text. */
+const cut = (text: string, length: number) => [...text].slice(0, length).join("");
+
+/** The sources of an aggregator whose records one decode leaves out for their licence. */
+export class UnlicensedSources {
+  readonly #feedId: string;
+  readonly #stated = new Map<string, string | undefined>();
+  readonly #sites: string[] = [];
+  readonly #unread: string[] = [];
+
+  constructor(feedId: string) {
+    this.#feedId = feedId;
+  }
+
+  /**
+   * Leaves out a record of `source`, which states `license`. A site is given
+   * with the `featureId` it is stored under. Its live state ends, and the site
+   * too where the licence is restricted. Where nobody knows the licence, the
+   * site stays for the time above.
+   */
+  leaveOut(
+    standing: Exclude<LicenseStanding, LicenseInfo>,
+    source: string,
+    license: string | undefined,
+    featureId?: string,
+  ): void {
+    recordSkipped(this.#feedId, "unlicensed");
+    this.#stated.set(source, license);
+    if (featureId === undefined) return;
+    this.#sites.push(featureId);
+    if (standing === "unknown") this.#unread.push(featureId);
+  }
+
+  /** States them in the output of a decode that holds every site its feed has. */
+  stateIn(out: ParseOutput): void {
+    out.unlicensed = {
+      sources: [...this.#stated]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .slice(0, 256)
+        .map(([source, license]) => ({
+          source: cut(source, 128),
+          ...(license === undefined ? {} : { license: cut(license, 256) }),
+        })),
+      sites: this.#sites,
+    };
+    if (this.#unread.length === 0) return;
+    out.publication = {
+      featuresComplete: true,
+      offersComplete: true,
+      statesComplete: true,
+      stated: {
+        idPrefixes: [sourceRecordId("feature", this.#feedId, "")],
+        unread: this.#unread,
+        graceSec: UNKNOWN_LICENSE_GRACE_SEC,
+      },
+    };
+  }
 }

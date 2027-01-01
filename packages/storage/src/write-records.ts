@@ -31,6 +31,7 @@ import { componentRows, effectRows, expiryOf, relationRows, rowOf } from "./reco
 import { stepTimer } from "./steps.js";
 import { carriedUntil, earlierDeadline, isBulk } from "./unconfirmed.js";
 import {
+  endLeftOutSeries,
   endUnrestatedTransient,
   endUnstatedSeries,
   type ObservationCounts,
@@ -80,6 +81,11 @@ export interface WriteContext extends PollRef {
    * does not state has ended, and its reading stops holding.
    */
   statesComplete?: boolean;
+  /**
+   * Features the snapshot's source answered for and the decode left out: their
+   * change-only readings have ended, whatever else the snapshot states.
+   */
+  leftOut?: readonly string[];
   /**
    * The snapshot restates every transient reading of its source still in
    * effect (each vehicle's latest position): a transient series it does not
@@ -377,6 +383,9 @@ export async function writeSnapshotIn(
   }
   summary.erased += summary.observations.erased;
   lap("readings");
+  const leftOut = ctx.leftOut?.length
+    ? await endLeftOutSeries(publication, sourceId, ctx.leftOut, ctx)
+    : [];
   const unstated = ctx.statesComplete
     ? await endUnstatedSeries(publication, sourceId, drafts.observations ?? [], ctx)
     : { ended: [], withheld: 0 };
@@ -398,6 +407,7 @@ export async function writeSnapshotIn(
     await guardTurnover(tx, sourceId, ctx, completeSeries, summary.observations.turnover, retired);
   const ended = [
     ...retired,
+    ...leftOut,
     ...unstated.ended,
     ...(ctx.restatesTransient
       ? await endUnrestatedTransient(publication, sourceId, drafts.observations ?? [], ctx)

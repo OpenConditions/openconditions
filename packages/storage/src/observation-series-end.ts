@@ -7,6 +7,81 @@ import { moveDeadlines, updateSeries } from "./published-rows.js";
 import { clearShrink, noteShrink } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
 
+/** The properties whose reading holds until another is stated. */
+const changeOnlyOf = (registry: WriteContext["registry"]) =>
+  registry
+    .properties()
+    .filter((p) => p.retention?.changeOnly)
+    .map((p) => p.code);
+
+/** Ends the series `ending`: the reading in effect of each holds until `now`. */
+async function endSeries(
+  publication: SourcePublication,
+  sourceId: string,
+  ending: readonly string[],
+  now: string,
+): Promise<EndedSeries[]> {
+  const rows = await publication.tx.unsafe<
+    { series_id: string; feature_id: string | null; property: string; record: Rec; reading: Rec }[]
+  >(
+    `SELECT series_id::text AS series_id, feature_id, property, reading,
+            conditions.observation_record(template, reading) AS record
+       FROM conditions.observation_latest WHERE series_id = ANY($1::bigint[])`,
+    [ending as string[]],
+  );
+  const ended = rows.map(({ series_id, record, reading }) => {
+    const { contentHash: _hash, ...rest } = record;
+    const next: Rec = { ...rest, validUntil: now, recordedAt: now };
+    next["contentHash"] = contentHash(next);
+    // Keep the stored representation: a legacy row still keeps metadata in
+    // its reading that a compact row's template holds. Ending it updates no
+    // template, so re-encoding here would discard that legacy metadata.
+    return {
+      series_id,
+      reading: {
+        ...reading,
+        validUntil: now,
+        recordedAt: now,
+        contentHash: next["contentHash"],
+      },
+    };
+  });
+  await updateSeries(
+    publication,
+    sourceId,
+    [
+      { name: "reading", type: "jsonb" },
+      { name: "effective_until", type: "timestamptz" },
+      { name: "updated_at", type: "timestamptz" },
+    ],
+    ended.map((e) => ({ ...e, effective_until: now, updated_at: now })),
+  );
+  return rows.map((r) => ({ featureId: r.feature_id, property: r.property }));
+}
+
+/**
+ * Ends the polled change-only series of features their source answered for and
+ * the decode left out. Ended before the series a poll does not state, they are
+ * none of those that answer seems to lack.
+ */
+export async function endLeftOutSeries(
+  publication: SourcePublication,
+  sourceId: string,
+  featureIds: readonly string[],
+  ctx: Pick<WriteContext, "registry" | "now">,
+): Promise<EndedSeries[]> {
+  const held = await publication.tx.unsafe<{ series_id: string }[]>(
+    `SELECT l.series_id::text AS series_id
+       FROM conditions.observation_latest l
+      WHERE l.source_id = $1 AND l.access_mode = 'bulk' AND l.property = ANY($2::text[])
+        AND l.feature_id = ANY($3::text[])
+        AND l.template #>> '{provenance,origin}' = 'feed' AND NOT (l.reading ? 'validUntil')`,
+    [sourceId, changeOnlyOf(ctx.registry), featureIds as string[]],
+  );
+  const ending = held.map((r) => r.series_id);
+  return ending.length === 0 ? [] : endSeries(publication, sourceId, ending, ctx.now);
+}
+
 /**
  * Ends the polled change-only series of `sourceId` that a poll stating every
  * such reading of its source (`drafts`) did not state: a charge point taken
@@ -25,17 +100,13 @@ export async function endUnstatedSeries(
 ): Promise<{ ended: EndedSeries[]; withheld: number }> {
   const { tx } = publication;
   const stated = await statedSeries(drafts);
-  const changeOnly = ctx.registry
-    .properties()
-    .filter((p) => p.retention?.changeOnly)
-    .map((p) => p.code);
   type Key = { series_id: string } & Record<"subject_key" | "property" | "qualifier_key", string>;
   const held = await tx.unsafe<Key[]>(
     `SELECT l.series_id::text AS series_id, l.subject_key, l.property, l.qualifier_key
        FROM conditions.observation_latest l
       WHERE l.source_id = $1 AND l.access_mode = 'bulk' AND l.property = ANY($2::text[])
         AND l.template #>> '{provenance,origin}' = 'feed' AND NOT (l.reading ? 'validUntil')`,
-    [sourceId, changeOnly],
+    [sourceId, changeOnlyOf(ctx.registry)],
   );
   const ending = held.filter((r) => !stated.has(seriesRowKey(r, sourceId))).map((r) => r.series_id);
   // A poll stating fewer than half of the series it held is more likely an
@@ -64,45 +135,7 @@ export async function endUnstatedSeries(
         `${stating} of ${held.length} readings in effect; the other ${ending.length} end`,
     );
   }
-  const rows = await tx.unsafe<
-    { series_id: string; feature_id: string | null; property: string; record: Rec; reading: Rec }[]
-  >(
-    `SELECT series_id::text AS series_id, feature_id, property, reading,
-            conditions.observation_record(template, reading) AS record
-       FROM conditions.observation_latest WHERE series_id = ANY($1::bigint[])`,
-    [ending],
-  );
-  const ended = rows.map(({ series_id, record, reading }) => {
-    const { contentHash: _hash, ...rest } = record;
-    const next: Rec = { ...rest, validUntil: ctx.now, recordedAt: ctx.now };
-    next["contentHash"] = contentHash(next);
-    // Keep the stored representation: a legacy row still keeps metadata in
-    // its reading that a compact row's template holds. Ending it updates no
-    // template, so re-encoding here would discard that legacy metadata.
-    return {
-      series_id,
-      reading: {
-        ...reading,
-        validUntil: ctx.now,
-        recordedAt: ctx.now,
-        contentHash: next["contentHash"],
-      },
-    };
-  });
-  await updateSeries(
-    publication,
-    sourceId,
-    [
-      { name: "reading", type: "jsonb" },
-      { name: "effective_until", type: "timestamptz" },
-      { name: "updated_at", type: "timestamptz" },
-    ],
-    ended.map((e) => ({ ...e, effective_until: ctx.now, updated_at: ctx.now })),
-  );
-  return {
-    ended: rows.map((r) => ({ featureId: r.feature_id, property: r.property })),
-    withheld: 0,
-  };
+  return { ended: await endSeries(publication, sourceId, ending, ctx.now), withheld: 0 };
 }
 
 /**

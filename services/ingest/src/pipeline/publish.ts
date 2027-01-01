@@ -1,6 +1,11 @@
 import { seriesKeyOf } from "@openconditions/core";
 import { coreLog, resolveInstanceId } from "@openconditions/core/server";
-import type { ClaimFacts, OutputFacts, SlotDescriptor } from "@openconditions/importer-contract";
+import type {
+  ClaimFacts,
+  OutputFacts,
+  SlotDescriptor,
+  UnlicensedSource,
+} from "@openconditions/importer-contract";
 import type {
   CatalogFeed,
   ParseOutput,
@@ -322,6 +327,7 @@ export interface PollIdentity {
 interface PublicationInput {
   rejected: number;
   skipped?: SkipCounts;
+  unlicensedSources?: readonly UnlicensedSource[];
   poll: PollIdentity;
   durationMs: number;
   now: string;
@@ -488,6 +494,7 @@ async function recordPublication(
     durationMs: input.durationMs,
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),
+    ...(input.unlicensedSources ? { unlicensedSources: input.unlicensedSources } : {}),
     ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
     ...(input.poll.answered ? { answered: input.poll.answered } : {}),
     ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
@@ -642,6 +649,7 @@ export async function publishSituations(
       durationMs: input.durationMs,
       attemptId: input.poll.id,
       ...(input.skipped ? { skipped: input.skipped } : {}),
+      ...(input.unlicensedSources ? { unlicensedSources: input.unlicensedSources } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
       ...(input.poll.answered ? { answered: input.poll.answered } : {}),
       ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
@@ -876,7 +884,7 @@ export async function publishFeatures(
   input: PublicationInput & {
     output: Pick<
       ParseOutput,
-      "features" | "observations" | "offers" | "offersNamedOnly" | "publication"
+      "features" | "observations" | "offers" | "offersNamedOnly" | "publication" | "unlicensed"
     >;
     /** The classes the poll holds whole: a stored record of one that is not in it has ended. */
     whole: Omit<Whole, "situations">;
@@ -990,6 +998,7 @@ export async function publishFeatures(
         observationRevisions: input.observationRevisions,
         complete: { feature: whole.features, offer: kept === undefined && whole.offers },
         statesComplete: whole.states && input.changesCovered !== false,
+        leftOut: output.unlicensed?.sites ?? [],
         latestCache: cache,
       },
     );

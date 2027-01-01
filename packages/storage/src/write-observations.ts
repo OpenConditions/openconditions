@@ -35,7 +35,11 @@ export {
   SERIES_KEY,
   seriesRowOf,
 } from "./observation-rows.js";
-export { endUnrestatedTransient, endUnstatedSeries } from "./observation-series-end.js";
+export {
+  endLeftOutSeries,
+  endUnrestatedTransient,
+  endUnstatedSeries,
+} from "./observation-series-end.js";
 
 /**
  * Writes one source's observations: each reading moves its series' latest

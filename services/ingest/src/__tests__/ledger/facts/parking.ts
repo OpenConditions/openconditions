@@ -75,18 +75,9 @@ export const facts: SlotFacts = {
   ],
   "parking/parkapi-v3": [
     {
-      // A lorry park among the car sites, full since 03:28.
-      record: "de-bw-mobidata-parking:50294",
-      expect: {
-        type: "truck_parking",
-        location: point(6.216436, 50.816937),
-        access: { payment: ["free"] },
-        components: [area("truck", "any", 90)],
-      },
-    },
-    {
-      record: reading("50294", "parking.available"),
-      expect: { ...spaces(0), ...at("2026-10-05T03:28:48Z") },
+      // Karlsruhe, under CC BY 4.0: 160 free of 260.
+      record: reading("19776", "parking.available"),
+      expect: { ...spaces(160), ...at("2026-10-05T03:25:00Z") },
     },
     {
       // 820 spaces are free in a car park that is shut.

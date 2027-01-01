@@ -67,7 +67,7 @@ describe("feeds/parking", () => {
     ]);
   });
 
-  it("covers Germany with MobiData BW, whose Toll Collect lorry parks span every motorway", () => {
+  it("covers Germany with MobiData BW, whose national sources reach beyond Baden-Württemberg", () => {
     const mobidata = parkingCatalogue().get("de-bw-mobidata-parking")!;
     expect(mobidata.coverage?.bbox).toEqual([5.87, 47.27, 15.04, 55.06]);
   });

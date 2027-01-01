@@ -1,4 +1,5 @@
 import { coreLog, type RawTier } from "@openconditions/core/server";
+import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type {
   CatalogFeed,
   CredentialValues,
@@ -349,6 +350,8 @@ export interface PollContext {
   acceptFetch?: () => void;
   /** A data role failed and its held payload stood in; shown on the attempt's status. */
   warning?: string;
+  /** The sources whose records the decode left out for their licence, where it read their licences. */
+  unlicensedSources?: readonly UnlicensedSource[];
   /**
    * Why the payloads may not hold every record there is: then nothing ends by
    * being absent from them (`completeness.ts`).

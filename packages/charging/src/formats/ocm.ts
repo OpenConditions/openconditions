@@ -3,11 +3,12 @@ import {
   type Cell,
   emptyParseOutput,
   type FeedPayloads,
+  licenseStanding,
   type ParseContext,
   type ParseOutput,
   readList,
   recordSkipped,
-  reusableLicense,
+  UnlicensedSources,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES } from "@openconditions/model";
 import type { ChargingReaderFeed } from "../feed-schema.js";
@@ -301,6 +302,7 @@ export function parseOcm(
 ): ParseOutput {
   const out = emptyParseOutput();
   const seen = new Set<string>();
+  const unlicensed = new UnlicensedSources(feed.id);
   for (const body of payloads["main"] ?? []) {
     const pois = readList(body, "the POI list");
     const cap = maxResultsOf(ctx);
@@ -345,16 +347,15 @@ export function parseOcm(
       seen.add(id);
 
       const provider = record(poi["DataProvider"]);
-      const license =
-        provider["IsOpenDataLicensed"] === false
-          ? undefined
-          : reusableLicense(text(provider["License"]));
-      if (license === undefined) {
-        recordSkipped(feed.id, "unlicensed");
-        continue;
-      }
       const providerId = text(provider["ID"]) ?? text(poi["DataProviderID"]);
       const publisher = text(provider["Title"]);
+      const written = text(provider["License"]);
+      const license =
+        provider["IsOpenDataLicensed"] === false ? "restricted" : licenseStanding(written);
+      if (typeof license !== "object") {
+        unlicensed.leaveOut(license, publisher ?? `provider ${providerId ?? "unnamed"}`, written);
+        continue;
+      }
       const providerRecord = text(poi["DataProvidersReference"]);
       const operator = operatorOf(poi);
       const unread = () => recordSkipped(feed.id, "unknown_value");
@@ -412,5 +413,6 @@ export function parseOcm(
       );
     }
   }
+  unlicensed.stateIn(out);
   return out;
 }

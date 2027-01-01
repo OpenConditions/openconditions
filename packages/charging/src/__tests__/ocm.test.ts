@@ -109,7 +109,14 @@ describe("ocm", () => {
       })),
     ];
     for (const provider of closed) {
-      expect(parse(undefined, undefined, bodyOf([from(provider)])).features).toEqual([]);
+      const out = parse(undefined, undefined, bodyOf([from(provider)]));
+      const { Title, License } = provider as { Title: string; License: string | null };
+      expect(out).toMatchObject({
+        features: [],
+        unlicensed: {
+          sources: [{ source: Title, ...(License === null ? {} : { license: License }) }],
+        },
+      });
       expect(drainSkipped("ocm-charging"), JSON.stringify(provider)).toEqual({ unlicensed: 1 });
     }
     // The cap counts what Open Charge Map answers, not what may be published of it.
