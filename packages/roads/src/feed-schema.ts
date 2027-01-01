@@ -52,7 +52,7 @@ const pattern = z.string().refine(
   { error: "not a valid regular expression" },
 );
 
-/** One clause over a record's fields — mirrors GeoJsonRecordFilter in model.ts. */
+/** One clause over a record's fields, as GeoJsonRecordFilter in model.ts has it. */
 const recordFilterSchema = z
   .object({
     field: z.string(),
