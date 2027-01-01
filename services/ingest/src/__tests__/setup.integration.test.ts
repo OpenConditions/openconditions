@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { promises as fs, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -6,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { recordErasure, SecretsKey } from "@openconditions/core/server";
+import { createFetchState, PUN_HOST } from "@openconditions/ingest-framework";
 import {
   createTestDatabase,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { qualifications } from "../capacity/telemetry.js";
 import { credentialSource } from "../credentials/source.js";
 import type { InstanceContext } from "../instance/basis.js";
 import { readBasis } from "../instance/basis.js";
@@ -20,6 +23,7 @@ import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { runSetup } from "../ops/instance-setup.js";
 import { recoveryLines } from "../ops/instance-text.js";
+import { createRoleState, runSource } from "../pipeline/run.js";
 import { ExecutionCache } from "../releases/store.js";
 import { SECTIONS } from "../setup/contents.js";
 import { openSetup } from "../setup/file.js";
@@ -40,6 +44,7 @@ import {
 } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles } from "./helpers/keyed.js";
 import { servedBy } from "./helpers/releases.js";
+import { testStorage } from "./helpers/storage.js";
 
 const RECOVERY = SecretsKey.parse("5e".repeat(32));
 const OTHER_KEY = SecretsKey.parse("ab".repeat(32));
@@ -656,6 +661,84 @@ describe("a restore", () => {
       SELECT max(clear_at) < now() + interval '10 minutes' AS soon
         FROM conditions.dispatch_reservation WHERE source_id = ${KEYED_FEED}`;
     expect(other!.soon).toBe(true);
+  }, 60_000);
+
+  it("keeps the first measured PUN pass for the end of the restored mirror account window", async () => {
+    const id = "it-agid-pun-charging";
+    const path = "feeds/charging/it.jsonc";
+    await t.close();
+    t = await testInstance({
+      image: testRelease(3, {
+        files: { [path]: readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8") },
+        readers: readers({
+          pun: {
+            family: "charging/pun",
+            code: Buffer.from("pun 1"),
+            slots: servedBy("charging/pun"),
+          },
+        }),
+      }),
+    });
+    await t.apply({ feeds: { [id]: {} }, capacity: { databaseBytes: 2e11 } });
+    const { operations, ctx, sql, restore } = await blank();
+    await restore(await exported());
+    await operations.resume({ ...WHO, ...CONFIRMED });
+    const feed = (await readRoleView(ctx, "primary")).plan.bulk.find((f) => f.id === id)!;
+    vi.stubEnv("PUN_COORDINATION_DIR", join(directory, "pun"));
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const body = readFileSync(
+      new URL("../../../../packages/charging/src/__tests__/fixtures/pun-uta.json", import.meta.url),
+    );
+    const file = {
+      key: "pun/092090.json",
+      size: body.length,
+      md5: createHash("md5").update(body).digest("hex"),
+    };
+    const manifest = JSON.stringify({
+      sources: { pun: { status: "ok", last_run: "2026-11-06T07:08:53Z", files: [file] } },
+    });
+    const calls: string[] = [];
+    const deps = {
+      sql,
+      authority: await testAuthority(sql),
+      storage: await testStorage(sql),
+      scheduled: true,
+      roles: createRoleState(),
+      fetchState: createFetchState(),
+      lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
+      fetch: (async (input) => {
+        const name = String(input).split("/").at(-1)!;
+        calls.push(name);
+        return new Response(name === "manifest.json" ? manifest : body);
+      }) as typeof fetch,
+    };
+    const tick = (now: string) => runSource(feed, { ...deps, now: () => now });
+    const advance = async (hours: number) => {
+      await sql`UPDATE conditions.dispatch_reservation SET reserved_at=reserved_at-make_interval(hours=>${hours}),
+        clear_at=clear_at-make_interval(hours=>${hours}) WHERE source_id=${id}`;
+      await sql`UPDATE conditions.provider_account SET opened_at=opened_at-make_interval(hours=>${hours}) WHERE key=${PUN_HOST}`;
+    };
+    await advance(1);
+    expect(await tick("2026-11-06T13:00:00Z")).toMatchObject({
+      refused: { reason: "outstanding" },
+    });
+    await advance(22);
+    expect(await tick("2026-11-07T11:00:00Z")).toMatchObject({
+      refused: { reason: "outstanding" },
+    });
+    expect(calls).toEqual([]);
+    expect((await qualifications(sql, [id])).size).toBe(0);
+    expect(await sql`SELECT 1 FROM conditions.source_poll_attempt WHERE source=${id}`).toHaveLength(
+      0,
+    );
+    await advance(1);
+    expect(await tick("2026-11-07T12:00:00Z")).toMatchObject({ outcome: "changed" });
+    expect(calls).toEqual(["manifest.json", "092090.json", "manifest.json"]);
+    expect((await qualifications(sql, [id])).get(id)?.state).toBe("qualified");
+    expect(await tick("2026-11-07T13:00:00Z")).toMatchObject({ notDue: true });
+    expect(calls).toHaveLength(3);
   }, 60_000);
 
   it("does not ask for a feed that served nothing before either", async () => {

@@ -1,8 +1,9 @@
 import type { CatalogFeed, LookupFn } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { describe, expect, it, vi } from "vitest";
-import { runSource } from "../pipeline/run.js";
-import { testFeed } from "./helpers/catalog.js";
+import { StorageGuard } from "../capacity/guard.js";
+import { createRoleState, runSource } from "../pipeline/run.js";
+import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../authority/work.js", async (original) =>
@@ -86,4 +87,39 @@ describe("runSource egress guard", () => {
 
     expect(seenHosts).toContain("feed.this-host-does-not-exist.invalid");
   });
+});
+
+it("waits for DWD station lists before reserving room, including a list too old to join", async () => {
+  const dwd = repoFeed("de-dwd-cdc-weather");
+  const roles = createRoleState();
+  const then = Date.parse("2026-11-07T22:00:00Z");
+  roles.lastFetchedAt["tu_stations"] = then;
+  const now = () => new Date(then + 3600_000).toISOString();
+  const storage = new StorageGuard(async () => ({}));
+  const upstream = vi.fn(async () => new Response(null, { status: 404 }));
+  for (const expired of [false, true]) {
+    if (expired) roles.payloads["tu_stations"] = [{ data: Buffer.of(1), bytes: 1, gzipped: false }];
+    const src = {
+      ...dwd,
+      endpoints: {
+        ...dwd.endpoints,
+        tu_stations: { ...dwd.endpoints["tu_stations"]!, maxPayloadAgeSec: 1800 },
+      },
+    };
+    expect(
+      await runSource(src, {
+        authority: stubAuthority("heavy"),
+        sql: noSwapSql,
+        now,
+        fetch: upstream,
+        roles,
+        scheduled: true,
+        storage,
+      }),
+    ).toMatchObject({
+      outcome: "held",
+      error: expect.stringMatching(/tu_stations: no retained answer/),
+    });
+  }
+  expect(upstream).not.toHaveBeenCalled();
 });

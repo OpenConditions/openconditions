@@ -51,9 +51,19 @@ async function holdUncertain(
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
   const { timeoutMs } = guardOptionsFromEnv(env);
+  // The mirror's rolling window can outlast both the request and a UTC day.
+  // Open it first so admission waits at least as long as the account will.
+  if (feeds.some(usesMirror)) {
+    await tx`
+      INSERT INTO conditions.provider_account (key, opened_at, requests, bytes)
+      VALUES (${PUN_HOST}, clock_timestamp(), ${PUN_BUDGET.requests}, ${PUN_BUDGET.bytes})
+      ON CONFLICT (key) DO UPDATE SET opened_at = excluded.opened_at,
+        requests = excluded.requests, bytes = excluded.bytes`;
+  }
   const clearAfterSec = feeds.map((feed) => {
     const limits = Object.values(feed.endpoints).map(({ timeoutSec = 0 }) => timeoutSec * 1000);
-    return (Math.max(timeoutMs, ...limits) + SETTLE_MS) / 1000;
+    const transportMs = Math.max(timeoutMs, ...limits) + SETTLE_MS;
+    return Math.max(transportMs, usesMirror(feed) ? PUN_BUDGET.windowMs : 0) / 1000;
   });
   // A cell has its own counter below. Dispatch also checks shared account
   // limits, including on feeds that do not declare a limit themselves.
@@ -85,13 +95,6 @@ async function holdUncertain(
                   ${limited.map(({ requestLimits }) => requestLimits?.perDay ?? 0)}::int[]) AS f (id, used)
     ON CONFLICT (source_id) DO UPDATE SET tokens = 0, refilled_at = excluded.refilled_at,
       days = q.days || excluded.days`;
-  if (feeds.some((feed) => factsOf(feed).delivery === "generation")) {
-    await tx`
-      INSERT INTO conditions.provider_account (key, opened_at, requests, bytes)
-      VALUES (${PUN_HOST}, clock_timestamp(), ${PUN_BUDGET.requests}, ${PUN_BUDGET.bytes})
-      ON CONFLICT (key) DO UPDATE SET opened_at = excluded.opened_at,
-        requests = excluded.requests, bytes = excluded.bytes`;
-  }
   const egress = env["OPENCONDITIONS_JMA_EGRESS_ID"]?.trim();
   if (egress && feeds.some(sharesBudget)) {
     await tx`
@@ -101,20 +104,20 @@ async function holdUncertain(
   }
 }
 
+const usesMirror = (feed: CatalogFeed) => factsOf(feed).delivery === "generation";
 const sharesBudget = (feed: CatalogFeed) => plannedBy(slotOf(feed), feed)?.sharedBudget === true;
 
 /** Until when a feed's budget of before the restore counts as spent; undefined once it does not. */
 function budgetUntil(feed: CatalogFeed, resumedAt: Date, now: Date): Date | undefined {
   const midnight = new Date(resumedAt);
   midnight.setUTCHours(24, 0, 0, 0);
-  const until =
-    factsOf(feed).delivery === "generation"
-      ? new Date(resumedAt.getTime() + PUN_BUDGET.windowMs)
-      : sharesBudget(feed) ||
-          feed.requestLimits?.perDay !== undefined ||
-          feed.dailyByAccount !== undefined
-        ? midnight
-        : undefined;
+  const until = usesMirror(feed)
+    ? new Date(resumedAt.getTime() + PUN_BUDGET.windowMs)
+    : sharesBudget(feed) ||
+        feed.requestLimits?.perDay !== undefined ||
+        feed.dailyByAccount !== undefined
+      ? midnight
+      : undefined;
   return until !== undefined && until > now ? until : undefined;
 }
 

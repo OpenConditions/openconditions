@@ -42,7 +42,7 @@ import type { MessageWindow } from "./message-window.js";
 import { discardReplaced, lastRequests, scheduledRequests } from "./poll-schedule.js";
 import { PollSteps } from "./poll-steps.js";
 import { loadReference, referenceOutdated } from "./reference.js";
-import { fetchDataRoles } from "./run-fetch.js";
+import { fetchDataRoles, waitingForInput } from "./run-fetch.js";
 import { finishPoll } from "./run-finish.js";
 import { parseAndFinishRoles } from "./run-parse.js";
 import {
@@ -185,6 +185,24 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       run: async (work) => {
         try {
+          const wait =
+            deps.scheduled &&
+            waitingForInput(src, slot, roles?.candidate, due, Date.parse(attemptAt));
+          if (wait) {
+            // This wait ends on a publisher tick. It is not a storage hold.
+            await recordAttempt(work, {
+              outcome: "held",
+              attemptAt,
+              freshnessWindowSec: src.freshnessWindowSec,
+              error: wait,
+            });
+            return {
+              count: 0,
+              durationMs: Date.now() - started,
+              outcome: "held" as const,
+              error: wait,
+            };
+          }
           if (deps.storage) space = await pollSpace(deps.storage, deps.sql, src, work.permit);
           // Measure a real body at the next permitted fetch. Keep all pacing and provider debts.
           if (space?.trial) forgetAnswers(src.id, deps.fetchState);

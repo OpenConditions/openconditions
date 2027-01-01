@@ -115,3 +115,30 @@ it("claims before the first send and qualifies compressed IRVE through a nationa
     await db.sql`SELECT 1 FROM conditions.feature WHERE source_id=${feed.id} AND tombstoned_at IS NULL`,
   ).toHaveLength(5);
 }, 60_000);
+
+it("waits through a cold worker move and restart, then qualifies without another approval", async () => {
+  const primary = await worker(feed, "primary");
+  expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
+  primary.job.retire("delegated");
+  const before = await qualification();
+  const moved = await worker(feed, "heavy");
+  expect(await moved.tick(600)).toMatchObject({
+    outcome: "held",
+    error: expect.stringMatching(/main: no retained answer/),
+  });
+  expect(moved.calls).toEqual([]);
+  expect(await qualification()).toEqual(before);
+  moved.job.stop();
+
+  const restarted = await worker(feed, "heavy");
+  for (const seconds of [3600, 23 * 3600]) {
+    expect(await restarted.tick(seconds)).toMatchObject({ outcome: "held" });
+    expect(restarted.calls).toEqual([]);
+    expect(await qualification()).toEqual(before);
+  }
+  expect(await restarted.tick(86_400)).toMatchObject({ outcome: "changed" });
+  expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
+  expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy" });
+  expect(await restarted.tick(87_000)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(restarted.calls.slice(3)).toEqual(['status "status"']);
+}, 60_000);

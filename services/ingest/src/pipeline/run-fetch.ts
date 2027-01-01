@@ -89,6 +89,60 @@ const evidenceOf = (payloads: readonly PayloadDigest[]) =>
 
 export type FetchRolesOutcome = { status: "done"; result: RunResult } | FetchedRoles;
 
+function retainedInputs(
+  src: CatalogFeed,
+  slot: SlotDescriptor,
+  roles: RoleState | undefined,
+  polledAt: number,
+) {
+  const keptRoles =
+    roles !== undefined &&
+    src.rawRetention !== "none" &&
+    (dataRoles(src).length > 1 || slot.reparseUnchanged === true)
+      ? roles
+      : undefined;
+  // A payload older than its endpoint allows is not held at all: the role
+  // that needs it to stand in has failed with nothing to show.
+  const outlived = (role: string) => {
+    const maxAge = src.endpoints[role]?.maxPayloadAgeSec;
+    if (maxAge === undefined) return false;
+    const fetchedAt = keptRoles?.lastFetchedAt[role];
+    return fetchedAt === undefined || polledAt - fetchedAt > maxAge * 1000;
+  };
+
+  const holdsPayload = (role: string) => {
+    if (keptRoles === undefined || keptRoles.payloads[role] === undefined) return false;
+    if (!outlived(role)) return true;
+    delete keptRoles.payloads[role];
+    delete keptRoles.urls[role];
+    return false;
+  };
+
+  return { keptRoles, holdsPayload };
+}
+
+const MISSING = "no retained answer available until the next permitted poll";
+
+/** Check the candidate after takeover, before reserving a trial or making any requests. */
+export function waitingForInput(
+  src: CatalogFeed,
+  slot: SlotDescriptor,
+  roles: RoleState | undefined,
+  due: readonly string[],
+  polledAt: number,
+): string | undefined {
+  const { holdsPayload } = retainedInputs(src, slot, roles, polledAt);
+  for (const role of dataRoles(src)) {
+    if (due.includes(role) || holdsPayload(role)) continue;
+    if (
+      slot.roles[role]?.required !== false ||
+      due.some((name) => src.endpoints[name]?.each?.role === role)
+    )
+      return `${role}: ${MISSING}`;
+  }
+  return undefined;
+}
+
 /**
  * Fetches every due data role for a non-streaming feed, managing held payloads,
  * tolerant URL stand-ins, per-item caches, raw archive capture, and partial or
@@ -122,12 +176,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const accepts = new Map<string, (decodedBy: string) => void>();
   /** An unchanged answer was last read another way than now: the held payloads are decoded again. */
   let unread = false;
-  const keptRoles =
-    deps.roles !== undefined &&
-    src.rawRetention !== "none" &&
-    (dataRoles(src).length > 1 || slot.reparseUnchanged === true)
-      ? deps.roles
-      : undefined;
+  const { keptRoles, holdsPayload } = retainedInputs(src, slot, deps.roles, Date.parse(attemptAt));
   // A due role that failed while its latest payload is held: the poll goes on
   // with that payload, and the role stays due for the next tick.
   const warnings: string[] = [];
@@ -163,23 +212,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       throw new Error(`${role}: no retained ${snapshot} answer for changes`);
     }
     return (covered.length > 0 ? Math.max(...covered) : polledAt) - CHANGES_OVERLAP_MS;
-  };
-
-  // A payload older than its endpoint allows is not held at all: the role
-  // that needs it to stand in has failed with nothing to show.
-  const outlived = (role: string) => {
-    const maxAge = src.endpoints[role]?.maxPayloadAgeSec;
-    if (maxAge === undefined) return false;
-    const fetchedAt = deps.roles?.lastFetchedAt[role];
-    return fetchedAt === undefined || polledAt - fetchedAt > maxAge * 1000;
-  };
-
-  const holdsPayload = (role: string) => {
-    if (keptRoles === undefined || keptRoles.payloads[role] === undefined) return false;
-    if (!outlived(role)) return true;
-    delete keptRoles.payloads[role];
-    delete keptRoles.urls[role];
-    return false;
   };
 
   /**
@@ -283,18 +315,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
 
   try {
     if (deps.scheduled) {
-      // A new worker may have only the publisher's intervals. Never send
-      // dependent requests or publish an empty base to fill a cache miss.
+      // Required inputs were checked before acquisition. Note any missing optional parts.
       for (const role of dataRoles(src)) {
-        if (due.includes(role) || holdsPayload(role)) continue;
-        const reason = "no retained answer available until the next permitted poll";
-        if (
-          slot.roles[role]?.required !== false ||
-          due.some((name) => src.endpoints[name]?.each?.role === role)
-        ) {
-          return { status: "done", result: await failFetch(new Error(`${role}: ${reason}`)) };
-        }
-        leftOut(role, reason);
+        if (!due.includes(role) && !holdsPayload(role)) leftOut(role, MISSING);
       }
     }
     for (const role of fetchOrder(src, due)) {
