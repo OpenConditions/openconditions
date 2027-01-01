@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   answerNotFound,
   assertStoredCodesRegistered,
@@ -383,8 +384,10 @@ async function boot() {
       polled: () => view.plan.bulk.map(({ id }) => id),
       retire: (ids, why) => scheduler.retire(ids, why),
       take: (next) => {
+        const limitsChanged = !isDeepStrictEqual(view.capacity, next.capacity);
         adopted(next);
         scheduler.adopt(next.plan, next.importers);
+        if (limitsChanged) void inFlight.track(guard.limitsChanged());
       },
       onRestricted: cleanUp,
       adopted: (adoption) => {

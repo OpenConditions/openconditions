@@ -212,6 +212,12 @@ export class StorageGuard {
     return this.#looking;
   }
 
+  /** A check started before adoption may still be reading the old limits. */
+  async limitsChanged(): Promise<void> {
+    await this.#looking;
+    await this.look();
+  }
+
   #take(rooms: Partial<Record<Place, Room | null>>): void {
     for (const place of PLACES) {
       const room = rooms[place];

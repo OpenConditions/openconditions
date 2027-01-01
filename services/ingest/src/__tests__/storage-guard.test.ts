@@ -53,6 +53,17 @@ beforeEach(() => {
 const READINGS = repoFeed("fi-fintraffic-flow");
 const EVENTS = repoFeed("fi-digitraffic-events");
 
+it("rechecks a newly declared database limit even during an older check", async () => {
+  const read = vi.fn(async () => rooms).mockResolvedValueOnce({});
+  const active = new StorageGuard(read);
+  const earlier = active.look();
+  const changed = active.limitsChanged();
+  rooms = { database: { free: 90 * GB, reserve: 10 * GB } };
+  await Promise.all([earlier, changed]);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(active.holds("bulk")).toBeUndefined();
+});
+
 describe("the pressure of a place", () => {
   it("begins at shares of its reserve and ends only clearly above them", () => {
     const at = (free: number, before: Parameters<typeof pressureOf>[1]) =>
