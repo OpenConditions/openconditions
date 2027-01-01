@@ -268,6 +268,7 @@ async function boot() {
     registerPublishRoutes(app, apiSql, statusStore, catalog, livePlan);
     registerApiRoutes(app, apiSql, {
       registry: model,
+      secretsKey,
       catalog,
       crowd,
       // undici's fetch, not the global: the egress guard pins its sockets.

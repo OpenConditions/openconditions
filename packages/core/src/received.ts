@@ -51,6 +51,13 @@ const OTHERS = "others:";
 export const isClosuresFirstCursor = (cursor: string): boolean =>
   cursor.startsWith(CLOSURES) || cursor.startsWith(OTHERS);
 
+/** The id a cursor over records goes on after; empty where it only names the part to begin. */
+export const placeInCursor = (cursor: string): string =>
+  [CLOSURES, OTHERS, RECEIVED].reduce(
+    (place, mark) => (place.startsWith(mark) ? place.slice(mark.length) : place),
+    cursor,
+  );
+
 /** The highest id a series can have. */
 const MAX_REF = 2n ** 63n - 1n;
 const isRef = (value: string) => /^\d{1,19}$/.test(value) && BigInt(value) <= MAX_REF;

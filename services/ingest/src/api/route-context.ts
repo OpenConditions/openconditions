@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   canonicalFeatureRecord,
   type ExpandedFeature,
@@ -10,7 +11,11 @@ import {
   type Scope,
   type SourceExit,
 } from "@openconditions/core";
-import type { CanonicalFeature, RevisionedClass } from "@openconditions/core/server";
+import {
+  type CanonicalFeature,
+  type RevisionedClass,
+  SecretsKey,
+} from "@openconditions/core/server";
 import {
   type Catalog,
   type CrowdCredit,
@@ -49,6 +54,7 @@ import {
   type StreamQuery,
 } from "./query.js";
 import { scopeOf } from "./scope.js";
+import { sealedCursors } from "./sealed-cursor.js";
 
 export type Rec = Record<string, unknown>;
 
@@ -169,6 +175,8 @@ interface OnDemandReads {
 
 export interface ApiRoutesDeps {
   registry: Registry;
+  /** The instance's own, for the places in cursors nobody may read; default one of this process. */
+  secretsKey?: SecretsKey;
   streamPollMs?: number;
   streamMaxConnections?: number;
   /** The most situations a live stream follows; default 20,000. */
@@ -274,6 +282,8 @@ export interface ApiContext {
   ) => Promise<OnDemandCoverage | undefined>;
   servable: ApiReader["servable"];
   snapshot<T>(read: (reader: ApiReader) => Promise<T>): Promise<T>;
+  /** What of a cursor a reader may see; each list gives its own out through it. */
+  cursors: ReturnType<typeof sealedCursors>;
 }
 
 /** All parts of one response see the same local and received origins. */
@@ -371,7 +381,10 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     }));
     return result.value;
   }
-  return { sql, db, deps, now, readOnDemand, servable, snapshot };
+  const cursors = sealedCursors(
+    deps.secretsKey ?? SecretsKey.parse(randomBytes(32).toString("hex")),
+  );
+  return { sql, db, deps, now, readOnDemand, servable, snapshot, cursors };
 }
 
 function recordReader(sql: ApiReader["sql"]): ApiReader {

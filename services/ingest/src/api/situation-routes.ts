@@ -117,7 +117,8 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.cursor ? { cursor: q.cursor } : {}),
       }),
     );
-    return { at, records: folded(reply, q, egress(read.records, scope)), next: read.next };
+    const records = folded(reply, q, egress(read.records, scope));
+    return { at, records, next: ctx.cursors.after(records, read.next) };
   }
 
   /** Every live situation a stream query matches now, as the public egress serves them; false past the cap. */

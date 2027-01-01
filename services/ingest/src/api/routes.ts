@@ -51,6 +51,10 @@ export function registerApiRoutes(
   app.addHook("onRequest", async (req, reply) => {
     if (/%00/.test(req.url)) return reply.status(400).send({ error: "a request names no NUL" });
   });
+  app.addHook("preHandler", async (req) => {
+    const query = req.query as Record<string, unknown> | undefined;
+    if (typeof query?.["cursor"] === "string") query["cursor"] = ctx.cursors.open(query["cursor"]);
+  });
   registerSituationRoutes(app, ctx);
   registerFeatureRoutes(app, ctx);
   registerObservationRoutes(app, ctx);

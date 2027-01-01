@@ -83,7 +83,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     return {
       records: expansionsOf(q.expand).has("components") ? records : records.map(withoutComponents),
       features,
-      next,
+      next: ctx.cursors.after(records, next),
     };
   }
 
@@ -288,7 +288,8 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const records = egress(read.records, scope);
     mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));
-    return reply.send({ records, next: read.next, ...withCoverage(reply, coverage) });
+    const next = ctx.cursors.after(records, read.next);
+    return reply.send({ records, next, ...withCoverage(reply, coverage) });
   });
 
   app.get("/offers/:id", async (req, reply) => {

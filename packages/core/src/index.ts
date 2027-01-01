@@ -16,6 +16,7 @@ export {
   isReadingCursor,
   isRecordCursor,
   isSituationCursor,
+  placeInCursor,
   readReceivedRecord,
 } from "./received.js";
 export { derivedExit, type RecordFilters, readExit, type Scope } from "./record-filters.js";
