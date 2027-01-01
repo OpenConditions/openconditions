@@ -7,6 +7,7 @@ mod france;
 mod js;
 mod measured;
 mod names;
+mod publication;
 mod sites;
 mod table;
 mod xml;
@@ -75,21 +76,28 @@ impl Importer for Measured {
     }
 
     fn compile(&self, decoder: &str, document: &mut Document) -> Result<Vec<u8>, Fault> {
-        if decoder == STATIONS {
+        let table = if decoder == STATIONS {
             let (mut decoder, mut text) = (Decoder::default(), String::new());
             while let Some(bytes) = document.read()? {
                 decoder.push(bytes, &mut text);
             }
             decoder.finish(&mut text);
-            return Ok(france::stations(&text).encode());
+            france::stations(&text)
+        } else {
+            let mut scanner = Scanner::new(SiteTable::default());
+            while let Some(bytes) = document.read()? {
+                scanner.write(bytes);
+            }
+            // Part of a table would take the place of the whole one.
+            if scanner.close().is_err() {
+                return Err(Fault::Decode("the site table is not whole".into()));
+            }
+            scanner.handler.into_table().map_err(Fault::Decode)?
+        };
+        if table.is_empty() {
+            return Err(Fault::Decode("the reference holds no site".into()));
         }
-        let mut scanner = Scanner::new(SiteTable::default());
-        while let Some(bytes) = document.read()? {
-            scanner.write(bytes);
-        }
-        // The sites before a breach stand: the scanner made none after it.
-        let _ = scanner.close();
-        Ok(scanner.handler.table.encode())
+        Ok(table.encode())
     }
 
     fn open(&self, compiled: &[u8]) -> Result<Table, String> {
@@ -119,11 +127,12 @@ impl Importer for Measured {
             readings,
             skips,
             saw_publication,
+            foreign,
             ..
         } = scanner.handler;
         // A document that broke off or never had the publication, such as an
         // error page, is a failure and never "no readings".
-        if !whole || !saw_publication {
+        if !whole || !saw_publication || foreign {
             return Err(Fault::Decode(format!(
                 "streaming parse failed for source {id} (partial/truncated document)"
             )));

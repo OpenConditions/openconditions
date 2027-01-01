@@ -12,7 +12,7 @@ import {
   value,
 } from "./flow-fixtures.js";
 import { measuredDataReader } from "./helpers/readers.js";
-import { parseDatexSiteTable } from "./oracle/site-table.js";
+import { parseDatexSiteTable } from "./reference-documents.js";
 
 const DT = "fi-digitraffic-flow";
 const dtFeed = flowFeed(DT, "digitraffic-traffic-measurement");
@@ -301,7 +301,7 @@ describe("DATEX measured data", () => {
 
   it("reads the DATEX v1 shape: a site id as text, speed and flow as element text", () => {
     const sites = parseDatexSiteTable(`<?xml version="1.0" encoding="UTF-8"?>
-<d2LogicalModel><payloadPublication xsi:type="MeasurementSiteTablePublication">
+<d2LogicalModel xmlns="http://datex2.eu/schema/1_0/1_0"><payloadPublication xsi:type="MeasurementSiteTablePublication">
   <measurementSiteTable id="Sites">
     <measurementSiteRecord id="S601">
       <measurementSiteLocation xsi:type="Point">

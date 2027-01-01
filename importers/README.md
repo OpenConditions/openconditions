@@ -48,7 +48,11 @@ What remains is this:
 
 ## Answer as the reference does
 
-Records must not depend on which reader made them, so numbers, white space and dates are read and written as ECMAScript does (`datex2-measured/src/js.rs`), and XML is held to the rules of `saxes` (`datex2-measured/src/xml.rs`). Change the reference and the reader together. Where they are meant to differ, say so here:
+Records must not depend on which reader made them, so numbers, white space and dates are read and written as ECMAScript does (`datex2-measured/src/js.rs`), and XML is held to the rules of `saxes` (`datex2-measured/src/xml.rs`). A publisher's time is no language's to read: both sides follow the grammar of `instantMs` in the contract and run its `instants.json`.
+
+A site table is taken whole or not at all. It has to be well-formed to its last tag, a `MeasurementSiteTablePublication`, and have its publication and sites in a namespace of DATEX II v1 to v3. Otherwise the last good table stays. Measured data may leave its namespace out, but not name another. Both readers run `packages/roads/src/__tests__/fixtures/datex-references/cases.json`.
+
+Change the reference and the reader together. Where they are meant to differ, say so here:
 
 - A `period`, `lane`, value or vehicle type outside the `measurementSpecificCharacteristics` it belongs to is ignored. The reference can take it for a longitude.
 - Text is held to the process's memory limit. A document with a single text longer than that ends the child, and the poll fails.

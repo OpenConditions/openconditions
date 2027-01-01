@@ -56,6 +56,21 @@ const TIMES = [
   "+275760-09-13T00:00:00Z",
   "-000001-01-01T00:00:00Z",
   "2026-12-30t07:23:00z",
+  "2026-12-30T07:23.50Z",
+  "2026-12-30T07:23:00.0090000000000000000Z",
+  "2026-12-30T24:00:00.0001Z",
+  "2026-12-30T07:23:60Z",
+  "2026-12-30T07:23:00+24:00",
+  "\u00a02026-12-30T07:23:00Z\n",
+  "",
+];
+
+const NAMESPACES = [
+  "http://datex2.eu/schema/2/2_0",
+  "http://datex2.eu/schema/3/roadTrafficData",
+  "https://datex2.eu/schema/1_0/1_0",
+  "http://datex2.eu/schema/4/common",
+  "urn:wrong",
   "",
 ];
 
@@ -220,6 +235,16 @@ const MUTATIONS: readonly ((text: string, pick: Pick, random: () => number) => s
   (text, pick) =>
     change(text, pick, / [\w:]+="[^"]*"/g, (m) =>
       pick(["", `${m[0]}${m[0]}`, m[0].replaceAll('"', "'")]),
+    ),
+  (text, pick) =>
+    change(text, pick, / xmlns(?::\w+)?="[^"]*"/g, (m) =>
+      m[0].replace(/"[^"]*"/, `"${pick(NAMESPACES)}"`),
+    ),
+  (text, pick) =>
+    change(text, pick, /<[a-zA-Z][\w:]*/g, (m) => `${m[0]} xmlns="${pick(NAMESPACES)}"`),
+  (text, pick) =>
+    change(text, pick, / \w+:type="[^"]*Publication"/g, () =>
+      pick(["", ' xsi:type="MeasuredDataPublication"', ' type="MeasurementSiteTablePublication"']),
     ),
   // Records and values repeated and in another order.
   (text, pick) =>

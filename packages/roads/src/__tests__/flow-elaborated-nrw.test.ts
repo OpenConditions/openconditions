@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  createPredefinedLocationsParser,
-  parsePredefinedLocations,
-} from "../predefined-locations.js";
+import { createPredefinedLocationsParser } from "../predefined-locations.js";
 import { fixture, flowFeed, flows, site, siteIds, text, value } from "./flow-fixtures.js";
+import { parsePredefinedLocations } from "./reference-documents.js";
 
 /**
  * Pins the datex2-elaborated ElaboratedData + PredefinedLocations path against the

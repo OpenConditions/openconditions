@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { CTX, flowFeed, flows, readings, text } from "./flow-fixtures.js";
 import { createMeasuredDataParser, parseDatexMeasuredData } from "./oracle/measured-data.js";
-import { createSiteTableParser, parseDatexSiteTable } from "./oracle/site-table.js";
+import { createSiteTableParser } from "./oracle/site-table.js";
+import { parseDatexSiteTable } from "./reference-documents.js";
 
 const feed = flowFeed("nl-ndw-flow");
 const table = text("ndw-flow-v3/sites.xml");
@@ -378,8 +379,9 @@ describe("NDW DATEX II v3 flow migration", () => {
   it("streams nested physicalQuantity wrappers across arbitrary chunk boundaries", () => {
     const siteParser = createSiteTableParser();
     for (let i = 0; i < table.length; i += 7) siteParser.write(table.slice(i, i + 7));
-    expect(siteParser.close()).toEqual(parseDatexSiteTable(table));
-    const reader = createMeasuredDataParser(source, siteParser.close());
+    const sites = siteParser.close();
+    expect(sites).toEqual(parseDatexSiteTable(table));
+    const reader = createMeasuredDataParser(source, sites);
     for (let i = 0; i < measurements.length; i += 7) reader.write(measurements.slice(i, i + 7));
     expect(reader.close()).toEqual(parse());
   });

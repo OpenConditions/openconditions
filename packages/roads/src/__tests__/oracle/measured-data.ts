@@ -39,6 +39,7 @@ import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-fra
 import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import { SaxesParser } from "saxes";
+import { Namespaces, requireDatex, type XmlAttributes } from "../../datex-document.js";
 import type { TimePosition } from "../../feed-schema.js";
 import type { FlowContext, FlowSites } from "../../flow-output.js";
 import {
@@ -172,8 +173,8 @@ export function createMeasuredDataParser(
   // A document of a model version the parser does not read has its sites counted, not read.
   let unsupportedVersion = false;
 
-  // No namespace resolution: tag names arrive verbatim (e.g. `gml:posList`) and
-  // are normalised with stripXmlNamespace.
+  // Tag names arrive verbatim (e.g. `gml:posList`) and are normalised with stripXmlNamespace.
+  const namespaces = new Namespaces();
   const parser = new SaxesParser({ position: false });
 
   // Entity-bomb safety: a feed shipping a DOCTYPE/internal subset is rejected.
@@ -199,6 +200,7 @@ export function createMeasuredDataParser(
   };
 
   parser.on("opentag", (tag) => {
+    const uri = namespaces.open(tag.name, tag.attributes as XmlAttributes);
     const local = stripXmlNamespace(tag.name);
     stack.push(local);
 
@@ -210,6 +212,8 @@ export function createMeasuredDataParser(
     }
 
     if (local === "siteMeasurements") {
+      // A publisher may leave the namespace out, but not mean another vocabulary's.
+      if (uri !== undefined) requireDatex(local, uri);
       sawPublication = true;
       site = { posListCoords: [], values: new Map() };
       current = null;
@@ -460,6 +464,7 @@ export function createMeasuredDataParser(
     }
 
     stack.pop();
+    namespaces.close();
   });
 
   return {

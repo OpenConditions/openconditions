@@ -11,6 +11,7 @@ use oc_importer_protocol::service::Skips;
 
 use crate::js::{leading_integer, number, trim};
 use crate::names::{Name, local};
+use crate::publication::{Namespaces, Vocabulary};
 use crate::table::{ANY_VEHICLE, Channel, Key, Keys, Position, Property, Table, lat_lon_list};
 use crate::xml::{Attributes, Handler};
 
@@ -244,6 +245,9 @@ pub struct MeasuredData<'t> {
     pub skips: Skips,
     /// Whether the document ever had the publication, however few records it held.
     pub saw_publication: bool,
+    /// Its sites are of another vocabulary than DATEX II's. One may have no namespace at all.
+    pub foreign: bool,
+    namespaces: Namespaces,
     /// Its model version is one this reader was not written for: its sites are counted, not read.
     unsupported: bool,
     site: Option<OpenSite>,
@@ -281,6 +285,8 @@ impl<'t> MeasuredData<'t> {
             readings: Readings::default(),
             skips: Skips::default(),
             saw_publication: false,
+            foreign: false,
+            namespaces: Namespaces::default(),
             unsupported: false,
             site: None,
             current: None,
@@ -720,6 +726,7 @@ fn mean(values: &[f64]) -> Option<f64> {
 impl Handler for MeasuredData<'_> {
     fn open(&mut self, path: &[Name], attributes: &Attributes) {
         let Some(&own) = path.last() else { return };
+        self.namespaces.open(path.len(), attributes);
         if self.site.is_none()
             && let Some(version) = attributes.get("modelBaseVersion")
             && !matches!(leading_integer(version), Some(1..=3))
@@ -728,6 +735,7 @@ impl Handler for MeasuredData<'_> {
         }
         if own == Name::SiteMeasurements {
             self.saw_publication = true;
+            self.foreign |= self.namespaces.of(attributes.element()) == Vocabulary::Foreign;
             self.site = Some(OpenSite::default());
             self.sites += 1;
             self.current = None;
@@ -840,6 +848,7 @@ impl Handler for MeasuredData<'_> {
     }
 
     fn close(&mut self, path: &[Name]) {
+        self.namespaces.close(path.len());
         let Some(&own) = path.last() else { return };
         match own {
             Name::MeasuredValue | Name::PhysicalQuantity => {

@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
 import { DATEX_TEST_SOURCE, measuredDocument } from "./helpers/datex-records.js";
 import { parseDatexMeasuredData } from "./oracle/measured-data.js";
-import { parseDatexSiteTable } from "./oracle/site-table.js";
+import { parseDatexSiteTable, siteTableOf } from "./reference-documents.js";
 
 it("keeps attribution and its license URL independent per feed event", () => {
   const events = parseAutobahn(
@@ -39,9 +39,11 @@ it("appends valid lat/lon pairs per posList in both DATEX site and measurement r
       [9, 53],
     ],
   };
-  const sites = parseDatexSiteTable(`<measurementSiteTable>
-    <measurementSiteRecord id="S1"><measurementSiteLocation>${lists}</measurementSiteLocation></measurementSiteRecord>
-  </measurementSiteTable>`);
+  const sites = parseDatexSiteTable(
+    siteTableOf(
+      `<measurementSiteRecord id="S1"><measurementSiteLocation>${lists}</measurementSiteLocation></measurementSiteRecord>`,
+    ),
+  );
   expect(sites.get("S1")?.geometry).toEqual(geometry);
   const document = measuredDocument("v2", [
     {

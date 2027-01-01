@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parsePredefinedLocations } from "../predefined-locations.js";
 import { fixture, flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { parsePredefinedLocations } from "./reference-documents.js";
 
 const FEED = "de-nw-autobahn-los-flow";
 const feed = flowFeed(FEED);

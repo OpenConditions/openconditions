@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DigestTee } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WorkSuperseded } from "../authority/permit.js";
@@ -63,6 +64,42 @@ describe("loadReference — station registries", () => {
     const out = await sitesOf(loadReference(feed(), "sites", retry, later));
     expect(retry).toHaveBeenCalledTimes(1);
     expect(out?.get("1")?.geometry).toEqual({ type: "Point", coordinates: [24.9, 60.2] });
+  });
+
+  it("keeps the whole table when its publisher sends part of one, another or an empty one", async () => {
+    const table = readFileSync(
+      new URL(
+        "../../../../packages/roads/src/__tests__/fixtures/ndw-flow/measurement_site_table.xml",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const url = "https://example.test/sites.xml";
+    const measured = feed(
+      { url, decoder: "datex2-sites" },
+      { format: "datex2-measured", product: "flow" },
+    );
+    const answer = (body: string) =>
+      vi.fn(async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+    const runner = testImporters();
+    onTestFinished(() => runner.close());
+    const load = (fetchFn: typeof fetch, now: () => number) =>
+      loadReference(measured, "sites", fetchFn, now, undefined, {}, runner);
+    const whole = await load(answer(table), Date.now);
+    expect(whole).toBeDefined();
+    let days = 1;
+    for (const body of [
+      table.slice(0, table.length * 0.9),
+      table.slice(0, table.length * 0.6),
+      table.replace("http://datex2.eu/schema/2/2_0", "urn:wrong"),
+      table.replace("MeasurementSiteTablePublication", "SituationPublication"),
+      table.replace(/<measurementSiteRecord[\s\S]*<\/measurementSiteRecord>/, ""),
+    ]) {
+      const fetched = answer(body);
+      const later = Date.now() + days++ * 86_400_000;
+      expect(await load(fetched, () => later)).toBe(whole);
+      expect(fetched).toHaveBeenCalledOnce();
+    }
   });
 
   it("keeps no table of a poll that lost its authority on the way", async () => {

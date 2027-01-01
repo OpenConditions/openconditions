@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CTX, fixture, flowFeed, flows, site, siteIds, text, value } from "./flow-fixtures.js";
 import { measuredDataReader } from "./helpers/readers.js";
-import { parseDatexSiteTable } from "./oracle/site-table.js";
+import { parseDatexSiteTable } from "./reference-documents.js";
 
 /**
  * Pins the datex2 MeasuredData + MeasurementSiteTable path against the shape the

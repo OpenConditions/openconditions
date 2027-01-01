@@ -47,6 +47,8 @@ names! {
     "measurementTimeDefault" => MeasurementTimeDefault,
     "observationTime" => ObservationTime,
     "occupancy" => Occupancy,
+    "payload" => Payload,
+    "payloadPublication" => PayloadPublication,
     "percentage" => Percentage,
     "period" => Period,
     "physicalQuantity" => PhysicalQuantity,

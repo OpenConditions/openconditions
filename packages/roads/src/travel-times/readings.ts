@@ -6,15 +6,9 @@
  */
 import { flattenString } from "@openconditions/datex2";
 import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { prefixedAttribute, type XmlAttributes } from "../datex-document.js";
 import { PERIOD_SEC, type TravelTimeRoute, type TravelTimeRoutes } from "./routes.js";
-import {
-  createXmlReader,
-  decimal,
-  prefixedAttribute,
-  requirePublication,
-  type XmlAttributes,
-  zonedTime,
-} from "./xml.js";
+import { createXmlReader, decimal, requireVersion3, zonedTime } from "./xml.js";
 
 /** One minute of one route, as the publisher states it. */
 export interface TravelTimeReading {
@@ -239,13 +233,14 @@ export function createTravelTimeReadingsParser(
     readings.set(id, reading);
   };
 
-  const reader = createXmlReader({
+  const publication = { type: "MeasuredDataPublication", records: new Set(["siteMeasurements"]) };
+  const reader = createXmlReader(publication, {
     open(name, attributes, path) {
       if (site !== undefined && OVERRIDES.has(name)) site.overridden = true;
       switch (name) {
         case "payload":
           if (inPublication) throw new Error("travel times: more than one publication");
-          requirePublication(attributes, "MeasuredDataPublication");
+          requireVersion3(attributes);
           inPublication = true;
           break;
         case "measurementSiteTableReference":

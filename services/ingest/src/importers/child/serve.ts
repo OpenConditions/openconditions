@@ -595,10 +595,13 @@ class Service {
           if (tail !== "") table.write(tail);
         }),
       );
+      const read = table.close();
+      // It would take the place of the one before it and leave every reading without its station.
+      if (read instanceof Map && read.size === 0) throw new Error("the reference holds no site");
       return {
         records: {},
         facts: {},
-        artifact: { name: "reference", data: compile(table.close()) },
+        artifact: { name: "reference", data: compile(read) },
       };
     }
 
