@@ -1,5 +1,6 @@
 import {
   CONFIDENCE_LEVELS,
+  GRANTED_USES,
   gridCellCount,
   isReadingCursor,
   isRecordCursor,
@@ -156,7 +157,14 @@ function checkSituationWindow(
   if (issue !== undefined) ctx.addIssue({ code: "custom", path: ["from"], message: issue });
 }
 
-export const SituationListQuery = SituationListBase.superRefine(checkSituationWindow);
+export const SituationListQuery = SituationListBase.extend({
+  use: z
+    .enum(GRANTED_USES)
+    .describe(
+      "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display",
+    )
+    .optional(),
+}).superRefine(checkSituationWindow);
 
 /** A complete TraFF feed has the same filters, but no externally visible page. */
 export const TraffQuery = SituationListBase.omit({ cursor: true, limit: true })

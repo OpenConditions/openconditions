@@ -112,6 +112,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
         ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
         ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
+        ...(q.use ? { use: q.use } : {}),
         ...(q.cursor ? { cursor: q.cursor } : {}),
       }),
     );

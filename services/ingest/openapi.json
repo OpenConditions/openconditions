@@ -200,6 +200,17 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
           }
         ],
         "security": [
@@ -418,6 +429,17 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
           }
         ],
         "security": [{}],
@@ -631,6 +653,17 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
           }
         ],
         "security": [{}],
@@ -1532,6 +1565,17 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
           }
         ],
         "security": [{}],

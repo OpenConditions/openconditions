@@ -19,6 +19,7 @@ import {
   type Shape,
   sameMeasureAcrossSources,
 } from "./situation-overlap.js";
+import type { GrantedUse } from "./source-exits.js";
 import { haversineMeters, vertexMean } from "./spatial.js";
 
 type Rec = Record<string, unknown>;
@@ -52,6 +53,11 @@ export interface SituationQuery extends RecordFilters {
   simplify?: number;
   /** Only this instance's own: nothing a peer sent. */
   ownOnly?: boolean;
+  /**
+   * What the reader does with the situations. One a peer sent is listed while a
+   * grant for that use holds it, and expires with that grant. Default `display`.
+   */
+  use?: GrantedUse;
   /** The last id of the previous page. */
   cursor?: string;
   limit: number;
@@ -224,7 +230,7 @@ async function situationPage(
       LIMIT ${limit}`;
   const rows = await db.execute<Rec[]>(
     received
-      ? pageOf(receivedRelation.situation("$1", readExit(q.scope)), "", [
+      ? pageOf(receivedRelation.situation("$1", readExit(q.scope), q.use), "", [
           ...clauses,
           ...(bbox ? [inBox("s.reach", bbox, p)] : []),
         ])

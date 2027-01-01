@@ -187,6 +187,18 @@ describe("the OpenAPI document", () => {
     expect(names("/features")).not.toContain("subtype");
   });
 
+  it("lets every paged situation collection name its use, and no feed that holds no peer's records", () => {
+    const { op } = operations();
+    const uses = (path: string) =>
+      op(path).parameters.flatMap((p) => (p.name === "use" ? [p.schema] : []));
+    for (const path of ["/situations", "/situations.geojson", "/situations.jsonld"]) {
+      expect(uses(path), path).toMatchObject([{ enum: ["display", "alerts", "routing"] }]);
+    }
+    for (const path of ["/traff.xml", "/cifs.xml", "/cifs.json", "/stream"]) {
+      expect(uses(path), path).toEqual([]);
+    }
+  });
+
   it("documents exact native cell IDs and known partial or absent canonical credits", () => {
     const summary = operations().summary("/observations/grid");
     expect(summary).toContain("native_sources");

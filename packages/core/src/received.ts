@@ -7,17 +7,19 @@
 import { parseRecordId } from "@openconditions/model";
 import type { QueryRunner } from "./query-runner.js";
 import { binder, readExit, type Scope } from "./record-filters.js";
-import { grantedUse, type ReceivedExit } from "./source-exits.js";
+import { type GrantedUse, grantedUse, type ReceivedExit } from "./source-exits.js";
 
 type Rec = Record<string, unknown>;
 
-const relation = (name: string) => (at: string, exit: ReceivedExit) =>
-  `conditions.${name}(${at}::timestamptz, '${grantedUse(exit)}', '${exit}')`;
+const relation =
+  (name: string) =>
+  (at: string, exit: ReceivedExit, use: GrantedUse = grantedUse(exit)) =>
+    `conditions.${name}(${at}::timestamptz, '${use}', '${exit}')`;
 
 /**
  * The relation of the received records of a class that hold at `at` (a
- * placeholder of a timestamptz) and were granted for `use`
- * ({@link grantedUse} of the exit they take).
+ * placeholder of a timestamptz) and were granted for `use`, by default the
+ * {@link grantedUse} of the exit they take.
  */
 export const receivedRelation = {
   any: relation("peer_records"),

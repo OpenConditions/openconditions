@@ -192,11 +192,11 @@ const status = async (url: string) => (await app.inject({ method: "GET", url }))
 const idsOf = (body: Rec) => (body["records"] as Rec[]).map((r) => r["id"]);
 
 /** Every id a walk over `path` returns, one record a page. */
-async function walk(path: string): Promise<unknown[]> {
+async function walk(path: string, filters = ""): Promise<unknown[]> {
   const seen: unknown[] = [];
   for (let cursor: unknown = ""; cursor !== null; ) {
     const after = cursor === "" ? "" : `&cursor=${encodeURIComponent(String(cursor))}`;
-    const body = await get(`${path}?limit=1${after}`);
+    const body = await get(`${path}?limit=1${filters}${after}`);
     seen.push(...idsOf(body));
     cursor = body["next"];
   }
@@ -272,6 +272,34 @@ it("lists what a peer sent after this instance's own, a source from one origin o
     // How long it may be shown without another answer of the peer's.
     freshness: { expiresAt: "2026-09-06T11:00:00.000Z" },
   });
+});
+
+it("lists a peer's situations for the uses its grant names, and this instance's own for any", async () => {
+  const own = ["d1", "d2"].map((local) => `oc:situation:${OWN}:${local}`);
+  const both = [...own, events("n1"), events("n2")];
+  const grants = (uses: string[]) => ours.sql`
+    UPDATE conditions.peer_grant SET terms = jsonb_set(terms, '{uses}', ${ours.sql.json(uses)})
+     WHERE source_id = ${EVENTS}`;
+  const listed = async () => ({
+    unnamed: idsOf(await get("/situations")),
+    display: idsOf(await get("/situations?use=display")),
+    alerts: idsOf(await get("/situations?use=alerts")),
+    routing: idsOf(await get("/situations?use=routing")),
+  });
+  // The grant was taken without naming a use, which is display alone.
+  expect(await listed()).toEqual({ unnamed: both, display: both, alerts: own, routing: own });
+  try {
+    await grants(["display", "alerts"]);
+    expect(await listed()).toEqual({ unnamed: both, display: both, alerts: both, routing: own });
+    await grants(["alerts"]);
+    expect(await listed()).toEqual({ unnamed: own, display: own, alerts: both, routing: own });
+  } finally {
+    await grants(["display"]);
+  }
+  expect(await status("/situations?use=navigation")).toBe(400);
+
+  // The cursor goes on among the records of the same use.
+  expect(await walk("/situations", "&use=alerts")).toEqual(own);
 });
 
 it("leaves what a peer sent out of the feeds navigation routes by", async () => {

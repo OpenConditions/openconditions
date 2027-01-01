@@ -14,7 +14,8 @@ export interface ExitPolicy {
 }
 
 /** What a peer's grant can be for; what was received under one is there for those uses alone. */
-export type GrantedUse = "display" | "alerts" | "routing";
+export const GRANTED_USES = ["display", "alerts", "routing"] as const;
+export type GrantedUse = (typeof GRANTED_USES)[number];
 
 interface ExitRule {
   /** Uses whose denial withholds the source; one left unsaid does not. */
@@ -30,8 +31,8 @@ interface ExitRule {
 /**
  * The ways a source's data leaves or is worked on, and for what was received
  * from a peer the use its grant has to name. Nothing here sends alerts or routes
- * by received data: an operator's application that does reads it in SQL and says
- * so (`conditions.peer_situations(at, 'alerts')`).
+ * by received data: an application that does names that use when it reads, as
+ * `GET /situations?use=alerts` or in SQL (`conditions.peer_situations(at, 'alerts')`).
  *
  *  - `read`: the operator's own reads, which an application shows its users;
  *  - `share`: reads, streams, exports and tiles anyone may call;

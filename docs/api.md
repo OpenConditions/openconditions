@@ -82,6 +82,13 @@ Expect `304` unless something changed in between. Configure a shared cache or CD
 
 If this instance [reads sources from a peer](federation-onboarding.md), collections return its own records first and the received ones after them, under the same cursor. `provenance.instanceId` names the instance a record comes from, and `freshness.expiresAt` says until when it holds without another confirmation. `/observations`, `/history`, [TraFF](traff.md) and [CIFS](cifs.md) cover only what this instance collected itself. A received crowd report always has `evidence.routingEligible: false`.
 
+A peer grants each [use](federation-onboarding.md) on its own. By default `/situations` lists what it lets you display. Before you warn anyone of a situation, ask with `use=alerts`. The answer leaves out received records without that grant, and `freshness.expiresAt` follows the alerts grant. `use=routing` works the same way. Your instance's own records are listed for every use. Stop using a received record at its `expiresAt`, even if your next request fails.
+
+```bash
+curl -fsS "$base/situations?use=alerts&bbox=24,60,25,61&limit=2" |
+  jq '.records[] | {id, peer: .provenance.originChain[0].instanceId, until: .freshness.expiresAt}'
+```
+
 ## Find facilities and readings
 
 A [feature](model.md#records) represents a site or object. Observations measure something about it and offers describe tariffs. A measured fuel price is a `fuel.price` observation. This request includes components, the latest readings and tariffs for charging sites.
