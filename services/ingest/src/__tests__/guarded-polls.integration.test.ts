@@ -640,3 +640,35 @@ it.each(["a corrected reader", "a pause and resume"])(
   },
   60_000,
 );
+
+it.each(["during the pause", "with the resume"])(
+  "asks a resumed feed for bodies after its rate changed %s",
+  async (when) => {
+    await instance.approve(feed.id);
+    const first = await worker(await installedFeed("primary"), "primary", { installed: true });
+    expect(await first.tick(0)).toMatchObject({ outcome: "changed" });
+    const cold = (await qualification())!.sample!;
+    const set = async (settings: object) =>
+      expect(
+        await instance.apply({ feeds: { [feed.id]: { approve: false, ...settings } } }),
+      ).toMatchObject({ outcome: "committed" });
+    const slower = { options: { perMinute: 10 } };
+    await set({ paused: true });
+    const memory = first.job.retire("paused");
+    if (when === "during the pause") await set(slower);
+    await set({ paused: false, ...(when === "with the resume" ? slower : {}) });
+    const resumed = await worker(await installedFeed("primary"), "primary", {
+      installed: true,
+      memory,
+      fetchState: first.fetchState,
+    });
+    // The reader is the same one: a 304 would leave it nothing to decode and measure.
+    expect(await resumed.tick(600)).toMatchObject({ outcome: "changed" });
+    expect(resumed.calls).toEqual(["status"]);
+    expect(await qualification()).toMatchObject({
+      state: "qualified",
+      sample: { transfers: cold.transfers, coldBytes: cold.coldBytes },
+    });
+  },
+  60_000,
+);
