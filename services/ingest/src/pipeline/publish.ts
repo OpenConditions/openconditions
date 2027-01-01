@@ -369,6 +369,13 @@ interface Published {
   outcome: PublicationOutcome;
 }
 
+// Until the shrink is confirmed, the omitted series remain open. The poll
+// committed what it saw but cannot give all those series a new deadline.
+function publicationOutcome(summary: WriteSummary, empty = false): PublicationOutcome {
+  if (summary.observations.withheld !== undefined) return "partial";
+  return empty ? "complete_empty" : "changed";
+}
+
 async function recordPublication(
   tx: postgres.TransactionSql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
@@ -382,7 +389,9 @@ async function recordPublication(
     outcome,
     attemptAt: input.poll.at,
     networkValidated: input.session?.networkValidated ?? true,
-    ...(input.statesConfirmed === false ? { publicationFresh: false } : {}),
+    ...(input.statesConfirmed === false || outcome === "partial"
+      ? { publicationFresh: false }
+      : {}),
     durationMs: input.durationMs,
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),
@@ -712,7 +721,7 @@ export async function publishFlows(
       deleted: f.withdrawn + s.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
-    const outcome = "changed";
+    const outcome = publicationOutcome(summary);
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
     await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
@@ -919,7 +928,7 @@ export async function publishFeatures(
       deleted: f.withdrawn + o.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
-    const outcome = output.features.length === 0 ? "complete_empty" : "changed";
+    const outcome = publicationOutcome(summary, output.features.length === 0);
     const terminal = await recordPublication(
       tx,
       src,
@@ -999,7 +1008,7 @@ export async function publishReadings(
       deleted: 0,
       rejected: input.rejected + summary.rejected.length,
     };
-    const outcome = "changed";
+    const outcome = publicationOutcome(summary);
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
     await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };

@@ -1,4 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { SecretsKey } from "@openconditions/core/server";
+import {
+  PROTOCOL_VERSION,
+  type PublisherContext,
+  readCurrentPage,
+  requestGrants,
+} from "@openconditions/federation";
 import { createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
@@ -6,13 +14,20 @@ import {
   retentionClasses,
   syncSources,
 } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  createTestDatabase,
+  TEST_SECRETS_KEY,
+  type TestDatabase,
+} from "@openconditions/test-database";
+import Fastify from "fastify";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { pollKey } from "../acquisition/execution.js";
+import { registerApiRoutes } from "../api/routes.js";
 import { claimRole, LEASE_TIMING, releaseRole } from "../authority/lease.js";
 import { FeedJob, type FeedMemory } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { createRoleState, type RunResult, runSource as scheduledPoll } from "../pipeline/run.js";
+import { archiveReadiness } from "../setup/recovery.js";
 import { approveFeed, runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { lastAttempt } from "./helpers/fuel-poll.js";
@@ -39,6 +54,11 @@ const feed = repoFeed("de-bw-mobidata-charging");
 const registry = productionRegistry();
 const START = Date.parse("2026-10-06T03:00:00Z");
 const DAY = 86_400_000;
+const at = (minute: number) => START + minute * 60_000;
+const when = (minute: number) => new Date(at(minute)).toISOString();
+const listed = ["262347503", "262347502", "262347501", "262347500", "259994189", "259994190"].map(
+  (uid) => ({ uid, status: "AVAILABLE", status_last_updated: when(-5) }),
+);
 
 let db: TestDatabase;
 const jobs: FeedJob[] = [];
@@ -57,7 +77,9 @@ afterEach(async () => {
   await db?.close();
 }, 30_000);
 
-function harness(live?: (since: string | null, url: URL) => Response) {
+type LiveEndpoint = (since: string | null, url: URL) => Response;
+
+function harness(live?: LiveEndpoint) {
   const answers: Record<string, readonly unknown[]> = {
     locations: fixture("locations"),
     tariffs: fixture("tariffs"),
@@ -85,6 +107,14 @@ function harness(live?: (since: string | null, url: URL) => Response) {
       model: { registry, instanceId: "test.local" },
     });
   return { answers, poll, roles, fetchState, fetch };
+}
+
+/** Only the live endpoint states the EVSEs' status. */
+function liveOnly(live: LiveEndpoint) {
+  const setup = harness(live);
+  for (const location of setup.answers["locations"] as { evses: { status: string }[] }[])
+    for (const evse of location.evses) evse.status = "STATIC";
+  return setup;
 }
 
 /** Reclaim the real lease after a handoff, with only this worker's parked answers. */
@@ -182,7 +212,6 @@ it("withdraws no location that a repeated one took the place of, and says why", 
 }, 60_000);
 
 it("recovers a station change inside the gap left by a partial hourly list", async () => {
-  const at = (minute: number) => START + minute * 60_000;
   const state = (uid: string, status: string, minute: number) => ({
     uid,
     status,
@@ -249,10 +278,6 @@ it("recovers a station change inside the gap left by a partial hourly list", asy
 }, 60_000);
 
 it("retries a counted but withheld hourly list from the accepted delta boundary", async () => {
-  const at = (minute: number) => START + minute * 60_000;
-  const listed = ["262347503", "262347502", "262347501", "262347500", "259994189", "259994190"].map(
-    (uid) => ({ uid, status: "AVAILABLE", status_last_updated: new Date(at(-5)).toISOString() }),
-  );
   const missed = {
     uid: "259994189",
     status: "CHARGING",
@@ -260,7 +285,7 @@ it("retries a counted but withheld hourly list from the accepted delta boundary"
   };
   let minute = 0;
   const bounds: string[] = [];
-  const { poll, roles, answers, fetchState } = harness((since) => {
+  const { poll, roles, fetchState } = liveOnly((since) => {
     if (since) bounds.push(since);
     const items = since
       ? minute === 65 && Date.parse(since) <= at(30)
@@ -274,9 +299,6 @@ it("retries a counted but withheld hourly list from the accepted delta boundary"
       { headers: { etag: `"${minute}"` } },
     );
   });
-  // Only the live endpoint states the EVSEs' status.
-  for (const location of answers["locations"] as { evses: { status: string }[] }[])
-    for (const evse of location.evses) evse.status = "STATIC";
   const run = (when: number) => {
     minute = when;
     return poll(at(when));
@@ -310,20 +332,82 @@ it("retries a counted but withheld hourly list from the accepted delta boundary"
   expect(await live()).toHaveLength(2);
 }, 60_000);
 
+// Moving the worker's request clock does not age PostgreSQL's acceptance clock.
+const age = (minutes: number) => db.sql`
+  UPDATE conditions.source_status SET
+    accepted_finished_at = accepted_finished_at - make_interval(mins => ${minutes}),
+    accepted_readings_at = accepted_readings_at - make_interval(mins => ${minutes}),
+    accepted_records_at = accepted_records_at - make_interval(mins => ${minutes}),
+    accepted_offers_at = accepted_offers_at - make_interval(mins => ${minutes})
+  WHERE source = ${feed.id}`;
+
+async function evidence() {
+  const [row] = await db.sql<
+    {
+      attempt: string;
+      success: Date;
+      deadline: Date;
+      polled: Date;
+      readings: Date;
+      records: Date;
+      offers: Date;
+    }[]
+  >`
+    SELECT accepted_attempt_id AS attempt, last_success_at AS success, freshness_deadline AS deadline,
+           polled_at AS polled, readings_until AS readings, records_until AS records, offers_until AS offers
+      FROM conditions.source_evidence JOIN conditions.source_status USING (source)
+     WHERE source = ${feed.id}`;
+  return row!;
+}
+
+/** Evidence carried in the current page sent to a peer. */
+async function publishedEvidence() {
+  const publisher: PublisherContext = {
+    sql: db.sql,
+    key: SecretsKey.parse(TEST_SECRETS_KEY),
+    origin: "publisher.example.org",
+    now: () => new Date().toISOString(),
+    offerTo: () => ({}),
+  };
+  const peer = "peer.example.org";
+  const [answer] = (
+    await requestGrants(publisher, peer, [
+      {
+        source: feed.id,
+        coverage: { observation: "current" },
+        properties: ["charging.evse_status"],
+      },
+    ])
+  ).results;
+  if (!answer || !("granted" in answer)) throw new Error(JSON.stringify(answer));
+  const { grant, generation, epoch } = answer.granted;
+  const page = await readCurrentPage(publisher, peer, {
+    type: "CurrentRequest",
+    protocol: PROTOCOL_VERSION,
+    origin: peer,
+    audience: publisher.origin,
+    grant,
+    generation,
+    epoch,
+    walk: randomUUID(),
+    page: 1,
+  });
+  if (!page.ok) throw new Error(JSON.stringify(page.refusal));
+  return page.value.page.evidence;
+}
+
 it.each(["withheld list", "failed second page"])(
   "replays scheduled changes after a %s without spending the hourly interval again",
   async (failure) => {
     await approveFeed(db.sql, feed);
-    const at = (minute: number) => START + minute * 60_000;
-    const when = (minute: number) => new Date(at(minute)).toISOString();
-    const listed = [
-      "262347503",
-      "262347502",
-      "262347501",
-      "262347500",
-      "259994189",
-      "259994190",
-    ].map((uid) => ({ uid, status: "AVAILABLE", status_last_updated: when(-5) }));
+    const api = Fastify();
+    onTestFinished(() => api.close());
+    registerApiRoutes(api, db.sql, { registry });
+    const current = async () => {
+      const response = await api.inject(`/observations/latest?source=${feed.id}`);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().records;
+    };
     const lostPage = failure === "failed second page";
     const last = lostPage ? 55 : 5;
     const missed = {
@@ -335,7 +419,7 @@ it.each(["withheld list", "failed second page"])(
     const changes: string[] = [];
     let minute = 0;
     let secondPage = false;
-    const { answers, fetch } = harness((since, url) => {
+    const { fetch } = liveOnly((since, url) => {
       if (!since) {
         hourly.push(minute);
         const items = minute === 60 && !lostPage ? listed.slice(0, 2) : listed;
@@ -354,13 +438,13 @@ it.each(["withheld list", "failed second page"])(
         });
       }
       const items =
-        minute === 65 && Date.parse(since) <= Date.parse(missed.status_last_updated)
-          ? [missed]
-          : [];
+        minute === 35
+          ? [{ ...listed[0], status: "OUTOFORDER", status_last_updated: when(35) }]
+          : minute === 65 && Date.parse(since) <= Date.parse(missed.status_last_updated)
+            ? [missed]
+            : [];
       return Response.json({ items, total_count: items.length });
     });
-    for (const location of answers["locations"] as { evses: { status: string }[] }[])
-      for (const evse of location.evses) evse.status = "STATIC";
     const live = async () => db.sql`
       SELECT value_text FROM conditions.observation_latest
        WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`;
@@ -369,20 +453,63 @@ it.each(["withheld list", "failed second page"])(
        WHERE key IN (${pollKey(feed, "status")}, ${pollKey(feed, "changes")}) ORDER BY key`;
 
     const first = await worker("first", fetch);
+    let base: Date | undefined;
+    const checkLive = async () => {
+      const { polled, readings, offers, records } = await evidence();
+      expect(readings.getTime()).toBe(polled.getTime() + 30 * 60_000);
+      base ??= polled;
+      expect(records.getTime()).toBe(base.getTime() + 2 * DAY - minute * 60_000);
+      expect(offers).toEqual(records);
+      const rows = await current();
+      expect(rows).toHaveLength(6);
+      const reading = (componentKey: string, value: string) =>
+        expect.objectContaining({
+          subject: expect.objectContaining({ componentKey }),
+          result: expect.objectContaining({ value }),
+          validUntil: readings.toISOString(),
+        });
+      expect(rows).toContainEqual(reading("259994190", "available"));
+      expect(rows).toContainEqual(
+        reading("262347503", lostPage && minute >= 35 ? "out_of_order" : "available"),
+      );
+      if (minute === 65) expect(rows).toContainEqual(reading(missed.uid, "charging"));
+      if (minute === 35 || minute === 65)
+        expect(await publishedEvidence()).toMatchObject({
+          readingsUntil: readings.toISOString(),
+          offersUntil: offers.toISOString(),
+          recordsUntil: records.toISOString(),
+        });
+    };
     for (minute = 0; minute <= last; minute += 5) {
+      if (minute > 0) await age(5);
       expect((await first.tick(minute)).outcome).toBe("changed");
+      await checkLive();
     }
     const before = await starts();
     expect(before).toHaveLength(2);
     expect(before.every((row) => row.accepted_attempt_id !== null)).toBe(true);
     minute = 60;
+    await age(minute - last);
+    const held = await evidence();
+    if (!lostPage) expect(await current()).toEqual([]);
     const rejected = await first.tick(minute);
     if (lostPage) {
       expect(secondPage).toBe(true);
       expect(rejected.error).toContain("503");
     } else {
-      expect(rejected.withheld).toBe(4);
+      expect(rejected).toMatchObject({ outcome: "partial", withheld: 4 });
+      expect((await lastAttempt(db.sql, feed.id)).outcome).toBe("partial");
+      const [status] = await db.sql`
+        SELECT last_outcome, last_network_success_at FROM conditions.source_status
+         WHERE source = ${feed.id}`;
+      expect(status).toMatchObject({
+        last_outcome: "partial",
+        last_network_success_at: new Date(at(60)),
+      });
+      expect(await current()).toEqual([]);
     }
+    expect(await evidence()).toEqual(held);
+    expect(await publishedEvidence()).toMatchObject({ readingsUntil: held.readings.toISOString() });
     expect(await starts()).toEqual(before.map((row) => ({ ...row, opened_at: new Date(at(60)) })));
     expect(await live()).toHaveLength(6);
     expect((await first.tick(61)).notDue).toBe(true);
@@ -391,12 +518,15 @@ it.each(["withheld list", "failed second page"])(
       const parked = await first.park();
       const cold = await worker("cold", fetch);
       await cold.tick(65);
+      expect(await evidence()).toEqual(held);
       expect(hourly).toEqual([0, 60]);
       await cold.park();
       owner = await worker("first", fetch, parked);
     }
     minute = 65;
+    await age(5);
     expect((await owner.tick(minute)).outcome).toBe("changed");
+    await checkLive();
     expect(hourly).toEqual([0, 60]);
     expect(changes.slice(-2)).toEqual(Array(2).fill(when(last - 1).replace(".000Z", "Z")));
     expect(await live()).toContainEqual({ value_text: "charging" });
@@ -412,10 +542,53 @@ it.each(["withheld list", "failed second page"])(
     await next.park();
     const back = await worker("first", fetch, parked);
     const requests = changes.length;
+    const replacement = await evidence();
     minute += 5;
     await back.tick(minute);
+    expect(await evidence()).toEqual(replacement);
     expect(changes).toHaveLength(requests);
     expect(hourly).toEqual([0, 60, 1440]);
   },
   90_000,
 );
+
+it("waits for a complete daily poll before local handback and archive recovery", async () => {
+  const { sql } = db;
+  await approveFeed(sql, feed);
+  let shrink = false;
+  const { fetch } = liveOnly((since) => {
+    const items = since ? [] : shrink ? listed.slice(0, 2) : listed;
+    return Response.json({ items, total_count: items.length });
+  });
+  const owner = await worker("restored", fetch);
+  expect((await owner.tick(0)).outcome).toBe("changed");
+  const before = await evidence();
+  await sql`INSERT INTO conditions.instance_recovery
+    (origin, exported_at, exported_revision, restored_at, resumed_at)
+    VALUES ('database', now() - interval '1 day', 1, now(), now())`;
+  await sql`INSERT INTO conditions.source_authority
+    (source_id, logical_id, origin, generation, shown_origin, shown_generation, chosen_at, chosen_by)
+    VALUES (${feed.id}, ${feed.id}, NULL, 2, 'peer', 1, now(), 'test')`;
+  const shown = async () =>
+    (
+      await sql<{ peer: boolean }[]>`
+    SELECT conditions.source_is_received(${feed.id}) AS peer`
+    )[0]!.peer;
+  expect(await archiveReadiness(sql)).toBe("waiting");
+  expect(await shown()).toBe(true);
+
+  // Every role answered since the restore, but four series are still in doubt.
+  shrink = true;
+  expect(await owner.tick(1440)).toMatchObject({ outcome: "partial", withheld: 4 });
+  expect(await evidence()).toEqual(before);
+  expect(await archiveReadiness(sql)).toBe("waiting");
+  expect(await shown()).toBe(true);
+  expect((await owner.tick(1445)).outcome).toBe("changed");
+  expect(await archiveReadiness(sql)).toBe("waiting");
+  expect(await shown()).toBe(true);
+
+  shrink = false;
+  expect((await owner.tick(2880)).outcome).toBe("changed");
+  expect(await archiveReadiness(sql)).toBe("ready");
+  expect(await shown()).toBe(false);
+}, 60_000);
