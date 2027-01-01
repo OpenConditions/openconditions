@@ -7,7 +7,7 @@ import type {
 } from "../contract/messages.js";
 import { classesOf, eventClassesOf, PROTOCOL_VERSION } from "../contract/selection.js";
 import { openToken, sealToken, type WalkBase } from "../contract/token.js";
-import { controlsFrom } from "./controls.js";
+import { controlsFrom, mayFollowForgotten, wentBack } from "./controls.js";
 import {
   bindingOf,
   type GrantRow,
@@ -90,6 +90,7 @@ export async function readChecks(
       const frontiers = await readFrontiers(tx, [
         ...new Set(resolved.flatMap((r) => (r.grant === undefined ? [] : [r.grant.source_id]))),
       ]);
+      const back = await wentBack(tx);
       const results: CheckResult[] = [];
       for (const [i, check] of request.checks.entries()) {
         const held = resolved[i] as Resolved;
@@ -97,7 +98,14 @@ export async function readChecks(
         const waiting = {
           controls:
             held.grant !== undefined &&
-            lies(frontier?.erased, controlsFrom(held.grant, check.controls)),
+            lies(
+              frontier?.erased,
+              controlsFrom(
+                held.grant,
+                check.controls,
+                back && mayFollowForgotten(held.grant, held.source),
+              ),
+            ),
           events:
             held.ok &&
             check.events !== undefined &&

@@ -316,12 +316,14 @@ Keep events as history. They never change what holds now, which comes from the c
 
 Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days. Controls begin at the source version at which you were first given the selection, so you learn nothing of what was erased before. A grant that lapsed and that you ask for again goes on from where the earlier one began, and you can keep your position.
 
+A publisher that came back from an older copy of its database has forgotten the grants it made after that copy, and what they gave. So in a history that began with a restore, it answers each erasure at or before the start of your grant with `repair`, which names no record. Delete what you still hold of ended grants of the source with it, because nobody can tell you about those any more.
+
 The publisher judges an erasure by what the record was in each of its events, not only by what it was last. You're told of a record you received as an incident even if it was erased as roadworks.
 
 Save `through` and send it as `after`, with the `epoch` it came with. A position from another epoch starts over.
 
 - `erase` names one record. Delete its content and its events and never take it again. Compare every later page, of events too, with the erasures you hold, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
-- `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant and read the source again.
+- `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant, events included, and read the source again.
 
 When a grant ends, hide what was received at once. For `withdrawn` also delete it, events included. `denied`, `expired`, `released` and `unknown` only end its use.
 

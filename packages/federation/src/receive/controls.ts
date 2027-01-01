@@ -126,7 +126,11 @@ export async function landControlsPage(
     }
     if (repaired) {
       await voidBaseline(tx, held.ref, "repair");
-      await tx`DELETE FROM conditions.peer_event WHERE grant_ref = ${held.ref}`;
+      // And what is left of ended grants of the source: one its publisher forgot is told of nothing any more.
+      await tx`
+        DELETE FROM conditions.peer_event e USING conditions.peer_grant g
+         WHERE g.ref = e.grant_ref AND (g.ref = ${held.ref}
+           OR (g.origin = ${held.origin} AND g.source_id = ${held.source_id} AND g.state = 'closed'))`;
       await tx`
         UPDATE conditions.peer_grant SET event_version = NULL, event_ordinal = NULL
          WHERE ref = ${held.ref}`;

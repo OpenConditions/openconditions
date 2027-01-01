@@ -1,3 +1,4 @@
+import { SecretsKey } from "@openconditions/core/server";
 import { sealRecord } from "@openconditions/model";
 import {
   publishSources,
@@ -5,10 +6,10 @@ import {
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
-import { setPermissions } from "@openconditions/test-database";
+import { setPermissions, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
-import { ensureJournalEpoch } from "../index.js";
+import { ensureJournalEpoch, maintainInstanceKey } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
 import { requestGrants } from "../publish/index.js";
 import { reclaimReceived, suspectedOverlaps, switchAuthority } from "../receive/index.js";
@@ -367,6 +368,54 @@ describe("erasure", () => {
     const [again] = await exchange.controls();
     expect(again?.page.controls).toMatchObject([{ id: id("mid") }, { id: id("late") }]);
     expect(await count(b, "peer_event")).toBe(0);
+  });
+
+  it("has a peer it forgot with a restore repair what was erased again since, and names nothing", async () => {
+    const both = () => ({
+      situations: [closure("erased", clock.now), closure("stays", clock.now)],
+    });
+    await a.sql`UPDATE conditions.federation_journal SET started_at = ${clock.now}`;
+    clock.advance(1);
+    const key = SecretsKey.parse(TEST_SECRETS_KEY);
+    await maintainInstanceKey(a.sql, key, clock.now, A);
+    try {
+      await poll(a, EVENTS, clock.now, both());
+      await end(a, "erased", "rights_revoked");
+      // In the history it began with, a first grant is told of nothing before it.
+      await exchange.ask([HISTORY]);
+      expect((await exchange.controls())[0]?.page.controls).toEqual([]);
+      await clear(a);
+      await clear(b);
+      await publishCatalogue(a);
+
+      // The grant is made after the copy the publisher later comes back from.
+      await poll(a, EVENTS, clock.now, both());
+      await exchange.ask([HISTORY]);
+      await exchange.round();
+      expect(await count(b, "peer_event", `record_id = '${id("erased")}'`)).toBe(1);
+      clock.advance(3600);
+      await a.sql`DELETE FROM conditions.federation_grant`;
+      const replaced = { databaseOid: "1", systemIdentifier: "1" };
+      expect(await ensureJournalEpoch(a.sql, { now: clock.now, identity: replaced })).toMatchObject(
+        { started: true },
+      );
+      await end(a, "erased", "rights_revoked");
+
+      expect((await exchange.check()).answer.results[0]).toMatchObject({ reason: "unknown" });
+      expect(await exchange.ask([HISTORY])).toMatchObject([{ status: "taken" }]);
+      const waiting = async () =>
+        (await exchange.check()).answer.results.find((r) => r.status !== "ended")?.controls;
+      expect(await waiting()).toBe(true);
+      const told = (await exchange.controls(EVENTS)).map((read) => read.page);
+      expect(told.flatMap((page) => page.controls)).toMatchObject([{ kind: "repair" }]);
+      expect(JSON.stringify(told)).not.toContain("erased");
+      expect(await count(b, "peer_event", `record_id = '${id("erased")}'`)).toBe(0);
+      expect(await waiting()).toBe(false);
+      await exchange.round();
+      expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("stays")]);
+    } finally {
+      await a.sql`DELETE FROM conditions.federation_instance_key`;
+    }
   });
 
   it("still reaches a grant that ended", async () => {

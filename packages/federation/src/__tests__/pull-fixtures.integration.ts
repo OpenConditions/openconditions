@@ -442,6 +442,8 @@ export class Exchange {
       if (sourceId !== undefined && held.source_id !== sourceId) continue;
       const request = wire(ControlsRequest, controlsRequest(this.receiver, held));
       const read = await readControls(this.publisher, this.receiver.localInstanceId, request);
+      // One the publisher has forgotten is told of nothing.
+      if (!read.ok && read.refusal.reason === "unknown") continue;
       if (!read.ok) throw new Error(JSON.stringify(read.refusal));
       const page = wire(ControlsPage, read.value);
       results.push({ page, landed: await landControlsPage(this.receiver, held, request, page) });
