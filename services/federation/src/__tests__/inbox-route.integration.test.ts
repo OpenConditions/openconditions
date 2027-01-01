@@ -204,6 +204,41 @@ describe("POST /peer/inbox — the trust boundary", () => {
     }
   }, 30_000);
 
+  it("acknowledges a cancellation only once it is applied, even while an erasure is still to be read", async () => {
+    const app = await build({ sql, env: enabledEnv, logger: false });
+    const send = async (page: Record<string, unknown>) => {
+      const request = await signed(peerA, "POST", "/peer/inbox", page);
+      return app.inject({ method: "POST", url: "/peer/inbox", ...request });
+    };
+    const barrier = (pending: boolean) => sql`
+      UPDATE conditions.peer_grant
+         SET controls_pending = ${pending}, control_revision = control_revision + 1
+       WHERE origin = 'peer-a'`;
+    try {
+      const closed = pageOf([{ seq: 1, txid: "230", record: peerSituation("peer-a", "ended") }]);
+      expect((await send(closed)).json()).toMatchObject({ landed: 1 });
+      const [entry] = closed["orderedItems"] as Record<string, unknown>[];
+      const { record: _record, ...place } = entry!;
+      await barrier(true);
+      const ended = await send({
+        ...closed,
+        orderedItems: [{ ...place, version: 2, operation: "delete", reason: "cancelled" }],
+      });
+      expect(ended.statusCode).toBe(200);
+      expect(ended.json()).toEqual({ landed: 1, unused: 0, skipped: [] });
+      expect(await countRows(idOf("ended"))).toBe(0);
+      const news = pageOf([{ seq: 3, txid: "231", record: peerSituation("peer-a", "news") }]);
+      expect((await send(news)).json()).toEqual({ landed: 0, unused: 1, skipped: [] });
+      await barrier(false);
+      expect((await send(closed)).json()).toEqual({ landed: 0, unused: 1, skipped: [] });
+      expect(await countRows(idOf("ended"))).toBe(0);
+      expect((await send(news)).json()).toMatchObject({ landed: 1 });
+    } finally {
+      await barrier(false);
+      await app.close();
+    }
+  }, 30_000);
+
   it.each(["40001", "23502", "22P02"])(
     "retries a partially committed page after local SQL %s without penalizing the peer",
     async (code) => {

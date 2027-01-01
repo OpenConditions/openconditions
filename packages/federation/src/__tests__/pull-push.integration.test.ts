@@ -327,6 +327,125 @@ it("shows a change and an end at once, and only once", async () => {
   expect(await held()).toEqual([id("n2")]);
 });
 
+it.each(["apart", "together"] as const)(
+  "ends a closure its webhook cancels while the erasures wait, told %s",
+  async (told) => {
+    const all = (headline: string) => [
+      closure("n1", clock.now),
+      closure("n2", clock.now, { headline: [{ lang: "en", text: headline }] }),
+      closure("gone", clock.now),
+    ];
+    await poll(a, EVENTS, clock.advance(5), { situations: all("first") });
+    await exchange.walk(EVENTS);
+    const base = (await exchange.grant(EVENTS)).base_version!;
+    const hook = await webhook();
+    expect(await hook.deliver([EVENTS])).toMatchObject({ status: "delivered" });
+    await poll(a, EVENTS, clock.advance(5), { situations: all("changed") });
+    const late = await pushed(base);
+    expect(late.orderedItems).toMatchObject([{ operation: "update", recordId: id("n2") }]);
+
+    await end("gone", "rights_revoked");
+    if (told === "apart") expect(await hook.deliver([EVENTS])).toMatchObject({ delivered: 2 });
+    // The publisher then asks for patience on the erasures themselves: nothing reads them yet.
+    expect((await exchange.check()).due).toMatchObject([{ controls: true }]);
+    const waiting = await exchange.grant(EVENTS);
+    expect(waiting).toMatchObject({ state: "current", walk: null, controls_pending: true });
+    expect(await held()).toContain(id("n2"));
+
+    await end("n2", "cancelled");
+    const { cursor } = await hook.current();
+    expect(await hook.deliver([EVENTS])).toMatchObject({
+      status: "delivered",
+      delivered: told === "apart" ? 1 : 3,
+    });
+    // The sender goes on and never says it again, so it has to have been taken.
+    expect((await hook.current()).cursor).not.toBe(cursor);
+    expect(await held()).toEqual([id("n1")]);
+    expect(await exchange.grant(EVENTS)).toMatchObject({
+      controls_pending: true,
+      base: waiting.base,
+      base_version: waiting.base_version,
+      expires_at: waiting.expires_at,
+    });
+
+    // A record is kept out meanwhile, and one that ended stays so after a restart.
+    await poll(a, EVENTS, clock.advance(5), {
+      situations: [closure("n1", clock.now), closure("n3", clock.now)],
+    });
+    await hook.deliver([EVENTS]);
+    exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+    expect(await push(late)).toMatchObject({ landed: 0, unused: 1 });
+    expect(await held()).toEqual([id("n1")]);
+    await exchange.controls(EVENTS);
+    expect(await push(late)).toMatchObject({ landed: 0, unused: 1 });
+    expect(await held()).toEqual([id("n1")]);
+    await exchange.round();
+    expect(await held()).toEqual([id("n1"), id("n3")]);
+    expect(await shown(b, "situation", clock.now)).toEqual(
+      await expected(a, "situation", EVENTS, clock.now, { area: AMSTERDAM.area }),
+    );
+  },
+);
+
+it("takes an end that a walk held up by an erasure would state only later", async () => {
+  await poll(a, EVENTS, clock.advance(5), {
+    situations: ["n1", "n2", "gone"].map((local) => closure(local, clock.now)),
+  });
+  await exchange.walk(EVENTS);
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await end("n2", "cancelled");
+  const ended = await pushed(base);
+  // The walk began after the end and has landed one page, which does not reach it.
+  const { held: asked, request, answer } = await exchange.fetchPage(EVENTS);
+  if (!answer.ok) throw new Error("refused");
+  const { done: _done, ...page } = answer.value;
+  expect(
+    await exchange.land(asked, request, { ...page, intervals: [], next: "further" }),
+  ).toMatchObject({ status: "landed", done: false });
+  await end("gone", "rights_revoked");
+  expect((await exchange.check()).due).toMatchObject([{ controls: true }]);
+  expect((await exchange.grant(EVENTS)).walk?.startVersion).toBe(base + 1);
+  expect(await held()).toContain(id("n2"));
+  expect(await push(ended)).toEqual({ landed: 1, unused: 0, skipped: [] });
+  expect(await held()).toEqual([id("gone"), id("n1")]);
+});
+
+it("ends only the earlier version on an exit while the erasures wait, and keeps the broader grant owed the new one", async () => {
+  const broad: Selection = { source: EVENTS, coverage: { situation: "current" }, uses: ["alerts"] };
+  await poll(a, EVENTS, clock.advance(5), {
+    situations: [closure("n1", clock.now), closure("gone", clock.now)],
+  });
+  await exchange.ask([AMSTERDAM, broad]);
+  const walkBoth = async () => {
+    for (const grant of await exchange.grants()) {
+      const only = new Exchange(exchange.publisher, exchange.receiver);
+      only.grant = async () => (await exchange.grants()).find((g) => g.ref === grant.ref)!;
+      await only.walk(EVENTS);
+    }
+  };
+  await walkBoth();
+  const alerts = () => b.sql`SELECT id FROM conditions.peer_situations(${clock.now},'alerts')`;
+  const filter = { bbox: AMSTERDAM.area! };
+  await end("gone", "rights_revoked");
+  const { highWaterMark: after } = await readOutbox(a.sql, { filter, now: clock.now });
+  expect((await exchange.check()).due).toMatchObject([{ controls: true }, { controls: true }]);
+  await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 6 })] });
+  const exit = wirePage(await readOutbox(a.sql, { after, filter, now: clock.now }));
+  expect(exit.orderedItems).toMatchObject([{ operation: "exit", recordId: id("n1") }]);
+  expect(await push(exit)).toEqual({ landed: 1, unused: 0, skipped: [] });
+  expect(await held()).toEqual([id("gone")]);
+  expect(await alerts()).toEqual([{ id: id("gone") }]);
+  const { version } = exit.orderedItems[0] as { version: number };
+  expect(await b.sql`SELECT DISTINCT version::int AS version FROM conditions.peer_mark`).toEqual([
+    { version: version - 1 },
+  ]);
+  await exchange.controls();
+  await walkBoth();
+  // It left the webhook's area and the narrow grant, never the broad one.
+  expect(await held()).toEqual([]);
+  expect(await alerts()).toEqual([{ id: id("n1") }]);
+});
+
 it("extends no deadline and claims no progress: the next walk states the same again", async () => {
   await exchange.walk(EVENTS);
   const before = await exchange.grant(EVENTS);

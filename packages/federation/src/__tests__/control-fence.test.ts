@@ -1,9 +1,13 @@
+import { schemaVersions } from "@openconditions/model";
+import { productionRegistry } from "@openconditions/model-registry";
 import type postgres from "postgres";
 import { expect, it } from "vitest";
 import { DisposalPending } from "../receive/disposal.js";
 import { landWithErasures } from "../receive/erasures.js";
 import { type HeldGrant, stillHeld, takeChecks } from "../receive/grants.js";
 import { itemSource, landEventsPage, type PageContext } from "../receive/landing.js";
+import { landPushedPage } from "../receive/push.js";
+import convergence from "./vectors/convergence.json" with { type: "json" };
 
 const asked = {
   ref: 1,
@@ -151,4 +155,127 @@ it("does not advance an empty event cursor with a page from before a retention r
     },
   } as unknown as PageContext;
   expect(await landEventsPage(ctx, grant, request, page)).toEqual({ status: "stale" });
+});
+
+const [change] = convergence.steps.flatMap((step) => step.beforeAnswer?.orderedItems ?? []);
+if (!change?.recordId) throw new Error("expected a pushed change");
+
+/** Lands one push against a grant in this state, and returns its writes in order. */
+async function pushUnder(
+  state: Partial<HeldGrant>,
+  entry: Record<string, unknown>,
+  /** What the grant's row says once it is locked, where that differs. */
+  meanwhile: Partial<HeldGrant> = {},
+) {
+  const grant = {
+    ...asked,
+    origin: "a.example.org",
+    source_id: change!.sourceId,
+    authority_generation: 1,
+    epoch: change!.sourceEpoch,
+    terms: { projection: "public", rights: { digest: "a".repeat(32) } },
+    selection: { source: change!.sourceId, coverage: { situation: "current" } },
+    state: "current",
+    walk: null,
+    missing: {},
+    expires_at: new Date("2026-10-02"),
+    base_version: 98,
+    received_version: 98,
+    controls_pending: false,
+    ...state,
+  } as unknown as HeldGrant;
+  const writes: { does: string; values: unknown[] }[] = [];
+  const answer = (text: string, values: unknown[]): unknown[] => {
+    const does = /^\s*(?:INSERT INTO|DELETE FROM|UPDATE) conditions\.(\w+)/.exec(text);
+    if (does) {
+      writes.push({ does: `${text.trim().split(/\s/)[0]} ${does[1]}`, values });
+      return Object.assign([{ record_id: change!.recordId, ref: 7 }], { count: 1 });
+    }
+    if (text.includes("conditions.source_authority"))
+      return [{ source_id: change!.sourceId, origin: "a.example.org", generation: 1 }];
+    if (text.includes("AS disposing")) return [{ disposing: false }];
+    if (/FROM conditions\.(federation_tombstone|peer_mark|peer_record)/.test(text)) return [];
+    if (text.includes("FROM conditions.peer_member m")) return [{ ref: "7", version: "98" }];
+    return [{}];
+  };
+  const tx = Object.assign(
+    async (text: TemplateStringsArray, ...values: unknown[]) => answer(text.join("?"), values),
+    {
+      unsafe: async (text: string, values: unknown[] = []) =>
+        text.includes("FOR UPDATE") ? [{ ...grant, ...meanwhile }] : answer(text, values),
+    },
+  );
+  const ctx = {
+    now,
+    registry: productionRegistry(),
+    localInstanceId: "b.example.org",
+    peerVersions: schemaVersions(productionRegistry()),
+    sql: {
+      unsafe: async () => [grant],
+      begin: async (run: (tx: unknown) => Promise<unknown>) => run(tx),
+    },
+  } as unknown as PageContext;
+  const { record: _record, ...place } = change!;
+  const landed = await landPushedPage(ctx, "a.example.org", {
+    orderedItems: [{ ...place, ...entry }],
+  });
+  return { landed, writes };
+}
+const marked = (writes: { does: string; values: unknown[] }[]) =>
+  writes
+    .filter(({ does }) => does === "INSERT peer_mark")
+    .flatMap(({ values }) => JSON.parse(values.find((v) => String(v).startsWith("[")) as string));
+
+it.each([
+  ["while an erasure is still to be read", { controls_pending: true }, {}],
+  ["before a renewed grant was checked", { controls_pending: null }, {}],
+  ["as an erasure is advertised", {}, { controls_pending: true, control_revision: 4 }],
+  ["as the last erasure lands", {}, { control_revision: 4 }],
+  // The walk waits for the same erasures, so it cannot say this end either.
+  [
+    "a walk held up by an erasure covers",
+    { controls_pending: true, walk: { startVersion: 120 } as HeldGrant["walk"] },
+    {},
+  ],
+])("takes a cancellation %s", async (_when, state, meanwhile) => {
+  const { landed, writes } = await pushUnder(
+    state,
+    { operation: "delete", reason: "cancelled" },
+    meanwhile,
+  );
+  expect(landed).toEqual({ landed: 1, unused: 0, skipped: [] });
+  expect(writes.map(({ does }) => does)).toEqual([
+    "INSERT peer_mark",
+    "DELETE peer_member",
+    "DELETE peer_record",
+  ]);
+  expect(marked(writes)).toEqual([{ at: change.position, version: 99 }]);
+});
+
+it("ends only the earlier version on a subscription exit while an erasure is still to be read", async () => {
+  const { landed, writes } = await pushUnder({ controls_pending: true }, { operation: "exit" });
+  expect(landed).toMatchObject({ landed: 1 });
+  expect(marked(writes)).toEqual([{ at: change.position, version: 98 }]);
+  // The record can still be in the grant at the version it left the subscription.
+  expect(writes.find(({ does }) => does === "UPDATE peer_grant")?.values).toEqual([99, 1]);
+});
+
+it.each([
+  ["another generation", { generation: 2 }],
+  ["another epoch", { epoch: "other" }],
+  ["a baseline begun anew", { baseline: 2 }],
+  ["a grant that ended", { state: "closed" as const }],
+  ["a base that covers it", { base_version: 99 }],
+])("takes no cancellation for %s", async (_what, meanwhile) => {
+  const entry = { operation: "delete", reason: "cancelled" };
+  const { landed, writes } = await pushUnder({ controls_pending: true }, entry, meanwhile);
+  expect(landed).toEqual({ landed: 0, unused: 1, skipped: [] });
+  expect(writes).toEqual([]);
+});
+
+it("keeps a pushed record out until the last erasure was read", async () => {
+  const entry = { record: change.record };
+  const waiting = await pushUnder({ controls_pending: true }, entry);
+  expect(waiting).toEqual({ landed: { landed: 0, unused: 1, skipped: [] }, writes: [] });
+  expect((await pushUnder({}, entry)).landed).toMatchObject({ landed: 1 });
 });

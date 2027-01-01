@@ -200,10 +200,14 @@ async function landEntry(
   const leaves = admitted === undefined || (!admitted.ok && admitted.uncovered === true);
   if (admitted !== undefined && !admitted.ok && !leaves) return { refused: admitted.reason };
   const landing = landWithErasures(ctx.sql, async (tx, erasing) => {
-    const held = await stillHeld(tx, grant, () => ctx.now());
+    // An end tells nobody anything that an erasure still to be read could
+    // forbid, and its sender never repeats it once it was acknowledged. Only
+    // what would be shown waits for the erasures.
+    const held = await stillHeld(tx, grant, () => ctx.now(), { checking: leaves });
     if (held === undefined) return "unused";
-    // What the last walk covered, and what the one under way will, they say themselves.
-    const covered = Math.max(held.base_version ?? 0, held.walk?.startVersion ?? 0);
+    // What the last walk covered it said itself, and the one under way will say
+    // what holds. It may wait for erasures too, so no end is left to it.
+    const covered = Math.max(held.base_version ?? 0, leaves ? 0 : (held.walk?.startVersion ?? 0));
     if (version <= covered) return "unused";
     await lockReceived(tx, held.origin, held.source_id, erasing);
     const item = await heldAt(tx, held, cls, position);
