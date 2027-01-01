@@ -46,6 +46,8 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/federation/src/publish/rows.ts": EXIT,
   "packages/federation/src/receive/authority.ts": "this instance's own rows at a change of origin",
   "packages/federation/src/receive/controls.ts": "what a peer sent, as it is stored here",
+  "packages/federation/src/receive/disposal.ts":
+    "deletes suppressed peer records and their history, returning only counts",
   "packages/federation/src/receive/erasures.ts":
     "erased records and dependent copies received from a peer",
   "packages/federation/src/receive/grants.ts": "what a peer sent, as it is stored here",
