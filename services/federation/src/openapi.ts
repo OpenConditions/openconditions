@@ -63,12 +63,8 @@ const PEER_SECURITY = Object.freeze([
   Object.freeze({ httpSignature: NO_SCOPES }),
   Object.freeze({ httpSignature: NO_SCOPES, peerMtls: NO_SCOPES }),
 ]);
-const OPTIONAL_PEER_SECURITY = Object.freeze([...PUBLIC_SECURITY, ...PEER_SECURITY]);
 
-const COMPOSITE_CURSOR_SCHEMA: Record<string, unknown> = {
-  type: "string",
-  pattern: "^(0|[1-9]\\d{0,19})\\.(0|[1-9]\\d{0,15})$",
-};
+const CURSOR_SCHEMA: Record<string, unknown> = { type: "string", minLength: 1, maxLength: 64 };
 
 /** The record classes that have entries in the outbox. */
 const EVENT_CLASSES = RECORD_CLASSES.filter((cls) => cls !== "observation");
@@ -133,8 +129,9 @@ const OUTBOX_QUERY_PARAMETERS: readonly ParameterSpec[] = [
     name: "after",
     in: "query",
     required: false,
-    description: 'Composite `"<txid>.<seq>"` cursor to read strictly after (default `"0.0"`).',
-    schema: COMPOSITE_CURSOR_SCHEMA,
+    description:
+      "Opaque cursor of an earlier page (`highWaterMark`) to read strictly after. The beginning if absent.",
+    schema: CURSOR_SCHEMA,
   },
   {
     name: "limit",
@@ -153,11 +150,6 @@ const OUTBOX_QUERY_PARAMETERS: readonly ParameterSpec[] = [
 
 const PEER_AUTH_401: ResponseSpec = {
   description: `Missing, invalid or replayed RFC 9421 HTTP signature, or unpinned key (\`${FEDERATION_REASON_HEADER}\` names the failure reason)`,
-  mediaTypes: JSON_MEDIA,
-};
-
-const PEER_BLOCKED_OR_MTLS_403: ResponseSpec = {
-  description: `Peer is on the operator block list (\`reason: "blocked"\`) or failed the additive per-peer mTLS check (\`${FEDERATION_REASON_HEADER}\`)`,
   mediaTypes: JSON_MEDIA,
 };
 
@@ -343,11 +335,10 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
     path: "/peer/outbox",
     operationId: "readOutbox",
     summary:
-      "Public events in source order using a composite `(txid, seq)` cursor. Handle a trailing `gap` by resetting journal state before saving the cursor. An `exit` removes a record from this filter only. " +
-      "Optionally authenticated: an unsigned request reads the public Tier-0 window (per-IP rate-limited); a signed pinned peer gets its pinned tier's window; a present-but-invalid signature answers 401. " +
+      "Public events of the last 24 hours, in the order of each source, the same for every reader and rate-limited per client address. Handle a trailing `gap` by resetting journal state before saving the cursor. An `exit` removes a record from this filter only. " +
       "Responses (200 and 304) are RFC-9421-signed and request-bound, carrying an `ETag` derived from the frontier and the page contents. " +
       "When settled entries exist strictly after `after` prior to the served floor, the 200 page sets `beyondWindow: true` and includes `archive` (the static archive manifest with per-class file SHA-256 hashes) if a complete archive has been built.",
-    security: OPTIONAL_PEER_SECURITY,
+    security: PUBLIC_SECURITY,
     parameters: [
       ...OUTBOX_QUERY_PARAMETERS,
       {
@@ -373,11 +364,6 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
         description: "Malformed or unknown query parameter (fail-closed)",
         mediaTypes: JSON_MEDIA,
       },
-      "401": {
-        description: `Present RFC 9421 signature failed verification or named an unpinned key (\`${FEDERATION_REASON_HEADER}\`)`,
-        mediaTypes: JSON_MEDIA,
-      },
-      "403": PEER_BLOCKED_OR_MTLS_403,
       "404": DISABLED_404,
       "429": {
         description: `Outbox rate limit exceeded (\`Retry-After\`, \`${FEDERATION_REASON_HEADER}: rate-limited\`)`,

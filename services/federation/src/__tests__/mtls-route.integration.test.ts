@@ -93,13 +93,12 @@ const rejectedCertificates = [
   { cert: "bad-fp", reason: "mtls-fingerprint-mismatch" },
 ];
 
-describe.each([
-  ["GET", "/peer/outbox"],
-  ["POST", "/peer/products"],
-] as const)("%s %s — proxy-aware mTLS", (method, path) => {
+describe("POST /peer/products — the optional mTLS gate under RFC 9421 signing", () => {
+  const method = "POST";
+  const path = "/peer/products";
   /** The route's request as `peer` signs it. */
   const ask = (peer: InstanceKey, subscriber: string) =>
-    signed(peer, method, path, method === "POST" ? productsRequest(subscriber) : undefined);
+    signed(peer, method, path, productsRequest(subscriber));
 
   it("accepts a validly-signed mtlsRequired peer presenting an authorized, pinned cert", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });

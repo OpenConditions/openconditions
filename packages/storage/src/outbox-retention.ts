@@ -1,35 +1,37 @@
 /**
- * The events are written whichever services run, so the ingest service prunes them. Pull subscribers keep their cursors locally and the publisher tracks only push cursors, so it prunes the journal by age. Tier 0 can read 24 hours, Tier 1 can read 30 days and Tier 2 can have a longer governance window. The static GeoParquet archive serves older history.
+ * The events are written whichever services run, so the ingest service prunes
+ * them, by age alone: who reads them keeps its own place. A peer is served the
+ * events of the last 30 days under a grant, and anyone the last day of the public
+ * outbox. The static GeoParquet archive serves older history.
  *
- * Keep at least 37 days, even if the caller requests less. The extra seven days protect readers mid-page and keep the rows that `lastPreFloorEntry` in `services/federation/src/outbox-window.ts` needs to detect a stale cursor. Pruning at the 30-day boundary would hide that gap from a Tier 1 peer and suppress the `beyondWindow` archive redirect.
+ * Keep at least 37 days, even if the caller requests less. The extra seven days
+ * protect readers in the middle of a page and keep the rows that
+ * `lastPreFloorEntry` in `services/federation/src/outbox-window.ts` needs to
+ * see that a cursor is stale.
  *
- * The time floor is `now - max(retentionSec, DEFAULT_OUTBOX_RETENTION_SEC, governanceWindowSec ?? 0)`. Without an archive high-water mark, pruning deletes every row whose `created_at` is strictly before that floor. What peers are told of erasures under their grants is kept longer and by itself: as long as a grant that stood when a record was erased may still be answered.
+ * Without an archive high-water mark, pruning deletes every row whose
+ * `created_at` is strictly before that floor. What peers are told of erasures
+ * under their grants is kept longer and by itself: as long as a grant that stood
+ * when a record was erased may still be answered.
  */
 import { ERASURE_TOLD_SEC } from "@openconditions/core/server";
 import type postgres from "postgres";
 
 /**
- * The Tier-1 (peered) live-serve window in seconds — 30 days. The retention
- * floor can never dip below this: an entry a Tier-1/2 peer could still pull live
- * must never be pruned. Mirrors the federation service's
- * `OUTBOX_WINDOW_TIER_1_SEC`, the widest non-governance serve window; kept
- * here because this package is the lower layer and cannot depend on the service.
+ * How long a peer is served events under a grant: 30 days. What could still be
+ * asked for is never pruned. The federation service offers this window
+ * (`offerOf`); it is kept here because this package is the lower layer.
  */
-export const OUTBOX_RETENTION_TIER1_FLOOR_SEC = 2_592_000;
+export const EVENTS_SERVED_SEC = 2_592_000;
 
 /**
- * Safety margin added on top of the widest serve window for the DEFAULT
- * retention (7 days), so a reader at the very edge of the window is
+ * Safety margin added on top of that window (7 days), so a reader at the very edge of the window is
  * never cut off between the serve boundary and the prune cutoff.
  */
 export const OUTBOX_RETENTION_SAFETY_MARGIN_SEC = 604_800;
 
-/**
- * Default retention when no `retentionSec` is given: the widest serve window
- * (Tier-1, 30 days) plus the safety margin (7 days) = 37 days.
- */
-export const DEFAULT_OUTBOX_RETENTION_SEC =
-  OUTBOX_RETENTION_TIER1_FLOOR_SEC + OUTBOX_RETENTION_SAFETY_MARGIN_SEC;
+/** Retention when no `retentionSec` is given: 37 days. */
+export const DEFAULT_OUTBOX_RETENTION_SEC = EVENTS_SERVED_SEC + OUTBOX_RETENTION_SAFETY_MARGIN_SEC;
 
 /**
  * Rows per statement. A pool commits each batch separately and releases locks between deletes.
@@ -38,20 +40,13 @@ export const DEFAULT_OUTBOX_PRUNE_BATCH_SIZE = 10_000;
 
 export interface PruneOutboxOptions {
   /**
-   * Requested retention in seconds. Clamped UP to the Tier-1 floor PLUS the
-   * safety margin ({@link DEFAULT_OUTBOX_RETENTION_SEC}, applied unconditionally)
-   * and to any governance window; defaults to the same value. A non-finite value
-   * falls back to the default.
+   * Requested retention in seconds, never less than
+   * {@link DEFAULT_OUTBOX_RETENTION_SEC}, which is also the default. A non-finite
+   * value falls back to it.
    */
   retentionSec?: number;
   /** The evaluation instant (ISO 8601). */
   now: string;
-  /**
-   * A Tier-2 governance retention window in seconds. When it exceeds the Tier-1
-   * floor and the requested retention, it widens the floor (a governance anchor
-   * keeps at least as much history as it serves). A non-finite value is ignored.
-   */
-  governanceWindowSec?: number;
   /**
    * The newest `created_at` (ISO 8601) durably captured by the archive. If supplied, prune only before the earlier of this instant and the time floor. An invalid instant aborts the prune.
    */
@@ -69,21 +64,15 @@ export interface PruneOutboxResult {
   floorIso: string;
 }
 
-/** The requested retention clamped up to the Tier-1 floor PLUS the safety margin
- *  (applied unconditionally, so the archive redirect's pre-floor rows always
- *  survive) and any governance window; a non-finite requested value falls back
- *  to the default. */
-function resolveFloorSec(retentionSec: number | undefined, governanceWindowSec: number): number {
-  const requested =
-    retentionSec !== undefined && Number.isFinite(retentionSec)
-      ? retentionSec
-      : DEFAULT_OUTBOX_RETENTION_SEC;
-  const governance = Number.isFinite(governanceWindowSec) ? governanceWindowSec : 0;
-  return Math.max(requested, DEFAULT_OUTBOX_RETENTION_SEC, governance);
-}
+/** The requested retention, never less than the default, whose margin keeps what shows a stale cursor. */
+const resolveFloorSec = (retentionSec: number | undefined): number =>
+  Math.max(
+    retentionSec !== undefined && Number.isFinite(retentionSec) ? retentionSec : 0,
+    DEFAULT_OUTBOX_RETENTION_SEC,
+  );
 
 /**
- * Prunes journal rows older than the tier-time floor, honouring the
+ * Prunes journal rows older than the floor, honouring the
  * archive-coverage guard. Idempotent — a second run at the same `now` deletes
  * nothing. Returns the number deleted and the computed floor (the retention
  * boundary, not the archive-adjusted effective cutoff).
@@ -97,7 +86,7 @@ export async function pruneOutbox(
   sql: postgres.Sql,
   opts: PruneOutboxOptions,
 ): Promise<PruneOutboxResult> {
-  const floorSec = resolveFloorSec(opts.retentionSec, opts.governanceWindowSec ?? 0);
+  const floorSec = resolveFloorSec(opts.retentionSec);
   const nowMs = Date.parse(opts.now);
   const floorMs = nowMs - floorSec * 1000;
   const floorIso = new Date(floorMs).toISOString();

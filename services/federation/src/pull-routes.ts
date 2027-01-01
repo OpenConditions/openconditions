@@ -37,8 +37,8 @@ import {
   readProducts,
   requestGrants,
 } from "@openconditions/federation";
+import { EVENTS_SERVED_SEC } from "@openconditions/storage";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { outboxWindowForTier } from "./outbox-window.js";
 import type { PageLane } from "./page-lane.js";
 import { requirePeer, respondIfBlocked, withinRate } from "./peer-request.js";
 import { type SignedReadContext, sendSigned } from "./signed-read.js";
@@ -67,7 +67,7 @@ export function offerOf(
     ? undefined
     : {
         ...peer.offer,
-        eventWindowSec: outboxWindowForTier(peer.trustTier).maxAgeSec,
+        eventWindowSec: peer.trustTier === 0 ? 86_400 : EVENTS_SERVED_SEC,
         ...(budget === undefined ? {} : { budget: { pages: budget.read, walks: budget.walk } }),
       };
 }
@@ -130,7 +130,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
     }
     const costs = alsoCosts?.(message);
     if (costs !== undefined && !(await withinRate(ctx, peerId, costs, reply))) return null;
-    const { valid } = await publicationPermit(ctx.sql, () => ctx.peers.find(peerId), "pull");
+    const { valid } = await publicationPermit(ctx.sql, () => ctx.peers.find(peerId));
     return { peer, message, valid };
   }
 

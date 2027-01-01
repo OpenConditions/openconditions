@@ -1,10 +1,9 @@
 /**
  * Fastify app for the federation service — the HTTP face of the instance's
  * federated identity: the discovery surface (Actor document + declared peers
- * under /.well-known/openconditions/), the public events
- * (GET /peer/outbox — the RFC-9421-signed, monotonic-cursor read over the
- * append-only federation outbox journal), and what peers pull under their
- * grants (pull-routes.ts).
+ * under /.well-known/openconditions/), the public events (GET /peer/outbox —
+ * the RFC-9421-signed, monotonic-cursor read over the append-only federation
+ * outbox journal), and what peers pull under their grants (pull-routes.ts).
  * Exported as build() so tests can fastify.inject; only main.ts listens.
  */
 
@@ -36,7 +35,6 @@ import {
   publicationPermit,
   type RateLimiter,
   readJournalLag,
-  recordPeerFailure,
   reserveDelivery,
   signingKeyOf,
   signMessage,
@@ -56,7 +54,7 @@ import { OutboxQueryError, parseOutboxQuery } from "./outbox-query.js";
 import { readOutboxWindow } from "./outbox-window.js";
 import { ANONYMOUS, PageLane } from "./page-lane.js";
 import { PeerBook } from "./peer-book.js";
-import { headerStrings, optionalPeer, proxyMtlsContext, respondIfBlocked } from "./peer-request.js";
+import { headerStrings, proxyMtlsContext } from "./peer-request.js";
 import { offerOf, PULL_ROUTES, registerPullRoutes } from "./pull-routes.js";
 import { warnWithheld } from "./withheld.js";
 
@@ -212,8 +210,8 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     return reply.send({ peers: listed });
   });
 
-  // One NonceStore guards replay across every signed peer request (the
-  // optionally-authenticated outbox and the pull), before a restart and after it, and in every process of this instance.
+  // One NonceStore guards replay across every signed peer request, before a
+  // restart and after it, and in every process of this instance.
   const peerAuth = {
     sql,
     now,
@@ -223,10 +221,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
   };
 
-  // One rate limiter shared by the pull and the outbox so a peer's
-  // sustained-overrun tier downgrade is consistent across the transport
-  // surfaces. In-memory = single-instance; a multi-replica deployment would
-  // back it with Redis.
+  // One rate limiter for what peers pull and for anonymous readers of the
+  // outbox. In-memory = single-instance; a multi-replica deployment would back
+  // it with Redis.
   const rateLimiter = options.rateLimiter ?? createInMemoryRateLimiter();
 
   // One lane for every page anyone reads, whichever route it is for.
@@ -234,25 +231,12 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
   let warnedUntrustedProxy = false;
   app.get(OUTBOX_PATH, async (req, reply) => {
-    // The public outbox is OPTIONALLY authenticated: an unsigned request is the
-    // public Tier-0 snapshot (last 24h); a signed pinned peer gets its own tier's
-    // window. The tier is the PINNED record's, never a client field — an unsigned
-    // caller cannot widen its window, so paging the outbox from 0.0 cannot
-    // exfiltrate history past the floor.
-    const auth = await optionalPeer(peerAuth, req, reply);
-    if (auth.rejected) return reply;
-    // A blocked authenticated peer is refused the outbox too (transport control).
-    if (auth.peerId !== null && (await respondIfBlocked(sql, auth.peerId, reply))) {
-      return reply;
-    }
-    const { peerId } = auth;
-    const tier = peerId === null ? 0 : (peers.find(peerId)?.trustTier ?? 0);
-
+    // The public outbox is one page for everyone, whoever signs the request:
+    // the last day, and nobody's name or key makes it more or less.
     // Behind a reverse proxy that is not named as trusted, every anonymous
     // reader arrives from the proxy's address and shares one budget, which a
     // single reader can use up. Said once, since the operator has to fix it.
     if (
-      auth.peerId === null &&
       proxies === undefined &&
       !warnedUntrustedProxy &&
       req.headers["x-forwarded-for"] !== undefined
@@ -265,16 +249,10 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       );
     }
 
-    // Metered before any journal read, the 304 included, with the pages a peer
-    // pulls; an anonymous reader gets the tier-0 budget per client address.
-    const rate = rateLimiter.check(
-      auth.peerId ?? anonymousRateKey(req.ip),
-      "read",
-      tier,
-      Date.parse(now()),
-    );
+    // Metered before any journal read, the 304 included, at the tier-0 budget
+    // per client address.
+    const rate = rateLimiter.check(anonymousRateKey(req.ip), "read", 0, Date.parse(now()));
     if (!rate.ok) {
-      if (auth.peerId !== null) await recordPeerFailure(sql, auth.peerId, "rate", now());
       return reply
         .status(429)
         .header("Retry-After", String(rate.retryAfterSec ?? 60))
@@ -307,24 +285,17 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // frontier (highWaterMark) — one consistent snapshot, so the ETag height can
     // never lag the body it labels. Hash the exact bytes signed below because
     // age filters can change the page without moving its frontier.
-    // `limit` and the requester's tier are folded
-    // into the ETag: a different page size or window is a different
-    // representation, not a false 304. The page is the tier-bounded live tail;
-    // an after-cursor before the floor is pointed to the static archive.
-    const { valid, ...offer } = await publicationPermit(
-      sql,
-      peerId === null ? undefined : () => peers.find(peerId),
-    );
+    // `limit` is folded into the ETag: a different page size is a different
+    // representation, not a false 304. An after-cursor before the floor is
+    // pointed to the static archive.
+    const { valid, observeSource } = await publicationPermit(sql);
     const retry = () =>
       reply.status(503).header("Retry-After", "1").send({ error: "publication changed, retry" });
-    if (peerId !== null && peers.find(peerId)?.trustTier !== tier) return retry();
-    const archive =
-      offer.offeredSources === undefined ? await loadArchive(sql, archiveUrl) : undefined;
-    const read = await lane.run(auth.peerId ?? ANONYMOUS, () =>
+    const archive = await loadArchive(sql, archiveUrl);
+    const read = await lane.run(ANONYMOUS, () =>
       readOutboxWindow(sql, {
         ...parsed,
-        ...offer,
-        tier,
+        observeSource,
         limit,
         partOf,
         ...(archive === undefined ? {} : { archive }),
@@ -346,7 +317,6 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       parsed.after,
       limit,
       parsed.filter,
-      tier,
       archive?.builtAt,
       body,
     );

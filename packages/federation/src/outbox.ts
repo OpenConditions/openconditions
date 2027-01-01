@@ -112,9 +112,6 @@ export interface OutboxQuery {
    *  (e.g. a prior page's `highWaterMark` replayed straight back). */
   after?: OutboxCursor | string;
   filter?: RecordFilter;
-  offeredSources?: readonly string[];
-  /** Latest narrowing of this peer's journal offer, at (resetXid, 0). */
-  resetXid?: string;
   /** Bind the publication permit to the source state used for this page. */
   observeSource?: (source: PublishedSource) => void;
   /**
@@ -122,7 +119,7 @@ export interface OutboxQuery {
    * `>=` this instant are scanned — composed as an ADDITIONAL `WHERE` alongside
    * the composite cursor and the xmin fence, so gap-freeness within the floor is
    * preserved (pre-floor entries are simply never scanned, never counted against
-   * the limit). Set by the tier that reads.
+   * the limit).
    */
   minCreatedAt?: string;
   /** Page size; default {@link OUTBOX_DEFAULT_LIMIT}, capped at {@link OUTBOX_MAX_LIMIT}. */
@@ -399,19 +396,8 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   const now = q.now ?? new Date().toISOString();
 
   const journal = await readCursorStanding(sql, after);
-  // An offer withdrawal has its own cursor, before any positive sequence
-  // number at that fence. It must not pass an unsettled writer either.
-  const reset =
-    q.resetXid && BigInt(q.resetXid) > BigInt(after.txid)
-      ? { txid: q.resetXid, seq: 0 }
-      : undefined;
-  const beforeReset = reset ? sql`AND o.txid < ${reset.txid}::xid8` : sql``;
-  // Check before the row scan. An older writer that commits during the
-  // scan must not make a reset look safe after its rows were missed.
-  const settledReset = reset && !(await readCursorStanding(sql, reset)).cursorAhead;
-
-  // The floor of the tier that reads: only entries at or after this instant are
-  // scanned. Composed with the cursor + fence, so within-floor gap-freeness holds.
+  // Only entries at or after this instant are scanned. Composed with the cursor
+  // + fence, so within-floor gap-freeness holds.
   const floorClause =
     q.minCreatedAt !== undefined ? sql`AND o.created_at >= ${q.minCreatedAt}::timestamptz` : sql``;
 
@@ -422,19 +408,12 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     FROM conditions.federation_outbox o
     WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
-      ${beforeReset}
       ${floorClause}
     ORDER BY o.txid ASC, o.seq ASC
     LIMIT ${limit}`;
 
-  // Advance over excluded traffic without looking at its bodies or resetting
-  // the subscription. Actual losses of an offer are signalled separately.
-  const offered = q.offeredSources && new Set(q.offeredSources);
-  const eligible = offered ? rows.filter((row) => offered.has(row.source_id)) : rows;
-  const sources = await loadPublishedSources(sql, [
-    ...new Set(eligible.map((row) => row.source_id)),
-  ]);
-  const waiting = eligible.filter((row) => {
+  const sources = await loadPublishedSources(sql, [...new Set(rows.map((row) => row.source_id))]);
+  const waiting = rows.filter((row) => {
     const source = sources.get(row.source_id);
     return source && mayPublish(row, source) && maySend(row, q);
   });
@@ -460,10 +439,7 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   let gap: OutboxPage["gap"];
   for (const row of rows) {
     const source = sources.get(row.source_id);
-    const entry =
-      offered && !offered.has(row.source_id)
-        ? undefined
-        : projectEntry(row, source, await snapshotOf(row), q, now);
+    const entry = projectEntry(row, source, await snapshotOf(row), q, now);
     // End at the reset itself. Even a filtered miss after it would change
     // the reset cursor on retry without a new withdrawal.
     if (gap && entry !== gap.reason) {
@@ -492,14 +468,6 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     }
     frontier = { txid: row.txid, seq: Number(row.seq) };
   }
-  if (reset && settledReset && !cut && rows.length < limit) {
-    if (!gap) {
-      gap = { reason: "restricted", reset: true };
-      frontier = reset;
-    }
-    // The scan stopped before the reset. There can be newer entries behind it.
-    cut = true;
-  }
   const highWaterMark = encodeOutboxCursor(frontier);
 
   const page: OutboxRead = {
@@ -521,21 +489,19 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
 
 /**
  * The strong ETag for a page. Supply the serialized response body for
- * conditional requests: a record can age out of the filter without moving
- * the frontier. The height is the fenced page's own composite frontier
- * ({@link OutboxPage.highWaterMark}, the encoded `(txid, seq)`) — deriving it
+ * conditional requests: a record can age out of the filter without moving the
+ * frontier. The height is the fenced page's own composite frontier
+ * ({@link OutboxPage.highWaterMark}, the encoded `(txid, seq)`): deriving it
  * from the same query that built the body makes the ETag and the body one
  * consistent snapshot (a row landing between two queries cannot make the body
- * outrun the ETag height). It advances exactly when this representation's
- * stable content changes; the composite `after`, `limit`, and the filter are
- * all folded in so two requests that differ in any of them never share a strong
- * ETag (a different `limit` is a different representation, not a false 304). The
- * requester's tier is folded in too: an anonymous (Tier-0) and an authenticated
- * (Tier-1/2) request see a different time-floored window at the same cursor and
- * must never collide on one ETag. So is the night of the archive a page names,
- * which moves the floor and the archive the page states, and the journal's
- * epoch: an empty page of a new epoch at the same cursor is a different
- * representation, and a conditional request must not get a 304 for it.
+ * outrun the ETag height). It advances exactly when this representation's stable content
+ * changes; the composite `after`, `limit`, and the filter are all folded in so
+ * two requests that differ in any of them never share a strong ETag (a
+ * different `limit` is a different representation, not a false 304). So is the
+ * night of the archive a page names, which moves the floor and the archive the
+ * page states, and the journal's epoch: an empty page of a new epoch at the
+ * same cursor is a different representation, and a conditional request must not
+ * get a 304 for it.
  */
 export function outboxEtag(
   height: string,
@@ -543,7 +509,6 @@ export function outboxEtag(
   after: OutboxCursor,
   limit: number,
   filter: RecordFilter | undefined,
-  tier?: 0 | 1 | 2,
   archiveBuiltAt?: string,
   body?: Uint8Array,
 ): string {
@@ -553,7 +518,6 @@ export function outboxEtag(
       after: encodeOutboxCursor(after),
       limit,
       filter: filter ?? null,
-      tier: tier ?? null,
       archive: archiveBuiltAt ?? null,
     }),
   );

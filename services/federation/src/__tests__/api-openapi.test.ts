@@ -90,7 +90,7 @@ describe("federation OpenAPI document", () => {
     expect(new Set(opIds).size).toBe(opIds.length);
   });
 
-  it("separates public discovery, optional-auth outbox and required RFC-9421/mTLS peer routes", () => {
+  it("separates what is public from the RFC-9421/mTLS peer routes", () => {
     const doc = openApiDocument();
 
     for (const path of [
@@ -98,15 +98,10 @@ describe("federation OpenAPI document", () => {
       "/status/journal",
       ACTOR_WELL_KNOWN_PATH,
       PEERS_WELL_KNOWN_PATH,
+      "/peer/outbox",
     ]) {
       expect(getOperation(doc, "GET", path).security, `GET ${path}`).toEqual([{}]);
     }
-
-    expect(getOperation(doc, "GET", "/peer/outbox").security).toEqual([
-      {},
-      { httpSignature: [] },
-      { httpSignature: [], peerMtls: [] },
-    ]);
 
     for (const [method, path] of [
       ["POST", "/peer/products"],

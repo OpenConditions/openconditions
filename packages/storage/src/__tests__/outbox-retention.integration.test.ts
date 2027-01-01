@@ -4,7 +4,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_OUTBOX_RETENTION_SEC,
-  OUTBOX_RETENTION_TIER1_FLOOR_SEC,
+  EVENTS_SERVED_SEC,
   pruneOutbox,
 } from "../outbox-retention.js";
 
@@ -61,7 +61,7 @@ beforeEach(async () => {
   versions.clear();
 });
 
-describe("pruneOutbox — the tier-time-floor retention bound", () => {
+describe("pruneOutbox — how long the journal is kept", () => {
   it("deletes only rows older than the computed floor, returns count + floorIso", async () => {
     await seedEntry("recent-10d", daysAgo(10));
     await seedEntry("edge-36d", daysAgo(36));
@@ -72,7 +72,7 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
 
     // Default floor = Tier-1 (30d) + 7d safety margin = 37 days.
     const floorSec = DEFAULT_OUTBOX_RETENTION_SEC;
-    expect(floorSec).toBe(OUTBOX_RETENTION_TIER1_FLOOR_SEC + 7 * DAY_SEC);
+    expect(floorSec).toBe(EVENTS_SERVED_SEC + 7 * DAY_SEC);
     expect(result.floorIso).toBe(new Date(NOW_MS - floorSec * 1000).toISOString());
     expect(result.deleted).toBe(2);
     expect(await survivingRecordIds()).toEqual(["recent-10d", "edge-36d"]);
@@ -109,19 +109,18 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
     expect(await survivingRecordIds()).toEqual(["recent-5d"]);
   }, 30_000);
 
-  it("never lets the floor fall below the Tier-1 window plus safety margin even with a tiny retentionSec", async () => {
+  it("never lets the floor fall below the window peers are served plus the safety margin even with a tiny retentionSec", async () => {
     await seedEntry("twenty-20d", daysAgo(20));
     await seedEntry("forty-40d", daysAgo(40));
 
     const result = await pruneOutbox(sql, { now: NOW, retentionSec: DAY_SEC });
 
-    // max(1d, 30d + 7d margin, 0) = 37d, applied UNCONDITIONALLY — the margin is
+    // max(1d, 30d + 7d margin) = 37d, applied UNCONDITIONALLY — the margin is
     // never dropped, so the archive-redirect's pre-window rows always survive.
     expect(result.floorIso).toBe(
       new Date(NOW_MS - DEFAULT_OUTBOX_RETENTION_SEC * 1000).toISOString(),
     );
-    // The bare Tier-1 floor (30d) still holds strictly below the effective floor.
-    expect(DEFAULT_OUTBOX_RETENTION_SEC).toBeGreaterThan(OUTBOX_RETENTION_TIER1_FLOOR_SEC);
+    expect(DEFAULT_OUTBOX_RETENTION_SEC).toBeGreaterThan(EVENTS_SERVED_SEC);
     expect(result.deleted).toBe(1);
     expect(await survivingRecordIds()).toEqual(["twenty-20d"]);
   }, 30_000);
@@ -154,22 +153,6 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
 
     // Nothing was deleted — the throw happened before the DELETE.
     expect(await survivingRecordIds()).toEqual(["old-60d"]);
-  }, 30_000);
-
-  it("widens the floor to a governance window that exceeds Tier-1", async () => {
-    await seedEntry("forty-40d", daysAgo(40));
-    await seedEntry("seventy-70d", daysAgo(70));
-
-    // governanceWindowSec = 60 days > Tier-1 30d and > default; floor = 60d.
-    const result = await pruneOutbox(sql, {
-      now: NOW,
-      retentionSec: DAY_SEC,
-      governanceWindowSec: 60 * DAY_SEC,
-    });
-
-    expect(result.floorIso).toBe(new Date(NOW_MS - 60 * DAY_SEC * 1000).toISOString());
-    expect(result.deleted).toBe(1);
-    expect(await survivingRecordIds()).toEqual(["forty-40d"]);
   }, 30_000);
 
   it("archive-coverage guard: never prunes past what the archive has captured", async () => {

@@ -224,9 +224,9 @@ describe("the subscriber filter on records", () => {
 
   it("keeps ETag filter keys canonical while preserving the order of array values", () => {
     const tag = (kinds: string[]) =>
-      outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, { maxAgeSec: 60, kinds }, 1);
-    expect(tag(["incident", "closure"])).toBe('"1000.1-3011e2ff206467cb"');
-    expect(tag(["closure", "incident"])).toBe('"1000.1-971621e9b8cf767c"');
+      outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, { maxAgeSec: 60, kinds });
+    expect(tag(["incident", "closure"])).toBe('"1000.1-8fcf24ebee17fc2f"');
+    expect(tag(["closure", "incident"])).toBe('"1000.1-e1d9509ac3923e29"');
   });
 
   it("changes the ETag when the only situation ages out at the same scanned cursor", () => {
@@ -235,7 +235,7 @@ describe("the subscriber filter on records", () => {
       const orderedItems = applyRecordFilter([entries[0]!], filter, now);
       expect(orderedItems).toHaveLength(count);
       const body = Buffer.from(JSON.stringify({ highWaterMark: "1000.1", orderedItems }));
-      return outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, filter, 1, undefined, body);
+      return outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, filter, undefined, body);
     };
     const before = tag("2026-10-01T11:00:59Z", 1);
     const after = tag("2026-10-01T11:01:01Z", 0);

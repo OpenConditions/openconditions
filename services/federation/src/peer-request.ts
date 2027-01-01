@@ -1,9 +1,9 @@
 /**
  * Shared request-authentication helper for the authenticated peer surface:
- * RFC-9421 verification via the pinned
- * peers registry, with the signed `@target-uri` reconstructed from the
- * instance's CONFIGURED baseUrl (not the request Host), so a peer signs the
- * logical actor URL and the check is independent of proxies/loopback sockets.
+ * RFC-9421 verification via the pinned peers registry, with the signed
+ * `@target-uri` reconstructed from the instance's CONFIGURED baseUrl (not the
+ * request Host), so a peer signs the logical actor URL and the check is
+ * independent of proxies/loopback sockets.
  */
 import type { BlockList } from "node:net";
 import type { TLSSocket } from "node:tls";
@@ -97,7 +97,7 @@ export function proxyMtlsContext(header: string, proxies?: BlockList) {
  * Enforces the operator federation block list. When `peerId` is blocked, sends a
  * 403 and returns true (the route returns immediately). A block is a TRANSPORT
  * control — it stops future requests and never re-judges the peer's already-
- * received events. Never called for an anonymous (null) caller.
+ * received events.
  */
 export async function respondIfBlocked(
   sql: postgres.Sql,
@@ -141,23 +141,13 @@ export function headerStrings(headers: NodeJS.Dict<string | string[]>): Record<s
 
 /**
  * What a failed check says of the health of the peer whose pinned key the
- * message names; null when it says nothing of it, as an expired one. A
- * TRANSPORT signal only, never event truth.
+ * message names. Every other check comes before the key is looked up, or says
+ * nothing of the peer. A TRANSPORT signal only, never event truth.
  */
-function healthFailureFor(reason: FederationFailureReason): PeerHealthFailure | null {
-  switch (reason) {
-    case "replayed":
-      return "replay";
-    case "bad-signature":
-    case "bad-digest":
-    case "ambiguous-signature":
-    case "insufficient-coverage":
-    case "tag-mismatch":
-      return "signature";
-    default:
-      return null;
-  }
-}
+const HEALTH_FAILURES: Partial<Record<FederationFailureReason, PeerHealthFailure>> = {
+  "bad-signature": "signature",
+  replayed: "replay",
+};
 
 /** Authenticates the request; on failure sends the 401 and returns null. The
  *  caller returns immediately when this yields null. */
@@ -180,8 +170,8 @@ export async function requirePeer(
   const peer = auth.ok ? ctx.peers.find(auth.peerId) : undefined;
   if (!auth.ok || !peer?.pinnedKeys.includes(auth.keyId)) {
     const reason = auth.ok ? "unknown-key" : auth.reason;
-    const failure = healthFailureFor(reason);
-    if (failure !== null && !auth.ok && auth.peerId) {
+    const failure = HEALTH_FAILURES[reason];
+    if (failure !== undefined && !auth.ok && auth.peerId) {
       // Health accounting is best-effort; never let it fail the request.
       await recordPeerFailure(ctx.sql, auth.peerId, failure, ctx.now()).catch(() => undefined);
     }
@@ -206,25 +196,4 @@ export async function requirePeer(
     return null;
   }
   return auth.peerId;
-}
-
-/**
- * Optionally authenticates a request. An UNSIGNED request yields
- * `{ peerId: null }` (anonymous — the caller applies the public/Tier-0 policy);
- * a validly-signed pinned peer yields its `peerId`; a present-but-INVALID
- * signature is a hard 401 (returns `{ rejected: true }` after sending, so a
- * peer that clearly intended to authenticate is never silently downgraded).
- */
-export async function optionalPeer(
-  ctx: PeerRequestContext,
-  req: FastifyRequest,
-  reply: FastifyReply,
-  body?: Uint8Array,
-): Promise<{ peerId: string | null; rejected: boolean }> {
-  const signed =
-    req.headers["signature"] !== undefined || req.headers["signature-input"] !== undefined;
-  if (!signed) return { peerId: null, rejected: false };
-  const peerId = await requirePeer(ctx, req, reply, body);
-  if (peerId === null) return { peerId: null, rejected: true };
-  return { peerId, rejected: false };
 }
