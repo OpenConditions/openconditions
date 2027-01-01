@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { feedToSourceDescriptor } from "../feeds.js";
+import { situationDrafts } from "../situation/assemble.js";
 import { parseTrafikverket } from "../trafikverket.js";
 import type { SourceDescriptor } from "../types.js";
 import { expectBoundedDecode } from "./helpers/bounded-node.js";
@@ -200,6 +201,31 @@ describe("parseTrafikverket", () => {
       });
       expect(speed.type).toBe("speed_restriction");
       expect(one({ MessageType: "Restriktion", Geometry: at("POINT (17 59)") }).type).toBe("other");
+    });
+
+    it("states what a TemporaryLimit limits, and carries one it cannot read", () => {
+      const effects = (TemporaryLimit: string) => {
+        const deviation = { Id: "d", MessageType: "Restriktion", TemporaryLimit };
+        const situations = [
+          { Id: "s", Deviation: [{ ...deviation, Geometry: at("POINT (17 59)") }] },
+        ];
+        const [draft] = situationDrafts(parseTrafikverket(body(situations), SRC), { source: SRC });
+        return draft!["effects"];
+      };
+      const limit = (dimension: string, value: number, unit: string) => [
+        { kind: "dimension_limit", dimension, value: { value, unit } },
+      ];
+      expect(effects("bruttovikt 8 ton")).toMatchObject(limit("gross_weight", 8000, "kg"));
+      expect(effects("axeltryck 11,5 ton")).toMatchObject(limit("axle_load", 11_500, "kg"));
+      expect(effects("bredd 3,5 m")).toMatchObject(limit("width", 3.5, "m"));
+      expect(effects("höjd 4.2 meter")).toMatchObject(limit("height", 4.2, "m"));
+      expect(effects("hastighet 50 km/h")).toMatchObject([
+        { kind: "speed_limit", limit: { value: 50, unit: "km/h" } },
+      ]);
+      for (const other of ["boggitryck 16 ton", "bärighetsklass 2", "bruttovikt enligt skylt"])
+        expect(effects(other), other).toMatchObject([
+          { kind: "unsupported", source: { tokens: { raw: { TemporaryLimit: other } } } },
+        ]);
     });
 
     it("drops the feed's excluded MessageTypes and keeps the rest of the situation", () => {

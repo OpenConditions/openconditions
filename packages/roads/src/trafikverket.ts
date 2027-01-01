@@ -79,6 +79,31 @@ function restrictionType(limit: string | undefined): RoadEventType {
   return "other";
 }
 
+/** What a `TemporaryLimit` limits, by the Swedish word it opens with. */
+const LIMITS: readonly [word: RegExp, type: string, unit: RegExp, symbol: string][] = [
+  [/^bruttovikt/i, "weight", /^ton$/i, "t"],
+  [/^axeltryck/i, "axle_load", /^ton$/i, "t"],
+  [/^bredd/i, "width", /^m(?:eter)?$/i, "m"],
+  [/^höjd/i, "height", /^m(?:eter)?$/i, "m"],
+  [/^längd/i, "length", /^m(?:eter)?$/i, "m"],
+];
+
+/**
+ * A `TemporaryLimit`, one line of text: a speed in km/h, or a weight or
+ * dimension in its unit. Anything else is carried as the publisher wrote it,
+ * which says there is a limit and lets nobody apply one it is not.
+ */
+function limitOf(limit: string | undefined): Pick<RoadEvent, "speedLimitKph" | "restrictions"> {
+  if (limit === undefined) return {};
+  const m = /^(\D*?)\s*(\d+(?:[.,]\d+)?)\s*([a-zåäö/]+)$/i.exec(limit);
+  const value = Number(m?.[2]?.replace(",", "."));
+  const unit = m?.[3] ?? "";
+  if (value > 0 && /^km\/h$/i.test(unit)) return { speedLimitKph: value };
+  const known = LIMITS.find(([word, , inUnit]) => word.test(m?.[1] ?? "") && inUnit.test(unit));
+  if (value > 0 && known) return { restrictions: [{ type: known[1], value, unit: known[3] }] };
+  return { restrictions: [{ type: "temporary_limit", raw: { TemporaryLimit: limit } }] };
+}
+
 function typeOf(rawType: string, dev: Deviation): RoadEventType {
   const lower = rawType.toLowerCase();
   if (lower === "restriktion") return restrictionType(dev.TemporaryLimit);
@@ -298,6 +323,7 @@ export function parseTrafikverket(
           geometry,
           roads: roadLabel ? [{ name: roadLabel, ...(roadNumber ? { ref: roadNumber } : {}) }] : [],
           ...(dev.AffectedDirectionValue === "BothDirections" ? { direction: "both" } : {}),
+          ...limitOf(text(dev.TemporaryLimit)),
           headline: header ?? message ?? text(dev.MessageCode) ?? (rawType || type),
           description: message,
           validFrom: validityBound(dev.StartTime, "start", { timeZone: src.timeZone }) ?? null,

@@ -279,7 +279,40 @@
       "status": "suspended",
       "start": "2026-03-19T23:00:00.000Z"
     },
-    "effects": [],
+    "effects": [
+      {
+        "id": "SE_STA_TRISSID_1_9000003_D1/dimension_limit",
+        "sourceRecordRef": "SE_STA_TRISSID_1_9000003_D1",
+        "applicability": {
+          "kind": "all"
+        },
+        "compliance": "mandatory",
+        "normalization": "partial",
+        "issues": [
+          {
+            "code": "unsupported_operator",
+            "sourcePath": "restrictions[0]"
+          }
+        ],
+        "source": {
+          "path": "restrictions[0]",
+          "tokens": {
+            "type": "weight",
+            "value": 8,
+            "unit": "t"
+          }
+        },
+        "kind": "dimension_limit",
+        "v": 1,
+        "dimension": "gross_weight",
+        "value": {
+          "value": 8000,
+          "unit": "kg"
+        },
+        "operator": "lte",
+        "meaning": "maximum_permitted"
+      }
+    ],
     "details": {
       "kind": "restriction",
       "v": 1,
@@ -289,7 +322,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "3a4baccb35763fcc2a83b865f5507986d376baf56048d246ffdfe61cd6b37793"
+    "contentHash": "76e9738b860720c0dd5ffc8dc6c22da858b5a61804547204e9985b7f18edda46"
   },
   {
     "id": "oc:situation:se-trafikverket-situations-events:SE_STA_TRISSID_1_9000004",
