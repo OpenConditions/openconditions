@@ -567,7 +567,7 @@ const iso = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOS
 /**
  * One series over [from, to): its raw readings, oldest first, or its hourly
  * or daily rollups (see {@link seriesResolution}), a page at a time. A raw
- * page's cursor is the last reading's phenomenon start and issue time, a
+ * page's cursor includes start, issue time and retention class, a
  * rollup page's the last period's start. A fused row keeps no history, so it
  * is never a series here. A polled feed's raw reading of a change-only
  * property is valid until the next change of its series, the one in effect
@@ -630,15 +630,17 @@ export async function readSeries(
     return { status: "no_history", property: entry.code };
   }
   const now = q.now ?? new Date();
+  const cursor = q.cursor === undefined ? undefined : seriesCursor(q.cursor);
+  if (q.cursor !== undefined && (!cursor || (q.resolution && q.resolution !== cursor.resolution))) {
+    return { status: "no_such_page" };
+  }
+  // Pin the representation across pages, but re-evaluate retention at the current clock.
   const resolution = seriesResolution(entry, {
     from: q.from,
     now,
-    ...(q.resolution !== undefined ? { requested: q.resolution } : {}),
+    requested: cursor?.resolution ?? q.resolution,
   });
   if (resolution === undefined) return { status: "no_rollup", property: entry.code };
-  if (q.cursor !== undefined && !isSeriesCursor(q.cursor, resolution)) {
-    return { status: "no_such_page" };
-  }
   const found: SeriesFound = {
     status: "found",
     series: {
@@ -653,7 +655,6 @@ export async function readSeries(
   const from = q.from.toISOString();
   const to = q.to.toISOString();
   if (resolution === "raw") {
-    const [start, issued] = q.cursor === undefined ? [] : q.cursor.split("|");
     // A reading is served while it is inside the property's current raw
     // retention. Each reading stays in the partition of the class it was
     // written under, which drops it when that class's days are over, so after
@@ -675,6 +676,9 @@ export async function readSeries(
       (Rec & { payload_hashes: string[] | null; superseded_at: Date | string | null })[]
     >(
       `SELECT o.*, a.payload_hashes, receipt.provenance AS captured_provenance,
+              to_char(o.phenomenon_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_start,
+              CASE WHEN o.issued_at = '-infinity' THEN '-infinity'
+                ELSE to_char(o.issued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END AS cursor_issue,
               ${supersededAt} AS superseded_at
          FROM conditions.observation o
          LEFT JOIN conditions.source_poll_attempt a ON a.id = o.fetch_id
@@ -682,10 +686,19 @@ export async function readSeries(
            ON receipt.id = o.extra #>> '{provenance,creditReceiptId}' AND receipt.version = ${CONTRIBUTOR_RECEIPT_VERSION}
         WHERE o.series_id = $1 AND o.phenomenon_start >= $2 AND o.phenomenon_start < $3
           AND ($4::text IS NULL
-            OR (o.phenomenon_start, o.issued_at) > ($4::text::timestamptz, $5::text::timestamptz))
-        ORDER BY o.phenomenon_start, o.issued_at
-        LIMIT $6`,
-      [series.series_id, rawFrom, to, start ?? null, issued ?? null, q.limit + 1],
+            OR (o.phenomenon_start, o.issued_at, o.retention_days)
+              > ($4::text::timestamptz, $5::text::timestamptz, $6::smallint))
+        ORDER BY o.phenomenon_start, o.issued_at, o.retention_days
+        LIMIT $7`,
+      [
+        series.series_id,
+        rawFrom,
+        to,
+        cursor?.start ?? null,
+        cursor?.issue ?? null,
+        cursor?.days ?? null,
+        q.limit + 1,
+      ],
     );
     const page = rows.slice(0, q.limit);
     // A polled feed's change-only reading held until the next change; the
@@ -704,7 +717,7 @@ export async function readSeries(
     );
     const last = page.at(-1);
     if (rows.length > q.limit && last !== undefined) {
-      found.next = `${iso(last["phenomenon_start"])}|${issuedOf(last["issued_at"])}`;
+      found.next = `raw|${last["cursor_start"]}|${last["cursor_issue"]}|${last["retention_days"]}`;
     }
     return found;
   }
@@ -723,7 +736,7 @@ export async function readSeries(
             AND day_utc < ($3::timestamptz AT TIME ZONE 'UTC')
             AND ($4::timestamptz IS NULL OR day_utc > ($4::timestamptz AT TIME ZONE 'UTC'))
           ORDER BY day_utc LIMIT $5`,
-    [series.series_id, from, to, q.cursor ?? null, q.limit + 1],
+    [series.series_id, from, to, cursor?.start ?? null, q.limit + 1],
   );
   const page = rows.slice(0, q.limit);
   const ids = [
@@ -772,26 +785,44 @@ export async function readSeries(
     };
   });
   const lastRollup = found.rollups.at(-1);
-  if (rows.length > q.limit && lastRollup !== undefined) found.next = lastRollup.start;
+  if (rows.length > q.limit && lastRollup !== undefined)
+    found.next = `${resolution}|${lastRollup.start}`;
   return found;
 }
 
-/** An instant as a series page's cursor states it. */
-const isInstant = (value: string | undefined): boolean =>
-  value !== undefined &&
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
-  Number.isFinite(Date.parse(value));
-
-/** Whether `cursor` can be one a page of a series at `resolution` was given out with. */
-function isSeriesCursor(cursor: string, resolution: SeriesResolution): boolean {
-  if (resolution !== "raw") return isInstant(cursor);
-  const [start, issued, ...more] = cursor.split("|");
-  return isInstant(start) && (issued === "-infinity" || isInstant(issued)) && more.length === 0;
-}
-
-/** An issue time as a cursor part: `-infinity` for a reading that is not a forecast. */
-function issuedOf(v: unknown): string {
-  // The driver has no date for it: an invalid one, a number or the text, by how it parses.
-  const at = new Date(v as Date | string);
-  return Number.isFinite(at.getTime()) ? at.toISOString() : "-infinity";
+/** Keep database microseconds out of JS Date conversions when comparing raw page keys. */
+function seriesCursor(cursor: string):
+  | {
+      resolution: SeriesResolution;
+      start: string;
+      issue?: string;
+      days?: number;
+    }
+  | undefined {
+  const [resolution, start, issue, days, ...rest] = cursor.split("|");
+  const instant = (s: string | undefined, precision: number): s is string => {
+    if (
+      !s ||
+      s.length !== 21 + precision ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z$/.test(s) ||
+      s.startsWith("0000")
+    )
+      return false;
+    const millis = `${s.slice(0, 23)}Z`;
+    return Number.isFinite(Date.parse(millis)) && new Date(millis).toISOString() === millis;
+  };
+  if (resolution === "hourly" || resolution === "daily") {
+    return instant(start, 3) && issue === undefined ? { resolution, start } : undefined;
+  }
+  if (
+    resolution !== "raw" ||
+    !instant(start, 6) ||
+    !(issue === "-infinity" || instant(issue, 6)) ||
+    !days ||
+    !/^(0|[1-9]\d{0,4})$/.test(days) ||
+    Number(days) > 32767 ||
+    rest.length
+  )
+    return;
+  return { resolution, start, issue, days: Number(days) };
 }

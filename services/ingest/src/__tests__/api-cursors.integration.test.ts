@@ -1,17 +1,27 @@
+import { observationId } from "@openconditions/model";
+import { writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openApiDocument } from "../api/openapi.js";
 import { registerApiRoutes } from "../api/routes.js";
-import { facilitiesRegistry, NOW, STATION, writeFacilities } from "./helpers/facilities.js";
+import {
+  facilitiesRegistry,
+  goldenFacilities,
+  INSTANCE,
+  NOW,
+  STATION,
+  writeFacilities,
+} from "./helpers/facilities.js";
 
 let db: TestDatabase;
 const app = Fastify();
+let clock = new Date(NOW);
 
 beforeAll(async () => {
   db = await createTestDatabase();
   await writeFacilities(db.sql);
-  registerApiRoutes(app, db.sql, { registry: facilitiesRegistry, now: () => new Date(NOW) });
+  registerApiRoutes(app, db.sql, { registry: facilitiesRegistry, now: () => clock });
 }, 120_000);
 
 afterAll(async () => {
@@ -88,5 +98,49 @@ it("takes back every cursor it gives out", async () => {
       next = res.json().next;
     } while (next !== null && seen.length < 5);
     expect(new Set(seen.map((r) => (r as { id: string }).id)).size, url).toBe(seen.length);
+  }
+});
+
+it("continues a raw page past the automatic cutoff, respecting explicit choices and expiry", async () => {
+  const source = "es-minetur-fuel";
+  const price = goldenFacilities()
+    .get(source)!
+    .observations.find((r) => {
+      const subject = r["subject"] as Record<string, unknown>;
+      return subject["featureId"] === STATION && subject["componentKey"] === "e5";
+    })!;
+  const changed: Record<string, unknown> = {
+    ...price,
+    result: { ...(price["result"] as object), amount: "1.999" },
+    phenomenonTime: { instant: "2026-09-22T11:59:00Z" },
+  };
+  const id = observationId(source, changed as Parameters<typeof observationId>[1]);
+  const write = await writeSnapshot(
+    db.sql,
+    source,
+    { observations: [{ ...changed, id }] },
+    { now: NOW, instanceId: INSTANCE, registry: facilitiesRegistry, complete: false },
+  );
+  expect(write.observations.history).toBe(1);
+  const url = `/observations?${SERIES}&from=2026-08-23T12:00:00Z&to=${NOW}&limit=1`;
+  const first = await app.inject({ url });
+  expect(first.json()).toMatchObject({ resolution: "raw", next: expect.any(String) });
+  const resume = `${url}&cursor=${encodeURIComponent(first.json().next)}`;
+  try {
+    clock = new Date(Date.parse(NOW) + 1000);
+    for (const suffix of ["", "&resolution=raw"]) {
+      const page = await app.inject({ url: resume + suffix });
+      expect(page.statusCode).toBe(200);
+      expect(page.json()).toMatchObject({ resolution: "raw", records: [{ id }], next: null });
+    }
+    expect((await app.inject({ url: `${resume}&resolution=daily` })).statusCode).toBe(400);
+    clock = new Date("2026-10-22T12:00:00Z");
+    expect((await app.inject({ url: resume })).json()).toMatchObject({
+      resolution: "raw",
+      records: [],
+      next: null,
+    });
+  } finally {
+    clock = new Date(NOW);
   }
 });
