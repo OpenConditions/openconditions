@@ -35,6 +35,33 @@ it("distinguishes draining work after denial and lease expiry before cleanup", a
   );
 });
 
+it("names the work on past readings that was missed more than once, until it is done", async () => {
+  t = await testInstance();
+  const status = async () => {
+    const read = await t.operations.status();
+    const { overdue } = statusSchema.parse({
+      ...read,
+      decisions: read.decisions.map(shownDecision),
+    });
+    return { overdue, lines: statusLines(read).filter((line) => line.includes("overdue")) };
+  };
+  expect(await status()).toEqual({ overdue: undefined, lines: [] });
+  const closedUntil = (hoursAgo: number) => t.sql`
+    INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
+    VALUES ('hourly', date_trunc('hour', now(), 'UTC') - make_interval(hours => ${hoursAgo}))
+    ON CONFLICT (period) DO UPDATE SET finalized_before = excluded.finalized_before`;
+  await closedUntil(30);
+  const since = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 - 23 * 3_600_000);
+  expect(await status()).toEqual({
+    overdue: [{ work: "hourly_summaries", since: since.toISOString() }],
+    lines: [
+      `  overdue      past readings are not summarised by the hour, due since ${since.toISOString()}`,
+    ],
+  });
+  await closedUntil(6);
+  expect(await status()).toEqual({ overdue: undefined, lines: [] });
+});
+
 it("prefers an authorized cell over one still draining from an earlier approval", async () => {
   t = await testInstance();
   await t.approve(IRVE);

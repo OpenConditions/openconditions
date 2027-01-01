@@ -459,6 +459,12 @@ const waitLines = ({ approved, blocked, data }: InstanceStatus["feeds"][number])
     ? line("held", `${data.held.message.replace(/^held: /, "")}. ${WAITS[data.held.reason]}.`)
     : [];
 
+const OVERDUE: Record<NonNullable<InstanceStatus["overdue"]>[number]["work"], string> = {
+  hourly_summaries: "past readings are not summarised by the hour",
+  daily_summaries: "past readings are not summarised by the day",
+  expired_readings: "raw readings are kept beyond their day",
+};
+
 /** The instance's status: what is committed, what each process took up, what runs. */
 export function statusLines(status: InstanceStatus): string[] {
   const { release, previous, staged, image, trust } = status;
@@ -476,6 +482,9 @@ export function statusLines(status: InstanceStatus): string[] {
       trust && `${trust.current ? "current" : "outdated"} (until ${trust.currentUntil})`,
     ),
     ...recoveryLines(status),
+    ...(status.overdue ?? []).flatMap(({ work, since }) =>
+      line("overdue", `${OVERDUE[work]}, due since ${since}`),
+    ),
     ...status.withdrawn.flatMap(({ digest, reason }) =>
       line("withdrawn", `${digest.slice(0, 12)}: ${reason}`),
     ),

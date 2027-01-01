@@ -121,6 +121,8 @@ All paths start with `/admin/v1`.
 
 In the status, three facts about a feed are easy to confuse. `adoption` says whether the process that should work for it has taken it up. `running` is a request under way at this moment, and there is none between polls. `data` says how current what it brought is. If the last poll was held, `data.held` has a `reason` code and a `message`. [What a held feed waits for](capacity.md#what-a-held-feed-waits-for) explains each code. Show a general text for a code you don't know.
 
+`overdue` appears when work on [past readings](storage.md#observations) was missed more than once. Each entry names the work and since when it is due. Ingest keeps trying by itself. If an entry stays for hours, check the log of the primary process.
+
 `GET /feeds/{id}` lists under `choices` what you can set for a feed, such as the outputs you can leave out and the shortest interval of each endpoint. `settings` holds what is set now. Messages are in English. To word them yourself, use the `code`, `why` or `reason` beside them.
 
 `GET /openapi.json` describes every request and answer. The [same document](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/admin-openapi.json) is in the repository for generating a client. Ignore fields you don't know, since answers can gain some. A change that would break a client gets another path than `/admin/v1`.

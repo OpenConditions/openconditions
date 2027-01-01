@@ -6,6 +6,7 @@ import {
   RECOVERY_ORIGINS,
 } from "@openconditions/core/server";
 import { credentialSetupSchema, DATA_USES } from "@openconditions/ingest-framework";
+import { HISTORY_WORK } from "@openconditions/storage";
 import { z } from "zod";
 import type { Denial } from "../acquisition/deny.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
@@ -701,6 +702,12 @@ export const statusSchema = describes<ShownStatus>()(
           .describe("How its last poll ended and how current its data is; absent before the first"),
       }),
     ),
+    overdue: z
+      .array(z.object({ work: z.enum(HISTORY_WORK), since: instant }))
+      .optional()
+      .describe(
+        "Work on the readings' history that was missed more than once, each with the time it was due first. hourly_summaries and daily_summaries: past speeds are not summarised, and polls stop adding to a history that falls too far behind. expired_readings: raw readings are kept beyond their day. It is tried again every few seconds while a poll is in its way, so what stays here has another cause, which the log of the primary process names. Absent while there is none",
+      ),
     setup: z
       .object({ exportedAt: instant, revision, current: z.boolean() })
       .optional()

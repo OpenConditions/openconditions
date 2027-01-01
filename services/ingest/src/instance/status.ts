@@ -1,6 +1,11 @@
 import type { FeedBlock, IngestRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
+import { productionRegistry } from "@openconditions/model-registry";
+import {
+  ATTEMPT_AUTHORIZED,
+  type OverdueHistoryWork,
+  overdueHistoryWork,
+} from "@openconditions/storage";
 import { familyImporters } from "../acquisition/selection.js";
 import type { Approval } from "../acquisition/stored.js";
 import type { FeedProblem, ProcessHolder, RoleReport } from "../authority/lease.js";
@@ -102,6 +107,8 @@ export interface InstanceStatus {
   withdrawn: { digest: string; reason: string }[];
   roles: RoleStatus[];
   feeds: FeedStatus[];
+  /** Work on the readings' history that was missed more than once; absent while there is none. */
+  overdue?: OverdueHistoryWork[];
   /** The verified file covers this instance revision when current. Other stores can change independently. */
   setup?: { exportedAt: string; revision: number; current: boolean };
   /** How far an installation that was restored is; absent for any other. */
@@ -186,6 +193,7 @@ export async function readInstanceStatus(
     basis.installed?.catalog.feeds.map((feed) => [feed.id, feed.accessMode ?? "bulk"]),
   );
   const unused = await unusedFeeds(ctx, basis);
+  const overdue = await overdueHistoryWork(ctx.sql, { registry: productionRegistry(), now });
   const installed = known(configuration.release);
   const previous = known(configuration.previousRelease);
   const staged = known(held.find((release) => release.staged)?.digest ?? null);
@@ -275,6 +283,7 @@ export async function readInstanceStatus(
           : {}),
       };
     }),
+    ...(overdue.length > 0 ? { overdue } : {}),
     ...(await lastExport(ctx, revision.revision)),
     ...(recovery ? { recovery } : {}),
     decisions: await readDecisions(ctx.sql, 10),
