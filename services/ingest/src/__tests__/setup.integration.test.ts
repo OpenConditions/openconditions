@@ -629,7 +629,7 @@ describe("a restore", () => {
     expect((await operations.status()).recovery).toMatchObject({ state: "complete" });
   }, 60_000);
 
-  it("waits out lost endpoint starts even beyond midnight and on an uncapped local schedule", async () => {
+  it("waits out a declared daily limit and a lengthened interval, and says until when and why", async () => {
     const irve = "feeds/charging/fr.jsonc";
     const limited = CATALOGUE[irve]!.replace(
       '"tier": "aggregator",',
@@ -645,15 +645,18 @@ describe("a restore", () => {
     await restore(await exported());
     await operations.resume({ ...WHO, ...CONFIRMED });
     const { recovery } = await operations.status();
-    const why = recovery!.products
-      .find(({ product }) => product === "charging/charging")!
-      .waiting.find(({ id }) => id === IRVE)!.why;
-    const said = new Date(why.split("asked again from ")[1]!);
+    const whyOf = (feed: string) =>
+      recovery!.products.flatMap(({ waiting }) => waiting).find(({ id }) => id === feed)!.why;
+    expect(whyOf(IRVE)).toMatch(/daily limit/);
+    expect(whyOf(KEYED_FEED)).not.toMatch(/daily limit/);
+    const saidOf = (feed: string) => new Date(whyOf(feed).split("asked again from ")[1]!);
+    const said = saidOf(IRVE);
     const resumed = new Date(recovery!.resumedAt!);
     const midnight = new Date(resumed);
     midnight.setUTCHours(24, 0, 0, 0);
     expect(said.getTime()).toBeGreaterThanOrEqual(midnight.getTime());
-    expect(said.getTime()).toBeGreaterThanOrEqual(resumed.getTime() + 86_400_000);
+    // Not a day from the restore for its daily files: the limit renews with the day.
+    expect(said.getTime()).toBeLessThan(midnight.getTime() + 900_000);
     const [until] = await sql<{ at: Date }[]>`
       SELECT max(clear_at) AS at FROM conditions.dispatch_reservation WHERE source_id = ${IRVE}`;
     expect(until!.at).toEqual(said);
@@ -669,21 +672,19 @@ describe("a restore", () => {
         purpose: "poll",
         at: new Date().toISOString(),
       });
-    const advance = async (id: string, hours: number) => {
-      await sql`UPDATE conditions.dispatch_reservation SET reserved_at=reserved_at-make_interval(hours=>${hours}),
-        clear_at=clear_at-make_interval(hours=>${hours}) WHERE source_id=${id}`;
+    const advance = async (id: string, seconds: number) => {
+      await sql`UPDATE conditions.dispatch_reservation SET reserved_at=reserved_at-make_interval(secs=>${seconds}),
+        clear_at=clear_at-make_interval(secs=>${seconds}) WHERE source_id=${id}`;
     };
-    for (const [id, hours] of [
-      [IRVE, 24],
-      [KEYED_FEED, 2],
-    ] as const) {
-      await advance(id, hours - 1);
+    for (const id of [IRVE, KEYED_FEED]) {
+      const left = (saidOf(id).getTime() - Date.now()) / 1000;
+      await advance(id, left - 150);
       expect(await poll(id)).toMatchObject({ refused: { reason: "outstanding" } });
       expect((await qualifications(sql, [id])).size).toBe(0);
       expect(
         await sql`SELECT 1 FROM conditions.source_poll_attempt WHERE source=${id}`,
       ).toHaveLength(0);
-      await advance(id, 1);
+      await advance(id, 151);
       expect(await poll(id)).toHaveProperty("permit");
     }
     expect(await sql`SELECT * FROM conditions.accepted_after_restore()`).toHaveLength(0);

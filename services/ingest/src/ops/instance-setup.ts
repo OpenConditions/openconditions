@@ -5,7 +5,7 @@ import { readBundleFile } from "../releases/bundle.js";
 import { readPlainFile } from "../releases/release.js";
 import { MAX_FILE_BYTES, RECOVERY_KEY, recoveryKeyFromEnv, recoveryKeyOf } from "../setup/file.js";
 import type { RestoredSetup, VerifiedSetup } from "../setup/restore.js";
-import { needLines, recoveryLines } from "./instance-text.js";
+import { needLines, productLines, recoveryLines } from "./instance-text.js";
 
 /** The `instance setup` commands: writing the setup down, and bringing it back. */
 
@@ -30,7 +30,7 @@ export interface SetupCall {
   /** Who acts, and why; throws where no reason was given. */
   who: () => Actor;
   say: (value: unknown, lines: () => string[]) => void;
-  decided: (decision: Decision) => number;
+  decided: (decision: Decision, more?: readonly string[]) => number;
   /** Rejects the command line with what is wrong with it. */
   misused: (message: string) => never;
 }
@@ -164,14 +164,16 @@ export async function runSetup(call: SetupCall, databaseUrl: string): Promise<nu
       say(decision, () => [`Keeps ${rest.length} record(s) out at revision ${decision.revision}.`]);
       return 0;
     }
-    case "resume":
-      return decided(
-        await operations.resume({
-          ...who(),
-          previousStopped: options["previous-stopped"] === true,
-          restrictionsCurrent: options["restrictions-current"] === true,
-        }),
-      );
+    case "resume": {
+      const decision = await operations.resume({
+        ...who(),
+        previousStopped: options["previous-stopped"] === true,
+        restrictionsCurrent: options["restrictions-current"] === true,
+      });
+      // It goes on whether or not this can be told now; `instance setup status` says it again.
+      const status = await operations.status().catch(() => undefined);
+      return decided(decision, status?.recovery ? productLines(status.recovery) : []);
+    }
     case "status": {
       const { setup, recovery } = await operations.status();
       say({ setup, recovery }, () => recoveryLines({ setup, recovery }));

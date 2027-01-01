@@ -40,6 +40,33 @@ const MINUTE_MS = 60_000;
 const SETTLE_MS = 2 * MINUTE_MS;
 
 /**
+ * How long a feed is left alone after a restore. Nothing asked of it before may still be
+ * on its way, and nobody knows when it was asked last: that counts for its shortest
+ * interval, and until whatever its publisher or an account limits by the day renews. An
+ * endpoint with a longer interval may be asked once too early, as by any new installation.
+ * One more request for a monthly file is not worth a month without weather warnings.
+ */
+export function waitAfterRestore(
+  feed: CatalogFeed,
+  env: NodeJS.ProcessEnv,
+): { seconds: number; nextDay: boolean } {
+  const { accessMode, cadenceSec, dailyByAccount, endpoints, requestLimits } = feed;
+  const polled = accessMode !== "on_demand";
+  const answers = Object.values(endpoints).map(({ timeoutSec = 0 }) => timeoutSec * 1000);
+  const transportMs = Math.max(guardOptionsFromEnv(env).timeoutMs, ...answers) + SETTLE_MS;
+  return {
+    seconds: Math.max(
+      transportMs / 1000,
+      polled ? cadenceSec : 0,
+      usesMirror(feed) ? PUN_BUDGET.windowMs / 1000 : 0,
+    ),
+    // A cell has its own counter. Dispatch also checks shared account limits,
+    // including on feeds that do not declare a limit themselves.
+    nextDay: dailyByAccount !== undefined || (polled && requestLimits?.perDay !== undefined),
+  };
+}
+
+/**
  * What was asked of publishers before the loss is not known: each budget counts
  * as spent until its window is over, whatever a restored database says of it. That
  * goes for every feed of the catalogue, since the lost installation may have asked
@@ -50,7 +77,6 @@ async function holdUncertain(
   feeds: readonly CatalogFeed[],
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  const { timeoutMs } = guardOptionsFromEnv(env);
   // The mirror's rolling window can outlast both the request and a UTC day.
   // Open it first so admission waits at least as long as the account will.
   if (feeds.some(usesMirror)) {
@@ -60,27 +86,10 @@ async function holdUncertain(
       ON CONFLICT (key) DO UPDATE SET opened_at = excluded.opened_at,
         requests = excluded.requests, bytes = excluded.bytes`;
   }
-  const clearAfterSec = feeds.map((feed) => {
-    const endpoints = Object.values(feed.endpoints);
-    const limits = endpoints.map(({ timeoutSec = 0 }) => timeoutSec * 1000);
-    const transportMs = Math.max(timeoutMs, ...limits) + SETTLE_MS;
-    // A cold poll can need every role. No last start survived reliably, even
-    // for a feed without a daily quota. Keep this out of accepted evidence.
-    const intervalSec =
-      feed.accessMode === "on_demand" ? 0 : Math.max(0, ...endpoints.map((e) => e.cadenceSec));
-    return Math.max(
-      intervalSec,
-      transportMs / 1000,
-      usesMirror(feed) ? PUN_BUDGET.windowMs / 1000 : 0,
-    );
-  });
-  // A cell has its own counter below. Dispatch also checks shared account
-  // limits, including on feeds that do not declare a limit themselves.
-  const daily = feeds.map(
-    ({ accessMode, requestLimits, dailyByAccount }) =>
-      dailyByAccount !== undefined ||
-      (accessMode !== "on_demand" && requestLimits?.perDay !== undefined),
-  );
+  // The starts a backup holds are not the last ones, and a process that holds no answer
+  // would wait for the rest of each interval before it asks for a slower file again.
+  await tx`DELETE FROM conditions.provider_account WHERE key LIKE 'poll %'`;
+  const waits = feeds.map((feed) => waitAfterRestore(feed, env));
   // As a request of the lost installation that may still be on its way; no work of the source starts over it.
   await tx`
     INSERT INTO conditions.dispatch_reservation
@@ -90,8 +99,8 @@ async function holdUncertain(
                     CASE WHEN f.daily THEN
                       (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day')
                         AT TIME ZONE 'UTC' END)
-      FROM unnest(${feeds.map(({ id }) => id)}::text[], ${clearAfterSec}::float8[],
-                  ${daily}::boolean[]) AS f (id, secs, daily)`;
+      FROM unnest(${feeds.map(({ id }) => id)}::text[], ${waits.map((w) => w.seconds)}::float8[],
+                  ${waits.map((w) => w.nextDay)}::boolean[]) AS f (id, secs, daily)`;
   const limited = feeds.filter(
     ({ accessMode, requestLimits: { perMinute, perDay } = {} }) =>
       accessMode === "on_demand" && (perMinute ?? perDay) !== undefined,
@@ -433,7 +442,7 @@ export async function recoveryStatus(
           ? `it is ${state}`
           : (missing ??
             (until && !accepted.has(feed.id)
-              ? `what was asked of its publisher before is not known: asked again from ${until.toISOString()}`
+              ? `${budget ? "how much of its publisher's daily limit was used" : "what was asked of its publisher"} before is not known: asked again from ${until.toISOString()}`
               : undefined));
     if (why !== undefined) entry.waiting.push({ id: feed.id, why });
     // A read fetches what it needs of an on-demand source, so none of it is missing.

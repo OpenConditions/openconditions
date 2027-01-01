@@ -352,6 +352,15 @@ export const needLines = (needs: SetupNeeds | undefined): string[] =>
           : []),
       ];
 
+/** How each product of a restored instance stands, and which feeds wait for what. */
+export const productLines = ({
+  products,
+}: Pick<NonNullable<InstanceStatus["recovery"]>, "products">): string[] =>
+  products.flatMap(({ product, state, rebuilding, waiting }) => [
+    `  ${product}: ${state}${rebuilding.length > 0 ? ` (${rebuilding.join(", ")})` : ""}`,
+    ...waiting.map(({ id, why }) => `    ${id}: ${why}`),
+  ]);
+
 /** The last setup export, and how far a restored instance is. */
 export const recoveryLines = ({
   setup,
@@ -368,10 +377,7 @@ export const recoveryLines = ({
         `Restored ${recovery.restoredAt} from ${ORIGINS[recovery.origin]} of ${recovery.exportedAt}: ${recovery.state}`,
         ...recovery.holds.flatMap((hold) => line("waits for", HOLDS[hold])),
         ...needLines(recovery.needs),
-        ...recovery.products.flatMap(({ product, state, rebuilding, waiting }) => [
-          `  ${product}: ${state}${rebuilding.length > 0 ? ` (${rebuilding.join(", ")})` : ""}`,
-          ...waiting.map(({ id, why }) => `    ${id}: ${why}`),
-        ]),
+        ...productLines(recovery),
         ...recovery.lost.flatMap(({ what, until }) =>
           line("lost", until ? `${what}, by about ${until}` : what),
         ),

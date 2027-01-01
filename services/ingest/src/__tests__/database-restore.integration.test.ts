@@ -3,12 +3,15 @@ import { join } from "node:path";
 import { isInstanceHeld, recordErasure } from "@openconditions/core/server";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pollKey } from "../acquisition/execution.js";
 import { claimRole, releaseRole } from "../authority/lease.js";
 import { createPreflightResponder } from "../instance/adoption.js";
 import type { InstanceContext } from "../instance/basis.js";
 import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
+import { lastRequests } from "../pipeline/poll-schedule.js";
+import { createRoleState, rolesDue } from "../pipeline/run-types.js";
 import { databaseMarker, holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
 import { archiveReadiness } from "../setup/recovery.js";
 import {
@@ -125,6 +128,14 @@ describe("a database that was restored from a backup", () => {
       INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, days)
       SELECT source_id, 50, now() - interval '1 day', jsonb_build_object((current_date - 1)::text, 1)
         FROM conditions.source_approval ON CONFLICT DO NOTHING`;
+    const { plan: polled } = await readRoleView(t.ctx, "primary");
+    const irve = polled.bulk.find(({ id }) => id === IRVE)!;
+    const roles = ["main", "status", "tariffs"];
+    await t.sql`
+      INSERT INTO conditions.provider_account (key, opened_at, accepted_attempt_id)
+      SELECT unnest(${roles.map((role) => pollKey(irve, role))}::text[]), now() - interval '1 hour', 7`;
+    await t.sql`INSERT INTO conditions.provider_account (key, opened_at, requests)
+      VALUES ('daily source other', now(), 5)`;
     const restored = await backup();
     await start(restored.ctx);
     await restored.operations.resume({ ...WHO, ...CONFIRMED });
@@ -136,12 +147,24 @@ describe("a database that was restored from a backup", () => {
     const { recovery } = await restored.operations.status();
     const [window] = await restored.sql<{ at: Date }[]>`
       SELECT max(clear_at) AS at FROM conditions.dispatch_reservation WHERE source_id = ${IRVE}`;
-    expect(window!.at.getTime()).toBeGreaterThanOrEqual(
-      Date.parse(recovery!.resumedAt!) + 86_400_000,
-    );
+    // Its live status comes every ten minutes. Its daily files hold none of that up.
+    const waited = window!.at.getTime() - Date.parse(recovery!.resumedAt!);
+    expect(waited).toBeGreaterThanOrEqual(600_000);
+    expect(waited).toBeLessThan(900_000);
     expect(
       recovery!.products.find((p) => p.product === "charging/charging")?.waiting,
     ).toContainEqual({ id: IRVE, why: expect.stringContaining(window!.at.toISOString()) });
+    // The starts a backup knows are not the last ones: a cold process asks for everything
+    // it lacks, as a new installation does. What was spent of a limit stays spent.
+    const now = new Date().toISOString();
+    const last = await restored.sql.begin((tx) => lastRequests(tx, irve, now));
+    expect(last).toEqual({ requested: {}, accepted: {} });
+    expect(rolesDue(irve, createRoleState(), Date.parse(now), undefined, last.requested)).toEqual(
+      roles,
+    );
+    expect(
+      await restored.sql`SELECT requests FROM conditions.provider_account WHERE key = 'daily source other'`,
+    ).toEqual([{ requests: 5 }]);
     // Read before the backup is not read since: none of it passes for current.
     expect(recovery).toMatchObject({ state: "rebuilding" });
   }, 60_000);

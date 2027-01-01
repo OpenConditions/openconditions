@@ -604,8 +604,8 @@ async function dispatch(call: Invocation): Promise<number> {
   const operations = new InstanceOperations(ctx);
   const say = (value: unknown, lines: () => string[]) =>
     deps.out(values.json ? JSON.stringify(value, null, 2) : lines().join("\n").trimEnd());
-  const decided = (decision: Decision) => {
-    say(decision, () => verdictLines(decision));
+  const decided = (decision: Decision, more: readonly string[] = []) => {
+    say(decision, () => [...verdictLines(decision), ...more]);
     return decision.outcome === "committed" ? 0 : 1;
   };
   const named = (ids: readonly string[]) => {

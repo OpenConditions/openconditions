@@ -132,7 +132,11 @@ it("comes back held, learns of a denial the export is older than, and reads its 
   // The denial is repeated first, so nothing of the feed is asked for when the instance goes on.
   expect((await live.instance("deny", FUEL, ...WHY)).code).toBe(0);
   const confirmed = ["--previous-stopped", "--restrictions-current", ...WHY];
-  expect(await live.instance("setup", "resume", ...confirmed)).toMatchObject({ code: 0 });
+  // It says at once what each feed waits for.
+  expect(await live.instance("setup", "resume", ...confirmed)).toMatchObject({
+    code: 0,
+    out: expect.stringMatching(new RegExp(`fuel/fuel: waiting\\n\\s+${FUEL}: `)),
+  });
   // Read to its end: an answer left unread would keep the service from stopping below.
   const served = async () => {
     const answer = await held.get("/feeds/status");
