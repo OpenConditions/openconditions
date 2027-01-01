@@ -79,7 +79,10 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
     table: "segment_speed",
     values: ["free_flow", "heavy", "queuing", "stationary", "blocked", "unknown"],
   },
-  source_approval_blocked_check: { table: "source_approval", values: ["paused", "withdrawn"] },
+  source_approval_blocked_check: {
+    table: "source_approval",
+    values: ["paused", "withdrawn", "unused"],
+  },
   feed_setting_role_check: { table: "feed_setting", values: ["primary", "heavy"] },
   instance_decision_outcome_check: {
     table: "instance_decision",
