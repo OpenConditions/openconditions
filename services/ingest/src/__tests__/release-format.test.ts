@@ -54,27 +54,30 @@ describe("a format delivered by one release", () => {
     const family = "charging/irve-new";
     const original = SLOTS.get("charging/irve")!;
     const added = { ...original, id: "irve-new", family: "irve-new" };
-    const signed = memoryRelease(2, {
-      readers: [
-        {
-          family,
-          code: Buffer.from("reader"),
-          slots: [{ slot: family, modes: ["full", "status"], decoders: [], plan: false }],
+    const make = (plan = false) =>
+      memoryRelease(2, {
+        readers: [
+          {
+            family,
+            code: Buffer.from("reader"),
+            slots: [{ slot: family, modes: ["full", "status"], decoders: [], plan: false }],
+          },
+        ],
+        files: {
+          ...CATALOGUE,
+          "feeds/charging/fr.jsonc": CATALOGUE["feeds/charging/fr.jsonc"]!.replace(
+            '"format": "irve"',
+            '"format": "irve-new"',
+          ).replace('"status": {', plan ? '"status": {"plan":"custom",' : '"status": {'),
         },
-      ],
-      files: {
-        ...CATALOGUE,
-        "feeds/charging/fr.jsonc": CATALOGUE["feeds/charging/fr.jsonc"]!.replace(
-          '"format": "irve"',
-          '"format": "irve-new"',
-        ),
-      },
-      over: {
-        ordinary: [{ slot: family, products: ["charging"] }],
-        slots: { [family]: slotAgreement(added) },
-      },
-    });
+        over: {
+          ordinary: [{ slot: family, products: ["charging"] }],
+          slots: { [family]: slotAgreement(added) },
+        },
+      });
+    const signed = make();
     const catalog = await releaseCatalog(signed);
+    await expect(releaseCatalog(make(true))).rejects.toThrow(/without a plan/);
     expect(slotOf(catalog.feeds.find((f) => f.id === "fr-irve-charging")!)).toEqual(added);
     expect(ordinaryDeclarations(signed.manifest.artifacts, new Map([[family, added]]))).toEqual(
       signed.manifest.ordinary,

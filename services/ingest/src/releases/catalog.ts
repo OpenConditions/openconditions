@@ -8,7 +8,7 @@ import {
   type LocalFeed,
   readCatalogTexts,
 } from "@openconditions/ingest-framework";
-import { bindOrdinary, INGEST_DOMAINS } from "../domains.js";
+import { bindOrdinary, domainOf, INGEST_DOMAINS } from "../domains.js";
 import { ordinarySlot } from "../importers/ordinary.js";
 import type { Release } from "./release.js";
 
@@ -72,9 +72,9 @@ export async function releaseCatalog(
   for (const feed of allFeeds(catalog)) {
     const slot = added.get(slotKey(feed.domain, feed.format));
     if (!slot) continue;
-    if (feed.catalog || feed.endpoints["main"]?.plan)
-      throw new InvalidCatalog(`${feed.id} needs an ordinary main endpoint`);
-    if (!INGEST_DOMAINS.some((domain) => domain.slots[slot.id] === slot)) bindOrdinary(feed, slot);
+    if (feed.catalog || Object.values(feed.endpoints).some((endpoint) => endpoint.plan))
+      throw new InvalidCatalog(`${feed.id} needs ordinary endpoints without a plan`);
+    if (domainOf(feed).slots[slot.id] !== slot) bindOrdinary(feed, slot);
   }
   return catalog;
 }

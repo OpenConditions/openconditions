@@ -70,7 +70,10 @@ it("runs a separately delivered format and backports a parser on one unchanged s
   } = live;
   const primary = live.launch("primary");
   await primary.ready();
+  const worker = live.launch("heavy");
+  await worker.ready();
   const pid = primary.child.pid;
+  const heavy = worker.child.pid;
   expect(SLOTS.has(key)).toBe(false);
   expect(image.manifest.slots[key]).toBeUndefined();
   provider.serve("bridge.example", Buffer.from("007|A 7|6.1|49.7"));
@@ -102,10 +105,15 @@ it("runs a separately delivered format and backports a parser on one unchanged s
   await expect.poll(sites, within).toHaveLength(5);
   const original = await sites();
   expect(original.every((s) => s["city"] === null)).toBe(true);
+  const states = async () => [
+    ...(await sql`SELECT series_id, value_text FROM conditions.observation_latest WHERE source_id=${IRVE} AND property='charging.evse_status' ORDER BY series_id`),
+  ];
+  const initialStates = await states();
+  expect(initialStates.length).toBeGreaterThan(0);
   const next = await addRiver(live, quick);
   const second = await publisher.publish(next, { previous: first });
   await live.offer(second);
-  const args = [...staged, "--approve", bridge];
+  const args = [...staged, "--approve", bridge, "--role", `${bridge}=heavy`];
   const preview = JSON.parse((await live.instance("preview", "--json", ...args)).out);
   const digest = next.manifest.artifacts.at(-1)!.digest;
   expect(preview.release).toMatchObject({ kind: "both", code: [{ family: key, digest }] });
@@ -146,7 +154,11 @@ it("runs a separately delivered format and backports a parser on one unchanged s
     .poll(async () => (await sites()).map((s) => s["city"]), within)
     .toContain("Bailly-romainvilliers");
   expect((await sites()).map((s) => s["id"])).toEqual(original.map((s) => s["id"]));
+  expect(await states()).toEqual(initialStates);
   expect(provider.to("4ca78c71")).toHaveLength(1);
+  expect([
+    ...(await sql`SELECT DISTINCT role FROM conditions.source_poll_attempt WHERE source=${bridge}`),
+  ]).toEqual([{ role: "heavy" }]);
   expect(await live.change("--release", "previous", "--downgrade")).toMatchObject({ code: 0 });
   await expect.poll(sites, within).toEqual(original);
   expect(
@@ -156,7 +168,10 @@ it("runs a separately delivered format and backports a parser on one unchanged s
     .poll(async () => JSON.parse((await live.instance("status", "--json")).out), within)
     .toMatchObject({
       release: { digest: image.digest },
-      roles: [{ role: "primary", current: true, problems: {} }],
+      roles: [
+        { role: "primary", current: true, problems: {} },
+        { role: "heavy", current: true, problems: {} },
+      ],
     });
   // A valid publisher signature still cannot qualify a different patch or grant a host power.
   let previous = third;
@@ -181,6 +196,8 @@ it("runs a separately delivered format and backports a parser on one unchanged s
     expect(still.staged).toBeUndefined();
     expect(still.release.digest).toBe(image.digest);
   }
+  expect(worker.child.pid).toBe(heavy);
+  expect(worker.child.exitCode).toBeNull();
   expect(primary.child.pid).toBe(pid);
   expect(primary.child.exitCode).toBeNull();
 }, 180000);
