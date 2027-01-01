@@ -683,7 +683,8 @@
           "snapshot": {
             "completeness": "complete",
             "recordsPath": "features",
-            "totalCountPath": "totalFeatures"
+            "totalCountPath": "totalFeatures",
+            "idPath": "properties.cameraId"
           },
           "freshnessWindowSec": 1800,
           "license": "NLOD-2.0",
@@ -1566,13 +1567,8 @@
         "overpass": {
           "urls": {
             "title": "Overpass URLs",
-            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
+            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Standalone installs use overpass-api.de then overpass.kumi.systems by default.",
             "default": "https://overpass-api.de,https://overpass.kumi.systems"
-          },
-          "url": {
-            "title": "Overpass URL (legacy)",
-            "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
-            "default": ""
           }
         },
         "se-trafikverket": {
@@ -2624,7 +2620,8 @@
       "snapshot": {
         "completeness": "complete",
         "recordsPath": "features",
-        "totalCountPath": "totalFeatures"
+        "totalCountPath": "totalFeatures",
+        "idPath": "properties.cameraId"
       },
       "freshnessWindowSec": 1800,
       "license": "NLOD-2.0",

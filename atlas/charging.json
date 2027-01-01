@@ -398,7 +398,12 @@
             "main": {
               "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 10800
             },
@@ -430,7 +435,12 @@
             "tariffs": {
               "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 10800
             }
@@ -837,7 +847,11 @@
               "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
               "pagination": {
                 "mode": "link",
-                "idPath": "id"
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 60,
               "maxPayloadAgeSec": 600
@@ -846,7 +860,11 @@
               "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
               "pagination": {
                 "mode": "link",
-                "idPath": "id"
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 3600
             }
@@ -1279,6 +1297,10 @@
                 "mode": "page",
                 "recordsPath": "items.item",
                 "xmlLists": true,
+                "idPath": [
+                  "statId",
+                  "chgerId"
+                ],
                 "totalPath": "totalCount"
               },
               "cadenceSec": 86400
@@ -1407,7 +1429,8 @@
               "pagination": {
                 "skipParam": "resultOffset",
                 "pageSize": 1000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "properties.ID_STATION"
               },
               "cadenceSec": 86400
             },
@@ -1416,7 +1439,8 @@
               "pagination": {
                 "skipParam": "resultOffset",
                 "pageSize": 1000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "properties.ID_PC"
               },
               "cadenceSec": 86400
             }
@@ -1541,7 +1565,8 @@
               "pagination": {
                 "skipParam": "resultOffset",
                 "pageSize": 2000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "id"
               },
               "cadenceSec": 86400
             }
@@ -2007,13 +2032,8 @@
         "overpass": {
           "urls": {
             "title": "Overpass URLs",
-            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
+            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Standalone installs use overpass-api.de then overpass.kumi.systems by default.",
             "default": "https://overpass-api.de,https://overpass.kumi.systems"
-          },
-          "url": {
-            "title": "Overpass URL (legacy)",
-            "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
-            "default": ""
           }
         },
         "tw-tdx": {
@@ -2587,7 +2607,12 @@
         "main": {
           "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 10800
         },
@@ -2619,7 +2644,12 @@
         "tariffs": {
           "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 10800
         }
@@ -3258,7 +3288,11 @@
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
           "pagination": {
             "mode": "link",
-            "idPath": "id"
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 60,
           "maxPayloadAgeSec": 600
@@ -3267,7 +3301,11 @@
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
           "pagination": {
             "mode": "link",
-            "idPath": "id"
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 3600
         }
@@ -3891,6 +3929,10 @@
             "mode": "page",
             "recordsPath": "items.item",
             "xmlLists": true,
+            "idPath": [
+              "statId",
+              "chgerId"
+            ],
             "totalPath": "totalCount"
           },
           "cadenceSec": 86400
@@ -4106,7 +4148,8 @@
           "pagination": {
             "skipParam": "resultOffset",
             "pageSize": 1000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "properties.ID_STATION"
           },
           "cadenceSec": 86400
         },
@@ -4115,7 +4158,8 @@
           "pagination": {
             "skipParam": "resultOffset",
             "pageSize": 1000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "properties.ID_PC"
           },
           "cadenceSec": 86400
         }
@@ -4322,7 +4366,8 @@
           "pagination": {
             "skipParam": "resultOffset",
             "pageSize": 2000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "id"
           },
           "cadenceSec": 86400
         }

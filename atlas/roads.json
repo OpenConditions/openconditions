@@ -137,7 +137,8 @@
                 "skipParam": "resultOffset",
                 "pageSize": 2000,
                 "recordsPath": "features",
-                "maxPages": 20
+                "maxPages": 20,
+                "idPath": "id"
               },
               "cadenceSec": 300
             }
@@ -643,7 +644,8 @@
               "pagination": {
                 "skipParam": "offset",
                 "pageSize": 500,
-                "recordsPath": "events"
+                "recordsPath": "events",
+                "idPath": "id"
               },
               "cadenceSec": 120
             }
@@ -6339,7 +6341,8 @@
             "skipParam": "resultOffset",
             "pageSize": 2000,
             "recordsPath": "features",
-            "maxPages": 20
+            "maxPages": 20,
+            "idPath": "id"
           },
           "cadenceSec": 300
         }
@@ -7219,7 +7222,8 @@
           "pagination": {
             "skipParam": "offset",
             "pageSize": 500,
-            "recordsPath": "events"
+            "recordsPath": "events",
+            "idPath": "id"
           },
           "cadenceSec": 120
         }
