@@ -28,11 +28,11 @@ import {
   type AttemptStatusState,
   acceptedAnswer,
   dataRoles,
-  evidenceRoles,
   fetchOrder,
   guardedFeedFetch,
   holdAll,
   liveRoles,
+  partRoles,
   type RawCaptureTarget,
   type RoleState,
   type RunDeps,
@@ -169,7 +169,7 @@ export function waitingForInput(
 
 /** The roles whose answers say that what the sweep ended still stands. */
 function sweptRoles(src: CatalogFeed, swept: SweptParts): Set<string> {
-  const roles = evidenceRoles(src);
+  const roles = partRoles(src);
   // A part no role states by itself comes with any of them.
   const of = (part: readonly string[]) => (part.length > 0 ? part : dataRoles(src));
   return new Set([

@@ -70,6 +70,8 @@ export interface SourceStatusUpdate {
   attemptId?: number;
   /** What of the source the success speaks for; all of it when absent. */
   answered?: PartsAnswered;
+  /** The interval each part's deadline is counted by (`partRenewal`); absent, the attempt's own. */
+  renewal?: Readonly<Record<Part, number>>;
   /**
    * The poll heard nothing of what is current: whatever else it accepted renews its
    * own parts, and neither the readings nor the source's freshness.
@@ -148,12 +150,19 @@ export async function upsertSourceStatus(
   const before = complete || basesOnly ? await heldParts(sql, sourceId) : undefined;
   const timing = complete || basesOnly ? await acceptedTiming(sql, update) : undefined;
   const accepted = complete ? timing : undefined;
+  const intervals = timing && {
+    readings: timing.cadenceSec,
+    offers: timing.slowestCadenceSec,
+    records: timing.slowestCadenceSec,
+    ...update.renewal,
+  };
   // Nothing is fresh for longer than what this poll leaves stored is served.
   const freshSec = Math.min(
     update.freshnessWindowSec,
-    timing ? standsSec("records", { intervalSec: timing.slowestCadenceSec }) : Infinity,
+    intervals ? standsSec("records", { intervalSec: intervals.records }) : Infinity,
   );
-  const parts = timing && partChanges(before, update, timing, basesOnly);
+  const parts =
+    timing && intervals && partChanges(before, update, { timing, intervals, basesOnly });
   const { restated = {} } = update;
   const ordered = sql`(conditions.source_status.last_network_success_at IS NULL
     OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)`;
@@ -167,6 +176,9 @@ export async function upsertSourceStatus(
     return accepted && never;
   };
   const [readings, offers, records] = [stated("readings"), stated("offers"), stated("records")];
+  /** A part that came with the accepted poll shares its time, and is counted by its own interval. */
+  const intervalOf = (part: Part) =>
+    parts?.changes[part].kind === "shared" ? intervals?.[part] : stated(part)?.intervalSec;
   const column = (name: string, part: Part, common: string) => {
     const held = sql`conditions.source_status.${sql(name)}`;
     const change = parts?.changes[part];
@@ -200,8 +212,8 @@ export async function upsertSourceStatus(
       ${accepted?.attemptId ?? null},
       CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
       ${readings?.at ?? null}, ${offers?.at ?? null}, ${records?.at ?? null},
-      ${readings?.intervalSec ?? null}, ${readings?.windowSec ?? null},
-      ${offers?.intervalSec ?? null}, ${records?.intervalSec ?? null},
+      ${intervalOf("readings") ?? null}, ${readings?.windowSec ?? null},
+      ${intervalOf("offers") ?? null}, ${intervalOf("records") ?? null},
       ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
       ${accepted?.freshnessWindowSec ?? null},
       ${parts?.inputs ? sql.json(parts.inputs as never) : null}, ${publication?.rowCount ?? null},
@@ -433,8 +445,11 @@ async function heldParts(sql: Sql, sourceId: string): Promise<HeldParts | undefi
 function partChanges(
   before: HeldParts | undefined,
   { answered = {}, restated = {} }: SourceStatusUpdate,
-  timing: AcceptedTiming,
-  basesOnly: boolean,
+  {
+    timing,
+    intervals,
+    basesOnly,
+  }: { timing: AcceptedTiming; intervals: Readonly<Record<Part, number>>; basesOnly: boolean },
 ): { changes: Record<Part, PartChange>; inputs: AcceptedInputs | null } {
   const inputs: AcceptedInputs = {};
   const change = (part: Part): PartChange => {
@@ -447,8 +462,7 @@ function partChanges(
     if (basesOnly && (part === "readings" || answered[part] === undefined)) return keep();
     if (part !== "readings" && before?.[`${part}_swept`] && !restated[part]) return keep();
     const windowSec = part === "readings" ? { windowSec: timing.freshnessWindowSec } : {};
-    const intervalSec = part === "readings" ? timing.cadenceSec : timing.slowestCadenceSec;
-    const current: Acceptance = { at: timing.at, intervalSec, ...windowSec };
+    const current: Acceptance = { at: timing.at, intervalSec: intervals[part], ...windowSec };
     const since = before?.[`${part}_at`];
     // The epoch marks a part that no poll has confirmed yet.
     const whole =

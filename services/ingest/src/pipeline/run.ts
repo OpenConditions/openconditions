@@ -41,6 +41,7 @@ import type { MessageWindow } from "./message-window.js";
 import { discardReplaced, lastRequests, scheduledRequests } from "./poll-schedule.js";
 import { PollSteps } from "./poll-steps.js";
 import { loadReference, referenceOutdated } from "./reference.js";
+import { partRenewal } from "./roles.js";
 import { fetchDataRoles, waitingForInput } from "./run-fetch.js";
 import { finishPoll } from "./run-finish.js";
 import { parseAndFinishRoles } from "./run-parse.js";
@@ -428,6 +429,7 @@ async function runAttempt(
         : {}),
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
       answered: partsAnswered(src, deps.roles, attemptAt, update.outcome === "complete_empty"),
+      renewal: partRenewal(src),
     });
   };
   const capture = (tier: RawTier | undefined): RawCaptureTarget | undefined =>
@@ -530,6 +532,7 @@ async function runAttempt(
       ...(replacements ? { replacements } : {}),
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
       answered: partsAnswered(src, deps.roles, attemptAt, true),
+      renewal: partRenewal(src),
     },
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),

@@ -24,6 +24,8 @@ import { testStorage } from "./helpers/storage.js";
  */
 const registry = productionRegistry();
 const DAY = 1440;
+/** What a daily endpoint may be asked late: two ticks of five minutes, and ten minutes for a longer poll. */
+const LATE = 20;
 const START = Date.now() - 5 * 86_400_000;
 
 let db: TestDatabase;
@@ -126,8 +128,8 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
       expect((await w.later(day * DAY + 5)).error).toBeUndefined();
       expect(w.asked).toContain("associations");
       expect(w.asked).not.toContain("tariffs");
-      // Two days from the older of the two, which answered five minutes ago.
-      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY - 5);
+      // Two days and a little from the older of the two, which answered five minutes ago.
+      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY + LATE - 5);
       expect(await sweepNow(db.sql)).toMatchObject({ orphaned: 0 });
       expect(await shown(feed.id, "offers")).toEqual(offers);
     }
@@ -143,6 +145,8 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
       await w.later(day * DAY);
       expect(await w.later(day * DAY + 5)).toMatchObject({ outcome: "partial" });
     }
+    expect((await standing(db.sql, feed.id)).offers).toBe(LATE - 5);
+    await age(db.sql, feed.id, LATE);
     const { offers, records } = await standing(db.sql, feed.id);
     expect(offers).toBe(-5);
     expect(records).toBe(2 * DAY - 5);
@@ -181,10 +185,10 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
         }
       }
       // One of the two is a day old and the other was never accepted since.
-      expect((await standing(db.sql, feed.id)).offers).toBe(DAY - 5);
+      expect((await standing(db.sql, feed.id)).offers).toBe(DAY + LATE - 5);
       for (const minute of [2 * DAY, 2 * DAY + 5])
         expect((await w.later(minute)).error).toBeUndefined();
-      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY - 5);
+      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY + LATE - 5);
     },
     120_000,
   );

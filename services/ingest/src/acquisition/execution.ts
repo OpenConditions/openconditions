@@ -8,6 +8,7 @@ import {
 import { jcs } from "@openconditions/model";
 import { slotOf } from "../domains.js";
 import { ordinary } from "../importers/ordinary.js";
+import { partCadence } from "../pipeline/roles.js";
 import { EXECUTION } from "../releases/host.js";
 import { requestsOf } from "./requests.js";
 
@@ -41,20 +42,15 @@ const accountsOf = (feed: CatalogFeed) =>
 export interface FeedSchedule {
   /** The shortest interval of the feed's data endpoints. */
   cadenceSec: number;
-  /** The longest one: how rarely its base data comes. */
+  /** How rarely its records come: the longest interval of the endpoints that state them. */
   slowestCadenceSec: number;
   freshnessWindowSec: number;
 }
 
-const dataCadences = (feed: CatalogFeed) =>
-  Object.entries(feed.endpoints)
-    .filter(([, endpoint]) => endpoint.decoder === undefined)
-    .map(([role, { cadenceSec }]) => [role, cadenceSec] as const);
-
 export function scheduleOf(feed: CatalogFeed): FeedSchedule {
   return {
     cadenceSec: feed.cadenceSec,
-    slowestCadenceSec: Math.max(feed.cadenceSec, ...dataCadences(feed).map(([, sec]) => sec)),
+    slowestCadenceSec: partCadence(feed).records,
     freshnessWindowSec: feed.freshnessWindowSec,
   };
 }

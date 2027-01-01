@@ -584,8 +584,8 @@ describe("features poll with a slow endpoint", () => {
     for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);
     await sweep(7_200_000);
     expect(await h.liveFeatures()).toHaveLength(2);
-    // Twice the slowest cadence the last success was accepted at: the snapshot is overdue.
-    await sweep(2 * DAY + 600_000);
+    // Twice the cadence of the snapshot, and the twenty minutes it may come late: it is overdue.
+    await sweep(2 * DAY + 1_260_000);
     expect(await h.liveFeatures()).toEqual([]);
   }, 120_000);
 
@@ -725,7 +725,7 @@ describe("features poll with a slow endpoint", () => {
     const [carried] = await sql<{ records: Date; offers: Date }[]>`
       SELECT records_until AS records, offers_until AS offers
         FROM conditions.source_evidence WHERE source = ${h.feed.id}`;
-    expect(carried?.records.getTime()).toBe(base!.finished.getTime() + 2 * DAY);
+    expect(carried?.records.getTime()).toBe(base!.finished.getTime() + 2 * DAY + 20 * 60_000);
     expect((await h.lastAttempt()).error).toMatch(/^sites: .*ECONNRESET.* \(held payload used\)$/);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]).toContainEqual({ feed: h.feed.id, role: "sites" });

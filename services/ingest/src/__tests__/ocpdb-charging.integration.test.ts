@@ -458,7 +458,8 @@ it.each(["withheld list", "failed second page"])(
       const { polled, readings, offers, records } = await evidence();
       expect(readings.getTime()).toBe(polled.getTime() + 30 * 60_000);
       base ??= polled;
-      expect(records.getTime()).toBe(base.getTime() + 2 * DAY - minute * 60_000);
+      // Two days, two ticks and the ten minutes a poll may take longer.
+      expect(records.getTime()).toBe(base.getTime() + 2 * DAY + (20 - minute) * 60_000);
       expect(offers).toEqual(records);
       const rows = await current();
       expect(rows).toHaveLength(6);

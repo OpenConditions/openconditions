@@ -25,6 +25,7 @@ import {
 } from "./checkpoint.js";
 import { endpointUrls } from "./facts.js";
 import { PollSteps } from "./poll-steps.js";
+import { partRenewal } from "./roles.js";
 import { finishPoll } from "./run-finish.js";
 import {
   failAttemptStage,
@@ -118,9 +119,10 @@ export async function runSession(
     AbortSignal.timeout(acquisition.timeoutSec * 1000),
     ...(deps.egress ? [deps.egress.signal] : []),
   ]);
+  const renewal = partRenewal(src);
   const recordStatus = async (update: SourceStatusUpdate) => {
     deps.egress?.signal.throwIfAborted();
-    await recordAttempt(attempt, { attemptAt: attempt.at, ...update });
+    await recordAttempt(attempt, { attemptAt: attempt.at, renewal, ...update });
   };
   const failed = (stage: "fetch" | "parse", err: unknown) => {
     if (err instanceof WorkSuperseded || deps.egress?.signal.aborted) throw err;
@@ -227,6 +229,7 @@ export async function runSession(
           id: attempt.id,
           permit: attempt.permit,
           payloadHashes: evidence.payloadHashes,
+          renewal,
         },
         statesComplete: true,
         states: { confirmed: evidence.networkValidated, standIn: false },

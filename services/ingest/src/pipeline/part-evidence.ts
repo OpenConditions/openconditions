@@ -13,7 +13,7 @@ export type PartsAnswered = {
 /** When an answer was accepted, and the timing its attempt was admitted with. */
 export interface Acceptance {
   at: string;
-  /** The interval its deadline is counted by: the shortest for readings, else the slowest. */
+  /** The interval its deadline is counted by (`partRenewal`). */
   intervalSec: number;
   /** The freshness window, which only readings have. */
   windowSec?: number;

@@ -12,6 +12,7 @@ import {
 import { factsOf, slotOf } from "../domains.js";
 import { type LaneLayout, laneOf } from "../importers/lanes.js";
 import { confirmationSec, confirmingRoles } from "../pipeline/confirmation.js";
+import { partCadence } from "../pipeline/roles.js";
 import { dataRoles } from "../pipeline/run-types.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } from "./measured.js";
@@ -339,6 +340,8 @@ export function feedCost(
   const { capacity, lanes, hourlyDays } = ctx;
   const facts = factsOf(feed);
   const schedule = scheduleOf(feed);
+  const { offers, records } = partCadence(feed);
+  const oldestSec = Math.max(offers, records);
   const polled = feed.accessMode !== "on_demand";
   const lane = laneOf(slotOf(feed).lane ?? "small", measured?.receivedBytes?.high ?? 0, lanes);
   const large =
@@ -436,11 +439,11 @@ export function feedCost(
     ageSec: took
       ? {
           low: 0,
-          high: schedule.slowestCadenceSec + seconds(took.high),
+          high: oldestSec + seconds(took.high),
           basis: "measured",
         }
       : polled
-        ? { low: 0, high: schedule.slowestCadenceSec, basis: "declared" }
+        ? { low: 0, high: oldestSec, basis: "declared" }
         : { low: 0, high: feed.onDemand?.ttlSec ?? schedule.cadenceSec, basis: "declared" },
     // A poll is only part of recovery. Restoring a base can also wait for a quota reset.
     recoverySec: sample

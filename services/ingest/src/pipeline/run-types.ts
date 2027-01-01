@@ -28,7 +28,6 @@ import type { Work } from "../authority/work.js";
 import { NoRoom, type StorageGuard } from "../capacity/guard.js";
 import type { HoldReason } from "../capacity/reservations.js";
 import type { CredentialSource } from "../credentials/source.js";
-import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import type { Compiled } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -39,8 +38,20 @@ import type { MessageWindow } from "./message-window.js";
 import type { PartsAnswered } from "./part-evidence.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
+import { dataRoles, liveChangesBase, partRoles, pollTickSec } from "./roles.js";
 import type { SessionPublication } from "./session.js";
 import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
+
+export {
+  dataRoles,
+  evidenceRoles,
+  fetchOrder,
+  liveChangesBase,
+  liveRoles,
+  partRoles,
+  pollTickSec,
+  statingRoles,
+} from "./roles.js";
 
 export type Sql = postgres.Sql;
 
@@ -444,45 +455,6 @@ export const pollTurn = (
 ): WorkTurn =>
   new WorkTurn(src.id, { group: turnGroup(src), room, onBegin: () => steps.lap("gate") });
 
-/** The data endpoints of a feed: those its format parses itself, not reference data. */
-export function dataRoles(src: CatalogFeed): string[] {
-  return Object.entries(src.endpoints)
-    .filter(([, endpoint]) => endpoint.decoder === undefined)
-    .map(([role]) => role);
-}
-
-/** The data roles of a feed its format reads as live states only. */
-export function liveRoles(src: CatalogFeed): string[] {
-  const { roles } = slotOf(src);
-  return dataRoles(src).filter((role) => roles[role]?.status === true);
-}
-
-/** A whole list whose live states this role can bring up to date from a supplied instant. */
-export function liveChangesBase(src: CatalogFeed, role: string): string | undefined {
-  if (!src.endpoints[role]?.changesSince) return undefined;
-  const { roles } = slotOf(src);
-  const base = roles[role]?.accumulatesSince;
-  return roles[role]?.status && base && roles[base]?.states === "whole" ? base : undefined;
-}
-
-/**
- * The roles of a feed that state what is current: those of live states, and where
- * the format reads none apart, the required ones at the feed's own interval. A
- * slower register beside them says what there is, and not how it stands.
- */
-export function statingRoles(src: CatalogFeed): string[] {
-  const { roles } = slotOf(src);
-  const live = liveRoles(src);
-  if (live.length > 0) return live;
-  const data = dataRoles(src);
-  const quickest = data.filter((role) => (src.endpoints[role]?.cadenceSec ?? 0) <= src.cadenceSec);
-  const required = quickest.filter(
-    (role) => roles[role]?.required !== false && roles[role]?.offers !== true,
-  );
-  const also = data.filter((role) => roles[role]?.live === true);
-  return [...new Set([...(required.length > 0 ? required : quickest), ...also])];
-}
-
 /** What one poll heard of the roles that state what is current. */
 export interface StatesHeard {
   /** Each of them it asked has answered, and it asked one at least: only then is what is stored confirmed. */
@@ -491,23 +463,9 @@ export interface StatesHeard {
   standIn: boolean;
 }
 
-/** Which endpoint answers set each deadline of the accepted source. */
-export function evidenceRoles(src: CatalogFeed) {
-  const specs = slotOf(src).roles;
-  const data = dataRoles(src);
-  const live = liveRoles(src);
-  const offers = data.filter((role) => specs[role]?.offers === true);
-  const records = data.filter(
-    (role) => !live.includes(role) && !offers.includes(role) && specs[role]?.required !== false,
-  );
-  return { readings: live, offers, records };
-}
-
 /**
- * Which endpoints of each part of a feed the poll at `at` accepted: its live roles
- * state the readings, the roles its offers are read from those, and the roles it
- * cannot do without everything else. A kind that no role of its own states is
- * left out. A poll that `decoded` what is held accepts as well the payload of a
+ * Which endpoints of each part of a feed the poll at `at` accepted ({@link partRoles}).
+ * A part that no role of its own states is left out. A poll that `decoded` what is held accepts as well the payload of a
  * slower role that an earlier poll fetched and failed with.
  */
 export function partsAnswered(
@@ -517,7 +475,7 @@ export function partsAnswered(
   decoded = false,
 ): PartsAnswered {
   if (roles === undefined) return {};
-  const { readings: live, offers, records } = evidenceRoles(src);
+  const { readings: live, offers, records } = partRoles(src);
   const now = Date.parse(at);
   const answered = (role: string) =>
     roles.lastFetchedAt[role] === now ||
@@ -535,15 +493,6 @@ export function partsAnswered(
     delete readings[role];
   }
   return { readings, offers: of(offers), records: of(records) };
-}
-
-/**
- * The seconds between a feed's scheduler ticks: its cadence, at most an hour.
- * Cron steps cannot span more than an hour of minutes, so a feed slower than
- * that ticks hourly and polls on the tick its cadence ends.
- */
-export function pollTickSec(cadenceSec: number): number {
-  return Math.min(cadenceSec, 3600);
 }
 
 /** How much sooner than another tick one may fire: a timer's own lateness, and nothing an interval could be cut by. */
@@ -583,32 +532,6 @@ export function rolesDue(
   );
   // Of one of which nothing may be kept a poll asks for everything, and so not before all of it is due.
   return src.rawRetention === "none" && ready.length < dataRoles(src).length ? [] : ready;
-}
-
-/**
- * Fetch a listing before the role that reads its ids (`each`), and a
- * snapshot before the changes that depend on it. Fetch the plain roles
- * before per-item roles. A per-item sweep can take minutes
- * (one request per id under the feed's rate limit), and the poll is read as
- * of its start, so a role fetched after the sweep would carry states newer
- * than the time they are dated to. The order within each group is the feed's
- * own.
- */
-export function fetchOrder(src: CatalogFeed, due: readonly string[]): string[] {
-  const sources = new Set(
-    Object.values(src.endpoints).flatMap((endpoint) => (endpoint.each ? [endpoint.each.role] : [])),
-  );
-  for (const [index, role] of due.entries()) {
-    if (!src.endpoints[role]?.changesSince) continue;
-    const snapshot = slotOf(src).roles[role]?.accumulatesSince;
-    if (snapshot && due.includes(snapshot, index + 1)) sources.add(snapshot);
-  }
-  const perItem = (role: string) => src.endpoints[role]?.each !== undefined;
-  return [
-    ...due.filter((role) => sources.has(role)),
-    ...due.filter((role) => !sources.has(role) && !perItem(role)),
-    ...due.filter((role) => !sources.has(role) && perItem(role)),
-  ];
 }
 
 /**

@@ -58,7 +58,7 @@ import {
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./ownership.js";
-import type { PartsAnswered } from "./part-evidence.js";
+import type { Part, PartsAnswered } from "./part-evidence.js";
 import type { ReplayLayout } from "./replay-input.js";
 import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
@@ -270,6 +270,8 @@ export interface PollIdentity {
   replay?: ReplayLayout;
   /** What of the source it speaks for; all of it when absent. */
   answered?: PartsAnswered;
+  /** The interval each part's deadline is counted by (`partRenewal`). */
+  renewal?: Readonly<Record<Part, number>>;
 }
 
 interface PublicationInput {
@@ -443,6 +445,7 @@ async function recordPublication(
     ...(input.skipped ? { skipped: input.skipped } : {}),
     ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
     ...(input.poll.answered ? { answered: input.poll.answered } : {}),
+    ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
     ...(warning ? { error: warning } : {}),
     publication: counts,
   });
@@ -596,6 +599,7 @@ export async function publishSituations(
       ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
       ...(input.poll.answered ? { answered: input.poll.answered } : {}),
+      ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
       ...(bulletin
         ? {
             error: `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}`,
