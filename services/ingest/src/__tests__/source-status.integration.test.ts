@@ -1,6 +1,6 @@
 import { switchAuthority } from "@openconditions/federation";
 import type postgres from "postgres";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { closeAbandonedAttempts, guardEffects } from "../authority/permit.js";
 import {
   pruneSourcePollAttempts,
@@ -27,27 +27,34 @@ beforeEach(async () => {
 });
 
 describe("durable source operational status", () => {
+  const success = { freshnessWindowSec: 900, outcome: "validated_unchanged" } as const;
+  async function beginHandback() {
+    const first = "local-a";
+    const last = "local-b";
+    const names = [first, last, "peer-only"];
+    for (const id of [first, last]) {
+      await seedFlowSource(sql, id);
+      await recordPoll(sql, id, { ...success, outcome: "failed" });
+    }
+    await sql`INSERT INTO conditions.source_authority
+        (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+        SELECT id, 'peer-only', 'peer', 'peer', 1, now(), 'test' FROM unnest(${names}::text[]) AS t(id)`;
+    await switchAuthority(sql, {
+      sourceId: "peer-only",
+      origin: null,
+      by: "test",
+      now: new Date().toISOString(),
+    });
+    const waiting = () => sql`SELECT source_id FROM conditions.source_authority
+        WHERE shown_origin = 'peer' AND shown_generation < generation`;
+    return waiting;
+  }
+
   it.each(["local-a", "local-b"])(
     "waits for all approved local acquisitions when %s finishes first",
     async (first) => {
       const last = first === "local-a" ? "local-b" : "local-a";
-      const names = [first, last, "peer-only"];
-      const success = { freshnessWindowSec: 900, outcome: "validated_unchanged" } as const;
-      for (const id of [first, last]) {
-        await seedFlowSource(sql, id);
-        await recordPoll(sql, id, { ...success, outcome: "failed" });
-      }
-      await sql`INSERT INTO conditions.source_authority
-        (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
-        SELECT id, 'peer-only', 'peer', 'peer', 1, now(), 'test' FROM unnest(${names}::text[]) AS t(id)`;
-      await switchAuthority(sql, {
-        sourceId: "peer-only",
-        origin: null,
-        by: "test",
-        now: new Date().toISOString(),
-      });
-      const waiting = () => sql`SELECT source_id FROM conditions.source_authority
-        WHERE shown_origin = 'peer' AND shown_generation < generation`;
+      const waiting = await beginHandback();
       await recordPoll(sql, first, success);
       expect(await waiting()).toHaveLength(3);
       await recordPoll(sql, last, { ...success, outcome: "partial", networkValidated: true });
@@ -58,6 +65,39 @@ describe("durable source operational status", () => {
       expect(await waiting()).toEqual([]);
     },
   );
+
+  it("settles the group when the two local polls finish on overlapping transactions", async () => {
+    const waiting = await beginHandback();
+    const first = await openAttempt(sql, "local-a");
+    const last = await openAttempt(sql, "local-b");
+    const finish = async (tx: postgres.TransactionSql, permit: typeof first) => {
+      const terminal = await upsertSourceStatus(tx, permit.sourceId, {
+        ...success,
+        attemptId: permit.attemptId,
+      });
+      await guardEffects(tx, permit, terminal);
+    };
+    let second: Promise<unknown> | undefined;
+    try {
+      await sql.begin(async (tx) => {
+        await finish(tx, first);
+        second = sql.begin((other) => finish(other, last));
+        // A fresh statement after the wait must see the sibling acceptance.
+        await vi.waitFor(
+          async () => {
+            const blocked = await tx`SELECT DISTINCT pid FROM pg_locks
+              WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+            expect(blocked).toHaveLength(1);
+          },
+          { timeout: 5000 },
+        );
+        expect(await waiting()).toHaveLength(3);
+      });
+    } finally {
+      await second;
+    }
+    expect(await waiting()).toEqual([]);
+  });
 
   it("records the payload hashes an attempt received, and none when it downloaded nothing", async () => {
     const hashes = ["a".repeat(64), "b".repeat(64)];
