@@ -77,8 +77,6 @@ An accepted answer can also get lost, for example with [its volume](ingest.md#st
 
 In the worst case, an endpoint that never delivers, or a process that keeps losing its answers, causes about one poll an hour of each slower endpoint, after up to five quick retries in the first hour. For a daily file that is about 30 polls on the first day and 24 on each later day instead of one. For a monthly file it is about 720 in 30 days. A poll can take several requests if the endpoint has pages or one address per station. A daily limit declared for the feed or its account still holds. Once it is used up, ingest asks for a missing file again when the next day begins in UTC.
 
-For a [high-volume feed](capacity.md#qualify-a-high-volume-feed) with live status, keep the status interval at 601,200 seconds (six days and 23 hours) or less. For other feeds, this applies to the shortest interval of a required data endpoint. Ingest checks slow schedules hourly and needs such a poll before the seven-day qualification expires. For example, a feed can still fetch tariffs every eight days if it checks status daily and can keep the tariff file between polls. Daily station lists cannot make up for status every eight days. The preview refuses that schedule and names the interval to shorten.
-
 Run `instance pause <feed> --reason "<why>"` to stop a feed and keep its approval. To resume, check the pause with `instance feeds <feed>`. Copy the displayed version into `instance resume <feed>=<version> --reason "<why>"`. If the version has changed, check the latest decision before trying again.
 
 ### Withdraw a feed in an emergency

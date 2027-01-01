@@ -49,7 +49,7 @@ instance costs
 Each figure is a range with its source in parentheses.
 
 - **declared** comes from the feed's definition, such as its interval and request limits.
-- **measured** uses up to 300 of the feed's polls in the last seven days. The upper end also allows for the largest transfer measured earlier for the same request. A slower endpoint, such as a station list, counts at its own interval.
+- **measured** uses up to 300 of the feed's polls in the last seven days. Where these do not show the size of an answer, because it did not change or was not asked for, the trial tells it. A slower endpoint, such as a station list, counts at its own interval.
 - **unknown** means that neither can tell. A new feed has no measured downloads, writes or storage until it has been polled. The total then shows a lower bound.
 
 Database writes count the database's write-ahead log while a poll is stored. Other work at the same time is included, so the low end is closer to the feed's own share. Device writes stay unknown until you [measure them](#measure-your-own-hardware). The reader figures show how much heap readers of each size may use together. The ingest peak includes the parent, children and buffers in each Linux cgroup. The CPU figure includes work that ran in that group at the same time. Ingest reports CPU and peak memory as unknown when it cannot read the cgroup v2 counters.
@@ -121,19 +121,18 @@ Declare a database limit before the first poll. Preview the feed with the output
 instance preview --approve fi-fintraffic-flow --outputs fi-fintraffic-flow=speeds,history --limit database=200GB --costs
 ```
 
-Applying the printed command authorizes ingest to contact the publisher. Acknowledging an unknown cost allows one trial at the next scheduled poll. The trial and later polls use the limits in the acquisition plan and the feed definition. Where both specify a limit, the tighter one applies. For each missing limit, ingest uses the corresponding default of 512 requests, 512 MiB of responses or 300 seconds. For example, [Italy's PUN inventory](pun-qualification.md) allows four hours by default to read thousands of municipal files. Ingest checks the space before starting and as the work progresses. An hourly rollup more than a day behind holds high-volume polls.
+Applying the printed command authorizes ingest to contact the publisher. The next scheduled poll is then a trial, which measures what the feed takes here. A trial and every later poll keep to the limits in the acquisition plan and the feed definition. Where both specify a limit, the tighter one applies. For each missing limit, ingest uses the corresponding default of 512 requests, 512 MiB of responses or 300 seconds. For example, [Italy's PUN inventory](pun-qualification.md) allows four hours by default to read thousands of municipal files. Ingest checks the space before starting and as the work progresses. An hourly rollup more than a day behind holds high-volume polls.
 
-Run `instance costs`. Look for `qualified` after a complete publication fits the budgets. Records that the reader has to skip do not fail a trial. `/feeds/status` counts them in `lastRejected`. A trial fails if it leaves nothing to publish because every record was refused. The trial reports the transfer and time for that poll, plus bytes per inserted or updated record if any changed. A complete unchanged or empty answer can qualify. A later HTTP 304 can renew that measurement. For a rolling bulletin, qualification covers the messages in the window. An alert missing from the window may still be active. A restore may also need another base download, a quota reset and time to refill history. Measure those separately.
+Run `instance costs` and look for `qualified`. The trial reports the transfer and time for that poll, plus bytes per inserted or updated record if any changed. Records that the reader has to skip or that come too late do not fail it. `/feeds/status` counts them in `lastRejected`. For a rolling bulletin, the measurement covers the messages in the window. An alert missing from the window may still be active. A restore may also need another base download, a quota reset and time to refill history. Measure those separately.
 
-Changing only the request rate with `--per-minute` keeps the previous trial result, including a failure. If you move a feed to another worker, its trial waits until that worker can request every missing file, including optional ones.
+A measurement stands until the feed is read another way. A new importer, other outputs or a move to the other worker lead to a new trial by themselves. A changed rate or interval, a pause or a few weeks switched off do not.
 
-A trial also waits for a poll that can confirm current conditions. For a feed with live status, that is the next permitted status request. Suppose daily station lists and prices accompany status every two days. After an importer update, the feed requests nothing until status is due, then fetches all three. The reason in `/feeds/status` names the endpoint it is waiting for. An already qualified feed keeps refreshing its daily files.
-
-A failed or expired trial does not reset the download estimate. Files that the feed still requests in the same way, with the same account, keep their highest measured size.
-
-- `required` means the current selection still needs its trial. Check the database limit and the reason in `instance status`.
+- `required` means the next poll is a trial. If it does not come, check the database limit and the reason in `instance status`.
 - `running` means the trial is underway.
-- `failed` means the trial did not complete successfully, its process crashed, or the last qualifying publication is more than seven days old. Check the reason, correct the problem, then use `instance pause <feed> --reason "<why>"`, check the version with `instance feeds <feed>` and run `instance resume <feed>=<version> --reason "<why>"` to allow another trial. A restart alone cannot retry it. If you stop ingest normally during a trial, the next start gets a new one.
+- `failed` means the last trial ended without a measurement, for example because the publisher was busy or the process crashed. The next one begins by itself, after ten minutes at first. Each further wait is three times as long, up to a day. `instance costs` shows when. If you stop ingest normally during a trial, that one does not count and the next start begins it again.
+- `over limit` means the feed was measured and does not fit a limit you declared. It sends no more requests. `instance costs` names the limit, the excess and what you can change. The feed goes on with its next poll once it fits, for instance after you raised the limit or paused another feed.
+
+While a trial waits for live status, daily station lists and prices still arrive at their own intervals. If the process crashed during the last trial or its publication was rolled back, the whole feed waits. Once you have fixed the cause you can skip the wait. Run `instance pause <feed> --reason "<why>"`, check the version with `instance feeds <feed>`, then run `instance resume <feed>=<version> --reason "<why>"`.
 
 ## When space runs out
 
@@ -151,17 +150,29 @@ Set a `database` limit for scheduled road graph rebuilds, speed refreshes, route
 
 Check the free space on the volume that holds the ingest process's temporary directory. A road graph rebuild stages the replacement regions there before changing the active graph. For PBF extracts, leave room above the reserve for the download limit (`OPENCONDITIONS_DOWNLOAD_MAX_BYTES`, 8 GiB by default), another 16 MiB and any files already staged. Ingest checks the volume again as files grow. If the staged replacement fails the space check, the current graph stays active.
 
-Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status`. `instance status` adds [what it waits for](#what-a-held-feed-waits-for). Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. An archive or rebuild that could not start runs once it has room. After a failed trial, follow the [qualification steps](#qualify-a-high-volume-feed) to retry.
+Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status`. `instance status` adds [what it waits for](#what-a-held-feed-waits-for). Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. An archive or rebuild that could not start runs once it has room.
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
 
-Daily budgets include ordinary and high-volume polls. Ingest counts retries and work spent on failed and partial polls. It also allows for downloads and database writes recorded for other jobs and unsuccessful trials in the past day. If you declare a CPU, memory or device budget, the corresponding measurement must be available. Keep separate allowances for PostgreSQL, other services and full recovery. Check actual disk and network counters on the host. A projection cannot enforce a daily limit on all activity.
+### When a day's limit is used up
+
+Ingest adds up what the last 24 hours really took, including retries, failed polls and other jobs such as baselines. While that is past a limit for downloads, database writes, device writes or CPU time, as many feeds wait as it takes to make up for the excess, starting with the one that took the most. All other feeds go on. An unusually large answer counts once and is forgotten after a day.
+
+Road events, warnings and other situations count but never wait for these limits. If you need a hard limit, set it in the network or on the machine.
+
+`instance status` shows the reason. It names the limit and how much the feed took. Ask for the feed less often, keep fewer of its outputs or raise the limit.
+
+A CPU, memory or device limit needs the matching measurement. Without it, feeds other than situations wait and say what is missing. If a feed needs a client that does not count what it receives, a download limit holds that feed alone. A feed whose poll raised the ingest process past the memory limit waits a day.
+
+Keep separate allowances for PostgreSQL, other services and full recovery, and check actual disk and network counters on the host.
+
+### Deliveries to peers
 
 The peer budget applies at delivery. An unused grant does not stop local polls. Each signed data response, public journal page, stream batch of records or webhook reserves its payload bytes before sending. Retries count again, and a disconnected client can leave part of a reservation unused. When a page no longer fits, requests return HTTP 429, streams close and webhooks wait.
 
 For [signed pulls](federation-protocol.md#5-reading-a-source), check the `Federation-Reason` header. With `delivery-day-spent`, the response can fit on a fresh day. With `delivery-too-large`, even the full daily allowance falls short. The error gives the response size in bytes. Ask for fewer grants or [narrow the selection](federation-onboarding.md#select-a-source) that needs the large page. If a single record still takes too much, the publisher can raise `peer-egress` to cover the page and the day's other traffic. [Check the exchange](federation-onboarding.md#check-the-first-exchange) again after the change.
 
-The total resets at midnight UTC. Checks, refusals and erasure controls still go through and count toward the total. After a restore, a configured limit pauses data delivery until the next UTC day. The count excludes headers, connection traffic, static archive downloads and traffic added by a proxy. Use host counters for your full network bill.
+The total of deliveries to peers resets at midnight UTC. Checks, refusals and erasure controls still go through and count toward the total. After a restore, a configured limit pauses data delivery until the next UTC day. The count excludes headers, connection traffic, static archive downloads and traffic added by a proxy. Use host counters for your full network bill.
 
 To make room, narrow outputs, deselect feeds or shorten [retention](configuration.md#storage-and-retention). PostgreSQL reuses the space of deleted rows and rarely gives it back to the disk, so the reported size may stay the same. Raise the limit if the disk has room. For alerts, see [storage pressure](monitoring.md#metrics).
 
@@ -169,17 +180,17 @@ To make room, narrow outputs, deselect feeds or shorten [retention](configuratio
 
 `instance status` prints a `held` line under each approved feed whose last poll could not run. The administration API gives the same reason as a code.
 
-| Code          | What it waits for and what to do                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `no_limit`    | A high-volume feed needs a database limit. [Declare one](#declare-limits).                                                                 |
-| `no_room`     | Too little room is left. Free storage or raise the limit. It goes on by itself once there is enough.                                       |
-| `unmeasured`  | The room could not be measured. Check the database and the volumes.                                                                        |
-| `rollups`     | The hourly summaries are more than a day behind. Check that ingest runs without errors.                                                    |
-| `budget`      | The selection passes a daily budget, or a figure for it is missing. Compare `instance costs` with your limits.                             |
-| `allowance`   | One poll took more requests, data or time than it may.                                                                                     |
-| `trial`       | Its first measured poll did not succeed or has expired. [Correct the reason, then pause and resume the feed](#qualify-a-high-volume-feed). |
-| `interval`    | An endpoint the feed needs may not be asked again yet. The line names it and the time. Nothing to do.                                      |
-| `interrupted` | The poll was interrupted. The next one starts over.                                                                                        |
+| Code          | What it waits for and what to do                                                                                                                                       |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no_limit`    | A high-volume feed needs a database limit. [Declare one](#declare-limits).                                                                                             |
+| `no_room`     | Too little room is left. Free storage or raise the limit. It goes on by itself once there is enough.                                                                   |
+| `unmeasured`  | The room could not be measured. Check the database and the volumes.                                                                                                    |
+| `rollups`     | The hourly summaries are more than a day behind. Check that ingest runs without errors.                                                                                |
+| `budget`      | A day's limit is used up, the feed does not fit a limit, or a figure for one is missing. The line names it. [Ask for less or raise it](#when-a-days-limit-is-used-up). |
+| `allowance`   | One poll took more requests, data or time than it may.                                                                                                                 |
+| `trial`       | The poll that measures it ended without a measurement. [The next one begins by itself](#qualify-a-high-volume-feed), and the line says when.                           |
+| `interval`    | An endpoint the feed needs may not be asked again yet. The line names it and the time. Nothing to do.                                                                  |
+| `interrupted` | The poll was interrupted. The next one starts over.                                                                                                                    |
 
 ### If the disk is already full
 
