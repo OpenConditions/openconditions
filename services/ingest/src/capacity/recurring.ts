@@ -32,15 +32,29 @@ const maximum = (a?: number, b?: number) =>
   a === undefined ? b : b === undefined ? a : Math.max(a, b);
 
 /** Keep the observed window and the last qualified peak. Never count the same poll twice. */
-export function recurringCosts(cadenceSec: number, measured?: PollCosts, sample?: TrialSample) {
+export function recurringCosts(
+  cadenceSec: number,
+  measured?: PollCosts,
+  sample?: TrialSample,
+  schedule?: string | null,
+) {
   const runs = 86400 / cadenceSec;
   const transfers = sample?.transfers;
   const slow = slowPeaks([measured?.slow ?? {}, transfers?.slow ?? {}]);
+  // The byte peaks survive timer changes. Price them at the approved endpoint
+  // intervals (scheduleKey), even before the next slow answer arrives.
+  const intervals = new Map<string, number>();
+  for (const pair of schedule?.split(";")[0]?.split(",") ?? []) {
+    const [role, seconds] = pair.split("=");
+    if (role && Number(seconds) > 0) intervals.set(role, Number(seconds));
+  }
   const transfer = (kind: "bytes" | "requests", fast?: Spread, peak?: number) => {
     const high = maximum(fast?.high, peak);
     if (high === undefined) return undefined;
     let extra = 0;
-    for (const part of Object.values(slow)) extra += (86400 / part.cadenceSec) * part[kind];
+    for (const [role, part] of Object.entries(slow)) {
+      extra += (86400 / (intervals.get(role) ?? part.cadenceSec)) * part[kind];
+    }
     return {
       low: (fast?.low ?? 0) * runs,
       ...(fast ? { expected: fast.mean * runs + extra } : {}),

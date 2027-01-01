@@ -1,9 +1,11 @@
 import { expect, it, vi } from "vitest";
+import { executionDigest, scheduleKey } from "../acquisition/execution.js";
 import { WorkSuperseded } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
 import { NoRoom, StorageGuard } from "../capacity/guard.js";
-import { pollSpace } from "../capacity/poll.js";
+import { pollSpace, QualificationHeld } from "../capacity/poll.js";
 import { reservePublication } from "../capacity/publication.js";
+import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { publishSituations, writeModel } from "../pipeline/publish.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { stubPermit } from "./helpers/stub-authority.js";
@@ -15,6 +17,27 @@ function admissionSql() {
     begin: (run: (tx: typeof query) => Promise<void>) => run(query),
   }) as never;
 }
+
+it("keeps a failed trial spent after a schedule-only edit", async () => {
+  const feed = repoFeed("fr-irve-charging");
+  const edited = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 900 } });
+  const guard = new StorageGuard(async () => ({}));
+  const sql = (async () => [
+    {
+      source_id: feed.id,
+      execution: executionDigest(feed),
+      schedule: scheduleKey(feed),
+      role: "primary",
+      generation: 1,
+      epoch: 0,
+      state: "failed",
+      sample: null,
+    },
+  ]) as never;
+  await expect(pollSpace(guard, sql, edited, stubPermit(feed.id))).rejects.toThrow(
+    QualificationHeld,
+  );
+});
 
 it("holds an expanded situation's effects before opening any publication transaction", async () => {
   const feed = repoFeed("fi-digitraffic-events");

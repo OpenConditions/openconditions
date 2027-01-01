@@ -16,6 +16,8 @@ export interface Spent {
   walFrom: string | null;
   slow?: Record<string, SlowTransfer>;
   storage?: {
+    /** A cold trial needs a body at each due URL, even where an old validator remains. */
+    forceBody: boolean;
     counters(): Promise<{ cpuMs?: number; peakMemoryBytes?: number }>;
     dispatch(): void;
     prepare(decodedBytes: number, overhead: number): Promise<void>;

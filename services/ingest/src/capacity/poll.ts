@@ -2,7 +2,7 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { rollupRetentionDaysFromEnv } from "@openconditions/storage";
 import type postgres from "postgres";
-import { executionDigest, scheduleKey } from "../acquisition/execution.js";
+import { executionDigest, requestDigest, scheduleKey } from "../acquisition/execution.js";
 import { knownCommit } from "../authority/known-commit.js";
 import { type AttemptTerminal, holdPermit, type WorkPermit } from "../authority/permit.js";
 import { spentBy, transfersOf } from "../authority/spent.js";
@@ -47,8 +47,8 @@ async function startTrial(sql: postgres.Sql, feed: CatalogFeed, permit: WorkPerm
       ON CONFLICT(source_id) DO UPDATE SET execution=excluded.execution,schedule=excluded.schedule,
         generation=excluded.generation,epoch=excluded.epoch,role=excluded.role,attempt_id=excluded.attempt_id,
         measured_at=NULL,sample=NULL
-      WHERE (q.execution,q.schedule,q.generation,q.epoch,q.role) IS DISTINCT FROM
-        (excluded.execution,excluded.schedule,excluded.generation,excluded.epoch,excluded.role)`;
+      WHERE (q.execution,q.generation,q.epoch,q.role) IS DISTINCT FROM
+        (excluded.execution,excluded.generation,excluded.epoch,excluded.role)`;
     if (claimed.count !== 1)
       throw held(
         "a new qualification requires a current selection and a fresh approval generation",
@@ -78,22 +78,34 @@ async function checkBudgets(
 ) {
   const daily = hasDailyBudget(limits);
   const rows = await tx<
-    { id: string; sample: TrialSample | null; role: string; cadence: number | null }[]
+    {
+      id: string;
+      sample: TrialSample | null;
+      role: string;
+      cadence: number | null;
+      schedule: string | null;
+    }[]
   >`
     SELECT p.source_id AS id,q.sample,CASE WHEN p.delegated THEN 'heavy' ELSE 'primary' END AS role,
-           s.cadence_sec AS cadence
+           s.cadence_sec AS cadence,p.schedule
       FROM conditions.source_approval p
       LEFT JOIN conditions.source s ON s.id=p.source_id
       LEFT JOIN conditions.storage_qualification q
-        ON (p.source_id,p.execution,p.schedule,p.generation,p.epoch) =
-          (q.source_id,q.execution,q.schedule,q.generation,q.epoch)
+        ON (p.source_id,p.execution,p.generation,p.epoch) =
+          (q.source_id,q.execution,q.generation,q.epoch)
        AND q.role=CASE WHEN p.delegated THEN 'heavy' ELSE 'primary' END
        AND q.measured_at BETWEEN clock_timestamp()-interval '7 days' AND clock_timestamp()
      WHERE p.blocked IS NULL AND p.review IS NOT NULL AND p.source_id<>${feed.id}
        AND (${daily} OR q.sample IS NOT NULL)`;
   const selection = [
     ...rows,
-    { id: feed.id, role, sample: sample ?? null, cadence: feed.cadenceSec },
+    {
+      id: feed.id,
+      role,
+      sample: sample ?? null,
+      cadence: feed.cadenceSec,
+      schedule: scheduleKey(feed),
+    },
   ];
   const attempts = daily
     ? await readPollCosts(
@@ -111,9 +123,9 @@ async function checkBudgets(
     const history = attempts?.get(entry.id);
     // A feed that has not run yet can take its bounded trial. It must pass this same check to publish.
     if (!daily || (!s && !history?.polls)) continue;
-    const cadence = s?.cadenceSec ?? entry.cadence ?? history?.cadenceSec;
+    const cadence = entry.cadence ?? s?.cadenceSec ?? history?.cadenceSec;
     if (!cadence) throw held("a measured source has no poll cadence");
-    const costs = recurringCosts(cadence, history, s);
+    const costs = recurringCosts(cadence, history, s, entry.schedule);
     const runs = 86400 / cadence;
     download += history?.unmeasured ? Infinity : (costs.downloads?.high ?? 0);
     wal += (costs.wal ?? 0) * runs;
@@ -185,14 +197,24 @@ export async function pollSpace(
   permit: WorkPermit,
 ) {
   const previous = (await qualifications(sql, [feed.id])).get(feed.id);
+  const owner =
+    previous && previous.epoch === permit.approvalEpoch && previous.role === permit.role
+      ? previous
+      : undefined;
+  // executionDigest already binds intervals that affect decoding. A timer
+  // alone neither discards a measurement nor reopens a spent trial.
   const same =
-    previous &&
-    previous.execution === executionDigest(feed) &&
-    previous.schedule === scheduleKey(feed) &&
-    previous.generation === permit.generation &&
-    previous.epoch === permit.approvalEpoch &&
-    previous.role === permit.role;
-  const sample = same ? previous.sample : undefined;
+    owner && owner.execution === executionDigest(feed) && owner.generation === permit.generation;
+  const sample = same ? owner.sample : undefined;
+  // A replacement reader must qualify its own decode and publication. Only
+  // the measured transfers for the very same requests can carry over.
+  const transfer =
+    owner &&
+    owner.execution !== executionDigest(feed) &&
+    owner.sample?.requestDigest === requestDigest(feed) &&
+    owner.sample.coldBytes > 0
+      ? owner.sample
+      : sample;
   const knownLarge = largeSource(feed) || !!previous;
   const previousBytes = knownLarge ? 0 : await largestPoll(sql, feed.id);
   const large = knownLarge || (previousBytes > 0 && isLarge(previousBytes, laneLayout()));
@@ -259,6 +281,7 @@ export async function pollSpace(
     };
     let dispatches = 0;
     spent.storage = {
+      forceBody: large && !transfer,
       counters: roleCounters,
       dispatch() {
         checkTime();
@@ -313,7 +336,9 @@ export async function pollSpace(
           (terminal.rejected ?? 0) === 0 &&
           !spent.unmeasured &&
           spent.requests > 0 &&
-          (!!sample || (terminal.outcome !== "validated_unchanged" && spent.receivedBytes > 0));
+          (!!sample ||
+            (terminal.outcome !== "validated_unchanged" &&
+              (spent.receivedBytes > 0 || (!!transfer && terminal.published))));
         if (large && !qualifies && !sample)
           throw held("qualification requires a complete, measured publication");
         if (spent.unmeasured && capacity.downloadPerDay !== undefined)
@@ -323,10 +348,11 @@ export async function pollSpace(
         const after = await roleCounters();
         const { cpuMs } = after;
         const reading: TrialSample = {
-          transfers: transferPeaks(transfersOf(spent), sample?.transfers),
+          requestDigest: requestDigest(feed),
+          transfers: transferPeaks(transfersOf(spent), transfer?.transfers),
           growthBytes,
-          coldBytes: sample?.coldBytes ?? spent.receivedBytes,
-          bytes: Math.max(sample?.bytes ?? 0, spent.receivedBytes),
+          coldBytes: transfer?.coldBytes ?? spent.receivedBytes,
+          bytes: Math.max(transfer?.bytes ?? 0, spent.receivedBytes),
           wal: Math.max(sample?.wal ?? 0, wal),
           outputs: sample?.outputs ?? outputs,
           durationMs: sample?.durationMs ?? Math.ceil(performance.now() - started),
@@ -344,9 +370,9 @@ export async function pollSpace(
         if (!large || !qualifies) return;
         checkTime();
         const updated =
-          await tx`UPDATE conditions.storage_qualification SET measured_at=clock_timestamp(),
+          await tx`UPDATE conditions.storage_qualification SET measured_at=clock_timestamp(),schedule=${scheduleKey(feed)},
           sample=${tx.json(reading as never)} WHERE source_id=${feed.id} AND generation=${permit.generation}
-          AND epoch=${permit.approvalEpoch} AND schedule=${scheduleKey(feed)} AND execution=${executionDigest(feed)}
+          AND epoch=${permit.approvalEpoch} AND execution=${executionDigest(feed)}
           AND role=${permit.role} AND (${!!sample} OR attempt_id=${permit.attemptId})`;
         if (updated.count !== 1) throw held("qualification changed during publication");
       },

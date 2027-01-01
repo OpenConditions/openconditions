@@ -191,6 +191,8 @@ export interface FetchOptions {
   state?: FetchState;
   /** The scheduler's representation digest for this role, including its provider account. */
   requestKey?: string;
+  /** Measure this endpoint unconditionally, preserving accepted validators until publication. */
+  forceBody?: boolean;
   /** What will decode the answer. Validators of an answer another one decoded serve only where the body is held. */
   reader?: string;
   /** Whether the caller holds the payloads the role was last accepted with, so that an unchanged answer can be decoded again. */

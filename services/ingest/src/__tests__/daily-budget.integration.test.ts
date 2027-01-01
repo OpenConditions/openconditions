@@ -1,12 +1,15 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { readBy } from "../acquisition/execution.js";
 import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
 import { beginTransfer, spentBy } from "../authority/spent.js";
 import { readPollCosts } from "../capacity/measured.js";
 import { pollSpace } from "../capacity/poll.js";
 import { recurringCosts } from "../capacity/recurring.js";
-import { approveFeed, openAttempt } from "./helpers/authority.js";
+import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
+import { approveFeed, endAttempts, openAttempt } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { FLOW, flowFeed } from "./helpers/flow-poll.js";
 import { testStorage } from "./helpers/storage.js";
@@ -34,7 +37,7 @@ async function claim(feed: CatalogFeed, bytes: number, role: "primary" | "heavy"
     spent.receivedBytes += size;
   };
   receive(bytes);
-  const publish = async () => {
+  const publish = async (outcome: "changed" | "validated_unchanged" = "changed") => {
     try {
       await sql.begin(async (tx) => {
         await spent.storage!.hold(tx);
@@ -44,8 +47,8 @@ async function claim(feed: CatalogFeed, bytes: number, role: "primary" | "heavy"
         spent.walFrom = start!.lsn;
         const terminal = {
           ...NOTHING_PUBLISHED,
-          outcome: "changed",
-          published: true,
+          outcome,
+          published: outcome === "changed",
           networkValidated: true,
           error: null,
           durationMs: 1,
@@ -79,11 +82,40 @@ it("blocks a genuinely unexpected large decode and keeps its claim across retrie
     );
   } finally {
     await poll.space.release();
+    await endAttempts(db.sql, ordinary.id);
   }
   expect(await db.sql`SELECT sample FROM conditions.storage_qualification`).toEqual([
     { sample: null },
   ]);
   await expect(claim(ordinary, 100)).rejects.toThrow("qualification failed");
+});
+
+it("refuses a bare 304 as a new reader's qualification even with compatible transfer evidence", async () => {
+  const feed = flowFeed();
+  await (await claim(feed, 60)).publish();
+  const changed = await claim(readBy(feed, "replacement"), 0);
+  expect(changed.spent.storage!.forceBody).toBe(false);
+  await expect(changed.publish("validated_unchanged")).rejects.toThrow(
+    "complete, measured publication",
+  );
+  await expect(claim(readBy(feed, "replacement"), 60)).rejects.toThrow("qualification failed");
+});
+
+it("prices an approved faster schedule before its next poll and when admitting another feed", async () => {
+  const feed = repoFeed("fr-irve-charging");
+  const slower = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 900 } });
+  await syncSources(db.sql, [slower]);
+  // 96 polls at 1,200 bytes fit the daily allowance. 144 do not.
+  await (await claim(slower, 1200)).publish();
+  // Only the qualification still has the peak after the history window closes.
+  await db.sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  await syncSources(db.sql, [feed]);
+  await approveFeed(db.sql, feed);
+  await expect(claim(repoFeed("fi-digitraffic-events"), 1)).rejects.toThrow("daily budget");
+  await expect(claim(feed, 1)).rejects.toThrow("daily budget");
+  expect(
+    await db.sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
+  ).toHaveLength(1);
 });
 
 it("charges ordinary requests and retries once before qualifying a second feed, and releases paused work", async () => {

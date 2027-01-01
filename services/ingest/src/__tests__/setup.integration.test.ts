@@ -23,7 +23,7 @@ import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { runSetup } from "../ops/instance-setup.js";
 import { recoveryLines } from "../ops/instance-text.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
 import { ExecutionCache } from "../releases/store.js";
 import { SECTIONS } from "../setup/contents.js";
 import { openSetup } from "../setup/file.js";
@@ -700,19 +700,19 @@ describe("a restore", () => {
       sources: { pun: { status: "ok", last_run: "2026-11-06T07:08:53Z", files: [file] } },
     });
     const calls: string[] = [];
-    const deps = {
+    const deps: Omit<RunDeps, "now"> = {
       sql,
       authority: await testAuthority(sql),
       storage: await testStorage(sql),
       scheduled: true,
       roles: createRoleState(),
       fetchState: createFetchState(),
-      lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
-      fetch: (async (input) => {
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      fetch: async (input) => {
         const name = String(input).split("/").at(-1)!;
         calls.push(name);
         return new Response(name === "manifest.json" ? manifest : body);
-      }) as typeof fetch,
+      },
     };
     const tick = (now: string) => runSource(feed, { ...deps, now: () => now });
     const advance = async (hours: number) => {

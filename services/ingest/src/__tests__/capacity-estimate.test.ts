@@ -1,6 +1,6 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
-import { executionDigest, scheduleKey } from "../acquisition/execution.js";
+import { executionDigest, requestDigest, scheduleKey } from "../acquisition/execution.js";
 import {
   type EstimateContext,
   estimateCapacity,
@@ -12,6 +12,7 @@ import {
 import type { FeedMeasured, InstanceMeasured } from "../capacity/measured.js";
 import { trialLimits } from "../capacity/sizing.js";
 import { laneLayout } from "../importers/lanes.js";
+import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { capacityLines } from "../ops/capacity-text.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { flowFeed } from "./helpers/flow-poll.js";
@@ -57,6 +58,78 @@ describe("what a feed takes to run", () => {
     expect(after.headroom.stageBytes).toBeGreaterThan(152_000_000);
     expect(uncertainCosts(after, before, new Set())).toEqual([expect.stringContaining(feed.id)]);
   });
+
+  it.each([900, 1800])(
+    "reprices qualified IRVE at %i seconds while keeping both daily transfers",
+    (status) => {
+      const feed = repoFeed("fr-irve-charging");
+      const edited = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status } });
+      const history: FeedMeasured = {
+        polls: 0,
+        records: 5,
+        derived: 0,
+        series: [],
+        qualification: {
+          execution: executionDigest(feed),
+          schedule: scheduleKey(feed),
+          role: "primary",
+          generation: 1,
+          epoch: 0,
+          state: "qualified",
+          sample: {
+            requestDigest: requestDigest(feed),
+            coldBytes: 152_100,
+            growthBytes: 0,
+            bytes: 152_100,
+            wal: 100,
+            outputs: 5,
+            cadenceSec: 600,
+            durationMs: 2000,
+            transfers: {
+              fastBytes: 100,
+              fastRequests: 1,
+              slow: {
+                main: { bytes: 133_000, requests: 1, cadenceSec: 86400 },
+                tariffs: { bytes: 19_000, requests: 1, cadenceSec: 86400 },
+              },
+            },
+          },
+        },
+      };
+      const cost = feedCost(edited, feed, history, ROWS, ctx());
+      expect(cost.qualification).toBe("qualified");
+      expect(cost.recoveryBytes.expected).toBe(152_100);
+      expect(cost.downloadPerDay.high).toBe(152_000 + 100 * (86400 / status));
+      expect(cost.requestsPerDay.high).toBe(2 + 86400 / status);
+      const slower = withSettings(edited, { ...DEFAULT_SETTINGS, cadence: { main: 2 * 86400 } });
+      expect(feedCost(slower, feed, history, ROWS, ctx()).downloadPerDay.high).toBe(
+        133_000 / 2 + 19_000 + 100 * (86400 / status),
+      );
+    },
+  );
+
+  it.each(["no-vegvesen-parking", "fi-fintraffic-flow"])(
+    "requires a fresh trial when %s reads the interval",
+    (id) => {
+      const feed = repoFeed(id);
+      const changed = withSettings(feed, {
+        ...DEFAULT_SETTINGS,
+        cadence: { main: feed.cadenceSec * 2 },
+      });
+      const prior: FeedMeasured = {
+        ...MEASURED,
+        qualification: {
+          execution: executionDigest(feed),
+          schedule: scheduleKey(feed),
+          role: "primary",
+          generation: 1,
+          epoch: 0,
+          state: "failed",
+        },
+      };
+      expect(feedCost(changed, feed, prior, ROWS, ctx()).qualification).toBe("required");
+    },
+  );
 
   it("rests on this instance's own polls where there are any", () => {
     const cost = feedCost(whole, whole, MEASURED, ROWS, ctx({ deviceWriteFactor: 3 }));
@@ -266,6 +339,7 @@ it("prices a six-hour reference separately from the five-minute poll and retains
       epoch: 0,
       state: "qualified",
       sample: {
+        requestDigest: requestDigest(feed),
         coldBytes: 1000,
         growthBytes: 0,
         bytes: 1000,

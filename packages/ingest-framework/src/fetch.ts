@@ -442,7 +442,8 @@ async function fetchRole(
         .update(JSON.stringify([definition, urls]))
         .digest("hex")
     : definition;
-  const reuse = feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
+  const reuse =
+    !opts.forceBody && feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
 
   // An `expand` credential with no items yet — a dormant, uncredentialed feed.
   if (urls.length === 0) {

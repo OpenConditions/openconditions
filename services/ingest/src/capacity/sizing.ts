@@ -64,6 +64,8 @@ export function workingSet(input: number, wal = 0) {
 }
 
 export interface TrialSample {
+  /** Which requests, including the provider accounts, the transfer peaks came from. */
+  requestDigest: string;
   transfers?: Transfers;
   coldBytes: number;
   growthBytes: number;

@@ -340,7 +340,6 @@ export function feedCost(
   const trial =
     prior &&
     prior.execution === executionDigest(feed) &&
-    prior.schedule === scheduleKey(feed) &&
     (!approval ||
       (approval.generation === prior.generation &&
         approval.epoch === prior.epoch &&
@@ -348,7 +347,7 @@ export function feedCost(
       ? prior
       : undefined;
   const sample = trial?.sample;
-  const costs = recurringCosts(schedule.cadenceSec, measured, sample);
+  const costs = recurringCosts(schedule.cadenceSec, measured, sample, scheduleKey(feed));
   const transfers = (
     range: ReturnType<typeof recurringCosts>["downloads"],
     declared: Amount,

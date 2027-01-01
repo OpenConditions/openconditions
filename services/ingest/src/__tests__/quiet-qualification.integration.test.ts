@@ -62,10 +62,10 @@ it("keeps a quiet four-part inventory qualified, measures identical bodies and r
   extra = 1000;
   expect(await poll()).toMatchObject({ outcome: "changed", inserted: 0, updated: 0 });
   expect((await sample())?.bytes).toBe(cold.bytes + 4000);
-  // A new trial must ask unconditionally on the next due tick, even with usable validators.
+  // A timer change reprices the measured poll and keeps its validators.
   cadenceSec = 300;
-  expect(await poll("conditional")).toMatchObject({ outcome: "changed", inserted: 0, updated: 0 });
-  expect(await sample()).toMatchObject({ outputs: 0, cadenceSec });
+  expect(await poll("conditional")).toMatchObject({ outcome: "validated_unchanged" });
+  expect(await sample()).toMatchObject({ outputs: 5, bytes: cold.bytes + 4000, cadenceSec });
   payload.features.pop();
   expect(await poll()).toMatchObject({ deleted: 1, inserted: 0, updated: 0 });
   const before = await sql`SELECT measured_at FROM conditions.storage_qualification`;
@@ -76,6 +76,7 @@ it("keeps a quiet four-part inventory qualified, measures identical bodies and r
   expect(await poll()).toMatchObject({ outcome: "complete_empty", deleted: 4 });
   expect(await sql`SELECT 1 FROM conditions.situation WHERE tombstoned_at IS NULL`).toHaveLength(0);
   await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${src.id}`;
-  expect(await poll()).toMatchObject({ outcome: "complete_empty", deleted: 0 });
+  // A fresh trial of the same reader must measure a body, even with usable validators.
+  expect(await poll("conditional")).toMatchObject({ outcome: "complete_empty", deleted: 0 });
   expect(await sample()).toMatchObject({ outputs: 0, growthBytes: 0 });
 }, 60_000);

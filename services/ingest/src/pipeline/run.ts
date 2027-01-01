@@ -10,7 +10,6 @@ import {
 import {
   type CatalogFeed,
   feedSecretValues,
-  forgetAnswers,
   NO_CREDENTIALS,
   redactSecrets,
   redactUrl,
@@ -204,8 +203,6 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
             };
           }
           if (deps.storage) space = await pollSpace(deps.storage, deps.sql, src, work.permit);
-          // Measure a real body at the next permitted fetch. Keep all pacing and provider debts.
-          if (space?.trial) forgetAnswers(src.id, deps.fetchState);
           const limits = space?.limits ?? src.acquisitionLimits;
           if (limits) budget = acquisitionBudget(limits, deps.fetch, deps.signal, space?.progress);
           return await runAdmitted(

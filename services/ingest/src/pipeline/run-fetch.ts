@@ -362,6 +362,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
               listGeneration(importers, src, index, fetchedAt, deps.signal),
             state: deps.fetchState,
             requestKey: answerKeys(src)[role],
+            forceBody: input.spent?.storage?.forceBody,
             reader,
             holdsAnswer: keptRoles !== undefined && acceptedAnswer(keptRoles, role) !== undefined,
             decodesHeld: keptRoles !== undefined,

@@ -1061,6 +1061,38 @@ describe("fetchEndpoint — redaction", () => {
 });
 
 describe("fetchEndpoint — conditional GET", () => {
+  it("measures a due role without discarding the accepted validators before publication", async () => {
+    const feed = makeFeed(
+      "measured",
+      { url: "https://h.test/base" },
+      {
+        endpoints: {
+          main: { url: "https://h.test/base", cadenceSec: 86400 },
+          status: { url: "https://h.test/live", cadenceSec: 600 },
+        },
+      },
+    );
+    const state = createFetchState();
+    const seen: (string | null)[] = [];
+    const send: typeof fetch = async (_, init) => {
+      const prior = new Headers(init?.headers).get("If-None-Match");
+      seen.push(prior);
+      return prior
+        ? new Response(null, { status: 304 })
+        : new Response("payload", { headers: { etag: `"${seen.length}"` } });
+    };
+    for (const role of ["main", "status"]) {
+      const first = await fetchEndpoint(feed, role, send, { state });
+      if (first.status !== "fetched") throw Error(first.status);
+      first.accept();
+    }
+    // Nothing accepts the measurement. Both validators must still be usable.
+    const trial = await fetchEndpoint(feed, "status", send, { state, forceBody: true });
+    expect(trial.status).toBe("fetched");
+    for (const role of ["main", "status"]) await fetchEndpoint(feed, role, send, { state });
+    expect(seen).toEqual([null, null, null, '"1"', '"2"']);
+  });
+
   it.each([
     {
       name: "a plain URL",
