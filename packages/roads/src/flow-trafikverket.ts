@@ -1,7 +1,7 @@
 import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -60,7 +60,8 @@ export function parseTrafikverketFlow(
       }
       const speed = item.AverageVehicleSpeed != null ? Number(item.AverageVehicleSpeed) : undefined;
       const rate = item.VehicleFlowRate != null ? Number(item.VehicleFlowRate) : undefined;
-      const speedKph = plausibleSpeed(speed) ? speed : undefined;
+      // A speed of -1 stands for none this cycle.
+      const speedKph = speed !== undefined && speed >= 0 ? speed : undefined;
       const volume = rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : undefined;
       if (speedKph === undefined && volume === undefined) continue;
       readings.push({

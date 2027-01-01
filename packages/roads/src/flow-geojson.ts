@@ -2,13 +2,7 @@ import { coreLog } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { FlowGeometry } from "@openconditions/road-network";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import {
-  type FlowParse,
-  type FlowReading,
-  measuredReading,
-  plausibleSpeed,
-  unreadStatus,
-} from "./flow-reading.js";
+import { type FlowParse, type FlowReading, measuredReading, unreadStatus } from "./flow-reading.js";
 import { num, parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -105,8 +99,7 @@ export function parseGeojsonFlow(
       const rawId = props[mapping.idField];
       const siteId = rawId != null && rawId !== "" ? String(rawId) : `feat-${readings.length + 1}`;
 
-      const rawSpeed = mapping.speedField ? num(props[mapping.speedField]) : undefined;
-      const speedKph = plausibleSpeed(rawSpeed) ? rawSpeed : undefined;
+      const speedKph = mapping.speedField ? num(props[mapping.speedField]) : undefined;
       const rawFreeFlow = mapping.freeFlowField ? num(props[mapping.freeFlowField]) : undefined;
       const freeFlowKph = rawFreeFlow != null && rawFreeFlow > 0 ? rawFreeFlow : undefined;
 

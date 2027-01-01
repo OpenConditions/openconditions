@@ -10,6 +10,8 @@ import {
   type FlowGeometry,
   type Los,
   losFromSpeedRatio,
+  OCCUPANCY,
+  VOLUME,
 } from "@openconditions/road-network";
 import type { TimePosition } from "./feed-schema.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
@@ -101,13 +103,58 @@ export type FlowParser = (
 
 /**
  * Upper plausibility bound for a speed reading, in km/h. A reading at or
- * above it is a sensor or feed glitch, never a vehicle speed.
+ * above it is a sensor or feed glitch, never a vehicle speed. The assembler
+ * holds every format to the bounds here ({@link withoutGlitches}); a parser asks
+ * only where it picks or averages one value of several, before it does.
  */
 export const ABSURD_SPEED_KPH = 250;
 
 /** A speed a parser keeps: finite, not negative (no-data sentinels), below the glitch bound. */
 export function plausibleSpeed(v: number | undefined): v is number {
   return v !== undefined && Number.isFinite(v) && v >= 0 && v < ABSURD_SPEED_KPH;
+}
+
+/** A share of the period in percent. */
+const plausibleShare = (v: number) => v >= 0 && v <= 100;
+
+/** A count or rate of vehicles. */
+const plausibleCount = (v: number) => Number.isFinite(v) && v >= 0;
+
+/** Whether a value of this property can be one. */
+function plausibleValue(property: string, value: number): boolean {
+  if (property === OCCUPANCY) return plausibleShare(value);
+  return property === VOLUME ? plausibleCount(value) : plausibleSpeed(value);
+}
+
+/**
+ * A reading without the values no traffic has: speeds no vehicle drives, shares
+ * past the whole, counts below none. What was computed from such a speed goes
+ * with it. A level of service the source states itself stays.
+ */
+export function withoutGlitches(reading: FlowReading): FlowReading {
+  const r = { ...reading };
+  const badSpeed = r.speedKph !== undefined && !plausibleSpeed(r.speedKph);
+  const badFreeFlow = r.freeFlowKph !== undefined && !plausibleSpeed(r.freeFlowKph);
+  if (badSpeed) {
+    delete r.speedKph;
+    delete r.sampleCount;
+  }
+  if (badSpeed || badFreeFlow) {
+    delete r.freeFlowKph;
+    delete r.freeFlowSource;
+    delete r.speedRatio;
+    if (r.losDerived) r.los = "unknown";
+    delete r.losDerived;
+  }
+  if (r.volume !== undefined && !plausibleCount(r.volume)) delete r.volume;
+  if (r.occupancy !== undefined && !plausibleShare(r.occupancy)) delete r.occupancy;
+  if (r.classSpeeds !== undefined) {
+    const kept = Object.entries(r.classSpeeds).filter(([, speed]) => plausibleSpeed(speed));
+    r.classSpeeds = Object.fromEntries(kept);
+  }
+  if (r.channels !== undefined)
+    r.channels = r.channels.filter(({ property, value }) => plausibleValue(property, value));
+  return r;
 }
 
 /**

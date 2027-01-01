@@ -3,7 +3,7 @@ import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
 import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import { readFlowXml } from "./flow-xml.js";
 import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
@@ -63,7 +63,7 @@ export function parseTurinFlow(
 
       const sf = getXmlChild(fdt, "speedflow");
       const speedKph = num(xmlText(sf?.["@_speed"]));
-      if (!plausibleSpeed(speedKph)) {
+      if (speedKph === undefined) {
         recordSkipped(src.id, "malformed");
         continue;
       }

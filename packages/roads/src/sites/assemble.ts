@@ -1,4 +1,4 @@
-import { instantMs } from "@openconditions/ingest-framework/importer";
+import { instantMs, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { observationId, sourceRecordId } from "@openconditions/model";
 import {
   CLASS_SPEED,
@@ -15,7 +15,12 @@ import {
 import type { LineString, MultiLineString, Point } from "geojson";
 import type { TimePosition } from "../feed-schema.js";
 import type { FlowContext } from "../flow-output.js";
-import { type ChannelSpec, type FlowReading, saysSomething } from "../flow-reading.js";
+import {
+  type ChannelSpec,
+  type FlowReading,
+  saysSomething,
+  withoutGlitches,
+} from "../flow-reading.js";
 import { FLOW_REPORTS } from "../flow-reports.js";
 import { directionFromText } from "../situation/location.js";
 import type { SourceDescriptor } from "../types.js";
@@ -147,7 +152,9 @@ function componentOf(spec: ChannelSpec): Draft {
  * its identical readings collapse into one observation. Level of service is
  * a reading only when the source states it; a level computed from speed and
  * free-flow speed stays on the speed's baseline. A reading the source does
- * not date in a zone is dated by the poll.
+ * not date in a zone is dated by the poll. Values no traffic has are left out of
+ * every format's readings here, and a record that says nothing else is counted
+ * as malformed.
  */
 export function flowOutput(
   readings: readonly FlowReading[],
@@ -161,7 +168,9 @@ export function flowOutput(
   const polled = pollInstant(ctx);
   const fetchedAt = new Date(Date.parse(ctx.now)).toISOString();
 
-  const kept = readings.filter(saysSomething);
+  const said = readings.filter(saysSomething);
+  const kept = said.map(withoutGlitches).filter(saysSomething);
+  recordSkipped(source.id, "malformed", said.length - kept.length);
   const sites = new Map<string, Site>();
   for (const r of kept) {
     const site: Site = sites.get(r.site) ?? {
