@@ -147,6 +147,23 @@ describe("an erasure and the archive files kept from earlier nights", () => {
     ).toEqual([{ file_name: "archive-situation-2026-09-09.parquet" }]);
   });
 
+  it("rechecks a restored archive from another history at the same sequence number", async () => {
+    // Two recoveries of the same database record different decisions in the same position.
+    await sql`TRUNCATE conditions.archive_withdrawal RESTART IDENTITY`;
+    const other = `oc:situation:${SOURCE}:other`;
+    await eraseRecord(sql, { class: "situation", id: other }, erasing);
+    await liftRecord(sql, other);
+    await night("2026-09-07");
+    await sql`TRUNCATE conditions.archive_withdrawal RESTART IDENTITY`;
+    await erase();
+    await liftRecord(sql, ERASED);
+    await pruneWithdrawnArchives(sql, dir);
+    expect(await situations()).toEqual({
+      "archive-situation-2026-09-07.parquet": [KEPT],
+      "archive-situation.parquet": [KEPT],
+    });
+  });
+
   it("withholds an interrupted rewrite even if the lift commits during the pass", async () => {
     await night("2026-09-07");
     await night("2026-09-08");

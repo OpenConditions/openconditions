@@ -882,19 +882,18 @@ export const federationNonce = conditionsSchema.table(
 );
 
 /**
- * The last withdrawal of a record (only its digest), a source or its derived
- * records. A lift permits a later build, but older files, even restored ones,
- * must still be checked. Decisions serialize on the instance revision.
+ * Withdrawals that apply to earlier archives, including restored copies.
+ * Decisions serialize on the instance revision. An archive carries only the
+ * last opaque marker visible to its build. A sequence value could recur in
+ * a different history after a restore.
  */
-export const archiveWithdrawal = conditionsSchema.table(
-  "archive_withdrawal",
-  {
-    namespace: text("namespace").notNull(),
-    target: text("target").notNull(),
-    generation: bigint("generation", { mode: "number" }).notNull().generatedByDefaultAsIdentity(),
-  },
-  (t) => [primaryKey({ name: "archive_withdrawal_pkey", columns: [t.namespace, t.target] })],
-);
+export const archiveWithdrawal = conditionsSchema.table("archive_withdrawal", {
+  generation: bigint("generation", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+  marker: uuid("marker").notNull().defaultRandom(),
+  namespace: text("namespace").notNull(),
+  /** A record digest, `source` for all its records or `derived` for its derived records. */
+  target: text("target").notNull(),
+});
 
 /**
  * The archive files that were verified to be free of everything withdrawn, each

@@ -71,8 +71,7 @@ export async function liftErasure(db: Db, recordId: string): Promise<boolean> {
        WHERE record_id_hash = ${sha256Hex(recordId)} AND peer_instance_id = ''
        RETURNING namespace, record_id_hash)
     INSERT INTO conditions.archive_withdrawal (namespace, target)
-    SELECT namespace, record_id_hash FROM lifted
-    ON CONFLICT (namespace, target) DO UPDATE SET generation = excluded.generation`;
+    SELECT namespace, record_id_hash FROM lifted`;
   return lifted.count > 0;
 }
 

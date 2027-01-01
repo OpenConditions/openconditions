@@ -114,8 +114,7 @@ export async function applySourcePolicies(
   if (withdrawals.length > 0) {
     await tx`
       INSERT INTO conditions.archive_withdrawal (namespace, target)
-      SELECT id, target FROM jsonb_to_recordset(${tx.json(withdrawals)}) AS w(id text, target text)
-      ON CONFLICT (namespace, target) DO UPDATE SET generation = excluded.generation`;
+      SELECT id, target FROM jsonb_to_recordset(${tx.json(withdrawals)}) AS w(id text, target text)`;
   }
   if (
     before.some(({ id, withheld }) => !withheld.includes("copy") && transitions.get(id)?.tightened)

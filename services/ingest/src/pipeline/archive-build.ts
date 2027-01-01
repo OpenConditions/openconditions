@@ -108,7 +108,7 @@ interface Withdrawn {
   /** All of it in one digest, which any withdrawal changes, and the end of one; undefined for nothing. */
   digest: string | undefined;
   erasures: Erasures;
-  history: readonly { namespace: string; target: string; generation: string }[];
+  history: readonly { namespace: string; target: string; marker: string }[];
   /** The sources withheld from copies, and those of which only what was derived is. */
   sources: ReadonlySet<string>;
   derived: ReadonlySet<string>;
@@ -137,12 +137,12 @@ async function withdrawnNow(sql: Sql): Promise<Withdrawn> {
           key: `${derived ? "derived" : "source"} ${id} ${since.toISOString()}`,
         },
   );
-  const history = await sql<{ namespace: string; target: string; generation: string }[]>`
-    SELECT namespace, target, generation::text FROM conditions.archive_withdrawal ORDER BY generation::bigint`;
+  const history = await sql<{ namespace: string; target: string; marker: string }[]>`
+    SELECT namespace, target, marker FROM conditions.archive_withdrawal ORDER BY generation`;
   const keys = [
     ...erasures.keys,
     ...sources.map(({ key }) => key),
-    ...history.map(({ namespace, target, generation }) => `${namespace} ${target} ${generation}`),
+    ...history.map(({ namespace, target, marker }) => `${namespace} ${target} ${marker}`),
   ];
   return {
     digest: keys.length === 0 ? undefined : sha256Hex(keys.sort().join("\n")),
@@ -169,14 +169,13 @@ function fateOf({ erasures, sources, derived, history }: Withdrawn) {
   ): ArchiveRowFate => {
     if (!older || generation !== previous) {
       previous = generation;
-      const latest = BigInt(history.at(-1)?.generation ?? 0);
-      const built = generation && /^\d{1,19}$/.test(generation) ? BigInt(generation) : 0n;
-      const cutoff = built <= latest ? built : 0n;
+      // Unknown markers (for example after restoring a different backup)
+      // provide no proof. Check the entire history in that case.
+      const cutoff = history.findIndex((entry) => entry.marker === generation);
       all.clear();
       products.clear();
       const records = [];
-      for (const entry of history) {
-        if (BigInt(entry.generation) <= cutoff) continue;
+      for (const entry of history.slice(cutoff + 1)) {
         if (entry.target === "source") all.add(entry.namespace);
         else if (entry.target === "derived") products.add(entry.namespace);
         else records.push({ namespace: entry.namespace, digest: entry.target, statement: null });
@@ -442,9 +441,8 @@ async function buildCurrent(
         // Nothing stored is erased, but the files are what leaves here: they are held to it again.
         const erasures = await standingErasures(tx);
         const erased = (record: ArchivableRecord) => erasures.concern(record);
-        const [cut] = await tx<{ generation: string }[]>`
-          SELECT coalesce(max(generation), 0)::text AS generation FROM conditions.archive_withdrawal`;
-        const generation = cut?.generation ?? "0";
+        const [cut] = await tx<{ marker: string }[]>`
+          SELECT marker FROM conditions.archive_withdrawal ORDER BY generation DESC LIMIT 1`;
         for (const cls of ARCHIVE_CLASSES) {
           const fileName = datedName(cls, now.slice(0, 10));
           const temp = temporaryName(path.join(dir, fileName));
@@ -453,7 +451,7 @@ async function buildCurrent(
           await writeRecordArchive(cls, pages, now, fileWriter(temp), {
             ...opts,
             erased,
-            generation,
+            ...(cut && { generation: cut.marker }),
           });
           await settle(temp);
           const { size } = await stat(temp);
