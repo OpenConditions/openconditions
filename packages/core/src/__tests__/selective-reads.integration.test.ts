@@ -1,5 +1,9 @@
 import { buildRegistry, kernelModule } from "@openconditions/model";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MOST_EXAMINED } from "../bounded-page.js";
@@ -17,13 +21,13 @@ let db: TestDatabase;
 beforeAll(async () => {
   db = await createTestDatabase();
   const { sql } = db;
-  // One polled feed, the only one with a status row: PostgreSQL then takes the
-  // clause on lapsed sources to leave a single row of everything the feed brought.
+  // A catalogue of many feeds, of which one is polled.
   await sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
       operator, license, attribution, cadence_sec, freshness_window_sec)
     SELECT id, 'roads', 'csv', 'flow', 'bulk', 'authoritative', 'AT', 'Demo', 'CC0-1.0', 'Demo', 300, 900
-      FROM unnest(ARRAY['feed', 'rare']) id`;
+      FROM (SELECT unnest(ARRAY['feed', 'rare']) UNION ALL
+            SELECT 'other-' || n FROM generate_series(1, 300) n) listed(id)`;
   await sql`
     INSERT INTO conditions.source_status (source, accepted_finished_at, accepted_cadence_sec,
       accepted_slowest_cadence_sec, accepted_freshness_window_sec, last_success_at)
@@ -139,29 +143,6 @@ describe("current readings by what no index finds", () => {
 });
 
 describe("canonical features", () => {
-  /** Where a plan compares members while it joins, each feature with each cluster. */
-  const memberJoins = async (tx: postgres.ISql, query: string, params: unknown[]) => {
-    const plan = await tx.unsafe(`EXPLAIN (FORMAT JSON) ${query}`, params as never);
-    return JSON.stringify(plan).match(/"Join Filter":"[^"]*member_ids[^"]*"/g) ?? [];
-  };
-
-  it.each([
-    ["all of them", {}],
-    ["a domain", { domain: "roads" }],
-    ["a kind", { kinds: ["test"] }],
-    ["a later page", { cursor: "r00100" }],
-  ])("looks each member up by its id for %s, also where a single feed is polled", async (_, q) => {
-    const { result, statements, visits } = await watched(
-      "feature_canonical",
-      (runner) => listCanonicalFeatures(runner, { scope: "operator", at, limit: 5, ...q }),
-      // Before it runs: the wrong plan takes minutes.
-      async (tx, query, params) => expect(await memberJoins(tx, query, params)).toEqual([]),
-    );
-    expect(statements).toHaveLength(1);
-    expect(result.clusters).toHaveLength(5);
-    expect(visits).toBeLessThan(40);
-  });
-
   it("finds the clusters of a few features from their side, on every page", async () => {
     const pages = [await clusters({ sources: ["rare"], limit: 2 })];
     pages.push(await clusters({ sources: ["rare"], limit: 2, cursor: pages[0]!.result.next! }));
@@ -195,4 +176,41 @@ describe("canonical features", () => {
     expect(result.records).toEqual([{ id: `r${N}` }]);
     expect(visits).toBeLessThan(100);
   });
+});
+
+describe("canonical features where one feed brought them all, and no other is polled", () => {
+  // PostgreSQL then takes the clause on lapsed sources to leave a single feature.
+  beforeAll(async () => {
+    await setPermissions(db.sql, "feed", { display: "yes", redistribute: "yes" });
+    await db.sql`UPDATE conditions.feature SET source_id = 'feed'`;
+    for (const table of ["feature", "source"])
+      await db.sql.unsafe(`VACUUM ANALYZE conditions.${table}`);
+  }, 60_000);
+
+  /** Where a plan compares members while it joins, each feature with each cluster. */
+  const memberJoins = async (tx: postgres.ISql, query: string, params: unknown[]) => {
+    const plan = await tx.unsafe(`EXPLAIN (FORMAT JSON) ${query}`, params as never);
+    return JSON.stringify(plan).match(/"Join Filter":"[^"]*member_ids[^"]*"/g) ?? [];
+  };
+
+  it.each([
+    ["the operator's", { scope: "operator" }],
+    ["the public's", { scope: "public" }],
+    ["a domain's", { scope: "public", domain: "roads" }],
+    ["a kind's", { scope: "public", kinds: ["test"] }],
+    ["a later page of the public's", { scope: "public", cursor: "r00100" }],
+  ] satisfies [string, Pick<FeatureQuery, "scope"> & Partial<FeatureQuery>][])(
+    "looks each member of %s clusters up by its id",
+    async (_, q) => {
+      const { result, statements, visits } = await watched(
+        "feature_canonical",
+        (runner) => listCanonicalFeatures(runner, { at, limit: 5, ...q }),
+        // Before it runs: the wrong plan takes minutes.
+        async (tx, query, params) => expect(await memberJoins(tx, query, params)).toEqual([]),
+      );
+      expect(statements).toHaveLength(1);
+      expect(result.clusters).toHaveLength(5);
+      expect(visits).toBeLessThan(40);
+    },
+  );
 });
