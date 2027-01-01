@@ -17,34 +17,40 @@ Ingest staggers catch-up requests by provider host, starting with a feed-specifi
 
 If a large feed keeps missing polls (`skipped_overlap`) or delays others, check [memory and database pressure](configuration.md#memory) first. Each process parses and writes one large poll at a time. A poll counts as large if its documents decode to at least 16 MiB. That includes `nl-ndw-flow` and `nl-ndw-traveltimes`, which are 1 to 2 MB on the wire. Downloads and smaller feeds don't wait. A separate worker gives expensive feeds their own queue, importers and memory limit.
 
-Plan a short interruption to move feeds. Each process holds PostgreSQL session locks for its assigned feeds. A second claimant normally exits before migrations or HTTP startup. Keep both processes on the same release, database, [identity and key](identity.md), catalogue, [approved feeds](feeds.md#approve-feeds) and provider settings. Give each its **own** raw cache and writable volume. Check the [connection budget](database-migrations.md#connection-budget).
+Each process holds PostgreSQL session locks for its role. A second claimant normally exits before migrations or HTTP startup. Keep both processes on the same release, database, [identity and key](identity.md) and provider settings. Give each its **own** raw cache and writable volume. Check the [connection budget](database-migrations.md#connection-budget).
 
 ### Assign the feeds
 
-First [approve the feeds](feeds.md#approve-feeds). Both processes then get two identical settings. `OPENCONDITIONS_INGEST_FEEDS` holds the complete approved selection and `OPENCONDITIONS_INGEST_WORKER_FEEDS` the IDs for the worker. Stop both processes before changing either. For example, move `nl-ndw-flow` and `nl-ndw-charging` to a worker.
+First start the worker. It waits without work until you give it a feed.
 
-- **Compose.** Add `heavy` to `COMPOSE_PROFILES` and set `OPENCONDITIONS_INGEST_WORKER_FEEDS=nl-ndw-flow,nl-ndw-charging` in `.env`. The file passes both settings to both services. The primary leaves these feeds alone even if the profile is off. Apply the [Compose settings](compose.md#optional-services).
-- **Other standalone deployments.** Set both variables on both processes and `OPENCONDITIONS_INGEST_ROLE=heavy` on the worker. Give the worker its feed credentials. Use a separate port if both processes share a host network.
-- **OpenMapX.** In the [extension settings](openmapx.md), set `ingestWorkerFeeds` to `nl-ndw-flow,nl-ndw-charging`. It reaches both services, as does `ingestFeeds`. Give `openconditions-ingest-heavy` its feed credentials. In the instance directory, run `openmapx services enable openconditions-ingest-heavy` and review `openmapx services selected`.
+- **Compose.** Add `heavy` to `COMPOSE_PROFILES` and apply the [Compose settings](compose.md#optional-services).
+- **Other standalone deployments.** Start a second process with `OPENCONDITIONS_INGEST_ROLE=heavy`. Use a separate port if both processes share a host network.
+- **OpenMapX.** In the instance directory, run `openmapx services enable openconditions-ingest-heavy` and review `openmapx services selected`. Start it with `openmapx services start openconditions-ingest-heavy`, then [apply the new service selection](openmapx.md#older-hosts) to the host.
 
-Start primary ingest first, then the worker. The primary stores what it approved. The worker compares its settings with that and stops with the differing IDs if they disagree. The primary in turn refuses to change a feed that a running worker still polls. Under OpenMapX run `openmapx services start openconditions-ingest openconditions-ingest-heavy`, then [apply the new service selection](openmapx.md#older-hosts) to the host. Recreate a service with `openmapx services update <id>` if you changed its credentials.
+Give the worker the credentials of its feeds. Then move them with the [`instance` command](feeds.md#approve-feeds), for example `nl-ndw-flow` and `nl-ndw-charging`.
 
-The worker's main listener serves only `/status`. Check its startup log for the assigned IDs, then look for advancing `lastNetworkSuccessAt` on the primary's `/feeds/status`. The primary reads poll results for both processes from the database, but `missingEnv` reflects only its own environment. `worker.credentials` shows whether the worker had its keys, and with the operator token `worker.running` shows whether a process holds the feed. If the worker is down, its feeds wait. The primary does not take them over. The primary also handles on-demand reads and queued road binding. [Scrape both processes](monitoring.md) for metrics.
+```bash
+instance preview --role nl-ndw-flow=heavy --role nl-ndw-charging=heavy
+```
+
+Apply the command it prints. The primary finishes or abandons its polls of these feeds and the worker takes them over, both without a restart. To approve a feed and assign it at once, add `--approve`. On-demand feeds stay with the primary.
+
+Check `instance status` for the process of each feed, then look for advancing `lastNetworkSuccessAt` on the primary's `/feeds/status`. The worker's main listener serves only `/status`. The primary reads poll results for both processes from the database, but `missingEnv` reflects only its own environment. `worker.credentials` shows whether the worker had its keys, and with the operator token `worker.running` shows whether a process holds the feed. If the worker is down, its feeds wait. The primary does not take them over. The primary also handles on-demand reads and queued road binding. [Scrape both processes](monitoring.md) for metrics.
 
 ### Retire the worker
 
-Stop the worker before disabling it. In Compose, remove both the `heavy` profile and `OPENCONDITIONS_INGEST_WORKER_FEEDS`. Under OpenMapX run `openmapx services stop openconditions-ingest-heavy` before `openmapx services disable openconditions-ingest-heavy`. Clear the worker list and move any required credentials to the primary. The feeds stay approved. Reapply the primary's settings and verify the next poll. Apply the new selection to OpenMapX as above.
+Give any required credentials to the primary. Then hand the feeds back with `--role <feed>=primary` for each and apply it. They stay approved. Once `instance status` shows that the primary polls them, stop the worker. In Compose, remove the `heavy` profile. Under OpenMapX run `openmapx services stop openconditions-ingest-heavy` before `openmapx services disable openconditions-ingest-heavy` and apply the new selection as above.
 
 A running worker evicts files from its own volume even after a feed moves. Once you stop it, the remaining files stay there. Keep that volume if you need to replay them. If you permanently discard files, [reconcile the raw index](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) for just the affected sources. Do not mark files missing while a volume is temporarily unavailable.
 
 ## Rolling deployments
 
-By default, stop the old process and wait for it to exit before starting its replacement. Use this order for a first deployment, for any change to the schema, catalogue, approved feeds, worker list, optional network jobs or stored formats, and when turning rolling handover on or off. Follow [the upgrade procedure](backup-restore-upgrade.md#upgrading) for migrations. The supplied Compose files and OpenMapX manifests set `OPENCONDITIONS_INGEST_HANDOVER_MS=0`.
+By default, stop the old process and wait for it to exit before starting its replacement. Use this order for a first deployment, for any change to the schema, the importer release of the image, optional network jobs or stored formats, and when turning rolling handover on or off. Follow [the upgrade procedure](backup-restore-upgrade.md#upgrading) for migrations. The supplied Compose files and OpenMapX manifests set `OPENCONDITIONS_INGEST_HANDOVER_MS=0`.
 
 If a standalone platform must see a new listener before stopping the old process, it can overlap compatible replacements. A positive handover timeout **skips migrations and grant refreshes**. The latest applied migration timestamp must match the build. Use a direct PostgreSQL connection without an `application_name` override. Allow enough connections and memory for both processes.
 
 1. On an already migrated database, stop the current process. Start it with `OPENCONDITIONS_INGEST_HANDOVER_MS=120000`. This gives a replacement two minutes to take over. Allow more than the combined health checks, traffic switch and shutdown grace period.
-2. Keep one replica per assignment. Replace one at a time with the same timeout, role, database, credentials, ID, key, catalogue, approved feeds and worker list. Both processes must support handover. Pin identical content if you use a [remote catalogue](configuration.md#catalogue-overrides), since each startup fetches it.
+2. Keep one replica per assignment. Replace one at a time with the same timeout, role, database, credentials, ID and key. Both processes must support handover.
 3. Accept HTTP 200 on the replacement's `GET /status`. While the old process owns the work, the new one reports `"work": "standby"`. A standby primary can serve API requests, including reads of the same approved on-demand feeds. It checks the stored approvals again before taking over. Waiting for `active` here would block the rollout.
 4. Switch traffic and send the old process `SIGTERM`. It stops timers, drains work and holds the claims until exit. The replacement waits for claims and old database sessions, closes abandoned polls and starts its jobs. Check for `"work": "active"` and advancing poll times. Polling can pause during the change.
 
@@ -52,7 +58,7 @@ If startup fails, keep traffic on the old process and stop the replacement befor
 
 ## OAuth2 logins
 
-For a feed using `oauth2-authorization-code`, the operator signs in once and ingest renews the grant. Run the command with the ingest database connection, secrets key and catalogue. For example, from a standalone Compose directory, sign in to EUMETSAT in a private terminal.
+For a feed using `oauth2-authorization-code`, the operator signs in once and ingest renews the grant. Run the command with the ingest database connection and secrets key. For example, from a standalone Compose directory, sign in to EUMETSAT in a private terminal.
 
 ```bash
 docker compose exec ingest node dist/feed-auth.js login eumetsat

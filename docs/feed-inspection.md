@@ -32,7 +32,7 @@ Use the decoded bytes from [the original poll](ingest.md#raw-payloads). If the a
 
 - Set `--at` to the original fetch time including `Z` or a UTC offset. The inspector evaluates effects and exports at this instant. Record `git rev-parse HEAD` alongside a report to compare parser versions.
 - Repeat `--payload` in the original order for pages from **one poll**. The report lists each input's SHA-256 and length. The limit is 64 regular files totalling 32 MiB decoded. These bounds do not limit parser memory or CPU.
-- Use `--feeds-dir /absolute/local/feeds` for a local [catalogue override](configuration.md#catalogue-overrides). The inspector ignores remote and environment catalogue settings. Disabled and discovered feeds can be inspected without enabling them.
+- Use `--feeds-dir /absolute/local/feeds` for a local [catalogue override](configuration.md#catalogue-overrides). The inspector ignores the feeds an instance defines itself. Disabled and discovered feeds can be inspected without enabling them.
 - To find an ID, add `--list` and pipe the result to `jq '.records[] | {id, kind, headline}'`. The index covers up to 20,000 drafts without validation or exports. Replace `--list` with `--id` for an exact match. A preview can contain up to 100 selected situations. Selection happens after parsing.
 
 ## Read the report
