@@ -636,6 +636,7 @@ describe("one feed per publisher", () => {
       skipParam: "offset",
       pageSize: 500,
       recordsPath: "events",
+      idPath: "id",
     });
   });
 

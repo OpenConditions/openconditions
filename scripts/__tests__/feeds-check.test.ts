@@ -391,7 +391,7 @@ describe("feeds:check", () => {
       ["lu-emptydatex-traveltimes", "error"],
     ]);
     expect(results[0]?.message).toMatch(/HTTP 500/);
-    expect(results[1]?.message).toMatch(/no publication of readings/);
+    expect(results[1]?.message).toMatch(/a SituationPublication is no Measured/);
   });
 
   it("fails on a payload that is neither JSON nor XML", async () => {
