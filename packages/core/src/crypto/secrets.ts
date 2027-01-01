@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { type CredentialEnv, readCredential } from "../credentials.js";
 
 /**
@@ -79,6 +79,15 @@ export class SecretsKey {
    */
   derive(purpose: string): SecretsKey {
     return new SecretsKey(Buffer.from(hkdfSync("sha256", this.#key, "", purpose, 32)));
+  }
+
+  /**
+   * Recognises a text given again without keeping it: equal for equal texts of
+   * one `purpose`, and nothing to guess from without the key.
+   */
+  fingerprint(text: string, purpose: string): string {
+    const key = Buffer.from(hkdfSync("sha256", this.#key, "", `fingerprint ${purpose}`, 32));
+    return createHmac("sha256", key).update(text, "utf8").digest("hex");
   }
 
   /** Encrypts `plaintext` for storage at `place`, under a fresh random IV. */

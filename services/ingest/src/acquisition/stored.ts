@@ -32,6 +32,8 @@ export interface Approval {
   schedule: string | null;
   /** Why its work stands still although it is approved. */
   blocked: FeedBlock | null;
+  /** The provider accounts whose credentials its work goes by. */
+  accounts: readonly string[];
 }
 
 /** Where a source never approved starts from. */
@@ -44,6 +46,7 @@ export const NEVER_APPROVED: Approval = {
   generation: 0,
   schedule: null,
   blocked: null,
+  accounts: [],
 };
 
 /** What the database holds of the sources: what was approved, what is allowed, what is kept. */
@@ -77,8 +80,10 @@ export async function readApprovals(sql: Sql): Promise<Map<string, Approval>> {
       generation: number;
       schedule: string | null;
       blocked: FeedBlock | null;
+      accounts: string[];
     }[]
-  >`SELECT source_id, epoch, review, reviewed, delegated, execution, generation, schedule, blocked
+  >`SELECT source_id, epoch, review, reviewed, delegated, execution, generation, schedule, blocked,
+           accounts
       FROM conditions.source_approval`;
   return new Map(rows.map(({ source_id, ...approval }) => [source_id, approval]));
 }
@@ -110,13 +115,14 @@ export async function writeApprovals(
     await tx`
       INSERT INTO conditions.source_approval
         (source_id, epoch, review, reviewed, delegated, execution, generation, schedule,
-         blocked)
+         blocked, accounts)
       VALUES (${id}, ${a.epoch}, ${a.review}, ${tx.json(a.reviewed as never)}, ${a.delegated},
-              ${a.execution}, ${a.generation}, ${a.schedule}, ${a.blocked})
+              ${a.execution}, ${a.generation}, ${a.schedule}, ${a.blocked},
+              ${[...a.accounts]}::text[])
       ON CONFLICT (source_id) DO UPDATE SET
         epoch = excluded.epoch, review = excluded.review, reviewed = excluded.reviewed,
         delegated = excluded.delegated, execution = excluded.execution,
         generation = excluded.generation, schedule = excluded.schedule,
-        blocked = excluded.blocked, updated_at = now()`;
+        blocked = excluded.blocked, accounts = excluded.accounts, updated_at = now()`;
   }
 }

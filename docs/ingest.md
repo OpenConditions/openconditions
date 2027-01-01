@@ -27,7 +27,7 @@ First start the worker. It waits without work until you give it a feed.
 - **Other standalone deployments.** Start a second process with `OPENCONDITIONS_INGEST_ROLE=heavy`. Use a separate port if both processes share a host network.
 - **OpenMapX.** In the instance directory, run `openmapx services enable openconditions-ingest-heavy` and review `openmapx services selected`. Start it with `openmapx services start openconditions-ingest-heavy`, then [apply the new service selection](openmapx.md#older-hosts) to the host.
 
-Give the worker the credentials of its feeds. Then move them with the [`instance` command](feeds.md#approve-feeds), for example `nl-ndw-flow` and `nl-ndw-charging`.
+Credentials you [entered in the instance](credentials.md) are there for both processes. Give the worker those that the deployment provides for its feeds. Then move the feeds with the [`instance` command](feeds.md#approve-feeds), for example `nl-ndw-flow` and `nl-ndw-charging`.
 
 ```bash
 instance preview --role nl-ndw-flow=heavy --role nl-ndw-charging=heavy
@@ -35,11 +35,11 @@ instance preview --role nl-ndw-flow=heavy --role nl-ndw-charging=heavy
 
 Apply the command it prints. The primary finishes or abandons its polls of these feeds and the worker takes them over, both without a restart. To approve a feed and assign it at once, add `--approve`. On-demand feeds stay with the primary.
 
-Check `instance status` for the process of each feed, then look for advancing `lastNetworkSuccessAt` on the primary's `/feeds/status`. The worker's main listener serves only `/status`. The primary reads poll results for both processes from the database, but `missingEnv` reflects only its own environment. `worker.credentials` shows whether the worker had its keys, and with the operator token `worker.running` shows whether a process holds the feed. If the worker is down, its feeds wait. The primary does not take them over. The primary also handles on-demand reads and queued road binding. [Scrape both processes](monitoring.md) for metrics.
+Check `instance status` for the process of each feed, then look for advancing `lastNetworkSuccessAt` on the primary's `/feeds/status`. The worker's main listener serves only `/status`. The primary reads poll results for both processes from the database, but `missingCredentials` reflects only what the primary can use. `worker.credentials` shows whether the worker had its keys, and with the operator token `worker.running` shows whether a process holds the feed. If the worker is down, its feeds wait. The primary does not take them over. The primary also handles on-demand reads and queued road binding. [Scrape both processes](monitoring.md) for metrics.
 
 ### Retire the worker
 
-Give any required credentials to the primary. Then hand the feeds back with `--role <feed>=primary` for each and apply it. They stay approved. Once `instance status` shows that the primary polls them, stop the worker. In Compose, remove the `heavy` profile. Under OpenMapX run `openmapx services stop openconditions-ingest-heavy` before `openmapx services disable openconditions-ingest-heavy` and apply the new selection as above.
+Give the primary any credentials that only the worker's deployment provides. Then hand the feeds back with `--role <feed>=primary` for each and apply it. They stay approved. Once `instance status` shows that the primary polls them, stop the worker. In Compose, remove the `heavy` profile. Under OpenMapX run `openmapx services stop openconditions-ingest-heavy` before `openmapx services disable openconditions-ingest-heavy` and apply the new selection as above.
 
 A running worker evicts files from its own volume even after a feed moves. Once you stop it, the remaining files stay there. Keep that volume if you need to replay them. If you permanently discard files, [reconcile the raw index](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) for just the affected sources. Do not mark files missing while a volume is temporarily unavailable.
 
@@ -55,28 +55,6 @@ If a standalone platform must see a new listener before stopping the old process
 4. Switch traffic and send the old process `SIGTERM`. It stops timers, drains work and holds the claims until exit. The replacement waits for claims and old database sessions, closes abandoned polls and starts its jobs. Check for `"work": "active"` and advancing poll times. Polling can pause during the change.
 
 If startup fails, keep traffic on the old process and stop the replacement before retrying. Only one replacement can wait. A timeout stops it and releases its claims. After a forced kill, SQL may still be running. Check `pg_stat_activity` for the [ingest pools](database-migrations.md#connection-budget) with assignment and process IDs appended to the names. Wait for old sessions to end. If the original process has stopped, restart one compatible instance. Configure automatic restart because ingest exits when it loses the claims connection.
-
-## OAuth2 logins
-
-For a feed using `oauth2-authorization-code`, the operator signs in once and ingest renews the grant. Run the command with the ingest database connection and secrets key. For example, from a standalone Compose directory, sign in to EUMETSAT in a private terminal.
-
-```bash
-docker compose exec ingest node dist/feed-auth.js login eumetsat
-```
-
-Open the printed URL, sign in and paste the authorization code promptly. It expires within minutes. Expect `stored eumetsat`. Check the login and the next poll.
-
-```bash
-docker compose exec ingest node dist/feed-auth.js status eumetsat
-```
-
-From a source checkout, use `pnpm --filter @openconditions/ingest feed-auth status` to list all grants. The output shows expiries and errors without printing tokens. A missing or refused login needs a new sign-in. This can happen after 30 days of inactivity for EUMETSAT. Ingest retries temporary upstream errors on the next poll.
-
-If you already have a refresh token, import it from a protected file on the host. The command spends it on one refresh and stores the replacement encrypted in `conditions.oauth_grant`. Keep tokens out of command arguments and shell history.
-
-```bash
-docker compose exec -T ingest node dist/feed-auth.js import eumetsat < token-file
-```
 
 ## Raw payloads
 

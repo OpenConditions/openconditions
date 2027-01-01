@@ -7,6 +7,7 @@ import {
   digestPayload,
   type FeedDefinition,
   type HeldPayload,
+  NO_CREDENTIALS,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import {
@@ -86,7 +87,7 @@ const requestOf = (feed: CatalogFeed, at: string, bodies: Record<string, Buffer[
     fetchedAt: at,
     cadenceSec: feed.cadenceSec,
     cell: EVERYWHERE,
-    endpointUrls: endpointUrls(feed),
+    endpointUrls: endpointUrls(feed, NO_CREDENTIALS),
     payloadEvidence: Object.fromEntries(
       Object.entries(bodies).map(([role, buffers]) => [
         role,

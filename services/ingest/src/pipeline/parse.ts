@@ -1,4 +1,4 @@
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { type CatalogFeed, NO_CREDENTIALS } from "@openconditions/ingest-framework";
 import { type DecodeResult, decode } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -19,7 +19,11 @@ export function parseMainPayloads(
   return decode(runner, {
     feed,
     mode: "full",
-    facts: { fetchedAt, cadenceSec: feed.cadenceSec, endpointUrls: endpointUrls(feed) },
+    facts: {
+      fetchedAt,
+      cadenceSec: feed.cadenceSec,
+      endpointUrls: endpointUrls(feed, NO_CREDENTIALS),
+    },
     payloads: plainPayloads({ main: buffers }),
   });
 }

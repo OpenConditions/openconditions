@@ -1,5 +1,5 @@
 import { coreLog, type SecretsKey } from "@openconditions/core/server";
-import { type CatalogFeed, hasCredentials } from "@openconditions/ingest-framework";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { lockInstanceRevision } from "@openconditions/storage";
 import { Cron } from "croner";
 import type postgres from "postgres";
@@ -12,6 +12,7 @@ import { closeAbandonedAttempts } from "./authority/permit.js";
 import { NoRoom, type StorageGuard } from "./capacity/guard.js";
 import { guardedArchive } from "./capacity/guarded-archive.js";
 import { guardedGate, heldPoll } from "./capacity/held-polls.js";
+import type { CredentialSource } from "./credentials/source.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedOffsetSec, SPEED_REFRESH_MINUTES } from "./feed-cron.js";
 import { type FeedJob, type FeedMemory, scheduleFeed } from "./feed-job.js";
@@ -46,6 +47,7 @@ import {
 import { bindTravelTimeRoutes, travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { collectReleases } from "./releases/store.js";
+import { stillRebuilding } from "./setup/recovery.js";
 import type { InFlight } from "./shutdown.js";
 import { singleFlight } from "./single-flight.js";
 
@@ -243,6 +245,8 @@ export interface SchedulerOptions {
   importers?: ImporterRunner;
   /** The key the OAuth2 grants' tokens are sealed with in the database. */
   secretsKey: SecretsKey;
+  /** Where each admitted poll reads its feed's credentials; absent, every feed is read without. */
+  credentials?: CredentialSource;
   /** Tracks the feed polls and the binding queue's drain, so shutdown waits for them. */
   inFlight?: Pick<InFlight, "track">;
   /** Where the feed polls are measured; absent, they are not. */
@@ -262,7 +266,7 @@ export type ScheduledPlan = Pick<
   AcquisitionPlan,
   "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources"
 > &
-  Partial<Pick<AcquisitionPlan, "blocked">>;
+  Partial<Pick<AcquisitionPlan, "blocked" | "unprovided">>;
 
 export interface Scheduler {
   /**
@@ -358,6 +362,7 @@ export function startScheduler(
           ...(factsOf(feed).retention.raw === "never" ? {} : { raw }),
           parseGate: guard ? guardedGate(parseGate, guard, feed) : parseGate,
           grants,
+          ...(opts.credentials ? { credentialSource: opts.credentials } : {}),
           ...(importers ? { importers } : {}),
           // A pass over thousands of files may have hours to go: a shutdown does not wait for it.
           ...(factsOf(feed).delivery === "generation" ? { signal: shutdown.signal } : {}),
@@ -366,11 +371,13 @@ export function startScheduler(
         ...(bindingDrain ? { bindingDrain } : {}),
         ...(guard ? { held: () => heldPoll(feed, guard) } : {}),
         ...(opts.metrics ? { metrics: opts.metrics } : {}),
+        ...(plan.unprovided ? { unprovided: plan.unprovided } : {}),
         ...(opts.runSource ? { runSource: opts.runSource } : {}),
       },
       memory,
     );
     if (job) feeds.set(feed.id, job);
+    else if (memory) parked.set(feed.id, memory);
   };
 
   const end = (id: string, why: string, keep = false) => {
@@ -445,6 +452,7 @@ export function startScheduler(
         if (feed === undefined) end(id, "is not polled here any more", next.blocked?.has(id));
         // Another format is another feed in all but name.
         else if (slotOf(feed) !== slotOf(job.feed)) end(id, "changed its format");
+        else if (next.unprovided?.has(id)) end(id, "has no credentials to go by", true);
         else job.adopt(feed, importers);
       }
       for (const id of parked.keys()) {
@@ -525,7 +533,7 @@ export function startScheduler(
 
   const baselineJob = schedulerJob(BASELINE_CRON, "baseline derivation", async () => {
     for (const feed of plan.baseline) {
-      if (feed.format !== "fintraffic-tms" || !hasCredentials(feed)) continue;
+      if (feed.format !== "fintraffic-tms" || plan.unprovided?.has(feed.id)) continue;
       const native = await runJob(jobDeps, { feed }, ({ fetch, commit }) =>
         updateFintrafficNativeBaselines(maintenanceSql, feed, {
           fetch,
@@ -561,8 +569,18 @@ export function startScheduler(
   const { archiveCron, segmentProfileCron, segmentCron, afterRebuild } = primarySchedules();
   if (archiveCron) {
     const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
+      // A night's files stand for all there is: not while a restored instance still reads its feeds.
+      const rebuilding = await stillRebuilding(maintenanceSql);
+      if (rebuilding) {
+        coreLog.info(
+          "[scheduler] no archive tonight: feeds of the restored instance are not back yet",
+        );
+      }
       // Withdrawn records leave the kept files whether or not a new one is built.
-      if (!(await hasRoom("archive build", "export", "archive", await lastArchiveBytes()))) {
+      if (
+        rebuilding ||
+        !(await hasRoom("archive build", "export", "archive", await lastArchiveBytes()))
+      ) {
         await pruneWithdrawnArchives(maintenanceSql, archiveDir(), new Date().toISOString());
         return;
       }

@@ -109,7 +109,7 @@ describe("fetchEndpoint each", () => {
     });
     await fetchEndpoint(feed, "details", up.fn, {
       state: createFetchState(),
-      env: { XX_TEST_EVENTS_KEY: "secret" },
+      credentials: { "xx-test-events.key": "secret" },
       eachSource: [SITES],
     });
     expect(up.calls).toHaveLength(2);

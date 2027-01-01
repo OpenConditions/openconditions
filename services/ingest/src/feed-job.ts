@@ -1,15 +1,11 @@
 import { join } from "node:path";
 import { coreLog } from "@openconditions/core/server";
-import {
-  createFetchState,
-  type Env,
-  forgetValidators,
-  missingCredentials,
-} from "@openconditions/ingest-framework";
+import { createFetchState, forgetValidators } from "@openconditions/ingest-framework";
 import { Cron } from "croner";
 import type postgres from "postgres";
 import { executionDigest, requestDigest } from "./acquisition/execution.js";
 import { assertPermitted, type PermittedFeed } from "./acquisition/permit.js";
+import type { CredentialGap } from "./credentials/source.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedCron } from "./feed-cron.js";
 import type { FeedMetrics } from "./feed-metrics.js";
@@ -36,8 +32,10 @@ export interface FeedJobContext {
   statusStore: FeedStatusStore;
   /** The run deps of every poll; each job adds its own role state. */
   deps: Omit<RunDeps, "roles" | "env" | "retired">;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** The deployment's settings; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** Why feeds, by id, have no credentials to go by now. */
+  unprovided?: ReadonlyMap<string, CredentialGap>;
   /** Tracks each poll, so shutdown waits for one in flight. */
   inFlight?: Pick<InFlight, "track">;
   /** Where each poll asks for the binding queue to be drained. */
@@ -100,7 +98,7 @@ export class FeedJob {
   /** What the next poll goes on from, where the feed is read another way since the last one. */
   #moved: FeedMemory | undefined;
   readonly #ctx: FeedJobContext;
-  readonly #env: Env;
+  readonly #env: NodeJS.ProcessEnv;
 
   constructor(feed: PermittedFeed, ctx: FeedJobContext, memory?: FeedMemory) {
     this.#feed = feed;
@@ -293,9 +291,8 @@ export class FeedJob {
 }
 
 /**
- * Starts one feed's job. A feed missing a credential it needs gets none (not
- * an error): its status names the env vars to set, and it starts with the process
- * that has them. An on-demand feed is never polled: a read fetches the cells it needs.
+ * Starts one feed's job. A feed without the credentials it needs gets none (not
+ * an error): its status says what it lacks, and it starts once it has them. An on-demand feed is never polled: a read fetches the cells it needs.
  */
 export function scheduleFeed(
   feed: PermittedFeed,
@@ -305,15 +302,13 @@ export function scheduleFeed(
   assertPermitted(feed);
   if (feed.accessMode === "on_demand") return undefined;
   if (feed.disabled) return undefined;
-  const missing = missingCredentials(feed, ctx.env ?? process.env);
-  if (missing.length === 0) return new FeedJob(feed, ctx, memory);
-  coreLog.warn(
-    `[scheduler] ${feed.domain}/${feed.id}: skipped — set ${missing.join(", ")} to enable`,
-  );
+  const gap = ctx.unprovided?.get(feed.id);
+  if (gap === undefined) return new FeedJob(feed, ctx, memory);
+  coreLog.warn(`[scheduler] ${feed.domain}/${feed.id}: not polled: ${gap.message}`);
   void recordUnpolled(ctx.sql, ctx.deps.authority.owner, feed.id, {
     freshnessWindowSec: feed.freshnessWindowSec,
     outcome: "missing_configuration",
-    error: `missing required configuration: ${missing.join(", ")}`,
+    error: gap.message,
   }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: status write failed`, err));
   return undefined;
 }

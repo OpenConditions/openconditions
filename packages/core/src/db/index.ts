@@ -15,10 +15,17 @@ export {
   type DecisionOutcome,
   feedSetting,
   instanceDecision,
+  instanceRecovery,
   localFeed,
   releasePreflight,
   releasePreflightAnswer,
 } from "./configuration-schema.js";
+export {
+  CREDENTIAL_PURPOSES,
+  type CredentialPurpose,
+  providerCredential,
+  providerCredentialValue,
+} from "./credential-schema.js";
 export { erasureKeptUntil, recordErasure } from "./erasures.js";
 export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
 export {

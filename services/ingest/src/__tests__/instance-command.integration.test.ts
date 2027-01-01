@@ -53,10 +53,19 @@ afterAll(async () => {
   await rm(directory, { recursive: true, force: true });
 }, 30_000);
 
+/** What the operator answers, in order, and what each was asked. */
+let answers: string[] = [];
+let asked: { question: string; secret: boolean }[] = [];
+
 async function instance(...args: string[]) {
   const out: string[] = [];
   const err: string[] = [];
+  asked = [];
   const code = await runInstanceCommand(args, {
+    ask: async (question, { secret }) => {
+      asked.push({ question, secret });
+      return answers.shift() ?? "";
+    },
     env,
     out: (line) => out.push(line),
     err: (line) => err.push(line),
@@ -244,5 +253,59 @@ describe("what a selection keeps and costs", () => {
     ]) {
       expect((await instance("preview", ...args)).code).not.toBe(0);
     }
+  }, 60_000);
+});
+
+describe("instance credentials", () => {
+  const GROUP = "hr-hc";
+  const why = ["--reason", "a test"];
+  const SECRETS = ["someone-51a9", "password-8c32"];
+
+  it("asks for each value without showing it, and never prints one", async () => {
+    answers = [...SECRETS];
+    const entered = await instance("credentials", "set", GROUP, ...why);
+    expect([entered.code, entered.err]).toEqual([0, ""]);
+    expect(asked).toEqual([
+      { question: "Hrvatske ceste (Croatia) B2B username: ", secret: true },
+      { question: "Hrvatske ceste (Croatia) B2B password: ", secret: true },
+    ]);
+    const shown = await instance("credentials", GROUP);
+    expect(shown.out).toContain("hr-hc: entered here");
+    expect(shown.out).toContain("deployment variable HR_HC_PASSWORD");
+    const all = [entered.out, shown.out, (await instance("status", "--json")).out].join("\n");
+    for (const secret of SECRETS) expect(all).not.toContain(secret);
+  });
+
+  it("takes values from files, and asks whose they are before it replaces others", async () => {
+    await writeFile(join(directory, "user"), `${SECRETS[0]}\n`);
+    await writeFile(join(directory, "password"), `${SECRETS[1]}\n`);
+    const files = ["user", "password"].flatMap((f) => ["--value", `${f}=${join(directory, f)}`]);
+    const refused = await instance("credentials", "set", GROUP, ...files, ...why);
+    expect([refused.code, asked]).toEqual([1, []]);
+    expect(refused.err).toMatch(/was entered before: say whether/);
+    const taken = await instance("credentials", "set", GROUP, ...files, "--access", "same", ...why);
+    expect(taken.code).toBe(0);
+    expect((await instance("credentials", "set", GROUP, "--access", "mine", ...why)).code).toBe(2);
+    expect((await instance("credentials", "nobody")).code).toBe(2);
+  });
+
+  it("revokes without a release to read", async () => {
+    const revoked = await instance("credentials", "revoke", GROUP, ...why);
+    expect(revoked).toMatchObject({ code: 0 });
+    expect(revoked.out).toMatch(/Revoked the credentials of hr-hc at revision \d+/);
+    expect((await instance("credentials", GROUP)).out).toContain("hr-hc: revoked at");
+  });
+
+  it("begins a login with the provider's address and keeps what it was told to itself", async () => {
+    answers = ["code=the-code&state=of-another-login"];
+    const refused = await instance("login", "eumetsat", ...why);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("https://user.eumetsat.int/cas/");
+    expect(refused.err).toContain("the answer belongs to another login");
+    expect(asked).toEqual([{ question: "Authorization code: ", secret: false }]);
+    answers = ["has a space"];
+    const malformed = await instance("login", "import", "eumetsat", ...why);
+    expect([malformed.code, asked[0]?.secret]).toEqual([1, true]);
+    expect(malformed.err).not.toContain("has a space");
   });
 });

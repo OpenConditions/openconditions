@@ -32,7 +32,6 @@ test.each([
           registry,
           instanceId: "test.local",
           lookup: fakeLookup,
-          env: {},
         },
       );
     expect(await read(supported)).toEqual({

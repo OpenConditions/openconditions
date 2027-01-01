@@ -49,7 +49,7 @@ function harness() {
     const asked: string[] = [];
     const result = await runSource(feed, {
       sql: db.sql,
-      env: { PL_EIPA_CHARGING_API_KEY: KEY },
+      credentials: { "pl-eipa-charging.api_key": KEY },
       roles,
       fetchState,
       fetch: async (input) => {

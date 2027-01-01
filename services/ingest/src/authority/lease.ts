@@ -47,6 +47,8 @@ export interface RoleHolder extends RoleOwner {
 export interface RoleReport {
   /** The feeds it is to work for and does not, each with the reason. */
   problems?: Record<string, string>;
+  /** The feeds it would work for and has no credentials to go by for, each with the reason. */
+  waiting?: Record<string, string>;
   /** Why it works for none at all. */
   halted?: string;
 }

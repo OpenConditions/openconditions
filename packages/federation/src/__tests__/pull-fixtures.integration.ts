@@ -35,6 +35,7 @@ import {
   PROTOCOL_VERSION,
   type Selection,
 } from "../contract/index.js";
+import { ensureJournalEpoch } from "../journal.js";
 import {
   type Answered,
   type PageBudget,
@@ -103,6 +104,7 @@ export async function startInstance(id: string, clock: Clock): Promise<Instance>
     classes: retentionClasses(registry),
     now: new Date(clock.now),
   });
+  await ensureJournalEpoch(db.sql, { now: clock.now });
   return { id, db, sql: db.sql };
 }
 

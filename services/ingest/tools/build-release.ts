@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -121,4 +131,42 @@ export async function buildRelease(
   const read = parseRelease(bytes, HOST_SUPPORT);
   await writeFile(join(directory, RELEASE_MANIFEST), bytes);
   return { digest: sha256(bytes), manifest: read };
+}
+
+/** Where a checkout keeps the releases it built for itself, each under its digest. */
+const BUILT = join(ROOT, "node_modules/.cache/openconditions-release");
+const KEPT_MS = 86_400_000;
+
+/**
+ * The release of the working tree as it is now, for a service or a command run
+ * from a checkout. Several may build one at once, so each builds aside and puts
+ * the whole in place: what is there under a digest never changes, and nobody
+ * reads one that is half written. Those unused for a day go.
+ *
+ * @public `importers/installed.ts` loads it by name, which an image never does.
+ */
+export async function checkoutRelease(): Promise<string> {
+  await mkdir(BUILT, { recursive: true });
+  const aside = await mkdtemp(join(BUILT, ".building-"));
+  try {
+    const { digest } = await buildRelease(aside);
+    const directory = join(BUILT, digest);
+    await rename(aside, directory).catch(async (err: NodeJS.ErrnoException) => {
+      // Another one built the same first.
+      if (err.code !== "ENOTEMPTY" && err.code !== "EEXIST") throw err;
+    });
+    const now = new Date();
+    await utimes(directory, now, now);
+    for (const name of await readdir(BUILT)) {
+      const other = join(BUILT, name);
+      const used = await stat(other).then(
+        ({ mtimeMs }) => mtimeMs,
+        () => now.getTime(),
+      );
+      if (now.getTime() - used > KEPT_MS) await rm(other, { recursive: true, force: true });
+    }
+    return directory;
+  } finally {
+    await rm(aside, { recursive: true, force: true });
+  }
 }

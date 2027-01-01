@@ -137,7 +137,7 @@ export const oauthGrant = conditionsSchema.table(
 );
 
 /** Why an approved source's work stands still. */
-export const FEED_BLOCKS = ["paused", "withdrawn", "unused"] as const;
+export const FEED_BLOCKS = ["paused", "withdrawn", "recovering", "unused"] as const;
 export type FeedBlock = (typeof FEED_BLOCKS)[number];
 
 /**
@@ -155,7 +155,10 @@ export type FeedBlock = (typeof FEED_BLOCKS)[number];
  * `schedule` is the timing new work is admitted under; work under way finishes
  * at its own. `blocked` says why the source's work stands still although it is
  * approved: its operator paused it, its publisher withdrew the importer that
- * reads it, or what is selected of it serves nothing it is collected for.
+ * reads it, the instance was restored and is still held, or what is selected of
+ * it serves nothing it is collected for. `accounts` names the provider accounts
+ * whose credentials its work goes by, so that revoking one ends that work without
+ * the catalogue being read.
  * It holds no credential, and a source never approved has no row.
  */
 export const sourceApproval = conditionsSchema.table(
@@ -170,6 +173,7 @@ export const sourceApproval = conditionsSchema.table(
     generation: integer("generation").notNull().default(0),
     schedule: text("schedule"),
     blocked: text("blocked"),
+    accounts: text("accounts").array().notNull().default(sql`'{}'::text[]`),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
   () => [

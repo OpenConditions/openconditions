@@ -18,11 +18,13 @@ import {
   syncEventPublication,
   writeBatchSizeFromEnv,
 } from "@openconditions/storage";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { fetch as undiciFetch } from "undici";
 import { logAcquisition } from "./acquisition/log.js";
 import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { networkJobsFromEnv } from "./acquisition/selection.js";
+import { adminListenerFromEnv } from "./admin/listener.js";
+import { createAdminServer } from "./admin/server.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/lease.js";
@@ -35,6 +37,7 @@ import {
 } from "./authority/takeover.js";
 import { roomReader, StorageGuard } from "./capacity/guard.js";
 import { narrowingKey, startSelectionCleanup } from "./capacity/selection-cleanup.js";
+import { credentialSource } from "./credentials/source.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { resolveIngestPoolLimits } from "./db-pools.js";
 import { FeedMetrics } from "./feed-metrics.js";
@@ -44,6 +47,7 @@ import { closeImporters, useArtifacts } from "./importers/installed.js";
 import { ingestRoleFromEnv } from "./ingest-role.js";
 import { createAdoption, createPreflightResponder } from "./instance/adoption.js";
 import { openInstance } from "./instance/context.js";
+import { InstanceOperations } from "./instance/operations.js";
 import { settleInstance } from "./instance/settle.js";
 import { type RoleView, readRoleView } from "./instance/view.js";
 import { startMemTelemetry } from "./mem.js";
@@ -81,6 +85,7 @@ async function boot() {
   const controller = new AbortController();
   const { signal } = controller;
   const role = ingestRoleFromEnv();
+  const primary = role === "primary";
   const timeoutMs = handoverTimeoutMs();
   // A malformed operator token fails boot before anything else runs.
   const operatorToken = role === "primary" ? operatorTokenFromEnv() : undefined;
@@ -91,6 +96,7 @@ async function boot() {
     TRUST_PROXY_CHAIN_CIDRS,
   );
   const metricsListener = metricsListenerFromEnv(PORT);
+  const adminListener = primary ? adminListenerFromEnv([PORT, metricsListener?.port]) : undefined;
   // The OAuth2 grants' tokens are sealed with it: a missing or malformed key
   // fails boot, and so, after the migrations, does one that is not the key
   // the check row, the stored grants and the stored private keys were sealed
@@ -108,10 +114,10 @@ async function boot() {
     `[ingest] instance id ${instanceId}, role ${role}, ${writeBatchSize} rows per write batch`,
   );
   const model = productionRegistry();
-  const primary = role === "primary";
   const { sql, apiSql, maintenanceSql, leaseSql } = openIngestDatabase();
   // An image whose own release is not whole fails here, before it takes a role.
   const instance = await openInstance(sql, instanceId, secretsKey);
+  const credentials = credentialSource(sql, instance);
   if (timeoutMs) await assertHandoverSchema(leaseSql);
   // Follows the instance once this process is at work; a lease renews before then.
   let follow: ((revision: InstanceRevision) => Promise<void>) | undefined;
@@ -167,6 +173,13 @@ async function boot() {
   const catalog = liveCatalog(() => view);
   const livePlan = livePlanOf(() => view);
 
+  // While a restored instance is held, no later denial may be in yet: it answers nothing but its health.
+  const refuseWhileHeld = (app: FastifyInstance) =>
+    app.addHook("onRequest", async (req, reply) => {
+      if (!view.held || req.routeOptions.url === "/status") return;
+      reply.header("Retry-After", "60");
+      return reply.status(503).send({ error: "the instance was restored and is still held" });
+    });
   // A heavy process serves its health only: the primary serves the API.
   const app = Fastify(
     primary
@@ -179,6 +192,7 @@ async function boot() {
   );
   app.setNotFoundHandler(answerNotFound);
   const limiter = new RateLimiter({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS });
+  refuseWhileHeld(app);
   if (primary) {
     // The scope hook runs first: the limiter lets the operator through.
     registerScope(app, operatorToken);
@@ -190,6 +204,7 @@ async function boot() {
       status: "ok",
       service: "openconditions-ingest",
       ...(timeoutMs > 0 && { work: standby ? "standby" : "active" }),
+      ...(view.held && { recovery: "held" }),
     });
   });
 
@@ -226,6 +241,10 @@ async function boot() {
         get importers() {
           return view.importers;
         },
+        get unprovided() {
+          return view.plan.unprovided;
+        },
+        credentialSource: credentials,
         fetch: undiciFetch as unknown as typeof fetch,
         deadlineMs: onDemandDeadlineMsFromEnv(),
         instanceId,
@@ -243,6 +262,14 @@ async function boot() {
   const metrics = metricsListener && new FeedMetrics();
   metrics?.watchStorage(guard);
   const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
+  // Its own listener, and neither the public routes nor the schedule depend on it.
+  const adminApp =
+    adminListener &&
+    createAdminServer({
+      operations: new InstanceOperations(instance),
+      instanceId,
+      token: adminListener.token,
+    });
   const stop = [() => controller.abort(), () => limiter.destroy(), startMemTelemetry()];
   const background: BackgroundJob[] = [inFlight];
 
@@ -258,6 +285,7 @@ async function boot() {
     stop.push(guard.start());
     const scheduler = startScheduler(sql, maintenanceSql, statusStore, view.plan, {
       secretsKey,
+      credentials,
       inFlight,
       guard,
       authority: lease,
@@ -344,7 +372,7 @@ async function boot() {
   const close = onceShutdown({
     stop,
     background,
-    app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
+    app: { close: () => Promise.all([app.close(), metricsApp?.close(), adminApp?.close()]) },
     // Free for a successor at once; cut short, the lease has to lapse first.
     drained: async () => held?.release(),
     databases: apiSql ? [sql, apiSql, maintenanceSql, leaseSql] : [sql, maintenanceSql, leaseSql],
@@ -368,6 +396,11 @@ async function boot() {
     await metricsApp.listen({ host, port });
     if (signal.aborted) return;
     coreLog.info(`[ingest] serving metrics on ${host}:${port}`);
+  }
+  if (adminApp && adminListener) {
+    const at = await adminApp.listen({ host: adminListener.host, port: adminListener.port });
+    if (signal.aborted) return;
+    coreLog.info(`[ingest] serving administration at ${at}`);
   }
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);

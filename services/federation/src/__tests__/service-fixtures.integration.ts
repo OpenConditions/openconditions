@@ -3,7 +3,7 @@
  * one another by name, as the network between two installations would carry
  * them. Every request and answer is signed and verified as in production.
  */
-import { SecretsKey } from "@openconditions/core/server";
+import { runMigrations, SecretsKey } from "@openconditions/core/server";
 import {
   createInMemoryRateLimiter,
   InMemoryNonceStore,
@@ -24,6 +24,7 @@ import {
 } from "@openconditions/storage";
 import {
   createTestDatabase,
+  ensurePostgis,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
@@ -100,6 +101,27 @@ export async function prepare(id: string) {
   const now = new Date().toISOString();
   await maintainInstanceKey(db.sql, secrets, now, id);
   const [key] = (await loadActiveKeys(db.sql, secrets, now)) as [InstanceKey];
+  return { id, db, key };
+}
+
+/**
+ * The same instance on a blank database, as a restored setup leaves one: its
+ * key and its name are there, and nothing it published or read. The schema is
+ * created anew, so its journal has an epoch of its own.
+ */
+export async function restored(
+  { id, sql, key }: Pick<Service, "id" | "sql" | "key">,
+  opts: { resumed?: boolean } = {},
+) {
+  const db = await createTestDatabase({ empty: true, pool: { max: 4 } });
+  await ensurePostgis(db.url);
+  await runMigrations(db.url);
+  const keys = await sql`SELECT * FROM conditions.federation_instance_key`;
+  await db.sql`INSERT INTO conditions.federation_instance_key ${db.sql([...keys])}`;
+  await db.sql`
+    INSERT INTO conditions.instance_recovery
+      (export_digest, exported_at, exported_revision, report, resumed_at)
+    VALUES ('an export', now(), 1, '{}', ${opts.resumed === false ? null : db.sql`now()`})`;
   return { id, db, key };
 }
 

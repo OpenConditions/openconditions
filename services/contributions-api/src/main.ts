@@ -13,6 +13,7 @@ import {
   schemaWaitTimeoutMs,
   secretsKeyFromEnv,
   waitForInstanceId,
+  waitForRecovery,
   waitForSchemaVersion,
   waitForSecretsKeyCheck,
 } from "@openconditions/core/server";
@@ -88,6 +89,13 @@ async function boot() {
     timeoutMs: schemaWaitMs,
     onWait: () =>
       coreLog.info("[contributions-api] waiting for the ingest service to seal the instance id"),
+  });
+  // A restored instance takes no report before every later block is in.
+  await waitForRecovery(sql, {
+    onWait: () =>
+      coreLog.info(
+        "[contributions-api] waiting: the instance was restored and is held until it is resumed",
+      ),
   });
   const registry = productionRegistry();
   await assertStoredCodesRegistered(sql, registry);

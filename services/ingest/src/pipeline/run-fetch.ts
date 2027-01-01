@@ -3,7 +3,7 @@ import { type Facts, type SlotDescriptor, slotFacts } from "@openconditions/impo
 import type {
   BulletinMessage,
   CatalogFeed,
-  Env,
+  CredentialValues,
   PayloadDigest,
   ReceivedResponse,
 } from "@openconditions/ingest-framework";
@@ -42,7 +42,7 @@ export interface FetchRolesInput {
   slot: SlotDescriptor;
   deps: RunDeps;
   importers: ImporterRunner;
-  env: Env;
+  credentials: CredentialValues;
   due: readonly string[];
   attemptAt: string;
   start: number;
@@ -87,7 +87,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     slot,
     deps,
     importers,
-    env,
+    credentials,
     due,
     attemptAt,
     start,
@@ -278,7 +278,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             planned: plannedRole(importers, facts),
             ...(deps.signal ? { signal: deps.signal } : {}),
             onHeldOver: recordHeldOver,
-            env,
+            credentials,
             ...(deps.grants ? { grants: deps.grants } : {}),
             at: polledAt,
             ...(since !== undefined ? { since } : {}),
@@ -292,7 +292,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         );
       } catch (err) {
         deps.acquisitionCheck?.();
-        const reason = feedErrorMessage(src, err, env);
+        const reason = feedErrorMessage(src, err, credentials);
         failed.push(role);
         // A tolerant `urls` role whose every URL failed stands in URL by URL,
         // each held answer judged by its own age: the role's held copy may

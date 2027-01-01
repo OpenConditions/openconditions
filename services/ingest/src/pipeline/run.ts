@@ -12,6 +12,7 @@ import {
   type CatalogFeed,
   FRAMEWORK_VERSION,
   feedSecretValues,
+  NO_CREDENTIALS,
   redactSecrets,
   redactUrl,
 } from "@openconditions/ingest-framework";
@@ -36,6 +37,7 @@ import { rawTierFor } from "../raw/tiers.js";
 import { acquisitionBudget } from "./acquisition-budget.js";
 import { bodyStreamFrom } from "./body-stream.js";
 import { cachePacing } from "./cache-pacing.js";
+import { withCredentials } from "./credentialed.js";
 import { endpointUrls } from "./facts.js";
 import { runGeonet } from "./geonet.js";
 import { runJma } from "./jma-run.js";
@@ -203,9 +205,9 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "error",
         attemptAt,
-        error: feedErrorMessage(src, err, deps.env),
+        error: feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       }).catch((closeErr: unknown) => {
-        const why = feedErrorMessage(src, closeErr, deps.env);
+        const why = feedErrorMessage(src, closeErr, deps.credentials ?? NO_CREDENTIALS);
         coreLog.error(`[ingest] ${src.id}: could not close poll attempt ${attempt.id}:`, why);
         return retire(deps, attempt, why);
       });
@@ -390,6 +392,15 @@ async function runAdmitted(
   attempt: PollAttempt,
   due: readonly string[],
 ): Promise<RunResult> {
+  return withCredentials(src, deps, attempt, (held) => acquire(src, held, attempt, due));
+}
+
+async function acquire(
+  src: CatalogFeed,
+  deps: RunDeps,
+  attempt: PollAttempt,
+  due: readonly string[],
+): Promise<RunResult> {
   const slot = slotOf(src);
   const key = slotKey(src.domain, slot.id);
   const acquisition = plannedBy(slot, src);
@@ -468,8 +479,8 @@ async function runAttempt(
 
   // Every egress path (feed, catalog, site-table, OAuth, mTLS) goes through
   // one guarded, authorized fetch per role; the scheduler passes undici's fetch.
-  const env = deps.env ?? process.env;
-  const fetchFor = (role: string) => feedFetch(src, { ...deps, env }, role);
+  const credentials = deps.credentials ?? NO_CREDENTIALS;
+  const fetchFor = (role: string) => feedFetch(src, { ...deps, credentials }, role);
   // Nothing is asked of a publisher whose answer could not be decoded.
   if (slot.acquisitionBlocked) {
     const error = slot.acquisitionBlocked;
@@ -479,7 +490,7 @@ async function runAttempt(
   try {
     await importers.artifact(`${src.domain}/${slot.family}`);
   } catch (err) {
-    return failAttemptStage("parse", src, env, start, recordStatus, err);
+    return failAttemptStage("parse", src, credentials, start, recordStatus, err);
   }
   const teeFor = (c: RawCaptureTarget | undefined): StreamTeeFactory =>
     c ? archivingTee(c.archive, c.meta) : digestOnlyTee;
@@ -496,7 +507,7 @@ async function runAttempt(
       fetchFor(role),
       Date.now,
       teeFor(referenceCapture),
-      env,
+      credentials,
       importers,
       () => assertPermit(deps.sql, attempt.permit),
     );
@@ -518,7 +529,7 @@ async function runAttempt(
   const facts: Facts = {
     fetchedAt: attemptAt,
     cadenceSec: src.cadenceSec,
-    endpointUrls: endpointUrls(src, env),
+    endpointUrls: endpointUrls(src, credentials),
   };
 
   const buildPollContext = (opts: {
@@ -554,16 +565,21 @@ async function runAttempt(
     // A payload too large to buffer decoded (NDW's 70 MB DATEX flow document):
     // download it gzipped, then pass it on as it is gunzipped. An HTTP error
     // names the URL with the feed's secrets scrubbed, path included.
-    const secrets = feedSecretValues(src, env);
+    const secrets = feedSecretValues(src, credentials);
     const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
     const failStream = (err: unknown) =>
-      failAttemptStage("stream", src, env, start, recordStatus, err);
+      failAttemptStage("stream", src, credentials, start, recordStatus, err);
     const noteOutdated = (roles: readonly string[] = []) => {
       for (const role of roles) referenceOutdated(src, role);
     };
     let body: StreamedBody;
     try {
-      body = await fetchStreamedBody(src, bodyStreamFrom(fetchFor("main"), redact), deps.now, env);
+      body = await fetchStreamedBody(
+        src,
+        bodyStreamFrom(fetchFor("main"), redact),
+        deps.now,
+        credentials,
+      );
       steps.lap("fetch");
     } catch (err) {
       return failStream(err);
@@ -602,15 +618,17 @@ async function runAttempt(
       : parseAndFinish();
   }
 
-  const failFetch = (err: unknown) => failAttemptStage("fetch", src, env, start, recordStatus, err);
-  const failParse = (err: unknown) => failAttemptStage("parse", src, env, start, recordStatus, err);
+  const failFetch = (err: unknown) =>
+    failAttemptStage("fetch", src, credentials, start, recordStatus, err);
+  const failParse = (err: unknown) =>
+    failAttemptStage("parse", src, credentials, start, recordStatus, err);
 
   const fetched = await fetchDataRoles({
     src,
     slot,
     deps,
     importers,
-    env,
+    credentials,
     due,
     attemptAt,
     start,

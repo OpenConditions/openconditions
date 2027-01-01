@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { makeAuthorizedFetch } from "../auth.js";
-import { credentialEnvName } from "../catalog/credentials.js";
 import { loadCatalog } from "../catalog/load.js";
 import type { CatalogFeed, FeedDefinition } from "../catalog/types.js";
 import { guardedFetch, type LookupFn } from "../egress.js";
@@ -156,18 +155,17 @@ describe("no request path opens a Datamart directory", () => {
   const feedOf = (endpoints: FeedDefinition["endpoints"], over: Partial<CatalogFeed> = {}) =>
     catalogFeed({ endpoints, ...over });
 
-  test("a listing named only by the environment is refused before any request", async () => {
+  test("a listing named only by a credential is refused before any request", async () => {
     const fetchFn = vi.fn();
     const feed = feedOf(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a catalogue placeholder
       walk({ urls: ["https://dd.example.org/a/", "${base}/cap/"], fanout: "tolerant" }),
       { credentials: { base: { title: "Base" } } },
     );
-    const key = credentialEnvName(feed.id, "base");
     await expect(
       fetchEndpoint(feed, "index", fetchFn, {
         state: createFetchState(),
-        env: { [key]: "https://dd.weather.gc.ca/today" },
+        credentials: { [`${feed.id}.base`]: "https://dd.weather.gc.ca/today" },
       }),
     ).rejects.toThrow(ProviderMethodError);
     expect(fetchFn).not.toHaveBeenCalled();

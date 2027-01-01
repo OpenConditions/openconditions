@@ -2,6 +2,7 @@ import type { SlotDescriptor } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   type FeedDefinition,
+  NO_CREDENTIALS,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { afterAll, describe, expect, it } from "vitest";
@@ -123,7 +124,7 @@ async function parseSample(key: string, sample: SkipSample) {
       fetchedAt: FETCHED_AT,
       cadenceSec: 300,
       cell: EVERYWHERE,
-      endpointUrls: endpointUrls(feed),
+      endpointUrls: endpointUrls(feed, NO_CREDENTIALS),
       payloadEvidence: {},
     },
     ...(mode === "stream" && document !== undefined

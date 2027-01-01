@@ -134,6 +134,18 @@ CREATE TABLE "conditions"."instance_decision" (
 	CONSTRAINT "instance_decision_outcome_check" CHECK ("outcome" IN ('committed', 'restricted', 'refused'))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."instance_recovery" (
+	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
+	"export_digest" text NOT NULL,
+	"exported_at" timestamp with time zone NOT NULL,
+	"exported_revision" bigint NOT NULL,
+	"restored_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"resumed_at" timestamp with time zone,
+	"report" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	CONSTRAINT "instance_recovery_id_check" CHECK ("conditions"."instance_recovery"."id" = 1),
+	CONSTRAINT "instance_recovery_order_check" CHECK ("conditions"."instance_recovery"."resumed_at" >= "conditions"."instance_recovery"."restored_at")
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."local_feed" (
 	"source_id" text PRIMARY KEY NOT NULL,
 	"domain" text NOT NULL,
@@ -157,6 +169,28 @@ CREATE TABLE "conditions"."release_preflight_answer" (
 	"answered_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "release_preflight_answer_pkey" PRIMARY KEY("preflight","role","incarnation"),
 	CONSTRAINT "release_preflight_answer_role_check" CHECK ("role" IN ('primary', 'heavy'))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."provider_credential" (
+	"account" text PRIMARY KEY NOT NULL,
+	"version" bigint DEFAULT 1 NOT NULL,
+	"identity" integer DEFAULT 1 NOT NULL,
+	"revoked_at" timestamp with time zone,
+	"revoked_digest" text,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "provider_credential_version_check" CHECK (version > 0 AND identity > 0)
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."provider_credential_value" (
+	"account" text NOT NULL,
+	"field" text NOT NULL,
+	"purpose" text NOT NULL,
+	"value_ciphertext" "bytea" NOT NULL,
+	"value_iv" "bytea" NOT NULL,
+	"value_tag" "bytea" NOT NULL,
+	CONSTRAINT "provider_credential_value_pkey" PRIMARY KEY("account","field"),
+	CONSTRAINT "provider_credential_value_purpose_check" CHECK ("purpose" IN ('tls', 'token', 'request')),
+	CONSTRAINT "provider_credential_value_value_check" CHECK (("value_ciphertext" IS NULL) = ("value_iv" IS NULL) AND ("value_iv" IS NULL) = ("value_tag" IS NULL) AND octet_length("value_iv") = 12 AND octet_length("value_tag") = 16)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."report_evidence" (
@@ -314,6 +348,14 @@ CREATE TABLE "conditions"."federation_grant" (
 	CONSTRAINT "federation_grant_closed_check" CHECK ((closed_at IS NULL) = (closed_reason IS NULL) AND (closed_reason IS NULL OR closed_reason IN ('denied', 'withdrawn', 'expired', 'released')))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."federation_settings" (
+	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
+	"actor" jsonb NOT NULL,
+	"peers" jsonb NOT NULL,
+	"noted_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "federation_settings_id_check" CHECK ("conditions"."federation_settings"."id" = 1)
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."peer_confirmation" (
 	"grant_ref" bigint NOT NULL,
 	"scope" text NOT NULL,
@@ -397,6 +439,13 @@ CREATE TABLE "conditions"."peer_grant" (
 	CONSTRAINT "peer_grant_current_check" CHECK ("conditions"."peer_grant"."state" <> 'current' OR ("conditions"."peer_grant"."base" IS NOT NULL AND "conditions"."peer_grant"."base_version" IS NOT NULL)),
 	CONSTRAINT "peer_grant_event_check" CHECK (("conditions"."peer_grant"."event_version" IS NULL) = ("conditions"."peer_grant"."event_ordinal" IS NULL)),
 	CONSTRAINT "peer_grant_control_check" CHECK (("conditions"."peer_grant"."control_version" IS NULL) = ("conditions"."peer_grant"."control_ordinal" IS NULL))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."peer_history" (
+	"peer_instance_id" text PRIMARY KEY NOT NULL,
+	"epoch" uuid NOT NULL,
+	"started_at" timestamp with time zone NOT NULL,
+	"seen_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_member" (
@@ -1428,8 +1477,9 @@ CREATE TABLE "conditions"."source_approval" (
 	"generation" integer DEFAULT 0 NOT NULL,
 	"schedule" text,
 	"blocked" text,
+	"accounts" text[] DEFAULT '{}'::text[] NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn', 'unused')),
+	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn', 'recovering', 'unused')),
 	CONSTRAINT "source_approval_epoch_check" CHECK (epoch >= 0),
 	CONSTRAINT "source_approval_delegated_check" CHECK (review IS NOT NULL OR NOT delegated),
 	CONSTRAINT "source_approval_execution_check" CHECK (review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL))
@@ -1438,6 +1488,7 @@ CREATE TABLE "conditions"."source_approval" (
 ALTER TABLE "conditions"."instance_state" ADD CONSTRAINT "instance_state_release_fkey" FOREIGN KEY ("release") REFERENCES "conditions"."importer_release"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."instance_state" ADD CONSTRAINT "instance_state_previous_release_fkey" FOREIGN KEY ("previous_release") REFERENCES "conditions"."importer_release"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."release_preflight_answer" ADD CONSTRAINT "release_preflight_answer_preflight_fkey" FOREIGN KEY ("preflight") REFERENCES "conditions"."release_preflight"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."provider_credential_value" ADD CONSTRAINT "provider_credential_value_account_fkey" FOREIGN KEY ("account") REFERENCES "conditions"."provider_credential"("account") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_evidence" ADD CONSTRAINT "report_evidence_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_refusal" ADD CONSTRAINT "report_refusal_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."sub_claim" ADD CONSTRAINT "sub_claim_key_id_fkey" FOREIGN KEY ("key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

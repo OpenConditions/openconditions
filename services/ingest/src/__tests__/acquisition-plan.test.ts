@@ -146,6 +146,7 @@ describe("the plan", () => {
             generation: 1,
             schedule: "main=60;fresh=900",
             blocked: null,
+            accounts: [],
           },
         ],
       ]),

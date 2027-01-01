@@ -10,6 +10,7 @@ import {
   integer,
   jsonb,
   primaryKey,
+  smallint,
   text,
   unique,
   uniqueIndex,
@@ -78,6 +79,36 @@ export const sourceAuthority = conditionsSchema.table(
     chosenBy: text("chosen_by").notNull(),
   },
   (t) => [index("source_authority_logical_id_idx").on(t.logicalId)],
+);
+
+/**
+ * The history each peer last answered from: the epoch of its journal and when
+ * that began. Two installations of one instance, as a restored one and the one
+ * it replaces, answer alike but for this. The one that began later is the peer
+ * from then on, and the other's answers are refused, whoever is reached first.
+ */
+export const peerHistory = conditionsSchema.table("peer_history", {
+  peerInstanceId: text("peer_instance_id").primaryKey(),
+  epoch: uuid("epoch").notNull(),
+  startedAt: tstz("started_at").notNull(),
+  seenAt: tstz("seen_at").notNull().defaultNow(),
+});
+
+/**
+ * What the federation service was last started with, one row, for a setup
+ * export to keep: the actor it serves and its peers with their pins and what is
+ * exchanged with them. The deployment decides both; nothing reads them from here
+ * but the export, and none of it is secret.
+ */
+export const federationSettings = conditionsSchema.table(
+  "federation_settings",
+  {
+    id: smallint("id").primaryKey().default(1),
+    actor: jsonb("actor").notNull(),
+    peers: jsonb("peers").notNull(),
+    notedAt: tstz("noted_at").notNull().defaultNow(),
+  },
+  (t) => [check("federation_settings_id_check", sql`${t.id} = 1`)],
 );
 
 /** What a received grant is at. Only a `current` one shows anything. */

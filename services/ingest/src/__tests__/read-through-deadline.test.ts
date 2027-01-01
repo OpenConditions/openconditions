@@ -35,7 +35,6 @@ test("the read deadline covers slow ledgers and already-running fetches together
       },
       {
         authority: stubAuthority(),
-        env: { DE_TANKERKOENIG_FUEL_API_KEY: "fixture" },
         now: () => new Date(),
         registry: productionRegistry(),
         fetch: vi.fn(),

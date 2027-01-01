@@ -2,6 +2,7 @@ import { cellsCovering } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { describe, expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
+import { heldFor } from "./helpers/credentials.js";
 import { onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
@@ -100,7 +101,7 @@ describe("on-demand read-through limits", () => {
         sql,
         { feeds },
         { bbox: [8, 49, 8.3, 49.1], class: "feature", kinds: ["fuel_station"], scope: "operator" },
-        { ...readThroughDeps(up.fetch, 3000, { env: {} }), authority: stubAuthority() },
+        { ...readThroughDeps(up.fetch, 3000, heldFor(feeds, {})), authority: stubAuthority() },
       );
       return { coverage, queries, up };
     };

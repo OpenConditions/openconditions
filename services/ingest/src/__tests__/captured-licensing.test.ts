@@ -383,7 +383,8 @@ describe("National Highways acquisition terms", () => {
         ? new Response(null, { status: 304 })
         : new Response("unchanged NH payload", { headers: { ETag: '"same-payload"' } });
     };
-    const options = { state, env: { GB_NATIONALHIGHWAYS_EVENTS_API_KEY: "test-key" } };
+    const credentials = { "gb-nationalhighways-events.api_key": "test-key" };
+    const options = { state, credentials };
     const first = await fetchEndpoint(old, "main", fetchFn, options);
     expect(first.status).toBe("fetched");
     if (first.status !== "fetched") throw new Error("expected initial payload");

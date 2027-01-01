@@ -3,10 +3,11 @@ import { pipeline } from "node:stream/promises";
 import { constants, createGunzip, createGzip } from "node:zlib";
 import {
   type CatalogFeed,
-  type Env,
+  type CredentialValues,
   feedEndpoint,
   feedSecretValues,
   maxFeedBytes,
+  NO_CREDENTIALS,
   type PayloadDigest,
   redactSecrets,
   redactUrl,
@@ -21,8 +22,8 @@ import { withStreamRetry } from "./stream-retry.js";
 import { throughTee } from "./teed-body.js";
 
 /** The single URL a streamed feed reads: its main endpoint, resolved. */
-function streamUrl(feed: CatalogFeed, env: Env): string {
-  const urls = resolveEndpointUrls(feed, "main", env);
+function streamUrl(feed: CatalogFeed, credentials: CredentialValues): string {
+  const urls = resolveEndpointUrls(feed, "main", credentials);
   const [firstUrl] = urls;
   if (urls.length === 1 && firstUrl !== undefined) return firstUrl;
   if (urls.length === 0) throw new Error(`feed ${feed.id} has no streamable url`);
@@ -30,9 +31,9 @@ function streamUrl(feed: CatalogFeed, env: Env): string {
 }
 
 /** The main endpoint's request: its method, body and headers, their `${field}`s filled. */
-function requestInit(feed: CatalogFeed, env: Env): RequestInit | undefined {
+function requestInit(feed: CatalogFeed, credentials: CredentialValues): RequestInit | undefined {
   const endpoint = feedEndpoint(feed, "main");
-  const fill = (template: string) => resolveFeedTemplate(feed, template, env);
+  const fill = (template: string) => resolveFeedTemplate(feed, template, credentials);
   const headers = endpoint.headers
     ? Object.fromEntries(Object.entries(endpoint.headers).map(([k, v]) => [k, fill(v)]))
     : undefined;
@@ -88,10 +89,10 @@ export async function fetchStreamedBody(
   feed: CatalogFeed,
   open: BodyStreamFactory,
   now: () => string = () => new Date().toISOString(),
-  env: Env = process.env,
+  credentials: CredentialValues = NO_CREDENTIALS,
 ): Promise<StreamedBody> {
-  const url = streamUrl(feed, env);
-  const init = requestInit(feed, env);
+  const url = streamUrl(feed, credentials);
+  const init = requestInit(feed, credentials);
   const gzip = feedEndpoint(feed, "main").gzip ?? false;
   return withStreamRetry(async () => {
     const fetchedAt = now();
@@ -115,7 +116,7 @@ export async function fetchStreamedBody(
     else
       await pipeline(source, count, createGzip({ level: constants.Z_BEST_SPEED }), hold, discard);
     return {
-      url: redactSecrets(redactUrl(url), feedSecretValues(feed, env)),
+      url: redactSecrets(redactUrl(url), feedSecretValues(feed, credentials)),
       fetchedAt,
       bytes,
       open: () => {

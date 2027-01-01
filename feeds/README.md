@@ -8,7 +8,7 @@ Edit `<domain>/<region>.jsonc` for an existing format. The [ingest registry](../
 
 ## Credentials
 
-The [credential reference](../docs/feed-credentials.md) lists environment variables and signup instructions. Define shared fields in [credentials.jsonc](credentials.jsonc). See [credential naming and ownership](../docs/adding-feeds.md#credentials) before adding one. Keep secret values outside the repository.
+The [credential reference](../docs/feed-credentials.md) lists accounts, fields, environment variables and signup instructions. Define shared fields in [credentials.jsonc](credentials.jsonc). See [credential naming and ownership](../docs/adding-feeds.md#credentials) before adding one. Keep secret values outside the repository.
 
 ## Licences and terms
 

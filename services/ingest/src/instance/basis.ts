@@ -1,4 +1,9 @@
-import type { IngestRole, SecretsKey } from "@openconditions/core/server";
+import {
+  type IngestRole,
+  type InstanceRecovery,
+  readRecovery,
+  type SecretsKey,
+} from "@openconditions/core/server";
 import { releaseContents } from "@openconditions/importer-contract";
 import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
 import { type InstanceRevision, readInstanceRevision } from "@openconditions/storage";
@@ -6,6 +11,7 @@ import type postgres from "postgres";
 import { familyImporters, type RequestedFeed, selectionOf } from "../acquisition/selection.js";
 import { readState, type StoredState } from "../acquisition/stored.js";
 import { type ProcessHolder, readProcessHolders } from "../authority/lease.js";
+import { type HeldCredentials, readHeld } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { releaseCatalog } from "../releases/catalog.js";
@@ -35,6 +41,8 @@ export interface InstanceContext {
   /** Tries readers out before anything depends on them. */
   importers: ImporterRunner;
   env: NodeJS.ProcessEnv;
+  /** The transport beneath the egress guard for a login's requests; default undici's. */
+  fetch?: typeof fetch;
   /** How long a process at work may take to try a release; overridden by tests. */
   preflightMs?: number;
 }
@@ -74,7 +82,11 @@ export interface Basis {
    * for the decision, and absent where none is made.
    */
   standings?: ReadonlyMap<string, FeedStanding>;
+  /** What is held for provider accounts, each value still sealed. */
+  credentials: HeldCredentials;
   roles: ReadonlyMap<IngestRole, ProcessHolder>;
+  /** Set where the installation was restored from a setup export. */
+  recovery?: InstanceRecovery;
 }
 
 const IMAGE: ReleaseVoucher = { origin: "image" };
@@ -111,6 +123,7 @@ export const viewOf = async (
  */
 export async function readBasis(ctx: InstanceContext): Promise<Basis> {
   const facts = await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => ({
+    recovery: await readRecovery(tx),
     revision: await readInstanceRevision(tx),
     configuration: await readConfiguration(tx),
     stored: await readState(tx),
@@ -118,6 +131,7 @@ export async function readBasis(ctx: InstanceContext): Promise<Basis> {
     withdrawals: await readWithdrawals(tx),
     trust: await storedTrust(tx),
     kept: await readKeptStates(tx),
+    credentials: await readHeld(tx),
     roles: await readProcessHolders(tx),
   }));
   const { release } = facts.configuration;
@@ -166,11 +180,11 @@ export function withdrawnFrom(
 
 /** The selection one release comes to under a configuration. */
 export function selectUnder(
-  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "secretsKey">,
   role: IngestRole,
   view: ReleaseView,
   configuration: Configuration,
-  basis: Pick<Basis, "stored" | "withdrawals">,
+  basis: Pick<Basis, "stored" | "withdrawals" | "credentials" | "recovery">,
   options: {
     accepted?: ReadonlyMap<string, RequestedFeed>;
     /** Decides anew which feeds serve nothing; absent, what was committed of it stands. */
@@ -188,6 +202,9 @@ export function selectUnder(
     stored: basis.stored,
     withdrawn: withdrawnFrom(view.release, basis.withdrawals),
     unused: unused ?? (({ id }) => basis.stored.approvals.get(id)?.blocked === "unused"),
+    recovering: basis.recovery?.resumedAt === null,
+    keeper: ctx,
+    held: basis.credentials,
     ...(accepted ? { accepted } : {}),
   });
 }

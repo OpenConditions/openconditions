@@ -5,7 +5,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type IngestRole, SecretsKey, sealInstanceId } from "@openconditions/core/server";
+import {
+  type IngestRole,
+  SecretsKey,
+  sealInstanceId,
+  sealSecretsKeyCheck,
+} from "@openconditions/core/server";
 import type { ReleaseManifest } from "@openconditions/importer-contract";
 import { createTestDatabase, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { INGEST_DOMAINS } from "../../domains.js";
@@ -111,6 +116,7 @@ export async function testInstance(
   const root = join(directory, "root.json");
   await writeFile(root, publisher.trustRoot);
   await sealInstanceId(db.sql, INSTANCE);
+  await sealSecretsKeyCheck(db.sql, SecretsKey.parse(TEST_SECRETS_KEY));
   /** What the image's own readers would be run from; nothing here runs them. */
   const placed = <T extends ReturnType<typeof testRelease>>(release: T): T => ({
     ...release,

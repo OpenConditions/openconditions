@@ -19,7 +19,7 @@ pnpm feeds:check --keyless feeds/roads/lu.jsonc \
 
 The result lists the feeds checked, skipped or unavailable. You can pass several region files or a domain directory. The output files are optional.
 
-`--keyless` skips feeds that declare authentication or reference secret fields, even if credentials are present. Settings with public defaults remain eligible. Drop the flag only if you intend to use configured [credentials](feeds.md#credentials). The checker cannot use an OAuth grant held by the service.
+`--keyless` skips feeds that declare authentication or reference secret fields, even if credentials are present. Settings with public defaults remain eligible. Drop the flag only if you intend to use credentials from the [environment variables](feed-credentials.md). The checker cannot use credentials or a login stored in an instance.
 
 ## Read the result
 

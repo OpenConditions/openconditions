@@ -271,7 +271,6 @@ export async function qualifyIrve(
   for (const role of Object.keys(feed.endpoints)) {
     const file = await fetchEndpoint(feed, role, fetchFn, {
       state,
-      env: {},
       slot: slotOf(feed),
     });
     if (file.status !== "fetched") throw Error(`${role} was not downloaded: ${file.status}`);

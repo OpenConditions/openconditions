@@ -56,7 +56,7 @@ const api = useOnDemandApi({
   fetch: upstream,
   feeds: [osmParking],
   stored: [mobidata, hdb],
-  env: {},
+  credentials: {},
 });
 const read = (operator: boolean) => api.get(READ, operator);
 

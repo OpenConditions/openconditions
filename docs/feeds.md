@@ -77,7 +77,7 @@ If the instance holds back a use of records it already has, for instance after a
 
 ### Keep the selection in a file
 
-`instance export` prints the whole configuration as JSON without credentials. Keep it with your other settings or prepare one by hand. To make an instance what a file says, preview and apply it with `--file`. Copy the file into the container first. With Compose, for example, run
+`instance export` prints the whole configuration as JSON without credentials. Keep it with your other settings or prepare one by hand. It is for reading, comparing and moving choices. To be able to bring this instance back after a loss, [save its setup](backup-restore-upgrade.md#save-the-setup). To make an instance what a file says, preview and apply it with `--file`. Copy the file into the container first. With Compose, for example, run
 
 ```bash
 docker compose exec -T ingest sh -c 'cat > /tmp/configuration.json' < configuration.json
@@ -88,13 +88,17 @@ Feeds the file leaves out are deselected. Its review codes count only on the ins
 
 ## Credentials
 
-Look up the ID in [Feed credentials](feed-credentials.md) before starting a keyed feed. Check the provider's registration, fees, account limits and permitted uses. A shared key may serve several feeds and spend the same quota across them.
+Look up the ID in [Feed credentials](feed-credentials.md) before starting a keyed feed. Check the provider's registration, fees, account limits and permitted uses. A shared account may serve several feeds and spend the same quota across them.
 
-Give the value to the process that makes the request, before or after you approve the feed. A feed with a missing key is not polled. For on-demand feeds this is primary ingest. For example, `sg-lta-events` reads `SG_LTA_API_KEY`. Set `SG_LTA_API_KEY_FILE` to the path of a protected file **inside the container** or use a [Compose secret](compose.md#other-settings-and-feed-credentials). A nonblank direct value overrides the file. If the file cannot be read, ingest treats the credential as missing. Keep keys out of the catalogue, URLs you share, screenshots and logs.
+Enter the credentials in the instance, before or after you approve the feed. For example, `sg-lta-events` reads the account `sg-lta`. The command asks for the value without showing it.
 
-EUMETSAT requires an [OAuth login](ingest.md#oauth2-logins) even if no variable is missing. For Japan's earthquake and warning feeds, [configure the shared request budget](jma-ingestion.md). For Italy's charging inventory, [coordinate requests across clients](pun-qualification.md).
+```bash
+instance credentials set sg-lta --reason "own key"
+```
 
-A new key for the same account needs no new review. Restart the changed process with its new environment. With Compose, recreate the affected container after changing secret contents.
+The feed is polled within seconds. Until then it waits and nothing is sent to its provider. To replace or revoke a key, keep it in your own secret store or log in to EUMETSAT, see [Supply provider credentials](credentials.md).
+
+For Japan's earthquake and warning feeds, [configure the shared request budget](jma-ingestion.md). For Italy's charging inventory, [coordinate requests across clients](pun-qualification.md).
 
 ## Check the result
 
@@ -104,7 +108,7 @@ Check each approved source. For the [one-feed trial](getting-started.md), expect
 base=http://127.0.0.1:4100
 curl -fsS "$base/feeds/status" | jq '
   .feeds[] | select(.id == "fi-digitraffic-events" or .id == "fi-fintraffic-flow") |
-  {id, parentSourceId, acquisition, disabledReason, worker, missingEnv, cadenceSec,
+  {id, parentSourceId, acquisition, disabledReason, worker, missingCredentials, cadenceSec,
    lastAttemptAt, lastNetworkSuccessAt, lastPublicationAt, freshnessDeadline,
    lastOutcome, lastRejected, lastSkipped, lastError}'
 curl -fsS "$base/situations?source=fi-digitraffic-events&limit=1" | jq '.records'
@@ -112,7 +116,7 @@ curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.
   jq '.records'
 ```
 
-`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. A `lastOutcome` of `held` means that the instance [has no room](capacity.md#when-space-runs-out). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingEnv` describes the primary.
+`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. A `lastOutcome` of `held` means that the instance [has no room](capacity.md#when-space-runs-out). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingCredentials` describes the primary.
 
 With the operator token, each selected feed also has a `review` with its terms and requests, the code of the review it needs and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` names the feeds that wait for your review and `selection.blocked` the ones that stand still. Approve them with the [`instance` command](#approve-feeds).
 

@@ -6,7 +6,7 @@ import {
   slotAgreement,
   slotKey,
 } from "@openconditions/importer-contract";
-import { type CatalogFeed, missingCredentials } from "@openconditions/ingest-framework";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { executionDigest, scheduleOf } from "../acquisition/execution.js";
 import {
@@ -26,6 +26,7 @@ import { type ReviewChange, type ReviewDescription, reviewChanges } from "../acq
 import { type RequestedFeed, reviewableFeeds, type Selection } from "../acquisition/selection.js";
 import { type Approval, policiesOf, type StoredState } from "../acquisition/stored.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
+import type { CredentialGap } from "../credentials/source.js";
 import { domainOf, factsOf, slotOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
 import { SLOTS } from "../importers/registry.js";
@@ -82,8 +83,8 @@ export interface FeedPreview {
   changes?: ReviewChange[];
   /** What is held back of the material kept, which only `retained` restores. */
   held?: HeldUse;
-  /** Credentials this process finds no value for; the feed waits for them without a request. */
-  missingCredentials?: string[];
+  /** What the feed has no credentials to go by for, by name; it waits for them without a request. */
+  credentials?: CredentialGap;
   /** The seconds between polls, before and after, and how long its data then lapses in between. */
   interval?: { was?: number; now: number; gapSec?: number };
   /** What is kept of it, where the change selects that. */
@@ -196,7 +197,7 @@ const stateOf = (view: ReleaseView | undefined, slot: string) =>
  * metadata; it contacts nobody and writes nothing.
  */
 export function prepare(
-  ctx: Pick<InstanceContext, "instanceId" | "env" | "image">,
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "image" | "secretsKey">,
   basis: Basis,
   change: Change,
   target: ReleaseView,
@@ -223,7 +224,7 @@ export function prepare(
   const feeds = [...new Set([...configuration.feeds.keys(), ...stored.approvals.keys()])]
     .sort()
     .flatMap(
-      (id) => feedPreview(ctx, basis, id, { before, plan, next, target, selection, unused }) ?? [],
+      (id) => feedPreview(basis, id, { before, plan, next, target, selection, unused }) ?? [],
     );
   const release =
     installed?.release.digest === target.release.digest
@@ -293,7 +294,7 @@ function digestOf(
   preview: Omit<Preview, "digest">,
   stored: StoredState,
 ): string {
-  const feeds = preview.feeds.map(({ missingCredentials: _, ...feed }) => feed);
+  const feeds = preview.feeds.map(({ credentials: _, ...feed }) => feed);
   const { trust: _, ...release } = preview.release ?? {};
   const epochs = [...stored.approvals].map(([id, { epoch, generation }]) => [
     id,
@@ -308,7 +309,7 @@ function digestOf(
 
 /** The feeds whose review a change accepts: those it names, unless it says otherwise. */
 function acceptedFeeds(
-  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "secretsKey">,
   basis: Basis,
   change: Change,
   target: ReleaseView,
@@ -327,8 +328,8 @@ function acceptedFeeds(
 
 /** The review each feed of a change needs now, by what the target says of it. */
 function requiredReviews(
-  ctx: Pick<InstanceContext, "instanceId" | "env">,
-  { stored }: Basis,
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "secretsKey">,
+  { stored, credentials }: Basis,
   change: Change,
   target: ReleaseView,
 ): Map<string, string> {
@@ -337,6 +338,7 @@ function requiredReviews(
   const reviewable = reviewableFeeds(target.catalog, {
     instanceId: ctx.instanceId,
     env: ctx.env,
+    held: credentials,
     configuration: { feeds: new Map() },
   });
   const steps = policySteps(target.catalog, stored);
@@ -361,7 +363,7 @@ function requiredReviews(
 }
 
 function offersOf(
-  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "secretsKey">,
   basis: Basis,
   change: Change,
   target: ReleaseView,
@@ -379,7 +381,7 @@ function offersOf(
 
 /** How every feed stands under what is installed now. */
 function decisionsBefore(
-  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "secretsKey">,
   basis: Basis,
 ): AcquisitionPlan | undefined {
   const { installed, configuration, stored } = basis;
@@ -404,7 +406,6 @@ const feedOf = (plan: AcquisitionPlan | undefined, id: string): CatalogFeed | un
   plan?.catalog.feeds.find((feed) => feed.id === id);
 
 function feedPreview(
-  ctx: Pick<InstanceContext, "env">,
   { stored, kept, installed, standings }: Basis,
   id: string,
   { before, plan, next, target, selection, unused }: Comparison,
@@ -430,7 +431,7 @@ function feedPreview(
   }
   if (actions.length === 0) return undefined;
 
-  const missing = feed && approved ? missingCredentials(feed, ctx.env) : [];
+  const unprovided = feed && approved ? plan.unprovided.get(id) : undefined;
   const shown = actions.some((action) => ["approve", "wait"].includes(action));
   const slot = feed && slotKey(feed.domain, feed.format);
   const state = slot === undefined ? undefined : stateOf(target, slot);
@@ -447,7 +448,7 @@ function feedPreview(
       ? { changes: reviewChanges(was.reviewed, decision?.description ?? {}) }
       : {}),
     ...(decision?.held ? { held: decision.held } : {}),
-    ...(missing.length > 0 ? { missingCredentials: missing } : {}),
+    ...(unprovided ? { credentials: unprovided } : {}),
     ...(feed && approved ? intervalOf(feed, prior, was !== undefined) : {}),
     ...(feed ? outputsOf(feed, was?.review == null ? undefined : prior, standings?.get(id)) : {}),
     ...(now?.blocked === "unused" ? { unused: unused?.get(id) ?? "it serves nothing" } : {}),

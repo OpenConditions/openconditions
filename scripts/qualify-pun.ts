@@ -24,7 +24,6 @@ export async function qualifyPun(argv: readonly string[]): Promise<void> {
         accounts,
         signal,
         state: createFetchState(),
-        env: {},
       }),
     ),
   );

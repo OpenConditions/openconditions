@@ -9,17 +9,14 @@ import {
 } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { JobWork } from "../authority/auxiliary.js";
 import { assertGrantsOpen, createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
-import { runFeedAuthCommand } from "../ops/feed-auth.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 /**
  * The OAuth2 grants in the database: two ingest processes that find the
  * access token expired together spend the refresh token once, a refused
- * refresh token stops the grant until a new login, and the operator's
- * commands store and report a grant without ever printing a token. The
- * tokens are stored sealed with the secrets key, never in clear.
+ * refresh token stops the grant until a new login. The tokens are stored
+ * sealed with the secrets key, never in clear.
  */
 
 const HOUR = 3_600_000;
@@ -222,7 +219,7 @@ describe("the grants in conditions.oauth_grant", () => {
   it("stops a grant whose refresh token is refused until it is logged in again", async () => {
     await storeGrant({ accessExpiresAt: NOW - 1 });
     const endpoint = tokenEndpoint({ status: 400, body: { error: "invalid_grant" } });
-    const login = 'log in with "node dist/feed-auth.js login eumetsat" in the ingest container';
+    const login = 'log in with "node dist/instance.js login eumetsat" in the ingest container';
     await expect(
       createOAuthGrants(sql, secrets, () => NOW).accessToken(grantRequest(endpoint.fn)),
     ).rejects.toThrow(login);
@@ -233,98 +230,5 @@ describe("the grants in conditions.oauth_grant", () => {
     expect(await storedTokens()).toEqual({ refresh_token: "refresh-1", access_token: null });
     const [row] = await sql`SELECT rejected_at, last_error FROM conditions.oauth_grant`;
     expect(row).toEqual({ rejected_at: new Date(NOW), last_error: "HTTP 400 invalid_grant" });
-  });
-});
-
-describe("feed-auth", () => {
-  async function run(args: string[], answers: string[], fetchFn: typeof fetch) {
-    const lines: string[] = [];
-    const asked: { question: string; secret: boolean }[] = [];
-    const code = await runFeedAuthCommand(args, {
-      feeds: [feed()],
-      grants: createOAuthGrants(sql, secrets, () => NOW),
-      store: pgOAuthGrantStore(sql, secrets),
-      work: (_feed, run) => run({ fetch: fetchFn } as JobWork),
-      ask: async (question, opts) => {
-        asked.push({ question, secret: opts.secret });
-        return answers.shift() ?? "";
-      },
-      out: (line) => lines.push(line),
-      now: () => NOW,
-    });
-    return { code, lines, asked };
-  }
-
-  it("status names a grant no login was stored for", async () => {
-    const { code, lines } = await run(["status"], [], tokenEndpoint().fn);
-    expect(code).toBe(0);
-    expect(lines).toEqual(["grant eumetsat (feeds: eumetsat-slstr-fires)", "  no login stored"]);
-  });
-
-  it("import reads the refresh token unechoed, spends it once and stores the rotated one", async () => {
-    const endpoint = tokenEndpoint();
-    const { code, lines, asked } = await run(["import", KEY], ["refresh-elsewhere\n"], endpoint.fn);
-    expect(code).toBe(0);
-    expect(asked).toEqual([{ question: "Refresh token: ", secret: true }]);
-    expect(Object.fromEntries(endpoint.requests[0]!)).toEqual({
-      grant_type: "refresh_token",
-      refresh_token: "refresh-elsewhere",
-      client_id: "api-public-auth-code",
-    });
-    expect(await storedTokens()).toEqual({ refresh_token: "refresh-2", access_token: "access-2" });
-    expect(dumpHolds(await dumpTable(sql, "oauth_grant"), "refresh-2")).toBe(false);
-    expect(lines[0]).toBe("stored eumetsat");
-    expect(lines.join("\n")).toMatch(/access token valid until .* \(8 h 0 min left\)/);
-    expect(lines.join("\n")).not.toMatch(/refresh-|access-\d/);
-
-    const status = await run(["status", KEY], [], endpoint.fn);
-    expect(status.lines[0]).toBe("grant eumetsat (feeds: eumetsat-slstr-fires)");
-    expect(status.lines.join("\n")).toMatch(/refresh token issued .* honoured until /);
-    expect(status.lines.join("\n")).not.toMatch(/refresh-|access-\d/);
-  });
-
-  it("login prints the authorization URL and exchanges the pasted code with its verifier", async () => {
-    const endpoint = tokenEndpoint();
-    let state = "";
-    const lines: string[] = [];
-    const code = await runFeedAuthCommand(["login", KEY], {
-      feeds: [feed()],
-      grants: createOAuthGrants(sql, secrets),
-      store: pgOAuthGrantStore(sql, secrets),
-      work: (_feed, run) => run({ fetch: endpoint.fn } as JobWork),
-      ask: async () => `https://api.eumetsat.int/cli#code=OC-42&state=${state}`,
-      out: (line) => {
-        lines.push(line);
-        if (line.startsWith("https://")) state = new URL(line).searchParams.get("state") ?? "";
-      },
-    });
-    expect(code).toBe(0);
-    const url = new URL(lines[1]!);
-    expect(url.origin + url.pathname).toBe("https://user.eumetsat.int/cas/oidc/oidcAuthorize");
-    expect(url.searchParams.get("client_id")).toBe("api-public-auth-code");
-    expect(url.searchParams.get("redirect_uri")).toBe("https://api.eumetsat.int/cli");
-    expect(url.searchParams.get("response_mode")).toBe("fragment");
-    const sent = endpoint.requests[0]!;
-    expect(sent.get("grant_type")).toBe("authorization_code");
-    expect(sent.get("code")).toBe("OC-42");
-    expect(sent.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{64}$/);
-    expect((await storedTokens()).refresh_token).toBe("refresh-2");
-  });
-
-  it("refuses a pasted redirect of another login, and an unknown grant", async () => {
-    const endpoint = tokenEndpoint();
-    const stale = await run(
-      ["login", KEY],
-      ["https://api.eumetsat.int/cli#code=OC-1&state=someone-else"],
-      endpoint.fn,
-    );
-    expect(stale.code).toBe(1);
-    expect(stale.lines.at(-1)).toBe("the pasted redirect belongs to another login: start again");
-    const unknown = await run(["login", "acme"], [], endpoint.fn);
-    expect(unknown.code).toBe(1);
-    expect(unknown.lines).toEqual([
-      "no feed reads an OAuth2 grant named acme; the grants are: eumetsat",
-    ]);
-    expect(endpoint.requests).toEqual([]);
   });
 });

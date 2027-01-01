@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { coreLog } from "@openconditions/core/server";
 import {
   type Catalog,
+  type CredentialValues,
   createFetchState,
   type FeedEndpoint,
   feedSecretValues,
@@ -14,6 +15,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { isVehicleSpecific, situationEffects } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import { deploymentValues } from "../credentials/deployment.js";
 import { domainOf, loadCheckoutCatalog, slotOf } from "../domains.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
@@ -54,6 +56,8 @@ export interface RunRestrictionSmokeDeps {
   now?: () => string;
   /** The catalogue its source is in; default the checkout's. */
   catalog?: Pick<Catalog, "feeds">;
+  /** What its source is asked with; default what the environment provisions. */
+  credentials?: CredentialValues;
 }
 
 interface RequestRecord {
@@ -192,11 +196,13 @@ export async function runRestrictionSmoke(
   await mkdir(options.outputDir, { recursive: true });
 
   const requests: RequestRecord[] = [];
-  const secrets = feedSecretValues(feed);
+  const credentials = deps.credentials ?? deploymentValues(process.env, feed);
+  const secrets = feedSecretValues(feed, credentials);
   const safeUrl = (url: string) => redactSecrets(redactUrl(url), secrets);
   const recorded = recordingFetch(deps.fetch, requests, safeUrl);
   const acquired = await fetchEndpoint(feed, "main", recorded, {
     state: createFetchState(),
+    credentials,
     slot: slotOf(feed),
     resolvers: domainOf(feed).resolvers,
     interpret: interpretWith(importers()),

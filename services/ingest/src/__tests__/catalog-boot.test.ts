@@ -50,16 +50,16 @@ describe("the catalogue of a checkout", () => {
       "https://overpass-api.de/api/interpreter",
       "https://overpass.kumi.systems/api/interpreter",
     ]);
-    expect(resolveEndpointUrls(osm, "main", { OVERPASS_URL: "http://overpass:80" })).toEqual([
+    expect(resolveEndpointUrls(osm, "main", { "overpass.urls": "http://overpass:80" })).toEqual([
       "http://overpass:80/api/interpreter",
     ]);
     // A base URL written with a trailing slash queries the same interpreter.
-    expect(resolveEndpointUrls(osm, "main", { OVERPASS_URL: "http://overpass:80/" })).toEqual([
+    expect(resolveEndpointUrls(osm, "main", { "overpass.urls": "http://overpass:80/" })).toEqual([
       "http://overpass:80/api/interpreter",
     ]);
-    // So does the full interpreter URL, OpenMapX's other OVERPASS_URL form.
+    // So does the full interpreter URL, the other form it may be written in.
     expect(
-      resolveEndpointUrls(osm, "main", { OVERPASS_URL: "http://overpass:80/api/interpreter" }),
+      resolveEndpointUrls(osm, "main", { "overpass.urls": "http://overpass:80/api/interpreter" }),
     ).toEqual(["http://overpass:80/api/interpreter"]);
   });
 
@@ -75,10 +75,7 @@ describe("the catalogue of a checkout", () => {
       return new Response("answer", { status: calls.length === 1 ? first : second });
     }) as typeof globalThis.fetch;
     const result = fetchEndpoint(feed, "main", fetch, {
-      env: {
-        OVERPASS_URLS: "http://one, http://two/api/interpreter/",
-        OVERPASS_URL: "http://legacy",
-      },
+      credentials: { "overpass.urls": "http://one, http://two/api/interpreter/" },
       cell: { id: "sample", west: 6.7, south: 51.2, east: 6.8, north: 51.3 },
     });
     if (first === 400 || second !== 200) {

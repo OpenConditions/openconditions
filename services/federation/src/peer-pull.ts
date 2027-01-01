@@ -51,6 +51,7 @@ import {
   signedPeerRequest,
   takeChecks,
   takeGrants,
+  takeHistory,
   verifyPeerResponse,
   type WantedSource,
 } from "@openconditions/federation";
@@ -246,6 +247,7 @@ export class PeerPull {
       selections: this.wanted.map((w) => w.selection),
     });
     if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
+    await takeHistory(ctx.sql, peer.instanceId, answer.value.history, ctx.now());
     const outcomes = await takeGrants(ctx, peer.instanceId, this.wanted, answer.value);
     for (const outcome of outcomes) this.#say(peer, outcome);
     this.#askedAt = this.#clock();
@@ -287,6 +289,7 @@ export class PeerPull {
       checksRequest(ctx, peer.instanceId, grants),
     );
     if (!answer.ok) throw new PeerFault("schema", "a check was refused as a grant");
+    await takeHistory(ctx.sql, peer.instanceId, answer.value.history, ctx.now());
     const results = new Map(answer.value.results.map((r) => [r.grant, r]));
     for (const todo of await takeChecks(ctx, grants, answer.value)) {
       this.#work.set(todo.ref, todo);

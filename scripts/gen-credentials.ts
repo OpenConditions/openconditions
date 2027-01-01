@@ -7,6 +7,7 @@ import {
   configSchemaPropertiesFor,
   credentialsDocFor,
   envExampleFor,
+  provisionedFor,
   REQUIRED_SERVICE_FIELDS,
 } from "./lib/gen-credentials-lib.js";
 
@@ -16,6 +17,8 @@ export interface GenPaths {
   /** The feeds-only ingest manifest, whose fields are the ingest service's. */
   feedsServiceJson?: string;
   doc: string;
+  /** The fixed mapping the ingest service reads a deployment's credentials by. */
+  provisioned?: string;
 }
 
 interface ServiceJson {
@@ -73,9 +76,10 @@ const DEFAULT_ENV_PREAMBLE = `# OpenConditions ingest configuration
 DATABASE_URL=postgres://openconditions_ingest:replace-me@localhost:5432/openconditions
 
 # Secrets key (REQUIRED): 64 hex characters, from \`openssl rand -hex 32\`, made
-# once. The OAuth2 grants' tokens are encrypted with it; every other
-# OpenConditions service of the instance gets a copy of this same key. Keep it in
-# your recovery set and out of database backups.
+# once. Provider credentials entered in the instance, OAuth2 logins and private
+# keys are encrypted with it; every other OpenConditions service of the instance
+# gets a copy of this same key. Keep it in your recovery set and out of database
+# backups.
 # OPENCONDITIONS_SECRETS_KEY_FILE may name a file holding it instead.
 OPENCONDITIONS_SECRETS_KEY=
 
@@ -116,6 +120,13 @@ OPENCONDITIONS_ON_DEMAND_PER_MINUTE=
 OPENCONDITIONS_METRICS_PORT=
 OPENCONDITIONS_METRICS_HOST=
 OPENCONDITIONS_METRICS_TOKEN=
+
+# Administration API (optional). Unset port = off; the instance command does the
+# same. It listens on 127.0.0.1 and always needs its own token (at least 32
+# characters, unlike any other token or key here). See docs/administration-api.md.
+OPENCONDITIONS_ADMIN_PORT=
+OPENCONDITIONS_ADMIN_HOST=
+OPENCONDITIONS_ADMIN_TOKEN=
 
 # Immediate reverse-proxy address ranges to trust for client IPs (optional).
 # By default, trust one hop on local and container networks.
@@ -197,7 +208,7 @@ export function nextEnvExample(current: string, catalog: CredentialCatalog): str
 }
 
 /**
- * In --write mode, writes the three artifacts. In check mode, compares and
+ * In --write mode, writes the artifacts. In check mode, compares and
  * collects drift. Throws, in either mode, on an environment entry naming an
  * instance setting.
  */
@@ -219,6 +230,7 @@ export function applyOrCheck(
       nextServiceJson(feeds, catalog, REQUIRED_SERVICE_FIELDS),
     ]);
   }
+  if (paths.provisioned) targets.push([paths.provisioned, provisionedFor(catalog)]);
   const drift: string[] = [];
   for (const [file, next] of targets) {
     const before = safeRead(file);
@@ -250,6 +262,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       new URL("../services/ingest-heavy/service.json", import.meta.url),
     ),
     doc: fileURLToPath(new URL("../docs/feed-credentials.md", import.meta.url)),
+    provisioned: fileURLToPath(
+      new URL("../services/ingest/src/credentials/provisioned.ts", import.meta.url),
+    ),
   };
   const write = process.argv.includes("--write");
   const { drift } = applyOrCheck(catalog, paths, write);

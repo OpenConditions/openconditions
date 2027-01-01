@@ -8,6 +8,7 @@ import {
   index,
   jsonb,
   primaryKey,
+  smallint,
   text,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -73,6 +74,32 @@ export const instanceDecision = conditionsSchema.table(
       .on(t.preview)
       .where(sql`${t.outcome} = 'committed'`),
     check("instance_decision_outcome_check", sql.raw(enumCheckSql("outcome", DECISION_OUTCOMES))),
+  ],
+);
+
+/**
+ * One row, for an installation that was restored from a setup export, and none
+ * for any other. Until `resumed_at` it is held: nothing is asked of a publisher,
+ * nothing served and no peer answered, so that whatever was denied, revoked or
+ * erased since the export is applied first. Afterwards it says since when the data is
+ * being collected anew, which tells an empty source from one not read yet.
+ */
+export const instanceRecovery = conditionsSchema.table(
+  "instance_recovery",
+  {
+    id: smallint("id").primaryKey().default(1),
+    /** The SHA-256 of the export's file. */
+    exportDigest: text("export_digest").notNull(),
+    exportedAt: tstz("exported_at").notNull(),
+    exportedRevision: bigint("exported_revision", { mode: "number" }).notNull(),
+    restoredAt: tstz("restored_at").notNull().defaultNow(),
+    resumedAt: tstz("resumed_at"),
+    /** What the export named and could not carry, and what was held back, as it was found. */
+    report: jsonb("report").notNull().default({}),
+  },
+  (t) => [
+    check("instance_recovery_id_check", sql`${t.id} = 1`),
+    check("instance_recovery_order_check", sql`${t.resumedAt} >= ${t.restoredAt}`),
   ],
 );
 

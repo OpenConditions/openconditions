@@ -1,8 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, onTestFinished, test } from "vitest";
-import { sharedCredentialValue } from "../catalog/credentials.js";
+import { describe, expect, test } from "vitest";
 import { toCatalogFeed } from "../catalog/resolve.js";
 import {
   eachItemPath,
@@ -66,13 +62,13 @@ function feedWith(endpoints: CatalogFeed["endpoints"] = MOBILITHEK): CatalogFeed
 
 describe("resolveEndpointUrls", () => {
   test("expand fans out one url per comma item", () => {
-    const env = { DE_BY_MOBILITHEK_EVENTS_SUBSCRIPTION_ID: "11,22" };
+    const env = { "de-by-mobilithek-events.subscription_id": "11,22" };
     expect(resolveEndpointUrls(feedWith(), "main", env)).toEqual(["https://m/11", "https://m/22"]);
   });
 
   test("an empty expand value makes the feed dormant", () => {
     expect(
-      resolveEndpointUrls(feedWith(), "main", { DE_BY_MOBILITHEK_EVENTS_SUBSCRIPTION_ID: "" }),
+      resolveEndpointUrls(feedWith(), "main", { "de-by-mobilithek-events.subscription_id": "" }),
     ).toEqual([]);
     expect(resolveEndpointUrls(feedWith(), "main", {})).toEqual([]);
   });
@@ -91,7 +87,7 @@ describe("resolveEndpointUrls", () => {
       resolveEndpointUrls(
         feedWith({ main: { url: "https://m/${undeclared}", cadenceSec: 60 } }),
         "main",
-        { DE_BY_MOBILITHEK_EVENTS_UNDECLARED: "x" },
+        { "de-by-mobilithek-events.undeclared": "x" },
       ),
     ).toThrow(/not a credential/);
   });
@@ -108,7 +104,7 @@ describe("resolveEndpointUrls", () => {
       },
     });
     expect(
-      resolveEndpointUrls(feed, "main", { DE_BY_MOBILITHEK_EVENTS_SUBSCRIPTION_ID: " 1, 2 ," }),
+      resolveEndpointUrls(feed, "main", { "de-by-mobilithek-events.subscription_id": " 1, 2 ," }),
     ).toEqual([
       "https://m/a/1?subscriptionID=1",
       "https://m/b/1",
@@ -117,41 +113,36 @@ describe("resolveEndpointUrls", () => {
     ]);
   });
 
-  test("a field resolves from its derived env var, its _FILE variant or its default", () => {
+  test("a field takes what was handed out for it, else its default", () => {
     const feed = feedWith({
       main: { url: "https://m/${region_code}?k=${api_key}", cadenceSec: 60 },
     });
-    expect(resolveEndpointUrls(feed, "main", { DE_BY_MOBILITHEK_EVENTS_API_KEY: "k1" })).toEqual([
+    expect(resolveEndpointUrls(feed, "main", { "de-by-mobilithek-events.api_key": "k1" })).toEqual([
       "https://m/north?k=k1",
     ]);
-
-    const dir = mkdtempSync(join(tmpdir(), "oc-templates-"));
-    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-    const file = join(dir, "key");
-    writeFileSync(file, "from-file\n");
     expect(
       resolveEndpointUrls(feed, "main", {
-        DE_BY_MOBILITHEK_EVENTS_API_KEY_FILE: file,
-        DE_BY_MOBILITHEK_EVENTS_REGION_CODE: "south",
+        "de-by-mobilithek-events.api_key": "k1",
+        "de-by-mobilithek-events.region_code": "south",
       }),
-    ).toEqual(["https://m/south?k=from-file"]);
+    ).toEqual(["https://m/south?k=k1"]);
   });
 
-  test("an unset credential in a template throws naming its env var", () => {
+  test("an unset credential in a template throws naming it", () => {
     const feed = feedWith({ main: { url: "https://m/?k=${api_key}", cadenceSec: 60 } });
-    expect(() => resolveEndpointUrls(feed, "main", {})).toThrow(/DE_BY_MOBILITHEK_EVENTS_API_KEY/);
+    expect(() => resolveEndpointUrls(feed, "main", {})).toThrow(/de-by-mobilithek-events.api_key/);
   });
 
-  test("a shared credential resolves from its group's env var", () => {
+  test("a shared credential resolves by its group", () => {
     const feed = feedWith({ main: { url: "https://m/?k=${@mobilithek.token}", cadenceSec: 60 } });
-    expect(resolveEndpointUrls(feed, "main", { MOBILITHEK_TOKEN: "t" })).toEqual([
+    expect(resolveEndpointUrls(feed, "main", { "mobilithek.token": "t" })).toEqual([
       "https://m/?k=t",
     ]);
   });
 
   test("a settings base URL with a trailing slash or the full interpreter path yields one interpreter URL", () => {
     const reader = settingsReader("${@overpass.url}/api/interpreter?q=1");
-    const urls = (value: string) => resolveEndpointUrls(reader, "main", { OVERPASS_URL: value });
+    const urls = (value: string) => resolveEndpointUrls(reader, "main", { "overpass.url": value });
     for (const value of [
       "http://overpass:80",
       "http://overpass:80/",
@@ -172,7 +163,7 @@ describe("resolveEndpointUrls", () => {
     // A setting the template appends no path to only loses its trailing slashes.
     expect(
       resolveEndpointUrls(settingsReader("${@overpass.url}"), "main", {
-        OVERPASS_URL: "http://overpass:80/api/interpreter/",
+        "overpass.url": "http://overpass:80/api/interpreter/",
       }),
     ).toEqual(["http://overpass:80/api/interpreter"]);
   });
@@ -203,26 +194,14 @@ describe("resolveEndpointUrls", () => {
       main: { url: "${@mobilithek.base}/api/x?k=${api_key}", cadenceSec: 60 },
     });
     const env = {
-      MOBILITHEK_BASE: "http://own:80/api/x/",
-      DE_BY_MOBILITHEK_EVENTS_API_KEY: "k/",
+      "mobilithek.base": "http://own:80/api/x/",
+      "de-by-mobilithek-events.api_key": "k/",
     };
     expect(resolveEndpointUrls(feed, "main", env)).toEqual(["http://own:80/api/x//api/x?k=k/"]);
     const own = feedWith({ main: { url: "https://m/${api_key}/feed", cadenceSec: 60 } });
-    expect(resolveEndpointUrls(own, "main", { DE_BY_MOBILITHEK_EVENTS_API_KEY: "a/" })).toEqual([
+    expect(resolveEndpointUrls(own, "main", { "de-by-mobilithek-events.api_key": "a/" })).toEqual([
       "https://m/a//feed",
     ]);
-  });
-
-  test("a shared field's value outside any feed: its env var, else its default", () => {
-    const groups = { overpass: { url: { title: "Overpass", default: "https://overpass.test" } } };
-    expect(sharedCredentialValue(groups, "@overpass.url", {})).toBe("https://overpass.test");
-    expect(sharedCredentialValue(groups, "@overpass.url", { OVERPASS_URL: "" })).toBe(
-      "https://overpass.test",
-    );
-    expect(sharedCredentialValue(groups, "@overpass.url", { OVERPASS_URL: "http://own:80" })).toBe(
-      "http://own:80",
-    );
-    expect(sharedCredentialValue({}, "@overpass.url", {})).toBeUndefined();
   });
 
   test("a catalogue child resolves through its parent's names", () => {
@@ -231,7 +210,7 @@ describe("resolveEndpointUrls", () => {
       id: "de-by-mobilithek-a1-events",
       parentSourceId: "de-by-mobilithek-events",
     });
-    expect(resolveEndpointUrls(child, "main", { DE_BY_MOBILITHEK_EVENTS_API_KEY: "p" })).toEqual([
+    expect(resolveEndpointUrls(child, "main", { "de-by-mobilithek-events.api_key": "p" })).toEqual([
       "https://m/?k=p",
     ]);
   });
@@ -253,7 +232,7 @@ describe("resolveEndpointUrls", () => {
           cadenceSec: 60,
         },
       });
-      const env = { DE_BY_MOBILITHEK_EVENTS_API_KEY: "k1" };
+      const env = { "de-by-mobilithek-events.api_key": "k1" };
       const [url] = resolveEndpointUrls(feed, "main", env, cell);
       expect(url).toBe("https://h/list?lat=52.375&lng=13.375&rad=16.3&apikey=k1");
       expect(resolveFeedTemplate(feed, "({south},{west},{north},{east})", env, cell)).toBe(
@@ -264,7 +243,7 @@ describe("resolveEndpointUrls", () => {
     test("a credential value that looks like a placeholder is not refilled", () => {
       const feed = feedWith({ main: { url: "https://h/?k=${api_key}&w={west}", cadenceSec: 60 } });
       expect(
-        resolveEndpointUrls(feed, "main", { DE_BY_MOBILITHEK_EVENTS_API_KEY: "{lat}" }, cell),
+        resolveEndpointUrls(feed, "main", { "de-by-mobilithek-events.api_key": "{lat}" }, cell),
       ).toEqual(["https://h/?k={lat}&w=13.25"]);
     });
 
@@ -316,7 +295,7 @@ describe("resolveEndpointUrls", () => {
         resolveEndpointUrls(
           feed,
           "main",
-          { DE_BY_MOBILITHEK_EVENTS_API_KEY: "{utcDate}" },
+          { "de-by-mobilithek-events.api_key": "{utcDate}" },
           undefined,
           at,
         ),
@@ -360,7 +339,7 @@ describe("resolveEndpointUrls", () => {
         resolveEndpointUrls(
           feed,
           "main",
-          { DE_BY_MOBILITHEK_EVENTS_API_KEY: "{utcMinute}" },
+          { "de-by-mobilithek-events.api_key": "{utcMinute}" },
           undefined,
           Date.parse("2026-10-08T23:59:59Z"),
         ),

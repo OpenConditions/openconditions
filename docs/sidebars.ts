@@ -19,6 +19,7 @@ const sidebars: SidebarsConfig = {
       label: "Choose feeds",
       items: [
         "feeds",
+        "credentials",
         "source-directory",
         "feed-credentials",
         "provider-coverage",
@@ -36,6 +37,7 @@ const sidebars: SidebarsConfig = {
         "identity",
         "ingest",
         "importer-releases",
+        "administration-api",
         "reverse-proxies",
         "monitoring",
         "troubleshooting",

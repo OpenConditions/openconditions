@@ -723,7 +723,7 @@ describe("pipeline — streamed fetch errors are redacted", () => {
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
       importers: readers,
-      env: { DE_TEST_MOBILITHEK_FLOW_SUBSCRIPTION_ID: subscription },
+      credentials: { "de-test-mobilithek-flow.subscription_id": subscription },
     });
     expect(result.error).toMatch(/HTTP 403 fetching .*subscription\/\*\*\*\/clientPullService/);
     expect(result.error).not.toContain(subscription);

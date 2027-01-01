@@ -13,7 +13,6 @@
     "start": "node dist/index.js",
     "raw": "tsx src/ops/raw.ts",
     "inspect-feed": "tsx src/ops/feed-inspect-command.ts",
-    "feed-auth": "tsx src/ops/feed-auth.ts",
     "bootstrap": "tsx src/ops/bootstrap.ts",
     "instance": "tsx src/ops/instance.ts",
     "ocpi-modules": "tsx src/ops/ocpi-modules.ts",

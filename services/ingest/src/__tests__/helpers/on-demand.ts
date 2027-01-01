@@ -152,7 +152,7 @@ export const mockOnDemandImporters = async () => ({ importers: () => stubImporte
 export function readThroughDeps(
   fetch: typeof globalThis.fetch,
   deadlineMs: number,
-  options: Pick<Partial<ReadThroughDeps>, "now" | "env"> = {},
+  options: Pick<Partial<ReadThroughDeps>, "now" | "credentialSource" | "unprovided"> = {},
 ): Omit<ReadThroughDeps, "authority" | "demand"> {
   return {
     fetch,

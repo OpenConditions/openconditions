@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import {
+  type CredentialValues,
   guardedFetch,
   guardOptionsFromEnv,
   type LookupFn,
@@ -42,6 +43,7 @@ const runRestrictionSmoke = (
     lookup: LookupFn;
     now?: () => string;
     catalog?: Parameters<typeof runWithGuarded>[1]["catalog"];
+    credentials?: CredentialValues;
   },
 ) =>
   runWithGuarded(options, {
@@ -53,6 +55,7 @@ const runRestrictionSmoke = (
     ),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.catalog ? { catalog: deps.catalog } : {}),
+    ...(deps.credentials ? { credentials: deps.credentials } : {}),
   });
 
 function serve(payload: unknown, opts: { failWeights?: boolean } = {}): typeof fetch {
@@ -74,7 +77,6 @@ function serve(payload: unknown, opts: { failWeights?: boolean } = {}): typeof f
 }
 
 let outputDir: string;
-let savedEnv: NodeJS.ProcessEnv | undefined;
 
 async function credentialFixture(kind: "bearer" | "query-key", value: string) {
   const catalogue = readCatalogDir(
@@ -91,11 +93,12 @@ async function credentialFixture(kind: "bearer" | "query-key", value: string) {
     kind === "bearer"
       ? { kind, credential: "api_key" }
       : { kind, param: "api_key", credential: "api_key" };
-  savedEnv = process.env;
-  process.env = { FI_DIGITRAFFIC_EVENTS_API_KEY: value };
   const feeds = fileURLToPath(new URL("../../../../feeds", import.meta.url));
   const local = [{ domain: "roads", region: "fi", definition: feed }];
-  return loadCatalog(INGEST_DOMAINS, feeds, { local });
+  return {
+    catalog: loadCatalog(INGEST_DOMAINS, feeds, { local }),
+    credentials: { "fi-digitraffic-events.api_key": value },
+  };
 }
 
 beforeEach(async () => {
@@ -103,20 +106,18 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (savedEnv) process.env = savedEnv;
-  savedEnv = undefined;
   await rm(outputDir, { recursive: true, force: true });
 });
 
 describe("runRestrictionSmoke", () => {
   it("redacts a declared credential from real header-validation failures", async () => {
     const secret = "smoke-owned-header-value\nsecond-sensitive-part";
-    const catalog = await credentialFixture("bearer", secret);
+    const fixture = await credentialFixture("bearer", secret);
     let transportCalls = 0;
     const error = await runRestrictionSmoke(
       { sourceId: "fi-digitraffic-events", outputDir },
       {
-        catalog,
+        ...fixture,
         fetch: async () => {
           transportCalls++;
           throw new Error("unexpected transport");
@@ -137,13 +138,13 @@ describe("runRestrictionSmoke", () => {
 
   it("keeps query credentials on requests but out of the shared smoke report", async () => {
     const secret = "smoke-owned-query-value";
-    const catalog = await credentialFixture("query-key", secret);
+    const fixture = await credentialFixture("query-key", secret);
     const outgoing: string[] = [];
     const inner = serve(roadworks());
     const report = await runRestrictionSmoke(
       { sourceId: "fi-digitraffic-events", outputDir },
       {
-        catalog,
+        ...fixture,
         fetch: async (input, init) => {
           outgoing.push(String(input));
           return inner(input, init);
@@ -166,12 +167,12 @@ describe("runRestrictionSmoke", () => {
   });
 
   it("still rejects an unprintable acquisition failure with a safe diagnostic", async () => {
-    const catalog = await credentialFixture("bearer", "smoke-owned-bearer-value");
+    const fixture = await credentialFixture("bearer", "smoke-owned-bearer-value");
     let transportCalls = 0;
     const error = await runRestrictionSmoke(
       { sourceId: "fi-digitraffic-events", outputDir },
       {
-        catalog,
+        ...fixture,
         fetch: async () => {
           transportCalls++;
           throw Object.create(null);

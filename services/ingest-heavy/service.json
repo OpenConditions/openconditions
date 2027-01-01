@@ -84,7 +84,7 @@
       "OPENCONDITIONS_SECRETS_KEY": {
         "type": "string",
         "title": "Secrets key",
-        "description": "Required. The key the OAuth grant tokens and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, generate it once with openssl rand -hex 32 and set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means logging in to every OAuth grant again and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
+        "description": "Required. The key that provider credentials entered here, OAuth logins and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, generate it once with openssl rand -hex 32 and set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means entering every provider credential and logging in to every account again, and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_OPERATOR_TOKEN": {
@@ -230,6 +230,26 @@
         "type": "string",
         "title": "Metrics token",
         "description": "Bearer token Prometheus presents to read /metrics, and nothing else; at least 32 characters, or the service fails boot. Required unless the metrics listen on a loopback address.",
+        "x-openmapx-secret": true
+      },
+      "OPENCONDITIONS_ADMIN_PORT": {
+        "type": "string",
+        "title": "Administration port",
+        "description": "Port of the administration API on primary ingest, which installs importers, approves feeds and enters credentials. Must differ from the API's and the metrics port. Never publish it. Empty: the administration API is off, and the instance command does the same.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_ADMIN_HOST": {
+        "type": "string",
+        "title": "Administration address",
+        "description": "Address the administration port listens on. Empty: 127.0.0.1, which only the container itself reaches; set 0.0.0.0 for a server in another container of a private network.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_ADMIN_TOKEN": {
+        "type": "string",
+        "title": "Administration token",
+        "description": "Bearer token of the administration API, and of nothing else: at least 32 characters, and another value than the operator token, the metrics token and the secrets key, or the service fails boot. Required with an administration port. Give it only to the server that administers this instance, never to a browser, an integration or a reader of its data.",
         "x-openmapx-secret": true
       },
       "TRUST_PROXY_CIDRS": {
@@ -1373,7 +1393,7 @@
       "EUMETSAT_CLIENT_ID": {
         "type": "string",
         "title": "EUMETSAT Data Store login (OAuth2 client)",
-        "description": "The public OAuth2 client of EUMETSAT's command-line login; leave the default. The account itself is logged in on the server, not set here: run `node dist/feed-auth.js login eumetsat` in the ingest container (`docker compose exec -it ingest node dist/feed-auth.js login eumetsat`), open the URL it prints, log in, and paste the authorization code the page shows; the code lapses within minutes. The service then renews the login itself (the access token every 8 hours, each renewal replacing the 30-day refresh token). `node dist/feed-auth.js status` shows whether a login is stored and when it was last renewed; a feed whose login is missing or was refused fails with an error naming the command.",
+        "description": "The public OAuth2 client of EUMETSAT's command-line login; leave the default. The account itself is logged in on the server, not set here: run `instance login eumetsat` in the ingest container (`docker compose exec ingest node dist/instance.js login eumetsat --reason \"<why>\"`), open the URL it prints, log in, and paste the authorization code the page shows; the code lapses within minutes. The service then renews the login itself (the access token every 8 hours, each renewal replacing the 30-day refresh token). `instance credentials eumetsat` shows whether a login is stored and when it was last renewed. Feeds whose login is missing or was refused are not polled until it is repeated.",
         "default": "api-public-auth-code",
         "x-openmapx-secret": false,
         "x-openmapx-setup": {
@@ -1382,11 +1402,11 @@
           "steps": [
             "Register a free account at user.eumetsat.int (EUMETSAT User Portal).",
             "Under 'My data licences', request 'Meteosat > 1 hr latency & Metop, Copernicus data & Third party data'; it is free and takes effect after logging in again.",
-            "On the server, run `docker compose exec -it ingest node dist/feed-auth.js login eumetsat` (the compose service is `openconditions-ingest` under OpenMapX), open the URL it prints, log in with the account, and paste the authorization code the page shows into the prompt at once.",
-            "Check with `docker compose exec ingest node dist/feed-auth.js status`."
+            "On the server, run `docker compose exec ingest node dist/instance.js login eumetsat --reason \"<why>\"` (the compose service is `openconditions-ingest` under OpenMapX), open the URL it prints, log in with the account, and paste the authorization code the page shows into the prompt at once.",
+            "Check with `docker compose exec ingest node dist/instance.js credentials eumetsat`."
           ],
           "cost": "Free: the Data Store allows 40 requests a second and 15 parallel connections.",
-          "notes": "The legacy API key (consumer key and secret from api.eumetsat.int/api-key) does not work: licensed Copernicus data answers it with 403 'Copernicus license required'. A refresh token obtained elsewhere can be stored instead with `node dist/feed-auth.js import eumetsat`, which reads it from stdin (`docker compose exec -T ingest node dist/feed-auth.js import eumetsat < token-file`). If the service is stopped for 30 days the login lapses and must be repeated."
+          "notes": "The legacy API key (consumer key and secret from api.eumetsat.int/api-key) does not work: licensed Copernicus data answers it with 403 'Copernicus license required'. A refresh token obtained elsewhere can be stored instead with `instance login import eumetsat`, which reads it from stdin (`docker compose exec -T ingest node dist/instance.js login import eumetsat --reason \"<why>\" < token-file`). If the service is stopped for 30 days the login lapses and must be repeated."
         }
       }
     },

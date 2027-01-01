@@ -6,8 +6,8 @@ import {
 } from "@openconditions/core/server";
 import type {
   CatalogFeed,
+  CredentialValues,
   DispatchGate,
-  Env,
   FetchState,
   HeldPayload,
   ImpersonationOptions,
@@ -23,12 +23,14 @@ import {
   guardOptionsFromEnv,
   holdPayload,
   makeAuthorizedFetch,
+  NO_CREDENTIALS,
 } from "@openconditions/ingest-framework";
 import type { MapMatchClient } from "@openconditions/openlr";
 import { createResolverClient } from "@openconditions/openlr";
 import type postgres from "postgres";
 import type { WorkAuthority } from "../authority/lease.js";
 import type { Refusal, WorkPermit } from "../authority/permit.js";
+import type { CredentialSource } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import type { Compiled } from "../importers/decode.js";
@@ -148,8 +150,12 @@ export interface RunDeps {
   impersonation?: ImpersonationOptions;
   /** The registry records are sealed against and the instance id they are written as. */
   model?: Partial<WriteModel>;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** The deployment's settings; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** What the poll goes by: its feed's credentials, read once it was admitted. */
+  credentials?: CredentialValues;
+  /** Where an admitted poll that was not given them reads them. */
+  credentialSource?: CredentialSource;
   /** Cancels an acquisition of hours during scheduler shutdown. */
   signal?: AbortSignal;
   /** The process's OAuth2 grants, which a feed with `oauth2-authorization-code` auth reads. */
@@ -290,7 +296,7 @@ export function feedFetch(
   deps: {
     fetch: typeof fetch;
     lookup?: LookupFn;
-    env?: Env;
+    credentials?: CredentialValues;
     grants?: OAuthGrants;
     egress?: WorkEgress;
   },
@@ -304,7 +310,7 @@ export function feedFetch(
       timeoutSec,
       role === undefined ? undefined : src.endpoints[role]?.maxResponseBytes,
     ),
-    deps.env ?? process.env,
+    deps.credentials ?? NO_CREDENTIALS,
     Date.now,
     deps.grants,
     role === undefined ? undefined : src.endpoints[role],
@@ -435,12 +441,12 @@ export const holdAll = (buffers: readonly Buffer[]): Promise<HeldPayload[]> =>
 export async function failAttemptStage(
   stage: "fetch" | "stream" | "parse",
   src: CatalogFeed,
-  env: Env,
+  credentials: CredentialValues,
   start: number,
   recordStatus: (update: SourceStatusUpdate) => Promise<void>,
   err: unknown,
 ): Promise<RunResult> {
-  const error = feedErrorMessage(src, err, env);
+  const error = feedErrorMessage(src, err, credentials);
   coreLog.error(`[ingest] ${stage} failed for source ${src.id}:`, error);
   await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
   return { count: 0, durationMs: Date.now() - start, error };

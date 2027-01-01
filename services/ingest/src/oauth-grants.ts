@@ -12,9 +12,9 @@ import {
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 
-/** How the operator logs a grant in, as a failing poll tells them. */
-function grantLoginHint(key: string): string {
-  return `log in with "node dist/feed-auth.js login ${key}" in the ingest container (see feeds/credentials.jsonc)`;
+/** How the operator logs an account in, as a failing poll tells them. */
+function grantLoginHint(account: string): string {
+  return `log in with "node dist/instance.js login ${account}" in the ingest container`;
 }
 
 const GRANT_STORE_TABLE: SecretTable = {
@@ -67,15 +67,26 @@ export function pgOAuthGrantStore(sql: postgres.Sql, secrets: SecretsKey): OAuth
       return (await sql.begin(async (tx) => {
         const [row] = await tx`
           SELECT * FROM conditions.oauth_grant WHERE grant_key = ${key} FOR UPDATE`;
-        const write = async (next: StoredGrant) => {
-          const refresh = secrets.seal(next.refreshToken, place("refresh_token", key));
-          const access =
-            next.accessToken === null
-              ? null
-              : secrets.seal(next.accessToken, place("access_token", key));
-          const bytes = (value: Uint8Array | undefined) =>
-            value === undefined ? null : Buffer.from(value);
-          await tx`
+        const write = (next: StoredGrant) => writeGrant(tx, secrets, key, next);
+        return fn(row ? storedGrant(row, secrets) : undefined, write);
+      })) as Awaited<ReturnType<typeof fn>>;
+    },
+  };
+}
+
+/** Stores a grant over whatever was there, once whoever refreshes that one is done. */
+export async function writeGrant(
+  tx: postgres.TransactionSql,
+  secrets: SecretsKey,
+  key: string,
+  next: StoredGrant,
+): Promise<void> {
+  const refresh = secrets.seal(next.refreshToken, place("refresh_token", key));
+  const access =
+    next.accessToken === null ? null : secrets.seal(next.accessToken, place("access_token", key));
+  const bytes = (value: Uint8Array | undefined) =>
+    value === undefined ? null : Buffer.from(value);
+  await tx`
             INSERT INTO conditions.oauth_grant (
               grant_key, refresh_token_ciphertext, refresh_token_iv, refresh_token_tag,
               refresh_issued_at, access_token_ciphertext, access_token_iv, access_token_tag,
@@ -100,11 +111,6 @@ export function pgOAuthGrantStore(sql: postgres.Sql, secrets: SecretsKey): OAuth
               last_error = excluded.last_error,
               last_error_at = excluded.last_error_at,
               updated_at = excluded.updated_at`;
-        };
-        return fn(row ? storedGrant(row, secrets) : undefined, write);
-      })) as Awaited<ReturnType<typeof fn>>;
-    },
-  };
 }
 
 /** The process's grants, kept in the database `sql` reaches. */

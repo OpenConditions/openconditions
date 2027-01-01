@@ -211,6 +211,7 @@ The [read API](api.md) includes received records beside your own. In SQL, use th
 - **Records disappear.** A received record lasts only while the publisher confirms it. Once the publisher stops reaching its source, a record without an end of its own lapses after two hours, or four polling intervals if that is longer. States such as free parking spaces lapse after 30 minutes or two intervals. `source polled` in `received` shows the last confirmed poll. Contact with the peer alone doesn't extend anything.
 - **Events are missing.** `gaps in its events` counts the stretches the publisher named. The reasons are in [the protocol](federation-protocol.md#events). Missing events don't affect what is shown now.
 - **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them.
+- **Two installations answer as one peer.** The log says `two installations run as <peer>, and this one is the earlier`. The publisher was restored or moved and its old installation still runs. The service keeps what the newer one sent and refuses the older. Ask the operator to stop it.
 - **The source's terms changed.** The publisher issues a new grant and the source is read again from the start. If it withdrew its rights, the received records and events are deleted.
 
 ## Operator commands
@@ -240,13 +241,13 @@ Keys last six months. Within 30 days of expiry the service publishes an endorsed
 
 ## Restoring or moving the database
 
-Follow the [backup and restore procedure](backup-restore-upgrade.md). Keep services and public routes offline while checking the restored data. Repeat erasures, blocks and [origin choices](#choose-or-switch-the-origin-of-a-source) made after the backup. A subscriber remembers an erasure for 400 days and then can't protect against a publisher that restored the data.
+Follow the [backup and restore procedure](backup-restore-upgrade.md). A [restored setup](backup-restore-upgrade.md#restore-the-setup) brings back the signing key, blocks, chosen origins and erasures. Set the actor and peers again in the service's configuration. Federation waits until the instance is resumed. Keep services and public routes offline while checking the restored data. Repeat erasures, blocks and [origin choices](#choose-or-switch-the-origin-of-a-source) made after the backup. A subscriber remembers an erasure for 400 days and then can't protect against a publisher that restored the data.
 
 - **Registry.** Preserve `/data/registry` separately. OpenMapX excludes this volume from managed backups. Restore the latest trusted cache. If it's gone, verify the current root and metadata versions out of band before starting with a fresh cache. See [registry recovery](federation-registry.md#if-verification-fails).
 - **Journal.** Cursors belong to a database history, called an epoch. A restore to a different database, transaction IDs going backwards or a timeline change normally starts a new epoch. Detection depends on the database role's permissions. After an in-place physical rollback, or if you can't rely on detection, run `DELETE FROM conditions.federation_journal;` in the restored database before starting federation. Keep `conditions.federation_outbox` intact.
 - **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, keeps delete entries and starts a new history for every source. Your peers get new grants and read each source again from the start.
 
-A subscriber needs no command after its publisher was restored. It hides what it held, reads each source again and records a `restore` gap in its events. After restoring a **subscriber**, it continues from the position in its backup, and the publisher sends what changed since. Check `received` on both sides once traffic resumes.
+A subscriber needs no command after its publisher was restored. It hides what it held, reads each source again and records a `restore` gap in its events. After a restored setup, the publisher gives a source again only once it has read it completely. After restoring a **subscriber**, it continues from the position in its backup, and the publisher sends what changed since. Check `received` on both sides once traffic resumes.
 
 ## Journal lag
 

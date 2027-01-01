@@ -1,6 +1,6 @@
 import {
   type CatalogFeed,
-  type Env,
+  type CredentialValues,
   feedSecretValues,
   redactSecrets,
   redactUrl,
@@ -10,10 +10,10 @@ import {
 export function feedErrorMessage(
   feed: CatalogFeed,
   error: unknown,
-  env: Env = process.env,
+  credentials: CredentialValues,
 ): string {
   const message = error instanceof Error ? error.message : String(error);
-  return scrubFeedMessage(message, feedSecretValues(feed, env));
+  return scrubFeedMessage(message, feedSecretValues(feed, credentials));
 }
 
 /** Redact query values everywhere, together with any known feed credentials. */

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { fetchEndpoint as baseFetchEndpoint, createFetchState } from "../fetch.js";
 import type { FetchOptions } from "../fetch-types.js";
 import { memoryAccounts, type ProviderAccounts } from "../provider-account.js";
@@ -35,7 +35,6 @@ const entry = {
 };
 const manifest = (files = [entry]) =>
   JSON.stringify({ sources: { pun: { status: "ok", last_run: "2026-11-06T07:08:53Z", files } } });
-const env = {};
 const feed = catalogFeed({
   id: "it-agid-pun-charging",
   format: "pun",
@@ -44,7 +43,7 @@ const feed = catalogFeed({
   },
 });
 async function run(fn: typeof fetch) {
-  return fetchEndpoint(feed, "main", fn, { state: createFetchState(), env });
+  return fetchEndpoint(feed, "main", fn, { state: createFetchState() });
 }
 let clockAt = Date.now();
 async function clock<T>(work: () => Promise<T>) {
@@ -136,7 +135,7 @@ describe("PUN acquisition", () => {
       };
       await Promise.all([
         run(fn),
-        fetchEndpoint({ ...feed, id: "other-pun" }, "main", fn, { state: createFetchState(), env }),
+        fetchEndpoint({ ...feed, id: "other-pun" }, "main", fn, { state: createFetchState() }),
       ]);
     });
     expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(5000);
@@ -157,13 +156,13 @@ describe("PUN acquisition", () => {
         : new Response(shard, { headers: { etag: '"v1"' } });
     };
     await clock(async () => {
-      const first = await fetchEndpoint(feed, "main", fn, { state, env });
+      const first = await fetchEndpoint(feed, "main", fn, { state });
       if (first.status !== "fetched") throw Error();
       first.accept();
-      expect((await fetchEndpoint(feed, "main", fn, { state, env })).status).toBe("fetched");
+      expect((await fetchEndpoint(feed, "main", fn, { state })).status).toBe("fetched");
       expect(validators).toEqual([null]);
       corrupt = true;
-      await expect(fetchEndpoint(feed, "main", fn, { state, env })).rejects.toThrow(
+      await expect(fetchEndpoint(feed, "main", fn, { state })).rejects.toThrow(
         "generation: size/digest mismatch: https://cruscotto-italia.dati.gov.it/data/pun/092090.json",
       );
       expect(validators).toEqual([null, '"v1"']);
@@ -220,12 +219,13 @@ it("takes the elapsed limit from the environment", async () => {
   await clock(async () => {
     const fn = vi.fn(async () => new Response(new ReadableStream()));
     const start = Date.now();
-    await expect(
-      fetchEndpoint(feed, "main", fn, {
-        state: createFetchState(),
-        env: { OPENCONDITIONS_PUN_TIMEOUT_MS: "21600000" },
-      }),
-    ).rejects.toThrow(/elapsed deadline/);
+    vi.stubEnv("OPENCONDITIONS_PUN_TIMEOUT_MS", "21600000");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    await expect(fetchEndpoint(feed, "main", fn, { state: createFetchState() })).rejects.toThrow(
+      /elapsed deadline/,
+    );
     expect(Date.now() - start).toBe(21_600_000);
   });
 });
@@ -256,7 +256,7 @@ describe("a pass after one that hit the deadline", () => {
             ? new Response(new ReadableStream())
             : new Response(shard, { headers: { etag: '"v1"' } });
         },
-        { state, env, onHeldOver },
+        { state, onHeldOver },
       ),
     ).rejects.toThrow(/elapsed deadline/);
     expect(state.conditional.size).toBe(0);
@@ -282,7 +282,7 @@ describe("a pass after one that hit the deadline", () => {
           asked.push(path(input));
           return new Response(path(input) === "manifest.json" ? manifest(files) : shard);
         },
-        { state, env, onHeldOver },
+        { state, onHeldOver },
       );
       expect(onHeldOver).not.toHaveBeenCalled();
       expect(asked).toEqual(["manifest.json", files[2]!.key, "manifest.json"]);
@@ -317,7 +317,7 @@ describe("a pass after one that hit the deadline", () => {
             if (path(input) === files[2]!.key) controller.abort(Error("shutdown"));
             return new Response(shard);
           },
-          { state, env, onHeldOver, signal: controller.signal },
+          { state, onHeldOver, signal: controller.signal },
         ),
       ).rejects.toThrow(/shutdown/);
       expect(onHeldOver).not.toHaveBeenCalled();
@@ -342,7 +342,7 @@ describe("a pass after one that hit the deadline", () => {
           asked.push(path(input));
           return new Response(path(input) === "manifest.json" ? manifest(next) : renewed);
         },
-        { state, env },
+        { state },
       );
       expect(asked).toEqual(["manifest.json", ...next.map((f) => f.key), "manifest.json"]);
       if (result.status !== "fetched") throw Error(result.status);
@@ -376,7 +376,7 @@ describe("a pass after one that hit the deadline", () => {
                   ? new Response(null, { status: 404 })
                   : new Response(body);
               },
-              { state, env },
+              { state },
             ),
           ).rejects.toThrow(/HTTP 404/);
           expect(calls).toBe(attempt === 0 ? 4 : 2);
@@ -409,7 +409,7 @@ describe("a pass after one that hit the deadline", () => {
             });
           return new Response(shard);
         },
-        { state, env },
+        { state },
       );
       if (result.status !== "fetched") throw Error(result.status);
       expect(result.buffers[2]).toEqual(shard);
@@ -450,7 +450,7 @@ it("cancels an oversized shard stream and never accepts partial cache", async ()
             }),
           ),
     );
-    await expect(fetchEndpoint(feed, "main", fn, { state, env })).rejects.toThrow(/byte budget/);
+    await expect(fetchEndpoint(feed, "main", fn, { state })).rejects.toThrow(/byte budget/);
     expect(cancel).toHaveBeenCalled();
     expect(state.conditional.size).toBe(0);
   });
@@ -501,10 +501,10 @@ it("reuses a digest-matching accepted shard without spending another municipal r
     return new Response(shard, { headers: { etag: '"stable"' } });
   };
   await clock(async () => {
-    const first = await fetchEndpoint(feed, "main", fn, { state, env });
+    const first = await fetchEndpoint(feed, "main", fn, { state });
     if (first.status !== "fetched") throw Error();
     first.accept();
-    const next = await fetchEndpoint(feed, "main", fn, { state, env });
+    const next = await fetchEndpoint(feed, "main", fn, { state });
     expect(next.status).toBe("fetched");
     expect(shards).toBe(1);
     if (next.status !== "fetched") throw Error(next.status);
@@ -539,7 +539,7 @@ it("none bypasses the shared PUN shard cache and leaves retained entries untouch
         validators.push(new Headers(init?.headers).get("If-None-Match"));
         return new Response(shard, { headers: { etag: '"new"' } });
       },
-      { state, env },
+      { state },
     );
     if (result.status !== "fetched") throw Error(result.status);
     expect(result.buffers).toHaveLength(3);
@@ -565,7 +565,7 @@ it("prunes obsolete PUN validators without rescanning the generation for each re
   const obsolete = `generation\0${PUN_ROOT}${entry.key}`;
   state.conditional.set(obsolete, { etag: "obsolete" });
   const result = await clock(() =>
-    fetchEndpoint(feed, "main", async () => new Response(manifest(files)), { state, env }),
+    fetchEndpoint(feed, "main", async () => new Response(manifest(files)), { state }),
   );
   if (result.status !== "fetched") throw Error("expected a complete generation");
   expect(state.conditional.has(obsolete)).toBe(true);
@@ -611,7 +611,7 @@ it.each(["accept", "generation change", "abort"])(
       return new Response(shard, { headers: { etag: '"new"' } });
     };
     const request = clock(() =>
-      fetchEndpoint(feed, "main", fn, { state, env, signal: controller.signal }),
+      fetchEndpoint(feed, "main", fn, { state, signal: controller.signal }),
     );
     if (mode !== "accept") {
       await expect(request).rejects.toThrow(

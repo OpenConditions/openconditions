@@ -267,7 +267,7 @@ describe("a review as shown and stored", () => {
     expect(text).toContain("f=json");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a catalogue placeholder
     expect(text).toContain("${token}");
-    expect(text).toContain("FR_IRVE_CHARGING_TOKEN");
+    expect(text).toContain("fr-irve-charging.token");
   });
 
   it("says which parts changed", () => {

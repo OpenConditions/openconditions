@@ -41,7 +41,7 @@ instance preview --approve fi-digitraffic-events
 
 If you accept the terms and requests, run the `instance apply` command it prints with your reason. The feed is polled without a restart. The instance keeps the approval when you update the extension. A feed with changed terms or requests [waits for another review](feeds.md#when-a-feed-needs-another-review).
 
-For a keyed source, find the [credential](feed-credentials.md) under the service's **Credentials**. Set the displayed variable in the host's private `infra/docker/.env` (mode `0600`) and run `openmapx services update openconditions-ingest`. [Check the service settings](configuration.md#configuration-under-openmapx) for overrides.
+For a keyed source, find the [account](feed-credentials.md) and enter its credentials with `instance credentials set <account> --reason "<why>"`. They are [stored encrypted and used without a restart](credentials.md). Instead, you can find the credential under the service's **Credentials**, set the displayed variable in the host's private `infra/docker/.env` (mode `0600`) and run `openmapx services update openconditions-ingest`. Use one of the two per account. The function above has no terminal, so add `-it` to `docker exec` when a command asks for a value.
 
 ```bash
 openmapx services logs openconditions-ingest --tail 100

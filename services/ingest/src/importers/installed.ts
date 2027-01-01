@@ -19,13 +19,9 @@ let image: Promise<Release> | undefined;
 export function imageRelease(): Promise<Release> {
   image ??= (async () => {
     if (!CHECKOUT) return directoryRelease(dirname(fileURLToPath(import.meta.url)));
-    const { buildRelease } =
+    const { checkoutRelease } =
       await tool<typeof import("../../tools/build-release.js")>("build-release");
-    const directory = fileURLToPath(
-      new URL("../../../../node_modules/.cache/openconditions-release", import.meta.url),
-    );
-    await buildRelease(directory);
-    return directoryRelease(directory);
+    return directoryRelease(await checkoutRelease());
   })();
   return image;
 }

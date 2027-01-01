@@ -1,5 +1,6 @@
 import { verifyInstanceId } from "@openconditions/core/server";
 import {
+  DATA_USES,
   type DataUse,
   type PolicyTransition,
   transitionPolicy,
@@ -13,6 +14,9 @@ import {
 import type postgres from "postgres";
 import { type Actor, recordDecision } from "../instance/decisions.js";
 import { type Approval, NEVER_APPROVED, readState, writeApprovals } from "./stored.js";
+
+/** What a denial takes that names no use: everything but keeping raw files, whose denial deletes them. */
+export const DENIED_BY_DEFAULT: readonly DataUse[] = DATA_USES.filter((use) => use !== "retain");
 
 /** Nothing was denied: the request names what this instance does not hold, or another instance. */
 export class DenialRefused extends Error {}

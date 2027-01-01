@@ -1,0 +1,443 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import { recordErasure, SecretsKey } from "@openconditions/core/server";
+import {
+  createTestDatabase,
+  TEST_SECRETS_KEY,
+  type TestDatabase,
+} from "@openconditions/test-database";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { admitWork } from "../authority/permit.js";
+import { credentialSource } from "../credentials/source.js";
+import type { InstanceContext } from "../instance/basis.js";
+import { readBasis } from "../instance/basis.js";
+import { InstanceOperations } from "../instance/operations.js";
+import { settleInstance } from "../instance/settle.js";
+import { readRoleView } from "../instance/view.js";
+import { ExecutionCache } from "../releases/store.js";
+import { SECTIONS } from "../setup/contents.js";
+import { openSetup } from "../setup/file.js";
+import { testAuthority } from "./helpers/authority.js";
+import {
+  GEONET,
+  INSTANCE,
+  IRVE,
+  MINETUR,
+  type TestInstance,
+  testInstance,
+  testRelease,
+  WHO,
+} from "./helpers/instance.js";
+import { ACCOUNT, KEYED, keyedFiles } from "./helpers/keyed.js";
+
+const RECOVERY = SecretsKey.parse("5e".repeat(32));
+const OTHER_KEY = SecretsKey.parse("ab".repeat(32));
+const SECRETS = { user: "someone@example.test", password: "password-51a9" };
+const [KEYED_FEED] = KEYED;
+const PEER = "peer.example.org";
+const ERASED = `oc:situation:${INSTANCE}:erased-1`;
+const CONFIRMED = { previousStopped: true, restrictionsCurrent: true };
+
+let t: TestInstance;
+let directory: string;
+const databases: TestDatabase[] = [];
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "oc-setup-"));
+  t = await testInstance({ image: testRelease(3, { files: keyedFiles() }) });
+}, 60_000);
+afterEach(async () => {
+  for (const db of databases.splice(0)) await db.close();
+  await t?.close();
+  await rm(directory, { recursive: true, force: true });
+});
+
+/** An instance with a decision of every kind an export keeps. */
+async function setUp() {
+  await t.apply({
+    feeds: {
+      [IRVE]: { cadence: { status: 900 } },
+      [GEONET]: { role: "heavy" },
+      [MINETUR]: {},
+      [KEYED_FEED]: {},
+    },
+    release: { pinned: true },
+    capacity: { databaseBytes: 2e11, area: [8, 49, 9, 50] },
+  });
+  await t.operations.setCredentials({ ...WHO, account: ACCOUNT, values: SECRETS });
+  await t.operations.deny({ ...WHO, ids: [MINETUR], uses: ["display", "redistribute"] });
+  const now = new Date().toISOString();
+  await recordErasure(t.sql, ERASED, now);
+  await t.sql`INSERT INTO conditions.block_list VALUES ('blocked-reporter', 'spam', ${now}, 'operator')`;
+  await t.sql`INSERT INTO conditions.federation_blocklist VALUES ('bad.example.org', 'spam', ${now}, 'op')`;
+  await t.sql`
+    INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
+    VALUES ('de-other-events', 'de-other-events', ${PEER}, ${now}, 'operator')`;
+  await t.sql`
+    INSERT INTO conditions.federation_settings (actor, peers)
+    VALUES (${t.sql.json({ instanceId: INSTANCE })}, ${t.sql.json([{ instanceId: PEER, pinnedKeys: ["z6Mk"] }])})`;
+}
+
+const exported = async () => (await t.operations.exportSetup(RECOVERY, WHO)).file;
+
+/** A deployment of the same instance with a database nobody used, like the one that was lost but for `over`. */
+async function blank(over: Partial<InstanceContext> = {}) {
+  const db = await createTestDatabase({ empty: true, pool: { max: 4 } });
+  databases.push(db);
+  await db.sql`CREATE EXTENSION postgis`;
+  const volumes = await mkdtemp(join(directory, "volumes-"));
+  const ctx: InstanceContext = {
+    ...t.ctx,
+    sql: db.sql,
+    cache: new ExecutionCache(join(volumes, "importers")),
+    env: {
+      ...t.ctx.env,
+      OPENCONDITIONS_RAW_DIR: join(volumes, "raw"),
+      OPENCONDITIONS_ARCHIVE_DIR: join(volumes, "archive"),
+    },
+    ...over,
+  };
+  const operations = new InstanceOperations(ctx);
+  return {
+    ctx,
+    db,
+    sql: db.sql,
+    operations,
+    restore: (file: Uint8Array, more: object = {}) =>
+      operations.restoreSetup({
+        ...WHO,
+        file,
+        recoveryKey: RECOVERY,
+        databaseUrl: db.url,
+        ...more,
+      }),
+  };
+}
+
+describe("a setup export", () => {
+  it("holds what was decided, no secret in clear, and grows with nothing that feeds send", async () => {
+    await setUp();
+    const small = await t.operations.exportSetup(RECOVERY, WHO);
+    expect(small.counts).toMatchObject({
+      settings: 4,
+      approvals: 4,
+      credentials: 2,
+      erasures: 1,
+      reporterBlocks: 1,
+      peerBlocks: 1,
+      origins: 1,
+      federation: 1,
+    });
+    // A history of polls, cells and quotas changes nothing of it.
+    await t.sql`
+      INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated)
+      SELECT ${IRVE}, now(), 'changed', true FROM generate_series(1, 5000)`;
+    await t.sql`
+      INSERT INTO conditions.on_demand_fetch (source_id, cell, status, answer)
+      SELECT ${IRVE}, 'c' || i, 'fresh', 'complete' FROM generate_series(1, 5000) i`;
+    await t.sql`
+      INSERT INTO conditions.provider_account (key, opened_at, requests)
+      SELECT 'p' || i, now(), 1 FROM generate_series(1, 2000) i`;
+    const large = await t.operations.exportSetup(RECOVERY, WHO);
+    expect(large.counts).toEqual(small.counts);
+    expect(Math.abs(large.file.length - small.file.length)).toBeLessThan(200);
+
+    const text = small.file.toString("utf8");
+    const { contents } = await openSetup(RECOVERY, small.file);
+    const plain = JSON.stringify(contents);
+    for (const secret of Object.values(SECRETS)) {
+      expect(text).not.toContain(secret);
+      expect(plain).not.toContain(secret);
+    }
+    expect((await t.operations.status()).setup).toMatchObject({ current: true });
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["commercial"] });
+    expect((await t.operations.status()).setup).toMatchObject({ current: false });
+  });
+
+  it("names each table it keeps, and none of what was collected or is made up again", async () => {
+    const tables = (
+      await t.sql<{ name: string }[]>`
+        SELECT c.relname AS name FROM pg_class c
+         WHERE c.relnamespace = 'conditions'::regnamespace AND c.relkind IN ('r', 'p')
+           AND NOT c.relispartition ORDER BY 1`
+    ).map(({ name }) => name);
+    const kept = new Set<string>(Object.values(SECTIONS).map(({ table }) => table));
+    // A new table has to be put on one side or the other.
+    expect(tables.filter((name) => !kept.has(name))).toMatchSnapshot();
+  });
+
+  it("is refused once it was changed, cut short, made with another key, or is another instance's", async () => {
+    await setUp();
+    const file = await exported();
+    const empty = await blank();
+    const edited = (change: (value: Record<string, unknown>) => void) => {
+      const value = JSON.parse(file.toString("utf8"));
+      change(value);
+      return Buffer.from(JSON.stringify(value));
+    };
+    const flipped = (text: unknown) => {
+      const bytes = Buffer.from(text as string, "base64");
+      bytes[10] = (bytes[10] as number) ^ 1;
+      return bytes.toString("base64");
+    };
+    const damaged: [string, Buffer, RegExp][] = [
+      ["cut short", file.subarray(0, file.length / 2), /cut short/],
+      ["no export", Buffer.from("{}"), /no setup export this version/],
+      ["changed contents", edited((v) => (v["contents"] = flipped(v["contents"]))), /was changed/],
+      [
+        "another date",
+        edited((v) => (v["exportedAt"] = "2026-01-01T00:00:00.000Z")),
+        /was changed/,
+      ],
+      ["another revision", edited((v) => (v["revision"] = 99)), /was changed/],
+      ["another instance", edited((v) => (v["instance"] = "x.example.org")), /was changed/],
+    ];
+    for (const [what, bytes, why] of damaged) {
+      await expect(empty.operations.verifySetup(RECOVERY, bytes), what).rejects.toThrow(why);
+      await expect(empty.restore(bytes), what).rejects.toThrow(why);
+    }
+    await expect(empty.operations.verifySetup(OTHER_KEY, file)).rejects.toThrow(
+      /made with another recovery key/,
+    );
+    await expect(t.operations.exportSetup(t.ctx.secretsKey, WHO)).rejects.toThrow(
+      /is the instance's secrets key/,
+    );
+    const elsewhere = await blank({ instanceId: "other.example.org" });
+    expect((await elsewhere.operations.verifySetup(RECOVERY, file)).problems).toMatchObject([
+      { code: "instance" },
+    ]);
+    await expect(elsewhere.restore(file)).rejects.toThrow(/is the setup of test\.example\.org/);
+    const wrong = await blank({ secretsKey: OTHER_KEY });
+    await expect(wrong.restore(file)).rejects.toThrow(/sealed with another secrets key/);
+    // None of it left a trace: not even a schema.
+    for (const { sql } of [empty, elsewhere, wrong]) {
+      const [schema] = await sql`SELECT to_regnamespace('conditions') AS name`;
+      expect(schema).toEqual({ name: null });
+    }
+  }, 60_000);
+});
+
+describe("a restore", () => {
+  it("brings every decision back into an empty database, held, and recovers no collected data", async () => {
+    await setUp();
+    const before = await readBasis(t.ctx);
+    const file = await exported();
+    const { operations, ctx, sql, restore } = await blank();
+    const verified = await operations.verifySetup(RECOVERY, file);
+    expect(verified).toMatchObject({ problems: [], needs: { peers: [PEER], logins: [] } });
+    const restored = await restore(file);
+    expect(restored).toMatchObject({ installed: { sequence: 3 }, review: [MINETUR] });
+
+    const after = await readBasis(ctx);
+    expect(after.configuration.feeds).toEqual(before.configuration.feeds);
+    expect(after.configuration.pinned).toBe(true);
+    expect(after.configuration.capacity).toEqual({ databaseBytes: 2e11, area: [8, 49, 9, 50] });
+    for (const id of [IRVE, GEONET, KEYED_FEED]) {
+      const [was, now] = [before, after].map(({ stored }) => stored.approvals.get(id)!);
+      expect(now).toMatchObject({ epoch: was!.epoch, review: was!.review, blocked: "recovering" });
+      expect(now!.generation).toBeGreaterThan(was!.generation);
+    }
+    expect(after.stored.policies.get(MINETUR)?.policy.denied).toEqual(["display", "redistribute"]);
+    expect(after.revision.revision).toBeGreaterThan(before.revision.revision);
+    expect((await sql`SELECT key_id FROM conditions.block_list`)[0]).toEqual({
+      key_id: "blocked-reporter",
+    });
+    expect((await sql`SELECT count(*)::int AS n FROM conditions.federation_tombstone`)[0]).toEqual({
+      n: 1,
+    });
+    const [origin] = await sql`SELECT origin, generation::int FROM conditions.source_authority`;
+    expect(origin).toEqual({ origin: PEER, generation: 2 });
+    for (const empty of ["source_poll_attempt", "provider_account", "source_publication"]) {
+      const [left] = await sql`SELECT count(*)::int AS n FROM ${sql(`conditions.${empty}`)}`;
+      expect([empty, left]).toEqual([empty, { n: 0 }]);
+    }
+    // Another history than the lost one, which peers tell by its epoch and its later start.
+    const history = async (db: typeof sql) => {
+      const [row] = await db<{ epoch: string; started_at: Date }[]>`
+        SELECT epoch, started_at FROM conditions.federation_journal`;
+      return row!;
+    };
+    const [lost, begun] = await Promise.all([history(t.sql), history(sql)]);
+    expect(begun.epoch).not.toBe(lost.epoch);
+    expect(begun.started_at.getTime()).toBeGreaterThan(lost.started_at.getTime());
+
+    // Nothing is asked while it is held, whatever a process thinks.
+    const authority = await testAuthority(sql);
+    const view = await readRoleView(ctx, "primary");
+    expect([view.held, view.plan.bulk]).toEqual([true, []]);
+    const feed = after.installed!.catalog.feeds.find(({ id }) => id === IRVE)!;
+    const admission = await admitWork(sql, authority, {
+      feed,
+      purpose: "poll",
+      at: new Date().toISOString(),
+    });
+    expect(admission).toEqual({ refused: { reason: "not_approved" } });
+    // Starting the primary meanwhile changes none of it.
+    await settleInstance(ctx);
+    expect((await readRoleView(ctx, "primary")).held).toBe(true);
+    expect((await operations.status()).recovery).toMatchObject({ state: "held" });
+  }, 60_000);
+
+  it("lets nothing go on before later denials are in and the earlier installation is stopped", async () => {
+    await setUp();
+    const file = await exported();
+    // All of this happened after the export, on the installation that was lost then.
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    await t.operations.revokeCredentials({ ...WHO, account: ACCOUNT });
+    const { operations, ctx, sql, restore } = await blank();
+    await restore(file);
+    expect((await readBasis(ctx)).stored.approvals.get(IRVE)?.review).not.toBeNull();
+
+    await expect(
+      operations.resume({ ...WHO, previousStopped: false, restrictionsCurrent: true }),
+    ).rejects.toThrow(/two installations of one instance/);
+    await expect(
+      operations.resume({ ...WHO, previousStopped: true, restrictionsCurrent: false }),
+    ).rejects.toThrow(/deny, revoke, erase and block again what was since then/);
+    await operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    await operations.revokeCredentials({ ...WHO, account: ACCOUNT });
+    await operations.repeatErasures([`oc:situation:${INSTANCE}:erased-2`], WHO);
+    await expect(operations.repeatErasures(["erased-3"], WHO)).rejects.toThrow(/by its full id/);
+    const resumed = await operations.resume({ ...WHO, ...CONFIRMED });
+    expect(resumed).toMatchObject({
+      outcome: "committed",
+      result: { feeds: [GEONET, KEYED_FEED] },
+    });
+    await expect(operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(/resumed already/);
+
+    const { stored, recovery } = await readBasis(ctx);
+    expect(recovery?.resumedAt).toBeInstanceOf(Date);
+    expect(stored.approvals.get(IRVE)).toMatchObject({ review: null });
+    expect(stored.approvals.get(GEONET)).toMatchObject({ blocked: null, delegated: true });
+    const feed = (await readBasis(ctx)).installed!.catalog.feeds.find(
+      ({ id }) => id === KEYED_FEED,
+    )!;
+    await expect(credentialSource(sql, ctx).of(feed)).rejects.toMatchObject({
+      gap: { reason: "revoked" },
+    });
+    const [erased] = await sql`SELECT count(*)::int AS n FROM conditions.federation_tombstone`;
+    expect(erased).toEqual({ n: 2 });
+    const records = JSON.stringify(await operations.decisions(50));
+    expect(records).not.toContain("erased-2");
+  }, 60_000);
+
+  it("asks no publisher while a request or a budget of before may still count, and says so per product", async () => {
+    await setUp();
+    const { operations, ctx, sql, restore } = await blank();
+    await restore(await exported());
+    await operations.resume({ ...WHO, ...CONFIRMED });
+    const { plan } = await readRoleView(ctx, "primary");
+    const feed = plan.bulk.find(({ id }) => id === KEYED_FEED)!;
+    const poll = { feed, purpose: "poll" as const, at: new Date().toISOString() };
+    const authority = await testAuthority(sql);
+    const held = await admitWork(sql, authority, poll);
+    expect(held).toMatchObject({ refused: { reason: "outstanding" } });
+    const { waitMs } = (held as { refused: { waitMs: number } }).refused;
+    expect(waitMs).toBeGreaterThan(120_000);
+    await sql`UPDATE conditions.dispatch_reservation SET reserved_at = now() - interval '1 hour',
+                clear_at = now() - interval '1 second'`;
+    expect(await admitWork(sql, authority, poll)).toHaveProperty("permit");
+
+    const rebuilding = (await operations.status()).recovery!;
+    expect(rebuilding.state).toBe("rebuilding");
+    const fuel = rebuilding.products.find(({ product }) => product === "fuel/fuel")!;
+    expect(fuel).toMatchObject({
+      state: "rebuilding",
+      rebuilding: [KEYED_FEED],
+      waiting: [{ id: MINETUR, why: expect.stringContaining("review it") }],
+    });
+    expect(rebuilding.lost.map(({ what }) => what).join("\n")).toMatch(
+      /readings, rollups[\s\S]*crowd reports[\s\S]*do not repeat: nz-geonet-quakes/,
+    );
+    await sql`
+      INSERT INTO conditions.source_status (source, accepted_finished_at, accepted_cadence_sec,
+        accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+      SELECT unnest(${[IRVE, GEONET, KEYED_FEED]}::text[]), now(), 60, 60, 900`;
+    expect((await operations.status()).recovery).toMatchObject({ state: "complete" });
+  }, 60_000);
+
+  it("is taken only by a database and volumes that hold nothing", async () => {
+    await setUp();
+    const file = await exported();
+    const used = await blank();
+    await used.restore(file);
+    // A second one over the first, and one over an installation that merely started.
+    await expect(used.restore(file)).rejects.toThrow(/the database is not empty/);
+    const started = await testInstance({ image: testRelease(3, { files: keyedFiles() }) });
+    try {
+      await expect(
+        started.operations.restoreSetup({
+          ...WHO,
+          file,
+          recoveryKey: RECOVERY,
+          databaseUrl: started.db.url,
+        }),
+      ).rejects.toThrow(/the database is not empty \(importer_release/);
+    } finally {
+      await started.close();
+    }
+    const old = await blank();
+    const raw = old.ctx.env["OPENCONDITIONS_RAW_DIR"] as string;
+    await mkdir(raw, { recursive: true });
+    await writeFile(join(raw, "a.zst"), gzipSync("old"));
+    await expect(old.restore(file)).rejects.toThrow(/still hold files of before the loss/);
+  }, 60_000);
+
+  it("judges the release anew: a pinned one has to be at hand, and a withdrawn one stays out", async () => {
+    await setUp();
+    const next = testRelease(4, { files: keyedFiles() });
+    const bundle = await t.publisher.publish(next);
+    const { release } = await t.operations.import(bundle, WHO);
+    await t.apply({ release: { digest: release!.digest, pinned: true } });
+    const file = await exported();
+    const bare = await blank();
+    await expect(bare.restore(file)).rejects.toThrow(
+      /pinned to release 4 .* which this image does not carry/,
+    );
+    expect(await bare.restore(file, { bundle })).toMatchObject({ installed: { sequence: 4 } });
+
+    // The export remembers a withdrawal, and an older bundle does not undo it.
+    await t.sql`
+      INSERT INTO conditions.importer_withdrawal (digest, reason, withdrawn_at)
+      VALUES (${release!.digest}, 'it was broken', now())`;
+    const later = await blank();
+    const refused = await later.restore(await exported(), { bundle });
+    expect(refused.installed).toBeUndefined();
+    expect(refused.notInstalled).toMatch(/its publisher withdrew: it was broken/);
+    await expect(later.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
+      /it has no release to go on with/,
+    );
+  }, 60_000);
+
+  it("can go without what was sealed by a lost key, and asks for all of it again", async () => {
+    await setUp();
+    const { operations, ctx, sql, restore } = await blank({ secretsKey: OTHER_KEY });
+    await restore(await exported(), { withoutSealed: true });
+    const standing = (await operations.accounts()).find(({ account }) => account === ACCOUNT)!;
+    expect(standing).toMatchObject({ authority: "none", version: 1 });
+    expect((await sql`SELECT 1 FROM conditions.federation_instance_key`).length).toBe(0);
+    await operations.setCredentials({ ...WHO, account: ACCOUNT, values: SECRETS, access: "same" });
+    const feed = (await readBasis(ctx)).installed!.catalog.feeds.find(
+      ({ id }) => id === KEYED_FEED,
+    )!;
+    expect(await credentialSource(sql, ctx).of(feed)).toMatchObject({
+      [`${ACCOUNT}.password`]: SECRETS.password,
+    });
+  }, 60_000);
+
+  it("carries sealed credentials to the same key, and opens them for the same instance alone", async () => {
+    await setUp();
+    const { ctx, sql, restore } = await blank({ secretsKey: SecretsKey.parse(TEST_SECRETS_KEY) });
+    await restore(await exported());
+    const feed = (await readBasis(ctx)).installed!.catalog.feeds.find(
+      ({ id }) => id === KEYED_FEED,
+    )!;
+    expect(await credentialSource(sql, ctx).of(feed)).toMatchObject({
+      [`${ACCOUNT}.password`]: SECRETS.password,
+    });
+    await expect(
+      credentialSource(sql, { ...ctx, instanceId: "other.example.org" }).of(feed),
+    ).rejects.toMatchObject({ gap: { reason: "unreadable" } });
+  }, 60_000);
+});

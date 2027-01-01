@@ -12,7 +12,6 @@ import {
   type CatalogFeed,
   type EffectiveRights,
   isPublicLicense,
-  missingCredentials,
   resolveAttribution,
   type StandingPolicy,
 } from "@openconditions/ingest-framework";
@@ -302,7 +301,8 @@ type FeedStatusRow = {
   name: string;
   domain: string;
   hasCredentials: boolean;
-  missingEnv: string[];
+  /** By name, as `mobilithek.cert`; never a value. */
+  missingCredentials: string[];
   selectionState: "approved" | "discovered" | "configured";
   parentSourceId?: string;
   cadenceSec: number;
@@ -319,7 +319,7 @@ type FeedStatusRow = {
   /** How the feed stands with this instance's selection; its publisher is only contacted while `approved`. */
   acquisition?: FeedState;
   /**
-   * The heavy process polls it. `hasCredentials` and `missingEnv` are what
+   * The heavy process polls it. `hasCredentials` and `missingCredentials` are what
    * the primary sees; `credentials` what the worker last recorded, `unknown`
    * until it recorded anything.
    */
@@ -562,11 +562,11 @@ export function registerFeedStatusRoute(
       rights: feed.rights,
     });
     const configured = (feed: CatalogFeed): FeedStatusRow => {
-      const missingEnv = missingCredentials(feed);
+      const gap = acquisition?.plan.unprovided.get(feed.id);
       return {
         ...metadata(feed),
-        hasCredentials: missingEnv.length === 0,
-        missingEnv,
+        hasCredentials: gap === undefined,
+        missingCredentials: gap?.names ?? [],
         selectionState: feed.selectionState ?? "configured",
       };
     };
@@ -592,7 +592,7 @@ export function registerFeedStatusRoute(
       feeds.push({
         ...metadata(feed),
         hasCredentials: false,
-        missingEnv: [],
+        missingCredentials: [],
         selectionState: "discovered",
         parentSourceId: feed.parentSourceId,
         ...standing(feed.id),

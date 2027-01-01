@@ -32,7 +32,7 @@ docker compose up --detach --wait
 curl -fsS http://127.0.0.1:4100/status
 ```
 
-Compose waits for PostGIS to accept TCP connections, then `bootstrap` [prepares the database](database-migrations.md#preparing-a-standalone-database) and exits. Ingest applies migrations and starts the API. If setup fails, run `docker compose logs bootstrap ingest`, correct the settings and retry.
+Compose waits for PostGIS to accept TCP connections, then `bootstrap` [prepares the database](database-migrations.md#preparing-a-standalone-database) and exits. Ingest creates the tables and starts the API. If setup fails, run `docker compose logs bootstrap ingest`, correct the settings and retry.
 
 Look for `status: ok`. The instance contacts no publisher yet. Now review the feeds you want, for example Finnish road events.
 
@@ -42,6 +42,8 @@ instance preview --approve fi-digitraffic-events
 ```
 
 Check the terms and requests it shows. To accept them, run the `instance apply` command it prints with your reason. The feed is polled without a restart. [Check its first poll](feeds.md#check-the-result). A healthy API can still have no records. The database keeps the approval across restarts and updates. [Review again](feeds.md#when-a-feed-needs-another-review) when `instance status` asks for it.
+
+Once the instance does what you want, [save its setup](backup-restore-upgrade.md#save-the-setup). That small file brings back your approvals, credentials and identity if you lose the database.
 
 ## A database of your own
 
@@ -79,7 +81,7 @@ Put non-secret service settings in optional files next to `compose.yaml`. Use `i
 
 Compose mounts secrets from `.env` under `/run/secrets` only in the containers that need them. Only bootstrap receives the administrator URL. Only PostGIS receives its password file. Do not pass `POSTGRES_PASSWORD` directly to the container alongside `POSTGRES_PASSWORD_FILE`. Keep the project directory and Docker access private. Avoid sharing `docker compose config --environment` output, which includes secret values.
 
-For optional tokens, keys and [feed credentials](feed-credentials.md), create `compose.secrets.yaml` and append `:compose.secrets.yaml` to `COMPOSE_FILE`. Keep just the entries you need in this example. Put the matching values in the protected `.env`. Give a feed credential to the process that polls that feed.
+Most [provider credentials](credentials.md#enter-a-credential) need no file here. Enter them in the running instance. For optional tokens and keys, and for provider credentials you prefer to keep in your own secret store, create `compose.secrets.yaml` and append `:compose.secrets.yaml` to `COMPOSE_FILE`. Keep just the entries you need in this example. Put the matching values in the protected `.env`. Give a provider credential to the process that polls its feeds.
 
 ```yaml
 services:
@@ -108,7 +110,7 @@ A secret source can also use `file: /absolute/path/to/key.pem` in place of `envi
 
 ## Ports and data
 
-The published host ports bind to loopback by default. Ingest uses 4100, contributions 4200 and federation 4300. The database, heavy process and OpenLR resolver have no host ports. For public access, [put a TLS proxy in front of the API](reverse-proxies.md) and trust only the actual proxy addresses.
+The published host ports bind to loopback by default. Ingest uses 4100, contributions 4200 and federation 4300. The database, heavy process, OpenLR resolver and the optional [administration API](administration-api.md) have no host ports. For public access, [put a TLS proxy in front of the API](reverse-proxies.md) and trust only the actual proxy addresses.
 
 | Volume              | Content                                            | Owner    |
 | ------------------- | -------------------------------------------------- | -------- |
@@ -133,7 +135,7 @@ If the PostGIS log says that checkpoints occur too frequently, the log fills bef
 
 ## Backing up and restoring bundled PostGIS
 
-Follow the [backup and recovery guide](backup-restore-upgrade.md) for the full inventory, including the secrets key, volumes and erasures. The bundled database has no host port. Use the client tools in the running `postgis` container for the database steps. These examples use its local socket as `openconditions_ingest`. If you require password authentication on that socket, provide a protected `PGPASSFILE` inside the container.
+This section is about the whole database. To keep only what you decided, [save the setup](backup-restore-upgrade.md#save-the-setup). Follow the [backup and recovery guide](backup-restore-upgrade.md) for the full inventory, including the secrets key, volumes and erasures. The bundled database has no host port. Use the client tools in the running `postgis` container for the database steps. These examples use its local socket as `openconditions_ingest`. If you require password authentication on that socket, provide a protected `PGPASSFILE` inside the container.
 
 Save [`backup.sql` and `counts.sql`](backup-restore-upgrade.md#the-database) in a new private directory named `backup` under the Compose directory. From the Compose directory, run the following in a shell that stops on errors.
 
@@ -180,18 +182,18 @@ ingest_db psql -XqAt -v ON_ERROR_STOP=1 < backup/counts.sql > backup/restored.co
 diff backup/openconditions.counts backup/restored.counts
 ```
 
-If the counts differ, stop and investigate. Continue with [reconciliation while stopped](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) before starting any service or exposing the restored data. For interactive SQL on the restored project, use `docker compose exec --user postgres postgis psql -X -U openconditions_ingest -d openconditions -v ON_ERROR_STOP=1`. Confirm the target again with `\conninfo`.
+If you restore the setup instead of a dump, skip these commands and [continue there](backup-restore-upgrade.md#restore-the-setup). If the counts differ, stop and investigate. Continue with [reconciliation while stopped](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) before starting any service or exposing the restored data. For interactive SQL on the restored project, use `docker compose exec --user postgres postgis psql -X -U openconditions_ingest -d openconditions -v ON_ERROR_STOP=1`. Confirm the target again with `\conninfo`.
 
 ## Updates
 
-Check [upgrade compatibility and rollback options](backup-restore-upgrade.md#upgrading). If [migration 0009](database-migrations.md#upgrading-observation-keys-and-public-fusion) is pending, check peer compatibility and record the affected observation series first.
+Check [upgrade compatibility and rollback options](backup-restore-upgrade.md#upgrading). A database created by 0.12.0 or an earlier release [cannot be upgraded](database-migrations.md#databases-of-earlier-releases).
 
-Keep a separate copy of the secrets key. With the old files and profiles, stop the optional services first, then primary ingest. Leave PostGIS running. Check `docker compose ps` to confirm that all writers have stopped before you [back up the database](#backing-up-and-restoring-bundled-postgis) and copy the service volumes.
+Keep a separate copy of the secrets key and [export the setup](backup-restore-upgrade.md#save-the-setup). With the old files and profiles, stop the optional services first, then primary ingest. Leave PostGIS running. Check `docker compose ps` to confirm that all writers have stopped before you [back up the database](#backing-up-and-restoring-bundled-postgis) and copy the service volumes.
 
 A new PostgreSQL major version needs a dump and restore. For a compatible update, run `docker compose down` with the old files and profiles after the backup succeeds. Replace both YAML files from the same release and review the new example settings. The generated configuration disables [rolling handover](ingest.md#rolling-deployments).
 
-1. Run `docker compose up --detach --wait ingest` to apply migrations with only primary ingest and its dependencies.
-2. Check `GET /status`, the ingest logs and `instance status`. The image [installs its own importer release](importer-releases.md#with-a-new-image). Feeds whose terms or requests changed [wait for a review](feeds.md#when-a-feed-needs-another-review). If the update applied migration 0009, [verify observation keys and the fusion refresh](database-migrations.md#verify-migration-0009).
+1. Run `docker compose up --detach --wait ingest` to bring the schema up to date with only primary ingest and its dependencies.
+2. Check `GET /status`, the ingest logs and `instance status`. The image [installs its own importer release](importer-releases.md#with-a-new-image). Feeds whose terms or requests changed [wait for a review](feeds.md#when-a-feed-needs-another-review).
 3. Run `docker compose up --detach --wait` to bring up the enabled profiles. Check each service and confirm that [polls resume](feeds.md#check-the-result).
 
 ## Coolify

@@ -1,0 +1,161 @@
+import { writeFile } from "node:fs/promises";
+import type { SecretsKey } from "@openconditions/core/server";
+import type { Actor, Decision } from "../instance/decisions.js";
+import type { InstanceOperations } from "../instance/operations.js";
+import { readBundleFile } from "../releases/bundle.js";
+import { readPlainFile } from "../releases/release.js";
+import { MAX_FILE_BYTES, RECOVERY_KEY, recoveryKeyFromEnv, recoveryKeyOf } from "../setup/file.js";
+import type { RestoredSetup, VerifiedSetup } from "../setup/restore.js";
+import { recoveryLines } from "./instance-text.js";
+
+/** The `instance setup` commands: writing the setup down, and bringing it back. */
+
+/** The options of theirs. */
+interface SetupOptions {
+  out?: string;
+  "recovery-key"?: string;
+  bundle?: string;
+  "without-sealed"?: boolean;
+  "previous-stopped"?: boolean;
+  "restrictions-current"?: boolean;
+}
+
+export interface SetupCall {
+  /** What follows `instance setup`. */
+  args: readonly string[];
+  options: SetupOptions;
+  env: NodeJS.ProcessEnv;
+  operations: InstanceOperations;
+  /** Who acts, and why; throws where no reason was given. */
+  who: () => Actor;
+  say: (value: unknown, lines: () => string[]) => void;
+  decided: (decision: Decision) => number;
+  /** Rejects the command line with what is wrong with it. */
+  misused: (message: string) => never;
+}
+
+async function recoveryKey({ options, env, misused }: SetupCall): Promise<SecretsKey> {
+  const named = options["recovery-key"];
+  const key =
+    named === undefined
+      ? recoveryKeyFromEnv(env)
+      : recoveryKeyOf((await readPlainFile(named, 1024)).toString("utf8"));
+  return (
+    key ??
+    misused(`name the file with the recovery key with --recovery-key, or set ${RECOVERY_KEY}_FILE`)
+  );
+}
+
+/** What an export is and what its instance will have to be given again. */
+function setupLines({
+  instance,
+  exportedAt,
+  revision,
+  digest,
+  release,
+  counts,
+  needs,
+  problems,
+}: VerifiedSetup): string[] {
+  const held = Object.entries(counts).map(([what, count]) => `${count} ${what}`);
+  return [
+    `The setup of ${instance} at revision ${revision}, exported ${exportedAt} (${digest.slice(0, 12)})`,
+    ...(release
+      ? [
+          `  release ${release.sequence} (${release.digest.slice(0, 12)})${release.pinned ? ", pinned" : ""}`,
+        ]
+      : []),
+    `  holds ${held.join(", ")}`,
+    ...needs.logins.map((account) => `  log in again: ${account}`),
+    ...needs.credentials.map((name) => `  the deployment provisioned ${name}: give it again`),
+    ...needs.settings.map(({ name, was }) => `  the deployment had ${name}=${was}`),
+    ...(needs.peers.length > 0
+      ? [`  give the federation service its peers again: ${needs.peers.join(", ")}`]
+      : []),
+    ...(problems.length > 0
+      ? ["It cannot be restored here:", ...problems.map(({ message }) => `  - ${message}`)]
+      : []),
+  ];
+}
+
+const HELD = [
+  "",
+  "The instance is held: it asks, serves and answers nobody. Before it goes on,",
+  "  - apply what was denied, revoked, erased or blocked since the export,",
+  "  - see that nothing of the earlier installation runs any more,",
+  "and then: instance setup resume --previous-stopped --restrictions-current --reason <why>",
+];
+
+const restoredLines = (restored: RestoredSetup): string[] => [
+  ...setupLines(restored),
+  ...(restored.installed
+    ? [`Installed release ${restored.installed.sequence}.`]
+    : [`No release is installed: ${restored.notInstalled}`]),
+  ...restored.review.map((id) => `  review again: ${id}`),
+  ...HELD,
+];
+
+const SUBCOMMANDS = "export, verify, restore, erased, resume or status";
+
+export async function runSetup(call: SetupCall, databaseUrl: string): Promise<number> {
+  const { args, options, operations, who, say, decided, misused } = call;
+  const [command, ...rest] = args;
+  const file = async () => {
+    const [path, ...more] = rest;
+    if (path === undefined || more.length > 0) misused("name one setup export");
+    return readPlainFile(path as string, MAX_FILE_BYTES);
+  };
+  switch (command) {
+    case "export": {
+      const { out } = options;
+      if (out === undefined || rest.length > 0) misused("--out names the file to write");
+      const key = await recoveryKey(call);
+      const { file: bytes, ...written } = await operations.exportSetup(key, who());
+      // Never over an earlier one, which may be the only one that is whole.
+      await writeFile(out as string, bytes, { mode: 0o600, flag: "wx" });
+      say({ ...written, bytes: bytes.length, path: out }, () => [
+        `Wrote the setup at revision ${written.revision} to ${out} (${bytes.length} bytes, ${written.digest.slice(0, 12)}).`,
+        "Keep it away from this host, and its recovery key away from it.",
+      ]);
+      return 0;
+    }
+    case "verify": {
+      const found = await operations.verifySetup(await recoveryKey(call), await file());
+      say(found, () => setupLines(found));
+      return found.problems.length > 0 ? 1 : 0;
+    }
+    case "restore": {
+      const restored = await operations.restoreSetup({
+        ...who(),
+        file: await file(),
+        recoveryKey: await recoveryKey(call),
+        databaseUrl,
+        ...(options.bundle ? { bundle: await readBundleFile(options.bundle) } : {}),
+        ...(options["without-sealed"] ? { withoutSealed: true } : {}),
+      });
+      say(restored, () => restoredLines(restored));
+      return restored.installed ? 0 : 1;
+    }
+    case "erased": {
+      if (rest.length === 0) misused("name the records by their ids");
+      const decision = await operations.repeatErasures(rest, who());
+      say(decision, () => [`Keeps ${rest.length} record(s) out at revision ${decision.revision}.`]);
+      return 0;
+    }
+    case "resume":
+      return decided(
+        await operations.resume({
+          ...who(),
+          previousStopped: options["previous-stopped"] === true,
+          restrictionsCurrent: options["restrictions-current"] === true,
+        }),
+      );
+    case "status": {
+      const { setup, recovery } = await operations.status();
+      say({ setup, recovery }, () => recoveryLines({ setup, recovery }));
+      return 0;
+    }
+    default:
+      return misused(`instance setup takes ${SUBCOMMANDS}`);
+  }
+}

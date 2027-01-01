@@ -208,7 +208,7 @@ describe("loadCatalog", () => {
     const osm = cat.feeds.find((f) => f.id === "de-osm-events")!;
     expect(missingCredentials(osm, {})).toEqual([]);
     expect(resolveEndpointUrls(osm, "main", {})).toEqual(["https://overpass.test/api"]);
-    expect(resolveEndpointUrls(osm, "main", { OVERPASS_URL: "http://own/api" })).toEqual([
+    expect(resolveEndpointUrls(osm, "main", { "overpass.url": "http://own/api" })).toEqual([
       "http://own/api",
     ]);
   });

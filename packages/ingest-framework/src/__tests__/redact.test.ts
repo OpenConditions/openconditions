@@ -87,9 +87,9 @@ describe("feedSecretValues", () => {
 
   it("collects resolved values of the feed's credentials, filtered by length", () => {
     const values = feedSecretValues(keyed, {
-      XX_TEST_EVENTS_TOKEN: "longenoughtoken",
-      XX_TEST_EVENTS_SUB_ID: "999999secretid",
-      XX_TEST_EVENTS_SHORT: "ab",
+      "xx-test-events.token": "longenoughtoken",
+      "xx-test-events.sub_id": "999999secretid",
+      "xx-test-events.short": "ab",
     });
     expect(values.sort()).toEqual(["999999secretid", "longenoughtoken"].sort());
   });
@@ -105,12 +105,12 @@ describe("feedSecretValues", () => {
         },
       },
     });
-    const env = { XX_TEST_EVENTS_SUBSCRIPTION_ID: "648508602333433856, 648512079906336768" };
-    expect(feedSecretValues(fanned, env).sort()).toEqual(
+    const values = { "xx-test-events.subscription_id": "648508602333433856, 648512079906336768" };
+    expect(feedSecretValues(fanned, values).sort()).toEqual(
       ["648508602333433856, 648512079906336768", "648508602333433856", "648512079906336768"].sort(),
     );
     const message = "HTTP 403 fetching https://m/subscription/648512079906336768/pull";
-    expect(redactSecrets(message, feedSecretValues(fanned, env))).toBe(
+    expect(redactSecrets(message, feedSecretValues(fanned, values))).toBe(
       "HTTP 403 fetching https://m/subscription/***/pull",
     );
   });

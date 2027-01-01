@@ -81,7 +81,11 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
   },
   source_approval_blocked_check: {
     table: "source_approval",
-    values: ["paused", "withdrawn", "unused"],
+    values: ["paused", "withdrawn", "recovering", "unused"],
+  },
+  provider_credential_value_purpose_check: {
+    table: "provider_credential_value",
+    values: ["tls", "token", "request"],
   },
   feed_setting_role_check: { table: "feed_setting", values: ["primary", "heavy"] },
   instance_decision_outcome_check: {

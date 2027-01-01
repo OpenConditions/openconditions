@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { compare, recovery, watch } from "../qualify-capacity.js";
 
 /** A short run of the whole harness: what it measures here says nothing of any hardware. */
@@ -52,6 +52,8 @@ describe("the capacity harness", () => {
         deviceBytesFile: meter,
         say,
       });
+      // Its first look dates the window: what ran before that is none of its work.
+      await vi.waitFor(() => expect(said.join("\n")).toContain(`watching ${name} until`));
       for (let i = 0; i < polls; i++) await poll(1000);
       await sql`SELECT pg_stat_force_next_flush()`;
       writeFileSync(meter, String(1000 + written));
