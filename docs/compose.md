@@ -202,9 +202,10 @@ Keep a separate copy of the secrets key and [export the setup](backup-restore-up
 
 A new PostgreSQL major version needs a dump and restore. The restored instance is then [held until you have it go on](backup-restore-upgrade.md#have-the-instance-go-on). For a compatible update, run `docker compose down` with the old files and profiles after the backup succeeds. Replace both YAML files from the same release and review the new example settings. The generated configuration disables [rolling handover](ingest.md#rolling-deployments).
 
-1. Run `docker compose up --detach --wait ingest` to bring the schema up to date with only primary ingest and its dependencies.
-2. Check `GET /status`, the ingest logs and `instance status`. The image [installs its own importer release](importer-releases.md#with-a-new-image). Feeds whose terms or requests changed [wait for a review](feeds.md#when-a-feed-needs-another-review).
-3. Run `docker compose up --detach --wait` to bring up the enabled profiles. Check each service and confirm that [polls resume](feeds.md#check-the-result).
+1. If a release requires a [stopped schema migration](backup-restore-upgrade.md#upgrading), start only PostGIS and complete that step before starting ingest. A normal start refuses pending schema changes.
+2. Run `docker compose up --detach --wait ingest` to start primary ingest and its dependencies.
+3. Check `GET /status`, the ingest logs and `instance status`. The image [installs its own importer release](importer-releases.md#with-a-new-image). Feeds whose terms or requests changed [wait for a review](feeds.md#when-a-feed-needs-another-review).
+4. Run `docker compose up --detach --wait` to bring up the enabled profiles. Check each service and confirm that [polls resume](feeds.md#check-the-result).
 
 ## Coolify
 

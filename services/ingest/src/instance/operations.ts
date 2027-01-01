@@ -19,6 +19,7 @@ import { verifiedOffers } from "../releases/trust.js";
 import { type ExportedSetup, exportSetup, saveSetup } from "../setup/export.js";
 import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
 import {
+  migrateSetup,
   type RestoredSetup,
   type RestoreRequest,
   restoreSetup,
@@ -497,6 +498,15 @@ export class InstanceOperations {
   /** Opens such a file and says whether it could be restored here; it writes nothing. */
   verifySetup(recoveryKey: SecretsKey, file: Uint8Array): Promise<VerifiedSetup> {
     return verifySetup(this.ctx, recoveryKey, file);
+  }
+
+  /** A stopped upgrade owns the only connection to the installed schema. */
+  migrateSetup({
+    actor,
+    reason,
+    ...request
+  }: Pick<RestoreRequest, "databaseUrl" | "file" | "recoveryKey"> & Actor) {
+    return migrateSetup(this.ctx, request, { actor, reason });
   }
 
   /** Restores one into an empty database, which is held from then on until it is resumed. */

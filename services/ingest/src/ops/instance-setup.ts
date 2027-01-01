@@ -91,7 +91,7 @@ const restoredLines = (restored: RestoredSetup): string[] => [
   ...HELD,
 ];
 
-const SUBCOMMANDS = "export, verify, restore, hold, erased, resume or status";
+const SUBCOMMANDS = "export, verify, migrate, restore, hold, erased, resume or status";
 
 export async function runSetup(call: SetupCall, databaseUrl: string): Promise<number> {
   const { args, options, operations, who, say, decided, misused } = call;
@@ -117,6 +117,18 @@ export async function runSetup(call: SetupCall, databaseUrl: string): Promise<nu
       const found = await operations.verifySetup(await recoveryKey(call), await file());
       say(found, () => setupLines(found));
       return found.problems.length > 0 ? 1 : 0;
+    }
+    case "migrate": {
+      const decision = await operations.migrateSetup({
+        ...who(),
+        databaseUrl,
+        file: await file(),
+        recoveryKey: await recoveryKey(call),
+      });
+      say(decision, () => [
+        "Schema and setup verified. Check service grants before restarting clients.",
+      ]);
+      return 0;
     }
     case "restore": {
       const restored = await operations.restoreSetup({

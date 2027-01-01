@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  appliedSchemaVersion,
   coreLog,
+  currentIngestSchema,
   expectedSchemaVersion,
   type WorkRole,
 } from "@openconditions/core/server";
@@ -35,12 +35,11 @@ export class RoleTaken extends Error {}
 const NO_HANDOVER = "stop-first";
 
 /** A process that overlaps the one it replaces cannot migrate under it. */
-export async function assertHandoverSchema(sql: postgres.Sql): Promise<void> {
+export async function assertHandoverSchema(sql: postgres.Sql, rolling = true): Promise<void> {
   const expected = expectedSchemaVersion();
-  const applied = await appliedSchemaVersion(sql);
-  if (applied.state !== "applied" || applied.when !== expected.when) {
+  if (!(await currentIngestSchema(sql))) {
     throw new Error(
-      `rolling ingest requires schema ${expected.tag}; stop ingest and migrate with ${HANDOVER}=0`,
+      `${rolling ? "rolling ingest" : "ingest"} requires schema ${expected.tag}. Start a fresh primary first. For a supported upgrade, stop all clients and run instance setup migrate`,
     );
   }
 }

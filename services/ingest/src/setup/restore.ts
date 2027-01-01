@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   coreLog,
   runMigrations,
@@ -13,13 +14,14 @@ import type { InstanceContext, VouchedRelease } from "../instance/basis.js";
 import { readBasis, resolveRelease, viewOf } from "../instance/basis.js";
 import { commitPrepared } from "../instance/commit.js";
 import type { Change } from "../instance/configuration.js";
-import { type Actor, recordDecision } from "../instance/decisions.js";
+import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
 import { takeBundle } from "../instance/intake.js";
 import { archiveDir } from "../pipeline/archive-build.js";
 import { rawArchiveOptionsFromEnv } from "../raw/archive.js";
 import type { Bundle } from "../releases/bundle.js";
 import {
   contentsSchema,
+  readSection,
   SECTION_NAMES,
   type SectionName,
   type SetupContents,
@@ -165,6 +167,51 @@ function verified(deployment: Deployment, opened: OpenedSetup): VerifiedSetup {
     needs: needsOf(contents, deployment.env),
     problems,
   };
+}
+
+/** An authenticated file must still describe the installation being changed.
+ * Blocks, trust and erasures can change without advancing the instance revision.
+ */
+export async function migrateSetup(
+  ctx: InstanceContext,
+  request: Pick<RestoreRequest, "databaseUrl" | "file" | "recoveryKey">,
+  who: Actor,
+): Promise<Decision> {
+  const opened = await open(request.recoveryKey, request.file);
+  const { revision, digest, instance, problems } = verified(ctx, opened);
+  // A pinned release already in storage need not be bundled in the new image.
+  const invalid = problems.find(({ code }) => code !== "release");
+  if (invalid) throw new UnusableExport(invalid.message);
+  let decision: Decision | undefined;
+  await runMigrations(request.databaseUrl, async (tx, applied) => {
+    const [lease] = await tx`
+      SELECT 1 FROM conditions.ingest_role_lease
+       WHERE released_at IS NULL AND expires_at > clock_timestamp() LIMIT 1`;
+    if (lease) throw new Error("stop and drain all ingest roles before migrating");
+    const [receipt] = await tx`
+      SELECT 1 FROM conditions.instance_decision d
+       WHERE d.action = 'setup-export' AND d.outcome = 'committed'
+         AND d.base_revision = ${revision} AND d.review->>'digest' = ${digest}
+         AND EXISTS (SELECT 1 FROM conditions.instance_identity WHERE instance_id = ${instance})
+         AND EXISTS (SELECT 1 FROM conditions.instance_state WHERE revision = ${revision})`;
+    if (!receipt)
+      throw new UnusableExport("no current setup receipt for this installation: export again");
+    for (const name of SECTION_NAMES) {
+      if (!isDeepStrictEqual(await readSection(tx, name), opened.contents.sections[name])) {
+        throw new UnusableExport(`the setup changed (${name}): export again before migrating`);
+      }
+    }
+    decision = await recordDecision(tx, {
+      ...who,
+      action: "setup-migrate",
+      baseRevision: revision,
+      outcome: "committed",
+      review: { digest },
+      result: { applied },
+    });
+  });
+  if (!decision) throw new Error("missing migration decision");
+  return decision;
 }
 
 /** Opens an export and holds it against this deployment; it needs no database and changes nothing. */

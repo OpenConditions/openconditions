@@ -83,6 +83,7 @@ const USAGE = `usage: instance status
        instance login import <account> [--access same|changed] --reason <text>
        instance setup export --out <file> --recovery-key <file> --reason <text>
        instance setup verify <file> --recovery-key <file>
+       instance setup migrate <file> --recovery-key <file> --reason <text>
        instance setup restore <file> --recovery-key <file> [--bundle <file>] [--without-sealed] --reason <text>
        instance setup hold [--backup <name>] [--taken-at <instant>]
        instance setup erased <record id>... --reason <text>
@@ -577,8 +578,10 @@ async function dispatch(call: Invocation): Promise<number> {
   if (command === "deny") return deny(call, instanceId);
   if (command === "credentials" && rest[0] === "revoke") return revoke(call, instanceId);
 
-  // A file is looked at without a database, and restored into one that is nobody's yet.
-  const unowned = command === "setup" && (rest[0] === "verify" || rest[0] === "restore");
+  // Verify needs no database, restore needs an empty one, and migrate verifies
+  // ownership on its exclusive connection. Leave this command's pool unopened.
+  const unowned =
+    command === "setup" && (rest[0] === "verify" || rest[0] === "restore" || rest[0] === "migrate");
   if (!unowned && (await verifyInstanceId(sql, instanceId)) !== "match") {
     throw new Error("the database belongs to no instance yet: start the primary once");
   }

@@ -139,6 +139,34 @@ const save = (operations: InstanceOperations, out: string) =>
     t.db.url,
   );
 
+describe("a stopped migration", () => {
+  it("authenticates the file and matches the receipt and every protected section after drain", async () => {
+    const path = join(directory, "setup");
+    await save(t.operations, path);
+    const stale = readFileSync(path);
+    await t.approve(IRVE);
+    const beforeErasure = join(directory, "before");
+    await save(t.operations, beforeErasure);
+    await recordErasure(t.sql, ERASED, new Date().toISOString());
+    const current = join(directory, "current");
+    await save(t.operations, current);
+    const noReceipt = await exported();
+    const migrate = (file: Uint8Array, recoveryKey = RECOVERY) =>
+      t.operations.migrateSetup({ ...WHO, databaseUrl: t.db.url, file, recoveryKey });
+    await expect(migrate(readFileSync(current), OTHER_KEY)).rejects.toThrow();
+    await expect(migrate(readFileSync(current))).rejects.toThrow(/drain/);
+    await t.sql.end();
+    await expect(migrate(noReceipt)).rejects.toThrow(/receipt/);
+    await expect(migrate(stale)).rejects.toThrow(/receipt/);
+    await expect(migrate(readFileSync(beforeErasure))).rejects.toThrow(/erasures/);
+    expect(await migrate(readFileSync(current))).toMatchObject({
+      action: "setup-migrate",
+      outcome: "committed",
+      result: { applied: 0 },
+    });
+  });
+});
+
 describe("a setup export", () => {
   it("only acknowledges a verified new file and preserves it when recording fails", async () => {
     const path = join(directory, "occupied");

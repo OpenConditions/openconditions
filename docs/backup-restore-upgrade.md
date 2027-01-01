@@ -282,7 +282,7 @@ Restore the latest trusted registry cache or [re-establish trust](federation-onb
 
 #### Have the instance go on
 
-Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). It runs migrations and refreshes the other roles' grants. `GET /status` answers with HTTP 200 and `"recovery": "held"`, and every other request gets HTTP 503. If it isn't held, stop ingest and hold the instance as shown [above](#3-reconcile-the-restored-data-while-stopped).
+Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). It checks the schema and refreshes the other roles' grants. `GET /status` answers with HTTP 200 and `"recovery": "held"`, and every other request gets HTTP 503. If it isn't held, stop ingest and hold the instance as shown [above](#3-reconcile-the-restored-data-while-stopped).
 
 Check in `instance status` that every later denial, revocation, erasure and block is in and that no process of the earlier installation runs any more. Nothing else can check this, so the two options of the next command are your word for it.
 
@@ -339,11 +339,18 @@ An ordinary restart or update is no recovery. It keeps every key, position and h
 
 For bundled PostGIS, follow the [Compose update order](compose.md#updates). Read the [release notes](https://github.com/OpenConditions/openconditions/tree/main/docs/release-notes) of every version between yours and the new one. A database created by 0.12.0 or an earlier release [cannot be upgraded](database-migrations.md#databases-of-earlier-releases).
 
-1. Stop every OpenConditions service, the primary ingest service last.
-2. Save the [backup set](#what-to-preserve), including the setup, a logical dump and the versions you are leaving. Export the setup before you stop primary ingest.
-3. Start the new primary with `OPENCONDITIONS_INGEST_HANDOVER_MS=0`. It applies pending migrations in one transaction and then refreshes grants. Wait for a healthy `GET /status`. [Check service grants](database-migrations.md#preparing-a-standalone-database) before reconnecting clients.
-4. Start the other services on the same version.
-5. Check that [poll times advance](feeds.md#check-the-result) and verify a known record.
+1. Stop writes and automatic restarts. Stop the optional services and heavy worker, then [export and verify the setup](#save-the-setup). Stop primary ingest last.
+2. Save the [backup set](#what-to-preserve), including a logical dump and the versions you are leaving. Close all connections that can use `conditions`, including idle pools, tile readers and operator sessions. Keep PostgreSQL running.
+3. If the release notes specify a supported schema change, run the following command once with the **new** ingest image, the original instance ID and secrets key, and the ingest database login. Mount the setup file and its key read-only. This checkout has a fresh baseline only. It cannot convert earlier databases.
+
+   ```bash
+   node dist/instance.js setup migrate /backup/setup --recovery-key /keys/recovery-key --reason "scheduled upgrade"
+   ```
+
+   Wait for `Schema and setup verified`. The command checks the recorded export, current revision and protected rows, locks the tables and checks for other clients. It applies the pending migrations and records the decision together. If a client remains, drain it and retry. If the setup changed, export again with the original version before proceeding. After a lost reply, [check the journal](database-migrations.md#who-migrates) before retrying.
+
+4. Start the new primary with `OPENCONDITIONS_INGEST_HANDOVER_MS=0`. Wait for a healthy `GET /status`. [Check service grants](database-migrations.md#preparing-a-standalone-database) before reconnecting clients.
+5. Start the other services on the same version. Check that [poll times advance](feeds.md#check-the-result) and verify a known record.
 
 [Rolling handover](ingest.md#rolling-deployments) skips migrations. Use it only with matching schema, importer release and stored formats. To check the schema, set `INGEST_IMAGE` to the full target image reference, including its digest. Compare the last journal entry's `when` to the database timestamp. A match alone cannot establish compatibility.
 
@@ -366,7 +373,7 @@ After a format change, restore unless the release notes explicitly allow the old
 
 An older image leaves newer importers installed if it can run them. To return to its own, [go back to its release](importer-releases.md#go-back) before you change the image.
 
-**A healthy old image does not prove a downgrade is safe.** Bootstrap refuses a migration journal newer than the one in its image. Starting ingest directly can skip that check. The old code may start successfully and still read or write the new format incorrectly.
+**A healthy old image does not prove a downgrade is safe.** Ingest checks the migration journal, but an older image can still misread a changed data format on the same schema.
 
 ## Rehearsing a restore
 

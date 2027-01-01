@@ -50,6 +50,33 @@ async function nextImage(directory: string, image: Release, execution: string) {
   return dist;
 }
 
+it("starts a fresh installation only on the primary", async () => {
+  const source = await liveService();
+  const fresh = await liveService({ succeeds: source });
+  try {
+    const unsealed = source.launch("heavy");
+    expect(await unsealed.exited).toBe(1);
+    expect(unsealed.log()).toContain("no sealed instance id");
+    expect(await source.db.sql`SELECT 1 FROM conditions.instance_identity`).toHaveLength(0);
+    expect(await source.db.sql`SELECT 1 FROM conditions.secrets_key_check`).toHaveLength(0);
+    const worker = fresh.launch("heavy");
+    expect(await worker.exited).toBe(1);
+    expect(worker.log()).toContain("requires schema");
+    expect(await fresh.db.sql`SELECT to_regnamespace('conditions') AS schema`).toEqual([
+      { schema: null },
+    ]);
+    const primary = fresh.launch("primary");
+    await primary.ready();
+    await fresh.launch("heavy").ready();
+    expect(await fresh.db.sql`SELECT instance_id FROM conditions.instance_identity`).toEqual([
+      { instance_id: "live.example.org" },
+    ]);
+  } finally {
+    await fresh.close();
+    await source.close();
+  }
+}, 60_000);
+
 it("keeps the previous release across a rolling patch until both binaries can read the same manifest", async () => {
   const live = await liveService();
   const directory = await mkdtemp(resolve(import.meta.dirname, "../../node_modules/.oc-mixed-"));

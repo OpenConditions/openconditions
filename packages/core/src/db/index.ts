@@ -42,7 +42,12 @@ export {
   standingErasures,
   statementDigest,
 } from "./erasures.js";
-export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
+export {
+  currentIngestSchema,
+  MIGRATION_POOL_MAX,
+  POSTGIS_MISSING,
+  runMigrations,
+} from "./migrate.js";
 export {
   derivationGate,
   observationCleanup,

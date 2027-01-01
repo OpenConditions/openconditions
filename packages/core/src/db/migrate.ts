@@ -34,107 +34,121 @@ export function resolveMigrationsFolder(): string {
   return found;
 }
 
+type Session = postgres.Sql | postgres.TransactionSql;
+const migrations = () => readMigrationFiles({ migrationsFolder: resolveMigrationsFolder() });
+
+/** An upgrade can only append to the intact baseline this host knows. */
+async function history(sql: Session, files: ReturnType<typeof migrations>) {
+  const [present] =
+    await sql`SELECT to_regclass('conditions.__drizzle_migrations') IS NOT NULL AS found`;
+  if (!present?.found) return 0;
+  const rows = await sql<{ hash: string; created_at: string }[]>`
+    SELECT hash, created_at FROM conditions.__drizzle_migrations ORDER BY id`;
+  if (
+    rows.some(({ hash, created_at }, i) => {
+      const file = files[i];
+      return !file || file.hash !== hash || file.folderMillis !== Number(created_at);
+    }) ||
+    rows.length === 1
+  ) {
+    // 0000_baseline and 0001_database_objects are installed together.
+    return undefined;
+  }
+  return rows.length;
+}
+
+/** Ingest roles must run exactly the schema they were built for, even on promotion. */
+export async function currentIngestSchema(sql: postgres.Sql): Promise<boolean> {
+  const files = migrations();
+  return (await history(sql, files)) === files.length;
+}
+
+/** Ignore unrelated applications sharing the database. Idle pools still count. */
+async function requireDrain(tx: postgres.TransactionSql) {
+  await tx`SELECT pg_stat_clear_snapshot()`;
+  const [busy] = await tx`
+    SELECT 1 FROM pg_stat_activity
+     WHERE datname = current_database() AND pid <> pg_backend_pid()
+       AND usesysid IS NOT NULL AND has_schema_privilege(usesysid,'conditions','USAGE')
+    UNION ALL SELECT 1 FROM pg_prepared_xacts WHERE database = current_database()
+    LIMIT 1`;
+  if (busy) throw new Error("stop and drain all clients of conditions before migrating");
+}
+
+/** Bar a reconnect from using any of the old tables between verification and commit. */
+async function excludeClients(tx: postgres.TransactionSql) {
+  await requireDrain(tx);
+  const tables = await tx<{ name: string }[]>`
+    SELECT relname AS name FROM pg_class WHERE relnamespace = 'conditions'::regnamespace
+      AND relkind IN ('r','p') AND NOT relispartition ORDER BY relname`;
+  for (const { name } of tables) {
+    await tx`LOCK TABLE conditions.${tx(name)} IN ACCESS EXCLUSIVE MODE NOWAIT`;
+  }
+  await requireDrain(tx);
+}
+
 /**
- * Applies all pending migrations in `packages/core/drizzle/` (see
- * docs/database-migrations.md). Applied migrations are tracked in `conditions.__drizzle_migrations`, inside the
- * schema they describe: the history stays apart from another Drizzle
- * project's in a shared database (OpenMapX keeps its own in `drizzle`), the
- * role that owns `conditions` needs no other schema, and dropping `conditions`
- * drops its history with it. Idempotent. Only the ingest service's processes
- * (the primary and, when enabled, the heavy-feeds process) run it at boot;
- * the other services wait for its result with `waitForSchemaVersion`.
- *
- * Takes a connection string (not a client) and opens its own short-lived
- * `max: 1` connection so migration timeouts (`statement_timeout = 0`,
- * `lock_timeout = 0`) and the session advisory lock stay isolated from the
- * application's shared pool.
- *
- * PostGIS must already be installed in the database (under OpenMapX, the
- * platform provides it in the `extensions` schema on the role's search path;
- * standalone, a superuser runs `CREATE EXTENSION postgis` first). The
- * `conditions` schema is created only when it is missing, and migrations are
- * applied without issuing `CREATE SCHEMA IF NOT EXISTS`, so a role that owns a
- * pre-created `conditions` schema needs no `CREATE` privilege on the database.
- *
- * After the migrations it grants the roles of OpenMapX's traffic tile, contributions
- * and federation what they use ({@link grantConsumerRoles}), so a role
- * created after the first migrate gets its grants at the next start.
+ * The primary may bootstrap a blank schema, including one pre-created by the
+ * platform, or refresh grants on an exact match. An existing installation
+ * requires explicit stopped authorization for any DDL. Verification and its
+ * receipt share the migration transaction and the lock with the journal.
  */
-export async function runMigrations(connectionString: string): Promise<void> {
-  const migrationsFolder = resolveMigrationsFolder();
-  // A migration may rewrite a large table, and waits for the locks it needs
-  // however long: no timeout the database or role sets applies to it.
+export async function runMigrations(
+  connectionString: string,
+  authorizeStopped?: (tx: postgres.TransactionSql, pending: number) => Promise<void>,
+): Promise<void> {
+  const files = migrations();
   const client = postgres(connectionString, {
     max: MIGRATION_POOL_MAX,
-    connection: { statement_timeout: 0, lock_timeout: 0 },
+    connection: { statement_timeout: 0, lock_timeout: 10_000 },
   });
-  let locked = false;
   try {
-    // One session owns all bootstrap DDL and the migration-history read. Each
-    // service has its own process; max:1 pins this lock to this migration session.
-    await client`SELECT pg_advisory_lock(hashtext('openconditions'), hashtext('migrations'))`;
-    locked = true;
-    const [postgis] = await client`SELECT 1 FROM pg_extension WHERE extname = 'postgis'`;
-    if (!postgis) throw new Error(POSTGIS_MISSING);
-    const [schemaRow] = await client<{ exists: boolean }[]>`
-      SELECT to_regnamespace('conditions') IS NOT NULL AS exists
-    `;
-    if (!schemaRow?.exists) await client`CREATE SCHEMA conditions`;
-    // Apply Drizzle's migration files directly rather than through
-    // drizzle-orm's PgDialect.migrate(), which unconditionally runs
-    // `CREATE SCHEMA IF NOT EXISTS` and therefore requires CREATE on the
-    // database even when the role already owns `conditions`. What follows
-    // mirrors PgDialect.migrate() of drizzle-orm 0.45 (journal table DDL, the
-    // last-row read, one transaction, `[hash, folderMillis]` rows), so a
-    // database it migrated is recognised; a drizzle-orm upgrade that changes
-    // the journal must change this too.
-    await client`
-      CREATE TABLE IF NOT EXISTS ${client(MIGRATIONS_SCHEMA)}.${client(MIGRATIONS_TABLE)} (
-        id SERIAL PRIMARY KEY,
-        hash text NOT NULL,
-        created_at bigint
-      )
-    `;
-    const [lastMigration] = await client<{ id: number; hash: string; created_at: string }[]>`
-      SELECT id, hash, created_at
-      FROM ${client(MIGRATIONS_SCHEMA)}.${client(MIGRATIONS_TABLE)}
-      ORDER BY created_at DESC
-      LIMIT 1
-    `;
-    const migrations = readMigrationFiles({ migrationsFolder });
     await client.begin(async (tx) => {
-      for (const migration of migrations) {
-        if (!lastMigration || Number(lastMigration.created_at) < migration.folderMillis) {
-          for (const stmt of migration.sql) {
-            await tx.unsafe(stmt);
-          }
-          await tx`
-            INSERT INTO ${tx(MIGRATIONS_SCHEMA)}.${tx(MIGRATIONS_TABLE)} ("hash", "created_at")
-            VALUES (${migration.hash}, ${migration.folderMillis})
-          `;
-        }
+      await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'), hashtext('migrations'))`;
+      const [postgis] = await tx`SELECT 1 FROM pg_extension WHERE extname = 'postgis'`;
+      if (!postgis) throw new Error(POSTGIS_MISSING);
+      const applied = await history(tx, files);
+      if (applied === undefined) throw new Error("unsupported migration history in conditions");
+      if (applied === 0) {
+        if (authorizeStopped) throw new Error("no installed schema to migrate");
+        const [occupied] = await tx`
+          SELECT 1 FROM pg_class WHERE relnamespace = to_regnamespace('conditions')
+           AND relkind IN ('r','p','v','m','f') AND relname <> '__drizzle_migrations'
+          UNION ALL SELECT 1 FROM pg_proc WHERE pronamespace = to_regnamespace('conditions')
+          LIMIT 1`;
+        if (occupied)
+          throw new Error(
+            "cannot initialize a nonempty conditions schema without migration history",
+          );
+        const [schema] = await tx`SELECT to_regnamespace('conditions') IS NOT NULL AS found`;
+        // CREATE SCHEMA IF NOT EXISTS still needs CREATE on the database.
+        if (!schema?.found) await tx`CREATE SCHEMA conditions`;
+        await tx`
+          CREATE TABLE IF NOT EXISTS conditions.__drizzle_migrations (
+            id serial PRIMARY KEY, hash text NOT NULL, created_at bigint
+          )`;
+      } else if (authorizeStopped) {
+        await excludeClients(tx);
+        await authorizeStopped(tx, files.length - applied);
+      } else if (applied !== files.length) {
+        throw new Error(
+          "pending migrations: stop and drain all clients, then run instance setup migrate",
+        );
+      }
+      for (const migration of files.slice(applied)) {
+        for (const stmt of migration.sql) await tx.unsafe(stmt);
+        await tx`
+          INSERT INTO conditions.__drizzle_migrations (hash, created_at)
+          VALUES (${migration.hash}, ${migration.folderMillis})`;
+      }
+      if (authorizeStopped) {
+        await tx`SELECT conditions.grant_consumer_roles()`;
+        await requireDrain(tx);
       }
     });
-    // The grants run after the migration has committed, in a statement of
-    // their own. Once an incremental migration adds a table a consumer uses,
-    // a consumer that starts in between can see the new version, pass its
-    // schema wait and get "permission denied" on the new table until this
-    // call lands a moment later. That is acceptable: the window lasts one
-    // function call under the migration lock, and a refused query fails one
-    // request, one sweep run or one start (which the restart policy repeats)
-    // rather than writing anything wrong; the next attempt succeeds. A
-    // migration that must close it re-creates conditions.grant_consumer_roles()
-    // with the new table and calls it in the same file, which the custom
-    // migration's statement-kind test must then allow.
-    await grantConsumerRoles(client);
+    if (!authorizeStopped) await grantConsumerRoles(client);
   } finally {
-    try {
-      if (locked) {
-        await client`SELECT pg_advisory_unlock(hashtext('openconditions'), hashtext('migrations'))`;
-      }
-    } finally {
-      await client.end();
-    }
+    await client.end();
   }
 }
 
