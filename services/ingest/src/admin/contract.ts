@@ -504,7 +504,9 @@ export const statusSchema = describes<ShownStatus>()(
     restricted: revision.describe(
       "The revision that took a use of data away last. Whoever keeps answers drops them when it moves",
     ),
-    release: knownRelease.extend({ pinned: z.boolean() }).optional(),
+    release: knownRelease
+      .extend({ pinned: z.boolean(), packages: z.record(z.string(), digest).optional() })
+      .optional(),
     unreadable: z.string().optional(),
     previous: knownRelease.optional(),
     staged: knownRelease.optional(),

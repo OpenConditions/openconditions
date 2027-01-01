@@ -1,5 +1,6 @@
 import type { FeedBlock, IngestRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { familyImporters } from "../acquisition/selection.js";
 import type { Approval } from "../acquisition/stored.js";
 import type { FeedProblem, ProcessHolder, RoleReport } from "../authority/lease.js";
 import type { CredentialGap } from "../credentials/source.js";
@@ -76,7 +77,11 @@ export interface InstanceStatus {
   revision: number;
   /** The one that took a use of data away last. Whoever keeps answers drops them when it moves. */
   restricted: number;
-  release?: KnownRelease & { pinned: boolean };
+  release?: KnownRelease & {
+    pinned: boolean;
+    /** Exact package versions by family, absent if this Core cannot read the manifest. */
+    packages?: Record<string, string>;
+  };
   /** Why the installed release cannot be read by this version of the service. */
   unreadable?: string;
   /** What a rollback goes back to. */
@@ -181,7 +186,17 @@ export async function readInstanceStatus(
     instance: ctx.instanceId,
     revision: revision.revision,
     restricted: revision.restrictedRevision,
-    ...(installed ? { release: { ...installed, pinned: configuration.pinned } } : {}),
+    ...(installed
+      ? {
+          release: {
+            ...installed,
+            pinned: configuration.pinned,
+            ...(basis.installed
+              ? { packages: Object.fromEntries(familyImporters(basis.installed.release.manifest)) }
+              : {}),
+          },
+        }
+      : {}),
     ...(basis.unreadable === undefined ? {} : { unreadable: basis.unreadable }),
     ...(previous ? { previous } : {}),
     ...(staged ? { staged } : {}),
