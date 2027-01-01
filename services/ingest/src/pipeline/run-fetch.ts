@@ -14,8 +14,8 @@ import {
   holdPages,
   holdPayload,
 } from "@openconditions/ingest-framework";
-import { answerKeys } from "../acquisition/execution.js";
-import { beginTransfer, type Spent } from "../authority/spent.js";
+import { answerKeys, pollKey } from "../acquisition/execution.js";
+import { beginTransfer, type EndpointAnswers, type Spent } from "../authority/spent.js";
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
@@ -31,6 +31,7 @@ import {
   fetchOrder,
   guardedFeedFetch,
   holdAll,
+  keepsAnswers,
   liveRoles,
   partRoles,
   type RawCaptureTarget,
@@ -97,18 +98,8 @@ const evidenceOf = (payloads: readonly PayloadDigest[]) =>
 
 export type FetchRolesOutcome = { status: "done"; result: RunResult } | FetchedRoles;
 
-function retainedInputs(
-  src: CatalogFeed,
-  slot: SlotDescriptor,
-  roles: RoleState | undefined,
-  polledAt: number,
-) {
-  const keptRoles =
-    roles !== undefined &&
-    src.rawRetention !== "none" &&
-    (dataRoles(src).length > 1 || slot.reparseUnchanged === true)
-      ? roles
-      : undefined;
+function retainedInputs(src: CatalogFeed, roles: RoleState | undefined, polledAt: number) {
+  const keptRoles = roles !== undefined && keepsAnswers(src) ? roles : undefined;
   // A payload older than its endpoint allows is not held at all: the role
   // that needs it to stand in has failed with nothing to show.
   const outlived = (role: string) => {
@@ -123,18 +114,25 @@ function retainedInputs(
     if (!outlived(role)) return true;
     delete keptRoles.payloads[role];
     delete keptRoles.urls[role];
+    // It is missing from here on, and asked for again like any lost answer.
+    delete keptRoles.lastFetchedAt[role];
     return false;
   };
 
   return { keptRoles, holdsPayload };
 }
 
-const MISSING = "no retained answer available until the next permitted poll";
-const TRIAL_WAITS = "Storage qualification waits for the next permitted poll";
+const from = (at: number | undefined) =>
+  at === undefined ? "" : `, from ${new Date(at).toISOString()}`;
+const missing = (at: number | undefined) =>
+  `no retained answer available until the next permitted poll${from(at)}`;
+const trialWaits = (at: number | undefined) =>
+  `Storage qualification waits for the next permitted poll${from(at)}`;
 
 /**
  * Check the candidate after takeover, before reserving a trial or making any
  * requests. A spent trial is not repeated, so it waits for a poll that can qualify.
+ * Names what a poll waits for, and of several inputs the one that comes last.
  */
 export function waitingForInput(
   src: CatalogFeed,
@@ -143,13 +141,20 @@ export function waitingForInput(
   due: readonly string[],
   polledAt: number,
   trial: boolean,
+  askedFrom: Readonly<Record<string, number>> = {},
 ): string | undefined {
-  const { holdsPayload } = retainedInputs(src, slot, roles, polledAt);
+  const { holdsPayload } = retainedInputs(src, roles, polledAt);
+  let wait: { at: number; why: string } | undefined;
+  const waits = (role: string, why: (at: number | undefined) => string) => {
+    const at = askedFrom[role];
+    if (wait === undefined || (at ?? 0) > wait.at)
+      wait = { at: at ?? 0, why: `${role}: ${why(at)}` };
+  };
   for (const role of dataRoles(src)) {
     if (due.includes(role)) continue;
     if (holdsPayload(role)) {
       if (trial && roles?.incomplete[role] !== undefined)
-        return `${role}: the retained answer is incomplete. ${TRIAL_WAITS}`;
+        waits(role, (at) => `the retained answer is incomplete. ${trialWaits(at)}`);
       continue;
     }
     // Missing optional data warns on an ordinary poll, but that same warning
@@ -159,12 +164,13 @@ export function waitingForInput(
       slot.roles[role]?.required !== false ||
       due.some((name) => src.endpoints[name]?.each?.role === role)
     )
-      return `${role}: ${MISSING}`;
+      waits(role, missing);
   }
+  if (wait !== undefined) return wait.why;
   const confirming = confirmingRoles(src);
-  return trial && !confirming.some((role) => due.includes(role))
-    ? `${confirming.join(", ")}: not due yet. ${TRIAL_WAITS}`
-    : undefined;
+  if (!trial || confirming.some((role) => due.includes(role))) return undefined;
+  const next = Math.min(...confirming.map((role) => askedFrom[role] ?? Infinity));
+  return `${confirming.join(", ")}: not due yet. ${trialWaits(next < Infinity ? next : undefined)}`;
 }
 
 /** The roles whose answers say that what the sweep ended still stands. */
@@ -212,9 +218,10 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   /** An unchanged answer was last read another way than now: the held payloads are decoded again. */
   let unread = false;
   const awaited = sweptRoles(src, input.swept ?? {});
-  const { keptRoles, holdsPayload } = retainedInputs(src, slot, deps.roles, Date.parse(attemptAt));
+  const { keptRoles, holdsPayload } = retainedInputs(src, deps.roles, Date.parse(attemptAt));
   // A due role that failed while its latest payload is held: the poll goes on
-  // with that payload, and the role stays due for the next tick.
+  // with that payload, and the role is due again at the next tick or soon after
+  // (`nextRequests`), however long its interval is.
   const warnings: string[] = [];
   /** Why this poll's answers may not hold every record there is, by role; its status says so too. */
   const incomplete: Record<string, string> = {};
@@ -347,12 +354,18 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const failed = new Map<string, unknown>();
   /** The roles the network answered this poll, fetched or not modified. */
   const renewed = new Set<string>();
+  const answers: EndpointAnswers = {
+    keys: [],
+    ...(slot.messageWindow ? { inParts: true as const } : {}),
+  };
+  if (deps.scheduled && input.spent) input.spent.answers = answers;
 
   try {
     if (deps.scheduled) {
       // Required inputs were checked before acquisition. Note any missing optional parts.
       for (const role of dataRoles(src)) {
-        if (!due.includes(role) && !holdsPayload(role)) leftOut(role, MISSING);
+        if (!due.includes(role) && !holdsPayload(role))
+          leftOut(role, missing(deps.askedFrom?.[role]));
       }
     }
     for (const role of fetchOrder(src, due)) {
@@ -590,6 +603,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         }
       }
       renewed.add(role);
+      answers.keys.push(pollKey(src, role));
     }
 
     for (const [role, error] of failed) {

@@ -10,7 +10,7 @@ import type { InstanceContext } from "../instance/basis.js";
 import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
-import { lastRequests } from "../pipeline/poll-schedule.js";
+import { discardReplaced, lastRequests } from "../pipeline/poll-schedule.js";
 import { createRoleState, rolesDue } from "../pipeline/run-types.js";
 import { databaseMarker, holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
 import { archiveReadiness } from "../setup/recovery.js";
@@ -133,7 +133,7 @@ describe("a database that was restored from a backup", () => {
     const roles = ["main", "status", "tariffs"];
     await t.sql`
       INSERT INTO conditions.provider_account (key, opened_at, accepted_attempt_id)
-      SELECT unnest(${roles.map((role) => pollKey(irve, role))}::text[]), now() - interval '1 hour', 7`;
+      SELECT unnest(${roles.map((role) => pollKey(irve, role))}::text[]), now() - interval '20 minutes', 7`;
     await t.sql`INSERT INTO conditions.provider_account (key, opened_at, requests)
       VALUES ('daily source other', now(), 5)`;
     const restored = await backup();
@@ -154,14 +154,19 @@ describe("a database that was restored from a backup", () => {
     expect(
       recovery!.products.find((p) => p.product === "charging/charging")?.waiting,
     ).toContainEqual({ id: IRVE, why: expect.stringContaining(window!.at.toISOString()) });
-    // The starts a backup knows are not the last ones: a cold process asks for everything
-    // it lacks, as a new installation does. What was spent of a limit stays spent.
+    // A cold process asks for everything it lacks within the hour. An answer of after the
+    // backup is none of this database's. What was spent of a limit stays spent.
     const now = new Date().toISOString();
     const last = await restored.sql.begin((tx) => lastRequests(tx, irve, now));
-    expect(last).toEqual({ requested: {}, accepted: {} });
-    expect(rolesDue(irve, createRoleState(), Date.parse(now), undefined, last.requested)).toEqual(
-      roles,
-    );
+    const dueIn = (minutes: number) =>
+      rolesDue(irve, createRoleState(), Date.parse(now) + minutes * 60_000, undefined, last);
+    expect(dueIn(30)).toEqual(["status"]);
+    expect(dueIn(41)).toEqual(roles);
+    const later = createRoleState();
+    later.acceptedRevision = { main: 9, tariffs: 7 };
+    later.lastFetchedAt = { main: Date.parse(now), tariffs: Date.parse(now) };
+    discardReplaced(irve, later, last.accepted, undefined);
+    expect(Object.keys(later.lastFetchedAt)).toEqual(["tariffs"]);
     expect(
       await restored.sql`SELECT requests FROM conditions.provider_account WHERE key = 'daily source other'`,
     ).toEqual([{ requests: 5 }]);

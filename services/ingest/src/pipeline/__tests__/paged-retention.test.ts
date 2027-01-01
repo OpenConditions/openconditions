@@ -189,7 +189,7 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   });
   expect(roles.payloads.changes).toBe(changes);
   const spent = { status: start + 60 * 60_000, changes: start + 60 * 60_000 };
-  const due = rolesDue(src, roles, start + 65 * 60_000, undefined, spent);
+  const due = rolesDue(src, roles, start + 65 * 60_000, undefined, { requested: spent });
   expect(due).toEqual(["changes"]);
   discardReplaced(src, roles, { status: 1, changes: 2 }, fetchState);
   await run(65, due, ["b"]);

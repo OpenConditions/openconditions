@@ -6,7 +6,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
-import { readAs, readBy, scheduleKey } from "../acquisition/execution.js";
+import { pollKey, readAs, readBy, scheduleKey } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { readApprovals } from "../acquisition/stored.js";
 import { NOTHING_PUBLISHED, WorkSuperseded } from "../authority/permit.js";
@@ -419,15 +419,15 @@ it("waits through a cold worker move and restart, then qualifies without another
   moved.job.stop();
 
   const restarted = await worker(feed, "heavy");
-  for (const seconds of [3600, 23 * 3600]) {
+  for (const seconds of [1200, 3000]) {
     expect(await restarted.tick(seconds)).toMatchObject({ outcome: "held" });
     expect(restarted.calls).toEqual([]);
     expect(await qualification()).toEqual(before);
   }
-  expect(await restarted.tick(86_400)).toMatchObject({ outcome: "changed" });
+  expect(await restarted.tick(3600)).toMatchObject({ outcome: "changed" });
   expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
   expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy" });
-  expect(await restarted.tick(87_000)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(await restarted.tick(4200)).toMatchObject({ outcome: "validated_unchanged" });
   expect(restarted.calls.slice(3)).toEqual(['status "status"']);
 }, 60_000);
 
@@ -480,18 +480,20 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
     expect(refreshed.transfers.byRole[name]!.key).not.toBe(part.key);
 }, 60_000);
 
-it("keeps the moved trial until the optional tariff file is due, even across a restart", async () => {
+it("keeps the moved trial until the optional tariff file may be asked for, even across a restart", async () => {
   const slower = permitAcquisition(
     withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { tariffs: 2 * day } }),
   );
   const primary = await worker(slower, "primary");
   expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
   primary.job.retire("delegated");
+  await db.sql`UPDATE conditions.provider_account SET opened_at=${at(2400)}
+    WHERE key=${pollKey(slower, "tariffs")}`;
   const before = await claim();
   const moved = await worker(slower, "heavy");
-  expect(await moved.tick(day)).toMatchObject({
+  expect(await moved.tick(3600)).toMatchObject({
     outcome: "held",
-    error: expect.stringMatching(/tariffs: no retained answer/),
+    error: `tariffs: no retained answer available until the next permitted poll, from ${at(6000)}`,
   });
   expect(moved.calls).toEqual([]);
   expect(moved.job.waitsForRoom).toBe(false);
@@ -499,17 +501,17 @@ it("keeps the moved trial until the optional tariff file is due, even across a r
   moved.job.stop();
 
   const restarted = await worker(slower, "heavy");
-  expect(await restarted.tick(2 * day - 600)).toMatchObject({ outcome: "held" });
+  expect(await restarted.tick(5400)).toMatchObject({ outcome: "held" });
   expect(restarted.calls).toEqual([]);
   expect(await claim()).toEqual(before);
-  expect(await restarted.tick(2 * day)).toMatchObject({ outcome: "changed" });
+  expect(await restarted.tick(6000)).toMatchObject({ outcome: "changed" });
   expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
   expect(restarted.states).toEqual(["running", "running", "running"]);
   expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy", generation: 2 });
   expect(
     await db.sql`SELECT 1 FROM conditions.offer WHERE source_id=${feed.id} AND tombstoned_at IS NULL`,
   ).toHaveLength(1);
-  expect(await restarted.tick(2 * day + 600)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(await restarted.tick(6600)).toMatchObject({ outcome: "validated_unchanged" });
   expect(restarted.calls.slice(3)).toEqual(['status "status"']);
 }, 60_000);
 
@@ -520,8 +522,9 @@ it("keeps polling status when a qualified worker loses the optional tariff file"
   const restarted = await worker(feed, "primary", { failTariffs: true });
   expect(await restarted.tick(86_400)).toMatchObject({ outcome: "changed" });
   expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
+  // It is tried again soon, and the live states do not wait for it.
   expect(await restarted.tick(87_000)).toMatchObject({ outcome: "validated_unchanged" });
-  expect(restarted.calls.slice(3)).toEqual(['status "status"']);
+  expect(restarted.calls.slice(3)).toEqual(['status "status"', "tariffs"]);
   expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
 }, 60_000);
 
@@ -557,13 +560,16 @@ it.each([
       ...(warm ? { memory, fetchState: next.fetchState } : {}),
       changed,
     });
-    expect(await restarted.tick(2 * day - 600)).toMatchObject({
-      outcome: "held",
-      error: expect.stringMatching(/^status: /),
-    });
-    expect(restarted.calls).toEqual([]);
-    expect(await claim()).toEqual(before.claim);
-    expect(await restarted.tick(2 * day)).toMatchObject({ outcome: "changed" });
+    if (warm) {
+      expect(await restarted.tick(2 * day - 600)).toMatchObject({
+        outcome: "held",
+        error: `status: not due yet. Storage qualification waits for the next permitted poll, from ${at(2 * day)}`,
+      });
+      expect(restarted.calls).toEqual([]);
+      expect(await claim()).toEqual(before.claim);
+    }
+    // Without any of its answers it asks for live status as well, and has its trial at once.
+    expect(await restarted.tick(warm ? 2 * day : day + 600)).toMatchObject({ outcome: "changed" });
     expect(restarted.calls).toEqual(
       warm
         ? ['main "main"', 'status "status"', 'tariffs "tariffs"']

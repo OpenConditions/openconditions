@@ -14,6 +14,7 @@ import { createRoleState, dataRoles, pollTickSec } from "../pipeline/run.js";
 import {
   acceptedAnswer,
   acceptedRoles,
+  nextRequests,
   returnToAccepted,
   rolesDue,
   statingRoles,
@@ -185,17 +186,18 @@ describe("polls after losing the process's answers", () => {
   it("distinguishes a new reservation from a published answer even at identical start times", async () => {
     const feed = bulk.find((f) => f.id === "fr-irve-charging")!;
     const now = new Date(T0 + 1);
-    const { requested, accepted } = await lastRequests(
+    const { requested, accepted, unanswered } = await lastRequests(
       (async () => [
-        { key: pollKey(feed, "main"), opened_at: now, accepted_attempt_id: "8" },
-        { key: pollKey(feed, "tariffs"), opened_at: now, accepted_attempt_id: "7" },
-        { key: pollKey(feed, "status"), opened_at: now, accepted_attempt_id: null },
+        { key: pollKey(feed, "main"), opened_at: now, accepted_attempt_id: "8", failures: 0 },
+        { key: pollKey(feed, "tariffs"), opened_at: now, accepted_attempt_id: "7", failures: 2 },
+        { key: pollKey(feed, "status"), opened_at: now, accepted_attempt_id: null, failures: 1 },
       ]) as never,
       feed,
       now.toISOString(),
     );
     expect(requested).toEqual({ main: T0 + 1, tariffs: T0 + 1, status: T0 + 1 });
     expect(accepted).toEqual({ main: 8, tariffs: 7 });
+    expect(unanswered).toEqual({ tariffs: 2, status: 1 });
     const roles = createRoleState();
     roles.payloads = { main: [], tariffs: [] };
     roles.lastFetchedAt = { main: T0, tariffs: T0 };
@@ -217,37 +219,82 @@ describe("polls after losing the process's answers", () => {
   });
 
   it.each([
-    ["ca-bc-drivebc-cameras", 3600, []],
+    ["ca-bc-drivebc-cameras", 1800, []],
     ["fr-irve-charging", 600, ["status"]],
     ["eu-meteoalarm-alerts", 120, ["alerts"]],
-  ] as const)(
-    "keeps the publisher intervals of %s without claiming that it answered",
-    (id, tick, live) => {
-      const feed = bulk.find((f) => f.id === id)!;
+  ] as const)("asks %s within the hour for what was lost, and not sooner", (id, tick, live) => {
+    const feed = bulk.find((f) => f.id === id)!;
+    const asked = Object.fromEntries(dataRoles(feed).map((role) => [role, T0]));
+    const roles = createRoleState();
+    const due = (seconds: number) =>
+      rolesDue(feed, roles, T0 + seconds * 1000, undefined, { requested: asked });
+    expect(due(tick)).toEqual(live);
+    expect(due(3600 - 60)).toEqual(live);
+    expect(due(3600)).toEqual(dataRoles(feed));
+    // Nothing of it counts as an answer.
+    expect(roles.lastFetchedAt).toEqual({});
+    // One that this process was answered keeps its own interval.
+    for (const role of dataRoles(feed)) roles.lastFetchedAt[role] = T0;
+    const slow = dataRoles(feed).filter((role) => feed.endpoints[role]!.cadenceSec > 3600);
+    expect(slow.length).toBeGreaterThan(0);
+    expect(due(3600).filter((role) => slow.includes(role))).toEqual([]);
+  });
+
+  it("never waits longer for a lost answer than an hour or the endpoint's own interval", () => {
+    for (const feed of bulk) {
       const asked = Object.fromEntries(dataRoles(feed).map((role) => [role, T0]));
+      const next = nextRequests(feed, createRoleState(), { requested: asked });
+      for (const role of dataRoles(feed)) {
+        const wait = (next[role]! - T0) / 1000;
+        expect(wait, `${feed.id} ${role}`).toBe(Math.min(feed.endpoints[role]!.cadenceSec, 3600));
+      }
+      // A daily limit that is used up wins over both.
+      const midnight = T0 + 86_400_000;
+      const spent = { requested: asked, spentUntil: midnight };
+      const later = Object.values(nextRequests(feed, createRoleState(), spent));
+      expect(new Set(later), feed.id).toEqual(new Set([midnight]));
+    }
+  });
+
+  it("asks again soon after a request nothing was accepted from, and later each time, up to an hour", () => {
+    for (const feed of bulk) {
+      const requested = Object.fromEntries(dataRoles(feed).map((role) => [role, T0]));
       const roles = createRoleState();
-      expect(rolesDue(feed, roles, T0 + tick * 1000, undefined, asked)).toEqual(live);
-      const longest = Math.max(...dataRoles(feed).map((role) => feed.endpoints[role]!.cadenceSec));
-      expect(rolesDue(feed, roles, T0 + longest * 1000, undefined, asked)).toEqual(dataRoles(feed));
-      expect(roles.lastFetchedAt).toEqual({});
-    },
-  );
+      // An older answer that is still in use makes no difference.
+      for (const role of dataRoles(feed)) roles.lastFetchedAt[role] = T0 - 1000;
+      const waits = (failures: number, known = roles) => {
+        const unanswered = Object.fromEntries(dataRoles(feed).map((role) => [role, failures]));
+        const next = nextRequests(feed, known, { requested, unanswered });
+        return dataRoles(feed).map((role) => (next[role]! - T0) / 1000);
+      };
+      const intervals = dataRoles(feed).map((role) => feed.endpoints[role]!.cadenceSec);
+      const tick = pollTickSec(feed.cadenceSec);
+      for (const [failures, delay] of [
+        [1, tick],
+        [2, tick * 2],
+        [3, tick * 4],
+        [40, 3600],
+      ] as const) {
+        const most = intervals.map((sec) => Math.min(sec, delay, 3600));
+        expect(waits(failures), `${feed.id} ${failures}`).toEqual(most);
+        expect(waits(failures, createRoleState()), `${feed.id} ${failures}`).toEqual(most);
+      }
+      expect(waits(0), feed.id).toEqual(intervals);
+    }
+  });
 
   it("uses the current intervals for compatible requests and waits for every role where retention is forbidden", () => {
     const feed = bulk.find((f) => f.id === "fr-irve-charging")!;
     const asked = { main: T0, status: T0, tariffs: T0 };
     const after = withSettings(feed, { ...DEFAULTS, cadence: { main: 2 * 86400 } });
     const roles = createRoleState();
-    roles.lastFetchedAt["status"] = T0 + 86400_000;
-    expect(rolesDue(after, roles, T0 + 86400_000, undefined, asked)).toEqual(["tariffs"]);
-    expect(
-      rolesDue(
-        { ...after, rawRetention: "none" },
-        createRoleState(),
-        T0 + 86400_000,
-        undefined,
-        asked,
-      ),
-    ).toEqual([]);
+    Object.assign(roles.lastFetchedAt, { main: T0, tariffs: T0, status: T0 + 86400_000 });
+    const due = (of: CatalogFeed, known: typeof roles, now: number) =>
+      rolesDue(of, known, now, undefined, { requested: asked });
+    expect(due(after, roles, T0 + 86400_000)).toEqual(["tariffs"]);
+    const strict = { ...after, rawRetention: "none" as const };
+    const cold = createRoleState();
+    expect(due(strict, cold, T0 + 600_000)).toEqual([]);
+    expect(due(strict, cold, T0 + 3600_000)).toEqual(dataRoles(feed));
   });
 });

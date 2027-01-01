@@ -140,16 +140,22 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
   it("lets them lapse when one of the two stops", async () => {
     const w = await worker();
     await w.tick(0);
-    for (const day of [1, 2]) {
-      w.says.repeated = true;
-      await w.later(day * DAY);
-      expect(await w.later(day * DAY + 5)).toMatchObject({ outcome: "partial" });
-    }
+    w.says.repeated = true;
+    expect((await w.later(DAY)).error).toBeUndefined();
+    expect(w.asked).not.toContain("associations");
+    expect(await w.later(DAY + 5)).toMatchObject({ outcome: "partial" });
+    // It is still due when the others are, and their answers are not accepted beside it.
+    expect(await w.later(2 * DAY)).toMatchObject({ outcome: "partial" });
+    expect(w.asked).toEqual(expect.arrayContaining(["main", "tariffs", "associations"]));
+    // They are asked again at once, and it waits longer after its second failure.
+    expect(await w.later(2 * DAY + 5)).toMatchObject({ outcome: "changed" });
+    expect(w.asked).toEqual(expect.arrayContaining(["main", "tariffs"]));
+    expect(w.asked).not.toContain("associations");
     expect((await standing(db.sql, feed.id)).offers).toBe(LATE - 5);
     await age(db.sql, feed.id, LATE);
     const { offers, records } = await standing(db.sql, feed.id);
     expect(offers).toBe(-5);
-    expect(records).toBe(2 * DAY - 5);
+    expect(records).toBe(2 * DAY);
     expect(await shown(feed.id, "offers")).toEqual([]);
     expect(await shown(feed.id, "features")).not.toEqual([]);
   }, 120_000);
@@ -159,13 +165,20 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
     async (failure) => {
       const w = await worker();
       await w.tick(0);
+      /** How long after the others the associations answer from here on. */
+      let late = 5;
       if (failure === "a withheld live list") {
-        // The tariffs came with it, and go with it.
+        // The tariffs came with it, and go with it: also when they are asked again at once.
         w.says.shrunk = true;
-        expect(await w.later(DAY)).toMatchObject({ outcome: "partial", withheld: 4 });
+        for (const minute of [DAY, DAY + 5]) {
+          expect(await w.later(minute)).toMatchObject({ outcome: "partial", withheld: 4 });
+          expect(w.asked).toContain("tariffs");
+        }
         w.says.shrunk = false;
-        expect((await w.later(DAY + 5)).error).toBeUndefined();
+        late = 10;
+        expect((await w.later(DAY + late)).error).toBeUndefined();
         expect(w.asked).toContain("associations");
+        expect(w.asked).not.toContain("tariffs");
       } else {
         expect((await w.later(DAY)).error).toBeUndefined();
         if (failure === "a rejected association") {
@@ -185,10 +198,10 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
         }
       }
       // One of the two is a day old and the other was never accepted since.
-      expect((await standing(db.sql, feed.id)).offers).toBe(DAY + LATE - 5);
-      for (const minute of [2 * DAY, 2 * DAY + 5])
+      expect((await standing(db.sql, feed.id)).offers).toBe(DAY + LATE - late);
+      for (const minute of [2 * DAY, 2 * DAY + late])
         expect((await w.later(minute)).error).toBeUndefined();
-      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY + LATE - 5);
+      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY + LATE - late);
     },
     120_000,
   );

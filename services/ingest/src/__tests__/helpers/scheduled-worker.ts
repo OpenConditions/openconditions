@@ -20,7 +20,7 @@ import type { PermittedFeed } from "../../acquisition/permit.js";
 import type { StorageGuard } from "../../capacity/guard.js";
 import { FeedJob } from "../../feed-job.js";
 import { FeedStatusStore } from "../../feed-status.js";
-import { type RunResult, runSource } from "../../pipeline/run.js";
+import { type RunDeps, type RunResult, runSource } from "../../pipeline/run.js";
 import { testAuthority } from "./authority.js";
 
 const model = { registry: productionRegistry(), instanceId: "test.local" };
@@ -33,9 +33,11 @@ export async function scheduledWorker(
     /** Answers a request for a role at the worker's clock, which it may move on. */
     answer: (
       role: string,
-      request: { etag: string | null; now: number; wait: (ms: number) => void },
+      request: { etag: string | null; now: number; url: URL; wait: (ms: number) => void },
     ) => Response;
     storage?: StorageGuard;
+    /** Throws where there is no room for what a decode writes. */
+    room?: RunDeps["room"];
   },
 ) {
   let now = options.start;
@@ -61,6 +63,7 @@ export async function scheduledWorker(
       authority: await testAuthority(sql),
       fetchState: createFetchState(),
       ...(options.storage ? { storage: options.storage } : {}),
+      ...(options.room ? { room: options.room } : {}),
       now: () => new Date(now).toISOString(),
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
       model,
@@ -72,7 +75,7 @@ export async function scheduledWorker(
         const wait = (ms: number) => {
           now += ms;
         };
-        return options.answer(role, { etag, now, wait });
+        return options.answer(role, { etag, now, url, wait });
       }) as typeof fetch,
     },
     runSource: async (source, deps) => {

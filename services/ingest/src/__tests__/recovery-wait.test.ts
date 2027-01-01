@@ -16,7 +16,7 @@ const transportSec = (feed: CatalogFeed) =>
   ) + 120;
 
 describe("how long a feed is left alone after a restore", () => {
-  it("is never more than its shortest interval without a declared limit, over the whole catalogue", () => {
+  it("is never more than an hour or its shortest interval without a declared limit, over the whole catalogue", () => {
     let slow = 0;
     for (const feed of ALL) {
       const { seconds, nextDay } = waitAfterRestore(feed, {});
@@ -31,7 +31,9 @@ describe("how long a feed is left alone after a restore", () => {
         expect(seconds, feed.id).toBeGreaterThanOrEqual(86_400);
         continue;
       }
-      expect(seconds, feed.id).toBe(Math.max(transportSec(feed), polled ? shortest : 0));
+      expect(seconds, feed.id).toBe(
+        Math.max(transportSec(feed), polled ? Math.min(shortest, 3600) : 0),
+      );
       if (polled && Math.max(...data(feed).map((e) => e.cadenceSec)) > seconds) slow++;
     }
     // Many feeds have an endpoint slower than that, and none of them waits for it.
@@ -50,10 +52,12 @@ describe("how long a feed is left alone after a restore", () => {
     }
   });
 
-  it("keeps an interval the operator lengthened", () => {
+  it("keeps an interval the operator lengthened, up to an hour", () => {
     const feed = repoFeed("fr-irve-charging");
-    const slower = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 7200 } });
+    const slower = (status: number) =>
+      withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status } });
     expect(waitAfterRestore(feed, {}).seconds).toBe(600);
-    expect(waitAfterRestore(slower, {}).seconds).toBe(7200);
+    expect(waitAfterRestore(slower(1800), {}).seconds).toBe(1800);
+    expect(waitAfterRestore(slower(7200), {}).seconds).toBe(3600);
   });
 });

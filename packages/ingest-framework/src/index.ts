@@ -17,7 +17,6 @@ export {
 export * from "./catalog/load.js";
 export * from "./catalog/resolve.js";
 export * from "./catalog/resolvers.js";
-export * from "./catalog/schedule.js";
 export * from "./catalog/templates.js";
 export * from "./catalog/terms.js";
 export * from "./crowd.js";

@@ -60,6 +60,42 @@ export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
   });
 }
 
+type Charged = Pick<WorkPermit, "sourceId" | "publisher">;
+
+/** The limit of each shared account whose allowance a request counts against, by its key. */
+function accountAllowances({ perDay, dailyByAccount, accounts }: Charged["publisher"]) {
+  return accounts.flatMap((account): [string, number][] => {
+    const limit = dailyByAccount?.[account] ?? perDay;
+    return limit === undefined ? [] : [[`daily account ${account}`, limit]];
+  });
+}
+
+const sourceAllowance = (sourceId: string, perDay: number): [string, number] => [
+  `daily source ${sourceId}`,
+  perDay,
+];
+
+/** The milliseconds until a daily allowance of a scheduled source that is used up renews; 0 while none is. */
+export async function spentForMs(
+  tx: postgres.TransactionSql,
+  { sourceId, publisher }: Charged,
+): Promise<number> {
+  const { perDay } = publisher;
+  const limits = [
+    ...(perDay === undefined ? [] : [sourceAllowance(sourceId, perDay)]),
+    ...accountAllowances(publisher),
+  ];
+  if (limits.length === 0) return 0;
+  const day = tx`date_trunc('day', statement_timestamp(), 'UTC')`;
+  const [row] = await tx<{ ms: number }[]>`
+    SELECT extract(epoch FROM ${day} + interval '24 hours' - statement_timestamp())::float8 * 1000 AS ms
+     WHERE EXISTS (SELECT 1 FROM conditions.provider_account a
+       JOIN unnest(${limits.map(([key]) => key)}::text[], ${limits.map(([, most]) => most)}::int[])
+         AS l(key, most) ON l.key = a.key
+      WHERE a.opened_at >= ${day} AND a.requests >= l.most)`;
+  return row?.ms ?? 0;
+}
+
 /**
  * Debit every applicable UTC allowance in the dispatch transaction. A cell
  * already paid its source in the claim or the page gate. Its shared accounts
@@ -71,16 +107,12 @@ export async function chargeDaily(
   marginMs: number,
   cellDay?: string | null,
 ): Promise<void> {
-  const { perDay, dailyByAccount, accounts } = publisher;
+  const { perDay, dailyByAccount } = publisher;
   if (perDay === undefined && !dailyByAccount) return;
-  const charges = new Map<string, number>();
+  const charges = new Map(accountAllowances(publisher));
   if (perDay !== undefined) {
     if (purpose === "cell") await checkCellDay(tx, sourceId, perDay, marginMs, cellDay);
-    else charges.set(`daily source ${sourceId}`, perDay);
-  }
-  for (const account of accounts) {
-    const limit = dailyByAccount?.[account] ?? perDay;
-    if (limit !== undefined) charges.set(`daily account ${account}`, limit);
+    else charges.set(...sourceAllowance(sourceId, perDay));
   }
   if (!charges.size) return;
   // All keys take locks in one order. Refuse a clock rollback into an earlier

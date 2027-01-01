@@ -177,14 +177,17 @@ it("publishes it with the next states where its own poll could not", async () =>
     CREATE TRIGGER refuse_write BEFORE INSERT OR UPDATE ON conditions.feature
       FOR EACH STATEMENT EXECUTE FUNCTION conditions.refuse_write()`);
   expect((await w.tick(2 * DAY + 60)).error).toMatch(/not now/);
+  // Nothing was accepted, so all three are asked again, and that poll fails as well.
+  expect((await w.tick(2 * DAY + 70)).error).toMatch(/not now/);
+  expect(w.asked).toEqual(["main?", "status?", "tariffs?"]);
   await db.sql`DROP FUNCTION conditions.refuse_write CASCADE`;
   expect(await stands()).toEqual(NOTHING);
   expect((await standing(db.sql, feed.id)).records).toBe(held.records);
   expect(await marks()).toEqual({ records: true, offers: true });
 
-  // The catalogue is not asked for again for a day.
+  // The catalogue waits twice as long after its second failure. The states do not.
   w.says.version["status"] = 2;
-  expect(await w.tick(2 * DAY + 70)).toMatchObject({ outcome: "changed" });
+  expect(await w.tick(2 * DAY + 80)).toMatchObject({ outcome: "changed" });
   expect(w.asked).toEqual(["status?"]);
   expect(await stands()).toEqual(before);
   expect((await standing(db.sql, feed.id)).records).toBeGreaterThan(DAY);

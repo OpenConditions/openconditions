@@ -13,7 +13,6 @@ import type {
   SkipCounts,
 } from "@openconditions/ingest-framework";
 import {
-  dueRoles,
   guardedFetch,
   guardOptionsFromEnv,
   holdPayload,
@@ -29,6 +28,7 @@ import type { Work } from "../authority/work.js";
 import { NoRoom, type StorageGuard } from "../capacity/guard.js";
 import type { HoldReason } from "../capacity/reservations.js";
 import type { CredentialSource } from "../credentials/source.js";
+import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import type { Compiled } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -182,6 +182,8 @@ export interface RunDeps {
    * parses the others' latest payloads; without it, every data role is due.
    */
   roles?: RoleState;
+  /** Set by the poll itself: from when each data role may be asked ({@link nextRequests}). */
+  askedFrom?: Readonly<Record<string, number>>;
   /** The accounts of publishers whose budget or refusal outlives the process; default the database's. */
   accounts?: ProviderAccounts;
   /** Set by the poll itself for a slot paced by its publisher's cache headers. */
@@ -299,6 +301,14 @@ export function returnToAccepted(roles: RoleState, role: string): void {
     roles.urls[role] = before.urls;
   }
 }
+
+/**
+ * Whether the process keeps the bodies of a feed's answers, since a later poll reads them
+ * again beside another endpoint's. What a feed of one endpoint said is in the database.
+ */
+export const keepsAnswers = (src: CatalogFeed): boolean =>
+  src.rawRetention !== "none" &&
+  (dataRoles(src).length > 1 || slotOf(src).reparseUnchanged === true);
 
 /** A feed's memory as its polls accepted it, for a process that starts from it. */
 export function acceptedRoles(roles: RoleState): RoleState {
@@ -504,32 +514,81 @@ const TICK_JITTER_MS = 10_000;
 export const tickAllowanceMs = (src: CatalogFeed) =>
   Math.min(pollTickSec(src.cadenceSec) * 500, TICK_JITTER_MS);
 
+/** The longest an endpoint is left alone while an answer of it is missing. */
+const LOST_ANSWER_SEC = 3600;
+
+/**
+ * The seconds from one request of an endpoint to its next. An interval is spent by an
+ * answer that was accepted, and while the process has it. One that was lost with a process,
+ * its volume or its worker is asked for again after an hour at most, or a feed would wait a
+ * month for a monthly file. A process that starts over and over asks no more often than that.
+ */
+export const askedAgainSec = (cadenceSec: number, held: boolean): number =>
+  held ? cadenceSec : Math.min(cadenceSec, LOST_ANSWER_SEC);
+
+/**
+ * The same after `failures` requests in a row that nothing was accepted from: refused, cut
+ * short, unreadable, without room, or asked by a process that ended. It is the feed's next
+ * tick at first and doubles from there, also while an older answer is still in use.
+ */
+const triedAgainSec = (src: CatalogFeed, cadenceSec: number, failures: number): number =>
+  Math.min(askedAgainSec(cadenceSec, false), pollTickSec(src.cadenceSec) * 2 ** (failures - 1));
+
+/** What of a feed's requests the database knows, whichever process sent them. */
+export interface RequestsSpent {
+  /** Epoch ms of each role's last request. */
+  requested?: Readonly<Record<string, number>>;
+  /** How many requests of a role nothing was accepted from, since the last that something was. */
+  unanswered?: Readonly<Record<string, number>>;
+  /** When a declared daily limit that is used up renews. */
+  spentUntil?: number;
+}
+
+/** From when each data role may be asked, in epoch ms; one that was never asked has no entry. */
+export function nextRequests(
+  src: CatalogFeed,
+  roles: RoleState,
+  { requested = {}, unanswered = {}, spentUntil = 0 }: RequestsSpent,
+): Record<string, number> {
+  const next: Record<string, number> = {};
+  for (const role of dataRoles(src)) {
+    const answeredAt = roles.lastFetchedAt[role];
+    const failures = unanswered[role] ?? 0;
+    const last = Math.max(answeredAt ?? 0, requested[role] ?? 0);
+    const cadenceSec = src.endpoints[role]?.cadenceSec ?? 0;
+    const wait =
+      failures > 0
+        ? triedAgainSec(src, cadenceSec, failures)
+        : askedAgainSec(cadenceSec, answeredAt !== undefined);
+    if (last > 0) next[role] = last + wait * 1000;
+    // An interval that is over is asked as ever, and refused where nothing is left for today.
+    const early = failures > 0 || answeredAt === undefined;
+    if (early && spentUntil > (next[role] ?? 0)) next[role] = spentUntil;
+  }
+  return next;
+}
+
 /**
  * The data roles due this poll. A cron tick fires a little after its slot, now
  * more and now less, so a role counts as due that much early: the roles on the
  * feed's own cadence are due every tick, and a slower role on the first tick at
- * which its cadence has ended. No setting makes one due sooner.
+ * which its cadence has ended, or sooner where its answer is missing
+ * ({@link nextRequests}). No setting makes one due sooner.
  */
 export function rolesDue(
   src: CatalogFeed,
   roles: RoleState | undefined,
   now: number,
   pacing?: CachePacing,
-  requested: Readonly<Record<string, number>> = {},
+  spent: RequestsSpent = {},
 ): string[] {
   if (!roles) return dataRoles(src);
   // Fetched by a clock that was ahead: the interval counts from now on.
   for (const [role, at] of Object.entries(roles.lastFetchedAt)) {
     if (at > now) roles.lastFetchedAt[role] = now;
   }
-  const early = tickAllowanceMs(src);
-  // A reserved request may never have answered. It delays another request
-  // but says nothing about the age of an answer or what can be published.
-  const last = { ...roles.lastFetchedAt };
-  for (const [role, at] of Object.entries(requested)) {
-    last[role] = Math.max(last[role] ?? at, at);
-  }
-  const due = dueRoles(src, last, now + early);
+  const next = nextRequests(src, roles, spent);
+  const due = dataRoles(src).filter((role) => (next[role] ?? 0) <= now + tickAllowanceMs(src));
   const ready = due.filter(
     (role) => pacing?.ready(src.endpoints[role]?.urls ?? [], Date.now()) !== false,
   );

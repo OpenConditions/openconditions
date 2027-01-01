@@ -49,6 +49,7 @@ import {
   type AttemptStatusState,
   failAttemptStage,
   feedFetch,
+  nextRequests,
   type PollAttempt,
   type PollContext,
   partsAnswered,
@@ -152,8 +153,9 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     deps.roles.answers = {};
   }
   let due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
-  let accepted: Record<string, number> = {};
-  if (due.length === 0) return { count: 0, durationMs: 0, notDue: true };
+  let askedFrom: Record<string, number> = {};
+  // Only the database knows of a scheduled poll which requests nothing was accepted from.
+  if (due.length === 0 && !deps.scheduled) return { count: 0, durationMs: 0, notDue: true };
   const admission = await admit(
     deps.authority,
     (tx, owner, options) =>
@@ -166,8 +168,12 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           async ready() {
             if (!deps.scheduled) return true;
             const last = await lastRequests(tx, src, attemptAt);
-            accepted = last.accepted;
-            due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing, last.requested);
+            if (deps.roles) {
+              // An answer another worker has replaced is no more at hand than a lost one.
+              discardReplaced(src, deps.roles, last.accepted, deps.fetchState);
+              askedFrom = nextRequests(src, deps.roles, last);
+            }
+            due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing, last);
             return due.length > 0;
           },
         },
@@ -184,7 +190,6 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
   }
   const started = Date.now();
   const roles = pollRoles(src, deps.roles);
-  if (roles) discardReplaced(src, roles.candidate, accepted, deps.fetchState);
   let budget: ReturnType<typeof acquisitionBudget> | undefined;
   let space: Awaited<ReturnType<typeof pollSpace>> | undefined;
   try {
@@ -203,6 +208,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
               due,
               Date.parse(attemptAt),
               trial,
+              askedFrom,
             );
             if (wait) throw new InputWait(wait);
           };
@@ -220,6 +226,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
               accounts,
               ...(pacing ? { pacing } : {}),
               ...(roles ? { roles: roles.candidate } : {}),
+              askedFrom,
               ...(budget
                 ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
                 : {}),
@@ -330,7 +337,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
 
 /** Whether what a poll fetched stands for the next one, by how it ended; undefined: it threw. */
 function takesOver(slot: SlotDescriptor, result: RunResult | undefined, paged: boolean): boolean {
-  // Nothing of it was read: it stays due, or a daily feed would lose its day.
+  // Nothing of it was read: it is due again soon (`nextRequests`), or a daily feed would lose its day.
   if (result?.held !== undefined) return false;
   if (slot.atomicCandidate || slot.atomicMeasurements || slot.coherent) {
     return (
@@ -381,9 +388,13 @@ async function acquire(
   if (acquisition?.sharedBudget || (acquisition && slot.messageWindow)) {
     await assertMayKeep(deps.sql, src.id);
   }
-  return session === undefined
-    ? runAttempt(src, deps, attempt, due)
-    : runSession(src, session, scheduledRequests(deps, src, due), attempt, TRUSTED_CHECKS[key]);
+  if (session === undefined) return runAttempt(src, deps, attempt, due);
+  if (deps.scheduled) {
+    // Its plan reads every endpoint it asks as one answer.
+    const keys = due.map((role) => pollKey(src, role));
+    spentBy(attempt.permit).answers = { keys, inParts: true };
+  }
+  return runSession(src, session, scheduledRequests(deps, src, due), attempt, TRUSTED_CHECKS[key]);
 }
 
 /** Refuses a poll that builds on bodies of earlier ones while its source may keep none. */
@@ -558,7 +569,9 @@ async function runAttempt(
     };
     let body: HeldDocument;
     try {
-      const received = beginTransfer(spentBy(attempt.permit), src, "main");
+      const spent = spentBy(attempt.permit);
+      if (deps.scheduled) spent.answers = { keys: [] };
+      const received = beginTransfer(spent, src, "main");
       body = await fetchStreamedBody(
         src,
         bodyStreamFrom(fetchFor("main"), redact),
@@ -566,6 +579,7 @@ async function runAttempt(
         credentials,
       );
       received();
+      spent.answers?.keys.push(pollKey(src, "main"));
       steps.lap("fetch");
     } catch (err) {
       return failStream(err);

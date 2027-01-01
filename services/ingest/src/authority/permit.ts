@@ -14,7 +14,7 @@ import { boundParts, partsAllowed } from "../releases/dependencies.js";
 import { type RoleOwner, roleIsHeld, type WorkAuthority } from "./lease.js";
 import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
 import { pauseOfWork } from "./pause.js";
-import { spentBy, transfersOf } from "./spent.js";
+import { type EndpointAnswers, spentBy, transfersOf } from "./spent.js";
 import { WorkSuperseded } from "./superseded.js";
 
 export { WorkSuperseded };
@@ -60,6 +60,14 @@ interface PublisherLimits {
   perDay?: number | undefined;
   dailyByAccount?: Readonly<Record<string, number>> | undefined;
 }
+
+/** What a feed and its accounts declare of it. */
+export const publisherLimits = (feed: CatalogFeed): WorkPermit["publisher"] => ({
+  accounts: feedAccounts(feed),
+  dailyByAccount: feed.dailyByAccount,
+  perDay: feed.requestLimits?.perDay,
+  perMinute: feed.requestLimits?.perMinute,
+});
 
 /** Why work was not admitted. */
 export type Refusal =
@@ -152,12 +160,10 @@ export function admitWorkIn(
     at,
     build: options.build ?? null,
     hosts: dataHosts(feed),
+    // A cell pays for each request from a quota every process shares.
     publisher: {
-      accounts: feedAccounts(feed),
-      dailyByAccount: feed.dailyByAccount,
-      perDay: feed.requestLimits?.perDay,
-      // A cell pays for each request from a quota every process shares.
-      ...(purpose === "cell" ? {} : { perMinute: feed.requestLimits?.perMinute }),
+      ...publisherLimits(feed),
+      ...(purpose === "cell" ? { perMinute: undefined } : {}),
     },
     schedule: scheduleOf(feed),
     dependencies: boundParts(feed),
@@ -230,12 +236,7 @@ export function admitOperatorIn(
     at,
     build: options.build ?? null,
     hosts: dataHosts(feed),
-    publisher: {
-      accounts: feedAccounts(feed),
-      dailyByAccount: feed.dailyByAccount,
-      perDay: feed.requestLimits?.perDay,
-      perMinute: feed.requestLimits?.perMinute,
-    },
+    publisher: publisherLimits(feed),
     schedule: null,
     async grounds() {
       // A restriction that commits from here on finds the attempt, and one before is seen.
@@ -504,6 +505,22 @@ export async function holdPermit(
   if (stands?.running !== true) throw new WorkSuperseded(permit, "it was closed");
 }
 
+/** The outcomes with which a poll's answers were read, and what they say was stored. */
+const ACCEPTING = ["changed", "validated_unchanged", "complete_empty"];
+
+/** The endpoints whose answers stand with the end a poll came to. */
+function acceptedAnswers(
+  answers: EndpointAnswers | undefined,
+  { outcome, networkValidated, published, acceptedPolls = [] }: AttemptTerminal,
+): string[] {
+  const accepted =
+    ACCEPTING.includes(outcome) ||
+    // The live states failed, and the answers beside them were confirmed without them.
+    (outcome === "failed" && networkValidated) ||
+    (answers?.inParts === true && published);
+  return [...acceptedPolls, ...(accepted ? (answers?.keys ?? []) : [])];
+}
+
 /**
  * What ends every transaction that changes something on behalf of admitted
  * work: commits it only while `permit` stands ({@link holdPermit}), and rolls all
@@ -531,6 +548,12 @@ export async function guardEffects(
     // reservation spent but every previous accepted revision intact.
     await tx`UPDATE conditions.provider_account SET accepted_attempt_id = ${permit.attemptId}
               WHERE key = ANY(${[...terminal.acceptedPolls]}::text[])`;
+  }
+  const answered = acceptedAnswers(spent.answers, terminal);
+  if (answered.length > 0) {
+    // Only now has the interval of these endpoints been spent. Any other is tried again soon.
+    await tx`UPDATE conditions.provider_account SET failures = 0
+              WHERE key = ANY(${answered}::text[]) AND failures > 0`;
   }
   const closed = await tx`
     UPDATE conditions.source_poll_attempt SET

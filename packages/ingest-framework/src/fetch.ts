@@ -134,7 +134,7 @@ function unzipped(result: FetchResult, unzip: NonNullable<FeedEndpoint["unzip"]>
  * a {@link FetchResult}. Buffers are gunzipped transparently when the response
  * bytes start with the gzip magic bytes 0x1f 0x8b. Every request carries the
  * endpoint's `method`, `body` and `headers`, their `${field}`s filled from the
- * feed's credentials. When to call it is the caller's: see `dueRoles`. The
+ * feed's credentials. When to call it is the caller's. The
  * caller passes the guarded fetch without credentials; the feed's authorization
  * is applied here.
  *

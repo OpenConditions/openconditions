@@ -694,7 +694,7 @@ describe("a restore", () => {
     expect((await operations.status()).recovery).toMatchObject({ state: "complete" });
   }, 60_000);
 
-  it("waits out a declared daily limit and a lengthened interval, and says until when and why", async () => {
+  it("waits out a declared daily limit, and an hour of a longer interval, and says until when and why", async () => {
     const irve = "feeds/charging/fr.jsonc";
     const limited = CATALOGUE[irve]!.replace(
       '"tier": "aggregator",',
@@ -725,10 +725,11 @@ describe("a restore", () => {
     const [until] = await sql<{ at: Date }[]>`
       SELECT max(clear_at) AS at FROM conditions.dispatch_reservation WHERE source_id = ${IRVE}`;
     expect(until!.at).toEqual(said);
-    const [other] = await sql<{ protected: boolean }[]>`
-      SELECT clear_at >= reserved_at + interval '2 hours' AS protected
+    // The operator asks it every two hours. After a loss an hour of that is enough.
+    const [other] = await sql<{ waits: number }[]>`
+      SELECT round(extract(epoch FROM clear_at - reserved_at))::int AS waits
         FROM conditions.dispatch_reservation WHERE source_id = ${KEYED_FEED}`;
-    expect(other!.protected).toBe(true);
+    expect(other!.waits).toBe(3600);
     const { plan } = await readRoleView(ctx, "primary");
     const authority = await testAuthority(sql);
     const poll = (id: string) =>

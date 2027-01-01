@@ -27,6 +27,7 @@ import { InvalidChange } from "../instance/configuration.js";
 import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
 import { type ArchiveReadiness, archiveRecovery } from "../pipeline/archive-recovery.js";
 import { JMA_DAILY_BYTES } from "../pipeline/jma-answers.js";
+import { askedAgainSec } from "../pipeline/run-types.js";
 import { type SetupNeeds, stillNeeded } from "./restore.js";
 import { recoveryTrial } from "./trial.js";
 
@@ -41,10 +42,9 @@ const SETTLE_MS = 2 * MINUTE_MS;
 
 /**
  * How long a feed is left alone after a restore. Nothing asked of it before may still be
- * on its way, and nobody knows when it was asked last: that counts for its shortest
- * interval, and until whatever its publisher or an account limits by the day renews. An
- * endpoint with a longer interval may be asked once too early, as by any new installation.
- * One more request for a monthly file is not worth a month without weather warnings.
+ * on its way, and nobody knows when it was asked last: as after any other loss, that
+ * counts for an hour or its shortest interval ({@link askedAgainSec}), and until whatever
+ * its publisher or an account limits by the day renews.
  */
 export function waitAfterRestore(
   feed: CatalogFeed,
@@ -57,7 +57,7 @@ export function waitAfterRestore(
   return {
     seconds: Math.max(
       transportMs / 1000,
-      polled ? cadenceSec : 0,
+      polled ? askedAgainSec(cadenceSec, false) : 0,
       usesMirror(feed) ? PUN_BUDGET.windowMs / 1000 : 0,
     ),
     // A cell has its own counter. Dispatch also checks shared account limits,
@@ -86,9 +86,6 @@ async function holdUncertain(
       ON CONFLICT (key) DO UPDATE SET opened_at = excluded.opened_at,
         requests = excluded.requests, bytes = excluded.bytes`;
   }
-  // The starts a backup holds are not the last ones, and a process that holds no answer
-  // would wait for the rest of each interval before it asks for a slower file again.
-  await tx`DELETE FROM conditions.provider_account WHERE key LIKE 'poll %'`;
   const waits = feeds.map((feed) => waitAfterRestore(feed, env));
   // As a request of the lost installation that may still be on its way; no work of the source starts over it.
   await tx`

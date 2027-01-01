@@ -397,7 +397,7 @@ async function publishedEvidence() {
 }
 
 it.each(["withheld list", "failed second page"])(
-  "replays scheduled changes after a %s without spending the hourly interval again",
+  "replays scheduled changes after a %s while the hourly list waits to be asked again",
   async (failure) => {
     await approveFeed(db.sql, feed);
     const api = Fastify();
@@ -418,11 +418,13 @@ it.each(["withheld list", "failed second page"])(
     const hourly: number[] = [];
     const changes: string[] = [];
     let minute = 0;
+    // The poll that fails, and the one after it that asks for both again and fails too.
+    const failing = () => minute === 60 || minute === 65;
     let secondPage = false;
     const { fetch } = liveOnly((since, url) => {
       if (!since) {
         hourly.push(minute);
-        const items = minute !== 60 || lostPage ? listed : listed.slice(0, 2);
+        const items = !failing() || lostPage ? listed : listed.slice(0, 2);
         return Response.json({ items, total_count: items.length });
       }
       if (url.searchParams.has("page")) {
@@ -430,7 +432,7 @@ it.each(["withheld list", "failed second page"])(
         return new Response(null, { status: 503 });
       }
       changes.push(since);
-      if (minute === 60 && lostPage) {
+      if (failing() && lostPage) {
         return Response.json({
           items: [listed[0]],
           total_count: 2,
@@ -440,7 +442,7 @@ it.each(["withheld list", "failed second page"])(
       const items =
         minute === 35
           ? [{ ...listed[0], status: "OUTOFORDER", status_last_updated: when(35) }]
-          : minute === 65 && Date.parse(since) <= Date.parse(missed.status_last_updated)
+          : minute === 70 && Date.parse(since) <= Date.parse(missed.status_last_updated)
             ? [missed]
             : [];
       return Response.json({ items, total_count: items.length });
@@ -473,8 +475,8 @@ it.each(["withheld list", "failed second page"])(
       expect(rows).toContainEqual(
         reading("262347503", lostPage && minute >= 35 ? "out_of_order" : "available"),
       );
-      if (minute === 65) expect(rows).toContainEqual(reading(missed.uid, "charging"));
-      if (minute === 35 || minute === 65)
+      if (minute === 70) expect(rows).toContainEqual(reading(missed.uid, "charging"));
+      if (minute === 35 || minute === 70)
         expect(await publishedEvidence()).toMatchObject({
           readingsUntil: readings.toISOString(),
           offersUntil: offers.toISOString(),
@@ -489,50 +491,65 @@ it.each(["withheld list", "failed second page"])(
     const before = await starts();
     expect(before).toHaveLength(2);
     expect(before.every((row) => row.accepted_attempt_id !== null)).toBe(true);
-    minute = 60;
-    await age(minute - last);
-    const held = await evidence();
-    if (!lostPage) expect(await current()).toEqual([]);
-    const rejected = await first.tick(minute);
-    if (lostPage) {
-      expect(secondPage).toBe(true);
-      expect(rejected.error).toContain("503");
-    } else {
-      expect(rejected).toMatchObject({ outcome: "partial", withheld: 4 });
-      expect((await lastAttempt(db.sql, feed.id)).outcome).toBe("partial");
-      const [status] = await db.sql`
-        SELECT last_outcome, last_network_success_at FROM conditions.source_status
-         WHERE source = ${feed.id}`;
-      expect(status).toMatchObject({
-        last_outcome: "partial",
-        last_network_success_at: new Date(at(60)),
+    // Neither answer of a failed poll was accepted, so both are asked for again with the
+    // next changes. After its second failure the list waits twice as long as they do.
+    for (minute of [60, 65]) {
+      await age(minute - (minute === 60 ? last : 60));
+      const held = await evidence();
+      if (!lostPage) expect(await current()).toEqual([]);
+      secondPage = false;
+      const rejected = await first.tick(minute);
+      if (lostPage) {
+        expect(secondPage).toBe(true);
+        expect(rejected.error).toContain("503");
+      } else {
+        expect(rejected).toMatchObject({ outcome: "partial", withheld: 4 });
+        expect((await lastAttempt(db.sql, feed.id)).outcome).toBe("partial");
+        const [status] = await db.sql`
+          SELECT last_outcome, last_network_success_at FROM conditions.source_status
+           WHERE source = ${feed.id}`;
+        expect(status).toMatchObject({
+          last_outcome: "partial",
+          last_network_success_at: new Date(at(minute)),
+        });
+        expect(await current()).toEqual([]);
+      }
+      expect(await evidence()).toEqual(held);
+      expect(await publishedEvidence()).toMatchObject({
+        readingsUntil: held.readings.toISOString(),
       });
-      expect(await current()).toEqual([]);
+      expect(await starts()).toEqual(
+        before.map((row) => ({ ...row, opened_at: new Date(at(minute)) })),
+      );
+      expect(await live()).toHaveLength(6);
+      expect((await first.tick(minute + 1)).notDue).toBe(true);
     }
-    expect(await evidence()).toEqual(held);
-    expect(await publishedEvidence()).toMatchObject({ readingsUntil: held.readings.toISOString() });
-    expect(await starts()).toEqual(before.map((row) => ({ ...row, opened_at: new Date(at(60)) })));
-    expect(await live()).toHaveLength(6);
-    expect((await first.tick(61)).notDue).toBe(true);
+    minute = 70;
+    await age(5);
     let owner = first;
     if (lostPage) {
+      const held = await evidence();
       const parked = await first.park();
-      const cold = await worker("cold", fetch);
-      await cold.tick(65);
+      // Another worker takes over in between and gets no answer that could be accepted.
+      const asked: string[] = [];
+      const cold = await worker("cold", async (input) => {
+        asked.push(new URL(String(input)).pathname.split("/").pop()!);
+        return new Response(null, { status: 503 });
+      });
+      await cold.tick(66);
+      expect(asked).toContain("locations");
+      expect(asked).not.toContain("evses");
       expect(await evidence()).toEqual(held);
-      expect(hourly).toEqual([0, 60]);
       await cold.park();
       owner = await worker("first", fetch, parked);
     }
-    minute = 65;
-    await age(5);
     expect((await owner.tick(minute)).outcome).toBe("changed");
     await checkLive();
-    expect(hourly).toEqual([0, 60]);
-    expect(changes.slice(-2)).toEqual(Array(2).fill(when(last - 1).replace(".000Z", "Z")));
+    expect(hourly).toEqual([0, 60, 65]);
+    expect(changes.slice(-3)).toEqual(Array(3).fill(when(last - 1).replace(".000Z", "Z")));
     expect(await live()).toContainEqual({ value_text: "charging" });
     const parked = await owner.park();
-    expect(parked.roles.lastFetchedAt).toMatchObject({ status: at(0), changes: at(65) });
+    expect(parked.roles.lastFetchedAt).toMatchObject({ status: at(0), changes: at(70) });
     expect(parked.roles.statusIndex).toBeDefined();
 
     // A successor that actually publishes a new base invalidates the parked
@@ -548,7 +565,7 @@ it.each(["withheld list", "failed second page"])(
     await back.tick(minute);
     expect(await evidence()).toEqual(replacement);
     expect(changes).toHaveLength(requests);
-    expect(hourly).toEqual([0, 60, 1440]);
+    expect(hourly).toEqual([0, 60, 65, 1440]);
   },
   90_000,
 );
@@ -620,6 +637,55 @@ it("asks again from the last changes it could read, until nobody has to guess wh
   expect(row?.value).toBe("charging");
 }, 60_000);
 
+it("publishes the catalogue while a worker that took over still waits for the live list", async () => {
+  await approveFeed(db.sql, feed);
+  let minute = 0;
+  let cut = false;
+  const hourly: number[] = [];
+  const { fetch } = liveOnly((since) => {
+    if (!since) hourly.push(minute);
+    const items = since ? [] : cut ? listed.slice(0, 2) : listed;
+    return Response.json({ items, total_count: items.length });
+  });
+  const live = async () =>
+    (
+      await db.sql`
+        SELECT 1 FROM conditions.observation_latest
+         WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`
+    ).length;
+  const first = await worker("first", fetch);
+  expect((await first.tick(0)).outcome).toBe("changed");
+  cut = true;
+  for (minute of [60, 65]) {
+    await age(minute === 60 ? 60 : 5);
+    expect(await first.tick(minute)).toMatchObject({ outcome: "partial", withheld: 4 });
+  }
+  await first.park();
+
+  // The list failed twice and waits until minute 75. The catalogue is a lost answer, an hour old.
+  const cold = await worker("cold", fetch);
+  minute = 70;
+  await age(5);
+  const before = await evidence();
+  expect((await cold.tick(minute)).error).toBeUndefined();
+  expect(hourly).toEqual([0, 60, 65]);
+  const after = await evidence();
+  expect(after.records.getTime()).toBeGreaterThan(before.records.getTime() + 3_600_000);
+  // Nobody stated the live states since, so they neither end nor count as confirmed.
+  expect(after.readings).toEqual(before.readings);
+  expect([await live(), await count("feature"), await count("offer")]).toEqual([6, 3, 3]);
+  expect(await lastError()).toContain(
+    `status: no retained answer available until the next permitted poll, from ${when(75)}`,
+  );
+
+  cut = false;
+  minute = 75;
+  expect((await cold.tick(minute)).outcome).toBe("changed");
+  expect(hourly).toEqual([0, 60, 65, 75]);
+  expect((await evidence()).readings.getTime()).toBeGreaterThan(before.readings.getTime());
+  expect(await live()).toBe(6);
+}, 60_000);
+
 it("waits for a complete daily poll before local handback and archive recovery", async () => {
   const { sql } = db;
   await approveFeed(sql, feed);
@@ -651,7 +717,10 @@ it("waits for a complete daily poll before local handback and archive recovery",
   expect(await evidence()).toEqual(before);
   expect(await archiveReadiness(sql)).toBe("waiting");
   expect(await shown()).toBe(true);
-  expect((await owner.tick(1445)).outcome).toBe("changed");
+  expect(await owner.tick(1445)).toMatchObject({ outcome: "partial", withheld: 4 });
+  expect(await archiveReadiness(sql)).toBe("waiting");
+  // The list waits longer now, and a poll of the changes alone proves nothing about it.
+  expect((await owner.tick(1450)).outcome).toBe("changed");
   expect(await archiveReadiness(sql)).toBe("waiting");
   expect(await shown()).toBe(true);
 

@@ -32,25 +32,32 @@ const bulk = [...REPO_CATALOG.feeds, ...REPO_CATALOG.discovered, ...REPO_CATALOG
 
 /**
  * The seconds from the end of a quick poll that asked for everything to the end of a
- * long one that brings all of `roles` again, when the one between them failed. An
- * endpoint asked after another one of its poll starts a minute late.
+ * long one that brings all of `roles` again, when nothing was accepted from the
+ * `failures` polls between them. An endpoint asked after another one of its poll starts
+ * a minute late.
  */
-function renewedAfter(feed: CatalogFeed, roles: readonly string[]): number {
+function renewedAfter(feed: CatalogFeed, roles: readonly string[], failures: number): number {
   const tick = pollTickSec(feed.cadenceSec) * 1000;
   const order = fetchOrder(feed, dataRoles(feed));
   const cadence = (role: string) => feed.endpoints[role]!.cadenceSec;
-  /** The tick of the next request for `role`, its last one made at `last`. */
-  const next = (role: string, last: number) => {
+  /** The tick of the next request for `role`, its last one made at `last`, after `unanswered` in vain. */
+  const next = (role: string, last: number, unanswered: number) => {
     const state = createRoleState();
-    let at = Math.max(1, Math.floor((last + cadence(role) * 1000) / tick) - 1) * tick;
-    while (!rolesDue(feed, state, at, undefined, { [role]: last }).includes(role)) at += tick;
+    // The worker still holds the answer that stands.
+    state.lastFetchedAt[role] = 0;
+    const spent = { requested: { [role]: last }, unanswered: { [role]: unanswered } };
+    const wait = unanswered > 0 ? 0 : cadence(role) * 1000;
+    let at = Math.max(1, Math.floor((last + wait) / tick) - 1) * tick;
+    while (at <= last || !rolesDue(feed, state, at, undefined, spent).includes(role)) at += tick;
     return at;
   };
   const ends = roles.map((role) => {
     const before = order.slice(0, order.indexOf(role));
     const first = before.length > 0 ? 60_000 : 0;
     const again = before.some((other) => cadence(other) <= cadence(role)) ? 60_000 : 0;
-    return next(role, next(role, first) + again);
+    let at = next(role, first, 0);
+    for (let failed = 1; failed <= failures; failed++) at = next(role, at + again, failed);
+    return at;
   });
   return Math.max(...ends) / 1000 + 540;
 }
@@ -96,7 +103,11 @@ describe("how long each part of a feed stands", () => {
     });
   });
 
-  it("outlasts one failed poll of every endpoint of every feed", () => {
+  /** The parts of the catalogue's feeds that lapse when that many polls in a row bring nothing. */
+  const lapsed = (
+    failures: number,
+    among: (roles: readonly string[], feed: CatalogFeed) => boolean,
+  ) => {
     const short: string[] = [];
     for (const feed of bulk) {
       const roles = partRoles(feed);
@@ -108,12 +119,29 @@ describe("how long each part of a feed stands", () => {
           !roles.readings.some((other) => liveChangesBase(feed, other) === role),
       );
       for (const [part, own] of Object.entries({ ...roles, readings }) as [Part, string[]][]) {
-        if (own.length === 0) continue;
-        const needs = renewedAfter(feed, own);
+        if (own.length === 0 || !among(own, feed)) continue;
+        const needs = renewedAfter(feed, own, failures);
         if (hours[part] * HOUR < needs)
           short.push(`${feed.id} ${part}: ${hours[part]}h < ${needs / HOUR}h`);
       }
     }
-    expect(short).toEqual([]);
+    return short;
+  };
+
+  it("outlasts one failed poll of every endpoint of every feed", () => {
+    expect(lapsed(1, () => true)).toEqual([]);
+  });
+
+  it("outlasts many where an endpoint is slower than the polls that ask for it again", () => {
+    const slower = (least: number) => (roles: readonly string[], feed: CatalogFeed) =>
+      roles.every((role) => {
+        const { cadenceSec } = feed.endpoints[role]!;
+        return cadenceSec >= least && cadenceSec > pollTickSec(feed.cadenceSec);
+      });
+    expect(lapsed(2, slower(0))).toEqual([]);
+    expect(lapsed(5, slower(6 * HOUR))).toEqual([]);
+    expect(lapsed(12, slower(DAY))).toEqual([]);
+    // One asked at every poll is asked again at the next, and its part is gone with the second or a later failure.
+    expect(lapsed(2, () => true)).not.toEqual([]);
   });
 });
