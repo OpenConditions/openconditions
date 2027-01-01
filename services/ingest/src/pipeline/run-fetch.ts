@@ -21,7 +21,6 @@ import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { listGeneration } from "../importers/generation.js";
 import type { ImporterRunner } from "../importers/runner.js";
-import { confirmingRoles } from "./confirmation.js";
 import { plannedRole } from "./planned-role.js";
 import { scheduledRequests } from "./poll-schedule.js";
 import {
@@ -122,17 +121,14 @@ function retainedInputs(src: CatalogFeed, roles: RoleState | undefined, polledAt
   return { keptRoles, holdsPayload };
 }
 
-const from = (at: number | undefined) =>
-  at === undefined ? "" : `, from ${new Date(at).toISOString()}`;
-const missing = (at: number | undefined) =>
-  `no retained answer available until the next permitted poll${from(at)}`;
-const trialWaits = (at: number | undefined) =>
-  `Storage qualification waits for the next permitted poll${from(at)}`;
+const missing = (askedFrom: number | undefined) =>
+  "no retained answer available until the next permitted poll" +
+  (askedFrom === undefined ? "" : `, from ${new Date(askedFrom).toISOString()}`);
 
 /**
- * Check the candidate after takeover, before reserving a trial or making any
- * requests. A spent trial is not repeated, so it waits for a poll that can qualify.
- * Names what a poll waits for, and of several inputs the one that comes last.
+ * What a poll of `due` cannot do without and may not ask for yet, if there is anything:
+ * an endpoint whose answer is not at hand. Names it and when it may be asked, of several
+ * the one that comes last.
  */
 export function waitingForInput(
   src: CatalogFeed,
@@ -140,37 +136,20 @@ export function waitingForInput(
   roles: RoleState | undefined,
   due: readonly string[],
   polledAt: number,
-  trial: boolean,
   askedFrom: Readonly<Record<string, number>> = {},
 ): string | undefined {
   const { holdsPayload } = retainedInputs(src, roles, polledAt);
-  let wait: { at: number; why: string } | undefined;
-  const waits = (role: string, why: (at: number | undefined) => string) => {
-    const at = askedFrom[role];
-    if (wait === undefined || (at ?? 0) > wait.at)
-      wait = { at: at ?? 0, why: `${role}: ${why(at)}` };
-  };
-  for (const role of dataRoles(src)) {
-    if (due.includes(role)) continue;
-    if (holdsPayload(role)) {
-      if (trial && roles?.incomplete[role] !== undefined)
-        waits(role, (at) => `the retained answer is incomplete. ${trialWaits(at)}`);
-      continue;
-    }
-    // Missing optional data warns on an ordinary poll, but that same warning
-    // would prevent a trial from qualifying even if every request succeeded.
-    if (
-      trial ||
-      slot.roles[role]?.required !== false ||
-      due.some((name) => src.endpoints[name]?.each?.role === role)
-    )
-      waits(role, missing);
-  }
-  if (wait !== undefined) return wait.why;
-  const confirming = confirmingRoles(src);
-  if (!trial || confirming.some((role) => due.includes(role))) return undefined;
-  const next = Math.min(...confirming.map((role) => askedFrom[role] ?? Infinity));
-  return `${confirming.join(", ")}: not due yet. ${trialWaits(next < Infinity ? next : undefined)}`;
+  const needed = dataRoles(src).filter(
+    (role) =>
+      !due.includes(role) &&
+      !holdsPayload(role) &&
+      // Without optional data a poll goes on and warns of it.
+      (slot.roles[role]?.required !== false ||
+        due.some((name) => src.endpoints[name]?.each?.role === role)),
+  );
+  const [last] = needed.sort((a, b) => (askedFrom[b] ?? 0) - (askedFrom[a] ?? 0));
+  if (last === undefined) return undefined;
+  return `${last}: ${missing(askedFrom[last])}`;
 }
 
 /** The roles whose answers say that what the sweep ended still stands. */

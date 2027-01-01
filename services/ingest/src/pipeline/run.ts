@@ -199,7 +199,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           const checkInputs = (asks: readonly string[]) => {
             if (!deps.scheduled) return;
             const at = Date.parse(attemptAt);
-            const wait = waitingForInput(src, slot, roles?.candidate, asks, at, false, askedFrom);
+            const wait = waitingForInput(src, slot, roles?.candidate, asks, at, askedFrom);
             if (wait) throw new PollWaits("interval", wait);
           };
           if (deps.storage) {
