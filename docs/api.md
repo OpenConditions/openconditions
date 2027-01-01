@@ -109,7 +109,7 @@ The result can be empty on a road-only instance. `latest` and `offers` are separ
 | `/observations/grid`        | Aggregate one numeric property. Supply `bbox`, `property`, `cellDeg` (0.05 to 5) and `since`.                                |
 | `/history/{class}/{id}`     | Inspect retained revisions of a `feature`, `situation` or `offer`.                                                           |
 
-Series reads default to the day ending now. `to` is exclusive. Depending on retention, the response contains raw `records` or aggregated `rollups`. If the series keeps only its latest value or your chosen resolution is unavailable, the server returns 400. See [retention and historical credit](storage.md#observations).
+Series reads default to the day ending now. `to` is exclusive. Depending on retention, the response contains raw `records` or aggregated `rollups`. An hour is summarised about six hours after it ends, so rollups stop some time before `to`. `through` names the instant they reach. For what came after it, ask again with a `from` within the last day to get raw records. If the series keeps only its latest value or your chosen resolution is unavailable, the server returns 400. See [retention and historical credit](storage.md#observations).
 
 For latest readings and grids, `minConfidence=nominal` excludes readings explicitly classified as low. `high` excludes nominal readings too. A reading with no confidence classification still passes.
 

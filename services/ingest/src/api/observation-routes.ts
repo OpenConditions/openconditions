@@ -177,6 +177,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       to: to.toISOString(),
       ...(records !== undefined ? { records } : {}),
       ...(rollups !== undefined ? { rollups } : {}),
+      ...(read.through !== undefined ? { through: read.through } : {}),
       next: read.next,
     });
   });

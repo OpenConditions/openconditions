@@ -576,6 +576,11 @@ export interface SeriesFound {
   /** Raw readings, oldest first, rebuilt as the records they were written from. */
   records?: Rec[];
   rollups?: SeriesRollup[];
+  /**
+   * With rollups, the instant up to which periods are summarised: a later one is
+   * not there yet, rather than without readings. Absent before the first is.
+   */
+  through?: string;
   next: string | null;
 }
 
@@ -749,6 +754,13 @@ export async function readSeries(
     return found;
   }
   const hourly = resolution === "hourly";
+  // Read first: a period that closes in between is then there without being named, never the reverse.
+  const [closed] = await db.execute<{ through: Date | string | null }[]>(
+    `SELECT finalized_before AS through FROM conditions.observation_rollup_progress
+      WHERE period = $1`,
+    [resolution],
+  );
+  if (closed?.through != null) found.through = iso(closed.through);
   const rows = await db.execute<Rec[]>(
     hourly
       ? `SELECT hour_utc AS start, sample_count, bins, counts, min, max, mean, contributor_receipt_ids, lineage_complete

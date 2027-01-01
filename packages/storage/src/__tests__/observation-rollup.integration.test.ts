@@ -168,6 +168,26 @@ describe("rollupObservations", () => {
       mean: (81 + 80.5 + 79 + 120 + 81.9) / 5,
     });
 
+    // Whoever reads the summaries is told up to where there are any.
+    const execute = async <T>(query: string, params?: unknown[]) =>
+      (await sql.unsafe(query, params as never)) as T;
+    const [site] = await sql<{ subject_key: string }[]>`
+      SELECT subject_key FROM conditions.observation_latest WHERE property = 'traffic.speed'`;
+    expect(
+      await readSeries(
+        { execute },
+        registry,
+        { scope: "operator", subjectKey: site!.subject_key, property: "traffic.speed" },
+        {
+          from: new Date("2026-09-30T00:00:00Z"),
+          to: NOW,
+          now: NOW,
+          resolution: "hourly",
+          limit: 9,
+        },
+      ),
+    ).toMatchObject({ rollups: [{ sampleCount: 5 }], through: "2026-10-01T10:00:00.000Z" });
+
     // The frontier moves only when another hour closes.
     expect(await rollupObservations(sql, { registry, period: "hourly", now: NOW })).toEqual({
       rows: 0,
