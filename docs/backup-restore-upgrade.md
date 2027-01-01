@@ -62,13 +62,15 @@ docker compose cp ingest:/tmp/setup "./setup-$(date +%F)"
 docker compose exec -T ingest rm /tmp/setup /tmp/recovery-key
 ```
 
+The command creates a new file and refuses to overwrite an existing one. It records the revision only after it has flushed the file, read it back and verified the digest and contents. If the receipt is unconfirmed, keep the file and check `instance setup status`. Use a new path for another attempt. The receipt covers the local file. Keep a verified copy off the host.
+
 Check the copy before you rely on it. The command opens it with the key, compares it with this deployment and changes nothing. It lists what the file holds and what a restored instance would need again, such as logins and credentials that the deployment provides.
 
 ```bash
 instance setup verify <file> --recovery-key <file>
 ```
 
-Export again when `instance setup status` says that something was decided since. The file states the [restrictions](feeds.md#change-or-stop-a-feed) of the day it was made. Anything you deny, revoke, erase or block later has to be [repeated after a restore](#restore-the-setup), so keep those decisions in your log and export soon after them.
+Export again when `instance setup status` shows a different revision. Also export after changes to trust, peer settings, blocks or erasures. These can leave the revision unchanged. Keep a separate, protected log of [restrictions](feeds.md#change-or-stop-a-feed) and when they took effect so you can [repeat them after a restore](#restore-the-setup).
 
 ## Backing up
 
@@ -317,7 +319,7 @@ Take the steps in this order. Until you resume the instance, it contacts no publ
    If the setup was restored but the pinned release could not be installed, leave the instance on hold. Restarting primary ingest preserves the pin. Check the release number and digest in `instance status`. [Install the pinned release](importer-releases.md#install-it) if it is still trusted, or review and apply a replacement. Check that the release you chose is installed before resuming.
 
 4. **Start primary ingest.** `GET /status` answers with `"recovery": "held"` and every other request with HTTP 503. Contributions and federation wait and report no health yet.
-5. **Repeat what was decided after the export**, from your log. Use `instance deny <feed>` and `instance credentials revoke <account>`. For each erased record run `instance setup erased <record id>`, which keeps it out whether a feed or a peer brings it. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
+5. **Reconcile the log with the restored setup.** Start at the replay time printed by `setup verify`, including that instant. Check earlier requests still in progress at that time, even if they carry an older timestamp. If you cannot establish when a decision took effect or the clocks disagree, check the full log. Work in commit order and compare the final restrictions with the restored state before repeating missing actions. Keep the instance on hold if any decision is uncertain. Use `instance deny <feed> --reason "<why>"` and `instance credentials revoke <account> --reason "<why>"`. For each erased record run `instance setup erased <record id> --reason "<why>"`, which keeps it out whether a feed or a peer brings it. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
 6. **Supply what the export could not hold.** Log in to the accounts it listed and set the deployment's credentials, tokens and federation peers again.
 7. **Resume.** The two options are your confirmation of steps 1 and 5, which nothing else can check.
 

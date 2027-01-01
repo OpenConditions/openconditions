@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import type { SecretsKey } from "@openconditions/core/server";
 import type { Actor, Decision } from "../instance/decisions.js";
 import type { InstanceOperations } from "../instance/operations.js";
@@ -61,7 +60,7 @@ function setupLines({
 }: VerifiedSetup): string[] {
   const held = Object.entries(counts).map(([what, count]) => `${count} ${what}`);
   return [
-    `The setup of ${instance} at revision ${revision}, exported ${exportedAt} (${digest.slice(0, 12)})`,
+    `The setup of ${instance} at revision ${revision}, replay from ${exportedAt} (${digest.slice(0, 12)})`,
     ...(release
       ? [
           `  release ${release.sequence} (${release.digest.slice(0, 12)})${release.pinned ? ", pinned" : ""}`,
@@ -78,7 +77,7 @@ function setupLines({
 const HELD = [
   "",
   "The instance is held: it asks, serves and answers nobody. Before it goes on,",
-  "  - apply what was denied, revoked, erased or blocked since the export,",
+  "  - reconcile denials, revocations, erasures and blocks from the replay time, including earlier requests still in progress,",
   "  - see that nothing of the earlier installation runs any more,",
   "and then: instance setup resume --previous-stopped --restrictions-current --reason <why>",
 ];
@@ -107,11 +106,9 @@ export async function runSetup(call: SetupCall, databaseUrl: string): Promise<nu
       const { out } = options;
       if (out === undefined || rest.length > 0) misused("--out names the file to write");
       const key = await recoveryKey(call);
-      const { file: bytes, ...written } = await operations.exportSetup(key, who());
-      // Never over an earlier one, which may be the only one that is whole.
-      await writeFile(out as string, bytes, { mode: 0o600, flag: "wx" });
-      say({ ...written, bytes: bytes.length, path: out }, () => [
-        `Wrote the setup at revision ${written.revision} to ${out} (${bytes.length} bytes, ${written.digest.slice(0, 12)}).`,
+      const written = await operations.saveSetup(key, out as string, who());
+      say(written, () => [
+        `Wrote and verified the setup at revision ${written.revision} to ${out} (${written.bytes} bytes, ${written.digest.slice(0, 12)}).`,
         "Keep it away from this host, and its recovery key away from it.",
       ]);
       return 0;

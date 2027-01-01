@@ -186,7 +186,7 @@ export async function resumeInstance(
   }
   if (!restrictionsCurrent) {
     throw new InvalidChange(
-      `the ${RESTORED_FROM[held.recovery.origin]} is of ${held.recovery.exportedAt.toISOString()}: deny, revoke, erase and block again what was since then, and confirm it`,
+      `the ${RESTORED_FROM[held.recovery.origin]} is of ${held.recovery.exportedAt.toISOString()}: deny, revoke, erase and block again what was since then, including earlier requests still pending at that time, and confirm it`,
     );
   }
   const { recovery } = held;

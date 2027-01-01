@@ -640,7 +640,9 @@ export const statusSchema = describes<ShownStatus>()(
     setup: z
       .object({ exportedAt: instant, revision, current: z.boolean() })
       .optional()
-      .describe("The last setup export: not current once anything was decided since"),
+      .describe(
+        "Last verified local setup file. exportedAt starts the replay window. current compares instance revisions only. Reconcile trust, blocks and erasures separately.",
+      ),
     recovery: z
       .object({
         state: z.enum(["held", "rebuilding", "complete"]),

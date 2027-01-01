@@ -1,3 +1,5 @@
+import { promises as fs } from "node:fs";
+import { dirname } from "node:path";
 import {
   type SecretsKey,
   verifyInstanceId,
@@ -8,10 +10,16 @@ import type postgres from "postgres";
 import { SECRET_VARIABLES } from "../credentials/provisioned.js";
 import type { InstanceContext } from "../instance/basis.js";
 import { type Actor, recordDecision } from "../instance/decisions.js";
-import { sha256 } from "../releases/release.js";
+import { readPlainFile, sha256 } from "../releases/release.js";
 import { heldReleases } from "../releases/store.js";
-import { readSection, SECTION_NAMES, type SectionName, type SetupContents } from "./contents.js";
-import { sameKey, sealSetup, UnusableExport } from "./file.js";
+import {
+  contentsSchema,
+  readSection,
+  SECTION_NAMES,
+  type SectionName,
+  type SetupContents,
+} from "./contents.js";
+import { MAX_FILE_BYTES, openSetup, sameKey, sealSetup, UnusableExport } from "./file.js";
 
 /**
  * The settings of a deployment that say what an instance's data means or whom
@@ -84,7 +92,6 @@ async function readReferences(tx: postgres.TransactionSql, env: NodeJS.ProcessEn
 export async function exportSetup(
   ctx: InstanceContext,
   recoveryKey: SecretsKey,
-  who: Actor,
 ): Promise<ExportedSetup> {
   if (sameKey(recoveryKey, ctx.secretsKey)) {
     throw new UnusableExport(
@@ -98,6 +105,13 @@ export async function exportSetup(
   if ((await verifySecretsKeyCheck(ctx.sql, ctx.secretsKey)) !== "match") {
     throw new UnusableExport("the secrets key is not sealed yet: start the primary once");
   }
+  // Sample before taking the snapshot. Include transactions already in progress:
+  // their decision times can precede both the snapshot and their commits.
+  const [boundary] = await ctx.sql<{ since: Date }[]>`
+    SELECT least(statement_timestamp(), min(xact_start)) AS since
+      FROM pg_stat_activity WHERE datname = current_database()`;
+  if (!boundary) throw new UnusableExport("could not determine the start of the export");
+  const exportedAt = boundary.since.toISOString();
   const read = (await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => {
     const { revision } = await readInstanceRevision(tx);
     const [state] = await tx<
@@ -129,7 +143,6 @@ export async function exportSetup(
     return { revision, contents };
   })) as { revision: number; contents: SetupContents };
   const { revision, contents } = read;
-  const exportedAt = new Date().toISOString();
   const file = await sealSetup(
     recoveryKey,
     { instance: ctx.instanceId, exportedAt, revision },
@@ -137,13 +150,43 @@ export async function exportSetup(
   );
   const digest = sha256(file);
   const counts = countsOf(contents);
-  await recordDecision(ctx.sql, {
-    ...who,
-    action: "setup-export",
-    baseRevision: revision,
-    outcome: "committed",
-    review: { digest, exportedAt },
-    result: { bytes: file.length, counts },
-  });
   return { file, digest, exportedAt, revision, counts };
+}
+
+/** A receipt confirms the local copy. The operator still has to take it off the host. */
+export async function saveSetup(
+  ctx: InstanceContext,
+  recoveryKey: SecretsKey,
+  path: string,
+  who: Actor,
+) {
+  const { file, ...receipt } = await exportSetup(ctx, recoveryKey);
+  const { digest, exportedAt, revision, counts } = receipt;
+  await fs.writeFile(path, file, { mode: 0o600, flag: "wx", flush: true });
+  const dir = await fs.open(dirname(path), "r");
+  try {
+    await dir.sync();
+  } finally {
+    await dir.close();
+  }
+  const copy = await openSetup(recoveryKey, await readPlainFile(path, MAX_FILE_BYTES));
+  if (copy.digest !== digest || !contentsSchema.safeParse(copy.contents).success) {
+    throw new UnusableExport("the written setup failed verification: export again to a new path");
+  }
+  try {
+    await recordDecision(ctx.sql, {
+      ...who,
+      action: "setup-export",
+      baseRevision: revision,
+      outcome: "committed",
+      review: { digest, exportedAt },
+      result: { bytes: file.length, counts },
+    });
+  } catch (cause) {
+    throw new Error(
+      `Setup file verified (${digest}), but its receipt is unconfirmed. Keep the file and check setup status.`,
+      { cause },
+    );
+  }
+  return { ...receipt, bytes: file.length, path };
 }

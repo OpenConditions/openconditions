@@ -136,7 +136,7 @@ These operations of the `instance` command have no counterpart in the API.
 | [`setup hold`](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped)  | It belongs to restoring a database, before any service starts.                                                                                 |
 | [`setup erased` and `setup resume`](backup-restore-upgrade.md#have-the-instance-go-on) | Whoever resumes vouches that no process of the earlier installation runs and that later erasures are in. Both can be checked only on the host. |
 
-`GET /status` shows their state. `setup` names the last export and says with `current` whether anything was decided since. It is missing if there never was one. For a restored instance, `recovery` says from what it was restored, what it waits for under `holds` and what it still has to be given under `needs`.
+`GET /status` shows their state. `setup` describes the last local file the command wrote, verified and recorded. It is missing until then. `exportedAt` starts the replay window. `current` compares the instance revision with the exported revision. Trust, blocks and erasures can change while that revision stays the same. Keep a separate log and check the copy you take off the host. For a restored instance, `recovery` says from what it was restored, what it waits for under `holds` and what it still has to be given under `needs`.
 
 ## If a request is refused
 

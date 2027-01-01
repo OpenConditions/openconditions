@@ -3134,7 +3134,7 @@
             }
           },
           "setup": {
-            "description": "The last setup export: not current once anything was decided since",
+            "description": "Last verified local setup file. exportedAt starts the replay window. current compares instance revisions only. Reconcile trust, blocks and erasures separately.",
             "type": "object",
             "properties": {
               "exportedAt": {

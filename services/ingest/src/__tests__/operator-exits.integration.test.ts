@@ -97,7 +97,7 @@ describe.each(["granted", "denied"])("with the source's display %s", (state) => 
   }, 30_000);
 
   it("a setup export carries the rights in force and no record", async () => {
-    const { file } = await t.operations.exportSetup(KEY, WHO);
+    const { file } = await t.operations.exportSetup(KEY);
     const contents = contentsSchema.parse((await openSetup(KEY, file)).contents);
     const source = contents.sections.sources.find(({ id }) => id === GEONET);
     const { denied } = source!["effective_policy"] as { denied: string[] };

@@ -345,7 +345,7 @@ export const recoveryLines = ({
     "setup",
     setup === undefined
       ? "never exported"
-      : `exported ${setup.exportedAt}${setup.current ? "" : `, and decided about since revision ${setup.revision}: export it again`}`,
+      : `replay from ${setup.exportedAt}, revision ${setup.revision}${setup.current ? " still matches. Check trust, blocks and erasures separately." : " has changed. Export again."}`,
   ),
   ...(recovery
     ? [

@@ -15,7 +15,7 @@ import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
 import { verifiedOffers } from "../releases/trust.js";
-import { type ExportedSetup, exportSetup } from "../setup/export.js";
+import { type ExportedSetup, exportSetup, saveSetup } from "../setup/export.js";
 import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
 import {
   type RestoredSetup,
@@ -463,8 +463,12 @@ export class InstanceOperations {
   }
 
   /** What the instance was set up as, sealed in one file under a key that is kept apart. */
-  exportSetup(recoveryKey: SecretsKey, who: Actor): Promise<ExportedSetup> {
-    return exportSetup(this.ctx, recoveryKey, who);
+  exportSetup(recoveryKey: SecretsKey): Promise<ExportedSetup> {
+    return exportSetup(this.ctx, recoveryKey);
+  }
+
+  saveSetup(recoveryKey: SecretsKey, path: string, who: Actor) {
+    return saveSetup(this.ctx, recoveryKey, path, who);
   }
 
   /** Opens such a file and says whether it could be restored here; it writes nothing. */

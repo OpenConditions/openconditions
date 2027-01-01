@@ -84,7 +84,10 @@ export async function sealSetup(
   contents: unknown,
 ): Promise<Buffer> {
   const header: SetupHeader = { format: FORMAT, ...given, key: keyId(key) };
-  const packed = await promisify(gzip)(Buffer.from(JSON.stringify(contents)), { level: 9 });
+  const plain = Buffer.from(JSON.stringify(contents));
+  if (plain.length > MAX_CONTENT_BYTES)
+    throw new UnusableExport("the setup contents are too large");
+  const packed = await promisify(gzip)(plain, { level: 9 });
   const sealed = key.derive("setup export").seal(packed, placeOf(header));
   const text = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
   const file = {
@@ -93,7 +96,9 @@ export async function sealSetup(
     tag: text(sealed.tag),
     contents: text(sealed.ciphertext),
   };
-  return Buffer.from(`${JSON.stringify(file, null, 1)}\n`);
+  const bytes = Buffer.from(`${JSON.stringify(file, null, 1)}\n`);
+  if (bytes.length > MAX_FILE_BYTES) throw new UnusableExport("the setup file is too large");
+  return bytes;
 }
 
 /** What a file says of itself, before anything of it is believed. */
