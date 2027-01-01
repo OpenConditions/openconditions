@@ -1,5 +1,6 @@
 import { AcquisitionPort } from "./acquisition-port.js";
 import { generationAnswers } from "./answer-stores.js";
+import { boundedBody } from "./bounded-body.js";
 import type { FetchFn } from "./catalog/types.js";
 import { envInt } from "./env-number.js";
 import { fetchGeneration, type ReadIndex } from "./fetch-generation.js";
@@ -74,25 +75,6 @@ async function pause(ms: number, signal?: AbortSignal | null) {
       clearTimeout(timer);
     }
   }
-}
-async function boundedBody(response: Response, limit: number, signal?: AbortSignal | null) {
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (reader)
-    try {
-      for (;;) {
-        const { done, value } = await abortable(reader.read(), signal);
-        if (done) break;
-        size += value.length;
-        if (size > limit) throw Error("PUN response exceeds byte budget");
-        chunks.push(value);
-      }
-    } finally {
-      // Cancellation must not hold the host queue waiting for an uncooperative stream.
-      void reader.cancel().catch(() => {});
-    }
-  return Buffer.concat(chunks);
 }
 /** Whether an endpoint's URL is on the coordinated mirror. */
 export const onPunHost = (url: string | undefined): boolean =>

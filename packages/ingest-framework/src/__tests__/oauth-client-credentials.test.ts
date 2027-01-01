@@ -90,6 +90,7 @@ describe("OAuth client credentials", () => {
     ["rejected", () => new Response("denied", { status: 401 })],
     ["unreadable", () => new Response("{")],
     ["missing", () => Response.json({})],
+    ["oversized", () => new Response(`${" ".repeat(1024 * 1024)}{"access_token":"padded"}`)],
     ["malformed", () => Response.json({ access_token: {} })],
     ["invalid header", () => Response.json({ access_token: "bad\nvalue" })],
     ["expired", () => Response.json({ access_token: "expired", expires_in: 0 })],

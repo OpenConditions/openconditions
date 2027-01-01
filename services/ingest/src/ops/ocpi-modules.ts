@@ -2,8 +2,15 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { OCPI_MODULES, OCPI_VERSIONS, type OcpiModule } from "@openconditions/charging/descriptor";
-import { type CatalogFeed, makeAuthorizedFetch } from "@openconditions/ingest-framework";
-import { deploymentValues } from "../credentials/deployment.js";
+import { resolveInstanceId } from "@openconditions/core/server";
+import {
+  boundedBody,
+  type CatalogFeed,
+  type CredentialValues,
+  type DispatchGate,
+  feedCredentialNames,
+  makeAuthorizedFetch,
+} from "@openconditions/ingest-framework";
 import { loadCheckoutCatalog, slotOf } from "../domains.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
@@ -13,9 +20,6 @@ import { withCommandWork } from "./command-work.js";
 const USAGE =
   "usage: ocpi-modules <feed> --versions-url <https URL> --version <x.y.z> --module <identifier> [--module ...] [--approve <value>]";
 
-/** An envelope of a few links: a party that sends more is not answering this question. */
-const MAX_BYTES = 1024 * 1024;
-
 /** What a discovery may ask a party for, and the only answer it takes. */
 export interface DiscoveryRequest {
   versionsUrl: string;
@@ -23,17 +27,51 @@ export interface DiscoveryRequest {
   modules: readonly string[];
 }
 
+/** The provider accounts a feed sends the credentials of, by name. */
+const accountsOf = (feed: CatalogFeed): string[] => [
+  ...new Set(
+    feedCredentialNames(feed)
+      .filter(({ setting }) => !setting)
+      .map(({ account }) => account),
+  ),
+];
+
 /**
- * The value that approves exactly this discovery of a feed's party. The feed's
- * own approval covers the endpoints its definition states and none a party names.
+ * Throws where the discovery would show a party what the feed's definition has
+ * for another: a credential goes to the origins its endpoints name, as they
+ * were reviewed, and to no address a caller or a party names.
+ */
+function assertAudience(feed: CatalogFeed, { versionsUrl }: DiscoveryRequest): void {
+  const accounts = accountsOf(feed);
+  if (accounts.length === 0) return;
+  const { origin } = new URL(versionsUrl);
+  const audience = new Set(
+    Object.values(feed.endpoints)
+      .flatMap(({ url, urls = [] }) => (url === undefined ? urls : [url, ...urls]))
+      .flatMap((url) => URL.parse(url)?.origin ?? []),
+  );
+  if (audience.has(origin)) return;
+  throw new Error(
+    `${feed.id}: the credentials of ${accounts.join(", ")} are for ${[...audience].join(", ") || "no origin of its own"}, not for ${origin}`,
+  );
+}
+
+/**
+ * The value that approves exactly this discovery of a feed's party: by this
+ * instance, with these accounts, at this origin. The feed's own approval covers
+ * the endpoints its definition states and none a party names.
  */
 export function discoveryApproval(
-  feed: Pick<CatalogFeed, "id">,
+  instanceId: string,
+  feed: CatalogFeed,
   request: DiscoveryRequest,
 ): string {
   const { versionsUrl, version, modules } = request;
+  const audience = [accountsOf(feed), feed.auth?.kind ?? "none", new URL(versionsUrl).origin];
   return createHash("sha256")
-    .update(JSON.stringify([feed.id, versionsUrl, version, [...modules].sort()]))
+    .update(
+      JSON.stringify([instanceId, feed.id, audience, versionsUrl, version, [...modules].sort()]),
+    )
     .digest("hex")
     .slice(0, 16);
 }
@@ -48,13 +86,23 @@ export function discoveryApproval(
 export async function discoverOcpiModules(
   feed: CatalogFeed,
   request: DiscoveryRequest,
-  deps: { fetch: typeof fetch; runner: ImporterRunner; env?: NodeJS.ProcessEnv },
+  deps: {
+    fetch: typeof fetch;
+    runner: ImporterRunner;
+    credentials: () => Promise<CredentialValues>;
+    gate?: DispatchGate;
+  },
 ): Promise<OcpiModule[]> {
+  assertAudience(feed, request);
   const { origin } = new URL(request.versionsUrl);
   const send = makeAuthorizedFetch(
     feed,
     deps.fetch,
-    deploymentValues(deps.env ?? process.env, feed),
+    await deps.credentials(),
+    Date.now,
+    undefined,
+    undefined,
+    deps.gate,
   );
   const ask = async (url: string): Promise<Buffer> => {
     if (new URL(url).origin !== origin) {
@@ -62,9 +110,7 @@ export async function discoverOcpiModules(
     }
     const response = await send(url, { redirect: "error" });
     if (!response.ok) throw new Error(`${feed.id}: HTTP ${response.status}`);
-    const body = Buffer.from(await response.arrayBuffer());
-    if (body.length > MAX_BYTES) throw new Error(`${feed.id}: the answer is too large`);
-    return body;
+    return boundedBody(response);
   };
   const versions = await runAuxiliary(deps.runner, OCPI_VERSIONS, {
     body: await ask(request.versionsUrl),
@@ -96,6 +142,7 @@ export async function runOcpiModulesCommand(
   args: readonly string[],
   out: (line: string) => void,
   discover: (feed: CatalogFeed, request: DiscoveryRequest) => Promise<OcpiModule[]>,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
   const { values, positionals } = parseArgs({
     args: [...args],
@@ -122,10 +169,14 @@ export async function runOcpiModulesCommand(
     throw new Error(`${id} is no OCPI feed`);
   }
   const request = { versionsUrl, version, modules };
-  const value = discoveryApproval(feed, request);
+  assertAudience(feed, request);
+  const value = discoveryApproval(resolveInstanceId(env), feed, request);
   if (approve !== value) {
+    const accounts = accountsOf(feed);
     out(`${feed.id} would ask ${versionsUrl} for its versions, then its origin for the modules of`);
-    out(`version ${version}: ${modules.join(", ")}. To allow exactly this, add --approve ${value}`);
+    out(`version ${version}: ${modules.join(", ")}.`);
+    if (accounts.length > 0) out(`It would send the credentials of ${accounts.join(", ")} there.`);
+    out(`To allow exactly this, add --approve ${value}`);
     return 1;
   }
   for (const { identifier, role, url } of await discover(feed, request)) {
@@ -140,8 +191,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     (line) => process.stdout.write(`${line}\n`),
     (feed, request) =>
       withCommandWork("ocpi-modules", (work) =>
-        work(feed, ({ fetch }) =>
-          discoverOcpiModules(feed, request, { fetch, runner: importers() }),
+        work(feed, ({ fetch, gate, credentials }) =>
+          discoverOcpiModules(feed, request, { fetch, gate, credentials, runner: importers() }),
         ),
       ),
   );

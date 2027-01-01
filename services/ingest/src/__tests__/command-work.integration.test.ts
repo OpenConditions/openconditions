@@ -1,10 +1,18 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SecretsKey } from "@openconditions/core/server";
 import { syncSources } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  TEST_SECRETS_KEY,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { JobRefused } from "../authority/auxiliary.js";
 import { storedAccounts } from "../authority/provider-account.js";
+import { variableOf } from "../credentials/deployment.js";
+import { setDigest } from "../credentials/sets.js";
+import { importers } from "../importers/installed.js";
 import { commandWork } from "../ops/command-work.js";
 import { admitWork, approveFeed, testAuthority } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
@@ -21,7 +29,8 @@ afterAll(() => db?.close());
 beforeEach(async () => {
   await db.sql`TRUNCATE conditions.ingest_role_lease, conditions.source_poll_attempt,
                         conditions.dispatch_reservation, conditions.source_approval,
-                        conditions.provider_account, conditions.source CASCADE`;
+                        conditions.provider_account, conditions.provider_credential,
+                        conditions.importer_withdrawal, conditions.source CASCADE`;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -73,6 +82,37 @@ describe("an operator's command", () => {
     expect(await poll()).toHaveProperty("permit");
     await expect(work(feed, ({ fetch }) => fetch(URL_ASKED))).rejects.toThrow(JobRefused);
     expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("goes by what the instance holds of its feed's accounts, not by the environment beside it", async () => {
+    const keyed = repoFeed("gb-plug-charging");
+    const variable = variableOf("gb-plug-charging.api_key") as string;
+    const env = {
+      OPENCONDITIONS_INSTANCE_ID: "test.example.org",
+      OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+      [variable]: "s3cret",
+    };
+    const held = () =>
+      commandWork(db.sql, "test", vi.fn(), env)(keyed, ({ credentials }) => credentials());
+    expect(await held()).toEqual({ "gb-plug-charging.api_key": "s3cret" });
+    const context = {
+      instanceId: "test.example.org",
+      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+    };
+    await db.sql`
+      INSERT INTO conditions.provider_credential (account, revoked_at, revoked_digest)
+      VALUES ('gb-plug-charging', now(), ${setDigest(context, "gb-plug-charging", { api_key: "s3cret" })})`;
+    await expect(held()).rejects.toThrow(/were revoked/);
+  });
+
+  it("runs no importer its publisher withdrew", async () => {
+    const refuse = vi.spyOn(importers(), "refuse");
+    const digest = "d".repeat(64);
+    await db.sql`
+      INSERT INTO conditions.importer_withdrawal (digest, reason, withdrawn_at)
+      VALUES (${digest}, 'a mistake', now())`;
+    await commandWork(db.sql, "test", vi.fn())(feed, async () => "done");
+    expect([...(refuse.mock.calls[0]?.[0] ?? [])]).toEqual([digest]);
   });
 
   it("does not ask for a feed whose display was denied", async () => {

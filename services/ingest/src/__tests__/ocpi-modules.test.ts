@@ -43,7 +43,12 @@ function party(
     redirects.push(init?.redirect);
     return asked.length === 1 ? versions() : details();
   }) as typeof globalThis.fetch;
-  return { asked, redirects, find: () => discoverOcpiModules(feed, REQUEST, { fetch, runner }) };
+  const credentials = async () => ({});
+  return {
+    asked,
+    redirects,
+    find: () => discoverOcpiModules(feed, REQUEST, { fetch, runner, credentials }),
+  };
 }
 
 describe("an OCPI party's modules", () => {
@@ -100,6 +105,85 @@ describe("an OCPI party's modules", () => {
   });
 });
 
+describe("the credentials of an OCPI party", () => {
+  // PLUG's definition names https://plugcharging.co.uk alone.
+  const keyed = repoFeed("gb-plug-charging");
+  const own = "https://plugcharging.co.uk/ocpi";
+  const ask = (versionsUrl: string) => {
+    const sent: { url: string; authorization: string | null }[] = [];
+    const credentials = vi.fn(async () => ({ "gb-plug-charging.api_key": "s3cret" }));
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const authorization = new Headers(init?.headers).get("authorization");
+      sent.push({ url: String(input), authorization });
+      return envelope(
+        sent.length === 1
+          ? [{ version: "2.2.1", url: `${own}/2.2.1` }]
+          : { version: "2.2.1", endpoints: [{ ...ENDPOINTS[2], url: `${own}/2.2.1/locations` }] },
+      );
+    }) as typeof globalThis.fetch;
+    const request = { versionsUrl, version: "2.2.1", modules: ["locations"] };
+    return {
+      sent,
+      credentials,
+      found: discoverOcpiModules(keyed, request, { fetch, runner, credentials }),
+    };
+  };
+
+  it("go to the origin its definition names", async () => {
+    const { sent, found } = ask(`${own}/versions`);
+    await found;
+    expect(sent).toEqual([
+      { url: `${own}/versions`, authorization: "Token s3cret" },
+      { url: `${own}/2.2.1`, authorization: "Token s3cret" },
+    ]);
+  });
+
+  it.each([
+    "https://elsewhere.example/versions",
+    "https://plugcharging.co.uk.elsewhere.example/versions",
+    "https://plugcharging.co.uk:8443/versions",
+    "http://plugcharging.co.uk/versions",
+  ])("go nowhere else: not to %s, which is refused before they are opened", async (url) => {
+    const { sent, credentials, found } = ask(url);
+    await expect(found).rejects.toThrow(
+      /credentials of gb-plug-charging are for https:\/\/plugcharging/,
+    );
+    expect(credentials).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
+
+  it("are asked for by nobody's word: the command offers no approval of another origin", async () => {
+    const lines: string[] = [];
+    const argsFor = (url: string) =>
+      [keyed.id, "--versions-url", url, "--version", "2.2.1", "--module", "locations"] as const;
+    const discover = vi.fn();
+    const run = (url: string) =>
+      runOcpiModulesCommand(argsFor(url), (l) => lines.push(l), discover);
+    await expect(run("https://elsewhere.example/versions")).rejects.toThrow(/are for/);
+    expect(lines).toEqual([]);
+    expect(await run(`${own}/versions`)).toBe(1);
+    expect(lines.join("\n")).toContain("the credentials of gb-plug-charging");
+    expect(discover).not.toHaveBeenCalled();
+  });
+});
+
+describe("an answer of an OCPI party", () => {
+  it("is given up once it outgrows what a directory may take", async () => {
+    let pulled = 0;
+    const endless = () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            pulled += 1;
+            controller.enqueue(new Uint8Array(64 * 1024));
+          },
+        }),
+      );
+    await expect(party(endless).find()).rejects.toThrow(/larger than 1048576 bytes/);
+    expect(pulled).toBeLessThan(20);
+  });
+});
+
 describe("the ocpi-modules command", () => {
   const args = [
     feed.id,
@@ -117,7 +201,8 @@ describe("the ocpi-modules command", () => {
   };
 
   it("asks nobody before exactly this discovery is approved, whatever the feed's approval", async () => {
-    const approval = discoveryApproval(feed, REQUEST);
+    const approval = discoveryApproval("test.example.org", feed, REQUEST);
+    expect(discoveryApproval("other.example.org", feed, REQUEST)).not.toBe(approval);
     const first = await run([]);
     expect(first).toMatchObject({ code: 1 });
     expect(first.text).toContain(`--approve ${approval}`);

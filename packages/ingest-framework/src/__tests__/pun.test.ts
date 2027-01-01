@@ -447,7 +447,7 @@ it("cancels an oversized shard stream and never accepts partial cache", async ()
             }),
           ),
     );
-    await expect(fetchEndpoint(feed, "main", fn, { state })).rejects.toThrow(/byte budget/);
+    await expect(fetchEndpoint(feed, "main", fn, { state })).rejects.toThrow(/larger than/);
     expect(cancel).toHaveBeenCalled();
     expect(state.conditional.size).toBe(0);
   });

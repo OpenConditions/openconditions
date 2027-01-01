@@ -1,32 +1,61 @@
-import { type CatalogFeed, requireCredential } from "@openconditions/ingest-framework";
+import { resolveInstanceId, secretsKeyFromEnv } from "@openconditions/core/server";
+import {
+  type CatalogFeed,
+  type CredentialValues,
+  requireCredential,
+} from "@openconditions/ingest-framework";
 import postgres from "postgres";
 import { fetch as undiciFetch } from "undici";
 import { JobRefused, type JobWork, runJob } from "../authority/auxiliary.js";
 import { takeRole } from "../authority/takeover.js";
+import { credentialSource } from "../credentials/source.js";
+import { importers } from "../importers/installed.js";
+import { readWithdrawals } from "../releases/store.js";
+
+/** What a command works with once the instance let it. */
+export interface CommandRun extends JobWork {
+  /**
+   * What the instance holds for the feed's provider accounts, as a poll gets it: not
+   * what was revoked or entered for another use.
+   */
+  credentials: () => Promise<CredentialValues>;
+}
 
 /** Runs one command's work on a feed; rejects when the instance does not let it ask the publisher. */
-export type CommandWork = <T>(feed: CatalogFeed, run: (work: JobWork) => Promise<T>) => Promise<T>;
+export type CommandWork = <T>(
+  feed: CatalogFeed,
+  run: (work: CommandRun) => Promise<T>,
+) => Promise<T>;
 
 /**
  * The work of an operator's command against the instance in `sql`: under the
  * `operator` role, which one command holds at a time, beside a running service.
  * Every request passes the same gate as a poll's and is reserved for the feed,
- * so neither side asks the publisher while the other does.
+ * so neither side asks the publisher while the other does. Importers that were
+ * withdrawn read nothing here either.
  */
 export function commandWork(
   sql: postgres.Sql,
   command: string,
   transport: typeof fetch = undiciFetch as unknown as typeof fetch,
+  env: NodeJS.ProcessEnv = process.env,
 ): CommandWork {
   return async (feed, run) => {
     const taken = await takeRole(sql, { role: "operator", store: sql });
     if (taken.state !== "active") throw new JobRefused("another command is waiting for the role");
     const { lease } = taken;
     lease.started();
+    const credentials = async () =>
+      credentialSource(sql, {
+        env,
+        instanceId: resolveInstanceId(env),
+        secretsKey: secretsKeyFromEnv(env),
+      }).of(feed);
     try {
+      importers().refuse([...(await readWithdrawals(sql)).keys()]);
       let result: { value: Awaited<ReturnType<typeof run>> } | undefined;
       await runJob({ sql, authority: lease, fetch: transport }, { command, feed }, async (work) => {
-        result = { value: await run(work) };
+        result = { value: await run({ ...work, credentials }) };
       });
       if (result === undefined) {
         throw new JobRefused(
@@ -48,7 +77,7 @@ export async function withCommandWork<T>(
 ): Promise<T> {
   const sql = postgres(requireCredential(env, "DATABASE_URL"), { max: 2 });
   try {
-    return await run(commandWork(sql, command));
+    return await run(commandWork(sql, command, undefined, env));
   } finally {
     await sql.end();
   }

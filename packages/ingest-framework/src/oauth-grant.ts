@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { boundedJson } from "./bounded-body.js";
 import type { CatalogFeed } from "./catalog/types.js";
 
 /** The auth of a feed that reads an account's OAuth2 grant. */
@@ -63,7 +64,7 @@ type TokenOutcome = { ok: TokenAnswer } | { rejected: string } | { failed: strin
 /** The provider's OAuth error code, when its body is an OAuth error; never more of the body. */
 async function errorCode(res: Response): Promise<string | undefined> {
   try {
-    const body = (await res.json()) as { error?: unknown };
+    const body = (await boundedJson(res)) as { error?: unknown };
     return typeof body.error === "string" && /^[A-Za-z0-9_.-]+$/.test(body.error)
       ? body.error.slice(0, MAX_ERROR_CODE)
       : undefined;
@@ -103,7 +104,7 @@ async function tokenRequest(
   }
   let body: { access_token?: unknown; expires_in?: unknown; refresh_token?: unknown };
   try {
-    body = (await res.json()) as typeof body;
+    body = (await boundedJson(res)) as typeof body;
   } catch {
     return { failed: "token response is not JSON" };
   }

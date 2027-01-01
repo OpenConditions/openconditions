@@ -10,6 +10,7 @@
  * only for one of them.
  */
 
+import { boundedJson } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { type ActorDocument, FEDERATION_JSON } from "./actor.js";
 import { type NegotiableCapabilities, negotiateCapabilities } from "./capabilities.js";
@@ -142,7 +143,7 @@ export async function refreshPeerCapabilities(
       headers: { accept: FEDERATION_JSON },
     });
     if (!res.ok) return { ok: false, reason: `the actor document answered ${res.status}` };
-    actor = await res.json();
+    actor = await boundedJson(res);
   } catch (err) {
     return { ok: false, reason: `the actor document could not be fetched: ${String(err)}` };
   }

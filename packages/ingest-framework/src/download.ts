@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fetch as undiciFetch } from "undici";
+import { boundedBody } from "./bounded-body.js";
 import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.js";
 import { envInt } from "./env-number.js";
 
@@ -151,7 +152,7 @@ async function verifyMd5Sidecar(
     void res.body?.cancel().catch(() => {});
     return;
   }
-  const body = (await res.text()).trim();
+  const body = (await boundedBody(res)).toString("utf8").trim();
   const expected = body.split(/\s+/)[0]?.toLowerCase();
   if (!expected || !/^[0-9a-f]{32}$/.test(expected)) return; // not a usable digest
   if (expected !== actualMd5.toLowerCase()) {

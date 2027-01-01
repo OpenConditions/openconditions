@@ -1,4 +1,5 @@
 import { fetch as undiciFetch } from "undici";
+import { boundedJson } from "./bounded-body.js";
 import {
   type CredentialRef,
   type CredentialValues,
@@ -138,7 +139,7 @@ function oauthClientCredentialsFetch(
       void res.body?.cancel().catch(() => {});
       throw new Error(`OAuth token request failed: HTTP ${res.status}`);
     }
-    const json = (await res.json()) as TokenResponse;
+    const json = (await boundedJson(res)) as TokenResponse;
     signal?.throwIfAborted();
     if (typeof json?.access_token !== "string" || !/^[\x21-\x7e]+$/.test(json.access_token))
       throw new Error("OAuth token response missing access_token");

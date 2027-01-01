@@ -3,6 +3,7 @@ export * from "./acquisition-port.js";
 export { hostOfUrl } from "./addresses.js";
 export type { FeedAnswers } from "./answer-stores.js";
 export * from "./auth.js";
+export * from "./bounded-body.js";
 export * from "./catalog/credentials.js";
 export * from "./catalog/ids.js";
 export * from "./catalog/json-schema.js";

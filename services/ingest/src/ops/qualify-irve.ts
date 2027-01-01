@@ -1,4 +1,5 @@
 import {
+  boundedJson,
   type CatalogFeed,
   createFetchState,
   type DecodedRecords,
@@ -265,7 +266,7 @@ export async function qualifyIrve(
   const feed = irveFeed();
   const answer = await fetchFn(HEALTH_URL);
   if (!answer.ok) throw Error(`aggregator health answered ${answer.status}`);
-  const health = healthOf(await answer.json());
+  const health = healthOf(await boundedJson(answer));
   const state = createFetchState();
   const payloads: Record<string, readonly Buffer[]> = {};
   for (const role of Object.keys(feed.endpoints)) {

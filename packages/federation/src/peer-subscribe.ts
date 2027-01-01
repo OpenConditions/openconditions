@@ -17,6 +17,7 @@
  * against the pin of the peer and the request it answers
  * ({@link verifyPeerResponse}).
  */
+import { boundedBody, boundedJson } from "@openconditions/ingest-framework";
 import { ACTOR_WELL_KNOWN_PATH, FEDERATION_JSON } from "./actor.js";
 import {
   type AnsweredRequest,
@@ -148,7 +149,7 @@ export async function verifyPeerResponse(
 }
 
 async function failure(res: Response, what: string): Promise<{ ok: false; reason: string }> {
-  const text = await res.text().catch(() => "");
+  const text = await boundedBody(res).then(String, () => "");
   return { ok: false, reason: `${what} answered ${res.status}${text ? `: ${text}` : ""}` };
 }
 
@@ -191,7 +192,9 @@ export async function ensurePeerSubscription(
       url,
     );
     if (!listed.ok) return failure(listed, "listing the subscriptions");
-    const { subscriptions } = (await listed.json()) as { subscriptions?: FederationSubscription[] };
+    const { subscriptions } = (await boundedJson(listed)) as {
+      subscriptions?: FederationSubscription[];
+    };
     const held = (subscriptions ?? []).find((s) => sameTarget(s, want));
     if (held === undefined) {
       const { response: created } = await signedPeerRequest(
@@ -202,7 +205,7 @@ export async function ensurePeerSubscription(
         desired,
       );
       if (created.status !== 201) return failure(created, "subscribing");
-      const { id } = (await created.json()) as { id: string };
+      const { id } = (await boundedJson(created)) as { id: string };
       return { ok: true, status: "created", id };
     }
     const same =

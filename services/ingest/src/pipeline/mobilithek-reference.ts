@@ -1,4 +1,4 @@
-import type { FeedEndpoint, FetchFn } from "@openconditions/ingest-framework";
+import { boundedJson, type FeedEndpoint, type FetchFn } from "@openconditions/ingest-framework";
 
 /** A reference endpoint: a file Mobilithek publishes beside one of its offers. */
 export type MobilithekReference = NonNullable<FeedEndpoint["reference"]>;
@@ -51,7 +51,7 @@ export async function resolveMobilithekReference(
     void res.body?.cancel().catch(() => {});
     throw new Error(`HTTP ${res.status} fetching Mobilithek offer ${reference.offerId}`);
   }
-  const body: unknown = await res.json();
+  const body = await boundedJson(res);
   const entries =
     body !== null && typeof body === "object"
       ? (body as { contentStandard?: unknown }).contentStandard

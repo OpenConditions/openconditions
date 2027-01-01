@@ -350,7 +350,9 @@ export async function main(args: string[]): Promise<void> {
   }
   const feed = smokeFeed(options.sourceId);
   const report = await withCommandWork("smoke-road-restrictions", (work) =>
-    work(feed, ({ fetch }) => runRestrictionSmoke(options, { fetch })),
+    work(feed, async ({ fetch, credentials }) =>
+      runRestrictionSmoke(options, { fetch, credentials: await credentials() }),
+    ),
   );
   coreLog.info(
     `[smoke] ${report.sourceId}: ${report.snapshot.accepted} accepted, ` +
