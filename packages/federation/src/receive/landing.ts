@@ -325,14 +325,7 @@ export async function landCurrentPage(
       erasing,
     );
     const missing: Record<string, number[]> = structuredClone(held.missing);
-    const gone = [
-      ...(held.walk.gone?.version === page.version ? held.walk.gone.places : []),
-      ...(page.gone ?? []),
-      ...named.flatMap(({ cls, items }) =>
-        items.filter((item) => erased.has(item)).map(({ at }) => ({ class: cls, at })),
-      ),
-    ];
-    const absentAtCut = new Set(gone.map((place) => `${place.class} ${place.at}`));
+    const gone = held.walk.gone?.version === page.version ? [...held.walk.gone.places] : [];
     const counts = { written: 0, ended: 0 };
     const ended = new Map<RecordClass, number[]>();
     const left = (cls: RecordClass, items: readonly number[]) => {
@@ -361,19 +354,14 @@ export async function landCurrentPage(
     };
     for (const { cls, settled, items } of named) {
       const kept = new Set((await store(cls, items)).map((item) => item.at));
-      // Gone, too large to send or not taken here: none of it stands here as it was.
-      left(
-        cls,
-        await leaveAt(
-          tx,
-          held,
-          cls,
-          page.version,
-          [...settled].filter((at) => !kept.has(at)),
-        ),
-      );
+      // A newer cancellation or erasure can settle a named position even
+      // when the response, already on its way, still supplied the old body.
+      const absent = [...settled].filter((at) => !kept.has(at));
+      gone.push(...absent.map((at) => ({ class: cls, at })));
+      left(cls, await leaveAt(tx, held, cls, page.version, absent));
       found(cls, (at) => settled.has(at));
     }
+    const absentAtCut = new Set(gone.map((place) => `${place.class} ${place.at}`));
     // A grant proved empty hides what it held at once, however much, and is reclaimed in batches.
     const cleared =
       page.page === 1 &&
