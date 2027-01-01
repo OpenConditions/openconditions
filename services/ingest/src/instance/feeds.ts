@@ -39,7 +39,7 @@ export interface FeedView {
 }
 
 /** What an operator can choose of a feed: the bounds of its settings, as its publisher has them. */
-export interface FeedChoices {
+interface FeedChoices {
   /** The parts that can be left out, by the name a selection gives them; none where it is one whole. */
   outputs: { name: string; title: string; needs: string[] }[];
   /** Each endpoint role and the shortest interval it may be asked at, in seconds. */

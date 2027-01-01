@@ -107,7 +107,6 @@ A preview contacts nobody and changes nothing. It prints the token that applies
 exactly what it shows, as long as nothing else changed meanwhile.
 A preset (${PRESET_NAMES.join(", ")}) prints the configuration with its
 choices written out for the feeds selected now: edit it, then preview it with --file.
-A denial works whatever state the service and its importers are in.
 A denial works whatever state the service and its importers are in, and so does
 revoking credentials.
 
