@@ -32,11 +32,18 @@ describe("record readers", () => {
     const record = await readRecord(sql, "situation", "oc:situation:nl-ndw-events:a");
     expect(record).toMatchObject({ certainty: "likely", revision: 2, recordedAt: T2 });
     expect(record).not.toHaveProperty("evidence");
-    const revisions = await readRevisions(sql, "situation", "oc:situation:nl-ndw-events:a");
+    const db = {
+      execute: async <T>(query: string, params: unknown[] = []) =>
+        (await sql.unsafe(query, params as never[])) as T,
+    };
+    const id = "oc:situation:nl-ndw-events:a";
+    const revisions = await readRevisions(db, "situation", id, 10);
     expect(revisions.map((r) => [r.revision, r.changeKinds, r.record["certainty"]])).toEqual([
       [1, ["created"], "observed"],
       [2, ["classification_change"], "likely"],
     ]);
+    const [newest, ...older] = await readRevisions(db, "situation", id, 1);
+    expect([newest?.revision, older]).toEqual([2, []]);
     expect(await readRecord(sql, "situation", "oc:situation:nl-ndw-events:none")).toBeUndefined();
   });
 

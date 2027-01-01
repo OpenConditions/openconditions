@@ -43,7 +43,7 @@ The second request excludes future starts. Check `validity` and `geometry` for e
 Use `kind`, `type`, `subtype`, `minSeverity` or `origin` to narrow situations. A classification such as roadworks doesn't tell you which lane is closed. Read the [effects and their validity](model.md#roads), or use [routing outputs](routing.md).
 
 - Use `at` with an ISO timestamp including its UTC offset to evaluate validity. `horizonDays` limits how far ahead a situation may start, from 0 to 366 days.
-- Use `from` and optionally `to` for an overlapping interval of up to 400 days. This includes ended situations but excludes cancellations. Omit `at` and `horizonDays`. Time filters evaluate retained data. To retrieve revisions, use `/history/{class}/{id}`.
+- Use `from` and optionally `to` for an overlapping interval of up to 400 days. This includes ended situations but excludes cancellations. Omit `at` and `horizonDays`. Time filters evaluate retained data. To retrieve the newest 500 revisions, use `/history/{class}/{id}`.
 - For display, [`dedupe=1`](situation-deduplication.md) can combine reports on the same page. Geometry simplification disables it.
 
 ### Read another page
@@ -121,4 +121,12 @@ Keep operator tokens out of browsers, query strings, logs and shared caches. Hon
 
 - **400** usually identifies an invalid or unknown parameter. Read `issues` if present.
 - **404** can mean the record has expired, is hidden from your scope or never existed.
-- **429** means the client's request allowance ran out. Wait for `Retry-After` seconds. The default bucket holds 120 requests and refills over 60 seconds. Operator and loopback requests and `/status` bypass it. [Check proxy trust](reverse-proxies.md) if unrelated callers share a limit.
+- **413** means the answer would hold too much. Ask for a smaller `limit`, area or selection.
+- **429** means the client's allowance ran out or too many of its requests wait already. Wait for `Retry-After` seconds. [Check proxy trust](reverse-proxies.md) if unrelated callers share a limit.
+- **503** with `Retry-After` means the server holds as many answers or streams as it can. Try again later.
+
+### Stay within the limits
+
+A client has an allowance of 120 by default, which refills over 60 seconds. Most requests take 1 of it. Folding with `dedupe=1` takes 4 more. Coverage, road conditions, a complete TraFF or CIFS feed and opening a stream take 5, the speed lists 10 and the weekly profiles 20. Each full 2 MiB of an answer takes 1 more, if need be from what is still to refill.
+
+The server works on a few requests of one client at a time and lets up to 24 wait. An answer has to be taken in within 30 seconds plus one second for each 32 KiB, or its connection is closed. Clients are counted by IPv4 address or IPv6 /64 network. The operator token has no allowance. The size limits depend on the server's memory. [The code](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/api/bounds.ts) lists the bound of every route.

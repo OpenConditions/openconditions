@@ -1,6 +1,6 @@
 import { createParser, type EventSourceMessage } from "eventsource-parser";
 import { describe, expect, it } from "vitest";
-import { diffRecords, recordSignature, type SseMessage, sseFrame } from "../sse.js";
+import { diffById, recordSignature, type SseMessage, sseFrame } from "../sse.js";
 
 type Rec = Record<string, unknown>;
 
@@ -112,7 +112,12 @@ describe("sseFrame against an independent text/event-stream parser", () => {
   });
 });
 
-describe("diffRecords", () => {
+describe("diffById of records by their signature", () => {
+  const diffRecords = (
+    prev: ReadonlyMap<string, string>,
+    records: readonly Record<string, unknown>[],
+  ) => diffById(prev, records, (r) => String(r["id"]), recordSignature);
+
   it("treats everything as changed on the first pass", () => {
     const { changed, removed, next } = diffRecords(new Map(), [record("a"), record("b")]);
     expect(changed.map((r) => r["id"])).toEqual(["a", "b"]);

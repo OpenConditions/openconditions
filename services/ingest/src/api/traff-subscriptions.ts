@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { createManagedScheduler } from "@openconditions/core/server";
 import { traffFeedDocument, traffResponse, traffTime } from "@openconditions/publishers";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { Lines } from "../client-bounds.js";
+import { clientKey } from "../rate-limit.js";
+import { answerDeadlineMs, TRAFF_SESSIONS_PER_CLIENT } from "./bounds.js";
 import { type ApiContext, parse } from "./route-context.js";
+import { scopeOf } from "./scope.js";
 import { CompleteFeedTooLargeError, MAX_COMPLETE_FEED_BYTES } from "./traff.js";
 import { TraffBusyError, TraffClock } from "./traff-clock.js";
 import {
@@ -21,8 +25,11 @@ import {
 const TIMEOUT_SECONDS = 3600;
 const MAX_SESSIONS = 1024;
 const MAX_REQUEST_BYTES = 64 * 1024;
-const MAX_PENDING = 4;
+/** Projections worked on at once: each reads and renders a whole feed. */
+const MAX_PROJECTIONS = 4;
 interface Session {
+  /** Who it counts for; the operator's count for nobody. */
+  client: string | undefined;
   reader: TraffReader;
   filters: TraffFilter[];
   history: TraffHistory;
@@ -40,8 +47,39 @@ export function registerTraffSubscriptions(
     const sessions = new Map<string, Session>();
     const pending = new Set<string>();
     let reserved = 0;
-    let downloads = 0;
-    const busy = () => pending.size + downloads >= MAX_PENDING;
+    let projections = 0;
+    const lines = new Lines(1);
+    /**
+     * Reads and renders a feed in one of the few places for that, of which a client
+     * has one at a time and waits for it. The place is free again before anything is
+     * written: how fast a client takes its answer in is no matter of the others.
+     */
+    async function project<T>(
+      client: string | undefined,
+      reply: FastifyReply,
+      work: () => Promise<T>,
+    ): Promise<T> {
+      const gone = new AbortController();
+      const end = () => gone.abort();
+      reply.raw.once("close", end);
+      const turn = client === undefined ? undefined : await lines.enter(client, gone.signal);
+      reply.raw.off("close", end);
+      try {
+        if (client !== undefined && typeof turn !== "object") throw new TraffBusyError();
+        if (projections >= MAX_PROJECTIONS) throw new TraffBusyError();
+        projections++;
+        try {
+          return await work();
+        } finally {
+          projections--;
+        }
+      } finally {
+        if (typeof turn === "object") turn.leave();
+      }
+    }
+    /** Who a request counts for: the operator's stand for many people. */
+    const clientOf = (req: FastifyRequest) =>
+      scopeOf(req) === "operator" ? undefined : clientKey(req);
     function prune() {
       const now = ctx.now().getTime();
       clock.prune(traffTime(now));
@@ -67,15 +105,16 @@ export function registerTraffSubscriptions(
       reply.header("Cache-Control", "no-store");
       const query = parse(TraffDownloadQuery, req.query, reply);
       if (!query) return reply;
-      if (busy()) return reply.status(503).send({ error: "TraFF service busy" });
-      downloads++;
       try {
         const filter = { boxes: query.bbox, minRoadClass: query.min_road_class };
-        const { messages, licenses } = await readTraffFeed(ctx, [filter], clock, "comaps");
+        const { xml, licenses } = await project(clientOf(req), reply, async () => {
+          const { messages, licenses } = await readTraffFeed(ctx, [filter], clock, "comaps");
+          const xml = reply.raw.destroyed ? "" : traffFeedDocument(messages);
+          if (Buffer.byteLength(xml) > MAX_COMPLETE_FEED_BYTES)
+            throw new CompleteFeedTooLargeError("TraFF");
+          return { xml, licenses };
+        });
         if (reply.raw.destroyed) return reply.hijack();
-        const xml = traffFeedDocument(messages);
-        if (Buffer.byteLength(xml) > MAX_COMPLETE_FEED_BYTES)
-          throw new CompleteFeedTooLargeError("TraFF");
         reply.type("application/xml; charset=utf-8").header("X-Data-License", licenses);
         await writeFeed(reply, xml);
       } catch (error) {
@@ -85,8 +124,6 @@ export function registerTraffSubscriptions(
         if (error instanceof TraffBusyError)
           return reply.status(503).send({ error: error.message });
         throw error;
-      } finally {
-        downloads--;
       }
     });
 
@@ -125,32 +162,38 @@ export function registerTraffSubscriptions(
         }
         filters = request.operation === "SUBSCRIPTION_CHANGE" ? request.filters : current.filters;
       }
-      if (busy()) return traffResponse("INTERNAL_ERROR");
+      const client = clientOf(req);
+      const own = [...sessions.values()].filter((session) => session.client === client);
       if (!current) {
         const opening = [...pending].filter((key) => !sessions.has(key)).length;
-        if (sessions.size + opening >= MAX_SESSIONS) return traffResponse("SUBSCRIPTION_REJECTED");
+        const full = client !== undefined && own.length >= TRAFF_SESSIONS_PER_CLIENT;
+        if (full || sessions.size + opening >= MAX_SESSIONS)
+          return traffResponse("SUBSCRIPTION_REJECTED");
       }
       pending.add(id);
       let extra = 0;
       try {
-        const { messages, next, bytes, licenses } = await readTraffFeed(
-          ctx,
-          filters,
-          clock,
-          reader,
-          current?.history,
-        );
+        const { xml, next, bytes, licenses } = await project(client, reply, async () => {
+          const { messages, ...read } = await readTraffFeed(
+            ctx,
+            filters,
+            clock,
+            reader,
+            current?.history,
+          );
+          const timeout = current ? undefined : TIMEOUT_SECONDS;
+          return { ...read, xml: traffResponse("OK", { id, timeout, messages }) };
+        });
         if (reply.raw.destroyed) return reply.hijack();
         let used = reserved;
         for (const session of sessions.values()) used += session.bytes;
         const growth = Math.max(0, bytes - (current?.bytes ?? 0));
-        if (used + growth > MAX_HISTORY_BYTES) return traffResponse("SUBSCRIPTION_REJECTED");
-
-        const xml = traffResponse("OK", {
-          id,
-          timeout: current ? undefined : TIMEOUT_SECONDS,
-          messages,
-        });
+        // One whole feed is a client's share of what the cursors may take together.
+        const ownBytes = own.reduce((sum, session) => sum + session.bytes, 0);
+        const overShare =
+          client !== undefined && ownBytes > 0 && ownBytes + growth > MAX_HISTORY_BYTES / 4;
+        if (overShare || used + growth > MAX_HISTORY_BYTES)
+          return traffResponse("SUBSCRIPTION_REJECTED");
         if (Buffer.byteLength(xml) > MAX_COMPLETE_FEED_BYTES)
           return traffResponse("SUBSCRIPTION_REJECTED");
         // Reserve capacity across the write. Failed changes and aborted responses
@@ -160,6 +203,7 @@ export function registerTraffSubscriptions(
         reply.header("X-Data-License", licenses);
         if (await writeFeed(reply, xml)) {
           sessions.set(id, {
+            client,
             reader,
             filters,
             history: next,
@@ -188,13 +232,16 @@ export function registerTraffSubscriptions(
 }
 
 // reply.sent can become true on end(), before the response flushes. A client
-// that stops reading must not hold one of the feed slots indefinitely.
+// that stops reading must not hold its session's cursor indefinitely.
 async function writeFeed(reply: FastifyReply, xml: string): Promise<boolean> {
   const finished = new Promise<boolean>((resolve) => {
     reply.raw.once("finish", () => resolve(reply.statusCode === 200));
     reply.raw.once("close", () => resolve(false));
   });
-  const deadline = setTimeout(() => reply.raw.destroy(), 30_000).unref();
+  const deadline = setTimeout(
+    () => reply.raw.destroy(),
+    answerDeadlineMs(Buffer.byteLength(xml)),
+  ).unref();
   try {
     reply.send(xml);
     return await finished;

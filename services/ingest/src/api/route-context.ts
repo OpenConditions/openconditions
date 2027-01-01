@@ -34,6 +34,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { z } from "zod";
 import type { WorkAuthority } from "../authority/lease.js";
+import { aside } from "../client-bounds.js";
 import type { CredentialGap, CredentialSource } from "../credentials/source.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import type { DemandBudget } from "../on-demand/budget.js";
@@ -43,9 +44,10 @@ import {
   type ReadThroughQuery,
   readThrough,
 } from "../on-demand/read-through.js";
-import { runner } from "../query-runner.js";
+import { ReadAllowance, runner } from "../query-runner.js";
 import { clientKey } from "../rate-limit.js";
 import type { InFlight } from "../shutdown.js";
+import { readBytes } from "./bounds.js";
 import { queryError, type StreamQuery } from "./query.js";
 import { scopeOf } from "./scope.js";
 
@@ -306,7 +308,7 @@ export interface ApiContext {
 }
 
 export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiContext {
-  const db = runner(sql);
+  const db = runner(sql, () => new ReadAllowance(readBytes()));
   const now = deps.now ?? (() => new Date());
 
   /**
@@ -321,46 +323,49 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     q: OnDemandRequest,
   ): Promise<OnDemandCoverage | undefined> {
     const reads = deps.onDemand;
-    if (reads === undefined || q.bbox === undefined || q.cursor !== undefined) return undefined;
+    const { bbox } = q;
+    if (reads === undefined || bbox === undefined || q.cursor !== undefined) return undefined;
     try {
-      return await readThrough(
-        sql,
-        reads.catalog,
-        {
-          bbox: q.bbox,
-          class: q.class,
-          scope: scopeOf(req),
-          ...(q.kinds ? { kinds: q.kinds } : {}),
-          ...(q.properties ? { properties: q.properties } : {}),
-          ...(q.domain ? { domain: q.domain } : {}),
-          ...(q.sources ? { sources: q.sources } : {}),
-          ...(q.at ? { at: q.at } : {}),
-        },
-        {
-          fetch: reads.fetch,
-          now,
-          deadlineMs: reads.deadlineMs,
-          authority: reads.authority,
-          registry: deps.registry,
-          instanceId: reads.instanceId,
-          ...(reads.credentialSource ? { credentialSource: reads.credentialSource } : {}),
-          ...(reads.unprovided ? { unprovided: reads.unprovided } : {}),
-          ...(reads.importers ? { importers: reads.importers } : {}),
-          ...(reads.lookup ? { lookup: reads.lookup } : {}),
-          ...(reads.impersonation ? { impersonation: reads.impersonation } : {}),
-          ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),
-          ...(reads.databaseTurns ? { databaseTurns: reads.databaseTurns } : {}),
-          ...(reads.held ? { held: reads.held } : {}),
-          ...(reads.demand
-            ? {
-                demand: {
-                  budget: reads.demand,
-                  // The operator's server reads for everyone behind it.
-                  ...(scopeOf(req) === "public" ? { caller: clientKey(req) } : {}),
-                },
-              }
-            : {}),
-        },
+      return await aside(req, () =>
+        readThrough(
+          sql,
+          reads.catalog,
+          {
+            bbox,
+            class: q.class,
+            scope: scopeOf(req),
+            ...(q.kinds ? { kinds: q.kinds } : {}),
+            ...(q.properties ? { properties: q.properties } : {}),
+            ...(q.domain ? { domain: q.domain } : {}),
+            ...(q.sources ? { sources: q.sources } : {}),
+            ...(q.at ? { at: q.at } : {}),
+          },
+          {
+            fetch: reads.fetch,
+            now,
+            deadlineMs: reads.deadlineMs,
+            authority: reads.authority,
+            registry: deps.registry,
+            instanceId: reads.instanceId,
+            ...(reads.credentialSource ? { credentialSource: reads.credentialSource } : {}),
+            ...(reads.unprovided ? { unprovided: reads.unprovided } : {}),
+            ...(reads.importers ? { importers: reads.importers } : {}),
+            ...(reads.lookup ? { lookup: reads.lookup } : {}),
+            ...(reads.impersonation ? { impersonation: reads.impersonation } : {}),
+            ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),
+            ...(reads.databaseTurns ? { databaseTurns: reads.databaseTurns } : {}),
+            ...(reads.held ? { held: reads.held } : {}),
+            ...(reads.demand
+              ? {
+                  demand: {
+                    budget: reads.demand,
+                    // The operator's server reads for everyone behind it.
+                    ...(scopeOf(req) === "public" ? { caller: clientKey(req) } : {}),
+                  },
+                }
+              : {}),
+          },
+        ),
       );
     } catch (err) {
       req.log.error(err, "[on-demand] read-through failed");

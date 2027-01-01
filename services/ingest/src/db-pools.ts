@@ -1,6 +1,7 @@
 import { type IngestRole, parsePoolMax } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { ingestRoleFromEnv } from "./ingest-role.js";
+import { SIZED_JSON } from "./query-runner.js";
 
 /**
  * Default PostgreSQL pool maxima per ingest process role. Under OpenMapX,
@@ -72,6 +73,7 @@ export function ingestPoolOptions(env: NodeJS.ProcessEnv = process.env): IngestP
               idle_in_transaction_session_timeout: 60_000,
             },
             max: limits.api,
+            types: { json: SIZED_JSON },
             idle_timeout: 30,
             connect_timeout: 10,
           }

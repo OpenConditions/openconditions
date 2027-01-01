@@ -87,8 +87,8 @@ OpenMapX supplies the list when it manages the OSM engines. Public servers are i
 | Setting                                                  | Default            | Effect                                                                                                                   |
 | -------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | `HOST`, `PORT`                                           | `0.0.0.0`, `4100`  | Listen on all IPv4 interfaces. Use `127.0.0.1` for a local process. Compose binds the published host port to loopback.   |
-| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`                 | `120`, `60000`     | Public request budget per client. The bucket refills continuously. HTTP 429 includes `Retry-After`.                      |
-| `STREAM_MAX_CONNECTIONS`                                 | `100`              | Concurrent public situation streams. Additional attempts receive HTTP 503.                                               |
+| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`                 | `120`, `60000`     | Public allowance per client. Costly routes and large answers [take more of it](api.md#stay-within-the-limits).           |
+| `STREAM_MAX_CONNECTIONS`                                 | `100`              | Concurrent public situation streams, 4 per client. Additional attempts receive HTTP 503.                                 |
 | `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS`                   | `3000`             | How long a read waits for upstreams. An unfinished fetch can populate a later read.                                      |
 | `OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE`             | `256`              | Requests to publishers the reads of one public caller may cause in a minute. Further reads answer from storage.          |
 | `OPENCONDITIONS_ON_DEMAND_PER_MINUTE`                    | `1024`             | The same for all reads of the instance together, those with the operator token included.                                 |

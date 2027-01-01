@@ -34,4 +34,6 @@ The report covering the other survives. The service never drops a report with in
 
 JSON, GeoJSON, JSON-LD and DATEX II compare records within a page, after public filtering and reporter redaction. Always follow the original cursor. A short page can have a successor, and another page may repeat a report. [TraFF](traff.md) and [CIFS](cifs.md) compare across their complete selections.
 
+Comparing takes a limited time for each request. If very many finely drawn reports lie in one place, the service stops and returns the remaining ones as they are. `X-Dedupe` says `complete`, `partial` or, with `simplify`, `none`. Narrow the area if you need a complete result.
+
 When you request `simplify`, the service returns simplified geometry and skips the comparison. The original extent is necessary to distinguish a short ramp from works along a corridor.

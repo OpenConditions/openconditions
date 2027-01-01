@@ -33,11 +33,12 @@ import {
   readSourceStandings,
   type SourceStanding,
 } from "@openconditions/storage";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { AcquisitionPlan, FeedState, HeldUse } from "./acquisition/plan.js";
 import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
 import { readApprovals } from "./acquisition/stored.js";
+import { readBytes } from "./api/bounds.js";
 import { parseBbox } from "./api/query.js";
 import { scopeOf } from "./api/scope.js";
 import { type ProcessHolder, type RoleReport, readProcessHolders } from "./authority/lease.js";
@@ -65,7 +66,7 @@ import {
   type TravelTimeCoverage,
   travelTimeRowsSql,
 } from "./pipeline/travel-time-speed.js";
-import { runner } from "./query-runner.js";
+import { ReadAllowance, runner } from "./query-runner.js";
 import { type PendingPurge, pendingPurges } from "./raw/purge.js";
 
 type Sql = postgres.Sql;
@@ -667,7 +668,11 @@ export function registerPublishRoutes(
   catalog: Catalog,
   plan?: AcquisitionPlan,
 ): void {
-  const db = runner(sql);
+  // The public's answers are held to a size like any other; the operator's own servers read
+  // whole networks here, whose size is not a publisher's to choose.
+  const limited = runner(sql, () => new ReadAllowance(readBytes()));
+  const unlimited = runner(sql);
+  const dbOf = (req: FastifyRequest) => (scopeOf(req) === "operator" ? unlimited : limited);
 
   app.get("/valhalla/exclusions.json", async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
@@ -677,7 +682,7 @@ export function registerPublishRoutes(
     if (Number.isNaN(at.getTime())) {
       return reply.status(400).send({ error: "at must be an ISO 8601 timestamp" });
     }
-    const raw = await readSegmentConditionRows(db, {
+    const raw = await readSegmentConditionRows(dbOf(req), {
       at,
       bbox,
       resolverVersion: RESOLVER_VERSION,
@@ -709,7 +714,7 @@ export function registerPublishRoutes(
     // postgres-js returns `timestamptz` as a JS `Date`, not a string (same as
     // the observations readers) -- coerce to ISO before handing rows to
     // segmentsToGeoJSON, which expects SegmentSpeedRow.observedAt as a string.
-    const rawRows = await db.execute<
+    const rawRows = await dbOf(req).execute<
       Array<
         Omit<SegmentSpeedRow, "observedAt"> & {
           observedAt?: string | Date | null;
@@ -758,7 +763,7 @@ export function registerPublishRoutes(
   });
 
   app.get("/segments/speed-ways.csv", async (req, reply) => {
-    const rows = await db.execute<{ wayId: string; permissionLicenses: string[] | null }[]>(
+    const rows = await dbOf(req).execute<{ wayId: string; permissionLicenses: string[] | null }[]>(
       speedWaysSql(scopeOf(req), travelTimeRoutingFromEnv()),
     );
     reply.header("Cache-Control", "private, no-store");
@@ -785,7 +790,7 @@ export function registerPublishRoutes(
     const includeSites = coverage === "1";
     const scope = scopeOf(req);
     const travelTimes = travelTimeRoutingFromEnv();
-    const rows = await db.execute<RoutingSpeedRow[]>(
+    const rows = await dbOf(req).execute<RoutingSpeedRow[]>(
       `SELECT ${travelTimes ? "false AS derived," : ""} rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
               sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses",
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
@@ -846,7 +851,7 @@ export function registerPublishRoutes(
     // The same acquisition often supplies an entire week. Group identical
     // evidence first so each receipt set is checked once per stretch, while a
     // single withheld bucket still disqualifies the whole public profile.
-    const rows = await db.execute<SegmentProfileGroup[]>(
+    const rows = await dbOf(req).execute<SegmentProfileGroup[]>(
       `WITH buckets AS (
          SELECT segment_id, from_fraction, to_fraction, contributing, permission_licenses,
                 contributor_receipt_ids, lineage_complete,
@@ -996,7 +1001,7 @@ export function registerPublishRoutes(
     }
     if (q.scheduled !== undefined && q.scheduled !== "1")
       return reply.code(400).send({ error: "scheduled must be 1" });
-    const rows = await readSegmentConditionRows(db, {
+    const rows = await readSegmentConditionRows(dbOf(req), {
       at,
       ...(bbox ? { bbox } : {}),
       resolverVersion: RESOLVER_VERSION,

@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { EventSource } from "eventsource";
 import { afterEach, describe, expect, it } from "vitest";
-import { startRecordStream } from "../record-stream.js";
+import { RecordStreams } from "../record-stream.js";
 
 type Rec = Record<string, unknown>;
 
@@ -27,6 +27,7 @@ const awkward: Rec = {
   long: "x".repeat(512 * 1024),
 };
 
+const streams = new RecordStreams({ most: 10, pollMs: 10 });
 const servers: Server[] = [];
 const sources: EventSource[] = [];
 afterEach(() => {
@@ -45,16 +46,18 @@ async function serve(snapshots: Rec[][][]): Promise<{ url: string; requests: Inc
     requests.push(req);
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
     let read = 0;
-    const stop = startRecordStream({
+    // A filter of its own for each, so that each has the snapshots meant for it.
+    const stop = streams.open({
+      filter: String(requests.length),
+      client: undefined,
       output: res,
-      read: async () => {
+      read: async function* () {
         const records = reads[Math.min(read, reads.length - 1)]!;
         read += 1;
         // The last snapshot of a connection ends it, so the client reconnects.
         if (read === reads.length) setTimeout(() => stop(), 50);
-        return records;
+        yield records;
       },
-      pollMs: 10,
       onError: (error) => {
         throw error;
       },

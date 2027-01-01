@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { dedupeSituations } from "../situations.js";
+import { foldSituations } from "../situations.js";
+
+/** What a fold within its budget returns, as the cases below compare it. */
+const dedupeSituations = (records: readonly Rec[]): Rec[] => {
+  const folded = foldSituations(records);
+  expect(folded.complete).toBe(true);
+  return folded.records;
+};
 
 type Rec = Record<string, unknown>;
 const START = "2026-10-15T08:00:00Z";
@@ -759,5 +766,49 @@ describe("dedupeSituations of one measure published by two sources", () => {
     const [folded, ...rest] = dedupeSituations([state, motorway]);
     expect(rest).toEqual([]);
     expect(folded!["id"]).toBe(motorway["id"]);
+  });
+});
+
+describe("folding what publishers made costly to compare", () => {
+  const dates = { start: "2026-12-01T00:00:00Z", end: "2027-02-01T00:00:00Z", status: "active" };
+  const measure = (id: string, source: string, coordinates: number[][]): Rec => ({
+    id,
+    kind: "closure",
+    type: id,
+    validity: dates,
+    location: { geometry: { type: "LineString", coordinates } },
+    provenance: { sourceId: source, recordId: id, attribution: source },
+  });
+  /** A line of 512 vertices that swings across three hundred metres, `north` metres up. */
+  const zigzag = (north: number) =>
+    Array.from({ length: 512 }, (_, i) => [4 + i * 2e-5, 52 + north / 111_320 + (i % 2) * 3e-3]);
+
+  it("ends within its budget, gives every record back and says so", () => {
+    const records = Array.from({ length: 1500 }, (_, i) =>
+      measure(`m${i}`, `source-${i % 50}`, zigzag(i * 40)),
+    );
+    const started = performance.now();
+    const { records: folded, complete } = foldSituations(records);
+    // One such pair alone took some thirty milliseconds when each was worked out anew.
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(complete).toBe(false);
+    expect(new Set(folded.map((record) => record["id"])).size).toBe(1500);
+  });
+
+  it("folds what comes before the budget ends, and leaves the rest as it is", () => {
+    const at = (x: number) => [
+      [x, 52],
+      [x + 0.01, 52],
+    ];
+    const pairs = Array.from({ length: 40 }, (_, i) => [
+      measure(`a${i}`, "city", at(i / 10)),
+      measure(`b${i}`, "state", at(i / 10)),
+    ]).flat();
+    expect(foldSituations(pairs)).toMatchObject({ complete: true, records: { length: 40 } });
+    const some = foldSituations(pairs, 20_000);
+    expect(some.complete).toBe(false);
+    expect(some.records.length).toBeGreaterThan(40);
+    expect(some.records.length).toBeLessThan(80);
+    expect(some.records.at(-1)).toBe(pairs.at(-1));
   });
 });

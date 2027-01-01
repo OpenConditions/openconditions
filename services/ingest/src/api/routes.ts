@@ -47,6 +47,7 @@ export function registerApiRoutes(
   const { db, now } = ctx;
   let resolveSchema: ReturnType<typeof createJsonSchemaResolver> | undefined;
   let taxonomy: ReturnType<typeof taxonomyOf> | undefined;
+  let openApi: ReturnType<typeof openApiDocument> | undefined;
 
   registerSituationRoutes(app, ctx);
   registerFeatureRoutes(app, ctx);
@@ -91,7 +92,8 @@ export function registerApiRoutes(
   });
 
   app.get("/openapi.json", async (_req, reply) => {
+    openApi ??= openApiDocument();
     reply.header("Cache-Control", "public, max-age=3600");
-    return reply.send(openApiDocument());
+    return reply.send(openApi);
   });
 }

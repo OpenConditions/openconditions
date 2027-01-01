@@ -195,7 +195,8 @@ describe("GET /situations", () => {
     await writeSituations(sql, "de-autobahn-events", [at("a", 6.81, 51.2)]);
     await writeSituations(sql, "de-other", [at("b", 6.8102, 51.2001, {}, "de-other")]);
     expect(ids((await get(`/situations?${AT}`)).body)).toHaveLength(2);
-    const { body } = await get(`/situations?${AT}&dedupe=1`);
+    const { res, body } = await get(`/situations?${AT}&dedupe=1`);
+    expect(res.headers["x-dedupe"]).toBe("complete");
     const [merged] = body["records"] as Rec[];
     expect(body["records"]).toHaveLength(1);
     expect((merged!["provenance"] as Rec)["mergedSources"]).toEqual([
@@ -300,6 +301,7 @@ describe("GET /situations", () => {
     await writeSituations(sql, "de-other", [b]);
     const { res, body } = await get(`/situations?${AT}&simplify=0.001&dedupe=1`);
     expect(res.statusCode).toBe(200);
+    expect(res.headers["x-dedupe"]).toBe("none");
     expect(ids(body)).toEqual([a["id"], b["id"]]);
     expect((body["records"] as Rec[]).map((r) => (r["location"] as Rec)["geometry"])).toEqual([
       {

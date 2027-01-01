@@ -4,6 +4,7 @@ import {
   type ManagedScheduler,
 } from "@openconditions/core/server";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { costOf } from "./api/bounds.js";
 import { scopeOf } from "./api/scope.js";
 
 /**
@@ -61,8 +62,26 @@ export class RateLimiter {
     }
   }
 
-  /** Token-bucket decision for one key. */
-  consume(key: string): { allowed: boolean; retryAfterSec: number } {
+  /** Token-bucket decision for one key; a request that costs more than there ever is takes it all. */
+  consume(key: string, cost = 1): { allowed: boolean; retryAfterSec: number } {
+    const needed = Math.min(cost, this.max);
+    const bucket = this.filled(key);
+    if (bucket.tokens < needed) {
+      const missing = needed - bucket.tokens;
+      const retryAfterSec = Math.ceil(((missing / this.max) * this.windowMs) / 1000);
+      return { allowed: false, retryAfterSec: Math.max(1, retryAfterSec) };
+    }
+    bucket.tokens -= needed;
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  /** Takes what a request turned out to cost, if need be from what is still to come: at most a window's worth. */
+  charge(key: string, cost: number): void {
+    const bucket = this.filled(key);
+    bucket.tokens = Math.max(-this.max, bucket.tokens - cost);
+  }
+
+  private filled(key: string): Bucket {
     const now = this.now();
     let bucket = this.buckets.get(key);
     if (!bucket) {
@@ -72,19 +91,14 @@ export class RateLimiter {
     const elapsed = now - bucket.lastRefill;
     bucket.tokens = Math.min(this.max, bucket.tokens + (elapsed / this.windowMs) * this.max);
     bucket.lastRefill = now;
-
-    if (bucket.tokens < 1) {
-      const retryAfterSec = Math.ceil((((1 - bucket.tokens) / this.max) * this.windowMs) / 1000);
-      return { allowed: false, retryAfterSec: Math.max(1, retryAfterSec) };
-    }
-    bucket.tokens -= 1;
-    return { allowed: true, retryAfterSec: 0 };
+    return bucket;
   }
 
   /** Fastify `onRequest`/`preHandler` hook applying the limit, keyed per client. */
   hook() {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> => {
-      const { allowed, retryAfterSec } = this.consume(this.keyFn(req));
+      const cost = costOf(req.routeOptions?.url, req.query);
+      const { allowed, retryAfterSec } = this.consume(this.keyFn(req), cost);
       if (!allowed) {
         reply.header("Retry-After", String(retryAfterSec));
         return reply.status(429).send({ error: "Too many requests", retryAfter: retryAfterSec });
@@ -96,6 +110,7 @@ export class RateLimiter {
   private cleanup(): void {
     const now = this.now();
     for (const [key, bucket] of this.buckets) {
+      // A debt of a window and a full bucket after it: nothing is forgiven by forgetting.
       if (now - bucket.lastRefill > this.windowMs * 2) this.buckets.delete(key);
     }
   }

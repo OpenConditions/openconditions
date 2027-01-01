@@ -10,7 +10,13 @@ import {
   recordFilterClauses,
 } from "./record-filters.js";
 import { situationCompatibilityKey } from "./situation-compatibility.js";
-import { type Shape, sameMeasureAcrossSources, shapeOf } from "./situation-overlap.js";
+import {
+  FoldBudget,
+  type Measure,
+  measureOf,
+  type Shape,
+  sameMeasureAcrossSources,
+} from "./situation-overlap.js";
 import { haversineMeters, vertexMean } from "./spatial.js";
 
 type Rec = Record<string, unknown>;
@@ -245,6 +251,18 @@ const SAME_PLACE_M = 75;
 /** The wider spatial gate requires a common road reference. */
 const SAME_ROAD_M = 250;
 
+/**
+ * What folding one answer may cost in all, see {@link FoldBudget}: about a quarter of a
+ * second. 20,000 reports of ordinary lines spread over several countries take half of it.
+ */
+const FOLD_STEPS = 40_000_000;
+/** What a distance between two places, a piece of a line and a cell noted for a record cost in those. */
+const DISTANCE_STEPS = 20;
+const PIECE_STEPS = 20;
+const CELL_STEPS = 50;
+/** What noting one record of a cell as a candidate costs, and sorting it in. */
+const NOTE_STEPS = 10;
+
 /** A geometry's representative point: the mean of its vertices. */
 function pointOf(geometry: unknown): [number, number] | undefined {
   const g = geometry as { coordinates?: unknown; geometries?: { coordinates?: unknown }[] } | null;
@@ -319,31 +337,41 @@ function canSkipDedupe(records: readonly Rec[]): boolean {
  * not offered, because whether a record survives depends on every earlier
  * record chained to it by distance, which can lie on any earlier page, and
  * reading those would turn each page into a scan of the walk so far.
+ *
+ * It costs at most {@link FOLD_STEPS}, whatever the records are. Once those are
+ * spent the rest are returned as they are, and the answer is not `complete`.
  */
-export function dedupeSituations(records: readonly Rec[]): Rec[] {
+export function foldSituations(
+  records: readonly Rec[],
+  steps: number = FOLD_STEPS,
+): { records: Rec[]; complete: boolean } {
   // Both ways of folding reports require different sources.
-  if (canSkipDedupe(records)) return records.slice();
+  if (canSkipDedupe(records)) return { records: records.slice(), complete: true };
+  const budget = new FoldBudget(steps);
 
   type Member = { source: unknown; point: [number, number]; roads: Set<string> };
   type Group = {
     record: Rec;
     members: Member[];
-    shape: Shape | undefined;
+    measure: Measure | undefined;
     order: number;
     replaced?: true;
   };
   const out: Group[] = [];
   const byMeaning = new Map<string, Group[]>();
-  const byCell = new Map<string, Group[]>();
-  const index = (group: Group) => {
-    if (!group.shape) return;
-    for (const cell of cellsOf(group.shape)) {
+  const byCell = new Map<number, Set<Group>>();
+  const index = (group: Group, cells: Iterable<number>) => {
+    for (const cell of cells) {
       const groups = byCell.get(cell);
-      if (!groups) byCell.set(cell, [group]);
-      else if (!groups.includes(group)) groups.push(group);
+      if (groups) groups.add(group);
+      else byCell.set(cell, new Set([group]));
     }
   };
-  for (const record of records) {
+  for (const [at, record] of records.entries()) {
+    if (budget.spent) {
+      const rest = records.slice(at);
+      return { records: [...out.map((group) => group.record), ...rest], complete: false };
+    }
     const provenance = record["provenance"] as Rec;
     const point = pointOf((record["location"] as Rec | undefined)?.["geometry"]);
     const roads = roadRefs(record);
@@ -352,10 +380,12 @@ export function dedupeSituations(records: readonly Rec[]): Rec[] {
       point === undefined || meaning === undefined
         ? undefined
         : byMeaning.get(meaning)?.find((o) => {
+            budget.spend(1);
             // A survivor replaced across sources no longer carries this meaning.
-            if (o.replaced) return false;
+            if (o.replaced || budget.spent) return false;
             return o.members.every((member) => {
               if (member.source === provenance["sourceId"]) return false;
+              budget.spend(DISTANCE_STEPS);
               const distance = haversineMeters(member.point, point);
               return (
                 distance <= SAME_PLACE_M ||
@@ -363,24 +393,33 @@ export function dedupeSituations(records: readonly Rec[]): Rec[] {
               );
             });
           });
-    const shape = shapeOf(record);
-    if (survivor === undefined && shape) {
-      const near = [...new Set(cellsOf(shape).flatMap((cell) => byCell.get(cell) ?? []))].sort(
-        (x, y) => x.order - y.order,
-      );
-      // Each source's own records stay apart, whichever of the group survives.
-      const same = near.find(
-        (g) =>
-          g.shape &&
-          g.members.every((member) => member.source !== provenance["sourceId"]) &&
-          sameMeasureAcrossSources(g.record, g.shape, record, shape),
-      );
-      if (same?.shape) {
-        if (sameMeasureAcrossSources(same.record, same.shape, record, shape) === record) {
+    const measure = survivor === undefined ? measureOf(record) : undefined;
+    const cells = measure === undefined ? [] : cellsOf(measure.shape, budget);
+    if (measure) {
+      const near = new Set<Group>();
+      for (const cell of cells) {
+        const groups = byCell.get(cell);
+        if (groups === undefined || budget.spent) continue;
+        budget.spend(groups.size * NOTE_STEPS);
+        for (const group of groups) near.add(group);
+      }
+      let same: Group | undefined;
+      let survives: Measure | undefined;
+      for (const group of [...near].sort((x, y) => x.order - y.order)) {
+        if (budget.spent) break;
+        // Each source's own records stay apart, whichever of the group survives.
+        if (group.members.some((member) => member.source === provenance["sourceId"])) continue;
+        survives = group.measure && sameMeasureAcrossSources(group.measure, measure, budget);
+        if (survives === undefined) continue;
+        same = group;
+        break;
+      }
+      if (same) {
+        if (survives === measure) {
           same.record = merge(record, same.record);
-          same.shape = shape;
+          same.measure = measure;
           same.replaced = true;
-          index(same);
+          index(same, cells);
         } else {
           same.record = merge(same.record, record);
         }
@@ -392,11 +431,11 @@ export function dedupeSituations(records: readonly Rec[]): Rec[] {
       const group: Group = {
         record,
         members: point ? [{ source: provenance["sourceId"], point, roads }] : [],
-        shape,
+        measure,
         order: out.length,
       };
       out.push(group);
-      index(group);
+      index(group, cells);
       if (meaning !== undefined && point !== undefined) {
         const groups = byMeaning.get(meaning) ?? [];
         groups.push(group);
@@ -407,7 +446,7 @@ export function dedupeSituations(records: readonly Rec[]): Rec[] {
     if (point) survivor.members.push({ source: provenance["sourceId"], point, roads });
     survivor.record = merge(survivor.record, record);
   }
-  return out.map((o) => o.record);
+  return { records: out.map((group) => group.record), complete: !budget.spent };
 }
 
 /**
@@ -436,23 +475,39 @@ function merge(kept: Rec, folded: Rec): Rec {
   };
 }
 
-/** Grid cells, about a kilometre across, near a shape's bounding box. */
+/** Grid cells, about a kilometre across. */
 const CELL_DEG = 0.01;
 /**
- * At most this many cells (about 50 km square) per record: a record spanning
- * more is not compared as one measure with another, rather than indexed in a
- * number of cells its publisher chooses.
+ * At most this many cells (about 50 km square) in the box of a record: one
+ * spanning more is not compared as one measure with another.
  */
 const MAX_CELLS = 2500;
-function cellsOf(shape: Shape): string[] {
+
+/** The cells a shape's lines lie in or near: lines within a few metres of each other share one. */
+function cellsOf({ bbox: [w, s, e, n], segments }: Shape, budget: FoldBudget): Set<number> {
   const grow = 30 / 111_320;
-  const [w, s, e, n] = shape.bbox;
-  const columns = Math.floor((e + grow) / CELL_DEG) - Math.floor((w - grow) / CELL_DEG) + 1;
-  const rows = Math.floor((n + grow) / CELL_DEG) - Math.floor((s - grow) / CELL_DEG) + 1;
-  if (columns * rows > MAX_CELLS) return [];
-  const out: string[] = [];
-  for (let x = Math.floor((w - grow) / CELL_DEG); x <= Math.floor((e + grow) / CELL_DEG); x++)
-    for (let y = Math.floor((s - grow) / CELL_DEG); y <= Math.floor((n + grow) / CELL_DEG); y++)
-      out.push(`${x}:${y}`);
-  return out;
+  const cell = (degrees: number) => Math.floor(degrees / CELL_DEG);
+  const columns = cell(e + grow) - cell(w - grow) + 1;
+  const rows = cell(n + grow) - cell(s - grow) + 1;
+  const found = new Set<number>();
+  if (columns * rows > MAX_CELLS) return found;
+  // A piece of a segment shorter than a cell touches four of them at most.
+  const piece = CELL_DEG / 2;
+  for (let i = 0; i < segments.length; i += 4) {
+    const [ax, ay, bx, by] = segments.subarray(i, i + 4) as unknown as Shape["bbox"];
+    const pieces = Math.max(1, Math.ceil(Math.max(Math.abs(bx - ax), Math.abs(by - ay)) / piece));
+    budget.spend(pieces * PIECE_STEPS);
+    for (let k = 0; k < pieces; k++) {
+      const [px, qx] = [ax + ((bx - ax) * k) / pieces, ax + ((bx - ax) * (k + 1)) / pieces];
+      const [py, qy] = [ay + ((by - ay) * k) / pieces, ay + ((by - ay) * (k + 1)) / pieces];
+      for (let x = cell(Math.min(px, qx) - grow); x <= cell(Math.max(px, qx) + grow); x++)
+        for (let y = cell(Math.min(py, qy) - grow); y <= cell(Math.max(py, qy) + grow); y++)
+          found.add((x + CELL_SHIFT) * 2 * CELL_SHIFT + (y + CELL_SHIFT));
+    }
+  }
+  budget.spend(found.size * CELL_STEPS);
+  return found;
 }
+
+/** Makes the column and row of every place on Earth a positive number. */
+const CELL_SHIFT = 20_000;

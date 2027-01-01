@@ -2,6 +2,7 @@ import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "../contributor-receipts.js";
 import { recordFromHistory, type SeriesKey } from "../observation-codec.js";
+import type { QueryRunner } from "../query-runner.js";
 import type { RevisionedClass } from "./record-schema.js";
 
 type Rec = Record<string, unknown>;
@@ -60,21 +61,22 @@ export interface Revision {
   record: Rec;
 }
 
-/** A record's revisions, oldest first: what changed and the record as it stood. */
+/** A record's newest `limit` revisions, oldest first: what changed and the record as it stood. */
 export async function readRevisions(
-  sql: postgres.Sql,
+  db: QueryRunner,
   cls: RevisionedClass,
   id: string,
+  limit: number,
 ): Promise<Revision[]> {
   assertRecordClass(cls);
-  const rows = await sql.unsafe<
+  const rows = await db.execute<
     { revision: number; recorded_at: Date; change_kinds: string[]; snapshot: Rec }[]
   >(
     `SELECT revision, recorded_at, change_kinds, snapshot FROM conditions.${cls}_revision
-      WHERE ${cls}_id = $1 ORDER BY revision`,
-    [id],
+      WHERE ${cls}_id = $1 ORDER BY revision DESC LIMIT $2`,
+    [id, limit],
   );
-  return rows.map((r) => ({
+  return [...rows].reverse().map((r) => ({
     revision: r.revision,
     recordedAt: r.recorded_at.toISOString(),
     changeKinds: r.change_kinds,

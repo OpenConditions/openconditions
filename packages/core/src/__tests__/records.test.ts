@@ -13,6 +13,8 @@ const smuggled = "situation WHERE true; --" as RevisionedClass;
 describe("record reads", () => {
   it("refuse a class that is not a record table before querying", async () => {
     await expect(readRecord(neverQueried, smuggled, "x")).rejects.toThrow("not a record class");
-    await expect(readRevisions(neverQueried, smuggled, "x")).rejects.toThrow("not a record class");
+    await expect(readRevisions(neverQueried as never, smuggled, "x", 1)).rejects.toThrow(
+      "not a record class",
+    );
   });
 });

@@ -27,7 +27,7 @@ import { situationsToCifsJson, situationsToCifsXml } from "../situation-cifs.js"
 import { situationsToDatex } from "../situation-datex.js";
 import { situationsToGeoJSON, situationsToJsonLd } from "../situation-geojson.js";
 import { situationsToTraff } from "../situation-traff.js";
-import { diffRecords, sseFrame } from "../sse.js";
+import { diffById, recordSignature, sseFrame } from "../sse.js";
 import { segmentConditionsToExclusions } from "../valhalla.js";
 import { rfc7946Violations } from "./rfc7946-checks.js";
 import { segmentRow } from "./segment-rows.js";
@@ -378,10 +378,12 @@ describe("stream and archive emitters over random situations", () => {
     async () => {
       await fc.assert(
         fc.property(batch, (situations) => {
-          const { changed, removed, next } = diffRecords(new Map(), situations);
+          const diff = (prev: ReadonlyMap<string, string>) =>
+            diffById(prev, situations, (r) => String(r["id"]), recordSignature);
+          const { changed, removed, next } = diff(new Map());
           expect(changed).toHaveLength(situations.length);
           expect(removed).toEqual([]);
-          expect(diffRecords(next, situations).changed).toEqual([]);
+          expect(diff(next).changed).toEqual([]);
           for (const record of situations) {
             const frame = sseFrame({ event: "situation", id: String(record["id"]), data: record });
             // One frame, its fields on lines of their own: no line break inside a value.

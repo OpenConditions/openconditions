@@ -88,7 +88,7 @@ Check the XML status even on HTTP 200.
 - On `SUBSCRIPTION_REJECTED`, try a smaller area or retry later. The same 20,000 candidate and 32 MiB response limits apply. A rejected change leaves the previous filters in place.
 - On `INTERNAL_ERROR`, wait before retrying. Keep the last successful data until it expires.
 
-Each API process keeps filters and message history in memory. Route a client's requests to the same process. Restarts and failover discard subscriptions. A process accepts up to 1,024 sessions with a shared 64 MiB history budget. CoMaps downloads and subscriptions share four concurrent feed slots and up to 32 MiB for recent versions. The process can drop the shared entry once the clock passes its update time. Each subscription keeps the timestamps of cancelled messages until they expire.
+Each API process keeps filters and message history in memory. Route a client's requests to the same process. Restarts and failover discard subscriptions. A process accepts up to 1,024 sessions with a shared 64 MiB history budget. One client can have 32 sessions and, beyond its first, a quarter of that budget. CoMaps downloads and subscriptions share four places for preparing a feed, of which a client has one at a time, and up to 32 MiB for recent versions. The process can drop the shared entry once the clock passes its update time. Each subscription keeps the timestamps of cancelled messages until they expire.
 
 ## Direction and wire precision
 

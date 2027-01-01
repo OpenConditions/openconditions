@@ -1,4 +1,4 @@
-import { dedupeSituations, listSituations, type Scope } from "@openconditions/core";
+import { foldSituations, listSituations, type Scope } from "@openconditions/core";
 import { readRevisions } from "@openconditions/core/server";
 import {
   hasTraffRoutingEvidence,
@@ -11,7 +11,8 @@ import {
 } from "@openconditions/publishers";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
-import { startRecordStream } from "../record-stream.js";
+import { clientKey } from "../rate-limit.js";
+import { RecordStreams } from "../record-stream.js";
 import {
   AtQuery,
   CifsQuery,
@@ -49,6 +50,29 @@ function streamMaxConnectionsFromEnv(env: NodeJS.ProcessEnv = process.env): numb
   return Number.isInteger(n) && n > 0 ? n : 100;
 }
 
+/** The newest revisions `/history` answers with. */
+const MAX_REVISIONS = 500;
+
+/**
+ * Folds the records where the request asks for it, and says in `X-Dedupe` what came
+ * of it: `complete`, `partial` where the rest of them took too long to compare, or
+ * `none` for simplified geometries, which no longer tell what covers what.
+ */
+function folded(
+  reply: FastifyReply,
+  q: { dedupe?: "0" | "1" | undefined; simplify?: number | undefined },
+  records: Rec[],
+): Rec[] {
+  if (q.dedupe !== "1") return records;
+  if (q.simplify !== undefined) {
+    reply.header("X-Dedupe", "none");
+    return records;
+  }
+  const result = foldSituations(records);
+  reply.header("X-Dedupe", result.complete ? "complete" : "partial");
+  return result.records;
+}
+
 /** The stream reads in pages of this size, and holds at most `STREAM_MAX` situations. */
 const STREAM_PAGE = 5000;
 const STREAM_MAX = 20_000;
@@ -77,7 +101,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
   }
 
   /** One page of situations as the egress serves them in `scope`, and the instant they were read at. */
-  async function page(q: z.output<typeof SituationListQuery>, scope: Scope) {
+  async function page(q: z.output<typeof SituationListQuery>, scope: Scope, reply: FastifyReply) {
     const at = q.at ? new Date(q.at) : now();
     const read = await listSituations(db, {
       scope,
@@ -90,44 +114,40 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
       ...(q.cursor ? { cursor: q.cursor } : {}),
     });
-    const shown = egress(read.records, scope);
-    // SQL simplification has already discarded the original extent. Preserve
-    // separate reports rather than establish equivalence from that lossy shape.
-    const records = q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;
-    return { at, records, next: read.next };
+    return { at, records: folded(reply, q, egress(read.records, scope)), next: read.next };
   }
 
   /** Every live situation a stream query matches now, as the public egress serves them, up to a cap. */
-  async function liveSituations(q: StreamQuery): Promise<Rec[]> {
+  async function* liveSituations(q: StreamQuery): AsyncGenerator<Rec[]> {
     const at = new Date();
-    const out: Rec[] = [];
+    let left = STREAM_MAX;
     let cursor: string | null = null;
     do {
       const read: Awaited<ReturnType<typeof listSituations>> = await listSituations(db, {
         scope: "public",
         at,
-        limit: STREAM_PAGE,
+        limit: Math.min(STREAM_PAGE, left),
         ...filtersOf(q),
         ...(cursor !== null ? { cursor } : {}),
       });
-      out.push(...egress(read.records, "public"));
+      yield egress(read.records, "public");
+      left -= read.records.length;
       cursor = read.next;
-    } while (cursor !== null && out.length < STREAM_MAX);
-    return out.slice(0, STREAM_MAX);
+    } while (cursor !== null && left > 0);
   }
 
-  const streams = new Set<() => void>();
-  const maxStreams = deps.streamMaxConnections ?? streamMaxConnectionsFromEnv();
-  app.addHook("preClose", async () => {
-    for (const stop of streams) stop();
+  const streams = new RecordStreams({
+    most: deps.streamMaxConnections ?? streamMaxConnectionsFromEnv(),
+    ...(deps.streamPollMs !== undefined ? { pollMs: deps.streamPollMs } : {}),
   });
+  app.addHook("preClose", async () => streams.close());
 
   // The emitters (GeoJSON, JSON-LD, TraFF, DATEX II, the stream) are public
   // feeds: they read in the public scope whoever asks.
   app.get("/situations", async (req, reply) => {
     const q = parseSituations(req, reply);
     if (!q) return reply;
-    const { at, records, next } = await page(q, scopeOf(req));
+    const { at, records, next } = await page(q, scopeOf(req), reply);
     cacheFor(reply, records, at);
     reply.header("X-Data-License", licensesOf(records));
     return reply.send({ records, next });
@@ -140,7 +160,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     app.get(path, async (req, reply) => {
       const q = parseSituations(req, reply);
       if (!q) return reply;
-      const { at, records, next } = await page(q, "public");
+      const { at, records, next } = await page(q, "public", reply);
       cacheFor(reply, records, at);
       reply.header("Content-Type", mediaType);
       reply.header("X-Data-License", licensesOf(records));
@@ -172,9 +192,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
       });
       const shown = egress(read.records, "public").filter(hasTraffRoutingEvidence);
-      // The snapshot reader applies the same lossy simplification as pages.
-      const records =
-        q.dedupe === "1" && q.simplify === undefined ? dedupeSituations(shown) : shown;
+      const records = folded(reply, q, shown);
       const xml = situationsToTraff(deps.registry, records, at, undefined, {
         includePartialSpeedLimits: q.includePartialSpeedLimits === "1",
         matchedDirections: read.matchedDirections,
@@ -203,8 +221,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.subtype ? { subtypes: q.subtype } : {}),
         ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
       });
-      const shown = egress(read.records, "public");
-      const records = q.dedupe === "1" ? dedupeSituations(shown) : shown;
+      const records = folded(reply, q, egress(read.records, "public"));
       const info = { timestamp: at.toISOString() };
       const body =
         wire === "xml"
@@ -232,7 +249,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
   app.get("/datex2/situations.xml", async (req, reply) => {
     const q = parseSituations(req, reply);
     if (!q) return reply;
-    const { at, records, next } = await page(q, "public");
+    const { at, records, next } = await page(q, "public", reply);
     cacheFor(reply, records, at);
     linkNext(reply, req.url, next);
     reply.header("Content-Type", "application/xml; charset=utf-8");
@@ -244,11 +261,12 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
   app.get("/stream", (req, reply) => {
     const q = parse(StreamQuery, req.query, reply);
     if (!q) return reply;
-    // Each connection re-reads its situations every poll; past the cap a
-    // client waits rather than every stream slowing the database.
-    if (streams.size >= maxStreams) {
+    const client = scopeOf(req) === "operator" ? undefined : clientKey(req);
+    const filter = JSON.stringify(filtersOf(q));
+    const refused = streams.refusal({ filter, client });
+    if (refused !== undefined) {
       reply.header("Retry-After", "30");
-      return reply.status(503).send({ error: "too many live streams" });
+      return reply.status(503).send({ error: refused });
     }
     reply.hijack();
     reply.raw.writeHead(200, {
@@ -260,14 +278,13 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       // record sent passes the same egress as the collections.
       "X-Data-License": "public (withheld sources and licences left out)",
     });
-    const stop = startRecordStream({
+    streams.open({
+      filter,
+      client,
       output: reply.raw,
       read: () => liveSituations(q),
-      ...(deps.streamPollMs !== undefined ? { pollMs: deps.streamPollMs } : {}),
       onError: (err) => req.log.error(err, "[stream] poll failed"),
-      onStop: () => streams.delete(stop),
     });
-    streams.add(stop);
     return reply;
   });
 
@@ -325,7 +342,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     const cls = parse(RecordClassParam, raw, reply);
     if (!cls) return reply;
     const scope = scopeOf(req);
-    const stored = await readRevisions(sql, cls, id);
+    const stored = await readRevisions(db, cls, id, MAX_REVISIONS);
     const shown = new Set(
       await servable(
         stored.map((r) => r.record),

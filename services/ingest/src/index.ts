@@ -26,6 +26,7 @@ import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { networkJobsFromEnv } from "./acquisition/selection.js";
 import { adminListenerFromEnv } from "./admin/listener.js";
 import { createAdminServer } from "./admin/server.js";
+import { atWork } from "./api/bounds.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/lease.js";
@@ -39,6 +40,7 @@ import {
 } from "./authority/takeover.js";
 import { roomReader, StorageGuard } from "./capacity/guard.js";
 import { narrowingKey, startSelectionCleanup } from "./capacity/selection-cleanup.js";
+import { registerClientBounds } from "./client-bounds.js";
 import { credentialSource } from "./credentials/source.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { resolveIngestPoolLimits } from "./db-pools.js";
@@ -209,6 +211,8 @@ async function boot() {
           logger: requestLog,
           routerOptions: recordRouterOptions,
           trustProxy,
+          // A request is a few lines, and a subscription's body 64 KiB at most.
+          requestTimeout: 30_000,
         }
       : { logger: requestLog },
   );
@@ -219,6 +223,7 @@ async function boot() {
     // The scope hook runs first: the limiter lets the operator through.
     registerScope(app, operatorToken);
     registerRateLimit(app, limiter);
+    registerClientBounds(app, { limiter, atWork: atWork(resolveIngestPoolLimits().api) });
   }
 
   const statusStore = new FeedStatusStore();

@@ -17,7 +17,7 @@ Leave the connection open. When nothing changes you can see `: ping` comments. P
 
 A `situation` event carries a full JSON record. Insert it or replace the record with the same ID. A `remove` event carries `{"id":"…"}`. Read the ID from the JSON body. A removal has no SSE `id` field. A removal means the record left the current selection. It needn't mean that the publisher deleted it.
 
-A change to freshness alone needn’t emit a new event. Recheck [paged situations](api.md#get-road-events) periodically even if the connection stays open. A new connection sends current matches again. The server polls about 15 seconds after the previous read and write finish. A failed poll retains the previous view and retries. Slow writers can be disconnected.
+A change to freshness alone needn’t emit a new event. Recheck [paged situations](api.md#get-road-events) periodically even if the connection stays open. A new connection sends current matches again. The server polls about every 15 seconds, once for all streams with the same filters. A failed poll retains the previous view and retries. A client that reads slowly skips versions that were replaced before their turn. One that takes in less than 32 KiB a second on average while the server has something to send is disconnected, after 30 seconds at the earliest.
 
 ## Reconnect after a gap
 
@@ -25,11 +25,11 @@ For a `situation` event the SSE ID is the record ID. Several changes can share i
 
 For a temporary overlay, clear or mark old markers stale whenever the connection opens and rebuild them from incoming events. If the application must account for missing records, reconcile against [paged situations](api.md#get-road-events) periodically and after reconnect. Keep changes that arrived during the refresh and repeat the comparison when uncertain.
 
-Each poll reads at most 20,000 matching situations into the stream, in pages of 5,000. There is no truncation notice, end-of-snapshot event or single snapshot spanning the pages. Keep the area small. For durable exchange between operators, [read the source from a peer](federation-onboarding.md).
+Each poll reads at most 20,000 matching situations, in pages of 5,000, and fewer if they are large and memory is short. There is no truncation notice, end-of-snapshot event or single snapshot spanning the pages. Keep the area small. For durable exchange between operators, [read the source from a peer](federation-onboarding.md).
 
 ## When events don't arrive
 
-Compare the same filters on `/situations`. Check [proxy buffering and timeouts](reverse-proxies.md#event-streams) if events arrive in bursts. The default limit is 100 simultaneous streams per process (`STREAM_MAX_CONNECTIONS`). On HTTP 503 wait the indicated 30 seconds before retrying.
+Compare the same filters on `/situations`. Check [proxy buffering and timeouts](reverse-proxies.md#event-streams) if events arrive in bursts. A client may open 4 streams at once, and all clients together 100 per process (`STREAM_MAX_CONNECTIONS`). On HTTP 503 wait the indicated 30 seconds before retrying.
 
 To measure connection and reconnect costs with disposable PostGIS, run the [stream benchmark](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/__tests__/bench-public-stream.integration.ts) from a [built checkout](development.md).
 

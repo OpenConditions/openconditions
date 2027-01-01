@@ -1,6 +1,7 @@
 import { listSituations, type SituationQuery } from "@openconditions/core";
 import type postgres from "postgres";
-import { runner } from "../query-runner.js";
+import { AnswerTooLarge, ReadAllowance, runner } from "../query-runner.js";
+import { completeReadBytes } from "./bounds.js";
 import { matchedTraffDirections } from "./traff-directions.js";
 
 const PAGE_SIZE = 5000;
@@ -25,8 +26,10 @@ export async function readCompletePublicSnapshot(
     | ["TraFF", CompleteQuery]
     | ["CIFS", Omit<CompleteQuery, "simplify"> & { simplify?: never }]
 ): Promise<{ records: Record<string, unknown>[]; matchedDirections?: Map<string, number> }> {
-  return sql.begin("isolation level repeatable read read only", async (tx) => {
-    const db = runner(tx);
+  // One allowance for all its pages.
+  const allowance = new ReadAllowance(completeReadBytes());
+  const reading = sql.begin("isolation level repeatable read read only", async (tx) => {
+    const db = runner(tx, () => allowance);
     const out: Record<string, unknown>[] = [];
     let cursor: string | null = null;
     do {
@@ -46,5 +49,8 @@ export async function readCompletePublicSnapshot(
     if (feedName === "TraFF" && query.simplify === undefined)
       return { records: out, matchedDirections: await matchedTraffDirections(tx, out) };
     return { records: out };
+  });
+  return reading.catch((err: unknown) => {
+    throw err instanceof AnswerTooLarge ? new CompleteFeedTooLargeError(feedName) : err;
   });
 }
