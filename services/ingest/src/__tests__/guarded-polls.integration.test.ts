@@ -9,7 +9,10 @@ import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
 import { readAs, readBy, scheduleKey } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { readApprovals } from "../acquisition/stored.js";
+import { NOTHING_PUBLISHED, WorkSuperseded } from "../authority/permit.js";
+import { spentBy } from "../authority/spent.js";
 import { readPollCosts } from "../capacity/measured.js";
+import { pollSpace } from "../capacity/poll.js";
 import { recurringCosts } from "../capacity/recurring.js";
 import { qualifications } from "../capacity/telemetry.js";
 import { FeedJob, type FeedMemory } from "../feed-job.js";
@@ -17,7 +20,7 @@ import { FeedStatusStore } from "../feed-status.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { readRoleView } from "../instance/view.js";
 import { type RunResult, runSource } from "../pipeline/run.js";
-import { approveFeed, testAuthority } from "./helpers/authority.js";
+import { admitWork, approveFeed, testAuthority } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { type TestInstance, testInstance, WHO } from "./helpers/instance.js";
 import { testStorage } from "./helpers/storage.js";
@@ -239,6 +242,57 @@ it.each(["primary", "heavy"] as const)(
   },
   60_000,
 );
+
+it("fences an in-flight trial without giving the new rate a second trial", async () => {
+  await instance.approve(feed.id);
+  const src = await installedFeed("primary");
+  const admitted = await admitWork(await testAuthority(db.sql), {
+    feed: src,
+    purpose: "poll",
+    at: at(0),
+  });
+  if (!("permit" in admitted)) throw new Error(admitted.refused.reason);
+  const { permit } = admitted;
+  const space = await pollSpace(await testStorage(db.sql), db.sql, src, permit);
+  try {
+    expect(space.trial).toBe(true);
+    const spent = spentBy(permit);
+    spent.storage!.dispatch();
+    spent.requests++;
+    spent.receivedBytes += 100;
+    expect(await instance.apply(pacing)).toMatchObject({ outcome: "committed" });
+    await expect(
+      db.sql.begin(async (tx) => {
+        await spent.storage!.hold(tx);
+        const [start] = await tx<
+          { lsn: string }[]
+        >`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
+        spent.walFrom = start!.lsn;
+        await spent.storage!.finish(
+          tx,
+          {
+            ...NOTHING_PUBLISHED,
+            outcome: "changed",
+            published: true,
+            networkValidated: true,
+            error: null,
+            durationMs: 1,
+          },
+          true,
+        );
+      }),
+    ).rejects.toThrow(WorkSuperseded);
+  } finally {
+    await space.release();
+  }
+  const next = await worker(await installedFeed("primary"), "primary", { installed: true });
+  expect(await next.tick(600)).toMatchObject({ outcome: "held", held: { qualification: true } });
+  expect(next.calls).toEqual([]);
+  expect(await qualification()).toMatchObject({
+    state: "failed",
+    generation: permit.generation + 1,
+  });
+}, 60_000);
 
 it("keeps an unsuccessful trial spent through a rate reduction and restart", async () => {
   await instance.approve(feed.id);

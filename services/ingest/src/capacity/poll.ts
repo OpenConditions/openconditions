@@ -371,6 +371,9 @@ export async function pollSpace(
         const growth = await checkBudgets(tx, feed, latest, reading, permit.role);
         await checkSpace(tx, latest, excess + (large ? growth : 0), work);
         if (!large || !qualifies) return;
+        // A pacing change locks the approval before moving its claim. Follow
+        // that order here too. guardEffects rechecks the permit at commit.
+        await holdPermit(tx, permit, "update");
         checkTime();
         const updated =
           await tx`UPDATE conditions.storage_qualification SET measured_at=clock_timestamp(),schedule=${scheduleKey(feed)},
