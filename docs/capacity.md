@@ -121,6 +121,10 @@ Without a `database` limit, high-volume feeds wait and other polls lack database
 
 A reservation needs a fresh reading. If ingest cannot read a volume for 90 seconds, it also treats that volume as having less than two reserves. A failed check during a write can hold the poll before publication.
 
+Set a `database` limit for scheduled road graph rebuilds, speed refreshes, route matching, baselines and weekly profiles. These jobs also wait when less than two reserves remain in the database.
+
+Check the free space on the volume that holds the ingest process's temporary directory. A road graph rebuild stages the replacement regions there before changing the active graph. For PBF extracts, leave room above the reserve for the download limit (`OPENCONDITIONS_DOWNLOAD_MAX_BYTES`, 8 GiB by default), another 16 MiB and any files already staged. Ingest checks the volume again as files grow. If the staged replacement fails the space check, the current graph stays active.
+
 Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. An archive or rebuild that could not start runs once it has room. After a failed trial, follow the [qualification steps](#qualify-a-high-volume-feed) to retry.
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
