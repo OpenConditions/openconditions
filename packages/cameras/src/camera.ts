@@ -47,7 +47,7 @@ export interface ViewInput {
 /** The administrative areas a publisher places a camera in; `country` is ISO 3166-1 alpha-2. */
 export interface AdminInput {
   country: string;
-  /** An ISO 3166-2 code or the publisher's own name of the region. */
+  /** Its ISO 3166-2 code. */
   subdivision?: string;
   municipality?: string;
 }

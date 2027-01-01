@@ -9,9 +9,95 @@ import {
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
+import { entryOf } from "../records.js";
 
 /** The publication's language: DGT writes its road destinations in Spanish. */
 const LANG = "es";
+
+/**
+ * The provinces and autonomous cities of Spain by the names DGT and the
+ * official lists write them by (in Spanish, in the co-official language, with
+ * the article in front or behind), without case or accents: the part of their
+ * ISO 3166-2 code after `ES-`.
+ */
+const PROVINCES: Readonly<Record<string, string>> = {
+  "a coruna": "C",
+  alacant: "A",
+  alava: "VI",
+  albacete: "AB",
+  alicante: "A",
+  "alicante/alacant": "A",
+  almeria: "AL",
+  "araba/alava": "VI",
+  asturias: "O",
+  avila: "AV",
+  badajoz: "BA",
+  baleares: "PM",
+  "balears, illes": "PM",
+  barcelona: "B",
+  bizkaia: "BI",
+  burgos: "BU",
+  caceres: "CC",
+  cadiz: "CA",
+  cantabria: "S",
+  castello: "CS",
+  castellon: "CS",
+  "castellon/castello": "CS",
+  ceuta: "CE",
+  "ciudad real": "CR",
+  cordoba: "CO",
+  "coruna, a": "C",
+  cuenca: "CU",
+  gerona: "GI",
+  gipuzkoa: "SS",
+  girona: "GI",
+  granada: "GR",
+  guadalajara: "GU",
+  guipuzcoa: "SS",
+  huelva: "H",
+  huesca: "HU",
+  "illes balears": "PM",
+  "islas baleares": "PM",
+  jaen: "J",
+  "la coruna": "C",
+  "la rioja": "LO",
+  "las palmas": "GC",
+  leon: "LE",
+  lerida: "L",
+  lleida: "L",
+  lugo: "LU",
+  madrid: "M",
+  malaga: "MA",
+  melilla: "ML",
+  murcia: "MU",
+  navarra: "NA",
+  orense: "OR",
+  ourense: "OR",
+  palencia: "P",
+  "palmas, las": "GC",
+  pontevedra: "PO",
+  "rioja, la": "LO",
+  salamanca: "SA",
+  "santa cruz de tenerife": "TF",
+  segovia: "SG",
+  sevilla: "SE",
+  soria: "SO",
+  tarragona: "T",
+  teruel: "TE",
+  toledo: "TO",
+  valencia: "V",
+  "valencia/valencia": "V",
+  valladolid: "VA",
+  vizcaya: "BI",
+  zamora: "ZA",
+  zaragoza: "Z",
+};
+
+function provinceOf(name: string | undefined): string | undefined {
+  const key = name?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const code = entryOf(PROVINCES, key);
+  return code === undefined ? undefined : `ES-${code}`;
+}
 
 /**
  * Traffic cameras of a DATEX II v3 device publication, as DGT publishes
@@ -19,8 +105,8 @@ const LANG = "es";
  * reference direction where the device says so, towards the destination it
  * names, and whose still is the device's URL. The camera is named for its
  * road and that destination, and placed in the publisher's country, its
- * province (else its autonomous community) and municipality, with the
- * community beside a province as the area's description. The device's
+ * province and municipality, with the autonomous community as the area's
+ * description. A province outside the known ones is left out and counted. The device's
  * update time dates its record, not its image, and
  * the publication says nothing of whether a camera works. The images sit on
  * a portal whose legal notice reserves them, so their licence is unknown.
@@ -45,8 +131,10 @@ export function parseDatex2Cameras(
       const name = [device.roadName, device.roadDestination]
         .filter((part) => part !== undefined)
         .join(" → ");
-      // The province is the finer of the two subdivisions DGT names.
-      const subdivision = device.province ?? device.autonomousCommunity;
+      const subdivision = provinceOf(device.province);
+      if (device.province !== undefined && subdivision === undefined) {
+        recordSkipped(feed.id, "unknown_value");
+      }
       const toward = device.roadDestination;
       const direction =
         device.directionRoad !== undefined || toward !== undefined
@@ -81,7 +169,7 @@ export function parseDatex2Cameras(
                     : { municipality: device.municipality }),
                 },
               }),
-          ...(device.province !== undefined && device.autonomousCommunity !== undefined
+          ...(device.autonomousCommunity !== undefined
             ? { areaDescription: [{ lang: LANG, text: device.autonomousCommunity }] }
             : {}),
           imageRedistribution: imageRedistributionOf(feed, "unknown"),
