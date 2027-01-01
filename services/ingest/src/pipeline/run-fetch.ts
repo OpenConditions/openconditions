@@ -34,6 +34,7 @@ import {
   type RoleState,
   type RunDeps,
   type RunResult,
+  retainedAt,
   returnToAccepted,
   type StatesHeard,
   statingRoles,
@@ -206,16 +207,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const changesSince = (role: string): number | undefined => {
     if (src.endpoints[role]?.changesSince === undefined) return undefined;
     const snapshot = slot.roles[role]?.accumulatesSince;
-    const covered = [
-      deps.roles?.lastFetchedAt[role],
-      snapshot === undefined ? undefined : deps.roles?.lastFetchedAt[snapshot],
-    ].filter((at) => at !== undefined);
-    if (deps.scheduled && snapshot && covered.length === 0 && !renewed.has(snapshot)) {
-      // Another owner may have replaced our snapshot. Until the next
-      // permitted full list there is no safe starting time for this delta.
+    if (!snapshot) return (deps.roles?.lastFetchedAt[role] ?? polledAt) - CHANGES_OVERLAP_MS;
+    const base = holdsPayload(snapshot) ? retainedAt(keptRoles, snapshot) : undefined;
+    if (deps.scheduled && base === undefined && !renewed.has(snapshot)) {
+      // Even a surviving change cursor cannot replace a lost snapshot.
       throw new Error(`${role}: no retained ${snapshot} answer for changes`);
     }
-    return (covered.length > 0 ? Math.max(...covered) : polledAt) - CHANGES_OVERLAP_MS;
+    const changes = holdsPayload(role) ? retainedAt(keptRoles, role) : undefined;
+    const covered = base === undefined ? polledAt : Math.max(base, changes ?? base);
+    return covered - CHANGES_OVERLAP_MS;
   };
 
   /**

@@ -5,7 +5,7 @@ import { stubAuthority } from "../../__tests__/helpers/stub-authority.js";
 import { slotOf } from "../../domains.js";
 import { discardReplaced } from "../poll-schedule.js";
 import { fetchDataRoles } from "../run-fetch.js";
-import { createRoleState, dataRoles, rolesDue } from "../run-types.js";
+import { createRoleState, dataRoles, partsAnswered, rolesDue } from "../run-types.js";
 
 test("a large paged role survives a dropped or cancelled refresh", async () => {
   const src = repoFeed("de-bw-mobidata-charging");
@@ -157,6 +157,13 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   };
   await run(0, ["status"], ["a", "b"]);
   await run(5, ["changes"], ["b"]);
+  const initial = new Date(start).toISOString();
+  const answered = (minute: number) =>
+    partsAnswered(src, roles, new Date(start + minute * 60_000).toISOString());
+  expect(answered(5)).toEqual({ records: initial, offers: initial });
+  const { changesSince: _, ...unbounded } = src.endpoints["changes"]!;
+  const withoutSince = { ...src, endpoints: { ...src.endpoints, changes: unbounded } };
+  expect(partsAnswered(withoutSince, roles, "2026-12-30T12:05:00Z").readings).toBe(initial);
   roles.acceptedRevision = { status: 1, changes: 2 };
   const snapshot = roles.payloads.status;
   const changes = roles.payloads.changes;
@@ -180,11 +187,20 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   await run(65, due, ["b"]);
   expect(bounds.at(-1)).toBe("2026-12-30T12:04:00Z");
   expect(roles.payloads.changes).toHaveLength(2);
+  expect(answered(65)).toEqual({ records: initial, offers: initial });
+  const count = bounds.length;
+  // A change cursor alone is not a base, even if its clock survived.
+  delete roles.payloads.status;
+  expect(await run(70, ["changes"], ["a"])).toMatchObject({
+    status: "done",
+    result: { outcome: "failed" },
+  });
+  expect(bounds).toHaveLength(count);
+  roles.payloads.status = snapshot!;
   // Another worker really did replace the list. Its changes cannot be
   // requested from a guessed time, or joined to the previous list.
   discardReplaced(src, roles, { status: 4 }, fetchState);
   expect(roles.payloads.changes).toBeUndefined();
-  const count = bounds.length;
   expect(await run(75, ["changes"], ["b"])).toMatchObject({
     status: "done",
     result: { outcome: "failed" },
@@ -195,4 +211,11 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   expect(roles.lastFetchedAt.status).toBe(start + 130 * 60_000);
   expect(bounds.at(-1)).toBe("2026-12-30T14:09:00Z");
   expect(roles.payloads.changes).toHaveLength(1);
+  await run(190, ["status"], ["b"]);
+  expect(answered(190)).toEqual({ records: initial, offers: initial });
+  await run(195, ["changes"], ["b"]);
+  delete roles.payloads.changes;
+  await run(200, ["changes"], []);
+  expect(bounds.at(-1)).toBe("2026-12-30T15:09:00Z");
+  expect(answered(200)).toEqual({ records: initial, offers: initial });
 });

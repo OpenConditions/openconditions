@@ -262,6 +262,13 @@ export function acceptedAnswer(roles: RoleState, role: string): RoleAnswer | und
   return payloads && { payloads, urls: roles.urls[role] ?? [], incomplete: roles.incomplete[role] };
 }
 
+/** A delta cursor is useful only with the accepted bytes it describes, including a known empty list. */
+export function retainedAt(roles: RoleState | undefined, role: string): number | undefined {
+  if (!roles?.payloads[role] || roles.unaccepted[role] || roles.incomplete[role] !== undefined)
+    return undefined;
+  return roles.lastFetchedAt[role];
+}
+
 /** Puts a role back to what it was last accepted with. */
 export function returnToAccepted(roles: RoleState, role: string): void {
   const before = acceptedAnswer(roles, role);
@@ -490,18 +497,35 @@ export function evidenceRoles(src: CatalogFeed) {
  */
 export function partsAnswered(
   src: CatalogFeed,
-  roles: Pick<RoleState, "lastFetchedAt"> | undefined,
+  roles: RoleState | undefined,
   at: string,
 ): PartsAnswered {
   if (roles === undefined) return {};
   const { readings: live, offers, records } = evidenceRoles(src);
+  const specs = slotOf(src).roles;
+  // A whole list and the changes requested since its last covered instant
+  // describe one set of readings. Either a new list or a complete catch-up
+  // on the retained list covers it. Independent live roles still have to answer.
+  const readings = new Set(live);
+  const now = Date.parse(at);
+  for (const role of live) {
+    const base = specs[role]?.accumulatesSince;
+    if (!base || specs[base]?.states !== "whole" || !src.endpoints[role]?.changesSince) continue;
+    if (roles.lastFetchedAt[base] === now) readings.delete(role);
+    else if (roles.lastFetchedAt[role] === now && retainedAt(roles, base) !== undefined)
+      readings.delete(base);
+  }
   const last = (kind: keyof PartsAnswered, parts: readonly string[]): PartsAnswered => {
     const instants = parts.map((role) => roles.lastFetchedAt[role]);
     if (instants.includes(undefined)) return { [kind]: null };
     const first = Math.min(...(instants as number[]));
-    return first < Date.parse(at) ? { [kind]: new Date(first).toISOString() } : {};
+    return first < now ? { [kind]: new Date(first).toISOString() } : {};
   };
-  return { ...last("readings", live), ...last("offers", offers), ...last("records", records) };
+  return {
+    ...last("readings", [...readings]),
+    ...last("offers", offers),
+    ...last("records", records),
+  };
 }
 
 /**
