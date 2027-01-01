@@ -13,7 +13,7 @@ import { importers } from "../importers/installed.js";
 import { readWithdrawals } from "../releases/store.js";
 
 /** What a command works with once the instance let it. */
-export interface CommandRun extends JobWork {
+interface CommandRun extends JobWork {
   /**
    * What the instance holds for the feed's provider accounts, as a poll gets it: not
    * what was revoked or entered for another use.
