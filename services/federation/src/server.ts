@@ -404,7 +404,13 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       key: secretsKey,
       origin: actorConfig.instanceId,
       now,
-      offerTo: (audience) => offerOf(peers.find(audience)),
+      offerTo: (audience) => {
+        const peer = peers.find(audience);
+        return offerOf(
+          peer,
+          peer && rateLimiter.policyOf(peer.instanceId, peer.trustTier, Date.parse(now())),
+        );
+      },
     },
   });
 

@@ -2,7 +2,12 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
 import { readEvents } from "../publish/index.js";
-import { eraseReceivedHere, landEventsPage, landPushedPage } from "../receive/index.js";
+import {
+  eraseReceivedHere,
+  landEventsPage,
+  landPushedPage,
+  switchAuthority,
+} from "../receive/index.js";
 import {
   A,
   B,
@@ -22,9 +27,9 @@ import {
 } from "./pull-fixtures.integration.js";
 
 /**
- * An erasure and a landing of the same record at once. Each pair is stopped
- * midway by a table lock on what the first of them writes next, so the second
- * always meets it unfinished.
+ * A landing and what contradicts it at once: an erasure of one of its records,
+ * or another choice of origin. Each pair is stopped midway by a lock on what
+ * the first of them needs next, so the second always meets it unfinished.
  */
 
 const START = "2026-10-01T10:00:00.000Z";
@@ -73,15 +78,15 @@ async function waiting(count: number): Promise<void> {
   throw new Error(`nothing came to wait for ${count} locks`);
 }
 
-/** Starts `first`, stops it where it writes `table`, starts `second`, and lets both finish. */
+/** Starts `first`, stops it where it meets what `lock` holds, starts `second`, and lets both finish. */
 async function meanwhile<T, U>(
-  table: string,
+  lock: string,
   first: () => Promise<T>,
   second: () => Promise<U>,
 ): Promise<[T, U]> {
   let running: [Promise<T>, Promise<U>] | undefined;
   await b.sql.begin(async (tx: postgres.TransactionSql) => {
-    await tx.unsafe(`LOCK TABLE conditions.${table} IN SHARE MODE`);
+    await tx.unsafe(lock);
     const one = first();
     await waiting(1);
     const two = second();
@@ -90,6 +95,9 @@ async function meanwhile<T, U>(
   });
   return Promise.all(running as [Promise<T>, Promise<U>]);
 }
+
+/** Stops whoever writes the table next. */
+const writing = (table: string) => `LOCK TABLE conditions.${table} IN SHARE MODE`;
 
 const erase = () => eraseReceivedHere(b.sql, "situation", ERASED, clock.now);
 
@@ -127,7 +135,7 @@ it("keeps a record out of a page that lands while it is erased here", async () =
   await write("second");
   const { held, request, answer } = await exchange.fetchPage(EVENTS);
   if (!answer.ok) throw new Error("refused");
-  const [from, landed] = await meanwhile("federation_tombstone", erase, () =>
+  const [from, landed] = await meanwhile(writing("federation_tombstone"), erase, () =>
     exchange.land(held, request, answer.value),
   );
   expect(from).toEqual([A]);
@@ -142,7 +150,7 @@ it("keeps a record out of a page that lands while it is erased here", async () =
 it("keeps its events out of a page that lands while it is erased here", async () => {
   await exchange.walk(EVENTS);
   const { held, request, page } = await fetchEvents();
-  const [, landed] = await meanwhile("federation_tombstone", erase, () =>
+  const [, landed] = await meanwhile(writing("federation_tombstone"), erase, () =>
     landEventsPage(receiverOf(b, clock), held, request, page),
   );
   expect(landed).toMatchObject({ status: "landed", events: 1 });
@@ -176,7 +184,7 @@ it("keeps its events out of a page that lands while its publisher's erasure is p
     ],
   };
   const [told] = await meanwhile(
-    "federation_tombstone",
+    writing("federation_tombstone"),
     () => landPushedPage(receiverOf(b, clock), A, pushed),
     () => landEventsPage(receiverOf(b, clock), held, request, page),
   );
@@ -188,7 +196,7 @@ it("finds a record that is landing for the first time when it is erased", async 
   const { held, request, answer } = await exchange.fetchPage(EVENTS);
   if (!answer.ok) throw new Error("refused");
   const [landed, from] = await meanwhile(
-    "peer_member",
+    writing("peer_member"),
     () => exchange.land(held, request, answer.value),
     erase,
   );
@@ -197,4 +205,17 @@ it("finds a record that is landing for the first time when it is erased", async 
   await nothingLeft();
   await exchange.round();
   await nothingLeft();
+});
+
+it("lets a page land and another origin be chosen in turn, neither waiting for the other's locks", async () => {
+  const { held, request, answer } = await exchange.fetchPage(EVENTS);
+  if (!answer.ok) throw new Error("refused");
+  const [landed, chosen] = await meanwhile(
+    "SELECT 1 FROM conditions.peer_grant FOR UPDATE",
+    () => exchange.land(held, request, answer.value),
+    () => switchAuthority(b.sql, { sourceId: EVENTS, origin: null, by: "test", now: clock.now }),
+  );
+  expect(landed).toMatchObject({ status: "landed" });
+  expect(chosen).toMatchObject({ changed: true });
+  expect((await shown(b, "situation", clock.now)).size).toBe(0);
 });

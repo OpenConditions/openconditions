@@ -228,6 +228,8 @@ A selection names one `source` and, under `coverage`, the guarantee wanted for e
 
 A granted object's `aliases` are other sources the publisher offers you and holds for the same one. They're a hint for your operator. Never let them claim, rename or replace a source on your side.
 
+The answer's `budget` says how many `pages` the publisher serves you in any one minute, and how many `walks` of everything you can begin among them. Count what you send and wait before you exceed it. With more sources than walks a minute, the first read takes several minutes.
+
 Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection with a `granted` object or with `refused` and a `detail`.
 
 | Refusal                 | Cause                                                                                            |
@@ -240,7 +242,7 @@ Name everything wanted in each request. The publisher releases a grant that no s
 | `invalid_selection`     | The selection contradicts itself or the source                                                   |
 | `too_many_grants`       | The grants asked for don't fit one answer. Ask for fewer, or for shorter selections.             |
 
-A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`.
+A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself, whatever the publisher states.
 
 The answers to grants and checks carry `history`, with the `epoch` of the publisher's database history and the instant it `startedAt`. Remember both for each peer. A later history replaces an earlier one. Note a `restore` gap for the events you were reading, since nobody can tell any more what came after them. Refuse an answer from a history that began before the one you know. It comes from an installation that was replaced and still runs under the same name and key.
 
@@ -253,7 +255,7 @@ Send the `base` from the last finished read of each grant, plus the last control
 - `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once. For `stale` ask for the grant again. For `invalid` the publisher doesn't know the `base` or `next` you sent. Forget both and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.
 - `controls` and `events` say that erasures or events are waiting.
 
-`evidence` is the only thing that keeps received records alive. It comes with an `unchanged` answer and with the last page of a read, where it speaks for the source as it was when the read began. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
+`evidence` is the only thing that keeps received records alive. It comes with an `unchanged` answer and with the last page of a read, where it speaks for the source as it was when the read began. Use the evidence of the last answer, even if its instants are earlier than those you hold. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
 
 | Field          | Meaning                                                                                                                                |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -264,7 +266,7 @@ Send the `base` from the last finished read of each grant, plus the last control
 
 A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, or the `validUntil` of a reading. When the source falls silent, records end here without another word from the publisher.
 
-The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. A state the source did end is a change, and arrives with a `validUntil`. Replace the evidence you hold when `polledAt` is later. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
+The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. A state the source did end is a change, and arrives with a `validUntil`. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
 
 ### Current state
 
@@ -273,7 +275,7 @@ A read of a source is a walk over its records in the order they were first store
 Each page holds `intervals`, which are stretches of one class from `after` to `through`.
 
 - `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any held record it doesn't list.
-- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base that isn't stated again.
+- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base if its position is in neither `items` nor `renewals`.
 
 `at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold.
 
@@ -286,6 +288,8 @@ A record past its own deadline isn't stated, and its source can renew it later. 
 | `withheld` | It stands, but is larger than a page can be. Drop what you hold of it, since you can't have it as it is now. |
 
 Ask again for a position in none of them. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
+
+A subscriber that lacks very many records can read everything instead. The reference subscriber does above 2,000, so a source that renews more records than that which it refuses is read whole after every poll.
 
 Apply a page and its progress in one transaction. Before storing anything, compare the grant, generation, epoch, walk and page again and discard an answer that no longer matches. A lost page can be asked for again. Don't show a source until its first walk finishes. Keep `done.base` for the next check.
 
@@ -314,12 +318,14 @@ Keep events as history. They never change what holds now, which comes from the c
 
 Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days. Controls begin at the source version at which you were first given the selection, so you learn nothing of what was erased before. A grant that lapsed and that you ask for again goes on from where the earlier one began, and you can keep your position.
 
+A publisher that came back from an older copy of its database has forgotten the grants it made after that copy, and what they gave. So in a history that began with a restore, it answers each erasure at or before the start of your grant with `repair`, which names no record. Delete what you still hold of ended grants of the source with it, because nobody can tell you about those any more.
+
 The publisher judges an erasure by what the record was in each of its events, not only by what it was last. You're told of a record you received as an incident even if it was erased as roadworks.
 
 Save `through` and send it as `after`, with the `epoch` it came with. A position from another epoch starts over.
 
 - `erase` names one record. Delete its content and its events and never take it again. Compare every later page, of events too, with the erasures you hold, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
-- `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant and read the source again.
+- `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant, events included, and read the source again.
 
 When a grant ends, hide what was received at once. For `withdrawn` also delete it, events included. `denied`, `expired`, `released` and `unknown` only end its use.
 
@@ -327,7 +333,7 @@ A request under a grant that can't be answered gets a signed `409` with a `Grant
 
 ### When to ask
 
-Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes.
+Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes. A `429`, or a `503` for a page, isn't a failure. Hold back pages until `Retry-After` and keep sending checks and controls, or an erasure waits with them.
 
 ## 6. The public journal
 

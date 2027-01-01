@@ -20,6 +20,7 @@ import {
   GrantsRequest,
   MESSAGE_MAX_BYTES,
   type OfferTerms,
+  type PeerRatePolicy,
   type PeerRecord,
   PROTOCOL_VERSION,
   ProductsRequest,
@@ -66,15 +67,28 @@ export class PageLane {
     readonly maxWaiting = MAX_WAITING_PAGES,
   ) {}
 
-  /** Runs `make` in the peer's turn; undefined when too many of its own wait already. */
-  async run<T>(peerId: string, make: () => Promise<T>): Promise<T | undefined> {
+  /**
+   * Runs `make` in the peer's turn; undefined when too many of its own wait
+   * already, or when whoever asked is `gone` before its turn came.
+   */
+  async run<T>(peerId: string, make: () => Promise<T>, gone?: AbortSignal): Promise<T | undefined> {
     if (this.#running.size >= this.atOnce || this.#running.has(peerId)) {
       const queue = this.#waiting.get(peerId) ?? [];
       if (queue.length >= this.maxWaiting) return undefined;
-      await new Promise<void>((resolve) => {
-        queue.push(resolve);
+      const wanted = await new Promise<boolean>((resolve) => {
+        const start = () => resolve(true);
+        queue.push(start);
         this.#waiting.set(peerId, queue);
+        gone?.addEventListener("abort", () => {
+          const place = queue.indexOf(start);
+          // Its turn came: every answer's connection closes in the end.
+          if (place === -1) return;
+          queue.splice(place, 1);
+          if (queue.length === 0) this.#waiting.delete(peerId);
+          resolve(false);
+        });
       });
+      if (!wanted) return undefined;
     } else {
       this.#running.add(peerId);
     }
@@ -106,10 +120,17 @@ export interface PullRouteContext extends SignedReadContext {
 }
 
 /** What this instance offers a peer it knows: its sources as configured, its events as far as its tier. */
-export function offerOf(peer: PeerRecord | undefined): OfferTerms | undefined {
+export function offerOf(
+  peer: PeerRecord | undefined,
+  budget?: PeerRatePolicy,
+): OfferTerms | undefined {
   return peer === undefined
     ? undefined
-    : { ...peer.offer, eventWindowSec: outboxWindowForTier(peer.trustTier).maxAgeSec };
+    : {
+        ...peer.offer,
+        eventWindowSec: outboxWindowForTier(peer.trustTier).maxAgeSec,
+        ...(budget === undefined ? {} : { budget: { pages: budget.read, walks: budget.walk } }),
+      };
 }
 
 type Schema<T> = {
@@ -205,7 +226,9 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
     peer: PeerRecord,
     make: () => Promise<Answered<unknown>>,
   ) {
-    const answered = await ctx.lane.run(peer.instanceId, make);
+    const hungUp = new AbortController();
+    reply.raw.once("close", () => hungUp.abort());
+    const answered = await ctx.lane.run(peer.instanceId, make, hungUp.signal);
     if (answered === undefined) {
       return reply
         .status(503)

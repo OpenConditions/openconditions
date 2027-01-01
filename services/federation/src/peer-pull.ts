@@ -6,9 +6,10 @@
  * A round of one peer always does the most urgent thing next: checks that are
  * due, then erasures, then one page of a walk, then one page of events. So
  * nothing small ever waits for more than the one page asked for already.
- * Everything a round has done is in the database, and a restart goes on from
- * the page it had reached. Each peer has rounds of its own: one that is slow,
- * failing or far behind delays no other.
+ * Pages are paced by what the peer serves in a minute, and wait alone: checks
+ * and erasures go on while they do. Everything a round has done is in the
+ * database, and a restart goes on from the page it had reached. Each peer has
+ * rounds of its own: one that is slow, failing or far behind delays no other.
  */
 import {
   type Answered,
@@ -94,11 +95,21 @@ export interface PullDeps {
   random?: () => number;
 }
 
-/** The peer did not answer, or asked to be left alone. */
+/** The peer is there and asked to be asked later. */
+class PeerPaced extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterSec: number,
+  ) {
+    super(message);
+  }
+}
+
+/** The peer did not answer, or not as a peer that is well. */
 class PeerUnavailable extends Error {
   constructor(
     message: string,
-    readonly retryAfterSec?: number,
+    readonly retryAfterSec = 0,
   ) {
     super(message);
   }
@@ -136,6 +147,39 @@ interface Schema<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false; error: Error };
 }
 
+/** The minute a budget is counted over, and how much the ways of two requests may differ. */
+const BUDGET_WINDOW_MS = 62_000;
+
+/** Requests of one kind, never more in any minute than the peer serves. */
+class Pace {
+  #perMinute = Number.POSITIVE_INFINITY;
+  #sent: number[] = [];
+  #heldUntil = 0;
+
+  allow(perMinute: number): void {
+    this.#perMinute = perMinute;
+  }
+
+  /** Nothing of the kind before `until`, as the peer asked. */
+  hold(until: number): void {
+    this.#heldUntil = Math.max(this.#heldUntil, until);
+  }
+
+  note(now: number): void {
+    this.#sent = [...this.#sent.filter((at) => at > now - BUDGET_WINDOW_MS), now];
+  }
+
+  /** When the next may be sent. */
+  next(): number {
+    const last = this.#sent.at(-this.#perMinute);
+    return Math.max(this.#heldUntil, last === undefined ? 0 : last + BUDGET_WINDOW_MS);
+  }
+}
+
+/** Whether the next page of a grant begins a walk of everything, which has a budget of its own. */
+const beginsWhole = ({ walk, base }: HeldGrant): boolean =>
+  walk === null ? base === null : walk.page === 1 && walk.base === null;
+
 /** One peer's pull, kept across its rounds. */
 export class PeerPull {
   /** When each grant is checked next (epoch ms); one not named is due. */
@@ -147,6 +191,8 @@ export class PeerPull {
   #askedAt = Number.NEGATIVE_INFINITY;
   #retryMs = UNHELD_RETRY_MS;
   #failures = 0;
+  readonly #pages = new Pace();
+  readonly #wholeWalks = new Pace();
   /** What was last said of each source, so a lasting refusal is said once. */
   readonly #said = new Map<string, string>();
 
@@ -172,6 +218,7 @@ export class PeerPull {
       await recordAvailability(sql, peer.instanceId, true, now());
       return wait;
     } catch (err) {
+      if (err instanceof PeerPaced) return err.retryAfterSec * 1000;
       this.#failures += 1;
       if (err instanceof PeerFault) {
         await recordPeerFailure(sql, peer.instanceId, err.failure, now());
@@ -179,7 +226,7 @@ export class PeerPull {
         await recordAvailability(sql, peer.instanceId, false, now());
       }
       log.warn(`pull of ${peer.instanceId}: ${err instanceof Error ? err.message : String(err)}`);
-      const asked = err instanceof PeerUnavailable ? (err.retryAfterSec ?? 0) : 0;
+      const asked = err instanceof PeerUnavailable ? err.retryAfterSec : 0;
       return Math.max(asked, backoffSec(this.#failures)) * 1000 * (1 + this.#random() / 4);
     }
   }
@@ -217,12 +264,17 @@ export class PeerPull {
       }
       if (!(await this.#workOnce(ctx, peer, held))) break;
     }
-    if (this.#work.size > 0) return 0;
     const held = await heldGrants(sql, peer.instanceId, { closed: true });
     const next = Math.min(
       this.#askAt(held),
       this.#clock() + MAX_QUIET_SEC * 1000,
       ...held.map((g) => this.#due.get(g.ref) ?? 0),
+      ...[...this.#work].map(([ref, todo]) =>
+        this.#mayWork(
+          todo,
+          held.find((g) => g.ref === ref),
+        ),
+      ),
     );
     return Math.max(0, next - this.#clock());
   }
@@ -251,6 +303,8 @@ export class PeerPull {
     });
     if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
     await takeHistory(ctx.sql, peer.instanceId, answer.value.history, ctx.now());
+    this.#pages.allow(answer.value.budget.pages);
+    this.#wholeWalks.allow(answer.value.budget.walks);
     const outcomes = await takeGrants(ctx, peer.instanceId, this.wanted, answer.value);
     for (const outcome of outcomes) this.#say(peer, outcome);
     this.#askedAt = this.#clock();
@@ -359,12 +413,27 @@ export class PeerPull {
     this.#due.set(grant.ref, next.at + this.#random() * JITTER_MS);
   }
 
-  /** Does the most urgent thing left to do; false when nothing is. */
+  /** When a step for a grant may be taken: erasures at once, pages as the peer's budget lets them. */
+  #mayTake(step: "controls" | "walk" | "events", grant: HeldGrant | undefined): number {
+    if (step === "controls" || grant === undefined || grant.state === "closed") return 0;
+    return step === "walk" && beginsWhole(grant)
+      ? Math.max(this.#pages.next(), this.#wholeWalks.next())
+      : this.#pages.next();
+  }
+
+  /** When something of what is left to do for a grant may be done. */
+  #mayWork(todo: Due, grant: HeldGrant | undefined): number {
+    const steps = (["controls", "walk", "events"] as const).filter((step) => todo[step]);
+    return Math.min(...steps.map((step) => this.#mayTake(step, grant)));
+  }
+
+  /** Does the most urgent thing left that may be done now; false when there is none. */
   async #workOnce(ctx: PageContext, peer: PeerRecord, held: HeldGrant[]): Promise<boolean> {
     for (const step of ["controls", "walk", "events"] as const) {
       for (const [ref, todo] of this.#work) {
         if (!todo[step]) continue;
         const grant = held.find((g) => g.ref === ref);
+        if (this.#mayTake(step, grant) > this.#clock()) continue;
         const more =
           grant !== undefined &&
           (step === "controls"
@@ -404,7 +473,9 @@ export class PeerPull {
   async #page(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {
     const next = await nextPageRequest(ctx, grant);
     if (next === undefined) return false;
-    const answer = await this.#ask(peer, PULL_ROUTES.current, CurrentPage, next.request);
+    if (beginsWhole(next.grant)) this.#wholeWalks.note(this.#clock());
+    const answer = await this.#askPage(peer, PULL_ROUTES.current, CurrentPage, next.request);
+    if (answer === undefined) return true;
     if (!answer.ok) return this.#refused(ctx, peer, next.grant, answer.refusal);
     const landed = await landCurrentPage(ctx, next.grant, next.request, answer.value);
     if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
@@ -441,7 +512,8 @@ export class PeerPull {
         ? {}
         : { after: { version: grant.event_version, ordinal: grant.event_ordinal } }),
     };
-    const answer = await this.#ask(peer, PULL_ROUTES.events, EventsPage, request);
+    const answer = await this.#askPage(peer, PULL_ROUTES.events, EventsPage, request);
+    if (answer === undefined) return true;
     if (!answer.ok) return this.#refused(ctx, peer, grant, answer.refusal);
     const landed = await landEventsPage(ctx, grant, request, answer.value);
     if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
@@ -474,12 +546,33 @@ export class PeerPull {
     return false;
   }
 
-  /** Sends a signed message and returns the peer's signed answer, or its refusal. */
+  /** Asks for a page; undefined when the peer asked for pages later, which holds them back and nothing else. */
+  async #askPage<T>(
+    peer: PeerRecord,
+    path: string,
+    schema: Schema<T>,
+    message: unknown,
+  ): Promise<Answered<T> | undefined> {
+    this.#pages.note(this.#clock());
+    try {
+      return await this.#ask(peer, path, schema, message, [429, 503]);
+    } catch (err) {
+      if (!(err instanceof PeerPaced)) throw err;
+      this.#pages.hold(this.#clock() + err.retryAfterSec * 1000);
+      return undefined;
+    }
+  }
+
+  /**
+   * Sends a signed message and returns the peer's signed answer, or its
+   * refusal. An answer of a status in `paced` only asks for patience.
+   */
   async #ask<T>(
     peer: PeerRecord,
     path: string,
     schema: Schema<T>,
     message: unknown,
+    paced: readonly number[] = [429],
   ): Promise<Answered<T>> {
     const key = await this.deps.signingKey();
     if (key === undefined) throw new Error("this instance has no active signing key");
@@ -500,8 +593,11 @@ export class PeerPull {
       if (err instanceof PeerFault) throw err;
       throw new PeerUnavailable(`it could not be reached: ${String(err)}`);
     }
-    if (res.status === 429 || res.status === 503) {
-      throw new PeerUnavailable(`it asked to retry later (${res.status})`, retryAfterOf(res));
+    if (paced.includes(res.status)) {
+      throw new PeerPaced(`it asked to retry later (${res.status})`, retryAfterOf(res));
+    }
+    if (res.status === 503) {
+      throw new PeerUnavailable("it asked to retry later (503)", retryAfterOf(res));
     }
     if (res.status !== 200 && res.status !== 409) {
       const said = Buffer.from(body.subarray(0, 300)).toString("utf8");

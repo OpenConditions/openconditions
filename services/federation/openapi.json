@@ -292,6 +292,22 @@
             },
             "required": ["epoch", "startedAt"]
           },
+          "budget": {
+            "type": "object",
+            "properties": {
+              "pages": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "walks": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["pages", "walks"]
+          },
           "results": {
             "maxItems": 500,
             "type": "array",
@@ -532,7 +548,7 @@
             }
           }
         },
-        "required": ["type", "protocol", "origin", "audience", "history", "results"],
+        "required": ["type", "protocol", "origin", "audience", "history", "budget", "results"],
         "title": "GrantsAnswer",
         "x-openconditions-protocol": "0.4"
       },

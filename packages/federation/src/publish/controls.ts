@@ -13,9 +13,11 @@ import {
   type Answered,
   CROWD_SOURCE_ID,
   type GrantRow,
+  type PublishedSource,
   type PublisherContext,
   refusal,
   resolveGrant,
+  type Sql,
 } from "./grants.js";
 
 /** Who could see a record at one moment, as its events keep it. */
@@ -47,11 +49,37 @@ export function factsStanding(
 }
 
 /**
- * Where a grant's holder goes on reading erasures. Whatever was erased by the
- * time the grant was first made was never given under it, and is not said.
+ * Whether this is another history than the one the instance began with: its
+ * key is then older than the journal. Grants it made between the copy its
+ * database came back from and the loss are forgotten.
  */
-export const controlsFrom = (grant: GrantRow, read: EventPosition | undefined): EventPosition => {
+export async function wentBack(sql: Sql): Promise<boolean> {
+  const [row] = await sql<{ went_back: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM conditions.federation_instance_key k, conditions.federation_journal j
+                    WHERE k.created_at < j.started_at) AS went_back`;
+  return row?.went_back === true;
+}
+
+/**
+ * Whether the grant may follow a forgotten one in a history that
+ * {@link wentBack}: it was made since that began, where the events of every
+ * source began anew.
+ */
+export const mayFollowForgotten = (grant: GrantRow, source: PublishedSource | undefined): boolean =>
+  source !== undefined && Number(grant.since_version) >= source.eventFloor;
+
+/**
+ * Where a grant's holder goes on reading erasures. Whatever was erased by the
+ * time the grant was first made was never given under it, and is not said,
+ * unless the holder may have had it under a grant that is forgotten.
+ */
+export const controlsFrom = (
+  grant: GrantRow,
+  read: EventPosition | undefined,
+  forgotten: boolean,
+): EventPosition => {
   const since = Number(grant.since_version);
+  if (forgotten) return read ?? { version: 0, ordinal: 0 };
   return read !== undefined && read.version > since
     ? read
     : { version: since, ordinal: LAST_ORDINAL };
@@ -63,7 +91,9 @@ export const controlsFrom = (grant: GrantRow, read: EventPosition | undefined): 
  * in front of one, and a grant that ended is still told of them. An erased
  * record is named only to whom it was provably given. Where that cannot be
  * proved either way the holder is told to delete everything of the grant and
- * read it anew, and is given no name. Nothing is said of a record that
+ * read it anew, and is given no name. So it is for what was erased before the
+ * grant was made, if its holder may have had the record under a forgotten
+ * one: what that one selected nobody knows. Nothing is said of a record that
  * provably never was in the grant.
  */
 export async function readControls(
@@ -87,7 +117,12 @@ export async function readControls(
     }
     // Positions of an earlier history say nothing in this one.
     const epoch = resolved.source?.epoch ?? grant.epoch;
-    const after = controlsFrom(grant, request.epoch === epoch ? request.after : undefined);
+    const forgotten = mayFollowForgotten(grant, resolved.source) && (await wentBack(tx));
+    const after = controlsFrom(
+      grant,
+      request.epoch === epoch ? request.after : undefined,
+      forgotten,
+    );
     const rows = await tx<
       {
         version: string;
@@ -107,6 +142,10 @@ export async function readControls(
     const controls: Control[] = [];
     for (const row of page) {
       const at = { version: Number(row.version), ordinal: row.ordinal };
+      if (at.version <= Number(grant.since_version)) {
+        controls.splice(0, controls.length, { at, kind: "repair" });
+        continue;
+      }
       const standings = (row.before === null ? [] : [row.before, ...(row.before.past ?? [])]).map(
         (facts) => factsStanding(row.record_class, facts, grant.selection),
       );

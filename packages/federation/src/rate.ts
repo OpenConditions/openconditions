@@ -86,6 +86,8 @@ export interface RateCheckResult {
 }
 
 export interface RateLimiter {
+  /** What the peer may use a minute now, a downgrade included. */
+  policyOf(peerId: string, registeredTier: 0 | 1 | 2, now: number): PeerRatePolicy;
   /**
    * Meters `count` requests of `kind` from `peerId` at `now` (epoch ms) against
    * the budget for the peer's `registeredTier` (or its temporarily-downgraded
@@ -202,6 +204,8 @@ export function createInMemoryRateLimiter(options: RateLimiterOptions = {}): InM
 
   return {
     trackedEntries: () => windows.size + downgrades.size,
+    policyOf: (peerId, registeredTier, now) =>
+      policyForTier(effectiveTier(peerId, registeredTier, now)),
     check(peerId, kind, registeredTier, count, now) {
       sweep(now);
       const tier = effectiveTier(peerId, registeredTier, now);

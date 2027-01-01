@@ -49,6 +49,10 @@
           "epoch": "1f0c7c0e-5a52-4a67-9d0e-6f3b0d4f7a11",
           "startedAt": "2026-12-01T00:00:00Z"
         },
+        "budget": {
+          "pages": 300,
+          "walks": 60
+        },
         "results": [
           {
             "granted": {

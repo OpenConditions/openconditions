@@ -1,0 +1,140 @@
+/**
+ * A receiver that wants more of a peer than the peer serves in a minute: its
+ * pages wait for the budget, and nothing else waits with them.
+ */
+
+import { publishSources, tombstoneRecords } from "@openconditions/storage";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { PeerPull } from "../peer-pull.js";
+import { situationDraft } from "./ndw-fixtures.js";
+import {
+  EVENTS,
+  introduce,
+  Network,
+  poll,
+  prepare,
+  publishCatalogue,
+  registry,
+  type Service,
+  start,
+} from "./service-fixtures.integration.js";
+
+const A = "a.example.org";
+const B = "b.example.org";
+/** Walks of everything the publisher serves in a minute, and how many its peer wants. */
+const WALKS = 3;
+const WANTED = 11;
+
+let ahead = 0;
+const clock = { now: () => new Date(Date.now() + ahead * 1000).toISOString() };
+let net: Network;
+let a: Service;
+let b: Service;
+/** What was asked of the publisher, and how it was answered. */
+let asked: { path: string; status: number }[];
+
+beforeEach(async () => {
+  net = new Network();
+  ahead = 0;
+  asked = [];
+  const [pa, pb] = await Promise.all([prepare(A), prepare(B)]);
+  const policyForTier = () => ({ inbox: 100, read: 100, walk: WALKS, control: 60 });
+  a = await start(net, pa, [{ id: B, key: pb.key }], clock, { policyForTier });
+  const receive = Array.from({ length: WANTED }, (_, i) => ({
+    source: EVENTS,
+    coverage: { situation: "current" },
+    area: [3 - i / 10, 50, 8, 54],
+  }));
+  b = await start(net, pb, [{ id: A, key: pa.key, over: { receive } }], clock);
+  await publishCatalogue(a);
+  await introduce(net, [a, b]);
+  await poll(a, EVENTS, clock.now(), {
+    situations: [situationDraft("stays"), situationDraft("erased")],
+  });
+  net.tamper = async ({ path, status }) => {
+    asked.push({ path, status });
+    return undefined;
+  };
+}, 120_000);
+
+afterEach(async () => {
+  for (const service of [a, b]) await service.close();
+});
+
+const known = () => [...b.peers.forExchange("all")][0] as never;
+const walked = async () => {
+  const [row] = await b.sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM conditions.peer_grant WHERE state = 'current'`;
+  return row?.n ?? 0;
+};
+const holdsErased = async () =>
+  (
+    await b.sql`
+      SELECT 1 FROM conditions.peer_record WHERE record_id LIKE '%:erased'`
+  ).length > 0;
+
+/** Lets the pull run as its service would for `sec` seconds, or until `done`. */
+async function run(pull: PeerPull, sec: number, done: () => Promise<boolean>): Promise<number> {
+  const from = ahead;
+  while (!(await done())) {
+    const wait = (await pull.round(known())) / 1000;
+    if (ahead + wait - from > sec) throw new Error(`not done after ${sec} s`);
+    ahead += wait;
+  }
+  return ahead - from;
+}
+
+/** What one instance holds against another: times it was not there, and times it asked too much. */
+async function failures({ sql }: Service, peerId: string): Promise<number[]> {
+  const [row] = await sql<{ away: number; rate: number }[]>`
+    SELECT availability_fail AS away, rate_violations AS rate
+      FROM conditions.federation_peer_health WHERE peer_id = ${peerId}`;
+  return [row?.away ?? 0, row?.rate ?? 0];
+}
+
+const erase = () =>
+  publishSources(a.sql, [EVENTS], (publication) =>
+    tombstoneRecords(
+      publication,
+      EVENTS,
+      "situation",
+      [situationDraft("erased").id as string],
+      "rights_revoked",
+      { registry, now: clock.now() },
+    ),
+  );
+
+it("is never refused, and learns of an erasure while most of its pages still wait", async () => {
+  const pull = b.pull(A);
+  await pull.round(known());
+  expect(await walked()).toBe(WALKS);
+  expect(await holdsErased()).toBe(true);
+  await erase();
+  const until = await run(pull, 75, async () => !(await holdsErased()));
+  expect(until).toBeLessThanOrEqual(65);
+  expect(await walked()).toBeLessThan(WANTED);
+  await run(pull, 300, async () => (await walked()) === WANTED);
+  expect(asked.filter((e) => e.status !== 200)).toEqual([]);
+  expect(await failures(a, B)).toEqual([0, 0]);
+  expect(b.log.filter((line) => line.startsWith("warn"))).toEqual([]);
+});
+
+it("holds only its pages back when it is refused, for as long as it was asked to", async () => {
+  await b.pull(A).round(known());
+  // A new process does not know what the last one used of the minute.
+  const pull = b.pull(A);
+  asked.length = 0;
+  const wait = (await pull.round(known())) / 1000;
+  const refused = () => asked.filter((e) => e.status === 429);
+  expect(refused()).toHaveLength(1);
+  expect(wait).toBeGreaterThan(50);
+  expect(wait).toBeLessThanOrEqual(62);
+  expect(b.log.filter((line) => line.includes(`pull of ${A}`))).toEqual([]);
+
+  await erase();
+  ahead += wait;
+  await run(pull, 10, async () => !(await holdsErased()));
+  await run(pull, 300, async () => (await walked()) === WANTED);
+  expect(refused()).toHaveLength(1);
+  expect(await failures(b, A)).toEqual([0, 0]);
+});
