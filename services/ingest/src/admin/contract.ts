@@ -710,7 +710,7 @@ export const statusSchema = describes<ShownStatus>()(
               .object({ reason: z.enum(HOLD_REASONS), message: z.string() })
               .optional()
               .describe(
-                "What a feed whose last poll was held waits for. no_limit: a database limit has to be set. no_room: storage has to be freed or its limit raised. unmeasured: the storage could not be measured. rollups: the hourly rollups are more than a day behind. budget: the selection exceeds a daily budget. allowance: one poll took more than it may. trial: its first measured poll has to be approved again. interval: an endpoint it needs may not be asked again yet, and the message names it. interrupted: the next poll begins anew.",
+                "What a feed whose last poll was held waits for. no_limit: a database limit has to be set. no_room: storage has to be freed or its limit raised. unmeasured: the storage could not be measured. rollups: the hourly rollups are more than a day behind. budget: the selection exceeds a daily budget. allowance: one poll took more than it may. trial: the poll that measures it ended without a measurement, and the next one begins by itself. interval: an endpoint it needs may not be asked again yet, and the message names it. interrupted: the next poll begins anew.",
               ),
             confirmedAt: instant
               .optional()

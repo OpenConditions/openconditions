@@ -289,6 +289,9 @@ export function previewLines(
 ): string[] {
   const { release, feeds, restricts, blockers, pin, capacity, differences, unchanged } = preview;
   const cost = capacity ? capacityLines(capacity, options) : [];
+  const untried = new Set(
+    capacity?.feeds.flatMap(({ id, qualification }) => (qualification === "required" ? [id] : [])),
+  );
   return [
     ...(differences.length > 0
       ? ["Stored otherwise afterwards:", ...differences.map(differenceLine), ""]
@@ -297,7 +300,11 @@ export function previewLines(
     ...(pin === undefined
       ? []
       : [`A newer image ${pin ? "leaves the release alone" : "installs its release"}.`, ""]),
-    ...feeds.flatMap((feed) => [...feedLines(feed), ""]),
+    ...feeds.flatMap((feed) => [
+      ...feedLines(feed),
+      ...line("trial", untried.has(feed.id) ? "its next poll measures what it takes" : undefined),
+      "",
+    ]),
     ...(restricts.length > 0
       ? [
           "Taken away first, and kept so even where the rest fails:",
@@ -450,7 +457,7 @@ const WAITS: Record<HoldReason, string> = {
   rollups: "Check the process that writes the hourly rollups; it goes on once they have caught up",
   budget: "Compare `instance costs` with the limits that are set",
   allowance: "See `instance costs` for what one poll of it may take",
-  trial: "See `instance costs`, correct the reason, then pause the feed and resume it",
+  trial: "See `instance costs` for how far its trial is",
   interval: "It goes on by itself",
   interrupted: "It is tried again by itself",
 };

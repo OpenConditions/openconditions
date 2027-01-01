@@ -34,7 +34,7 @@ export const HOLD_REASONS = [
   "budget",
   /** It took more, or longer, than one poll of the feed may. */
   "allowance",
-  /** Its bounded first poll is under way, failed or has to be approved again. */
+  /** The poll that measures it ended without a measurement. The next one begins by itself. */
   "trial",
   /** An endpoint it cannot do without may not be asked again yet. */
   "interval",
