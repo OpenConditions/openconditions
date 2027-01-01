@@ -349,7 +349,7 @@ describe("feeds:check", () => {
       ["lu-bad-events", "error"],
     ]);
     expect(results[0]?.message).toMatch(/HTTP 500/);
-    expect(results[1]?.message).toMatch(/payload does not decode/);
+    expect(results[1]?.message).toMatch(/is not JSON/);
 
     const code = await runFeedsCheck([file], { feedsDir: dir, fetch: stubFetch, env: {} });
     expect(code).toBe(1);
@@ -394,13 +394,13 @@ describe("feeds:check", () => {
     expect(results[1]?.message).toMatch(/a SituationPublication is no Measured/);
   });
 
-  it("fails on a payload that is neither JSON nor XML", async () => {
+  it("fails on a payload of another kind", async () => {
     quiet();
     const plain = (async () => new Response("Service temporarily moved")) as typeof fetch;
     const { dir, file } = catalogue([feed("plain", "https://plain.example.org/feed")]);
     const [result] = await checkFeeds({ feedsDir: dir, files: [file], fetch: plain, env: {} });
     expect(result).toMatchObject({ level: "error" });
-    expect(result?.message).toMatch(/neither JSON nor XML/);
+    expect(result?.message).toMatch(/is not JSON/);
   });
 
   it("passes when every feed parses, and skips a feed whose credentials are not set", async () => {
@@ -495,6 +495,12 @@ describe("feeds:check", () => {
       ID: id,
       AddressInfo: { Title: `Site ${id}`, Latitude: lat, Longitude: 6.13 },
       Connections: [],
+      DataProvider: {
+        ID: 1,
+        Title: "Open Charge Map Contributors",
+        IsOpenDataLicensed: true,
+        License: "Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0)",
+      },
     });
     const ocm = (async () =>
       new Response(JSON.stringify([poi(1, 49.61), poi(2, 49.75)]))) as unknown as typeof fetch;

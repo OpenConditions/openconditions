@@ -3,7 +3,6 @@ import { existsSync, readdirSync } from "node:fs";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseXmlDocument } from "@openconditions/datex2";
 import { type Facts, plannedBy, sessionOf } from "@openconditions/importer-contract";
 import {
   AcquisitionPort,
@@ -48,12 +47,11 @@ import { type FeedFailure, renderReport } from "./lib/liveness-report.js";
 /**
  * The live catalogue check: each feed of the given region files fetched and
  * parsed the way the ingest service polls it, reference data included. A
- * payload that does not parse, or does not decode as JSON or XML and yields no
- * records, is an `error` (the definition is wrong: URL, format, mapping); a
- * fetch that fails on the network or with an HTTP status, a reference table
- * that cannot be loaded, or a well-formed payload with no records (nothing to
- * report right now) is a `warning`. A feed whose credentials are not set
- * is skipped, so a runner without secrets checks the keyless feeds only. An
+ * payload its reader refuses is an `error` (the definition is wrong: URL,
+ * format, mapping); a fetch that fails on the network or with an HTTP status, a
+ * reference table that cannot be loaded, or a well-formed payload with no
+ * records (nothing to report right now) is a `warning`. A feed whose credentials
+ * are not set is skipped, so a runner without secrets checks the keyless feeds only. An
  * on-demand feed is fetched for one cell, the one holding its `onDemand.probe`.
  */
 
@@ -117,25 +115,6 @@ function recordCount(output: DecodedRecords): number {
     output.observations.length +
     output.offers.length
   );
-}
-
-/**
- * Why a payload is not a well-formed JSON or XML document; undefined when it
- * is one, or is empty. A payload that is neither (an error text, a CSV that
- * yielded nothing) counts as undecodable.
- */
-function undecodable(buffer: Buffer): string | undefined {
-  const text = buffer.toString("utf8").replace(/^﻿/, "").trimStart();
-  if (text === "") return undefined;
-  const head = text[0];
-  try {
-    if (head === "{" || head === "[") JSON.parse(text);
-    else if (head === "<") parseXmlDocument(text, { isArray: () => false });
-    else return `payload is neither JSON nor XML (starts ${JSON.stringify(text.slice(0, 20))})`;
-    return undefined;
-  } catch (err) {
-    return `payload does not decode: ${errorText(err)}`;
-  }
 }
 
 /**
@@ -370,19 +349,8 @@ async function checkFeed(
   } catch (err) {
     return result("error", redact(errorText(err)));
   }
-  // The parsers drop a payload they cannot read rather than throw, so a feed
-  // with no records is checked for whether its payloads decode at all: an
-  // undecodable one is a broken definition, a well-formed empty one is a feed
-  // with nothing to report right now.
-  if (records === 0) {
-    for (const buffers of Object.values(payloads)) {
-      for (const buffer of buffers) {
-        const why = undecodable(buffer);
-        if (why) return result("error", `parsed 0 records: ${redact(why)}`, 0, stats);
-      }
-    }
-    warnings.push("parsed 0 records from a well-formed payload");
-  }
+  // A reader refuses what it cannot read, so this is a feed with nothing to report right now.
+  if (records === 0) warnings.push("parsed 0 records from a well-formed payload");
   return warnings.length > 0
     ? result("warning", warnings.join("; "), records, stats)
     : result("ok", undefined, records, stats);
