@@ -142,6 +142,7 @@ describe("what a source's last accepted success promised", () => {
     const start = new Date(Date.now() - 4000);
     const id = await success(timing(120), start.toISOString());
     const { finished } = await accepted();
+    expect(finished.getTime()).toBeGreaterThan(start.getTime());
     await recordPoll(
       sql,
       SOURCE,
