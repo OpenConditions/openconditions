@@ -2,12 +2,14 @@ import type { CatalogFeed } from "./catalog/types.js";
 
 /**
  * What a feed's definition says of its requests and of what answers them:
- * everything but where its file lies, who looks after it, when it is asked, what
- * its data may be used for and what of it is kept. Where this is unchanged, an answer had before
- * still stands, and so do the validators that came with it.
+ * a display name, review date, interval or local throttle does not change
+ * the representation. Keep the actual terms, request scope and limits.
  */
-export function requestDefinition(feed: CatalogFeed): Record<string, unknown> {
+export function requestDefinition(feed: CatalogFeed): Record<string, unknown> & {
+  endpoints: Record<string, unknown>;
+} {
   const {
+    name: _name,
     file: _file,
     maintainers: _maintainers,
     cadenceSec: _cadence,
@@ -18,12 +20,20 @@ export function requestDefinition(feed: CatalogFeed): Record<string, unknown> {
     restricted: _restricted,
     outputs: _outputs,
     keepsRawFiles: _rawFiles,
+    requestLimits,
+    terms,
     endpoints,
     ...rest
   } = feed;
-  const asked = Object.entries(endpoints).map(([role, { cadenceSec: _sec, ...endpoint }]) => [
-    role,
-    endpoint,
-  ]);
-  return { ...rest, endpoints: Object.fromEntries(asked) };
+  const { perMinute: _rate, ...limits } = requestLimits ?? {};
+  const asked = Object.entries(endpoints).map(
+    ([role, { cadenceSec: _sec, terms, ...endpoint }]) =>
+      [role, { ...endpoint, terms: terms && { ...terms, reviewedAt: undefined } }] as const,
+  );
+  return {
+    ...rest,
+    terms: terms && { ...terms, reviewedAt: undefined },
+    requestLimits: Object.keys(limits).length ? limits : undefined,
+    endpoints: Object.fromEntries(asked),
+  };
 }

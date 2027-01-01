@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { type CatalogFeed, requestDefinition } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  feedAccounts,
+  requestDefinition,
+} from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { slotOf } from "../domains.js";
 import { HOST_PAIR } from "../releases/host.js";
@@ -67,7 +71,15 @@ const sha256 = (value: unknown) =>
     .digest("hex")
     .slice(0, 32);
 
-const digests = new WeakMap<CatalogFeed, { requests: string; execution: string }>();
+interface Digests {
+  requests: string;
+  execution: string;
+  reading: string;
+  answers: Readonly<Record<string, string>>;
+  polls: Readonly<Record<string, string>>;
+}
+
+const digests = new WeakMap<CatalogFeed, Digests>();
 
 /**
  * What identifies how a feed is read: everything its definition says and its
@@ -79,20 +91,70 @@ const digests = new WeakMap<CatalogFeed, { requests: string; execution: string }
  * definition goes the importer that decodes it, what is kept of its answers,
  * and for a format whose reader is told the interval, the interval as well.
  */
-function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
+function digestsOf(feed: CatalogFeed): Digests {
   const known = digests.get(feed);
   if (known !== undefined) return known;
   const accounts = accountsOf(feed);
-  const { plan, beside, manner } = requestsOf(feed);
+  const { endpoints, plan, beside, manner } = requestsOf(feed);
+  const { endpoints: answers, ...common } = requestDefinition(feed);
   const definition = {
-    ...requestDefinition(feed),
+    ...common,
     requests: { plan, beside, manner },
     ...(accounts ? { accounts } : {}),
   };
-  const told = slotOf(feed).facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
+  const requests = sha256({ ...definition, endpoints: answers });
+  const slot = slotOf(feed);
+  const told = slot.facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
+  const reading = `${HOST_PAIR.execution}.${sha256({
+    requests,
+    importer: importerOf(feed),
+    told,
+    outputs: feed.outputs,
+    keepsRawFiles: feed.keepsRawFiles,
+  })}`;
+  // An old job may not keep sending at the former rate. This changes its
+  // authority, but neither the representation nor how the reader decodes it.
+  const perMinute = feed.requestLimits?.perMinute;
+  const roles = Object.keys(feed.endpoints);
+  const scope = {
+    source: feed.id,
+    parent: feed.parentSourceId,
+    catalog: feed.catalog,
+    auth: feed.auth,
+    accounts: feedAccounts(feed),
+    changes: accounts,
+    settings: feed.resolvedSettings,
+  };
+  const commonAnswer = sha256(definition);
+  const keys = (key: (role: string) => string) =>
+    Object.fromEntries(roles.map((role) => [role, key(role)]));
   const digest = {
-    requests: sha256(definition),
-    execution: `${HOST_PAIR.execution}.${sha256({ ...definition, importer: importerOf(feed), told, outputs: feed.outputs, keepsRawFiles: feed.keepsRawFiles })}`,
+    requests,
+    reading,
+    execution:
+      perMinute === undefined
+        ? reading
+        : `${HOST_PAIR.execution}.${sha256({ reading, perMinute })}`,
+    // A held answer also depends on the listing or snapshot it builds on.
+    answers: keys((role) => {
+      const base = feed.endpoints[role]?.each?.role ?? slot.roles[role]?.accumulatesSince;
+      return sha256({ commonAnswer, role, endpoint: answers[role], base: base && answers[base] });
+    }),
+    // Count starts by the reviewed resource, independent of how any other
+    // endpoint is read. A plan may also declare its own destination.
+    polls: keys((role) => {
+      const operations = Object.entries(plan?.operations ?? {}).filter(
+        ([, op]) => op.role === undefined || op.role === role,
+      );
+      const listing = feed.endpoints[role]?.each?.role;
+      return sha256({
+        ...scope,
+        role,
+        endpoint: endpoints[role],
+        listing: listing && endpoints[listing],
+        operations: Object.fromEntries(operations),
+      });
+    }),
   };
   digests.set(feed, digest);
   return digest;
@@ -106,10 +168,17 @@ export const executionDigest = (feed: CatalogFeed): string => digestsOf(feed).ex
  */
 export const requestDigest = (feed: CatalogFeed): string => digestsOf(feed).requests;
 
+/** Reusable payloads and validators by role, including the account they came to. */
+export const answerKeys = (feed: CatalogFeed) => digestsOf(feed).answers;
+
+/** The durable publisher interval for one role. */
+export const pollKey = (feed: CatalogFeed, role: string) =>
+  `poll ${digestsOf(feed).polls[role]} ${role}`;
+
 /**
  * Who makes what of a feed's answers: the artifact that decodes them for the
  * feed as it is read now. An answer is unchanged only for the reader that
  * accepted it. Another account, selection or artifact makes another one.
  */
 export const readerOf = (feed: CatalogFeed, artifact: string): string =>
-  `${executionDigest(feed)}/${artifact}`;
+  `${digestsOf(feed).reading}/${artifact}`;

@@ -1,15 +1,11 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
-import { requestDigest } from "../acquisition/execution.js";
+import { pollKey } from "../acquisition/execution.js";
 import { dataRoles, type RoleState, type RunDeps } from "./run-types.js";
-
-// Publisher intervals belong to the requests. A worker, schedule or reader
-// change carries them over, including when there are no bytes we may keep.
-const key = (feed: CatalogFeed, role: string) => `poll ${requestDigest(feed)} ${role}`;
 
 /** Read the last starts under the admission lock, after earlier attempts have been fenced. */
 export async function lastRequests(tx: postgres.TransactionSql, feed: CatalogFeed, at: string) {
-  const keys = new Map(dataRoles(feed).map((role) => [key(feed, role), role]));
+  const keys = new Map(dataRoles(feed).map((role) => [pollKey(feed, role), role]));
   const rows = await tx<{ key: string; opened_at: Date }[]>`
     SELECT key, opened_at FROM conditions.provider_account WHERE key = ANY(${[...keys.keys()]}::text[])`;
   const requested: Record<string, number> = {};
@@ -38,7 +34,7 @@ export function scheduledRequests(
 ): RunDeps {
   const work = deps.egress;
   if (!deps.scheduled || !work) return deps;
-  const keys = roles.map((role) => key(feed, role));
+  const keys = roles.map((role) => pollKey(feed, role));
   let started = false;
   let first: string | undefined;
   const reservedFor = async (tx: postgres.TransactionSql) => {
@@ -77,14 +73,21 @@ export function scheduledRequests(
 export function discardReplaced(roles: RoleState, requested: Record<string, number>): void {
   for (const [role, start] of Object.entries(requested)) {
     if ((roles.requestedAt?.[role] ?? roles.lastFetchedAt[role]) === start) continue;
-    delete roles.payloads[role];
-    delete roles.urls[role];
-    delete roles.answers[role];
-    delete roles.items[role];
-    delete roles.incomplete[role];
-    delete roles.unaccepted[role];
-    delete roles.lastFetchedAt[role];
-    delete roles.statusIndex;
-    delete roles.statusIndexWhole;
+    discardRole(roles, role);
   }
+}
+
+/** Discard an incompatible input and anything the reader derived from it. */
+export function discardRole(roles: RoleState, role: string): void {
+  delete roles.payloads[role];
+  delete roles.urls[role];
+  delete roles.answers[role];
+  delete roles.items[role];
+  delete roles.incomplete[role];
+  delete roles.unaccepted[role];
+  delete roles.failing[role];
+  delete roles.lastFetchedAt[role];
+  delete roles.requestedAt?.[role];
+  delete roles.statusIndex;
+  delete roles.statusIndexWhole;
 }

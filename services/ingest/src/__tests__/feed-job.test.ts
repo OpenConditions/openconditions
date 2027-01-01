@@ -174,7 +174,25 @@ describe("a feed whose importer is replaced", () => {
   });
 });
 
-it("a feed that asks for something else starts from nothing", async () => {
+it("a catalogue label edit leaves an active poll, its accepted index and its timer alone", async () => {
+  const job = jobOf(irve(600));
+  await vi.advanceTimersByTimeAsync(600_000);
+  remember(polls[0]!);
+  job.adopt(
+    irve(600, "irve 1", {
+      name: "Corrected IRVE",
+      terms: { ...IRVE.terms, reviewedAt: "2027-01-01" },
+    }),
+  );
+  expect(polls[0]!.deps.retired?.aborted).toBe(false);
+  await polls[0]!.end();
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(polls).toHaveLength(2);
+  expect(polls[1]!.feed.name).toBe("Corrected IRVE");
+  expect(readsIndex(polls[1]!)).toBe(true);
+});
+
+it("drops the changed endpoint and its derived index, keeping independent answers", async () => {
   const job = jobOf(irve(600));
   await vi.advanceTimersByTimeAsync(600_000);
   remember(polls[0]!);
@@ -182,7 +200,10 @@ it("a feed that asks for something else starts from nothing", async () => {
   job.adopt(irve(600, "irve 1", { endpoints: { main } }));
   await polls[0]!.end({ superseded: true });
   await vi.advanceTimersByTimeAsync(600_000);
-  expect(polls[1]!.deps.roles).toMatchObject({ payloads: {}, lastFetchedAt: {} });
+  const roles = polls[1]!.deps.roles!;
+  expect(Object.keys(roles.payloads).sort()).toEqual(["status", "tariffs"]);
+  expect(Object.keys(roles.lastFetchedAt).sort()).toEqual(["status", "tariffs"]);
+  expect(roles.statusIndex).toBeUndefined();
 });
 
 it("a paused feed goes on from what it knew", async () => {

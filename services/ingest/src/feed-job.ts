@@ -3,7 +3,7 @@ import { coreLog } from "@openconditions/core/server";
 import { createFetchState, forgetAnswers } from "@openconditions/ingest-framework";
 import { Cron } from "croner";
 import type postgres from "postgres";
-import { executionDigest, requestDigest } from "./acquisition/execution.js";
+import { answerKeys, executionDigest, requestDigest } from "./acquisition/execution.js";
 import { assertPermitted, type PermittedFeed } from "./acquisition/permit.js";
 import type { CredentialGap } from "./credentials/source.js";
 import { factsOf } from "./domains.js";
@@ -13,6 +13,7 @@ import { type BindingDrain, runFeedOnce } from "./feed-poll.js";
 import type { FeedStatusStore } from "./feed-status.js";
 import type { ImporterRunner } from "./importers/runner.js";
 import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
+import { discardRole } from "./pipeline/poll-schedule.js";
 import { forgetReferences } from "./pipeline/reference.js";
 import {
   acceptedRoles,
@@ -56,7 +57,7 @@ export interface FeedJobContext {
 /** What earlier polls of a feed left in memory, and what was asked for it. */
 export interface FeedMemory {
   roles: RoleState;
-  requests: string;
+  requests: Readonly<Record<string, string>>;
 }
 
 /**
@@ -65,10 +66,18 @@ export interface FeedMemory {
  * replaced reader, or a narrower selection, made of it names them itself
  * (`readerOf`), and is made anew.
  */
-function carriedOver(memory: FeedMemory, feed: PermittedFeed): RoleState {
-  if (memory.requests === requestDigest(feed)) return memory.roles;
-  forgetAnswers(feed.id);
-  return createRoleState();
+function carriedOver(
+  memory: FeedMemory,
+  feed: PermittedFeed,
+  state: RunDeps["fetchState"],
+): RoleState {
+  const current = answerKeys(feed);
+  for (const [role, key] of Object.entries(memory.requests)) {
+    if (key === current[role]) continue;
+    discardRole(memory.roles, role);
+    forgetAnswers(feed.id, state, role);
+  }
+  return memory.roles;
 }
 
 /**
@@ -103,7 +112,7 @@ export class FeedJob {
     this.#env = ctx.env ?? process.env;
     this.#importers = ctx.deps.importers;
     this.#fetchState = ctx.deps.fetchState;
-    this.#roles = memory ? carriedOver(memory, feed) : createRoleState();
+    this.#roles = memory ? carriedOver(memory, feed, this.#fetchState) : createRoleState();
     this.#expression = feedCron(feed.id, feed.cadenceSec, feed.product);
     this.#cron = this.#timer();
     ctx.metrics?.schedule(feed);
@@ -157,7 +166,7 @@ export class FeedJob {
   }
 
   #memory(feed: PermittedFeed): FeedMemory {
-    return { roles: this.#roles, requests: requestDigest(feed) };
+    return { roles: this.#roles, requests: answerKeys(feed) };
   }
 
   /** Ends the feed's work here, a poll under way included, and hands out what it knew. */
@@ -214,7 +223,7 @@ export class FeedJob {
     try {
       // Only now: the poll before this one may have been writing to it until it ended.
       if (this.#moved !== undefined) {
-        this.#roles = carriedOver(this.#moved, feed);
+        this.#roles = carriedOver(this.#moved, feed, this.#fetchState);
         this.#moved = undefined;
       }
       await this.#loadCache(feed);

@@ -68,9 +68,14 @@ const fallbackAccounts = memoryAccounts();
  * other requests or another account, or may be kept no longer. Its pacing and a
  * refusal it has to wait out stay.
  */
-export function forgetAnswers(feedId: string, state: FetchState = sharedFetchState): void {
+export function forgetAnswers(
+  feedId: string,
+  state: FetchState = sharedFetchState,
+  role?: string,
+): void {
+  const prefix = role === undefined ? `${feedId}#` : `${feedId}#${role}\0`;
   for (const key of state.conditional.keys()) {
-    if (key.startsWith(`${feedId}#`)) state.conditional.delete(key);
+    if (key.startsWith(prefix)) state.conditional.delete(key);
   }
 }
 
@@ -431,11 +436,12 @@ async function fetchRole(
   // The subscription file can change without a feed edit. Bind validators to
   // the complete ordered expansion, without retaining its secrets in sourceConfig.
   const stateKey = `${feed.id}#${role}`;
+  const definition = opts.requestKey ?? JSON.stringify(requestDefinition(feed));
   const config = endpoint.expand
     ? createHash("sha256")
-        .update(JSON.stringify([requestDefinition(feed), urls]))
+        .update(JSON.stringify([definition, urls]))
         .digest("hex")
-    : JSON.stringify(requestDefinition(feed));
+    : definition;
   const reuse = feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
 
   // An `expand` credential with no items yet — a dormant, uncredentialed feed.

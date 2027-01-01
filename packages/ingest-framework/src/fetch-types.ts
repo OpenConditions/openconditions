@@ -189,6 +189,8 @@ export interface ReceivedResponse {
 
 export interface FetchOptions {
   state?: FetchState;
+  /** The scheduler's representation digest for this role, including its provider account. */
+  requestKey?: string;
   /** What will decode the answer. Validators of an answer another one decoded serve only where the body is held. */
   reader?: string;
   /** Whether the caller holds the payloads the role was last accepted with, so that an unchanged answer can be decoded again. */

@@ -9,11 +9,18 @@ import {
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { readAs } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { workGate } from "../authority/dispatch.js";
 import { FeedJob, type FeedMemory } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
-import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
+import {
+  changed as changeConfiguration,
+  DEFAULT_SETTINGS,
+  readConfiguration,
+  withSettings,
+  writeConfiguration,
+} from "../instance/configuration.js";
 import { scheduledRequests } from "../pipeline/poll-schedule.js";
 import { type RunResult, runSource } from "../pipeline/run.js";
 import { admitWork, approveFeed, testAuthority } from "./helpers/authority.js";
@@ -141,18 +148,85 @@ async function worker(
   };
 }
 
-it("DriveBC keeps its daily interval through a restart, even with a usable validator", async () => {
+it("DriveBC keeps its daily interval and validator through a lower rate and a restart", async () => {
   await syncSources(sql, [cameras]);
   const first = await worker(cameras, "primary");
   expect((await first.tick(0)).error).toBeUndefined();
   expect(first.calls).toEqual(["main"]);
+  const prior = await readConfiguration(sql);
+  const nextConfig = changeConfiguration(prior, {
+    feeds: { [cameras.id]: { options: { perMinute: 1 } } },
+  });
+  await sql.begin((tx) => writeConfiguration(tx, prior, nextConfig));
+  const configured = async () =>
+    permitAcquisition(withSettings(cameras, (await readConfiguration(sql)).feeds.get(cameras.id)!));
+  const limited = await configured();
+  await approveFeed(sql, limited);
+  first.job.adopt(limited);
+  expect((await first.tick(3600)).notDue).toBe(true);
+  expect(first.calls).toEqual(["main"]);
   first.job.stop();
-  const next = await worker(cameras, "primary", undefined, first.fetchState);
-  expect((await next.tick(3600)).notDue).toBe(true);
+  const next = await worker(await configured(), "primary", undefined, first.fetchState);
+  expect((await next.tick(7200)).notDue).toBe(true);
   expect((await next.tick(23 * 3600)).notDue).toBe(true);
   expect(next.calls).toEqual([]);
+  expect(next.fetchState.pacers.has(cameras.id)).toBe(false);
+  expect(
+    await sql`SELECT requests FROM conditions.provider_account WHERE key = ${`daily source ${cameras.id}`}`,
+  ).toMatchObject([{ requests: 1 }]);
   expect((await next.tick(DAY)).error).toBeUndefined();
   expect(next.calls).toEqual(["main (conditional)"]);
+  expect(next.fetchState.pacers.get(cameras.id)?.starts).toHaveLength(1);
+  expect(
+    await sql`SELECT 1 FROM conditions.dispatch_reservation WHERE source_id = ${cameras.id}
+    AND clear_at - settled_at >= interval '60 seconds'`,
+  ).toHaveLength(1);
+}, 60_000);
+
+it("IRVE keeps daily answers through a catalogue edit, a cold owner and a moved status URL", async () => {
+  await syncSources(sql, [irve]);
+  await ensureObservationPartitions(sql, {
+    now: new Date(start),
+    classes: retentionClasses(productionRegistry()),
+  });
+  const primary = await worker(irve, "primary");
+  expect((await primary.tick(0)).error).toBeUndefined();
+  const edited = {
+    ...irve,
+    name: "Corrected IRVE",
+    terms: { ...irve.terms, reviewedAt: "2027-01-01" },
+  };
+  await approveFeed(sql, edited);
+  primary.job.adopt(edited);
+  expect((await primary.tick(600)).outcome).toBe("validated_unchanged");
+  expect(primary.calls).toEqual(["main", "status", "tariffs", "status (conditional)"]);
+  const parked = primary.job.retire("takeover");
+  const cold = await worker(edited, "heavy");
+  await cold.tick(1200);
+  expect(cold.calls).toEqual([]);
+  cold.job.stop();
+
+  const status = { ...irve.endpoints["status"]!, url: "https://example.org/irve-status" };
+  const moved = { ...edited, endpoints: { ...edited.endpoints, status } };
+  const back = await worker(moved, "primary", parked, primary.fetchState);
+  expect((await back.tick(1200)).error).toBeUndefined();
+  expect(back.calls).toEqual(["status"]);
+  expect((await back.tick(DAY)).error).toBeUndefined();
+  expect(back.calls).toEqual([
+    "status",
+    "main (conditional)",
+    "status (conditional)",
+    "tariffs (conditional)",
+  ]);
+  const memory = back.job.retire("account changed");
+  const other = await worker(
+    permitAcquisition(readAs(moved, { publisher: 2 })),
+    "primary",
+    memory,
+    back.fetchState,
+  );
+  expect((await other.tick(DAY + 600)).error).toBeUndefined();
+  expect(other.calls).toEqual(["main", "status", "tariffs"]);
 }, 60_000);
 
 it("a death at the first reservation delays just that role, even after its transport deadline", async () => {

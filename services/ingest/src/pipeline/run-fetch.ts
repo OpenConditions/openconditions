@@ -14,6 +14,7 @@ import {
   holdPages,
   holdPayload,
 } from "@openconditions/ingest-framework";
+import { answerKeys } from "../acquisition/execution.js";
 import { beginTransfer, type Spent } from "../authority/spent.js";
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
@@ -332,6 +333,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             readIndex: (index, fetchedAt) =>
               listGeneration(importers, src, index, fetchedAt, deps.signal),
             state: deps.fetchState,
+            requestKey: answerKeys(src)[role],
             reader,
             holdsAnswer: keptRoles !== undefined && acceptedAnswer(keptRoles, role) !== undefined,
             decodesHeld: keptRoles !== undefined,

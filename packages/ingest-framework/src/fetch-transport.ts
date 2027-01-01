@@ -104,8 +104,10 @@ export function pacedFetch(
         pacer.starts = pacer.starts.filter((t) => t > Date.now() - MINUTE_MS);
       };
       prune();
-      if (pacer.starts.length >= perMinute) {
-        const delay = Math.max(0, (pacer.starts[0] ?? 0) + MINUTE_MS - Date.now());
+      // A lower limit may need several starts under the old rate to expire.
+      while (pacer.starts.length >= perMinute) {
+        const oldest = pacer.starts[pacer.starts.length - perMinute] ?? 0;
+        const delay = Math.max(0, oldest + MINUTE_MS - Date.now());
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           await abortable(

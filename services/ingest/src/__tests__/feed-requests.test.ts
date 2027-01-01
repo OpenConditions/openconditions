@@ -1,7 +1,13 @@
 import type { SlotDescriptor } from "@openconditions/importer-contract";
 import { type CatalogFeed, endpointSchema } from "@openconditions/ingest-framework";
 import { afterEach, describe, expect, it } from "vitest";
-import { executionDigest, requestDigest } from "../acquisition/execution.js";
+import {
+  executionDigest,
+  pollKey,
+  readAs,
+  readerOf,
+  requestDigest,
+} from "../acquisition/execution.js";
 import { nextApproval } from "../acquisition/plan.js";
 import { ENDPOINT_ASKS_NOTHING_BY, requestsOf } from "../acquisition/requests.js";
 import {
@@ -13,6 +19,7 @@ import {
 } from "../acquisition/review.js";
 import { Operations } from "../importers/operations.js";
 import { SLOTS } from "../importers/registry.js";
+import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { reviewLines } from "../ops/instance-text.js";
 import { REPO_CATALOG, repoFeed as sharedFeed } from "./helpers/catalog.js";
 
@@ -26,6 +33,46 @@ const bindings = (feed: CatalogFeed) => ({
   review: descriptionDigest(reviewDescription(feed, REPO_CATALOG)),
   requests: requestDigest(feed),
   execution: executionDigest(feed),
+});
+
+describe("publisher intervals and reusable answers", () => {
+  it("applies a lower dispatch limit without changing what was read", () => {
+    const feed = repoFeed("ca-bc-drivebc-cameras");
+    const slower = withSettings(feed, { ...DEFAULT_SETTINGS, options: { perMinute: 1 } });
+    expect(executionDigest(slower)).not.toBe(executionDigest(feed));
+    expect(pollKey(slower, "main")).toBe(pollKey(feed, "main"));
+    expect(requestDigest(slower)).toBe(requestDigest(feed));
+    expect(readerOf(slower, "reader")).toBe(readerOf(feed, "reader"));
+  });
+
+  it.each(["fr-irve-charging", "de-dwd-cdc-weather"])(
+    "keeps %s work across a name or review date edit but separates accounts and binding terms",
+    (id) => {
+      const feed = repoFeed(id);
+      const role = Object.keys(feed.endpoints)[0]!;
+      for (const edit of [
+        { name: "Corrected name" },
+        { terms: { ...feed.terms, reviewedAt: "2027-01-01" } },
+      ]) {
+        const revised = { ...feed, ...edit };
+        expect(bindings(revised)).toEqual(bindings(feed));
+        expect(pollKey(revised, role)).toBe(pollKey(feed, role));
+      }
+      const other = readAs(feed, { publisher: 2 });
+      expect(pollKey(other, role)).not.toBe(pollKey(feed, role));
+      expect(requestDigest(other)).not.toBe(requestDigest(feed));
+      const terms = { ...feed.terms, revision: "new scope" };
+      expect(bindings({ ...feed, terms }).execution).not.toBe(bindings(feed).execution);
+    },
+  );
+
+  it("starts a separate interval for a changed endpoint only", () => {
+    const feed = repoFeed("fr-irve-charging");
+    const status = { ...feed.endpoints["status"]!, url: "https://example.org/status" };
+    const moved = { ...feed, endpoints: { ...feed.endpoints, status } };
+    expect(pollKey(moved, "status")).not.toBe(pollKey(feed, "status"));
+    for (const role of ["main", "tariffs"]) expect(pollKey(moved, role)).toBe(pollKey(feed, role));
+  });
 });
 
 const restores: (() => void)[] = [];

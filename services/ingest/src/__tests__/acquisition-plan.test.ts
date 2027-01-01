@@ -299,13 +299,13 @@ describe("a catalogue change", () => {
   it("carries on through a cosmetic one", () => {
     const env = { feeds: reviewed(["fr-irve-charging"]) };
     const first = start(env);
-    const renamed = edit("fr-irve-charging", () => ({ name: "IRVE", cadenceSec: 60 }));
+    const renamed = edit("fr-irve-charging", () => ({ name: "IRVE" }));
     const second = start(env, first.approvals, renamed);
     expect(ids(second.plan.bulk)).toEqual(["fr-irve-charging"]);
     const [before, after] = [first, second].map((s) => s.approvals.get("fr-irve-charging")!);
     expect([after!.epoch, after!.review]).toEqual([before!.epoch, before!.review]);
-    // Work admitted under the old name is not taken for the renamed feed's.
-    expect(after!.generation).toBe(before!.generation + 1);
+    expect(after!.generation).toBe(before!.generation);
+    expect(after!.execution).toBe(before!.execution);
   });
 
   it("ends the approval of a feed it disables, and of one the operator drops for a while", () => {

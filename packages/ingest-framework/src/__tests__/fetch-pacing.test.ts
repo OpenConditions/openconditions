@@ -27,6 +27,24 @@ describe("fetchEndpoint pacing by requestLimits.perMinute", () => {
     vi.useRealTimers();
   });
 
+  it("waits for all excess starts after a live rate reduction", async () => {
+    const { fn, starts } = clockedApi();
+    const state = createFetchState();
+    const feed = catalogFeed({
+      requestLimits: { perMinute: 3 },
+      endpoints: { main: { url: SIX[0], cadenceSec: 86400 } },
+    });
+    for (let i = 0; i < 3; i++) {
+      await fetchEndpoint(feed, "main", fn, { state });
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    const limited = { ...feed, requestLimits: { perMinute: 1 } };
+    const pending = fetchEndpoint(limited, "main", fn, { state });
+    await vi.runAllTimersAsync();
+    await pending;
+    expect(starts[3]! - starts[2]!).toBe(60_000);
+  });
+
   it("paces a fan-out so no 60 s window holds more than perMinute requests", async () => {
     const { fn, starts } = clockedApi();
     const feed = catalogFeed({
