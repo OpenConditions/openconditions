@@ -1,0 +1,66 @@
+import { leftOut } from "@openconditions/importer-contract";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { productionRegistry } from "@openconditions/model-registry";
+import { rollupRetentionDaysFromEnv } from "@openconditions/storage";
+import type { AcquisitionPlan } from "../acquisition/plan.js";
+import { estimateCapacity, overCapacity } from "../capacity/estimate.js";
+import { type InstanceMeasured, readMeasured } from "../capacity/measured.js";
+import { factsOf } from "../domains.js";
+import { importerMemoryMb, laneLayout } from "../importers/lanes.js";
+import type { InstanceContext } from "./basis.js";
+import type { FeedPreview, Prepared, Preview } from "./preview.js";
+
+/** Every feed a plan of the primary has someone ask. */
+const askedOf = (plan: AcquisitionPlan | undefined): CatalogFeed[] =>
+  plan === undefined ? [] : [...plan.bulk, ...plan.onDemand, ...plan.delegated];
+
+/** What is stored now of what a feed's preview removes. */
+function withStored(
+  feed: FeedPreview,
+  feeds: ReadonlyMap<string, CatalogFeed>,
+  measured: InstanceMeasured,
+): FeedPreview {
+  const definition = feeds.get(feed.id);
+  const held = measured.feeds.get(feed.id);
+  if (!feed.outputs?.removes.length || definition === undefined || held === undefined) return feed;
+  const left = leftOut(factsOf(definition).outputs, feed.outputs.kept);
+  const readings = held.series
+    .filter((s) => left?.properties.has(s.property) || (left?.components && s.component))
+    .reduce((sum, { series }) => sum + series, 0);
+  const stored = { readings, situations: left?.situations ? held.derived : 0 };
+  return { ...feed, outputs: { ...feed.outputs, stored } };
+}
+
+/**
+ * A prepared change with what it takes to run, and refused where that cannot
+ * fit what the operator declared. It reads what this instance measured of its
+ * own work, and contacts nobody.
+ */
+export async function withCapacity(
+  { sql, env }: Pick<InstanceContext, "sql" | "env">,
+  { preview, plan, before, configuration }: Prepared,
+): Promise<Preview> {
+  const after = askedOf(plan);
+  const now = new Map(askedOf(before).map((feed) => [feed.id, feed]));
+  const { capacity } = configuration;
+  const ids = [...after.map(({ id }) => id), ...now.keys(), ...preview.feeds.map(({ id }) => id)];
+  const measured = await readMeasured(sql, ids, capacity.area);
+  const ctx = {
+    registry: productionRegistry(),
+    lanes: laneLayout(importerMemoryMb(env)),
+    capacity,
+    hourlyDays: rollupRetentionDaysFromEnv(env).hourly,
+  };
+  const cost = estimateCapacity(after, now, measured, ctx);
+  const standing = estimateCapacity([...now.values()], now, measured, ctx);
+  const feeds = new Map(after.map((feed) => [feed.id, feed]));
+  return {
+    ...preview,
+    feeds: preview.feeds.map((feed) => withStored(feed, feeds, measured)),
+    blockers: [
+      ...preview.blockers,
+      ...overCapacity(cost, standing).map((over) => ({ code: "over_capacity" as const, ...over })),
+    ],
+    capacity: cost,
+  };
+}

@@ -25,6 +25,7 @@ import {
 import { type ReviewChange, type ReviewDescription, reviewChanges } from "../acquisition/review.js";
 import { type RequestedFeed, reviewableFeeds, type Selection } from "../acquisition/selection.js";
 import { type Approval, policiesOf, type StoredState } from "../acquisition/stored.js";
+import type { CapacityPreview } from "../capacity/estimate.js";
 import { domainOf, factsOf, slotOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
 import { SLOTS } from "../importers/registry.js";
@@ -109,6 +110,7 @@ export interface Blocker {
     | "setting"
     | "requalify"
     | "code_approval"
+    | "over_capacity"
     | "preflight";
   feed?: string;
   message: string;
@@ -152,6 +154,12 @@ export interface Preview {
   preflight: Record<IngestRole, string[]>;
   /** Whether images leave the release alone from now on; absent where that stays as it is. */
   pin?: boolean;
+  /**
+   * What the selection takes to run, as far as that is known here. It moves with
+   * every poll, so it is no part of what the digest names: an apply works it out
+   * again, and holds to what it finds then.
+   */
+  capacity?: CapacityPreview;
 }
 
 /** A preview with what committing it takes. */
@@ -163,6 +171,8 @@ export interface Prepared {
   selection: Selection;
   next: NextState;
   plan: AcquisitionPlan;
+  /** What is in force now; undefined where nothing can be read of it. */
+  before: AcquisitionPlan | undefined;
   /** The feeds whose review the change accepts. */
   accepted: ReadonlySet<string>;
 }
@@ -240,6 +250,7 @@ export function prepare(
     selection,
     next,
     plan,
+    before,
     accepted,
   };
 }

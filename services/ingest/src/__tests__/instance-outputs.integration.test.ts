@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { readRoleView } from "../instance/view.js";
-import { readers, type TestInstance, testInstance, testRelease } from "./helpers/instance.js";
+import { IRVE, readers, type TestInstance, testInstance, testRelease } from "./helpers/instance.js";
 import { servedBy } from "./helpers/releases.js";
 
 /** Counters beside the road: points only, as their format is. */
@@ -135,5 +135,59 @@ describe("a feed that serves nothing it is collected for", () => {
     await t.approve(TMS);
     await grant({ source: TMS, coverage: { feature: "current" } });
     expect((await t.operations.preview(routing)).feeds).toEqual([]);
+  }, 60_000);
+});
+
+describe("what a selection takes to run", () => {
+  it("is shown with every preview, unknown where nothing tells, and is no part of its digest", async () => {
+    t = await instance();
+    const change = { feeds: { [TMS]: {} } };
+    const shown = await t.operations.preview(change);
+    expect(shown.capacity).toMatchObject({
+      feeds: [
+        {
+          id: TMS,
+          polls: 0,
+          requestsPerDay: { basis: "declared" },
+          databaseWritesPerDay: { low: 0, basis: "unknown" },
+          acquires: { what: "source", coverage: ["FI"] },
+        },
+      ],
+      warnings: [expect.stringContaining("no database size is declared")],
+    });
+    // The instance grows between two looks, and the decision is still the same one.
+    await t.sql`CREATE TABLE conditions.growth AS SELECT repeat('x', 100) AS x
+      FROM generate_series(1, 20000)`;
+    const again = await t.operations.preview(change);
+    expect(again.capacity?.databaseBytes).toBeGreaterThan(shown.capacity?.databaseBytes ?? 0);
+    expect(again.digest).toBe(shown.digest);
+  }, 60_000);
+
+  it("refuses another feed where the database is at its declared size, and lets any go", async () => {
+    t = await instance();
+    await t.approve(IRVE);
+    await t.apply({ capacity: { databaseBytes: 1_000_000 } });
+    const refused = await t.apply({ feeds: { [TMS]: {} } });
+    expect(refused).toMatchObject({
+      outcome: "refused",
+      result: { blockers: [{ code: "over_capacity", remedy: expect.stringContaining("room") }] },
+    });
+    expect((await t.apply({ feeds: { [IRVE]: null } })).outcome).toBe("committed");
+    await t.apply({ capacity: { databaseBytes: null } });
+    expect((await t.apply({ feeds: { [TMS]: {} } })).outcome).toBe("committed");
+  }, 60_000);
+
+  it("starts from a preset that only writes choices down", async () => {
+    t = await instance();
+    await t.approve(TMS, IRVE);
+    const file = await t.operations.preset("regional", [24, 60, 26, 61]);
+    expect(file.feeds[TMS]?.options).toEqual({
+      outputs: ["speeds", "overlays", "history"],
+      keepRaw: false,
+    });
+    expect(file.feeds[IRVE]?.options).toEqual({ keepRaw: false });
+    expect(file.capacity).toEqual({ area: [24, 60, 26, 61] });
+    const change = await t.operations.changeOf(file);
+    expect((await t.operations.preview(change)).feeds.map(({ id }) => id)).toEqual([TMS, IRVE]);
   }, 60_000);
 });

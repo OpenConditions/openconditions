@@ -176,10 +176,15 @@ export interface DispatchRequest {
  * request certainly ended, with the response where there was one: its body was
  * read, or given up and the connection closed. It is not called for a request cut
  * off before its answer began, by its deadline or its caller, which the publisher
- * may still be working on.
+ * may still be working on. `receivedBytes` is what the answer's body took on the
+ * wire where its length was declared, else what of it was read; absent where
+ * the client cannot tell.
  */
 export type DispatchGate = (request: DispatchRequest) => Promise<DispatchSettled>;
-export type DispatchSettled = (response?: Pick<Response, "status" | "headers">) => void;
+export type DispatchSettled = (
+  response?: Pick<Response, "status" | "headers">,
+  receivedBytes?: number,
+) => void;
 
 export interface FetchGuardOptions {
   /** What every request, redirect hops included, has to pass before it is sent. */
@@ -241,7 +246,7 @@ function capBody(
   maxBytes: number,
   url: string,
   signal: AbortSignal,
-  finish: (failed?: boolean) => void,
+  finish: (failed?: boolean, receivedBytes?: number) => void,
 ): Response {
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
@@ -256,10 +261,12 @@ function capBody(
   let seen = 0;
   let done = false;
   let abort: () => void;
+  // The body is seen decoded; only its declared length says what an encoded one took.
+  const encoded = res.headers.has("content-encoding") && declared > 0;
   const end = (failed = false) => {
     done = true;
     signal.removeEventListener("abort", abort);
-    finish(failed);
+    finish(failed, encoded && !failed ? declared : seen);
   };
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -362,13 +369,13 @@ export function guardedFetch(
     let settled: DispatchSettled | undefined;
     let answer: Response | undefined;
     // Cut off without an answer, a request may still be at work where it went.
-    const settle = () => {
-      if (answer !== undefined || !signal.aborted) settled?.(answer);
+    const settle = (receivedBytes = 0) => {
+      if (answer !== undefined || !signal.aborted) settled?.(answer, receivedBytes);
       settled = undefined;
       answer = undefined;
     };
-    const finish = (failed = false) => {
-      settle();
+    const finish = (failed = false, receivedBytes = 0) => {
+      settle(receivedBytes);
       clearTimeout(timer);
       if (agent) {
         void (failed ? agent.destroy() : agent.close()).catch(() => {});

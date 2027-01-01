@@ -9,6 +9,7 @@ import type {
   ReleasePreview,
 } from "../instance/preview.js";
 import type { InstanceStatus } from "../instance/status.js";
+import { capacityLines } from "./capacity-text.js";
 
 /** What the instance commands say to a terminal. */
 
@@ -236,15 +237,20 @@ function releaseLines({
 const blockerLines = (blockers: readonly Blocker[]): string[] =>
   blockers.flatMap(({ message, remedy }) => [`  - ${message}`, `    ${remedy}`]);
 
-export const changesNothing = ({ release, feeds, blockers, pin }: Preview): boolean =>
-  release === undefined && pin === undefined && feeds.length + blockers.length === 0;
+export const changesNothing = ({ change, release, feeds, blockers, pin }: Preview): boolean =>
+  release === undefined &&
+  pin === undefined &&
+  change.capacity === undefined &&
+  feeds.length + blockers.length === 0;
 
 /** A preview in full, without how to apply it. */
 export function previewLines(
   preview: Preview,
   material: ReadonlyMap<string, RetainedMaterial> = new Map(),
+  options: { feeds: boolean } = { feeds: false },
 ): string[] {
-  const { release, feeds, restricts, blockers, pin } = preview;
+  const { release, feeds, restricts, blockers, pin, capacity } = preview;
+  const cost = capacity ? capacityLines(capacity, options) : [];
   return [
     ...(release ? [...releaseLines(release), ""] : []),
     ...(pin === undefined
@@ -258,6 +264,7 @@ export function previewLines(
           "",
         ]
       : []),
+    ...(cost.length > 0 ? [...cost, ""] : []),
     ...(blockers.length > 0 ? ["It cannot be applied:", ...blockerLines(blockers), ""] : []),
     ...(changesNothing(preview) ? ["Nothing would change.", ""] : []),
   ];

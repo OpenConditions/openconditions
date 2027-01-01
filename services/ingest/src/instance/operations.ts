@@ -2,11 +2,13 @@ import { type DataUse, type LocalFeed, localFeedId } from "@openconditions/inges
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import { type Denial, denySources } from "../acquisition/deny.js";
 import { closeAbandonedAttempts } from "../authority/permit.js";
+import type { Capacity } from "../capacity/limits.js";
 import { INGEST_DOMAINS } from "../domains.js";
 import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
 import { listedReleases } from "../releases/trust.js";
+import { withCapacity } from "./admission.js";
 import {
   type Basis,
   type InstanceContext,
@@ -30,6 +32,7 @@ import { type Actor, type Decision, findDecision, recordDecision } from "./decis
 import { exportOf } from "./export.js";
 import { type Intake, takeBundle } from "./intake.js";
 import { preflightRoles, tryRelease } from "./preflight.js";
+import { type Preset, presetOf } from "./presets.js";
 import { type Blocker, type Prepared, type Preview, prepare } from "./preview.js";
 import { type InstanceStatus, readInstanceStatus } from "./status.js";
 
@@ -75,9 +78,13 @@ export class InstanceOperations {
     return takeBundle(this.ctx, opened, who);
   }
 
-  /** What a change would come to. It writes nothing and contacts nobody. */
+  /**
+   * What a change would come to, and what the instance would then take to run. It
+   * writes nothing and contacts nobody.
+   */
   async preview(change: Change): Promise<Preview> {
-    return (await this.#prepare(parsed(change))).preview;
+    const { prepared } = await this.#prepare(parsed(change));
+    return withCapacity(this.ctx, prepared);
   }
 
   /** The change that brings about what a configuration file says. */
@@ -192,9 +199,8 @@ export class InstanceOperations {
       });
 
     const missing = unapprovedCode(first.preview, request.code);
-    if (first.preview.blockers.length + missing.length > 0) {
-      return refuse([...first.preview.blockers, ...missing]);
-    }
+    const { blockers } = await withCapacity(this.ctx, first.prepared);
+    if (blockers.length + missing.length > 0) return refuse([...blockers, ...missing]);
     try {
       const preflight = await this.#preflight(first.preview, first.prepared);
       if (preflight.blockers.length > 0) return await refuse(preflight.blockers);
@@ -328,6 +334,12 @@ export class InstanceOperations {
   /** The configuration as a file another instance, or this one later, can be given. */
   async export(): Promise<ConfigurationFile> {
     return exportOf(this.ctx.instanceId, await readBasis(this.ctx));
+  }
+
+  /** The configuration with the choices of one kind of installation, as a file to edit and preview. */
+  async preset(kind: Preset, area?: Capacity["area"]): Promise<ConfigurationFile> {
+    const basis = await readBasis(this.ctx);
+    return presetOf(kind, exportOf(this.ctx.instanceId, basis), basis, area);
   }
 
   /** Drops the releases nobody needs any more. */

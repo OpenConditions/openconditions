@@ -189,3 +189,60 @@ describe("instance", () => {
     expect(err.join()).toContain("DATABASE_URL is not set");
   });
 });
+
+describe("what a selection keeps and costs", () => {
+  it("is set by name, declared in amounts and shown in ranges", async () => {
+    const TMS = "fi-fintraffic-flow";
+    const args = [
+      "--approve",
+      TMS,
+      "--outputs",
+      `${TMS}=speeds,history`,
+      "--uses",
+      `${TMS}=display`,
+    ];
+    const limits = [
+      "--limit",
+      "database=200GB",
+      "--limit",
+      "device-factor=2.5",
+      "--area",
+      "24,60,26,61",
+    ];
+    const shown = await instance("preview", ...args, ...limits, "--costs");
+    expect(shown.code).toBe(0);
+    expect(shown.out).toMatch(/^ {2}keeps +speeds, history$/m);
+    expect(shown.out).toMatch(
+      /^ {2}stored +unknown \(1 unknown\); the database is .* limit 200 GB$/m,
+    );
+    expect(shown.out).toMatch(/^ {2}fetches +all of it \(FI\)$/m);
+    const applied = await instance(...printed(shown.out));
+    expect(applied.out + applied.err).toContain("Committed");
+    const exported = JSON.parse((await instance("export")).out);
+    expect(exported.feeds[TMS].options).toEqual({
+      outputs: ["history", "speeds"],
+      uses: ["display"],
+    });
+    expect(exported.capacity).toEqual({
+      databaseBytes: 2e11,
+      deviceWriteFactor: 2.5,
+      area: [24, 60, 26, 61],
+    });
+    expect((await instance("costs")).out).toMatch(/^To run 1 feed/);
+    const preset = JSON.parse((await instance("preset", "publisher")).out);
+    expect(preset.feeds[TMS].options.outputs).toEqual(["speeds", "volumes", "overlays"]);
+    const back = await instance("preview", "--outputs", `${TMS}=all`);
+    expect(back.out).toMatch(/^ {2}adds +volumes, overlays, from its next poll on$/m);
+  }, 60_000);
+
+  it("refuses an amount, a use or an area it does not understand", async () => {
+    for (const args of [
+      ["--limit", "database=lots"],
+      ["--limit", "disk=1GB"],
+      ["--uses", "fi-fintraffic-flow=sale"],
+      ["--area", "here"],
+    ]) {
+      expect((await instance("preview", ...args)).code).not.toBe(0);
+    }
+  });
+});

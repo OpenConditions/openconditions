@@ -8,6 +8,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { readMeasured } from "../capacity/measured.js";
 import { removeUnselected } from "../capacity/selection-cleanup.js";
 import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
@@ -163,6 +164,47 @@ describe("a poll without its lanes and counts", () => {
     expect(await readings(narrow.sql)).toBe(4);
     expect(await count(narrow.sql, "feature_component")).toBe(0);
     expect(await count(whole.sql, "feature_component")).toBe(10);
+  }, 120_000);
+});
+
+describe("what a poll took", () => {
+  it("is stored by the statement that closes it, and read back per source", async () => {
+    const { sql } = await polled();
+    await sql`ANALYZE`;
+    const attempts = await sql<{ requests: number; received: string; wal: string }[]>`
+      SELECT requests, received_bytes AS received, wal_bytes AS wal
+        FROM conditions.source_poll_attempt WHERE source = ${FLOW} ORDER BY attempted_at`;
+    expect(attempts).toHaveLength(6);
+    for (const [step, { requests, received, wal }] of attempts.entries()) {
+      expect(requests).toBe(1);
+      expect(Number(received)).toBe(JSON.stringify(sites(step)).length);
+      expect(Number(wal)).toBeGreaterThan(1000);
+    }
+    const { feeds, rows, databaseBytes } = await readMeasured(
+      sql,
+      [FLOW, "never-polled"],
+      [5, 51.9, 5.06, 52.1],
+    );
+    expect(feeds.get("never-polled")).toEqual({ polls: 0, series: [], records: 0, derived: 0 });
+    expect(feeds.get(FLOW)).toMatchObject({
+      polls: 6,
+      requests: { low: 1, mean: 1, high: 1 },
+      walBytes: { low: expect.any(Number) },
+      // Three sites and the queue one of them derives, which lies where its site does.
+      records: 4,
+      derived: 1,
+      insideArea: 0.75,
+      series: [
+        { property: "traffic.los", component: false, series: 1 },
+        { property: "traffic.speed", component: false, series: 3 },
+        { property: "traffic.speed", component: true, series: 5 },
+        { property: "traffic.volume", component: false, series: 3 },
+        { property: "traffic.volume", component: true, series: 5 },
+      ],
+    });
+    expect(rows.latest).toBeGreaterThan(100);
+    expect(rows.sample).toBeGreaterThan(10);
+    expect(databaseBytes).toBeGreaterThan(1e6);
   }, 120_000);
 });
 

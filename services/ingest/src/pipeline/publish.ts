@@ -25,6 +25,7 @@ import {
   LatestCache,
   type LatestCacheWrite,
   openSourcePublication,
+  type SourcePublication,
   tombstoneRecords,
   type WriteContext,
   type WriteSummary,
@@ -32,6 +33,7 @@ import {
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authority/permit.js";
+import { spentBy } from "../authority/spent.js";
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
@@ -274,6 +276,19 @@ interface Published {
   outcome: PublicationOutcome;
 }
 
+/** Opens a poll's publication, from where on its share of the write-ahead log is counted. */
+async function openPoll(
+  tx: postgres.TransactionSql,
+  sourceId: string,
+  permit: WorkPermit,
+): Promise<SourcePublication> {
+  // Under the source's lock, so waiting for another writer of it is not counted.
+  const publication = await openSourcePublication(tx, [sourceId]);
+  const [row] = await tx<{ lsn: string }[]>`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
+  spentBy(permit).walFrom = row?.lsn ?? null;
+  return publication;
+}
+
 async function recordPublication(
   tx: postgres.TransactionSql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
@@ -335,7 +350,7 @@ export async function publishSituations(
       ? "complete_empty"
       : "changed";
   return sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPoll(tx, src.id, input.poll.permit);
     // A delayed generation can still be within its freshness window. Check
     // under the same lock as withdrawals, including after a terminal-only poll.
     const published = input.sourcePublishedAt;
@@ -508,7 +523,7 @@ export async function publishFlows(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPoll(tx, src.id, input.poll.permit);
     const { output } = input;
     const summary = await writeSnapshotIn(
       publication,
@@ -650,7 +665,7 @@ export async function publishFeatures(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPoll(tx, src.id, input.poll.permit);
     const { output } = input;
     const context = writeContext(input);
     if (input.covered) {
@@ -847,7 +862,7 @@ export async function publishReadings(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPoll(tx, src.id, input.poll.permit);
     const summary = await writeSnapshotIn(
       publication,
       src.id,

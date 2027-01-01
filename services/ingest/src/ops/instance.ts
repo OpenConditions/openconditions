@@ -25,8 +25,10 @@ import { openInstance } from "../instance/context.js";
 import type { Actor, Decision } from "../instance/decisions.js";
 import type { Intake } from "../instance/intake.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
+import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
 import { readPlainFile } from "../releases/release.js";
+import { capacityLines } from "./capacity-text.js";
 import {
   changesNothing,
   previewLines,
@@ -51,7 +53,8 @@ const LIMITS = {
 const USAGE = `usage: instance status
        instance check
        instance import <bundle>
-       instance preview <change>
+       instance costs
+       instance preview <change> [--costs]
        instance apply <change> --preview <token> --reason <text>
                       [--code-publisher <name> --code <digest>...]
        instance decision <token>
@@ -60,6 +63,7 @@ const USAGE = `usage: instance status
        instance deny [--use <use>]... <feed>... --reason <text>
        instance repair --reason <text>
        instance export
+       instance preset <kind> [--area <w>,<s>,<e>,<n>]
 
 A change is any of:
   --approve <feed>        select a feed and accept the terms the preview shows;
@@ -85,8 +89,11 @@ A change is any of:
 
 A preview contacts nobody and changes nothing. It prints the token that applies
 exactly what it shows, as long as nothing else changed meanwhile.
+A preset (${PRESET_NAMES.join(", ")}) prints the configuration with its
+choices written out for the feeds selected now: edit it, then preview it with --file.
 A denial works whatever state the service and its importers are in.
 
+  --costs  show what each feed takes to run, not just all of them together
   --json   print the result as JSON
   --actor  who is acting, for the record; by default the user running this`;
 
@@ -127,6 +134,7 @@ const OPTIONS = {
   use: list,
   reason: one,
   actor: one,
+  costs: flag,
   json: flag,
   help: flag,
 } as const;
@@ -533,12 +541,21 @@ async function dispatch(call: Invocation): Promise<number> {
         if (held) material.set(id, await retainedMaterial(sql, id));
       }
       say({ token, ...preview }, () => [
-        ...previewLines(preview, material),
+        ...previewLines(preview, material, { feeds: values.costs === true }),
         ...(preview.blockers.length > 0 || changesNothing(preview)
           ? []
           : applyLines(preview, token, options)),
       ]);
       return preview.blockers.length > 0 ? 1 : 0;
+    }
+    case "costs": {
+      const { capacity } = await operations.preview({});
+      say(capacity, () =>
+        capacity?.feeds.length
+          ? capacityLines(capacity, { feeds: true })
+          : ["No feed is approved: nothing is asked and nothing is written."],
+      );
+      return 0;
     }
     case "apply": {
       if (values.preview === undefined)
@@ -573,6 +590,15 @@ async function dispatch(call: Invocation): Promise<number> {
     case "export":
       deps.out(JSON.stringify(await operations.export(), null, 2));
       return 0;
+    case "preset": {
+      const kind = PRESET_NAMES.find((name) => name === rest[0]);
+      if (kind === undefined || rest.length !== 1) {
+        throw new UsageError(`preset takes one of ${PRESET_NAMES.join(", ")}`);
+      }
+      const { area } = capacityFrom(values);
+      deps.out(JSON.stringify(await operations.preset(kind, area ?? undefined), null, 2));
+      return 0;
+    }
     default:
       throw new UsageError(`there is no command "${command}"`);
   }

@@ -1,0 +1,170 @@
+import { productionRegistry } from "@openconditions/model-registry";
+import { describe, expect, it } from "vitest";
+import {
+  type EstimateContext,
+  estimateCapacity,
+  feedCost,
+  overCapacity,
+  totalOf,
+} from "../capacity/estimate.js";
+import type { FeedMeasured, InstanceMeasured } from "../capacity/measured.js";
+import { laneLayout } from "../importers/lanes.js";
+import { capacityLines } from "../ops/capacity-text.js";
+import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { flowFeed } from "./helpers/flow-poll.js";
+
+const ctx = (capacity: EstimateContext["capacity"] = {}): EstimateContext => ({
+  registry: productionRegistry(),
+  lanes: laneLayout(2048),
+  capacity,
+  hourlyDays: 35,
+});
+const ROWS = { latest: 2000, sample: 200, hour: 400, record: 5000 };
+/** 100 sites with two lanes each, polled every minute. */
+const MEASURED: FeedMeasured = {
+  polls: 200,
+  requests: { low: 1, mean: 1.5, high: 3 },
+  receivedBytes: { low: 900, mean: 1000, high: 1200 },
+  walBytes: { low: 7000, mean: 8000, high: 14_000 },
+  durationMs: { low: 1500, mean: 2000, high: 9000 },
+  records: 100,
+  derived: 2,
+  series: [
+    { property: "traffic.speed", component: false, series: 100 },
+    { property: "traffic.speed", component: true, series: 200 },
+    { property: "traffic.volume", component: false, series: 100 },
+    { property: "traffic.volume", component: true, series: 200 },
+  ],
+};
+const measured = (over: Partial<InstanceMeasured> = {}): InstanceMeasured => ({
+  feeds: new Map([[flowFeed().id, MEASURED]]),
+  rows: ROWS,
+  databaseBytes: 5e9,
+  ...over,
+});
+const whole = flowFeed();
+
+describe("what a feed takes to run", () => {
+  it("rests on this instance's own polls where there are any", () => {
+    const cost = feedCost(whole, whole, MEASURED, ROWS, ctx({ deviceWriteFactor: 3 }));
+    expect(cost.requestsPerDay).toEqual({
+      low: 1440,
+      expected: 2160,
+      high: 4320,
+      basis: "measured",
+    });
+    expect(cost.downloadPerDay).toMatchObject({ expected: 1.44e6, basis: "measured" });
+    expect(cost.databaseWritesPerDay).toMatchObject({ low: 7000 * 1440, high: 14_000 * 1440 });
+    expect(cost.deviceWritesPerDay).toMatchObject({ low: 21_000 * 1440, basis: "declared" });
+    // A hundred sites for a day of samples and five weeks of hours, over what stands.
+    const standing = 100 * 5000 + 600 * 2000;
+    expect(cost.storedBytes).toEqual({
+      low: standing,
+      high: standing + 100 * 1440 * 200 + 100 * 24 * 35 * 400,
+      basis: "measured",
+    });
+    expect(cost.ageSec).toMatchObject({ high: 69, basis: "measured" });
+    expect(cost.recoverySec).toMatchObject({ low: 2, high: 69 });
+  });
+
+  it("says what the catalogue declares before the first poll, and no more", () => {
+    const fresh = feedCost(whole, undefined, undefined, ROWS, ctx());
+    expect(fresh.requestsPerDay).toEqual({ low: 1440, high: 1440, basis: "declared" });
+    for (const name of ["downloadPerDay", "databaseWritesPerDay", "storedBytes"] as const) {
+      expect(fresh[name]).toEqual({ low: 0, basis: "unknown" });
+    }
+    expect(fresh.recoverySec.basis).toBe("unknown");
+    // How many pages a listing has is only known by asking.
+    const paged = testFeed({
+      endpoints: {
+        main: {
+          url: "https://example.test/feed",
+          cadenceSec: 300,
+          pagination: { mode: "page", param: "page", pageSize: 100 } as never,
+        },
+      },
+    });
+    expect(feedCost(paged, undefined, undefined, ROWS, ctx()).requestsPerDay).toEqual({
+      low: 288,
+      basis: "declared",
+    });
+  });
+
+  it("falls with what is left out, by the rows that are no longer written", () => {
+    const narrow = flowFeed(["speeds", "overlays"]);
+    const cost = feedCost(narrow, whole, MEASURED, ROWS, ctx());
+    // 100 of 700 rows a poll: every latest reading and the sites' own samples before.
+    expect(cost.databaseWritesPerDay.expected).toBeCloseTo((8000 * 1440) / 7);
+    // Nothing is known to be less at the most, and nothing less is downloaded.
+    expect(cost.databaseWritesPerDay.high).toBe(14_000 * 1440);
+    expect(cost.downloadPerDay).toMatchObject({ expected: 1.44e6 });
+    expect(cost.storedBytes).toMatchObject({ high: 100 * 5000 + 100 * 2000 });
+    // What was never written here stays unknown.
+    const wider = feedCost(whole, narrow, MEASURED, ROWS, ctx());
+    expect(wider.databaseWritesPerDay).toMatchObject({ basis: "unknown" });
+    expect(wider.databaseWritesPerDay.high).toBeUndefined();
+  });
+
+  it("shows a national document behind a regional wish", () => {
+    const area: [number, number, number, number] = [5, 52, 5.2, 52.2];
+    const cost = (share?: number) =>
+      feedCost(
+        whole,
+        whole,
+        { ...MEASURED, ...(share === undefined ? {} : { insideArea: share }) },
+        ROWS,
+        ctx({ area }),
+      ).acquires;
+    expect(cost(0.04)).toMatchObject({ what: "source", area: "beyond", insideArea: 0.04 });
+    expect(cost(1)).toMatchObject({ area: "inside" });
+    expect(cost()).toMatchObject({ area: "unknown" });
+    const cells = repoFeed("de-tankerkoenig-fuel");
+    expect(feedCost(cells, undefined, undefined, ROWS, ctx({ area })).acquires.what).toBe("cell");
+  });
+});
+
+describe("a whole selection", () => {
+  it("keeps the unknown in every sum", () => {
+    expect(
+      totalOf([
+        { low: 1, high: 2, basis: "measured" },
+        { low: 3, basis: "unknown" },
+      ]),
+    ).toEqual({ low: 4, parts: { measured: 1, unknown: 1 } });
+  });
+
+  it("is refused only where it grows past a limit for certain", () => {
+    const estimate = (feed: typeof whole, limits: EstimateContext["capacity"]) =>
+      estimateCapacity([feed], new Map([[whole.id, whole]]), measured(), ctx(limits));
+    const limits = { databaseWritesPerDay: 5_000_000 };
+    const now = estimate(whole, {});
+    const nothing = estimateCapacity([], new Map(), measured(), ctx(limits));
+    expect(overCapacity(estimate(whole, limits), nothing)).toMatchObject([
+      { message: expect.stringContaining("database writes in a day: at least 10080000") },
+    ]);
+    // What is there already, or comes to less, is never refused.
+    expect(overCapacity(estimate(whole, limits), now)).toEqual([]);
+    expect(overCapacity(estimate(flowFeed(["speeds"]), limits), now)).toEqual([]);
+    // The reserve is no room for another feed.
+    const full = { databaseBytes: 5.2e9 };
+    expect(overCapacity(estimate(whole, full), nothing)).toMatchObject([
+      { message: expect.stringContaining("before its reserve") },
+    ]);
+  });
+
+  it("is told in ranges with what they rest on", () => {
+    const capacity = estimateCapacity(
+      [whole, testFeed({ id: "lu-test-events" })],
+      new Map([[whole.id, whole]]),
+      measured(),
+      ctx({ databaseBytes: 1e11, downloadPerDay: 1e9 }),
+    );
+    const text = capacityLines(capacity, { feeds: true }).join("\n");
+    expect(text).toContain(
+      "download a day   at least 1.3 MB (1 measured, 1 unknown); limit 1.0 GB",
+    );
+    expect(text).toContain("1,440 to 4,320, 2,160 on average (measured over 200 polls)");
+    expect(text).toContain("downloads in a day cannot be told to stay within the limit");
+    expect(text).toContain("small readers");
+  });
+});
