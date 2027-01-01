@@ -49,7 +49,7 @@ const write = () => poll(a, EVENTS, clock.now, { situations: [closure("one", clo
 const erase = () =>
   eraseRecord(a.sql, { class: "situation", id }, { registry, instanceId: A, now: clock.now });
 beforeAll(async () => {
-  a = await startInstance(A, clock);
+  a = await startInstance(A, clock, { isolatedJournal: true });
   b = await startInstance(B, clock);
 });
 afterAll(async () => {

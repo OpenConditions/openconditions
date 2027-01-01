@@ -33,7 +33,10 @@ let exchange: Exchange;
 
 beforeAll(async () => {
   clock = clockAt(START);
-  [a, b] = await Promise.all([startInstance(A, clock), startInstance(B, clock)]);
+  [a, b] = await Promise.all([
+    startInstance(A, clock, { isolatedJournal: true }),
+    startInstance(B, clock),
+  ]);
 }, 120_000);
 afterAll(async () => {
   await a?.db.close();

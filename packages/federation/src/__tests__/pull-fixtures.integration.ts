@@ -106,15 +106,28 @@ export interface Instance {
   setClock: (at: string | null) => Promise<void>;
 }
 
-export async function startInstance(id: string, clock: Clock): Promise<Instance> {
-  const db = await createTestDatabase();
-  await ensureObservationPartitions(db.sql, {
-    classes: retentionClasses(registry),
-    now: new Date(clock.now),
-  });
-  await ensureJournalEpoch(db.sql, { now: clock.now });
-  await db.sql`UPDATE conditions.federation_journal SET started_at = ${clock.now}`;
-  return { id, db, sql: db.sql, setClock: await trustedClock(db.sql) };
+export async function startInstance(
+  id: string,
+  clock: Clock,
+  options: { isolatedJournal?: boolean } = {},
+): Promise<Instance> {
+  // A publisher that reads the journal needs a server-wide transaction
+  // horizon independent of other suites, even when its database is private.
+  const db = options.isolatedJournal
+    ? await (await import("./record-fixtures.integration.js")).startJournalDatabase()
+    : await createTestDatabase();
+  try {
+    await ensureObservationPartitions(db.sql, {
+      classes: retentionClasses(registry),
+      now: new Date(clock.now),
+    });
+    await ensureJournalEpoch(db.sql, { now: clock.now });
+    await db.sql`UPDATE conditions.federation_journal SET started_at = ${clock.now}`;
+    return { id, db, sql: db.sql, setClock: await trustedClock(db.sql) };
+  } catch (error) {
+    await db.close();
+    throw error;
+  }
 }
 
 /** Tables a test leaves rows in, each after those that refer to it. */

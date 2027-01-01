@@ -33,7 +33,10 @@ let receiver: Instance;
 let exchange: Exchange;
 
 beforeAll(async () => {
-  [publisher, receiver] = await Promise.all([startInstance(A, clock), startInstance(B, clock)]);
+  [publisher, receiver] = await Promise.all([
+    startInstance(A, clock, { isolatedJournal: true }),
+    startInstance(B, clock),
+  ]);
 }, 120_000);
 afterAll(async () => {
   await Promise.all([publisher?.db.close(), receiver?.db.close()]);

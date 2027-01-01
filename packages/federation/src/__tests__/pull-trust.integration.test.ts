@@ -90,7 +90,7 @@ async function pushed(after = 0) {
 }
 
 beforeAll(async () => {
-  a = await startInstance(A, clock);
+  a = await startInstance(A, clock, { isolatedJournal: true });
   b = await startInstance(B, clock);
 }, 120_000);
 

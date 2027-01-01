@@ -97,7 +97,7 @@ const told = async (instance: Instance) =>
   ).map((e) => [e.operation, e.record_id.split(":").at(-1), e.revision]);
 
 beforeAll(async () => {
-  a = await startInstance(A, clock);
+  a = await startInstance(A, clock, { isolatedJournal: true });
   b = await startInstance(B, clock);
   c = await startInstance("c.example.org", clock);
 }, 120_000);

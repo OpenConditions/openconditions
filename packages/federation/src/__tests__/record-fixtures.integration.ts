@@ -18,7 +18,7 @@ import {
   syncSources,
   writeRecord,
 } from "@openconditions/storage";
-import { ensurePostgis } from "@openconditions/test-database";
+import { ensurePostgis, type TestDatabase } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -65,10 +65,7 @@ export function source(
   };
 }
 
-export async function startDatabase(): Promise<{
-  sql: postgres.Sql;
-  close(): Promise<void>;
-}> {
+export async function startJournalDatabase(): Promise<TestDatabase> {
   // A server of its own: the outbox fence reads the server-wide xmin horizon,
   // which another suite's open transaction on a shared server would hold back.
   const profile = postgisProfile();
@@ -90,19 +87,9 @@ export async function startDatabase(): Promise<{
     });
     await ensurePostgis(url);
     await runMigrations(url);
-    await ensureObservationPartitions(sql, {
-      classes: retentionClasses(registry),
-      now: new Date(FETCHED_AT),
-    });
-    await syncSources(sql, [
-      source("nl-ndw-events", "events"),
-      source("nl-rws", "events"),
-      source("nl-ndw-flow", "flow"),
-      source("de-parking", "parking"),
-    ]);
-    await syncEventPublication(sql, REVISIONED_CLASSES);
     return {
       sql,
+      url,
       async close() {
         try {
           await sql.end();
@@ -117,6 +104,28 @@ export async function startDatabase(): Promise<{
     } finally {
       await container.stop();
     }
+    throw error;
+  }
+}
+
+export async function startDatabase(): Promise<TestDatabase> {
+  const db = await startJournalDatabase();
+  const { sql } = db;
+  try {
+    await ensureObservationPartitions(sql, {
+      classes: retentionClasses(registry),
+      now: new Date(FETCHED_AT),
+    });
+    await syncSources(sql, [
+      source("nl-ndw-events", "events"),
+      source("nl-rws", "events"),
+      source("nl-ndw-flow", "flow"),
+      source("de-parking", "parking"),
+    ]);
+    await syncEventPublication(sql, REVISIONED_CLASSES);
+    return db;
+  } catch (error) {
+    await db.close();
     throw error;
   }
 }
