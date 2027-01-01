@@ -180,8 +180,8 @@ export interface Preview {
   pin?: boolean;
   /**
    * What the selection takes to run, as far as that is known here. It moves with
-   * every poll, so it is no part of what the digest names: an apply works it out
-   * again, and holds to what it finds then.
+   * every poll. Only warnings requiring consent enter the digest. An apply
+   * measures again and refuses any risk the operator has not accepted.
    */
   capacity?: CapacityPreview;
 }

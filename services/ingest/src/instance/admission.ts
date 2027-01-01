@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { leftOut } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
@@ -57,13 +58,23 @@ export async function withCapacity(
   const approved = new Set(
     [...(before?.approvals ?? [])].flatMap(([id, { review }]) => (review === null ? [] : [id])),
   );
+  // Polls change the totals constantly. Bind only the specific risks the operator
+  // is asked to accept, so an earlier answer cannot approve a different warning.
+  const uncertain = uncertainCosts(cost, standing, approved);
+  const digest =
+    uncertain.length === 0
+      ? preview.digest
+      : createHash("sha256")
+          .update(JSON.stringify([preview.digest, uncertain]))
+          .digest("hex");
   return {
     ...preview,
+    digest,
     feeds: preview.feeds.map((feed) => withStored(feed, feeds, measured)),
     blockers: [
       ...preview.blockers,
       ...overCapacity(cost, standing).map((over) => ({ code: "over_capacity" as const, ...over })),
     ],
-    capacity: { ...cost, uncertain: uncertainCosts(cost, standing, approved) },
+    capacity: { ...cost, uncertain },
   };
 }

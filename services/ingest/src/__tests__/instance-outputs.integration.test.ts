@@ -1,9 +1,17 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
-import { IRVE, readers, type TestInstance, testInstance, testRelease } from "./helpers/instance.js";
+import {
+  IRVE,
+  readers,
+  type TestInstance,
+  testInstance,
+  testRelease,
+  WHO,
+} from "./helpers/instance.js";
 import { servedBy } from "./helpers/releases.js";
 
 /** Counters beside the road: points only, as their format is. */
@@ -162,7 +170,7 @@ describe("a feed that serves nothing it is collected for", () => {
 });
 
 describe("what a selection takes to run", () => {
-  it("is shown with every preview, unknown where nothing tells, and is no part of its digest", async () => {
+  it("can change between previews without invalidating consent to the same risks", async () => {
     t = await instance();
     const change = { feeds: { [TMS]: {} } };
     const shown = await t.operations.preview(change);
@@ -219,13 +227,21 @@ describe("what a selection takes to run", () => {
         FROM unnest(ARRAY[1, 100]) AS bytes`;
     const faster = { feeds: { [TMS]: {} }, capacity: { downloadPerDay: 1000 } };
     await t.apply({ feeds: { [TMS]: { cadence: { main: 86_400 } } } });
-    const shown = await t.operations.preview({
-      ...faster,
-      feeds: { [TMS]: { cadence: { main: null } } },
-    });
+    const change = { ...faster, feeds: { [TMS]: { cadence: { main: null } } } };
+    const shown = await t.operations.preview(change);
     expect(shown.capacity?.uncertain).toEqual([
       expect.stringMatching(/^downloads in a day may come to \d+ of 1000 bytes$/),
     ]);
+    await t.sql`UPDATE conditions.source_poll_attempt SET received_bytes = 500 WHERE received_bytes = 100`;
+    const now = await t.operations.preview(change);
+    expect(now.capacity?.uncertain).not.toEqual(shown.capacity?.uncertain);
+    expect(now.revision).toBe(shown.revision);
+    await expect(
+      t.operations.apply({ ...WHO, change, expected: shown, uncertainCost: true }),
+    ).rejects.toThrow(StalePreview);
+    expect(
+      (await t.operations.apply({ ...WHO, change, expected: now, uncertainCost: true })).result,
+    ).toMatchObject({ uncertainCost: now.capacity?.uncertain });
   }, 60_000);
 
   it("refuses another feed where the database is at its declared size, and lets any go", async () => {

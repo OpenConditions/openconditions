@@ -260,7 +260,13 @@ export class InstanceOperations {
     if (earlier !== undefined) return earlier;
 
     const first = await this.#prepare(change);
-    if (first.preview.revision !== revision || first.preview.digest !== digest) {
+    // Only previews with a cost warning have a second, cost-bound digest. A plain
+    // restriction can still proceed without waiting for measurements.
+    if (
+      first.preview.revision !== revision ||
+      (first.preview.digest !== digest &&
+        (await withCapacity(this.ctx, first.prepared)).digest !== digest)
+    ) {
       throw new StalePreview(
         first.preview.revision === revision
           ? "the change comes to something else than what was previewed: preview it again"

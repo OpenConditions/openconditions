@@ -85,7 +85,7 @@ Some costs nobody can tell in advance. The preview lists them under `To accept, 
 - One change adds ten or more new feeds whose writes and storage are unknown.
 - The high end of a total passes a limit you declared, and the change raises it.
 
-Start with fewer feeds or outputs and look at the costs after a day. If you accept the risk, add `--accept-uncertain-cost`, which the printed command already contains. The record of the decision keeps what you accepted. Other unknown costs stay a warning.
+Start with fewer feeds or outputs and look at the costs after a day. If you accept the risk, add `--accept-uncertain-cost`, which the printed command already contains. If the list changes before you apply, run the preview again and check the new risks. The decision records what you accepted. Other unknown costs stay a warning.
 
 ## When space runs out
 

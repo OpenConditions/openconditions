@@ -80,13 +80,16 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
     stale,
   });
   try {
-    const { blockers, capacity } = await withCapacity(ctx, prepared);
+    const { blockers, capacity, digest } = await withCapacity(ctx, prepared);
     const uncertain = capacity?.uncertain ?? [];
     const open = [
       ...(change.blockers ?? []),
       ...blockers,
       ...unapprovedCode(preview, accepts.code),
-      ...(accepts.uncertainCost ? [] : uncertain.map(unacceptedCost)),
+      // Even a new warning between validation and admission needs its own consent.
+      ...(accepts.uncertainCost && change.record.preview === digest
+        ? []
+        : uncertain.map(unacceptedCost)),
     ];
     if (open.length > 0) return await refuse(open);
     const trial = await tryOut(ctx, prepared, change.self);
