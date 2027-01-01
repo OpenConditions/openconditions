@@ -419,3 +419,23 @@ describe("readOutboxWindow — the archive redirect survives the retention prune
     expect(after.archive).toEqual(ARCHIVE);
   }, 30_000);
 });
+
+it("remembers a window gap after the very last old entry is pruned", async () => {
+  const after = await frontier();
+  await seed("only-pruned", 50 * DAY);
+  const end = await frontier();
+  await pruneOutbox(sql, { now: NOW });
+  expect(
+    await sql`SELECT 1 FROM conditions.federation_outbox WHERE record_id=${situationId("only-pruned")}`,
+  ).toEqual([]);
+  const query = { after, tier: 1 as const, now: NOW };
+  const page = await readOutboxWindow(sql, query);
+  expect(page).toMatchObject({
+    beyondWindow: true,
+    orderedItems: [],
+    highWaterMark: encodeOutboxCursor(end),
+  });
+  expect(
+    (await readOutboxWindow(sql, { ...query, after: page.highWaterMark })).beyondWindow,
+  ).toBeUndefined();
+});

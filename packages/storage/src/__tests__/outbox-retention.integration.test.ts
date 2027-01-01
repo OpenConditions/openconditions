@@ -229,7 +229,7 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
     await seedEntry("b1", daysAgo(40), "other");
     await pruneOutbox(sql, { now: NOW });
     const floors = () =>
-      sql`SELECT source_id, event_floor::int AS event_floor FROM conditions.source_publication
+      sql`SELECT source_id, (event_floors #>> '{situation,version}')::int AS event_floor FROM conditions.source_publication
         ORDER BY source_id`;
     expect(await floors()).toEqual([
       { source_id: "events", event_floor: 2 },

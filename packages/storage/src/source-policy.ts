@@ -93,6 +93,7 @@ export async function applySourcePolicies(
      WHERE id = ANY(${rows.map((r) => r.id)}::text[]) ORDER BY id FOR UPDATE`;
   await tx`
     UPDATE conditions.source s SET
+      policy_generation = s.policy_generation + (s.effective_policy IS DISTINCT FROM c.policy)::int,
       effective_policy = c.policy, effective_reason = c.reason,
       effective_since = CASE WHEN c.changed THEN now() ELSE s.effective_since END,
       copy_withheld_since = CASE WHEN c.copies THEN NULL

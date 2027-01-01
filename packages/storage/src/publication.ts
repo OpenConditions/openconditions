@@ -112,6 +112,9 @@ export class SourcePublication {
     if (!this.#sources.has(sourceId)) {
       throw new Error(`source ${sourceId} is not part of this publication`);
     }
+    // Activation takes the exclusive side before changing the capture set.
+    // Wait in a separate statement so the following snapshot sees that commit.
+    await this.tx`SELECT pg_advisory_xact_lock_shared(hashtext('event_publication'), 0)`;
     const [row] = await this.tx<
       {
         version: string;
@@ -225,7 +228,7 @@ export class SourcePublication {
    * Journals the end of records of the source whose rights are gone, to those
    * who may still hold a copy: a delete is told though the record had ended,
    * or its source is withheld now. A record nobody ever held has none. An
-   * erased record is told by its place alone ({@link #erase}).
+   * erased record is told by its place alone ({@link eraseRecords}).
    */
   async retract(
     sourceId: string,
@@ -235,7 +238,7 @@ export class SourcePublication {
     if (changes.length === 0) return 0;
     const state = await this.#state(sourceId);
     const [erased, ended] = [changes.filter(isErasure), changes.filter((c) => !isErasure(c))];
-    const gone = await this.#erase(sourceId, state, cls, erased.map(idOf));
+    const gone = await this.eraseRecords(sourceId, cls, erased.map(idOf));
     if (ended.length === 0) return gone;
     const rows = await this.tx.unsafe<{ id: string }[]>(
       `SELECT r.id FROM conditions.${cls} r
@@ -260,33 +263,31 @@ export class SourcePublication {
    * nobody who may be one is left out. The public journal says so only of what
    * it may have told of itself, its entries gone since or not.
    */
-  async #erase(
+  async eraseRecords(
     sourceId: string,
-    state: SourceState,
     cls: RevisionedClass,
     ids: readonly string[],
   ): Promise<number> {
     if (ids.length === 0) return 0;
+    const state = await this.#state(sourceId);
     const standing = await this.tx.unsafe<{ position: string; told: boolean }[]>(
       `SELECT r.position::text AS position,
               conditions.federation_was_shared('${cls}', r.id, r.created_at, r.source_id) AS told
          FROM conditions.${cls} r
-        WHERE r.id = ANY($1::text[]) AND conditions.federation_is_own(r.record, r.access_mode)`,
-      [ids as string[]],
+        WHERE r.source_id = $2 AND r.id = ANY($1::text[]) AND conditions.federation_is_own(r.record, r.access_mode)`,
+      [ids as string[], sourceId],
     );
+    // Match retention's lock order before removing old entries.
+    await this
+      .tx`SELECT 1 FROM conditions.source_publication WHERE source_id=${sourceId} FOR NO KEY UPDATE`;
     const entries = await this.tx<{ position: string }[]>`
       DELETE FROM conditions.federation_outbox
-       WHERE record_class = ${cls} AND record_id = ANY(${ids as string[]}::text[])
+       WHERE source_id = ${sourceId} AND record_class = ${cls} AND record_id = ANY(${ids as string[]}::text[])
       RETURNING position::text AS position`;
     const told = placesOf([...standing.filter((row) => row.told), ...entries]);
     const places = placesOf([...standing, ...entries]);
     if (places.length === 0) return 0;
-    await this.#take(sourceId, state);
-    await this.tx`
-      INSERT INTO conditions.federation_erasure (source_id, version, ordinal, record_class, position)
-      SELECT ${sourceId}, ${state.version}, ${state.erasures} + e.ordinal, ${cls}, e.position
-        FROM unnest(${places}::bigint[]) WITH ORDINALITY AS e(position, ordinal)`;
-    state.erasures += places.length;
+    await this.erasePositions(sourceId, cls, places);
     await this.tx`
       INSERT INTO conditions.federation_outbox
         (source_id, version, ordinal, operation, record_class, position)
@@ -294,6 +295,22 @@ export class SourcePublication {
         FROM unnest(${told}::bigint[]) WITH ORDINALITY AS e(position, ordinal)`;
     state.events += told.length;
     return places.length;
+  }
+
+  /** Position controls are independent of event publication. Readings never enter the journal. */
+  async erasePositions(
+    sourceId: string,
+    cls: RevisionedClass | "observation",
+    places: number[],
+  ): Promise<void> {
+    if (places.length === 0) return;
+    const state = await this.#state(sourceId);
+    await this.#take(sourceId, state);
+    await this.tx`
+      INSERT INTO conditions.federation_erasure (source_id, version, ordinal, record_class, position)
+      SELECT ${sourceId}, ${state.version}, ${state.erasures} + e.ordinal, ${cls}, e.position
+        FROM unnest(${places}::bigint[]) WITH ORDINALITY AS e(position, ordinal)`;
+    state.erasures += places.length;
   }
 
   /** The ends among `events` of records the journal still tells of. */
@@ -404,6 +421,7 @@ export async function syncEventPublication(
     typeof p === "string" ? { recordClass: p, sourceId: EVERY_SOURCE } : p,
   );
   await sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('event_publication'), 0)`;
     const wanted = tx`
       SELECT w.record_class, w.source_id
         FROM unnest(${rows.map((r) => r.recordClass)}::text[], ${rows.map((r) => r.sourceId)}::text[])
@@ -414,5 +432,19 @@ export async function syncEventPublication(
     await tx`
       INSERT INTO conditions.event_publication (record_class, source_id) ${wanted}
       ON CONFLICT DO NOTHING`;
+    // A reactivated class starts with the next publication, even when the
+    // intervening silence lasted through both configuration changes.
+    await tx`
+      WITH coverage AS (
+        SELECT p.source_id, COALESCE((
+          SELECT jsonb_object_agg(e.record_class,
+                   COALESCE((p.events_since ->> e.record_class)::bigint, p.version + 1))
+            FROM conditions.event_publication e WHERE e.source_id IN ('*', p.source_id)
+        ), '{}'::jsonb) AS since
+        FROM conditions.source_publication p
+      )
+      UPDATE conditions.source_publication p
+         SET events_since = c.since, event_generation = p.event_generation + 1
+        FROM coverage c WHERE p.source_id = c.source_id AND p.events_since <> c.since`;
   });
 }

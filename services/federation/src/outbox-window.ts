@@ -87,6 +87,7 @@ export interface OutboxWindowQuery {
   /** Serve entries strictly after this composite cursor; default the start. */
   after?: OutboxCursor | string;
   filter?: RecordFilter;
+  offeredSources?: readonly string[];
   /** The peer's trust tier — authoritative from the pinned peer record. */
   tier: 0 | 1 | 2;
   /** The window instant (ISO 8601); defaults to the real clock. */
@@ -149,13 +150,19 @@ async function lastPreFloorEntry(
   floorIso: string,
 ): Promise<OutboxCursor | null> {
   const [row] = await sql<{ txid: string; seq: string }[]>`
-    SELECT txid::text AS txid, seq::text AS seq
+    SELECT candidate.txid::text AS txid, candidate.seq::text AS seq FROM (
+    (SELECT o.txid, o.seq
       FROM conditions.federation_outbox o
      WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
        AND txid < pg_snapshot_xmin(pg_current_snapshot())
        AND created_at < ${floorIso}::timestamptz
      ORDER BY o.txid DESC, o.seq DESC
-     LIMIT 1`;
+     LIMIT 1)
+    UNION ALL
+    SELECT j.pruned_xid, j.pruned_seq FROM conditions.federation_journal j
+     WHERE (j.pruned_xid, j.pruned_seq) > (${after.txid}::xid8, ${after.seq}::bigint)
+       AND j.pruned_xid < pg_snapshot_xmin(pg_current_snapshot())
+    ) candidate ORDER BY candidate.txid DESC, candidate.seq DESC LIMIT 1`;
   return row === undefined ? null : { txid: row.txid, seq: Number(row.seq) };
 }
 
@@ -196,6 +203,7 @@ export async function readOutboxWindow(
     const db = tx as unknown as postgres.Sql;
     const page = await readOutbox(db, {
       after,
+      ...(q.offeredSources === undefined ? {} : { offeredSources: q.offeredSources }),
       ...(q.filter !== undefined ? { filter: q.filter } : {}),
       ...(q.limit !== undefined ? { limit: q.limit } : {}),
       ...(q.nextParams !== undefined ? { nextParams: q.nextParams } : {}),
