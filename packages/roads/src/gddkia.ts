@@ -4,24 +4,25 @@ import {
   getXmlChildren,
   getXmlChildText,
   parseXmlDocument,
+  type XmlObject,
 } from "@openconditions/datex2";
 import { accountFor } from "@openconditions/ingest-framework/importer";
+import { jcs, sha256Hex } from "@openconditions/model";
 import { gddkiaClassification } from "@openconditions/model-roads";
-import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
-import type { RoadEvent } from "./model.js";
+import type { Restriction, RoadEvent } from "./model.js";
 import { type CoarseType, coarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
  * Parser for Poland's GDDKiA `utrdane.xml` road-obstructions feed (CC0). A flat
  * `<utrudnienia><utr>…</utr></utrudnienia>` document, WGS84 points. The coarse
- * `typ` (U/I/W) is refined by the unambiguous boolean flags (`droga_zamknieta`,
- * `awaria_mostu`); records carry no id, so a stable one is derived from content.
- * A record with no position is counted as having no geometry, one whose
- * position does not parse as malformed, and a `typ` outside U/I/W as an
- * unknown value.
+ * `typ` (U/I/W) is refined by the boolean flags: `awaria_mostu`, and
+ * `droga_zamknieta`, which closes the road whatever its `typ`. A record with no
+ * position is counted as having no geometry, one whose position does not parse
+ * or that cannot be told from another as malformed, and a `typ` outside U/I/W as
+ * an unknown value.
  */
 
 /** The documented obstruction types: roadworks, other, accident. */
@@ -39,19 +40,51 @@ function typeOf(it: { typ?: string; closed: boolean; bridge: boolean }): CoarseT
   return coarseType("other");
 }
 
-function hash(s: string): string {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return h.toString(36);
-}
-
-/** Polish source decimals may use either separator; blank is not km zero. */
-function kilometre(value: string | undefined): number | undefined {
+/** Polish source decimals may use either separator; blank is not zero. */
+function decimal(value: string | undefined): number | undefined {
   const text = value?.trim();
   if (!text || !/^\d+(?:[.,]\d+)?$/.test(text)) return undefined;
   const number = Number(text.replace(",", "."));
   return Number.isFinite(number) ? number : undefined;
 }
+
+/**
+ * The limits a record states for vehicles. GDDKiA documents no units. Its texts
+ * repeat a width in metres ("ograniczenie szerokości do 3 m" beside `3.0`). Of
+ * the weights and the clearances no record seen states any, so those go without
+ * one and reach nobody's route as a limit they may not be.
+ */
+function restrictionsOf(it: XmlObject): Restriction[] {
+  const limits: [field: string, type: string, unit?: string][] = [
+    ["ogr_szerokosc", "width", "m"],
+    ["ogr_nosnosc", "weight"],
+    ["ogr_nacisk", "axle_load"],
+    ["ogr_skrajnia_pionowa", "height"],
+    ["ogr_skrajnia_pozioma", "width"],
+  ];
+  return limits.flatMap(([field, type, unit]) => {
+    const value = decimal(getXmlChildText(it, field));
+    if (value === undefined || value === 0) return [];
+    return [{ type, value, ...(unit ? { unit } : {}) }];
+  });
+}
+
+/** Where the affected carriageway leads, as a section names it: "w. Mszana - w. Świerklany, kier. Gliwice". */
+const towards = (section: string | undefined) =>
+  /(?:^|[\s,])kier(?:unek|\.)\s*(.+)$/iu.exec(section ?? "")?.[1]?.trim() || undefined;
+
+/**
+ * A record's own id, which GDDKiA gives none: its road, kilometre and position,
+ * the section, which names the carriageway, and the instant it began. Each is
+ * set when the obstruction is entered. What is revised while it stands (the
+ * type, the flags, the end, the text) is left out, so that a revision keeps the
+ * id, while works now and a closure of the same spot next month are two.
+ */
+const localIdOf = (it: XmlObject): string => {
+  const fields = ["nr_drogi", "km", "geo_lat", "geo_long", "nazwa_odcinka", "data_powstania"];
+  const basis = fields.map((field) => getXmlChildText(it, field)?.trim() ?? null);
+  return sha256Hex(jcs(basis)).slice(0, 16);
+};
 
 export function parseGddkia(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const doc = parseXmlDocument(input, {
@@ -67,6 +100,7 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
   let skippedNoGeometry = 0;
   let malformed = 0;
   let unknownTypes = 0;
+  const seen = new Map<string, string>();
   for (const it of getXmlChildren(root, "utr")) {
     const rawLat = getXmlChildText(it, "geo_lat")?.trim();
     const rawLng = getXmlChildText(it, "geo_long")?.trim();
@@ -81,22 +115,31 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
       continue;
     }
 
+    const localId = localIdOf(it);
+    const content = jcs(it);
+    const before = seen.get(localId);
+    if (before !== undefined) {
+      // The same row twice is one; another under one id cannot be told from it.
+      if (before !== content) malformed++;
+      continue;
+    }
+    seen.set(localId, content);
+
     const typ = getXmlChildText(it, "typ");
     if (typ?.trim() && !TYPES.has(typ.trim())) unknownTypes++;
     const road = getXmlChildText(it, "nr_drogi");
     const section = getXmlChildText(it, "nazwa_odcinka");
     const text = getXmlChildText(it, "objazd");
     const bridge = bool(getXmlChildText(it, "awaria_mostu"));
-    const { type, category, isPlanned } = typeOf({
-      typ,
-      closed: bool(getXmlChildText(it, "droga_zamknieta")),
-      bridge,
-    });
+    const closed = bool(getXmlChildText(it, "droga_zamknieta"));
+    const { type, category, isPlanned } = typeOf({ typ, closed, bridge });
     const classification = gddkiaClassification(typ, bridge);
-    const localId = hash(`${road ?? ""}|${getXmlChildText(it, "km") ?? ""}|${lat}|${lng}`);
+    const restrictions = restrictionsOf(it);
+    const speedLimit = decimal(getXmlChildText(it, "ogr_predkosc"));
+    const direction = getXmlChildText(it, "kierunek") || towards(section);
 
-    const startKm = kilometre(getXmlChildText(it, "km"));
-    const lengthKm = kilometre(getXmlChildText(it, "dl"));
+    const startKm = decimal(getXmlChildText(it, "km"));
+    const lengthKm = decimal(getXmlChildText(it, "dl"));
     // Preserve the reported distance, not a guessed end chainage: bypasses and
     // suffix sections can reset numbering within the reported affected stretch.
     const linear =
@@ -132,7 +175,10 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
       status: "active",
       geometry: { type: "Point", coordinates: [lng, lat] },
       ...(linear ? { linear } : {}),
-      direction: getXmlChildText(it, "kierunek") || undefined,
+      ...(closed ? { roadState: "closed" as const } : {}),
+      ...(speedLimit ? { speedLimitKph: speedLimit } : {}),
+      ...(restrictions.length > 0 ? { restrictions } : {}),
+      direction,
       roads: road ? [{ name: road, ref: road }] : [],
       headline: text || section || road || "Utrudnienie",
       description: text || undefined,
@@ -148,5 +194,5 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
 
   recordEventSkips("gddkia", src.id, skippedNoGeometry, malformed, unknownTypes);
 
-  return dedupeRoadEvents(out);
+  return out;
 }
