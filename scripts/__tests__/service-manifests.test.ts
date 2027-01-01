@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import {
   federationLockPoolOptions,
   federationPoolOptions,
+  pullPools,
 } from "../../services/federation/src/db.js";
 import { resolveIngestPoolLimits } from "../../services/ingest/src/db-pools.js";
 
@@ -719,16 +720,22 @@ describe("ingest and federation database connection budgets", () => {
       heavyLimits.maintenance +
       heavyLimits.authority +
       heavyLimits.lease;
-    const federationMax =
-      (federationPoolOptions({}).max ?? 0) + (federationLockPoolOptions().max ?? 0);
+    const options = federationPoolOptions({});
+    const { api, control } = pullPools(options);
+    expect(api.max + control.max).toBe(options.max);
+    const federationMax = api.max + control.max + (federationLockPoolOptions().max ?? 0);
     const migrationMax = MIGRATION_POOL_MAX;
 
     // Every runtime `postgres(...)` call of both roles is
     // counted here: the long-running pools take the options summed above, and
     // an ops command opens a single connection, or a second one where it asks a
     // publisher: the request is reserved while other work of it goes on.
+    const federation = readFileSync(new URL("services/federation/src/main.ts", repo), "utf8");
+    expect(federation).toContain("const options = federationPoolOptions(process.env)");
+    expect(federation).toContain("? pullPools(options) : undefined");
+    expect(federation).toContain("postgres(url, pools?.api ?? options)");
+    expect(federation).toContain("pools ? postgres(url, pools.control) : sql");
     const pooledCalls: Record<string, RegExp> = {
-      "services/federation/src/main.ts": /\bpostgres\(url, federationPoolOptions\(process\.env\)\)/,
       "services/federation/src/process-lock.ts": /\bpostgres\(url, federationLockPoolOptions\(\)\)/,
     };
     for (const [file, call] of Object.entries(pooledCalls)) {
@@ -754,7 +761,7 @@ describe("ingest and federation database connection budgets", () => {
     const oneOpsCliMax = 2;
 
     expect(postgresCallCounts(["services/ingest", "services/federation"])).toEqual({
-      "services/federation/src/main.ts": 1,
+      "services/federation/src/main.ts": 2,
       "services/federation/src/ops/admin.ts": 1,
       "services/federation/src/process-lock.ts": 1,
       "services/ingest/src/db.ts": 5,
