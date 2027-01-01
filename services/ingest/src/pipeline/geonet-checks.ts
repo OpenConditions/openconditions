@@ -1,4 +1,5 @@
 import { GEONET_COVERAGE_MS, GEONET_EVENT } from "@openconditions/hazards/descriptor";
+import { assertClock, latestInstant } from "../importers/clocks.js";
 import type { Checkpoint } from "./checkpoint.js";
 import type { TrustedChecks } from "./session.js";
 
@@ -49,20 +50,26 @@ const readRevisions = ({ data }: { data: Uint8Array }): Revisions =>
 
 /**
  * Refuses a state that would let an older answer pass for the newest one: no
- * event's clock runs back, and none is forgotten while it is published or lies
- * in the coverage.
+ * event's clock runs back or lies ahead, which none could follow, and none is
+ * forgotten while it is published or lies in the coverage.
  */
 function checkRevisions(
   held: Checkpoint | undefined,
   next: { data: Uint8Array },
   { at, retained }: { at: string; retained: readonly string[] },
 ): void {
+  const now = readRevisions(next);
+  const written = (r: Revisions[string] | undefined) =>
+    r?.feature?.properties?.["modificationTime"];
+  const clockOf = (r: Revisions[string] | undefined) => Date.parse(String(written(r)));
+  for (const [id, kept] of Object.entries(now)) {
+    const clock = written(kept);
+    if (clock !== undefined)
+      assertClock(`GeoNet: the clock of ${id}`, String(clock), latestInstant(at));
+  }
   if (held === undefined) return;
   const published = new Set(retained);
-  const now = readRevisions(next);
   for (const [id, prior] of Object.entries(readRevisions(held))) {
-    const clockOf = (r: Revisions[string] | undefined) =>
-      Date.parse(String(r?.feature?.properties?.["modificationTime"]));
     const kept = now[id];
     if (kept === undefined) {
       const origin = Date.parse(

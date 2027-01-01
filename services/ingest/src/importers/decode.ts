@@ -22,6 +22,7 @@ import { domainOf, slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import type { InstalledArtifact } from "./artifacts.js";
 import type { InputBody, SizedBody } from "./child-process.js";
+import { holdClocks, latestInstant } from "./clocks.js";
 import { type Answered, receiptsOf } from "./operations.js";
 import type { ImporterRunner } from "./runner.js";
 import type { WorkTurn } from "./work-turn.js";
@@ -293,6 +294,7 @@ export async function decode(
     ...(request.signal ? { signal: request.signal } : {}),
   });
 
+  const ahead = holdClocks(done.facts, records, latestInstant(request.facts.fetchedAt));
   const { revisions, items: _, ...output } = records;
   for (const drafts of Object.values(output)) {
     for (const draft of drafts) {
@@ -336,7 +338,9 @@ export async function decode(
         : {}),
     },
     importer: artifact.digest,
-    skipped: done.skips,
+    skipped: ahead.malformed
+      ? { ...done.skips, malformed: (done.skips.malformed ?? 0) + ahead.malformed }
+      : done.skips,
     ...(done.inspection ? { inspection: done.inspection } : {}),
     ...(index ? { statusIndex: index } : {}),
     ...(compiledTable ? { reference: compiledTable } : {}),
