@@ -17,6 +17,7 @@ import { Cron } from "croner";
 import type postgres from "postgres";
 import type { WorkAuthority } from "./authority/lease.js";
 import { underRole } from "./authority/role-sql.js";
+import type { StorageGuard } from "./capacity/guard.js";
 import { rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { evictionPolicyFromEnv, evictRawPayloads } from "./raw/evict.js";
 import { purgeForbiddenRaw } from "./raw/purge.js";
@@ -26,10 +27,9 @@ import { singleFlight } from "./single-flight.js";
 const RECORD_SWEEP_CRON = "*/5 * * * *";
 /** Every five minutes fusions follow the sources that lapsed or came back. */
 const FUSION_FLIP_CRON = "2-59/5 * * * *";
-/** History partitions are created ahead and dropped behind every hour. */
-const PARTITION_CRON = "5 * * * *";
-/** Hourly rollups run after the partition job; the daily ones once the night's lateness has passed. */
-const HOURLY_ROLLUP_CRON = "15 * * * *";
+/** History partitions are created ahead and dropped behind every hour, and the hours that ended are summarised. */
+const HISTORY_CRON = "5 * * * *";
+/** The daily rollups run once the night's lateness has passed. */
 const DAILY_ROLLUP_CRON = "45 6 * * *";
 /** Events past every window a subscriber may read are pruned once a day. */
 const EVENT_PRUNE_CRON = "25 4 * * *";
@@ -48,6 +48,8 @@ export interface RecordJobsOptions {
    * begins once the role is in doubt, nor commits anything once it is lost.
    */
   authority: WorkAuthority;
+  /** Tells when polls are held since the hourly summaries are behind. */
+  guard?: Pick<StorageGuard, "onLook" | "holds">;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }
@@ -203,9 +205,11 @@ export function startRecordJobs(
   });
   jobs.push(every(RAW_EVICTION_CRON, evict));
   const stopped = new AbortController();
+  let stopLooking: (() => void) | undefined;
   const stop = () => {
     stopped.abort();
     for (const job of jobs) job.stop();
+    stopLooking?.();
   };
   /** A run that finds a poll in its way looks again soon, for as long as the role is held. */
   const through = (name: string, attempt: () => Promise<boolean>) =>
@@ -214,42 +218,58 @@ export function startRecordJobs(
     );
   if (role !== "primary") return stop;
 
-  const rollupDays = rollupRetentionDaysFromEnv(env);
-  const partitions = through("[records] partitions", () =>
-    maintainPartitionsHourly(maintenanceSql, opts.registry, now()),
-  );
-  jobs.push(every(PARTITION_CRON, partitions));
-
-  for (const [period, cron] of [
-    ["hourly", HOURLY_ROLLUP_CRON],
-    ["daily", DAILY_ROLLUP_CRON],
-  ] as const) {
-    const rollup = through(`[records] ${period} rollup`, async () => {
-      const at = now();
-      const { rows, waiting } = await rollupObservations(maintenanceSql, {
-        registry: opts.registry,
-        period,
-        now: at,
-      });
-      if (rows > 0) coreLog.info(`[records] ${period} rollup wrote ${rows} row(s)`);
-      if (waiting) return false;
-      if (period === "daily") {
-        const pruned = await pruneRollups(maintenanceSql, {
-          now: at,
-          hourlyDays: rollupDays.hourly,
-          dailyDays: rollupDays.daily,
-          registry: opts.registry,
-        });
-        if (pruned.retired > 0) {
-          coreLog.info(
-            `[records] pruned ${pruned.retired} rollup(s) of properties no longer rolled up`,
-          );
-        }
-      }
-      return true;
+  /** Summarises what is over; false when a poll still writes to it. */
+  const rollUp = async (period: "hourly" | "daily", at: Date): Promise<boolean> => {
+    const { rows, waiting } = await rollupObservations(maintenanceSql, {
+      registry: opts.registry,
+      period,
+      now: at,
     });
-    jobs.push(every(cron, rollup));
-  }
+    if (rows > 0) coreLog.info(`[records] ${period} rollup wrote ${rows} row(s)`);
+    return waiting !== true;
+  };
+
+  // The partitions come first: an hour is only opened again where its day is there to write to.
+  const history = through("[records] history", async () => {
+    const at = now();
+    let partitioned = false;
+    let summarised = false;
+    try {
+      partitioned = await maintainPartitionsHourly(maintenanceSql, opts.registry, at);
+    } finally {
+      summarised = await rollUp("hourly", at);
+    }
+    return partitioned && summarised;
+  });
+  jobs.push(every(HISTORY_CRON, history));
+  // A stop, or a clock that was wrong, can leave more behind than the polls may add to.
+  // They ask for a run once: where that does not help, the next one is the cron's.
+  void history();
+  let behind = false;
+  stopLooking = opts.guard?.onLook(() => {
+    const before = behind;
+    behind = opts.guard?.holds("bulk")?.reason === "rollups";
+    if (behind && !before) void history();
+  });
+
+  const rollupDays = rollupRetentionDaysFromEnv(env);
+  const daily = through("[records] daily rollup", async () => {
+    const at = now();
+    if (!(await rollUp("daily", at))) return false;
+    const pruned = await pruneRollups(maintenanceSql, {
+      now: at,
+      hourlyDays: rollupDays.hourly,
+      dailyDays: rollupDays.daily,
+      registry: opts.registry,
+    });
+    if (pruned.retired > 0) {
+      coreLog.info(
+        `[records] pruned ${pruned.retired} rollup(s) of properties no longer rolled up`,
+      );
+    }
+    return true;
+  });
+  jobs.push(every(DAILY_ROLLUP_CRON, daily));
 
   const events = singleFlight("[records] event retention", async () => {
     const { deleted, floorIso } = await pruneOutbox(maintenanceSql, { now: now().toISOString() });

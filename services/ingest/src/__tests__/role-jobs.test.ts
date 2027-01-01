@@ -4,6 +4,7 @@ import * as storage from "@openconditions/storage";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeAbandonedAttempts } from "../authority/permit.js";
+import type { Hold } from "../capacity/reservations.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { drainBindingQueue } from "../pipeline/bind-records.js";
 import { rebindOnBoot } from "../pipeline/rebind.js";
@@ -136,9 +137,83 @@ describe("the record jobs", () => {
     await anHourOf(() =>
       startRecordJobs(sql, maintenanceSql, { ...options, authority: stubAuthority("primary") }),
     );
-    // The first try of each answered from the queue above: this is the second.
+    // The first try of each answered from the queue above: this is the second, and then the cron's.
     const minute = (t: number) => new Date(t).getMinutes();
-    expect([at.rollup.map(minute), at.partitions.map(minute)]).toEqual([[15], [5]]);
+    expect([at.rollup.map(minute), at.partitions.map(minute)]).toEqual([
+      [0, 5],
+      [0, 5],
+    ]);
+  });
+
+  it("see to the history at the start, its partitions before its hours, also where one of the two fails", async () => {
+    const order: string[] = [];
+    vi.mocked(storage.maintainObservationPartitions).mockImplementation(async () => {
+      order.push("partitions");
+      throw new Error("no right to");
+    });
+    vi.mocked(storage.rollupObservations).mockImplementation(async (_sql, { period }) => {
+      order.push(period);
+      return { rows: 0 };
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stop = startRecordJobs(sql, maintenanceSql, {
+      ...options,
+      authority: stubAuthority("primary"),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    expect(order).toEqual(["partitions", "hourly"]);
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/history failed/), expect.anything());
+    logged.mockRestore();
+  });
+
+  it("see to the history at once where a poll finds it behind, never twice at a time nor over and over", async () => {
+    const at: number[] = [];
+    let running = 0;
+    vi.mocked(storage.maintainObservationPartitions).mockResolvedValue({
+      created: [],
+      dropped: [],
+      busy: [],
+    });
+    vi.mocked(storage.rollupObservations).mockImplementation(async () => {
+      expect(++running).toBe(1);
+      at.push(new Date().getMinutes());
+      await new Promise((done) => setTimeout(done, 90_000));
+      running--;
+      return { rows: 0 };
+    });
+    let look = () => {};
+    const guard = {
+      onLook: (tell: () => void) => {
+        look = tell;
+        return () => {};
+      },
+      holds: vi.fn((): Hold | undefined => undefined),
+    };
+    const stop = startRecordJobs(sql, maintenanceSql, {
+      ...options,
+      authority: stubAuthority("primary"),
+      guard,
+    });
+    /** Looks every half minute, as the guard does. */
+    const pass = async (minutes: number) => {
+      for (let i = 0; i < minutes * 2; i++) {
+        look();
+        await vi.advanceTimersByTimeAsync(30_000);
+      }
+    };
+    await pass(10);
+    expect(at).toEqual([0, 5]);
+    guard.holds.mockReturnValue({ reason: "no_room", message: "held" });
+    await pass(5);
+    expect(at).toEqual([0, 5]);
+    // The run asked for does not help, and is not repeated before the next one is due.
+    guard.holds.mockReturnValue({ reason: "rollups", message: "held" });
+    await pass(20);
+    expect(at).toEqual([0, 5, 15]);
+    await pass(35);
+    expect(at).toEqual([0, 5, 15, 5]);
+    stop();
   });
 
   it("leave a heavy process only the eviction of its own archive", async () => {

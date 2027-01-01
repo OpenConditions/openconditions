@@ -338,6 +338,7 @@ async function boot() {
       registry: model,
       instanceId,
       authority: lease,
+      guard,
     });
     stop.push(() => scheduler.stop(), stopRecordJobs);
     if (metrics) stop.push(startStatusRefresh(metrics, () => readSourceOperationalStatus(sql)));

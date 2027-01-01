@@ -454,7 +454,8 @@ const WAITS: Record<HoldReason, string> = {
   no_limit: "Set one with --limit database=<size>",
   no_room: "Free storage or raise its limit; it goes on by itself once there is room",
   unmeasured: "Check the database and the volumes; it goes on once they answer",
-  rollups: "Check the process that writes the hourly rollups; it goes on once they have caught up",
+  rollups:
+    "It goes on by itself once they have caught up; if they do not, check the log of the primary",
   budget: "Compare `instance costs` with the limits that are set",
   allowance: "See `instance costs` for what one poll of it may take",
   trial: "See `instance costs` for how far its trial is",
