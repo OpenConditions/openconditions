@@ -1,6 +1,6 @@
 {
-  "id": "12adb9a2-da6a-4bde-81c4-dde2ee31709a",
-  "prevId": "85b62190-f98d-4590-99f6-cb728d0f0c44",
+  "id": "b7c2bcb6-3de9-4991-8934-f9c446139ce0",
+  "prevId": "a6111fcb-34b3-402d-9c46-84693b3d4ca6",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3965,11 +3965,11 @@
           "primaryKey": false,
           "notNull": false
         },
-        "checked_at": {
-          "name": "checked_at",
+        "shown_until": {
+          "name": "shown_until",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created_at": {
           "name": "created_at",
@@ -4106,6 +4106,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "omitted": {
+          "name": "omitted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "class": {
           "name": "class",
@@ -5095,6 +5102,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "referred": {
+          "name": "referred",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
         },
         "record_class": {
           "name": "record_class",

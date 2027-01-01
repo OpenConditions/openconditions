@@ -529,7 +529,7 @@ CREATE TABLE "conditions"."peer_grant" (
 	"controls_pending" boolean DEFAULT false,
 	"control_revision" bigint DEFAULT 0 NOT NULL,
 	"walked_at" timestamp with time zone,
-	"checked_at" timestamp with time zone,
+	"shown_until" timestamp with time zone NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"closed_at" timestamp with time zone,
 	CONSTRAINT "peer_grant_origin_source_id_selection_hash_key" UNIQUE("origin","source_id","selection_hash"),
@@ -552,6 +552,7 @@ CREATE TABLE "conditions"."peer_mark" (
 	"mark_revision" bigint DEFAULT 1 NOT NULL,
 	"position" bigint NOT NULL,
 	"version" bigint NOT NULL,
+	"omitted" boolean DEFAULT false NOT NULL,
 	"class" text NOT NULL,
 	CONSTRAINT "peer_mark_pkey" PRIMARY KEY("grant_ref","mark_revision","class","position"),
 	CONSTRAINT "peer_mark_class_check" CHECK ("class" IN ('feature', 'situation', 'observation', 'offer'))
@@ -666,6 +667,7 @@ CREATE TABLE "conditions"."federation_erasure" (
 	"ordinal" integer NOT NULL,
 	"position" bigint NOT NULL,
 	"erased_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"referred" boolean NOT NULL,
 	"record_class" text NOT NULL,
 	CONSTRAINT "federation_erasure_pkey" PRIMARY KEY("source_id","version","ordinal"),
 	CONSTRAINT "federation_erasure_record_class_check" CHECK ("record_class" IN ('feature', 'situation', 'observation', 'offer'))
