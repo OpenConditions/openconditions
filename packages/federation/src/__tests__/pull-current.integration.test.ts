@@ -465,7 +465,7 @@ describe("time", () => {
     expect((await shown(b, "situation", clock.now)).size).toBe(0);
   });
 
-  it("holds a parking state only while the source's own polls confirm it", async () => {
+  it("holds a parking state only while the source's own polls carry it", async () => {
     const car = (value1: number, value2: number) => ({
       observations: [spaces("p1", value1, START), spaces("p2", value2, START)],
     });
@@ -484,12 +484,12 @@ describe("time", () => {
     clock.advance(5400);
     await exchange.check();
     expect(await upTo()).toEqual([]);
-    // One poll confirms both, by one row each side.
+    // One poll carries both, and no reading is written on either side.
     await poll(a, PARKING, clock.now, car(10, 20), { statesComplete: true });
     const { answer } = await exchange.check();
     expect(answer.results[0]?.status).toBe("unchanged");
     expect(await upTo()).toEqual(Array(2).fill("2026-10-01T12:00:00.000Z"));
-    // A poll that stated only one of them confirms neither, and renews the one it changed.
+    // Any accepted poll carries them all, as it does at the publisher: one of changes states one.
     clock.advance(1200);
     await poll(
       a,
@@ -499,6 +499,6 @@ describe("time", () => {
       { complete: false },
     );
     await exchange.round();
-    expect(await upTo()).toEqual(["2026-10-01T12:20:00.000Z", "2026-10-01T12:00:00.000Z"]);
+    expect(await upTo()).toEqual(Array(2).fill("2026-10-01T12:20:00.000Z"));
   });
 });

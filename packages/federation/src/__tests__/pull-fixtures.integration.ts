@@ -64,7 +64,7 @@ import {
   type WantedSource,
 } from "../receive/index.js";
 
-type Rec = Record<string, unknown>;
+export type Rec = Record<string, unknown>;
 
 export const registry = productionRegistry();
 export const A = "a.example.org";
@@ -112,7 +112,6 @@ export async function startInstance(id: string, clock: Clock): Promise<Instance>
 const WRITTEN = [
   "peer_event_gap",
   "peer_event",
-  "peer_confirmation",
   "peer_member",
   "peer_reading",
   "peer_series",
@@ -136,7 +135,6 @@ const WRITTEN = [
   "binding_queue",
   "observation",
   "observation_latest",
-  "source_confirmation",
   "source_publication",
   "source_status",
   "source",

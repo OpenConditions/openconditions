@@ -109,14 +109,6 @@ export const Grant = z.object({
   uses: z.array(z.enum(USES)).min(1),
   /** The form records are sent in: what the public scope of the publisher shows. */
   projection: z.literal("public"),
-  /** How often the publisher asks the source, in seconds; 0 for one it never polls. */
-  cadenceSec: Count,
-  holds: z.object({
-    /** How long a polled state stands after the poll that confirmed it. */
-    stateSec: Count,
-    /** How long a record without a deadline of its own stands after the source's last accepted poll. */
-    recordSec: Count,
-  }),
   /** How far back events are served. */
   eventWindowSec: Count,
   rights: z.object({
@@ -195,21 +187,21 @@ export const GrantRefusal = answer("GrantRefusal", {
 });
 export type GrantRefusal = z.output<typeof GrantRefusal>;
 
-/** What one accepted poll can say about a source as a whole. */
-export const CONFIRMED_SCOPES = ["situation", "feature", "offer", "state", "transient"] as const;
-
 /**
- * What the publisher's own polls prove. A poll that stated a scope in full
- * confirms what the source had in it at `version`; a reader that has read
- * that far takes it over, and no other. `polledAt` of the source is its last
- * accepted poll, whatever it covered. Contact between the two instances
- * proves nothing, so nothing here is dated by it.
+ * What the publisher's last accepted poll of the source carries, and until
+ * when: the instants its own readers go by, for a reader that has read as far
+ * as the answer covers. Contact between the two instances proves nothing, so
+ * nothing here is dated by it. Without a poll there is none, and nothing
+ * lapses for want of one.
  */
 export const Evidence = z.object({
-  polledAt: Instant.nullable(),
-  confirmed: z
-    .array(z.object({ scope: z.enum(CONFIRMED_SCOPES), version: Version, polledAt: Instant }))
-    .max(CONFIRMED_SCOPES.length),
+  polledAt: Instant,
+  /** How often the source was polled then, in seconds: when the next poll is due. */
+  cadenceSec: Count,
+  /** Until when a polled state that names no end of its own stands. */
+  statesUntil: Instant,
+  /** Until when any other record, except a crowd report, stands at most. */
+  recordsUntil: Instant,
 });
 export type Evidence = z.output<typeof Evidence>;
 
@@ -246,8 +238,8 @@ export const CheckResult = z.object({
   base: Token.optional(),
   /** When an unchanged answer stops being one though nothing is written. */
   boundary: Instant.nullable().optional(),
-  /** Given with an unchanged answer only: any other base does not cover it. */
-  evidence: Evidence.optional(),
+  /** Given with an unchanged answer only: any other base does not cover it. Null before the first poll. */
+  evidence: Evidence.nullable().optional(),
   /** Controls wait to be read; they come before anything else. */
   controls: z.boolean(),
   /** Events wait to be read. */
@@ -334,7 +326,8 @@ export const CurrentPage = answer("CurrentPage", {
     .object({
       base: Token,
       boundary: Instant.nullable(),
-      evidence: Evidence,
+      /** As of the walk's beginning: a later poll may have said something it does not cover. */
+      evidence: Evidence.nullable(),
     })
     .optional(),
 }).refine((p) => (p.next === undefined) !== (p.done === undefined), {

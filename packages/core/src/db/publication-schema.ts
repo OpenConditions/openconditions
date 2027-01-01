@@ -1,7 +1,7 @@
 import { enumCheckSql } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, jsonb, primaryKey, text, uuid } from "drizzle-orm/pg-core";
-import { conditionsSchema, tstz } from "./columns.js";
+import { bigint, boolean, check, jsonb, text, uuid } from "drizzle-orm/pg-core";
+import { conditionsSchema } from "./columns.js";
 import { REVISIONED_CLASSES } from "./record-schema.js";
 
 /**
@@ -48,34 +48,6 @@ export const sourcePublication = conditionsSchema.table(
       sql`0 <= ${t.repairFloor} AND ${t.repairFloor} <= ${t.version}
         AND 0 <= ${t.eventFloor} AND ${t.eventFloor} <= ${t.version}`,
     ),
-  ],
-);
-
-/**
- * What one accepted poll can say about a source as a whole: every live record
- * of a class, every polled state (a change-only reading) or every transient
- * reading. A measurement is dated by its own time and never confirmed.
- */
-export const CONFIRMED_SCOPES = ["situation", "feature", "offer", "state", "transient"] as const;
-export type ConfirmedScope = (typeof CONFIRMED_SCOPES)[number];
-
-/**
- * The last accepted poll that stated everything a source has in a scope, and
- * the source's version that poll left. What the source had in the scope at
- * that version still stood at `polled_at`, though its rows were not written
- * again. A poll that covered a scope in part confirms nothing in it.
- */
-export const sourceConfirmation = conditionsSchema.table(
-  "source_confirmation",
-  {
-    sourceId: text("source_id").notNull(),
-    scope: text("scope").$type<ConfirmedScope>().notNull(),
-    version: bigint("version", { mode: "number" }).notNull(),
-    polledAt: tstz("polled_at").notNull(),
-  },
-  (t) => [
-    primaryKey({ name: "source_confirmation_pkey", columns: [t.sourceId, t.scope] }),
-    check("source_confirmation_scope_check", sql.raw(enumCheckSql("scope", CONFIRMED_SCOPES))),
   ],
 );
 

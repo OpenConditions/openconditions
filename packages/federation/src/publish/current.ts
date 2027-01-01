@@ -3,7 +3,6 @@ import type postgres from "postgres";
 import {
   type CurrentPage,
   type CurrentRequest,
-  type Evidence,
   type Interval,
   PAGE_MAX_BODY_BYTES,
   REPAIR_UNIT_ROWS,
@@ -74,12 +73,6 @@ export interface CurrentRead {
 
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
-/** What the source's polls prove at this snapshot of what it holds. */
-const evidenceOf = (source: PublishedSource): Evidence => ({
-  polledAt: source.polledAt,
-  confirmed: source.confirmed.map(({ scope, version, polledAt }) => ({ scope, version, polledAt })),
-});
-
 const earlier = (a: string | null, b: string | null): string | null =>
   a === null || (b !== null && Date.parse(b) < Date.parse(a)) ? b : a;
 
@@ -106,16 +99,9 @@ async function beginWalk(
 ): Promise<Walk> {
   const fence: Fence = {};
   for (const cls of classes) fence[cls] = await readFence(tx, cls);
-  const evidence = evidenceOf(source);
   return {
     base,
-    start: {
-      version: source.version,
-      fence,
-      at,
-      polledAt: evidence.polledAt,
-      confirmed: evidence.confirmed.map((c) => [c.scope, c.version, c.polledAt]),
-    },
+    start: { version: source.version, fence, at, evidence: source.evidence },
     cls: classes[0] as RecordClass,
     after: 0,
     boundary: null,
@@ -271,14 +257,7 @@ async function buildPage(
               empty,
             }),
             boundary,
-            evidence: {
-              polledAt: walk.start.polledAt,
-              confirmed: walk.start.confirmed.map(([scope, version, polledAt]) => ({
-                scope: scope as Evidence["confirmed"][number]["scope"],
-                version,
-                polledAt,
-              })),
-            },
+            evidence: walk.start.evidence,
           },
         }
       : {

@@ -1,9 +1,15 @@
-import { MIN_POLLED_VALIDITY_SEC, type SourceExit } from "@openconditions/core";
-import type { ConfirmedScope, RevisionedClass, SecretsKey } from "@openconditions/core/server";
+import { polledStateSec, type SourceExit } from "@openconditions/core";
+import type { RevisionedClass, SecretsKey } from "@openconditions/core/server";
 import { isPublicLicense } from "@openconditions/ingest-framework";
 import { isFusedSourceId, type RecordClass, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
-import type { Grant, GrantRefusal, GrantsAnswer, ProductsPage } from "../contract/messages.js";
+import type {
+  Evidence,
+  Grant,
+  GrantRefusal,
+  GrantsAnswer,
+  ProductsPage,
+} from "../contract/messages.js";
 import {
   classesOf,
   PROTOCOL_VERSION,
@@ -75,8 +81,6 @@ export interface PublishedSource {
   license: string;
   attribution: string;
   cadenceSec: number;
-  slowestCadenceSec: number;
-  freshnessSec: number;
   extrasFederate: boolean;
   /** The exits its policy closes, among them those of records derived from it. */
   withheld: readonly SourceExit[];
@@ -91,8 +95,8 @@ export interface PublishedSource {
   eventsSince: Partial<Record<RevisionedClass, number>>;
   /** Its rows and journal are being brought to its current rights. */
   rebuilding: boolean;
-  polledAt: string | null;
-  confirmed: { scope: ConfirmedScope; version: number; polledAt: string }[];
+  /** What its last accepted poll carries; null before the first. */
+  evidence: Evidence | null;
 }
 
 interface SourceRow {
@@ -120,7 +124,6 @@ interface SourceRow {
   reflected: boolean | null;
   polled_at: Date | null;
   restored: boolean;
-  confirmed: { scope: ConfirmedScope; version: number; polledAt: string }[] | null;
 }
 
 /**
@@ -147,10 +150,7 @@ async function loadPublishedSources(
            p.repair_floor::text AS repair_floor, p.event_floor::text AS event_floor,
            p.events_since, p.pending, p.withheld AS reflected,
            ss.accepted_finished_at AS polled_at,
-           EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored,
-           (SELECT jsonb_agg(jsonb_build_object('scope', c.scope, 'version', c.version,
-                      'polledAt', conditions.iso_instant(c.polled_at)) ORDER BY c.scope)
-              FROM conditions.source_confirmation c WHERE c.source_id = q.id) AS confirmed
+           EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored
       FROM unnest(${ids as string[]}::text[]) AS q(id)
       LEFT JOIN conditions.source s ON s.id = q.id
       LEFT JOIN conditions.source_publication p ON p.source_id = q.id
@@ -173,8 +173,6 @@ function sourceOf(row: SourceRow): PublishedSource {
     license: row.license ?? "NOASSERTION",
     attribution: row.attribution ?? "",
     cadenceSec: row.cadence_sec ?? 0,
-    slowestCadenceSec: row.slowest_cadence_sec ?? 0,
-    freshnessSec: row.freshness_window_sec ?? 0,
     extrasFederate: row.extras_federate === true,
     withheld: row.withheld ?? [],
     open:
@@ -196,8 +194,7 @@ function sourceOf(row: SourceRow): PublishedSource {
       (row.reflected !== null && row.reflected !== withheld) ||
       // After a restore, what a source has here is a part of it until one poll read it whole.
       (row.restored && !crowd && row.polled_at === null),
-    polledAt: row.polled_at?.toISOString() ?? null,
-    confirmed: row.confirmed ?? [],
+    evidence: evidenceOf(row),
   };
 }
 
@@ -219,17 +216,25 @@ export async function readHistory(sql: Sql): Promise<{ epoch: string; startedAt:
   return { epoch: row.epoch, startedAt: row.started_at.toISOString() };
 }
 
-/** How long a polled state and a record without a deadline stand after the poll that speaks for them. */
-function holdsOf(
-  source: Pick<PublishedSource, "cadenceSec" | "slowestCadenceSec" | "freshnessSec">,
-) {
+/** What a source's last accepted poll carries, by the intervals it was accepted at. */
+function evidenceOf(row: SourceRow): Evidence | null {
+  if (row.polled_at === null) return null;
+  const cadenceSec = row.cadence_sec ?? 0;
+  const until = (sec: number) =>
+    new Date((row.polled_at as Date).getTime() + sec * 1000).toISOString();
   return {
-    stateSec: Math.max(MIN_POLLED_VALIDITY_SEC, 2 * source.cadenceSec),
-    recordSec: Math.max(
-      7200,
-      4 * source.cadenceSec,
-      2 * source.slowestCadenceSec,
-      source.freshnessSec,
+    polledAt: row.polled_at.toISOString(),
+    cadenceSec,
+    // As this instance's own readers take a state: the two show the same at any instant.
+    statesUntil: until(polledStateSec(cadenceSec)),
+    // Never less than this instance waits before it ends the records of a silent source.
+    recordsUntil: until(
+      Math.max(
+        7200,
+        4 * cadenceSec,
+        2 * (row.slowest_cadence_sec ?? 0),
+        row.freshness_window_sec ?? 0,
+      ),
     ),
   };
 }
@@ -272,8 +277,6 @@ function termsOf(ctx: PublisherContext, row: GrantRow, source: PublishedSource):
     selection: row.selection,
     uses,
     projection: "public",
-    cadenceSec: source.cadenceSec,
-    holds: holdsOf(source),
     eventWindowSec: eventWindowOf(ctx, row.audience),
     rights: {
       digest: source.rightsDigest,

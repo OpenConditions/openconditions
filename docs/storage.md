@@ -46,7 +46,7 @@ Crowd evidence can change confidence, eligibility and expiry without creating a 
 
 Each source has a publication version in `source_publication`. A transaction that changes anything a reader can see locks the source, raises its version by one and stamps the changed situations, features, offers and latest readings with it. A poll that changes nothing visible leaves the version alone. A row also keeps the number it got when it was first stored. A record or series that returns after its removal gets a higher one.
 
-An accepted poll separately records in `source_confirmation` which classes it covered completely, at which version and when. That is how unchanged records stay current without being rewritten. A partial poll confirms nothing it left out.
+Unchanged records stay current without being rewritten. What was in effect stands for as long as the source's last accepted poll in `source_status` carries it, here and [at a peer](federation-protocol.md#checks) alike.
 
 Cleanup can remove the last trace of a withdrawn record. The source's `repair_floor` then rises to the version that ended it. Someone who last read the source at a lower version has to compare everything it holds. The same applies when the source's `epoch` changes after a database is restored.
 

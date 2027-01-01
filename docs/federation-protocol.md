@@ -246,12 +246,23 @@ The answers to grants and checks carry `history`, with the `epoch` of the publis
 
 Send the `base` from the last finished read of each grant, plus the last control and event positions. The publisher answers without building a page.
 
-- `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which is what the publisher's own polls of the source prove.
+- `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which says what the publisher's last accepted poll of the source carries and until when.
 - `changed` means a read would say something new.
 - `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once.
 - `controls` and `events` say that erasures or events are waiting.
 
-Date received records by `evidence.polledAt` alone. A successful exchange between two instances says nothing about whether the publisher still reaches its source. A record without a deadline of its own stands for `holds.recordSec` after the last accepted poll. A state such as free parking spaces stands for `holds.stateSec` after the poll that confirmed it. When the source falls silent, its records lapse at the subscriber as they do at the publisher.
+`evidence` is the only thing that keeps received records alive. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
+
+| Field          | Meaning                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `polledAt`     | When the last accepted poll finished                                                                                                   |
+| `cadenceSec`   | How often the source was polled then, in seconds. The next poll is due that long after `polledAt`.                                     |
+| `statesUntil`  | Until when a reading of a [change-only property](registry.md) from a feed stands, if it has no `validUntil` of its own                 |
+| `recordsUntil` | Until when anything else stands at most, a situation, feature, offer or measurement alike. Crowd reports only have their own deadline. |
+
+The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. An ended state is a change of its own. A record always ends at the earliest of its own deadline, its instant here and the grant's `expiresAt`. Replace the evidence you hold when `polledAt` is later. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
+
+When the source falls silent, its records lapse at the subscriber as they do at the publisher.
 
 ### Current state
 

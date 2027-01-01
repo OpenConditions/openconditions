@@ -70,11 +70,6 @@
               },
               "uses": ["display"],
               "projection": "public",
-              "cadenceSec": 60,
-              "holds": {
-                "stateSec": 1800,
-                "recordSec": 7200
-              },
               "eventWindowSec": 2592000,
               "rights": {
                 "digest": "00000000000000000000000000000000",
@@ -154,13 +149,9 @@
             "boundary": null,
             "evidence": {
               "polledAt": "2026-10-01T10:00:00.000Z",
-              "confirmed": [
-                {
-                  "scope": "situation",
-                  "version": 20,
-                  "polledAt": "2026-10-01T10:00:00.000Z"
-                }
-              ]
+              "cadenceSec": 60,
+              "statesUntil": "2026-10-01T10:30:00.000Z",
+              "recordsUntil": "2026-10-01T12:00:00.000Z"
             },
             "controls": false,
             "events": false,
@@ -325,13 +316,9 @@
           "boundary": null,
           "evidence": {
             "polledAt": "2026-10-01T10:00:00.000Z",
-            "confirmed": [
-              {
-                "scope": "situation",
-                "version": 20,
-                "polledAt": "2026-10-01T10:00:00.000Z"
-              }
-            ]
+            "cadenceSec": 60,
+            "statesUntil": "2026-10-01T10:30:00.000Z",
+            "recordsUntil": "2026-10-01T12:00:00.000Z"
           }
         }
       }
@@ -675,13 +662,9 @@
           "boundary": null,
           "evidence": {
             "polledAt": "2026-10-01T10:00:00.000Z",
-            "confirmed": [
-              {
-                "scope": "situation",
-                "version": 20,
-                "polledAt": "2026-10-01T10:00:00.000Z"
-              }
-            ]
+            "cadenceSec": 60,
+            "statesUntil": "2026-10-01T10:30:00.000Z",
+            "recordsUntil": "2026-10-01T12:00:00.000Z"
           }
         }
       }

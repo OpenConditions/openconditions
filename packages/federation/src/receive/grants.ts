@@ -1,4 +1,4 @@
-import type { Registry } from "@openconditions/model";
+import { jcs, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import {
   type ChecksAnswer,
@@ -82,10 +82,9 @@ export interface HeldGrant {
   ahead: boolean;
   missing: Record<string, number[]>;
   refused: number;
+  /** The publisher's last poll the base covers, and how often it polled then; 0 while none is known. */
   polled_at: Date | null;
   cadence_sec: number;
-  state_hold_sec: number;
-  record_hold_sec: number;
   expires_at: Date;
   event_version: number | null;
   event_ordinal: number | null;
@@ -101,7 +100,7 @@ const COLUMNS = [
   "origin, source_id, selection, selection_hash, grant_id::text AS grant_id, generation",
   "epoch::text AS epoch, terms, authority_generation::float8 AS authority_generation, state, reason",
   "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk, ahead, missing, refused",
-  "polled_at, cadence_sec, state_hold_sec, record_hold_sec, expires_at",
+  "polled_at, cadence_sec, expires_at",
   "event_version::float8 AS event_version, event_ordinal",
   "control_version::float8 AS control_version, control_ordinal, walked_at, answered_at, closed_at",
 ].join(", ");
@@ -167,10 +166,9 @@ export async function voidBaseline(tx: Tx, ref: number, reason: string): Promise
     UPDATE conditions.peer_grant
        SET state = 'pending', reason = ${reason}, baseline = baseline + 1, base = NULL,
            base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
-           polled_at = NULL,
+           polled_at = NULL, cadence_sec = 0, states_until = NULL, records_until = NULL,
            ahead = false, missing = '{}'::jsonb
      WHERE ref = ${ref} AND state <> 'closed'`;
-  await tx`DELETE FROM conditions.peer_confirmation WHERE grant_ref = ${ref}`;
 }
 
 /** An answer of an installation that another one of the same instance has replaced. */
@@ -271,7 +269,8 @@ function mismatchOf(
  * Takes over a peer's answer to what this instance wants of it, all of it: a
  * grant no longer wanted, or refused now, is closed, which hides what it
  * holds. A grant under another generation or epoch than the one held voids
- * everything read before. The same grant again changes nothing but its end.
+ * everything read before. The same grant again changes nothing but what it says
+ * of itself: its end, its credit, how the publisher knows the source.
  */
 export async function takeGrants(
   ctx: ReceiverContext,
@@ -342,11 +341,10 @@ async function insertGrant(
   const [row] = await tx<{ ref: string }[]>`
     INSERT INTO conditions.peer_grant
       (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
-       authority_generation, cadence_sec, state_hold_sec, record_hold_sec, expires_at)
+       authority_generation, expires_at)
     VALUES (${origin}, ${selection.source}, ${tx.json(selection as never)}, ${selectionHash(selection)},
             ${grant.grant}, ${grant.generation}, ${grant.epoch}, ${tx.json(grant as never)},
-            ${authorityGeneration}, ${grant.cadenceSec}, ${grant.holds.stateSec},
-            ${grant.holds.recordSec}, ${grant.expiresAt})
+            ${authorityGeneration}, ${grant.expiresAt})
     RETURNING ref::text AS ref`;
   return { status: "taken", ref: Number(row?.ref) };
 }
@@ -364,14 +362,10 @@ async function renewGrant(
     row.epoch === grant.epoch &&
     row.authority_generation === authorityGeneration;
   if (same) {
-    if (row.expires_at.getTime() === Date.parse(grant.expiresAt)) {
-      return { status: "held", ref: row.ref };
-    }
+    if (jcs(row.terms) === jcs(grant)) return { status: "held", ref: row.ref };
     await tx`
       UPDATE conditions.peer_grant
-         SET expires_at = ${grant.expiresAt}, terms = ${tx.json(grant as never)},
-             cadence_sec = ${grant.cadenceSec}, state_hold_sec = ${grant.holds.stateSec},
-             record_hold_sec = ${grant.holds.recordSec}
+         SET expires_at = ${grant.expiresAt}, terms = ${tx.json(grant as never)}
        WHERE ref = ${row.ref}`;
     return { status: "renewed", ref: row.ref };
   }
@@ -381,8 +375,7 @@ async function renewGrant(
     UPDATE conditions.peer_grant
        SET grant_id = ${grant.grant}, generation = ${grant.generation}, epoch = ${grant.epoch},
            terms = ${tx.json(grant as never)}, authority_generation = ${authorityGeneration},
-           cadence_sec = ${grant.cadenceSec}, state_hold_sec = ${grant.holds.stateSec},
-           record_hold_sec = ${grant.holds.recordSec}, expires_at = ${grant.expiresAt}
+           expires_at = ${grant.expiresAt}
      WHERE ref = ${row.ref}`;
   return { status: "replaced", ref: row.ref };
 }
@@ -517,27 +510,19 @@ export interface Due {
   grant: boolean;
 }
 
-/** Takes over what the publisher's polls prove, as far as the version covered. */
+/** Takes over what the publisher's last poll carries: given only with an answer the base covers. */
 export async function takeEvidence(
   tx: Tx,
   ref: number,
-  covered: number,
-  evidence: Evidence,
+  evidence: Evidence | null | undefined,
 ): Promise<void> {
-  if (evidence.polledAt !== null) {
-    await tx`
-      UPDATE conditions.peer_grant SET polled_at = ${evidence.polledAt}
-       WHERE ref = ${ref} AND (polled_at IS NULL OR polled_at < ${evidence.polledAt})`;
-  }
-  const confirmed = evidence.confirmed.filter((c) => c.version <= covered);
-  for (const { scope, version, polledAt } of confirmed) {
-    await tx`
-      INSERT INTO conditions.peer_confirmation AS held (grant_ref, scope, version, polled_at)
-      VALUES (${ref}, ${scope}, ${version}, ${polledAt})
-      ON CONFLICT (grant_ref, scope) DO UPDATE
-        SET version = excluded.version, polled_at = excluded.polled_at
-        WHERE held.polled_at < excluded.polled_at`;
-  }
+  if (evidence == null) return;
+  const { polledAt, cadenceSec, statesUntil, recordsUntil } = evidence;
+  await tx`
+    UPDATE conditions.peer_grant
+       SET polled_at = ${polledAt}, cadence_sec = ${cadenceSec}, states_until = ${statesUntil},
+           records_until = ${recordsUntil}
+     WHERE ref = ${ref} AND (polled_at IS NULL OR polled_at < ${polledAt})`;
 }
 
 /**
@@ -614,9 +599,7 @@ export async function takeChecks(
               UPDATE conditions.peer_grant SET base = ${result.base}, base_version = ${covered}
                WHERE ref = ${held.ref}`;
           }
-          if (result.evidence !== undefined) {
-            await takeEvidence(tx, held.ref, covered, result.evidence);
-          }
+          await takeEvidence(tx, held.ref, result.evidence);
           todo.walk = Object.keys(held.missing).length > 0;
         }
       }

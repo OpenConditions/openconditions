@@ -1,5 +1,5 @@
 {
-  "id": "2e3c298a-8a70-4a9a-80ad-280e585d6aab",
+  "id": "6e214c47-16c2-4584-b57c-1c5564cef871",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2694,71 +2694,6 @@
       },
       "isRLSEnabled": false
     },
-    "conditions.peer_confirmation": {
-      "name": "peer_confirmation",
-      "schema": "conditions",
-      "columns": {
-        "grant_ref": {
-          "name": "grant_ref",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scope": {
-          "name": "scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "polled_at": {
-          "name": "polled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "peer_confirmation_grant_ref_fkey": {
-          "name": "peer_confirmation_grant_ref_fkey",
-          "tableFrom": "peer_confirmation",
-          "tableTo": "peer_grant",
-          "schemaTo": "conditions",
-          "columnsFrom": [
-            "grant_ref"
-          ],
-          "columnsTo": [
-            "ref"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "peer_confirmation_pkey": {
-          "name": "peer_confirmation_pkey",
-          "columns": [
-            "grant_ref",
-            "scope"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "peer_confirmation_scope_check": {
-          "name": "peer_confirmation_scope_check",
-          "value": "\"scope\" IN ('situation', 'feature', 'offer', 'state', 'transient')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "conditions.peer_event": {
       "name": "peer_event",
       "schema": "conditions",
@@ -3176,19 +3111,20 @@
           "name": "cadence_sec",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": 0
         },
-        "state_hold_sec": {
-          "name": "state_hold_sec",
-          "type": "integer",
+        "states_until": {
+          "name": "states_until",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "record_hold_sec": {
-          "name": "record_hold_sec",
-          "type": "integer",
+        "records_until": {
+          "name": "records_until",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "expires_at": {
           "name": "expires_at",
@@ -4043,56 +3979,6 @@
         "event_publication_record_class_check": {
           "name": "event_publication_record_class_check",
           "value": "\"record_class\" IN ('situation', 'feature', 'offer')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "conditions.source_confirmation": {
-      "name": "source_confirmation",
-      "schema": "conditions",
-      "columns": {
-        "source_id": {
-          "name": "source_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scope": {
-          "name": "scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "polled_at": {
-          "name": "polled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "source_confirmation_pkey": {
-          "name": "source_confirmation_pkey",
-          "columns": [
-            "source_id",
-            "scope"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "source_confirmation_scope_check": {
-          "name": "source_confirmation_scope_check",
-          "value": "\"scope\" IN ('situation', 'feature', 'offer', 'state', 'transient')"
         }
       },
       "isRLSEnabled": false

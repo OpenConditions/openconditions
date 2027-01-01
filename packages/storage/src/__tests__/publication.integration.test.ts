@@ -5,7 +5,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rekeyCrowdSeries } from "../canonical-view.js";
 import {
   CROWD_SOURCE_ID,
-  confirmUnchanged,
   openSourcePublication,
   publishSources,
   type SourcePublication,
@@ -146,7 +145,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.observation, conditions.federation_outbox,
     conditions.federation_subscription, conditions.source_publication,
-    conditions.source_confirmation, conditions.source_status, conditions.source,
+    conditions.source_status, conditions.source,
     conditions.report_evidence, conditions.sub_claim CASCADE`;
   await syncEventPublication(sql, ["situation"]);
 });
@@ -537,64 +536,6 @@ describe("events", () => {
     await expect(
       sql`INSERT INTO conditions.federation_outbox ${sql(row as never)}`,
     ).rejects.toMatchObject({ constraint_name });
-  });
-});
-
-describe("what an accepted poll confirms", () => {
-  const confirmed = (src: string) => sql`
-    SELECT scope, version::int AS version, polled_at FROM conditions.source_confirmation
-     WHERE source_id = ${src} ORDER BY scope`;
-
-  it("is the scopes it stated in full, at the version it left", async () => {
-    await writeSnapshot(sql, EVENTS, { situations: [incident("a")] }, ctx(T1, { complete: true }));
-    expect(await confirmed(EVENTS)).toEqual([
-      { scope: "situation", version: 1, polled_at: new Date(T1) },
-    ]);
-    // Unchanged: no row is written, and what stands is known to stand.
-    await writeSnapshot(sql, EVENTS, { situations: [incident("a")] }, ctx(T2, { complete: true }));
-    expect(await publicationOf(EVENTS)).toMatchObject({ version: 1 });
-    expect(await confirmed(EVENTS)).toEqual([
-      { scope: "situation", version: 1, polled_at: new Date(T2) },
-    ]);
-  });
-
-  it("is nothing for a partial poll, a rejected draft or a snapshot rebuilt from what is stored", async () => {
-    await writeSnapshot(sql, EVENTS, { situations: [incident("a")] }, ctx());
-    const bad = incident("bad", { severity: { label: "terrible" } });
-    const complete = ctx(T1, { complete: true });
-    await writeSnapshot(sql, EVENTS, { situations: [incident("a"), bad] }, complete);
-    await writeSnapshot(
-      sql,
-      EVENTS,
-      { situations: [incident("a")] },
-      { ...complete, rebuilt: true },
-    );
-    await writeSnapshot(sql, FLOW, { observations: [speed(80)] }, complete);
-    expect(await sql`SELECT 1 FROM conditions.source_confirmation`).toEqual([]);
-  });
-
-  it("is said again by an unchanged answer, only for what the last accepted poll confirmed", async () => {
-    const accepted = (src: string, polledAt: string) => sql`
-      INSERT INTO conditions.source_status (source, last_publication_at)
-      VALUES (${src}, ${polledAt})
-      ON CONFLICT (source) DO UPDATE SET last_publication_at = excluded.last_publication_at`;
-    const T3 = "2026-10-01T10:10:05.000Z";
-    await writeSnapshot(sql, EVENTS, { situations: [incident("a")] }, ctx(T1, { complete: true }));
-    await accepted(EVENTS, T1);
-    await confirmUnchanged(sql, EVENTS, ["state"], T2);
-    expect(await confirmed(EVENTS)).toMatchObject([{ polled_at: new Date(T1) }]);
-    await confirmUnchanged(sql, EVENTS, ["situation", "state"], T2);
-    expect(await confirmed(EVENTS)).toMatchObject([{ polled_at: new Date(T2) }]);
-    // A later poll stated part of the source: its repetition says nothing of the rest.
-    await writeSnapshot(
-      sql,
-      EVENTS,
-      { situations: [incident("b")] },
-      ctx("2026-10-01T10:07:05.000Z"),
-    );
-    await accepted(EVENTS, "2026-10-01T10:07:05.000Z");
-    await confirmUnchanged(sql, EVENTS, ["situation"], T3);
-    expect(await confirmed(EVENTS)).toMatchObject([{ polled_at: new Date(T2) }]);
   });
 });
 

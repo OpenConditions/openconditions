@@ -346,25 +346,15 @@ describe("a poll whose authority ends while it runs", () => {
       await p.poll(at(0));
       const before = await statusOf(feed);
       const fetched = { ...p.roles.lastFetchedAt };
-      // What peers are told the source still says, and as of when.
-      const confirmed = () =>
-        sql`SELECT scope, version, polled_at FROM conditions.source_confirmation
-             WHERE source_id = ${feed.id} ORDER BY scope`;
-      const said = [...(await confirmed())];
-      expect(said).not.toEqual([]);
       const result = await p.poll(at(20));
       expect(conditional).toBe(true);
       const after = await statusOf(feed);
       if (renewed) {
         expect(result.outcome).toBe("validated_unchanged");
         expect(after!["accepted_attempt_id"]).not.toBe(before!["accepted_attempt_id"]);
-        expect(await confirmed()).toEqual(
-          said.map((scope) => ({ ...scope, polled_at: new Date(at(20)) })),
-        );
       } else {
         expect(result).toMatchObject({ superseded: true });
         expect(after).toEqual(before);
-        expect(await confirmed()).toEqual(said);
         expect(p.roles.lastFetchedAt).toEqual(fetched);
       }
     }

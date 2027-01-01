@@ -34,7 +34,6 @@ export {
   observationRollupHourly,
   observationRollupProgress,
 } from "./observation-schema.js";
-export { CONFIRMED_SCOPES, type ConfirmedScope } from "./publication-schema.js";
 export { RAW_TIERS, type RawTier, rawPayload } from "./raw-schema.js";
 export {
   feature,

@@ -17,7 +17,6 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { conditionsSchema, geometry, tstz } from "./columns.js";
-import { CONFIRMED_SCOPES, type ConfirmedScope } from "./publication-schema.js";
 
 /**
  * What this instance lets each peer have of its sources: one row per
@@ -122,9 +121,10 @@ export type PeerGrantState = (typeof PEER_GRANT_STATES)[number];
  * member of an earlier one is not shown, and is deleted in batches.
  *
  * `base_version` is the source version the last finished walk covers and
- * `base` the publisher's own note of it. `walk` is the walk under way. A
- * source's polls (`polled_at`, `peer_confirmation`) are taken over only from
- * an answer the base covers.
+ * `base` the publisher's own note of it. `walk` is the walk under way.
+ * `polled_at` is the publisher's last poll of the source, taken over only from
+ * an answer the base covers; `states_until` and `records_until` are how long
+ * that poll carries a state and any other record, by the publisher's word.
  */
 export const peerGrant = conditionsSchema.table(
   "peer_grant",
@@ -159,9 +159,9 @@ export const peerGrant = conditionsSchema.table(
     /** Records of the last finished walk this instance could not take. */
     refused: integer("refused").notNull().default(0),
     polledAt: tstz("polled_at"),
-    cadenceSec: integer("cadence_sec").notNull(),
-    stateHoldSec: integer("state_hold_sec").notNull(),
-    recordHoldSec: integer("record_hold_sec").notNull(),
+    cadenceSec: integer("cadence_sec").notNull().default(0),
+    statesUntil: tstz("states_until"),
+    recordsUntil: tstz("records_until"),
     expiresAt: tstz("expires_at").notNull(),
     /** The last event read, and the last control applied. */
     eventVersion: bigint("event_version", { mode: "number" }),
@@ -190,26 +190,6 @@ export const peerGrant = conditionsSchema.table(
       "peer_grant_control_check",
       sql`(${t.controlVersion} IS NULL) = (${t.controlOrdinal} IS NULL)`,
     ),
-  ],
-);
-
-/** The last poll of the peer's that confirmed a scope, as far as the grant's base covers it. */
-export const peerConfirmation = conditionsSchema.table(
-  "peer_confirmation",
-  {
-    grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
-    scope: text("scope").$type<ConfirmedScope>().notNull(),
-    version: bigint("version", { mode: "number" }).notNull(),
-    polledAt: tstz("polled_at").notNull(),
-  },
-  (t) => [
-    primaryKey({ name: "peer_confirmation_pkey", columns: [t.grantRef, t.scope] }),
-    foreignKey({
-      name: "peer_confirmation_grant_ref_fkey",
-      columns: [t.grantRef],
-      foreignColumns: [peerGrant.ref],
-    }).onDelete("cascade"),
-    check("peer_confirmation_scope_check", sql.raw(enumCheckSql("scope", CONFIRMED_SCOPES))),
   ],
 );
 

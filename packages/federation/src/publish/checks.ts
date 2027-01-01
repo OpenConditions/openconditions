@@ -156,7 +156,7 @@ async function standing(
     status: "unchanged" as const,
     version: source.version,
     boundary: base.boundary,
-    evidence: { polledAt: source.polledAt, confirmed: source.confirmed },
+    evidence: source.evidence,
   };
   if (base.version === source.version) return unchanged;
   if (!base.empty || base.version > source.version) return changed;

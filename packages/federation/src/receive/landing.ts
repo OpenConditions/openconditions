@@ -383,7 +383,7 @@ async function finishWalk(
            missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
            refused = ${state.refused}, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
-  await takeEvidence(tx, held.ref, page.startVersion, done.evidence);
+  await takeEvidence(tx, held.ref, done.evidence);
   if (lost > MAX_MISSING) await readWhole(tx, held.ref);
 }
 

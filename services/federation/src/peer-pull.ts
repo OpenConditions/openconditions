@@ -308,11 +308,12 @@ export class PeerPull {
       this.#due.set(grant.ref, now + CLOSED_CHECK_MS);
       return;
     }
-    const polledAt = result?.evidence?.polledAt;
+    const polled = result?.evidence;
     const next = nextCheck(
       {
-        polledAt: polledAt == null ? (grant.polled_at?.getTime() ?? null) : Date.parse(polledAt),
-        cadenceSec: grant.cadence_sec,
+        polledAt:
+          polled == null ? (grant.polled_at?.getTime() ?? null) : Date.parse(polled.polledAt),
+        cadenceSec: polled?.cadenceSec ?? grant.cadence_sec,
         deadline: grant.deadline_at?.getTime() ?? null,
         boundary: grant.boundary_at?.getTime() ?? null,
       },

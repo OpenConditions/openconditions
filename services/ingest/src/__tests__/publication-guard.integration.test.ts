@@ -194,7 +194,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.federation_outbox, conditions.source_publication,
-    conditions.source_confirmation, conditions.source_status, conditions.importer_checkpoint,
+    conditions.source_status, conditions.importer_checkpoint,
     conditions.jma_download CASCADE`;
 });
 
@@ -322,13 +322,10 @@ describe("every poll a reader can see is published", () => {
 });
 
 describe("a poll that changes nothing", () => {
-  const confirmations = () =>
-    sql`SELECT scope, version::int AS version, polled_at FROM conditions.source_confirmation
-      WHERE source_id = ${EVENTS} ORDER BY scope`;
   const publication = () =>
     sql`SELECT version::int AS version FROM conditions.source_publication WHERE source_id = ${EVENTS}`;
 
-  it("confirms what stands without a version, a row or an event, and so does a 304", async () => {
+  it("takes no version, no row and no event, and neither does a 304", async () => {
     await events(0, [situationDraft("a")]);
     const watched = await guard.watch(async () => {
       await events(1, [situationDraft("a")]);
@@ -337,28 +334,14 @@ describe("a poll that changes nothing", () => {
         outcome: "validated_unchanged",
         attemptAt: at(2),
         networkValidated: true,
-        confirms: ["situation", "feature", "offer", "state", "transient"],
       });
     });
     expect(watched).toEqual([]);
     expect(await publication()).toEqual([{ version: 1 }]);
-    expect(await confirmations()).toEqual([
-      { scope: "situation", version: 1, polled_at: new Date(at(2)) },
-    ]);
     expect(await sql`SELECT 1 FROM conditions.federation_outbox`).toHaveLength(1);
   });
 
-  it("confirms nothing when it failed, and a level of service it saw again stays its row's", async () => {
-    await events(0, [situationDraft("a")]);
-    await recordPoll(sql, EVENTS, {
-      freshnessWindowSec: 900,
-      outcome: "failed",
-      attemptAt: at(1),
-      networkValidated: false,
-      error: "down",
-    });
-    expect(await confirmations()).toMatchObject([{ polled_at: new Date(at(0)) }]);
-
+  it("leaves a level of service it saw again its row's", async () => {
     await flow(2, { observations: [los("s1", 2, "queuing")] });
     const watched = await guard.watch(() => flow(3, { observations: [los("s1", 3, "queuing")] }));
     // `los_confirmed_at` moved: a note for the road speeds, which no reader sees.
