@@ -8,6 +8,7 @@ export {
 export {
   type ColumnSpec,
   DEFAULT_WRITE_BATCH_SIZE,
+  guardWriteBatches,
   type Sql,
   updateRows,
   writeBatches,

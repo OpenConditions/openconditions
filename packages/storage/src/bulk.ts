@@ -3,6 +3,24 @@ import type postgres from "postgres";
 
 export type Sql = postgres.Sql | postgres.TransactionSql;
 
+// A publication's transaction carries its own reservation. Other writers,
+// including urgent withdrawals and repairs, must never inherit its checks.
+const guards = new WeakMap<Sql, (bytes: number) => Promise<void>>();
+export function guardWriteBatches(
+  tx: postgres.TransactionSql,
+  check: (bytes: number) => Promise<void>,
+) {
+  guards.set(tx, check);
+}
+
+/** Price what is actually about to cross the wire after sealing and expansion. */
+export async function serializeBatch(sql: Sql, batch: readonly unknown[]) {
+  const data = JSON.stringify(batch);
+  const check = guards.get(sql);
+  if (check) await check(Buffer.byteLength(data));
+  return data;
+}
+
 /**
  * One column of a bulk write: its Postgres type in the JSON record set, and
  * whether it is a GeoJSON geometry (sent as JSON, stored as a 2D 4326
@@ -114,7 +132,7 @@ export async function insertInto<R extends Record<string, unknown> = Record<stri
       `INSERT INTO conditions.${table} (${names})
        SELECT ${exprs} FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs}) ${conflict}
        ${returning ? `RETURNING ${returning}` : ""}`,
-      [JSON.stringify(batch)],
+      [await serializeBatch(sql, batch)],
     );
     written.rows.push(...result);
     written.count += result.count;
@@ -155,7 +173,7 @@ export async function updateIn<R extends Record<string, unknown> = Record<string
          FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs})
         WHERE t.${key.name} = r.${key.name} ${where === "" ? "" : `AND ${where}`}
        ${back ? `RETURNING ${back}` : ""}`,
-      [JSON.stringify(batch)],
+      [await serializeBatch(sql, batch)],
     );
     written.rows.push(...result);
     written.count += result.count;
