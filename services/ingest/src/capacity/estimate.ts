@@ -11,6 +11,8 @@ import {
 } from "../acquisition/execution.js";
 import { factsOf, slotOf } from "../domains.js";
 import { type LaneLayout, laneOf } from "../importers/lanes.js";
+import { confirmationSec, confirmingRoles } from "../pipeline/confirmation.js";
+import { dataRoles } from "../pipeline/run-types.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } from "./measured.js";
 import { recurringCosts } from "./recurring.js";
@@ -683,12 +685,16 @@ export function overCapacity(
     },
   );
   const trials = new Set(after.feeds.filter((feed) => feed.qualification).map((feed) => feed.id));
-  for (const { id, cadenceSec } of concerned) {
-    if (cadenceSec <= LAST_RENEWAL_SEC || !trials.has(id)) continue;
+  for (const feed of concerned) {
+    if (!trials.has(feed.id) || confirmationSec(feed) <= LAST_RENEWAL_SEC) continue;
+    const endpoints =
+      feed.rawRetention === "none"
+        ? dataRoles(feed).join(", ")
+        : confirmingRoles(feed).join(" or ");
     found.push({
-      feed: id,
-      message: `${id} has no scheduled poll before its storage qualification expires after ${QUALIFICATION_DAYS} days`,
-      remedy: `keep the shortest data interval at ${LAST_RENEWAL_SEC} seconds or less within the publisher's limits, or pause the feed`,
+      feed: feed.id,
+      message: `${feed.id} has no scheduled poll that can renew its storage qualification before it expires after ${QUALIFICATION_DAYS} days`,
+      remedy: `keep the interval of ${endpoints} at ${LAST_RENEWAL_SEC} seconds or less within the publisher's limits, or pause the feed`,
     });
   }
   const { databaseBytes: size } = after.limits;

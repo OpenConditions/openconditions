@@ -10,3 +10,13 @@ import { dataRoles, statingRoles } from "./run-types.js";
  */
 export const confirmingRoles = (src: CatalogFeed): string[] =>
   sessionOf(slotOf(src), src) ? dataRoles(src) : statingRoles(src);
+
+/** The seconds between polls that can confirm it, with every endpoint asked when it is due. */
+export function confirmationSec(src: CatalogFeed): number {
+  const intervals = (roles: readonly string[]) =>
+    roles.map((role) => src.endpoints[role]?.cadenceSec ?? src.cadenceSec);
+  // Without anything kept between polls, each one waits for every endpoint.
+  return src.rawRetention === "none"
+    ? Math.max(...intervals(dataRoles(src)))
+    : Math.min(...intervals(confirmingRoles(src)));
+}

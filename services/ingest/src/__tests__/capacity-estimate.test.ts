@@ -78,7 +78,34 @@ describe("what a feed takes to run", () => {
     expect(
       issues(withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { tariffs: 8 * 86_400 } })),
     ).toEqual([]);
+    // Only an answer about live status renews the measurement. Daily files cannot stand in for it.
+    const slow = (cadence: Record<string, number>) =>
+      issues(withSettings(feed, { ...DEFAULT_SETTINGS, cadence }));
+    for (const status of [8 * 86_400, week, week - 60]) {
+      expect(slow({ status })).toMatchObject([
+        {
+          feed: feed.id,
+          message: expect.stringContaining("qualification"),
+          remedy: expect.stringMatching(/interval of status at 601200 seconds or less/),
+        },
+      ]);
+    }
+    expect(slow({ status: week - 3600 })).toEqual([]);
+    expect(slow({ main: 8 * 86_400, tariffs: 8 * 86_400 })).toEqual([]);
     expect(issues(repoFeed("at-9-vienna-parking"))).toEqual([]);
+  });
+
+  it("counts every interval where nothing is kept between polls", () => {
+    const feed = { ...repoFeed("fr-irve-charging"), rawRetention: "none" as const };
+    const clean = measured({ feeds: new Map() });
+    const before = estimateCapacity([], new Map(), clean, ctx());
+    const issues = (selected: CatalogFeed) =>
+      overCapacity(estimateCapacity([selected], new Map(), clean, ctx()), before, [selected]);
+    const slow = { ...DEFAULT_SETTINGS, cadence: { tariffs: 8 * 86_400 } };
+    expect(issues(withSettings(feed, slow))).toMatchObject([
+      { feed: feed.id, remedy: expect.stringContaining("main, status, tariffs") },
+    ]);
+    expect(issues(feed)).toEqual([]);
   });
 
   it("keeps a spent trial across a pacing edit only for the same reader and owner", () => {

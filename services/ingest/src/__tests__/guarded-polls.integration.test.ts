@@ -322,11 +322,11 @@ it("keeps an unsuccessful trial spent through a rate reduction and restart", asy
 }, 60_000);
 
 it("refuses schedules that outlast qualification and holds an expired sample after downtime", async () => {
-  const all = (seconds: number) => ({
-    feeds: { [feed.id]: { cadence: { main: seconds, status: seconds, tariffs: seconds } } },
-  });
-  for (const days of [7, 8]) {
-    const change = all(days * day);
+  const edit = (cadence: Record<string, number>) => ({ feeds: { [feed.id]: { cadence } } });
+  const all = (seconds: number) => edit({ main: seconds, status: seconds, tariffs: seconds });
+  // Daily files alone cannot renew what only an answer about live status measures.
+  const outlasting = [7, 8].flatMap((days) => [all(days * day), edit({ status: days * day })]);
+  for (const change of outlasting) {
     const preview = await instance.operations.preview(change);
     expect(preview.blockers).toMatchObject([
       { code: "over_capacity", feed: feed.id, message: expect.stringContaining("qualification") },
@@ -335,11 +335,20 @@ it("refuses schedules that outlast qualification and holds an expired sample aft
     expect((await readApprovals(db.sql)).has(feed.id)).toBe(false);
     expect(await qualification()).toBeUndefined();
   }
-  const slowTariffs = { feeds: { [feed.id]: { cadence: { tariffs: 8 * day } } } };
-  expect(await instance.apply(slowTariffs)).toMatchObject({ outcome: "committed" });
+  expect((await instance.operations.preview(edit({ status: 7 * day - 3600 }))).blockers).toEqual(
+    [],
+  );
+  expect(await instance.apply(edit({ tariffs: 8 * day }))).toMatchObject({ outcome: "committed" });
   const primary = await worker(await installedFeed("primary"), "primary", { installed: true });
   expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
   expect(await qualification()).toMatchObject({ state: "qualified" });
+  const standing = (await readApprovals(db.sql)).get(feed.id);
+  const slowed = edit({ status: 8 * day });
+  expect((await instance.operations.preview(slowed)).blockers).toMatchObject([
+    { code: "over_capacity", feed: feed.id },
+  ]);
+  expect(await instance.apply(slowed)).toMatchObject({ outcome: "refused" });
+  expect((await readApprovals(db.sql)).get(feed.id)).toEqual(standing);
   await db.sql`UPDATE conditions.storage_qualification
     SET measured_at=clock_timestamp()-interval '7 days 1 second' WHERE source_id=${feed.id}`;
   expect(await instance.apply(pacing)).toMatchObject({ outcome: "committed" });
@@ -539,3 +548,30 @@ it.each([
   },
   60_000,
 );
+
+it("renews a measurement only with live status, up to its longest permitted interval", async () => {
+  const last = 7 * day - 3600;
+  const slower = permitAcquisition(
+    withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: last } }),
+  );
+  const primary = await worker(slower, "primary");
+  expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
+  const measuredAt = async () => (await claim())[0]!["measured_at"] as Date;
+  const age = (hours: number) =>
+    db.sql`UPDATE conditions.storage_qualification SET measured_at=measured_at-make_interval(hours=>${hours})
+      WHERE source_id=${feed.id}`;
+  for (let n = 1; n <= 6; n++) {
+    await age(24);
+    const before = await measuredAt();
+    // A qualified feed keeps refreshing its daily files in between.
+    expect((await primary.tick(n * day))?.error).toBeUndefined();
+    expect(primary.calls.slice(-2)).toEqual(['main "main"', 'tariffs "tariffs"']);
+    expect(await measuredAt()).toEqual(before);
+    expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
+  }
+  await age(23);
+  const before = await measuredAt();
+  expect((await primary.tick(last))?.error).toBeUndefined();
+  expect(primary.calls.at(-1)).toBe('status "status"');
+  expect((await measuredAt()).getTime()).toBeGreaterThan(before.getTime() + 6 * day * 1000);
+}, 60_000);
