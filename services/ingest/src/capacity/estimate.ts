@@ -15,7 +15,7 @@ import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } fr
  */
 
 /** What a figure rests on. */
-export type Basis = "declared" | "measured" | "unknown";
+type Basis = "declared" | "measured" | "unknown";
 
 /** A range. Without `high` it is at least `low`, and nobody can say how much more. */
 export interface Amount {
@@ -41,7 +41,7 @@ const DIMENSIONS = [
   "deviceWritesPerDay",
   "storedBytes",
 ] as const;
-export type Dimension = (typeof DIMENSIONS)[number];
+type Dimension = (typeof DIMENSIONS)[number];
 
 export interface FeedCost extends Record<Dimension, Amount> {
   id: string;
@@ -71,7 +71,7 @@ export interface FeedCost extends Record<Dimension, Amount> {
 }
 
 /** The most memory the readers of a lane may take at once, as this process is set up. */
-export interface LaneMemory {
+interface LaneMemory {
   lane: Lane;
   feeds: number;
   bytes: number;

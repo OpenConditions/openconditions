@@ -20,7 +20,7 @@ export const PRESSURES = ["none", "tight", "full", "critical"] as const;
 export type Pressure = (typeof PRESSURES)[number];
 
 /** The places the service writes to: its database, and the volumes of its raw files and its exports. */
-export const PLACES = ["database", "raw", "archive"] as const;
+const PLACES = ["database", "raw", "archive"] as const;
 export type Place = (typeof PLACES)[number];
 
 /** Work that takes room, the most expendable first. */

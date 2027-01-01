@@ -32,6 +32,7 @@ const sidebars: SidebarsConfig = {
       label: "Run an instance",
       items: [
         "configuration",
+        "capacity",
         "identity",
         "ingest",
         "importer-releases",

@@ -82,15 +82,19 @@ OpenMapX supplies the list when it manages the OSM engines. Public servers are i
 
 ## HTTP access
 
-| Setting                                  | Default           | Effect                                                                                                                 |
-| ---------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `HOST`, `PORT`                           | `0.0.0.0`, `4100` | Listen on all IPv4 interfaces. Use `127.0.0.1` for a local process. Compose binds the published host port to loopback. |
-| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS` | `120`, `60000`    | Public request budget per client. The bucket refills continuously. HTTP 429 includes `Retry-After`.                    |
-| `STREAM_MAX_CONNECTIONS`                 | `100`             | Concurrent public situation streams. Additional attempts receive HTTP 503.                                             |
-| `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS`   | `3000`            | How long a read waits for upstreams. An unfinished fetch can populate a later read.                                    |
-| `OPENCONDITIONS_OPERATOR_TOKEN`          | Unset             | Optional bearer token of at least 32 characters. Allows restricted data on routes that support operator reads.         |
+| Setting                                      | Default           | Effect                                                                                                                 |
+| -------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `HOST`, `PORT`                               | `0.0.0.0`, `4100` | Listen on all IPv4 interfaces. Use `127.0.0.1` for a local process. Compose binds the published host port to loopback. |
+| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`     | `120`, `60000`    | Public request budget per client. The bucket refills continuously. HTTP 429 includes `Retry-After`.                    |
+| `STREAM_MAX_CONNECTIONS`                     | `100`             | Concurrent public situation streams. Additional attempts receive HTTP 503.                                             |
+| `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS`       | `3000`            | How long a read waits for upstreams. An unfinished fetch can populate a later read.                                    |
+| `OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE` | `256`             | Requests to publishers the reads of one public caller may cause in a minute. Further reads answer from storage.        |
+| `OPENCONDITIONS_ON_DEMAND_PER_MINUTE`        | `1024`            | The same for all reads of the instance together, those with the operator token included.                               |
+| `OPENCONDITIONS_OPERATOR_TOKEN`              | Unset             | Optional bearer token of at least 32 characters. Allows restricted data on routes that support operator reads.         |
 
 Keep the operator token out of public clients. A valid token bypasses rate limits. With a token configured, a different bearer normally receives HTTP 401 and uses the public budget. With no token configured, even bearer requests read public data. Check `scope` in `GET /sources`. [Public exports](api.md) still enforce public restrictions. Keep `Vary: Authorization` and `Cache-Control: private, no-store` intact on operator responses.
+
+On-demand fetches leave one of the API's database connections free for reads from storage, so keep `OPENCONDITIONS_DB_API_MAX` at 2 or more. The request log names the method and route. It leaves out the query, the record ID and the caller's address.
 
 The limiter skips `/status` and loopback connections. Set [`TRUST_PROXY_CIDRS` and `TRUST_PROXY_CHAIN_CIDRS`](reverse-proxies.md) before sharing the API. For a separate, private metrics listener, see [Prometheus](monitoring.md).
 
@@ -108,6 +112,8 @@ The limiter skips `/status` and loopback connections. Set [`TRUST_PROXY_CIDRS` a
 For the Italian charging register, configure [the shared request budget and timeout](pun-qualification.md). For Japan's weather feeds, check [the shared egress ID and coverage limits](jma-ingestion.md).
 
 ## Storage and retention
+
+To keep less of a feed, to see what your selection writes or to stop ingest before a disk is full, [plan storage and load](capacity.md).
 
 | Setting                                    | Default      | Effect                                                                                                                                                |
 | ------------------------------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |

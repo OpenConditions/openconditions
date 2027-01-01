@@ -11,7 +11,7 @@ type Kept = Pick<AcquisitionPlan, "approvals"> & {
 };
 
 /** The approved feeds of which something is left out, whoever polls them and whether they are polled now. */
-export const narrowedFeeds = ({ catalog, approvals }: Kept) =>
+const narrowedFeeds = ({ catalog, approvals }: Kept) =>
   catalog.feeds.filter(
     (feed) => feed.outputs !== undefined && approvals.get(feed.id)?.review != null,
   );

@@ -54,6 +54,8 @@ To vary dimensions, set positive integers for `OC_PAGE_WRITE_ROWS`, `OC_PAGE_WRI
 
 ## Compare a running installation
 
+`pnpm qualify:capacity` takes the snapshots below, checks that two windows match and prints the comparison. See [Measure your own hardware](capacity.md#measure-your-own-hardware). Use the steps here to look at single counters.
+
 Keep the compatible SQL decoders `conditions.observation_record` and `conditions.observation_fusion_provenance` during [upgrades and rollback](backup-restore-upgrade.md). Older rows convert on their next changed reading. Avoid a bulk rewrite and exclude the initial template replacement from steady-state measurements.
 
 For PostgreSQL 18, configure `psql` for the target database. Run this [read-only snapshot](../scripts/snapshot-observation-writes.sql) at both ends of each window, saving each result separately.

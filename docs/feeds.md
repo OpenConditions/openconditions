@@ -5,7 +5,7 @@ description: Find local data, review and approve feeds, provide credentials and 
 
 # Choose and check feeds
 
-Find a source in the [Feed Atlas](https://openconditions.org/feeds/). Check its area, product, request limits and licence. For instance, `fi-digitraffic-events` provides Finnish road incidents and works. For measured traffic speeds in the same country, choose `fi-fintraffic-flow`. Neither needs a key.
+Find a source in the [Feed Atlas](https://openconditions.org/feeds/) or the [source directory](source-directory.md). Check its area, product, request limits and licence. For instance, `fi-digitraffic-events` provides Finnish road incidents and works. For measured traffic speeds in the same country, choose `fi-fintraffic-flow`. Neither needs a key.
 
 The atlas describes the project's catalogue. Your installation may use a different release or [custom catalogue](configuration.md#catalogue-overrides). With ingest running locally, use `curl` and `jq` to check what your instance knows about a source.
 
@@ -40,6 +40,8 @@ Preview the feeds you want. Name several at once by repeating the option.
 instance preview --approve fi-digitraffic-events --approve fi-fintraffic-flow
 ```
 
+Traffic feeds can be large. To keep only speeds, or to see the expected load first, [plan storage and load](capacity.md).
+
 The preview shows the publisher's servers and resources, the licence and terms, required notices, request limits, credential names and whether a reader's area is sent. It contacts no publisher and changes nothing. If you accept all of it, run the `instance apply` command it prints and replace `<why>` with your reason. The token in that command stands for what you read. If anything about the change or the instance is different by then, it is refused and you preview again.
 
 Polling starts within seconds and without a restart. Running polls of other feeds carry on. Check the result with `instance status`, which lists every selected feed, what each process took up and the last decisions. If you lost the answer of an apply, run the same command again. It repeats the decision and changes nothing twice.
@@ -58,6 +60,7 @@ Every change works the same way. Combine options in one preview to have them tak
 | `--cadence <feed>.<endpoint>=<seconds>` | Asks less often than the catalogue, for example `--cadence fi-digitraffic-events.main=600`. `default` goes back. It cannot ask more often. |
 | `--per-minute <feed>=<number>`          | Sends fewer requests a minute than the publisher allows.                                                                                   |
 | `--no-raw <feed>`                       | Keeps no [raw files](ingest.md#raw-payloads) of the feed.                                                                                  |
+| `--outputs <feed>=<name>,...`           | Keeps only [these parts of its data](capacity.md#keep-only-what-you-need). `all` keeps everything.                                         |
 | `--role <feed>=heavy`                   | Has the [second process](ingest.md#a-second-ingest-process) poll it. `primary` takes it back.                                              |
 | `--define <file>`                       | Adds or replaces [a feed of your own](configuration.md#catalogue-overrides).                                                               |
 | `--release <which>`                     | Installs [another importer release](importer-releases.md).                                                                                 |
@@ -109,7 +112,7 @@ curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.
   jq '.records'
 ```
 
-`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused` and `withdrawn` feeds keep their approval and stand still, the second because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingEnv` describes the primary.
+`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. A `lastOutcome` of `held` means that the instance [has no room](capacity.md#when-space-runs-out). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingEnv` describes the primary.
 
 With the operator token, each selected feed also has a `review` with its terms and requests, the code of the review it needs and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` names the feeds that wait for your review and `selection.blocked` the ones that stand still. Approve them with the [`instance` command](#approve-feeds).
 
@@ -129,7 +132,7 @@ Bulk polls contact the provider on a schedule. An `on_demand` feed can send a pr
 
 JSON reads of `/features`, `/observations/latest` and `/offers` can refresh stale cells when you supply `bbox` and a matching kind, property or domain. A `source` filter narrows the selection. Public requests skip restricted sources, including the built-in OpenStreetMap feeds. A single feature lookup can also refresh an expired record or cluster member. GeoJSON, JSON-LD and past collection reads use stored data.
 
-Check `coverage.sources` when present. `too_many_cells` means the request was too wide to fetch every cell for that feed. Zoom in. For `limited`, wait for the quota to recover. A `deadline` can mean a fetch is still running. For `failed`, check the ingest log. `unavailable` means this server may not contact the provider now, for example while another ingest process holds the primary role. `capped` means the provider cut its answer, and `partial` that some of its records could not be used. The API can return stored results with `coverage.partial: true` in all these cases. A source with `missing_configuration` stays listed but does not by itself mark the read partial.
+Check `coverage.sources` when present. `action` names what would help, such as a `smaller_area` or to `wait`. `too_many_cells` means the request was too wide to fetch every cell for that feed. Zoom in. For `limited`, wait for the quota to recover, for `retryAfterSec` seconds if it is given. The limit can be the provider's, or the [share of one caller or of the instance](configuration.md#http-access). A `deadline` can mean a fetch is still running. For `failed`, check the ingest log. `unavailable` means this server may not contact the provider now, for example while another ingest process holds the primary role or the instance has no room. `capped` means the provider cut its answer, and `partial` that some of its records could not be used. The API can return stored results with `coverage.partial: true` in all these cases. A source with `missing_configuration` stays listed but does not by itself mark the read partial.
 
 For example, Tankerkönig supplies German fuel prices under restricted terms. Only use this example from a trusted server with a configured operator token and a provider key whose terms allow your use. Review the [request limits and restrictions](https://github.com/OpenConditions/openconditions/blob/main/feeds/fuel/de.jsonc) first. The lookup can send the area near Berlin to the provider.
 

@@ -44,18 +44,20 @@ For other deployments substitute the actual service addresses. For a scraper sha
 
 Each process reports only the feeds it schedules. A standby replacement can serve scrapes before it owns any polls. Disabled feeds, on-demand reads and feeds skipped at startup for missing credentials have no poll series. Check `GET /feeds/status` for `missing_configuration` if a feed is missing.
 
-| Metric                                                     | Type      | Labels                      | Meaning                                                                              |
-| ---------------------------------------------------------- | --------- | --------------------------- | ------------------------------------------------------------------------------------ |
-| `openconditions_feed_poll_total`                           | counter   | `feed`, `domain`, `outcome` | Polls finished or skipped                                                            |
-| `openconditions_feed_poll_duration_seconds`                | histogram | `feed`, `domain`            | Duration of finished polls, from fetch to publication                                |
-| `openconditions_feed_records_written_total`                | counter   | `feed`, `domain`            | New, changed and restored records, excluding unchanged or superseded records         |
-| `openconditions_feed_poll_in_progress`                     | gauge     | `feed`, `domain`            | 1 while a poll runs, else 0                                                          |
-| `openconditions_feed_last_success_timestamp_seconds`       | gauge     | `feed`, `domain`            | `lastNetworkSuccessAt` of `/feeds/status`, absent until the feed has succeeded       |
-| `openconditions_feed_freshness_deadline_timestamp_seconds` | gauge     | `feed`, `domain`            | `freshnessDeadline` of `/feeds/status`, absent until a poll has set one              |
-| `openconditions_feed_consecutive_failures`                 | gauge     | `feed`, `domain`            | `consecutiveFailures` of `/feeds/status`                                             |
-| `openconditions_feed_status_refresh_timestamp_seconds`     | gauge     | none                        | When the three gauges above were last read from the database, 0 until the first read |
+| Metric                                                     | Type      | Labels                      | Meaning                                                                                                                                                                    |
+| ---------------------------------------------------------- | --------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openconditions_feed_poll_total`                           | counter   | `feed`, `domain`, `outcome` | Polls finished or skipped                                                                                                                                                  |
+| `openconditions_feed_poll_duration_seconds`                | histogram | `feed`, `domain`            | Duration of finished polls, from fetch to publication                                                                                                                      |
+| `openconditions_feed_records_written_total`                | counter   | `feed`, `domain`            | New, changed and restored records, excluding unchanged or superseded records                                                                                               |
+| `openconditions_feed_poll_in_progress`                     | gauge     | `feed`, `domain`            | 1 while a poll runs, else 0                                                                                                                                                |
+| `openconditions_feed_last_success_timestamp_seconds`       | gauge     | `feed`, `domain`            | `lastNetworkSuccessAt` of `/feeds/status`, absent until the feed has succeeded                                                                                             |
+| `openconditions_feed_freshness_deadline_timestamp_seconds` | gauge     | `feed`, `domain`            | `freshnessDeadline` of `/feeds/status`, absent until a poll has set one                                                                                                    |
+| `openconditions_feed_consecutive_failures`                 | gauge     | `feed`, `domain`            | `consecutiveFailures` of `/feeds/status`                                                                                                                                   |
+| `openconditions_feed_status_refresh_timestamp_seconds`     | gauge     | none                        | When the three gauges above were last read from the database, 0 until the first read                                                                                       |
+| `openconditions_storage_pressure`                          | gauge     | `place`                     | How short of room the `database`, `raw` or `archive` is: 0 none, 1 tight, 2 full, 3 critical. The database appears once its [size is declared](capacity.md#declare-limits) |
+| `openconditions_storage_free_bytes`                        | gauge     | `place`                     | Bytes left before the place is at its limit, its reserve included                                                                                                          |
 
-`outcome` includes `changed`, `validated_unchanged`, `complete_empty`, `partial`, `failed` and `skipped_overlap`. The last means the previous poll was still running. Check [memory and polling load](ingest.md#a-second-ingest-process) if this happens often.
+`outcome` includes `changed`, `validated_unchanged`, `complete_empty`, `partial`, `failed`, `skipped_overlap` and `held`. `held` means the instance [has no room](capacity.md#when-space-runs-out) for the poll. `skipped_overlap` means the previous poll was still running. Check [memory and polling load](ingest.md#a-second-ingest-process) if this happens often.
 
 The counters and histogram reset at process start. Ingest copies the last success, freshness deadline and consecutive failure count from PostgreSQL every 15 seconds. A failed refresh leaves old values in memory. Check the refresh timestamp before relying on them. Scrapes read memory without starting a poll or querying the database.
 
@@ -90,6 +92,14 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.feed }} failed {{ $value }} polls in a row"
+
+      - alert: OpenConditionsStorageShort
+        expr: openconditions_storage_pressure >= 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.place }} is running out of room, and work has stopped"
 
       - alert: OpenConditionsFeedOverlapping
         expr: increase(openconditions_feed_poll_total{outcome="skipped_overlap"}[1h]) > 3

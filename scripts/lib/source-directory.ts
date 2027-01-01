@@ -79,7 +79,7 @@ const correctionSchema = z.strictObject({
 });
 
 /** What was decided about each source, kept by hand. */
-export const reviewSchema = z.strictObject({
+const reviewSchema = z.strictObject({
   $comment: z.string().optional(),
   /** Sources of the atlas that are listed, each with what the atlas says wrongly or unclearly of it. */
   include: z.record(shape.id, correctionSchema),
@@ -92,7 +92,6 @@ export const reviewSchema = z.strictObject({
   /** Sources that were listed and may be no more, with why; none of them comes back by itself. */
   removed: z.record(shape.id, z.string().min(1)),
 });
-export type DirectoryReview = z.infer<typeof reviewSchema>;
 
 /** The parts of an atlas feed the directory looks at. */
 const feedSchema = z.object({
