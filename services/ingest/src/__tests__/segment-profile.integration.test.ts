@@ -6,6 +6,7 @@ import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import {
   bindSite,
+  seedFlowSource,
   seedProfileGraph,
   seedSpeedHour,
   siteKey,
@@ -277,4 +278,119 @@ it("trains only on the current location, independent of delivery order and corre
     { segment_id: "203:f", sample_count: 31, speed_kph: 41 },
     { segment_id: "204:f", sample_count: 30, speed_kph: 61 },
   ]);
+});
+
+// An independent elapsed-time reference. Each observation represents only
+// its stated interval, never a gap before the next observation. This is a
+// comparison for qualification, not an alternative production estimator.
+function durationPercentile(samples: { kph: number; seconds: number }[], fraction: number) {
+  const seconds = samples.reduce((sum, s) => sum + s.seconds, 0);
+  let cumulative = 0;
+  for (const sample of [...samples].sort((a, b) => a.kph - b.kph)) {
+    cumulative += sample.seconds;
+    if (cumulative >= seconds * fraction) return { kph: sample.kph, seconds };
+  }
+  throw new Error("No timed samples");
+}
+
+it("keeps each acquired sample's weight across a cadence edit and a gap in reporting", async () => {
+  const site = "changed-cadence";
+  const segmentId = "301:f";
+  await seedChain({ wayId: 301, region: "nl", segmentId });
+  const timed = (count: number, kph: number, seconds: number) =>
+    Array.from({ length: count }, () => ({ kph, seconds }));
+  const fast = timed(12, 101, 300);
+  const slow = timed(4, 41, 900);
+  const publish = async (day: number, samples: typeof fast) => {
+    await seedSpeedSamples(
+      segmentId,
+      site,
+      samples.map((s) => s.kph),
+      new Date(Date.UTC(2024, 6, day, 6)),
+    );
+  };
+  await seedFlowSource(sql, "src");
+  await sql`UPDATE conditions.source SET cadence_sec=300 WHERE id='src'`;
+  await publish(1, fast);
+  await sql`UPDATE conditions.source SET cadence_sec=900 WHERE id='src'`;
+  await publish(8, slow);
+  // No observations on July 15. Never carry the previous four through it.
+  await publish(22, slow);
+  const profile = async () => {
+    await deriveSegmentProfiles(sql, () => NOW, { windowDays: 3650 });
+    return sql`SELECT dow,tod_hour,sample_count,speed_kph FROM conditions.segment_profile WHERE segment_id=${segmentId}`;
+  };
+  expect(durationPercentile([...fast, ...slow, ...slow], 0.5)).toEqual({
+    kph: 41,
+    seconds: 10_800,
+  });
+  expect(await profile()).toEqual([{ dow: 1, tod_hour: 8, sample_count: 20, speed_kph: 101 }]);
+  // Change the source back: the earlier buckets keep their weight.
+  await sql`UPDATE conditions.source SET cadence_sec=300 WHERE id='src'`;
+  expect(await profile()).toEqual([{ dow: 1, tod_hour: 8, sample_count: 20, speed_kph: 101 }]);
+  await publish(1, timed(11, 101, 300));
+  expect(await profile()).toEqual([]);
+  // One short day alone can pass the minimum. The sample threshold
+  // promises neither a minimum duration nor distinct reporting dates.
+  const brief = timed(20, 61, 1);
+  expect(durationPercentile(brief, 0.5)).toEqual({ kph: 61, seconds: 20 });
+  await publish(2, brief);
+  expect(await profile()).toEqual([{ dow: 2, tod_hour: 8, sample_count: 20, speed_kph: 61 }]);
+});
+
+it("counts each UTC hour through the Amsterdam spring gap and autumn repeat", async () => {
+  const segmentId = "302:f";
+  await seedChain({ wayId: 302, region: "nl", segmentId });
+  const repeated: { kph: number; seconds: number }[] = [];
+  for (const [at, count, kph] of [
+    ["2024-03-31T00:00Z", 20, 21],
+    ["2024-03-31T01:00Z", 20, 61],
+    ["2024-10-27T00:00Z", 12, 41],
+    ["2024-10-27T01:00Z", 8, 81],
+  ] as const) {
+    if (at.startsWith("2024-10-27"))
+      repeated.push(...Array.from({ length: count }, () => ({ kph, seconds: 3600 / count })));
+    await seedSpeedSamples(segmentId, "clock-change", Array(count).fill(kph), new Date(at));
+  }
+  expect(durationPercentile(repeated, 0.5)).toEqual({ kph: 41, seconds: 7200 });
+  await deriveSegmentProfiles(sql, () => NOW, { windowDays: 3650 });
+  expect(
+    await sql`SELECT dow,tod_hour,sample_count,speed_kph FROM conditions.segment_profile
+    WHERE segment_id=${segmentId} ORDER BY tod_hour`,
+  ).toEqual([
+    { dow: 0, tod_hour: 1, sample_count: 20, speed_kph: 21 },
+    { dow: 0, tod_hour: 2, sample_count: 20, speed_kph: 41 },
+    { dow: 0, tod_hour: 3, sample_count: 20, speed_kph: 61 },
+  ]);
+});
+
+it("uses thirty moving reports for p85 even when shorter intervals change the result", async () => {
+  const base = utcHour6Base(2);
+  const site = "short-fast";
+  const slow = Array.from({ length: 24 }, () => ({ kph: 41, seconds: 600 }));
+  const fast = Array.from({ length: 6 }, () => ({ kph: 101, seconds: 60 }));
+  for (let i = 0; i < 4; i++)
+    await seedSpeedHour(
+      sql,
+      "src",
+      site,
+      Array(6).fill(41),
+      new Date(base.getTime() + i * 3_600_000),
+    );
+  const last = new Date(base.getTime() + 4 * 3_600_000);
+  const key = await seedSpeedHour(
+    sql,
+    "src",
+    site,
+    fast.map((s) => s.kph),
+    last,
+  );
+  const baseline = async () => {
+    await deriveBaselines(sql);
+    return sql`SELECT free_flow_kph,sample_count FROM conditions.sensor_baseline WHERE subject_key=${key}`;
+  };
+  expect(durationPercentile([...slow, ...fast], 0.85)).toEqual({ kph: 41, seconds: 14_760 });
+  expect(await baseline()).toEqual([{ free_flow_kph: 101, sample_count: 30 }]);
+  await seedSpeedHour(sql, "src", site, [101, 101, 101, 101, 101, 0], last);
+  expect(await baseline()).toEqual([]);
 });
