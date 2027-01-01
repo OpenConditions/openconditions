@@ -14,13 +14,20 @@ import { type HeldGrant, lockGrant } from "./grants.js";
 
 type DatedGrant = Pick<
   HeldGrant,
-  "polled_at" | "cadence_sec" | "deadline_at" | "confirmation_until" | "boundary_at" | "expires_at"
+  | "polled_at"
+  | "poll_started_at"
+  | "cadence_sec"
+  | "deadline_at"
+  | "confirmation_until"
+  | "boundary_at"
+  | "expires_at"
 >;
 
 /** Earliest limit that applies to this selection, including a shorter poll confirmation. */
 export function grantClock(g: DatedGrant): GrantClock {
   return {
     polledAt: g.polled_at?.getTime() ?? null,
+    pollStartedAt: g.poll_started_at?.getTime() ?? null,
     cadenceSec: g.cadence_sec,
     deadline: Math.min(
       g.deadline_at?.getTime() ?? Infinity,
@@ -45,6 +52,7 @@ export async function releaseUnserviceable(sql: postgres.Sql, grant: HeldGrant, 
       held.walk?.id !== grant.walk?.id ||
       held.walk?.page !== grant.walk?.page ||
       held.polled_at?.getTime() !== grant.polled_at?.getTime() ||
+      held.poll_started_at?.getTime() !== grant.poll_started_at?.getTime() ||
       held.cadence_sec !== grant.cadence_sec ||
       grantClock(held).deadline !== grantClock(grant).deadline
     )
@@ -131,6 +139,8 @@ export function canLand(grant: WalkingGrant, at: number, o: Overheads = OVERHEAD
 export interface GrantClock {
   /** The last poll of the source known here; null when none is. */
   polledAt: number | null;
+  /** The start of that same poll, when the publisher still has its attempt. */
+  pollStartedAt?: number | null;
   cadenceSec: number;
   /** The earliest end of a record the next poll would extend; null when none has one. */
   deadline: number | null;
@@ -163,7 +173,9 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
       keepsDeadline: clock.deadline === null || clock.deadline > now,
     };
   }
-  const poll = clock.polledAt + clock.cadenceSec * 1000;
+  // The next poll starts on the source's cadence. The previous request's
+  // duration neither delays that tick nor extends a record's serving window.
+  const poll = (clock.pollStartedAt ?? clock.polledAt) + clock.cadenceSec * 1000;
   const expected = poll + SETTLE_SEC * 1000;
   const margin = ((clock.deadline ?? Infinity) - poll) / 1000;
   const relaxed = Math.min(MAX_QUIET_SEC, Math.max(15, clock.cadenceSec / 4));

@@ -158,6 +158,7 @@ interface SourceRow extends SourceTerms {
   pending: boolean | null;
   reflected: boolean | null;
   polled_at: Date | null;
+  poll_started_at: Date | null;
   polled_every_sec: number | null;
   readings_until: Date | null;
   offers_until: Date | null;
@@ -192,7 +193,7 @@ export async function loadPublishedSources(
            ARRAY(SELECT DISTINCT record_class FROM conditions.event_publication
                   WHERE source_id IN ('*', q.id)) AS journalled,
            p.events_since, (p.pending OR s.pending_removal IS NOT NULL) AS pending,
-           p.withheld AS reflected, e.polled_at,
+           p.withheld AS reflected, e.polled_at, e.poll_started_at,
            e.cadence_sec AS polled_every_sec, e.readings_until, e.offers_until, e.records_until,
            EXISTS (SELECT 1 FROM conditions.instance_recovery)
              AND NOT EXISTS (SELECT 1 FROM conditions.accepted_after_restore() fresh
@@ -344,6 +345,7 @@ function evidenceOf(row: SourceRow): Evidence | null {
     ? null
     : {
         polledAt: polledAt.toISOString(),
+        ...(row.poll_started_at ? { pollStartedAt: row.poll_started_at.toISOString() } : {}),
         cadenceSec: row.polled_every_sec ?? 0,
         readingsUntil: readings.toISOString(),
         offersUntil: offers.toISOString(),

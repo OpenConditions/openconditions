@@ -135,13 +135,17 @@ export const sourceEvidence = conditionsSchema
   .view("source_evidence", {
     source: text("source"),
     polledAt: timestamp("polled_at", { withTimezone: true }),
+    pollStartedAt: timestamp("poll_started_at", { withTimezone: true }),
     cadenceSec: integer("cadence_sec"),
     readingsUntil: timestamp("readings_until", { withTimezone: true }),
     offersUntil: timestamp("offers_until", { withTimezone: true }),
     recordsUntil: timestamp("records_until", { withTimezone: true }),
   })
   .as(sql`
-    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
+    SELECT s.source, s.accepted_finished_at AS polled_at,
+           (SELECT a.attempted_at FROM conditions.source_poll_attempt a
+             WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,
+           s.accepted_cadence_sec AS cadence_sec,
            COALESCE(s.accepted_readings_at, s.accepted_finished_at)
              + make_interval(secs => GREATEST(1800,
                  2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,

@@ -44,6 +44,7 @@ const answered = (type: ContractMessage) => ({
 const times = <T>(n: number, item: T): T[] => Array.from({ length: n }, () => item);
 const evidence = {
   polledAt: INSTANT,
+  pollStartedAt: INSTANT,
   cadenceSec: MOST,
   readingsUntil: INSTANT,
   offersUntil: INSTANT,

@@ -239,7 +239,9 @@ export type GrantRefusal = z.output<typeof GrantRefusal>;
  */
 export const Evidence = z.object({
   polledAt: Instant,
-  /** How often the source was polled then, in seconds: when the next poll is due. */
+  /** Start of that same accepted attempt, while retained. Only for scheduling. */
+  pollStartedAt: Instant.optional(),
+  /** Seconds between poll starts. */
   cadenceSec: Count,
   /** Until when a reading stands at most. */
   readingsUntil: Instant,

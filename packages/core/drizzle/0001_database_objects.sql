@@ -458,7 +458,7 @@ CREATE FUNCTION "conditions".reset_received(at timestamptz) RETURNS void LANGUAG
     event_version = NULL, event_ordinal = NULL, control_version = NULL, control_ordinal = NULL,
     history_revision = history_revision + 1, mark_revision = mark_revision + 1,
     controls_pending = false, control_revision = control_revision + 1,
-    polled_at = NULL, readings_until = NULL, records_until = NULL, offers_until = NULL,
+    polled_at = NULL, poll_started_at = NULL, readings_until = NULL, records_until = NULL, offers_until = NULL,
     received_version = 0, deadline_at = NULL, boundary_at = NULL
 $$;
 --> statement-breakpoint

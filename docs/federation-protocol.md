@@ -308,13 +308,14 @@ Require exactly one result per requested grant. If a result is missing, repeated
 
 `evidence` is the only thing that keeps received records alive. It says what the publisher's polls of the source carry and until when. Each instant is dated by the last accepted poll that read all of its kind. A poll that only read live states, for example, extends `readingsUntil` and leaves the others alone.
 
-| Field           | Meaning                                                                                            |
-| --------------- | -------------------------------------------------------------------------------------------------- |
-| `polledAt`      | When the last accepted poll finished                                                               |
-| `cadenceSec`    | How often the source was polled then, in seconds. The next poll is due that long after `polledAt`. |
-| `readingsUntil` | Until when a reading stands at most                                                                |
-| `offersUntil`   | Until when an offer stands at most                                                                 |
-| `recordsUntil`  | Until when a situation or a feature stands at most                                                 |
+| Field           | Meaning                                                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `polledAt`      | When the last accepted poll finished                                                                                          |
+| `pollStartedAt` | When that poll began, if the publisher still has the attempt. Use this only to schedule checks.                               |
+| `cadenceSec`    | Seconds between poll starts. Add this to `pollStartedAt` to estimate the next poll, or to `polledAt` if the start is unknown. |
+| `readingsUntil` | Until when a reading stands at most                                                                                           |
+| `offersUntil`   | Until when an offer stands at most                                                                                            |
+| `recordsUntil`  | Until when a situation or a feature stands at most                                                                            |
 
 A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, and for a reading also its `validUntil`. When the source falls silent, records end here without another word from the publisher, at the same instant as for the publisher's own readers. A crowd report goes by its own deadline alone.
 

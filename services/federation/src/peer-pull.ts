@@ -654,6 +654,9 @@ export class PeerPull {
     const clock = grantClock(grant);
     if (grant.state === "pending" && result?.evidence) {
       clock.polledAt = Date.parse(result.evidence.polledAt);
+      clock.pollStartedAt = result.evidence.pollStartedAt
+        ? Date.parse(result.evidence.pollStartedAt)
+        : null;
       clock.cadenceSec = result.evidence.cadenceSec;
     }
     const next = nextCheck(clock, now);

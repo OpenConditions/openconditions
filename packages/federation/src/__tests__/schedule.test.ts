@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { cappedEvidence } from "../contract/evidence.js";
+import { Evidence } from "../contract/messages.js";
 import {
   backoffSec,
   canLand,
@@ -18,6 +20,41 @@ const sec = (n: number) => NOW + n * 1000;
  */
 describe("the latency model of a source polled every 120 s whose records stand 180 s", () => {
   const margin = 180 - 120;
+
+  it.each([0, 1, 4])("counts the cadence from dispatch when a poll takes %i s", (duration) => {
+    const clock = grantClock({
+      poll_started_at: new Date(NOW),
+      polled_at: new Date(sec(duration)),
+      cadence_sec: 120,
+      deadline_at: new Date(sec(180)),
+      confirmation_until: new Date(sec(3600 + duration)),
+      expires_at: new Date(sec(86_400)),
+      boundary_at: null,
+    });
+    expect(clock.polledAt).toBe(sec(duration));
+    expect(nextCheck(clock, sec(7))).toMatchObject({ at: sec(123), keepsDeadline: true });
+    expect(nextCheck(clock, sec(127))).toMatchObject({ at: sec(135), keepsDeadline: true });
+    expect(nextCheck(clock, sec(128)).keepsDeadline).toBe(false);
+    expect(nextCheck({ ...clock, deadline: sec(145) }, sec(7)).keepsDeadline).toBe(false);
+  });
+
+  it("keeps the first accepted attempt's two clocks together when a walk spans polls", () => {
+    const iso = (n: number) => new Date(sec(n)).toISOString();
+    const first = Evidence.parse({
+      pollStartedAt: iso(0),
+      polledAt: iso(4),
+      cadenceSec: 120,
+      readingsUntil: iso(1804),
+      offersUntil: iso(3604),
+      recordsUntil: iso(3604),
+    });
+    const later = { ...first, pollStartedAt: iso(120), polledAt: iso(121), recordsUntil: iso(450) };
+    expect(cappedEvidence(first, later)).toMatchObject({
+      pollStartedAt: iso(0),
+      polledAt: iso(4),
+      recordsUntil: iso(450),
+    });
+  });
 
   it.each([
     ["a check every 30 s", 30, OVERHEADS, -42],
@@ -101,6 +138,7 @@ it.each(["deadline_at", "confirmation_until", "expires_at"] as const)(
     const grant = {
       walk: null,
       polled_at: new Date(NOW),
+      poll_started_at: null,
       cadence_sec: 120,
       boundary_at: null,
       deadline_at: new Date(sec(900)),
@@ -117,6 +155,7 @@ it.each(["deadline_at", "confirmation_until", "expires_at"] as const)(
 it("allows only the covering walk to repair a past limit without extending display or grant expiry", () => {
   const grant = {
     polled_at: new Date(NOW),
+    poll_started_at: null,
     cadence_sec: 120,
     boundary_at: null,
     deadline_at: new Date(sec(900)),
@@ -138,6 +177,7 @@ it("allows only the covering walk to repair a past limit without extending displ
 it("bounds an overlapping walk of an unpolled source even with a long grant", () => {
   const grant = {
     polled_at: null,
+    poll_started_at: null,
     cadence_sec: 0,
     boundary_at: null,
     deadline_at: null,

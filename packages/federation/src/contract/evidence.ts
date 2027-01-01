@@ -10,7 +10,7 @@ export const cappedEvidence = (begun: Evidence | null, now: Evidence | null): Ev
   begun === null || now === null
     ? (begun ?? now)
     : {
-        polledAt: begun.polledAt,
+        ...begun,
         cadenceSec: now.cadenceSec,
         readingsUntil: earlier(begun.readingsUntil, now.readingsUntil),
         offersUntil: earlier(begun.offersUntil, now.offersUntil),

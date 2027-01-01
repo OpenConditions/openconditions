@@ -138,6 +138,28 @@ describe("what a source's last accepted success promised", () => {
     expect(status).toEqual({ last_outcome: "failed", kept: true });
   });
 
+  it("reports the start of the accepted poll even after a later partial answer", async () => {
+    const start = new Date(Date.now() - 4000);
+    const id = await success(timing(120), start.toISOString());
+    const { finished } = await accepted();
+    await recordPoll(
+      sql,
+      SOURCE,
+      {
+        outcome: "partial",
+        networkValidated: true,
+        freshnessWindowSec: 900,
+      },
+      timing(120),
+    );
+    const evidence = () => sql`
+      SELECT poll_started_at, polled_at FROM conditions.source_evidence WHERE source = ${SOURCE}`;
+    expect(await evidence()).toEqual([{ poll_started_at: start, polled_at: finished }]);
+    // Retention may remove the scheduling hint. It cannot change the confirmation.
+    await sql`DELETE FROM conditions.source_poll_attempt WHERE id = ${id}`;
+    expect(await evidence()).toEqual([{ poll_started_at: null, polled_at: finished }]);
+  });
+
   it("is the later of two that began at the same instant, whole, and never an older one's", async () => {
     const at = new Date().toISOString();
     await success(timing(600, 900), at);

@@ -96,6 +96,7 @@ export interface HeldGrant {
   refused: number;
   /** The publisher's last poll the base covers, and how often it polled then; 0 while none is known. */
   polled_at: Date | null;
+  poll_started_at: Date | null;
   cadence_sec: number;
   expires_at: Date;
   keep_events: boolean;
@@ -118,7 +119,7 @@ const COLUMNS = [
   "epoch::text AS epoch, terms, authority_generation::float8 AS authority_generation, state, reason",
   "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk",
   "received_version::float8 AS received_version, missing, refused",
-  "polled_at, cadence_sec, expires_at",
+  "polled_at, poll_started_at, cadence_sec, expires_at",
   `CASE WHEN source_id <> 'crowd' THEN LEAST(
       CASE WHEN selection->'coverage' ? 'observation' THEN readings_until END,
       CASE WHEN selection->'coverage' ? 'offer' THEN offers_until END,
@@ -241,7 +242,7 @@ export async function voidBaseline(
     UPDATE conditions.peer_grant
        SET state = 'pending', reason = ${reason}, refused = ${refused}, baseline = baseline + 1, base = NULL,
            base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
-           polled_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
+           polled_at = NULL, poll_started_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
            records_until = NULL, received_version = 0, missing = '{}'::jsonb
      WHERE ref = ANY(${typeof ref === "number" ? [ref] : ref}::bigint[]) AND state <> 'closed'`;
 }
@@ -812,7 +813,8 @@ export async function takeEvidence(
   }
   await tx`
     UPDATE conditions.peer_grant
-       SET polled_at = ${evidence?.polledAt ?? null}, cadence_sec = ${evidence?.cadenceSec ?? 0},
+       SET polled_at = ${evidence?.polledAt ?? null}, poll_started_at = ${evidence?.pollStartedAt ?? null},
+           cadence_sec = ${evidence?.cadenceSec ?? 0},
            readings_until = ${readingsUntil}, offers_until = ${offersUntil},
            records_until = ${recordsUntil}
      WHERE ref = ${ref}`;

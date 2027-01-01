@@ -237,6 +237,7 @@ export const peerGrant = conditionsSchema.table(
     /** Records of the last finished walk this instance could not take, or its publisher could not send. */
     refused: integer("refused").notNull().default(0),
     polledAt: tstz("polled_at"),
+    pollStartedAt: tstz("poll_started_at"),
     cadenceSec: integer("cadence_sec").notNull().default(0),
     readingsUntil: tstz("readings_until"),
     offersUntil: tstz("offers_until"),
