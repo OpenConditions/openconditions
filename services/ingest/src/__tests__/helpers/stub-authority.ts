@@ -21,6 +21,7 @@ export const stubPermit = (sourceId: string, attemptId = 1): WorkPermit => ({
   incarnation: 1,
   approvalEpoch: 0,
   generation: 1,
+  publisher: { accounts: [] },
 });
 
 /** Admitted work nothing checks: what an attempt is to the stages that only read it. */

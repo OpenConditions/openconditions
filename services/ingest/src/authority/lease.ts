@@ -2,6 +2,8 @@ import { coreLog, INGEST_ROLES, type IngestRole, type WorkRole } from "@opencond
 import { type InstanceRevision, readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { CredentialGap } from "../credentials/source.js";
+import { knownCommit } from "./known-commit.js";
+import { moveRole, tryMoveRole } from "./lock-order.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -137,38 +139,61 @@ export async function rolesKnown(sql: Sql): Promise<boolean> {
   return table?.found === true;
 }
 
+/** Whether another process may take the role `l`, by the database's clock. */
+const roleIsFree = (sql: Sql, { takeoverMs }: LeaseTiming) =>
+  sql`(l.released_at IS NOT NULL
+       OR l.expires_at + make_interval(secs => ${takeoverMs / 1000}) < clock_timestamp())`;
+
 /**
- * Takes the role in one statement, if it was never held, was released, or
- * lapsed long enough ago; undefined while another process may still act under
- * it. The taking advances the incarnation, also for a process that held it before.
+ * Takes the role, if it was never held, was released, or lapsed long enough
+ * ago; undefined while another process may still act under it, or is just
+ * committing what it did. The taking advances the incarnation, also for a process
+ * that held it before.
  */
 export async function claimRole(
-  sql: Sql,
+  sql: postgres.Sql,
   claim: { role: WorkRole; holder: string; compatibility: string },
   timing: LeaseTiming = LEASE_TIMING,
 ): Promise<RoleOwner | undefined> {
   const { role, holder, compatibility } = claim;
-  const [row] = await sql<{ incarnation: string }[]>`
-    INSERT INTO conditions.ingest_role_lease AS l
-      (role, incarnation, holder, compatibility, acquired_at, expires_at)
-    VALUES (${role}, 1, ${holder}, ${compatibility}, clock_timestamp(),
-            clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}))
-    ON CONFLICT (role) DO UPDATE SET
-      incarnation = l.incarnation + 1, holder = excluded.holder,
-      compatibility = excluded.compatibility, adopted_revision = 0, release = NULL, report = '{}',
-      acquired_at = clock_timestamp(),
-      expires_at = clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}),
-      released_at = NULL, candidate = NULL, candidate_expires_at = NULL
-    WHERE l.released_at IS NOT NULL
-       OR l.expires_at + make_interval(secs => ${timing.takeoverMs / 1000}) < clock_timestamp()
-    RETURNING incarnation`;
-  return row && { role, holder, incarnation: Number(row.incarnation) };
+  const duration = sql`make_interval(secs => ${timing.durationMs / 1000})`;
+  const [held] = await sql<{ free: boolean; ahead: boolean }[]>`
+    SELECT ${roleIsFree(sql, timing)} AS free,
+           expires_at > clock_timestamp() + ${duration} + interval '1 second' AS ahead
+      FROM conditions.ingest_role_lease l WHERE role = ${role}`;
+  // No renewal reaches so far: it was made before the clock was set back. From here on it
+  // lapses like any other, unless somebody renews it.
+  if (held?.ahead) {
+    await sql`
+      UPDATE conditions.ingest_role_lease SET expires_at = clock_timestamp() + ${duration}
+       WHERE role = ${role} AND expires_at > clock_timestamp() + ${duration}`;
+  }
+  // Whoever waits for the role asks again and again: nobody works more slowly for it.
+  if (held?.free === false) return undefined;
+  return knownCommit(sql, async (tx) => {
+    if (!(await tryMoveRole(tx, role))) return undefined;
+    const [row] = await tx<{ incarnation: string }[]>`
+      INSERT INTO conditions.ingest_role_lease AS l
+        (role, incarnation, holder, compatibility, acquired_at, expires_at)
+      VALUES (${role}, 1, ${holder}, ${compatibility}, clock_timestamp(),
+              clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}))
+      ON CONFLICT (role) DO UPDATE SET
+        incarnation = l.incarnation + 1, holder = excluded.holder,
+        compatibility = excluded.compatibility, adopted_revision = 0, release = NULL, report = '{}',
+        acquired_at = clock_timestamp(),
+        expires_at = clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}),
+        released_at = NULL, candidate = NULL, candidate_expires_at = NULL
+      WHERE ${roleIsFree(tx, timing)}
+      RETURNING incarnation`;
+    return row && { role, holder, incarnation: Number(row.incarnation) };
+  });
 }
 
 /**
  * Extends the lease while it still runs, and reads back how far the instance's
  * configuration has moved; undefined once it lapsed, was released or went to
- * another process, none of which a late renewal undoes.
+ * another process, none of which a late renewal undoes. It is the lease's row it
+ * may wait for, and only what the clock says after that counts.
  */
 export async function renewRole(
   sql: Sql,
@@ -177,11 +202,14 @@ export async function renewRole(
   timing: LeaseTiming = LEASE_TIMING,
 ): Promise<InstanceRevision | undefined> {
   const renewed = await sql`
-    UPDATE conditions.ingest_role_lease SET
+    WITH held AS MATERIALIZED (
+      SELECT role, expires_at FROM conditions.ingest_role_lease
+       WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
+         AND holder = ${owner.holder} AND released_at IS NULL FOR UPDATE)
+    UPDATE conditions.ingest_role_lease l SET
       expires_at = clock_timestamp() + make_interval(secs => ${timing.durationMs / 1000}),
       adopted_revision = ${revision}, release = ${release}, report = ${sql.json(report as never)}
-     WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
-       AND holder = ${owner.holder} AND released_at IS NULL AND expires_at > clock_timestamp()`;
+      FROM held WHERE l.role = held.role AND held.expires_at > clock_timestamp()`;
   return renewed.count === 1 ? readInstanceRevision(sql) : undefined;
 }
 
@@ -189,16 +217,29 @@ export async function renewRole(
  * Gives the role up, so a successor need not wait for the lapse. Refused, and
  * left to lapse, while a request of this owner may still be under way.
  */
-export async function releaseRole(sql: Sql, owner: RoleOwner): Promise<boolean> {
-  const released = await sql`
-    UPDATE conditions.ingest_role_lease l SET released_at = clock_timestamp()
+export function releaseRole(sql: postgres.Sql, owner: RoleOwner): Promise<boolean> {
+  return knownCommit(sql, async (tx) => {
+    // A request that is just being reserved under it is there afterwards.
+    await moveRole(tx, owner.role);
+    const released = await tx`
+      UPDATE conditions.ingest_role_lease l SET released_at = clock_timestamp()
+       WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
+         AND holder = ${owner.holder} AND released_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM conditions.dispatch_reservation d
+            WHERE d.role = l.role AND d.incarnation = l.incarnation
+              AND d.settled_at IS NULL AND d.clear_at > clock_timestamp())`;
+    return released.count === 1;
+  });
+}
+
+/** Whether the owner holds its role now: asked with the role shared, and not within an older snapshot. */
+export async function roleIsHeld(sql: Sql, owner: RoleOwner): Promise<boolean> {
+  const held = await sql`
+    SELECT 1 FROM conditions.ingest_role_lease
      WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
-       AND holder = ${owner.holder} AND released_at IS NULL
-       AND NOT EXISTS (
-         SELECT 1 FROM conditions.dispatch_reservation d
-          WHERE d.role = l.role AND d.incarnation = l.incarnation
-            AND d.settled_at IS NULL AND d.clear_at > clock_timestamp())`;
-  return released.count === 1;
+       AND holder = ${owner.holder} AND released_at IS NULL AND expires_at > clock_timestamp()`;
+  return held.length > 0;
 }
 
 /** What a process does under its role: identity for the database, assurance for itself. */

@@ -153,7 +153,6 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     const end = await carryOut(deps, admission.permit, {
       name: src.id,
       ...(deps.retired ? { ends: [deps.retired] } : {}),
-      perMinute: src.requestLimits?.perMinute,
       describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       run: (work) =>
         runAdmitted(

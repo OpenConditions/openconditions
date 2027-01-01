@@ -4,6 +4,7 @@ import {
   ProviderBudgetSpent,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { countFromNow } from "./pause.js";
 
 /**
  * The accounts of the publishers whose budget or refusal has to outlive the
@@ -25,6 +26,7 @@ export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
       };
     },
     async charge({ windowMs, requests, bytes: most }, bytes) {
+      await countFromNow(sql, [key]);
       const over = sql`(a.opened_at + make_interval(secs => ${windowMs / 1000}) <= clock_timestamp())`;
       const [charged] =
         bytes > most || requests < 1

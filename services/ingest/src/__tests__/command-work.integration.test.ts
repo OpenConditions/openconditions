@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sealInstanceId } from "@openconditions/core/server";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,11 +12,13 @@ import { repoFeed } from "./helpers/catalog.js";
 
 const ROOT = join(import.meta.dirname, "../../../..");
 const feed = repoFeed("fr-irve-charging");
+const INSTANCE = "test.example.org";
 const URL_ASKED = "https://93.184.216.34/file";
 let db: TestDatabase;
 
 beforeAll(async () => {
   db = await createTestDatabase();
+  await sealInstanceId(db.sql, INSTANCE);
 });
 afterAll(() => db?.close());
 beforeEach(async () => {
@@ -36,6 +39,7 @@ describe("an operator's command", () => {
     });
     const answer = await commandWork(
       db.sql,
+      INSTANCE,
       "test",
       transport,
     )(feed, async ({ fetch }) => (await fetch(URL_ASKED)).text());
@@ -65,7 +69,7 @@ describe("an operator's command", () => {
     const poll = () =>
       admitWork(authority, { feed, purpose: "poll", at: new Date().toISOString() });
     const transport = vi.fn(async () => new Response("ok"));
-    const work = commandWork(db.sql, "test", transport);
+    const work = commandWork(db.sql, INSTANCE, "test", transport);
 
     await work(feed, async () => {
       expect(await poll()).toEqual({ refused: { reason: "busy" } });
@@ -81,13 +85,13 @@ describe("an operator's command", () => {
       UPDATE conditions.source
          SET effective_policy = jsonb_set(effective_policy, '{denied}', '["display"]')`;
     const transport = vi.fn(async () => new Response("ok"));
-    const work = commandWork(db.sql, "test", transport);
+    const work = commandWork(db.sql, INSTANCE, "test", transport);
     await expect(work(feed, ({ fetch }) => fetch(URL_ASKED))).rejects.toThrow(JobRefused);
     expect(transport).not.toHaveBeenCalled();
   });
 
   it("closes the attempt as failed and gives the role up when it throws", async () => {
-    const work = commandWork(db.sql, "test", vi.fn());
+    const work = commandWork(db.sql, INSTANCE, "test", vi.fn());
     await expect(work(feed, () => Promise.reject(new Error("no file")))).rejects.toThrow("no file");
     expect(await db.sql`SELECT outcome, error FROM conditions.source_poll_attempt`).toEqual([
       { outcome: "failed", error: "no file" },

@@ -529,7 +529,7 @@ async function takeLogin(
     read: async () => undefined,
     locked: (_key, fn) => fn(undefined, async () => {}),
   });
-  const work = commandWork(ctx.sql, "login", ctx.fetch);
+  const work = commandWork(ctx.sql, ctx.instanceId, "login", ctx.fetch);
   const grant = await work(feed, ({ fetch }) => obtain(held, request(fetch)));
   return ctx.sql.begin(async (tx) => {
     const { revision } = await lockAccount(tx, basis, account);

@@ -1,9 +1,13 @@
-import type { WorkRole } from "@openconditions/core/server";
+import { verifyInstanceId, type WorkRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
+import { ATTEMPT_AUTHORIZED, ATTEMPT_PERMITTED, ATTEMPT_ROLE_HELD } from "@openconditions/storage";
 import type postgres from "postgres";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
-import type { RoleOwner } from "./lease.js";
+import { feedAccounts } from "../credentials/requirements.js";
+import { dataHosts } from "../feed-host.js";
+import { type RoleOwner, roleIsHeld } from "./lease.js";
+import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
+import { pauseOfWork } from "./pause.js";
 import { spentBy } from "./spent.js";
 import { WorkSuperseded } from "./superseded.js";
 
@@ -38,6 +42,15 @@ export interface WorkPermit {
   /** Null for auxiliary work and an operator's command, which no review covers. */
   approvalEpoch: number | null;
   generation: number;
+  publisher: PublisherLimits;
+}
+
+/** What the publisher of a source counts its work by. */
+export interface PublisherLimits {
+  /** The provider accounts whose credentials the work goes by. */
+  accounts: readonly string[];
+  /** Its stated rate: the process paces itself by it, and one that takes over leaves the minute free. */
+  perMinute?: number | undefined;
 }
 
 /** Why work was not admitted. */
@@ -47,8 +60,11 @@ export type Refusal =
       reason: "not_owner" | "not_approved" | "outdated" | "busy";
     }
   | {
-      /** A request of earlier work may still be under way, for `waitMs` more at the most. */
-      reason: "outstanding";
+      /**
+       * For `waitMs` more at the most: a request of earlier work may still be under way,
+       * or whoever it would ask wants to be left alone.
+       */
+      reason: "outstanding" | "paused";
       waitMs: number;
     };
 
@@ -108,146 +124,156 @@ export interface WorkRequest {
 /**
  * Admits one piece of work of a feed within the caller's transaction, one at a
  * time per source and scope. The feed must be approved as the caller read
- * it, for its role and at its timing. Work of the scope that lost its authority
- * is closed as superseded; work that still has it, and any request of earlier
- * work that may still be under way, keeps this out. A request of a source
- * that moved to another role, or is read another way since, keeps out all of
- * the source's work, not just its scope's.
+ * it, for its role and at its timing, and collected here rather than read from a
+ * peer. Work of the scope that lost its authority is closed as superseded; work
+ * that still has it, and any request of earlier work that may still be under way,
+ * keeps this out. A request of a source that moved to another role, or is read
+ * another way since, keeps out all of the source's work, not just its scope's.
  */
-export async function admitWorkIn(
+export function admitWorkIn(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
   { feed, purpose, scope = SOURCE_SCOPE, at }: WorkRequest,
   options: { build?: string } = {},
 ): Promise<Admission> {
-  await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions-admission'),
-                                        hashtext(${`${feed.id} ${scope}`}))`;
-  const [state] = await tx<
-    {
-      owned: boolean;
-      approved: boolean;
-      current: boolean;
-      epoch: number | null;
-      generation: number | null;
-    }[]
-  >`
-    SELECT EXISTS (
-             SELECT 1 FROM conditions.ingest_role_lease
-              WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
-                AND holder = ${owner.holder} AND released_at IS NULL
-                AND expires_at > clock_timestamp()) AS owned,
-           COALESCE(p.review IS NOT NULL AND p.blocked IS NULL
-             AND (${purpose === "baseline"} OR p.delegated = (${owner.role} = 'heavy')), false)
-             AS approved,
-           COALESCE(p.execution = ${executionDigest(feed)} AND p.schedule = ${scheduleKey(feed)},
-                    false) AS current,
-           p.epoch, p.generation
-      FROM (SELECT 1) one
-      LEFT JOIN conditions.source_approval p ON p.source_id = ${feed.id}`;
-  if (!state?.owned) return { refused: { reason: "not_owner" } };
-  if (!state.approved || state.epoch === null || state.generation === null) {
-    return { refused: { reason: "not_approved" } };
-  }
-  if (!state.current) return { refused: { reason: "outdated" } };
-  const admitted = { epoch: state.epoch, generation: state.generation };
-  const schedule = scheduleOf(feed);
   return open(tx, owner, {
     sourceId: feed.id,
     scope,
     purpose,
     at,
-    epoch: admitted.epoch,
-    generation: admitted.generation,
-    schedule,
     build: options.build ?? null,
+    hosts: dataHosts(feed),
+    publisher: {
+      accounts: feedAccounts(feed),
+      // A cell pays for each request from a quota every process shares.
+      ...(purpose === "cell" ? {} : { perMinute: feed.requestLimits?.perMinute }),
+    },
+    schedule: scheduleOf(feed),
+    async grounds() {
+      const [state] = await tx<
+        { approved: boolean; current: boolean; epoch: number; generation: number }[]
+      >`
+        SELECT p.review IS NOT NULL AND p.blocked IS NULL
+               AND (${purpose === "baseline"} OR p.delegated = (${owner.role} = 'heavy'))
+               AND NOT conditions.source_is_received(p.source_id) AS approved,
+               COALESCE(p.execution = ${executionDigest(feed)}
+                        AND p.schedule = ${scheduleKey(feed)}, false) AS current,
+               p.epoch, p.generation
+          FROM conditions.source_approval p WHERE p.source_id = ${feed.id}`;
+      if (!state?.approved) return { reason: "not_approved" };
+      if (!state.current) return { reason: "outdated" };
+      return { epoch: state.epoch, generation: state.generation };
+    },
   });
 }
 
 /** Admits a job of the service itself, named as a source would be, with an `@` before it. */
-export async function admitAuxiliaryIn(
+export function admitAuxiliaryIn(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
   job: { name: `@${string}`; at: string },
   options: { build?: string } = {},
 ): Promise<Admission> {
-  await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions-admission'),
-                                        hashtext(${`${job.name} ${SOURCE_SCOPE}`}))`;
-  if (!(await holdsRole(tx, owner))) return { refused: { reason: "not_owner" } };
   return open(tx, owner, {
     sourceId: job.name,
     scope: SOURCE_SCOPE,
     purpose: "auxiliary",
     at: job.at,
-    epoch: null,
-    generation: 0,
-    schedule: null,
     build: options.build ?? null,
+    hosts: [],
+    publisher: { accounts: [] },
+    schedule: null,
+    grounds: async () => ({ epoch: null, generation: 0 }),
   });
 }
 
-const holdsRole = async (tx: postgres.TransactionSql, owner: RoleOwner): Promise<boolean> =>
-  (
-    await tx`
-      SELECT 1 FROM conditions.ingest_role_lease
-       WHERE role = ${owner.role} AND incarnation = ${owner.incarnation} AND holder = ${owner.holder}
-         AND released_at IS NULL AND expires_at > clock_timestamp()`
-  ).length > 0;
-
 /**
- * Admits a command an operator runs on one feed, approved or not: running it is
- * the operator's own decision, and it publishes nothing. It takes the source's
- * whole scope, so it and the service's polls never ask the publisher at once,
- * and a source whose display was denied is not asked at all.
+ * Admits a command an operator runs on one feed of `instanceId`, approved or
+ * not: running it is the operator's own decision, and it publishes nothing. The
+ * attempt opened here is all the authority it has: of this instance, source and
+ * scope, and closed by whatever restricts the source, after which the command
+ * sends and stores nothing more. It takes the source's whole scope, so it and the
+ * service's polls never ask the publisher at once. A source whose display was
+ * denied, or that is read from a peer, is not asked at all.
  */
-export async function admitOperatorIn(
+export function admitOperatorIn(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
-  { feed, at }: Pick<WorkRequest, "feed" | "at">,
+  { feed, at, instanceId }: Pick<WorkRequest, "feed" | "at"> & { instanceId: string },
   options: { build?: string } = {},
 ): Promise<Admission> {
-  await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions-admission'),
-                                        hashtext(${`${feed.id} ${SOURCE_SCOPE}`}))`;
-  if (!(await holdsRole(tx, owner))) return { refused: { reason: "not_owner" } };
-  const denied = await tx`
-    SELECT 1 FROM conditions.source
-     WHERE id = ${feed.id} AND effective_policy -> 'denied' ? 'display'`;
-  if (denied.length > 0) return { refused: { reason: "not_approved" } };
   return open(tx, owner, {
     sourceId: feed.id,
     scope: SOURCE_SCOPE,
     purpose: "operator",
     at,
-    epoch: null,
-    generation: 0,
-    schedule: null,
     build: options.build ?? null,
+    hosts: dataHosts(feed),
+    publisher: {
+      accounts: feedAccounts(feed),
+      perMinute: feed.requestLimits?.perMinute,
+    },
+    schedule: null,
+    async grounds() {
+      // A restriction that commits from here on finds the attempt, and one before is seen.
+      await tx`SELECT 1 FROM conditions.source WHERE id = ${feed.id} FOR SHARE`;
+      const [state] = await tx<{ permitted: boolean }[]>`
+        SELECT ${tx.unsafe(ATTEMPT_PERMITTED)} AS permitted
+          FROM (SELECT ${feed.id}::text AS source, 'operator' AS purpose, ${owner.role}::text AS role,
+                       NULL::int AS approval_epoch, 0 AS generation) a`;
+      const own = (await verifyInstanceId(tx, instanceId)) === "match";
+      return own && state?.permitted ? { epoch: null, generation: 0 } : { reason: "not_approved" };
+    },
   });
 }
+
+/** What the work may be done on: what it is admitted under, or why it is not. */
+type Grounds =
+  { epoch: number | null; generation: number } | { reason: "not_approved" | "outdated" };
 
 interface OpenWork {
   sourceId: string;
   scope: string;
   purpose: WorkPurpose;
   at: string;
-  epoch: number | null;
-  generation: number;
   schedule: ReturnType<typeof scheduleOf> | null;
   build: string | null;
+  /** Whom it will ask, as far as that is known before. */
+  hosts: readonly string[];
+  publisher: PublisherLimits;
+  /** Judges the work once everything it rests on is held. */
+  grounds: () => Promise<Grounds>;
 }
 
-/** Clears the scope of work that has no authority left, then opens the attempt, under the scope's lock. */
+/**
+ * Takes the locks of an admission (`lock-order.ts`), judges the work by what
+ * stands then, clears its scope of work that has no authority left and opens the
+ * attempt. It waits for an attempt that commits its effects right now, which
+ * keeps its result.
+ */
 async function open(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
   work: OpenWork,
 ): Promise<Admission> {
-  const { sourceId, scope, purpose, epoch, generation } = work;
-  // Waits for an attempt committing its effects right now; it keeps its result.
+  const { sourceId, scope, purpose } = work;
+  await lockAdmission(tx, sourceId, scope);
+  await shareRole(tx, owner.role);
+  await shareApproval(tx, sourceId);
+  await tx`
+    SELECT 1 FROM conditions.source_poll_attempt
+     WHERE source = ${sourceId} AND scope = ${scope} AND outcome = 'running'
+     ORDER BY id FOR UPDATE`;
+  if (!(await roleIsHeld(tx, owner))) return { refused: { reason: "not_owner" } };
+  const grounds = await work.grounds();
+  if ("reason" in grounds) return { refused: grounds };
+  const { epoch, generation } = grounds;
+
   const running = await tx<{ id: string; authorized: boolean }[]>`
     SELECT a.id, ${tx.unsafe(ATTEMPT_AUTHORIZED)} AS authorized
       FROM conditions.source_poll_attempt a
      WHERE a.source = ${sourceId} AND a.scope = ${scope} AND a.outcome = 'running'
-     ORDER BY a.id FOR UPDATE`;
+     ORDER BY a.id`;
   const known = ended.get(scopeKey(work));
   const alive = running.filter((a) => a.authorized && !known?.has(Number(a.id)));
   if (alive.length > 0) return { refused: { reason: "busy" } };
@@ -255,18 +281,32 @@ async function open(
     tx,
     running.map((a) => Number(a.id)),
   );
+  // What was reserved before the clock was set back counts from now on, for as long as it was.
+  await tx`
+    UPDATE conditions.dispatch_reservation d SET
+      reserved_at = d.reserved_at - r.ahead, settled_at = d.settled_at - r.ahead,
+      clear_at = d.clear_at - r.ahead
+      FROM (SELECT id, GREATEST(reserved_at, settled_at) - clock_timestamp() AS ahead
+              FROM conditions.dispatch_reservation WHERE source_id = ${sourceId}) r
+     WHERE d.id = r.id AND r.ahead > interval '0'`;
   // Only now, with the earlier attempts closed, can no further request of theirs be reserved.
   const over = [...(settled.get(sourceId) ?? [])];
+  // A request under way concerns its own scope, unless the source moved on since. The
+  // pace its publisher set is one for the whole source, and kept by whoever sent it itself.
   const [outstanding] = await tx<{ wait_ms: number | null }[]>`
     SELECT extract(epoch FROM max(clear_at) - clock_timestamp())::float8 * 1000 AS wait_ms
       FROM conditions.dispatch_reservation
      WHERE source_id = ${sourceId} AND clear_at > clock_timestamp()
-       AND NOT (settled_at IS NULL AND id = ANY(${over}::bigint[]))
-       AND (settled_at IS NULL OR role <> ${owner.role} OR incarnation <> ${owner.incarnation})
-       AND (scope = ${scope} OR role <> ${owner.role} OR generation <> ${generation})`;
+       AND CASE WHEN settled_at IS NULL
+             THEN id <> ALL(${over}::bigint[])
+              AND (scope = ${scope} OR role <> ${owner.role} OR generation <> ${generation})
+             ELSE role <> ${owner.role} OR incarnation <> ${owner.incarnation} END`;
   if (outstanding?.wait_ms != null) {
     return { refused: { reason: "outstanding", waitMs: Math.max(0, outstanding.wait_ms) } };
   }
+  const { hosts, publisher } = work;
+  const pauseMs = await pauseOfWork(tx, { hosts, accounts: publisher.accounts });
+  if (pauseMs > 0) return { refused: { reason: "paused", waitMs: pauseMs } };
   await tx`
     DELETE FROM conditions.dispatch_reservation
      WHERE source_id = ${sourceId}
@@ -292,6 +332,7 @@ async function open(
       incarnation: owner.incarnation,
       approvalEpoch: epoch,
       generation,
+      publisher,
     },
   };
 }
@@ -373,46 +414,51 @@ export const NOTHING_PUBLISHED: Omit<AttemptTerminal, "outcome" | "error" | "dur
 };
 
 /**
- * The last statement of every transaction that changes something on behalf of
- * admitted work: commits it only while the exact attempt runs and its lease,
- * approval, assignment and generation are the ones it was admitted under, and
- * throws {@link WorkSuperseded}, rolling all of it back, once one is not. With
- * `terminal` it closes the attempt in the same step, so no attempt ends twice;
- * without, the work goes on after this commit.
- *
- * Lock order: the source's writer lock and its rows, then, here, the lease, the
- * approval and the attempt. A takeover or a denial that commits first is seen;
- * one that comes later waits for this commit alone, never for the writes before
- * it.
+ * Holds everything `permit` rests on until the transaction ends, in the order of
+ * `lock-order.ts`, and only then asks whether it still stands: its attempt runs,
+ * and the lease, the approval and the restrictions are those it was admitted
+ * under. Throws {@link WorkSuperseded}, naming what ended, once one is not.
+ */
+export async function holdPermit(
+  tx: postgres.TransactionSql,
+  permit: WorkPermit,
+  mode: "share" | "update",
+): Promise<void> {
+  if (permit.purpose === "operator") {
+    await tx`SELECT 1 FROM conditions.source WHERE id = ${permit.sourceId} FOR SHARE`;
+  }
+  await shareRole(tx, permit.role);
+  await shareApproval(tx, permit.sourceId);
+  await tx`
+    SELECT 1 FROM conditions.source_poll_attempt WHERE id = ${permit.attemptId}
+     ${mode === "update" ? tx`FOR UPDATE` : tx`FOR SHARE`}`;
+  const [stands] = await tx<{ held: boolean; permitted: boolean; running: boolean }[]>`
+    SELECT ${tx.unsafe(ATTEMPT_ROLE_HELD)} AS held, ${tx.unsafe(ATTEMPT_PERMITTED)} AS permitted,
+           a.outcome = 'running' AS running
+      FROM conditions.source_poll_attempt a
+     WHERE a.id = ${permit.attemptId} AND a.source = ${permit.sourceId}`;
+  if (stands?.held === false) {
+    throw new WorkSuperseded(permit, "its owner no longer holds the role");
+  }
+  if (stands?.permitted === false) throw new WorkSuperseded(permit, "its approval changed");
+  if (stands?.running !== true) throw new WorkSuperseded(permit, "it was closed");
+}
+
+/**
+ * What ends every transaction that changes something on behalf of admitted
+ * work: commits it only while `permit` stands ({@link holdPermit}), and rolls all
+ * of it back once it does not. With `terminal` it closes the attempt in the same
+ * step, so no attempt ends twice; without, the work goes on after this commit. A
+ * takeover or a denial that commits first is seen; one that comes later waits for
+ * this commit alone, never for the writes before it.
  */
 export async function guardEffects(
   tx: postgres.TransactionSql,
   permit: WorkPermit,
   terminal?: AttemptTerminal,
 ): Promise<void> {
-  const lease = await tx`
-    SELECT 1 FROM conditions.ingest_role_lease
-     WHERE role = ${permit.role} AND incarnation = ${permit.incarnation}
-       AND released_at IS NULL AND expires_at > clock_timestamp()
-       FOR SHARE`;
-  if (lease.length === 0) throw new WorkSuperseded(permit, "its owner no longer holds the role");
-  if (permit.approvalEpoch !== null) {
-    const approval = await tx`
-      SELECT 1 FROM conditions.source_approval
-       WHERE source_id = ${permit.sourceId} AND review IS NOT NULL AND blocked IS NULL
-         AND epoch = ${permit.approvalEpoch} AND generation = ${permit.generation}
-         AND (${permit.purpose === "baseline"} OR delegated = (${permit.role} = 'heavy'))
-         FOR SHARE`;
-    if (approval.length === 0) throw new WorkSuperseded(permit, "its approval changed");
-  }
-  if (terminal === undefined) {
-    const running = await tx`
-      SELECT 1 FROM conditions.source_poll_attempt
-       WHERE id = ${permit.attemptId} AND source = ${permit.sourceId} AND outcome = 'running'
-         FOR SHARE`;
-    if (running.length === 0) throw new WorkSuperseded(permit, "it was closed");
-    return;
-  }
+  await holdPermit(tx, permit, terminal === undefined ? "share" : "update");
+  if (terminal === undefined) return;
   const { partitions: p, payloadHashes } = terminal;
   const { requests, receivedBytes, unmeasured, walFrom } = spentBy(permit);
   const closed = await tx`
@@ -432,17 +478,18 @@ export async function guardEffects(
 }
 
 /**
- * The last statement of a transaction the process runs for its role alone:
- * maintenance, or a fact about a feed it did not poll. Commits it only while the
- * role is held.
+ * What ends a transaction the process runs for its role alone: maintenance, or
+ * a fact about a feed it did not poll. Commits it only while the role is held.
+ * `now` is where the lease is asked for as it stands; a transaction that reads
+ * one snapshot throughout would see it as it was when that was taken.
  */
-export async function guardRole(tx: postgres.TransactionSql, owner: RoleOwner): Promise<void> {
-  const lease = await tx`
-    SELECT 1 FROM conditions.ingest_role_lease
-     WHERE role = ${owner.role} AND incarnation = ${owner.incarnation} AND holder = ${owner.holder}
-       AND released_at IS NULL AND expires_at > clock_timestamp()
-       FOR SHARE`;
-  if (lease.length === 0) {
+export async function guardRole(
+  tx: postgres.TransactionSql,
+  owner: RoleOwner,
+  now: postgres.Sql | postgres.TransactionSql = tx,
+): Promise<void> {
+  await shareRole(tx, owner.role);
+  if (!(await roleIsHeld(now, owner))) {
     throw new WorkSuperseded(
       { sourceId: owner.role, attemptId: owner.incarnation },
       "the process no longer holds the role",

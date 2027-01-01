@@ -1,4 +1,10 @@
-export { ATTEMPT_AUTHORIZED } from "./attempt-authority.js";
+export {
+  ATTEMPT_AUTHORIZED,
+  ATTEMPT_PERMITTED,
+  ATTEMPT_ROLE_HELD,
+  endDirectWork,
+  endManualWork,
+} from "./attempt-authority.js";
 export {
   type ColumnSpec,
   DEFAULT_WRITE_BATCH_SIZE,

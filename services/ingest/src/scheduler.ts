@@ -16,6 +16,7 @@ import { decodeRoom, heldPoll } from "./capacity/held-polls.js";
 import type { CredentialSource } from "./credentials/source.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedOffsetSec, SPEED_REFRESH_MINUTES } from "./feed-cron.js";
+import { urlHost } from "./feed-host.js";
 import { type FeedJob, type FeedMemory, scheduleFeed } from "./feed-job.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import { createBindingDrain } from "./feed-poll.js";
@@ -79,24 +80,6 @@ export type CatchUpStatus = Pick<
 >;
 
 const UNRESOLVED_HOST_GROUP = "";
-
-function urlHost(raw: string): string | undefined {
-  try {
-    const { protocol, hostname } = new URL(raw);
-    if ((protocol !== "http:" && protocol !== "https:") || !hostname) return undefined;
-    if (hostname.includes("{") || hostname.includes("}") || hostname.includes("$")) {
-      return undefined;
-    }
-    return hostname.toLowerCase();
-  } catch {
-    const match = /^https?:\/\/([^/?#:]+)(?::\d+)?(?:[/?#]|$)/i.exec(raw);
-    const host = match?.[1];
-    if (!host || host.includes("{") || host.includes("}") || host.includes("$")) {
-      return undefined;
-    }
-    return host.toLowerCase();
-  }
-}
 
 /**
  * Extracts the lowercase hostname a feed polls from its configured endpoints,

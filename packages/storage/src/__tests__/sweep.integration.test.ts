@@ -165,11 +165,14 @@ describe("sweepRecords", () => {
       INSERT INTO conditions.ingest_role_lease
         (role, incarnation, holder, compatibility, acquired_at, expires_at)
       VALUES ('primary', 1, 'test', 'test', now(), now() + interval '1 hour')`;
+    await sql`
+      INSERT INTO conditions.source_approval (source_id, review, reviewed, execution, schedule)
+      VALUES ('nl-ndw-events', 'test', '{}', 'test', 'test')`;
     // A first publish that has been writing since 10:30.
     const [attempt] = await sql<{ id: string }[]>`
       INSERT INTO conditions.source_poll_attempt
-        (source, attempted_at, outcome, network_validated, role, incarnation)
-      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false, 'primary', 1)
+        (source, attempted_at, outcome, network_validated, role, incarnation, approval_epoch)
+      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false, 'primary', 1, 0)
       RETURNING id`;
     expect(await sweep(LATER)).toMatchObject({ orphaned: 0 });
     expect(await state("oc:situation:nl-ndw-events:publishing")).toMatchObject({

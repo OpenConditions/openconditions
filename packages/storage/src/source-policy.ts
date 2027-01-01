@@ -1,6 +1,7 @@
 import { type SourceExit, withheldExits, withheldFrom } from "@openconditions/core";
 import type { PolicyTransition, StandingPolicy } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { endManualWork } from "./attempt-authority.js";
 import type { Sql } from "./bulk.js";
 
 /** A source's policy in force and when what it allows last changed. */
@@ -85,8 +86,9 @@ export async function applySourcePolicies(
       return { id, policy: stored, reason, changed, copies };
     })
     .sort((a, b) => (a.id < b.id ? -1 : 1));
-  const before = await tx<{ id: string; withheld: SourceExit[] }[]>`
-    SELECT id, withheld FROM conditions.source
+  const before = await tx<{ id: string; withheld: SourceExit[]; denied: string[] }[]>`
+    SELECT id, withheld, COALESCE(effective_policy -> 'denied', '[]') AS denied
+      FROM conditions.source
      WHERE id = ANY(${rows.map((r) => r.id)}::text[]) ORDER BY id FOR UPDATE`;
   await tx`
     UPDATE conditions.source s SET
@@ -102,6 +104,17 @@ export async function applySourcePolicies(
   const copied = new Set(before.filter((r) => !r.withheld.includes("copy")).map((r) => r.id));
   if ([...transitions].some(([id, step]) => step.tightened && copied.has(id))) {
     await tx`DELETE FROM conditions.archive_file`;
+  }
+  // What an operator runs on a source has no approval that could end with the use.
+  const restricted = before.filter(({ id, denied }) => {
+    const step = transitions.get(id);
+    return step?.tightened || step?.policy.denied.some((use) => !denied.includes(use));
+  });
+  if (restricted.length > 0) {
+    await endManualWork(
+      tx,
+      restricted.map(({ id }) => id),
+    );
   }
   await requestRawPurges(tx);
 }

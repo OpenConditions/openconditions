@@ -29,8 +29,9 @@ export type Job =
       name: `@${string}`;
     }
   | {
-      /** A command an operator runs, and the feed it asks for something. */
+      /** A command an operator runs on an instance, and the feed it asks for something. */
       command: string;
+      instanceId: string;
       feed: CatalogFeed;
     };
 
@@ -64,7 +65,7 @@ export async function runJob<T>(
   const at = new Date().toISOString();
   const admission = await admit(authority, (tx, owner, options) =>
     "command" in job
-      ? admitOperatorIn(tx, owner, { feed: job.feed, at }, options)
+      ? admitOperatorIn(tx, owner, { feed: job.feed, instanceId: job.instanceId, at }, options)
       : "feed" in job
         ? admitWorkIn(
             tx,
@@ -78,15 +79,12 @@ export async function runJob<T>(
     coreLog.warn(`[ingest] ${name}: not started (${admission.refused.reason})`);
     return undefined;
   }
-  const limits = "command" in job ? job.feed : undefined;
-  const budget = limits?.acquisitionLimits
-    ? acquisitionBudget(limits.acquisitionLimits, transport, authority.signal)
-    : undefined;
+  const limits = "command" in job ? job.feed.acquisitionLimits : undefined;
+  const budget = limits ? acquisitionBudget(limits, transport, authority.signal) : undefined;
   try {
     const end = await carryOut(deps, admission.permit, {
       name,
       ...(budget ? { ends: [budget.signal] } : {}),
-      perMinute: limits?.requestLimits?.perMinute,
       run: ({ gate, signal, commit }) => {
         const guarded = guardedFetch(budget?.fetch ?? transport, {
           ...guardOptionsFromEnv(),
