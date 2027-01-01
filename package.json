@@ -67,7 +67,6 @@
     "@commitlint/config-conventional": "^21.3.0",
     "@openconditions/contrib-client": "workspace:*",
     "@openconditions/core": "workspace:*",
-    "@openconditions/datex2": "workspace:*",
     "@openconditions/federation": "workspace:*",
     "@openconditions/importer-contract": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",

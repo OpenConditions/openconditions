@@ -210,9 +210,6 @@ importers:
       '@openconditions/core':
         specifier: workspace:*
         version: link:packages/core
-      '@openconditions/datex2':
-        specifier: workspace:*
-        version: link:packages/datex2
       '@openconditions/federation':
         specifier: workspace:*
         version: link:packages/federation
