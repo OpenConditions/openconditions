@@ -3,8 +3,8 @@ import { slotKey } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { InstanceRevision } from "@openconditions/storage";
 import { executionDigest, scheduleKey } from "../acquisition/execution.js";
-import { type AcquisitionPlan, planAcquisition } from "../acquisition/plan.js";
-import { type Approval, policiesOf } from "../acquisition/stored.js";
+import { type AcquisitionPlan, currentPolicies, planAcquisition } from "../acquisition/plan.js";
+import type { Approval } from "../acquisition/stored.js";
 import type { FeedProblem, RoleReport } from "../authority/lease.js";
 import type { Capacity } from "../capacity/limits.js";
 import { slotOf } from "../domains.js";
@@ -110,7 +110,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
   const plan = planAcquisition(
     { ...selection, workerFeeds: delegatedOf(stored.approvals) },
     approvals,
-    policiesOf(stored),
+    currentPolicies(selection.catalog, stored),
   );
 
   const problems: Record<string, FeedProblem> = {};

@@ -220,6 +220,38 @@ describe("a use withdrawn by the catalogue", () => {
 });
 
 describe("a denial", () => {
+  it("keeps a disabled child withheld through rollback without changing another feed", async () => {
+    const parent = "us-wzdx-events";
+    const child = catalog.feeds.find(
+      (f) => f.parentSourceId === parent && f.permissions.display === "yes",
+    )!;
+    const selected = { [child.id]: {}, [OTHER]: {} };
+    await start(selected);
+    const other = (await readApprovals(sql)).get(OTHER);
+    expect(other?.review).toEqual(expect.any(String));
+    expect((await deny("--use", "display", parent)).code).toBe(0);
+    const disabled = {
+      ...catalog,
+      feeds: catalog.feeds.filter(({ id }) => id !== child.id),
+      disabled: [
+        ...catalog.disabled,
+        { ...child, disabled: { reason: "withdrawn", since: "2026-12-30" } },
+      ],
+    };
+    const repair = { ...selected, [child.id]: { retained: true as const } };
+    const paused = await start(repair, disabled);
+    expect(paused.decisions.get(child.id)).toMatchObject({ state: "disabled" });
+    expect((await readState(sql)).policies.get(child.id)?.withheld).toContain("read");
+    const rollback = await start(selected);
+    expect(rollback.decisions.get(child.id)).toMatchObject({
+      state: "review_required",
+      held: { uses: ["display"] },
+    });
+    expect((await readApprovals(sql)).get(child.id)?.review).toBeNull();
+    expect((await start(repair)).decisions.get(child.id)?.state).toBe("approved");
+    expect((await readApprovals(sql)).get(OTHER)).toEqual(other);
+  });
+
   it("withdraws a feed and its children over a database no process serves", async () => {
     const first = await reviewed();
     await published();
