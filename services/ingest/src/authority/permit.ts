@@ -5,7 +5,7 @@ import type postgres from "postgres";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import { feedAccounts } from "../credentials/requirements.js";
 import { dataHosts } from "../feed-host.js";
-import { type RoleOwner, roleIsHeld } from "./lease.js";
+import { type RoleOwner, roleIsHeld, type WorkAuthority } from "./lease.js";
 import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
 import { pauseOfWork } from "./pause.js";
 import { spentBy } from "./spent.js";
@@ -413,11 +413,21 @@ export const NOTHING_PUBLISHED: Omit<AttemptTerminal, "outcome" | "error" | "dur
   payloadHashes: null,
 };
 
+/** Under whose hold of the role each piece of work that is being carried out runs. */
+const carriedBy = new WeakMap<WorkPermit, Pick<WorkAuthority, "assured">>();
+
+/** Has every check of `permit` from now on ask the process that carries it out as well. */
+export function carriedUnder(permit: WorkPermit, authority: Pick<WorkAuthority, "assured">): void {
+  carriedBy.set(permit, authority);
+}
+
 /**
  * Holds everything `permit` rests on until the transaction ends, in the order of
  * `lock-order.ts`, and only then asks whether it still stands: its attempt runs,
  * and the lease, the approval and the restrictions are those it was admitted
- * under. Throws {@link WorkSuperseded}, naming what ended, once one is not.
+ * under. Throws {@link WorkSuperseded}, naming what ended, once one is not. The
+ * lease has to stand by the process's own clock too: a lapse nobody saw looks undone
+ * once the database's clock is set back, and that one never goes back.
  */
 export async function holdPermit(
   tx: postgres.TransactionSql,
@@ -439,6 +449,9 @@ export async function holdPermit(
      WHERE a.id = ${permit.attemptId} AND a.source = ${permit.sourceId}`;
   if (stands?.held === false) {
     throw new WorkSuperseded(permit, "its owner no longer holds the role");
+  }
+  if (carriedBy.get(permit)?.assured === false) {
+    throw new WorkSuperseded(permit, "its role is in doubt");
   }
   if (stands?.permitted === false) throw new WorkSuperseded(permit, "its approval changed");
   if (stands?.running !== true) throw new WorkSuperseded(permit, "it was closed");

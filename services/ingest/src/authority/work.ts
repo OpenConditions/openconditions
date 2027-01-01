@@ -9,6 +9,7 @@ import type { RoleOwner, WorkAuthority } from "./lease.js";
 import {
   type Admission,
   type AttemptTerminal,
+  carriedUnder,
   closeSuperseded,
   forgetEnded,
   guardEffects,
@@ -134,6 +135,7 @@ export async function carryOut<T>(
   plan: WorkPlan<T>,
 ): Promise<WorkEnd<T>> {
   const started = Date.now();
+  carriedUnder(permit, authority);
   const refused = new AbortController();
   const { gate, drained } = workGate(authority, permit);
   const signal = AbortSignal.any([refused.signal, authority.signal, ...(plan.ends ?? [])]);

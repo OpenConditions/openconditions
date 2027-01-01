@@ -24,13 +24,16 @@ export function underRole(
   const begin = async (...args: [Run] | [string, Run]) => {
     const [options, run] = args.length === 1 ? ["", args[0]] : args;
     if (/\bread only\b/i.test(options)) return sql.begin(options, run);
-    if (!authority.assured) {
+    const inDoubt = () => {
       const { role, incarnation } = authority.owner;
-      throw new WorkSuperseded({ sourceId: role, attemptId: incarnation }, "its role is in doubt");
-    }
+      return new WorkSuperseded({ sourceId: role, attemptId: incarnation }, "its role is in doubt");
+    };
+    if (!authority.assured) throw inDoubt();
     const write = async (tx: postgres.TransactionSql) => {
       const result = await run(tx);
       await guardRole(tx, authority.owner, ONE_SNAPSHOT.test(options) ? authority.store : tx);
+      // Lost by this process's own clock, it stays lost whatever the database's says later.
+      if (!authority.assured) throw inDoubt();
       return result;
     };
     return knownCommit(sql, write, { options: `read write ${options}`.trim() });
