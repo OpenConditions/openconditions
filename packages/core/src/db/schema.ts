@@ -262,6 +262,11 @@ export const sensorBaseline = conditionsSchema.table(
     source: text("source").notNull(),
     dowBucket: smallint("dow_bucket").notNull(),
     todBucket: smallint("tod_bucket").notNull(),
+    /** The site used for training or an OSM lookup, including its last move. */
+    locationHash: text("location_hash"),
+    locationChangedAt: timestamp("location_changed_at", { withTimezone: true }),
+    /** When too few of the training samples remain in the window. */
+    validUntil: timestamp("valid_until", { withTimezone: true }),
     freeFlowKph: doublePrecision("free_flow_kph").notNull(),
     method: text("method").notNull(),
     contributorReceiptIds: text("contributor_receipt_ids").array(),
@@ -590,6 +595,8 @@ export const segmentSpeed = conditionsSchema.table(
     /** Exact captured permission IDs; null means missing evidence and is never public. */
     permissionLicenses: text("permission_licenses").array(),
     observedAt: timestamp("observed_at", { withTimezone: true }),
+    /** Earliest deadline of the inputs on this interval. No deadline means no publication. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
   (t) => [
     check(
@@ -619,7 +626,7 @@ export const segmentSpeedPublication = conditionsSchema.table(
   {
     singleton: boolean("singleton").primaryKey().default(true),
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
-    /** The road graph the travel times were derived on; null without one in use. */
+    /** The road graph the speeds were derived on; null without one in use. */
     graphGeneration: text("graph_generation"),
     /** Whether `travel_time_speed` is of this refresh. If not, none of its rows may be served. */
     travelTimesReady: boolean("travel_times_ready").notNull(),

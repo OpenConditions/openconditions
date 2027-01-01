@@ -121,7 +121,11 @@ describe("a restored database", () => {
   });
 
   it("serves no measured speed by its tile function while it is held", async () => {
-    await db.sql`INSERT INTO conditions.segment_speed_publication (published_at, travel_times_ready) VALUES (now(), true)`;
+    await db.sql`INSERT INTO conditions.road_graph_state
+      (generation, regions, highway_classes, pbf_provenance, imported_at, activated_at)
+      VALUES ('current','[]','[]','[]',now(),now())`;
+    await db.sql`INSERT INTO conditions.segment_speed_publication (published_at, travel_times_ready, graph_generation)
+      VALUES (now(), true, 'current')`;
     const current = async ({ sql }: TestDatabase) =>
       (await sql<{ now: boolean }[]>`SELECT conditions.segment_speeds_current() AS now`)[0]?.now;
     expect(await current(db)).toBe(true);

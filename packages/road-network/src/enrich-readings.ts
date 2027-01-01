@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { type DirectionRef, subjectKey } from "@openconditions/model";
 import { congestionDrafts, congestionIdOf, type ReadingSource } from "./congestion.js";
 import {
@@ -57,6 +58,8 @@ export function enrichReadings(
     const key = subjectKey(o as Parameters<typeof subjectKey>[0]);
     const baseline = baselines.get(key);
     if (stated.has(key) || baseline === undefined || !(baseline.freeFlowKph > 0)) return o;
+    if (baseline.location !== undefined && !isDeepStrictEqual(baseline.location, o["location"]))
+      return o;
     const ratio = result.value / baseline.freeFlowKph;
     const los = losFromSpeedRatio(ratio);
     changed = true;

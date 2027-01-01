@@ -87,9 +87,11 @@ If `fresh` exceeds `matched`, start with the largest count in `unmatched`.
 - For `ambiguous`, `direction`, `road_reference` or `carriageway`, compare the [site and road](#why-a-site-can-have-a-speed-but-no-segment).
 - For `no_nearby_road`, check graph coverage. For `geometry`, check for unusable coordinates or a link too short to establish a heading. For `no_continuous_path`, look for gaps along the link. A `search_limit` means the matcher found too many candidate roads or paths to verify a unique match.
 
-If every speed is missing at once, the speed refresh has stopped. The map and the router are given no speed once the last completed refresh is 15 minutes old. Check the primary ingest log for `segment-speed refresh failed`.
+If every speed is missing at once, check the active road graph and the primary ingest log for `segment-speed refresh failed`. Speeds disappear if the graph is still building, the refresh used a different graph or the last completed refresh is at least 15 minutes old. Individual speeds can expire earlier when an input expires.
 
-For a router that requests `/segments/speed.csv?coverage=1`, the optional last column `speed_sites` identifies the source, refresh time in Unix milliseconds and station numbers. For example, `nl-ndw-flow:1767225600000:1;2` means two stations supplied this speed. Count each number once within that response only. The field stays empty without station evidence. The server omits the column if adding it would take the feed above 32 MiB.
+Request `/segments/speed.csv?coverage=1` to see when each speed expires. Stop using each measured or derived speed by `valid_until_ms`, a Unix timestamp in milliseconds. The last column `speed_sites` identifies the source, refresh time in Unix milliseconds and station numbers. For example, `nl-ndw-flow:1767225600000:1;2` means two stations supplied this speed. Count each number once within that response only. The field stays empty without station evidence.
+
+The router accepts up to 32 MiB of speed CSV and 64 MiB of profile JSON, with at most 65,536 profiles. A clipped path can have at most 2,048 vertices and the speed CSV can contain at most 350,000 vertices in total. If the requested feed exceeds these limits or the profile reader's JSON structure limits, the server returns HTTP 503 with an error message. Treat this as a failed refresh. Keep observing the expiry times of any speeds you already have.
 
 Compare the same refresh and scope with the router's own counts. A short link may cover no complete routing edge.
 
@@ -101,7 +103,7 @@ Set `TRAVEL_TIME_ROUTING=true` on primary ingest, select a travel time feed such
 
 The Dutch travel time poll starts 62 seconds before each scheduled speed refresh. A poll that finishes late can miss that refresh. Check the feed's last successful poll and the `asOf` time of the speed counts if readings lag.
 
-Speeds from travel times follow measured speeds in `/segments/speed.csv`. The plain CSV keeps the same eight columns. With `?coverage=1`, a response containing travel times adds `valid_until_ms` before `speed_sites`. Stop using each derived speed by that Unix millisecond timestamp. A combined row expires with its first expiring part. The field is empty for measured links. Read the header on each response.
+Speeds from travel times follow measured speeds in `/segments/speed.csv`. The plain CSV keeps the same eight columns. With `?coverage=1`, the deadline for a combined row is the first expiry of any of its parts.
 
 To compare the same refresh with and without the Dutch travel times, remove the rows that name their feed.
 
@@ -160,7 +162,7 @@ To stop, unset the variable and restart. The rows leave the routing feed at once
 
 A speed of 40 km/h might be normal for a city street and a queue on a motorway. The service compares the current speed with a free-flow speed for the same site. It uses a publisher's reference speed first, then an estimate from the site's own history, then a nearby OpenStreetMap speed limit if [fallback lookups](configuration.md#roads-and-crowd-reports) are enabled.
 
-The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. This gives one baseline per site. The separate weekly segment profiles describe typical speeds by local time.
+The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. A site needs at least 30 moving samples. When a site moves, the estimate excludes earlier hours and any hour that spans the move. The service stops using the estimate when the site changes location or fewer than 30 training samples remain in the window. The separate weekly segment profiles describe typical speeds by local time.
 
 A publisher's declared traffic level takes precedence. Otherwise the ratio of measured to free-flow speed gives the level.
 

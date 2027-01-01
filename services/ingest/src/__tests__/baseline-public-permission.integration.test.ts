@@ -163,7 +163,9 @@ it("keeps incomplete derived history internal and falls back to an independently
   expect((await loadBaselineMap(sql, "native")).has(siteKey("native", "a"))).toBe(false);
   await sql`INSERT INTO conditions.sensor_baseline(subject_key,source,dow_bucket,tod_bucket,free_flow_kph,method,sample_count,computed_at)
     VALUES (${siteKey("native", "a")},'native',-1,-1,100,'osm_maxspeed',0,now())`;
-  expect((await loadBaselineMap(sql, "native")).get(siteKey("native", "a"))).toEqual({
+  await sql`UPDATE conditions.sensor_baseline b SET location_hash=md5((l.template->'location')::text)
+    FROM conditions.observation_latest l WHERE b.subject_key=l.subject_key AND b.method='osm_maxspeed'`;
+  expect((await loadBaselineMap(sql, "native")).get(siteKey("native", "a"))).toMatchObject({
     freeFlowKph: 100,
     method: "osm_maxspeed",
   });

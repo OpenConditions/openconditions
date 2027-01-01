@@ -31,17 +31,27 @@ export async function loadBaselineMap(
       subject_key: string;
       free_flow_kph: number;
       method: FlowBaseline["method"];
+      location: unknown;
       provenances:
         | { sourceId: string; attribution: Attribution; upstream?: MergedSource["upstream"] }[]
         | null;
     }[]
   >`
-    SELECT DISTINCT ON (subject_key) subject_key, free_flow_kph, method,
+    SELECT DISTINCT ON (subject_key) subject_key, free_flow_kph, method, site.location,
       (SELECT jsonb_agg(r.provenance) FROM unnest(b.contributor_receipt_ids) ids
         JOIN conditions.contributor_receipt r ON r.id=ids AND r.version=${CONTRIBUTOR_RECEIPT_VERSION}) AS provenances
     FROM conditions.sensor_baseline b
+    LEFT JOIN LATERAL (
+      SELECT min((l.template->'location')::text)::jsonb AS location
+        FROM conditions.observation_latest l
+       WHERE b.method <> 'native' AND l.subject_key=b.subject_key AND l.source_id=b.source
+         AND l.property='traffic.speed' AND l.component_key IS NULL
+      HAVING bool_and((md5((l.template->'location')::text)=b.location_hash) IS TRUE)
+         AND max(l.location_changed_at) IS NOT DISTINCT FROM b.location_changed_at
+    ) site ON true
     WHERE source = ${source} AND dow_bucket = -1 AND tod_bucket = -1
-      AND (method <> 'derived' OR (lineage_complete
+      AND (method = 'native' OR site.location IS NOT NULL)
+      AND (method <> 'derived' OR (valid_until > now() AND lineage_complete
         AND conditions.flow_public_licenses(permission_licenses)
         AND conditions.flow_receipt_permissions(contributor_receipt_ids,lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) IS NOT NULL
         AND contributing = ARRAY[b.source]
@@ -69,6 +79,7 @@ export async function loadBaselineMap(
         {
           freeFlowKph: r.free_flow_kph,
           method: r.method,
+          ...(r.method === "native" ? {} : { location: r.location }),
           ...(upstream?.length
             ? { upstream: [...new Map(upstream.map((u) => [JSON.stringify(u), u])).values()] }
             : {}),

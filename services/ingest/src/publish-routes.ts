@@ -19,7 +19,8 @@ import {
 } from "@openconditions/ingest-framework";
 import type { GrantState, RoutingRights } from "@openconditions/model";
 import {
-  flowToSegmentSpeedCsv,
+  RoutingExportLimit,
+  SegmentSpeedCsv,
   type SegmentSpeedCsvRow,
   type SegmentSpeedRow,
   segmentConditionsToExclusions,
@@ -32,7 +33,7 @@ import {
   readSourceStandings,
   type SourceStanding,
 } from "@openconditions/storage";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { AcquisitionPlan, FeedState, HeldUse } from "./acquisition/plan.js";
 import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
@@ -66,8 +67,9 @@ import {
   type TravelTimeCoverage,
   travelTimeRowsSql,
 } from "./pipeline/travel-time-speed.js";
-import { ReadAllowance, runner } from "./query-runner.js";
+import { AnswerTooLarge, ReadAllowance, runner } from "./query-runner.js";
 import { type PendingPurge, pendingPurges } from "./raw/purge.js";
+import { RoutingProfiles, type SegmentProfileGroup } from "./routing-profiles.js";
 
 type Sql = postgres.Sql;
 
@@ -201,22 +203,6 @@ function standingsOf(sql: Sql, rows: readonly SegmentConditionRow[]) {
   return ids.length === 0 ? new Map<string, SourceStanding>() : readSourceStandings(sql, ids);
 }
 
-/** Weekly buckets on the same stretch with identical rights and contributors. */
-type SegmentProfileGroup = {
-  fromFraction: number;
-  toFraction: number;
-  geometry: [number, number][] | null;
-  segmentId: string;
-  wayId: string | number;
-  dir: string;
-  freeFlowKph: number | null;
-  hours: Record<string, number>;
-  nativeSources: string[];
-  contributors: Contributor[];
-  lineageComplete: boolean;
-  permissionLicenses: string[] | null;
-};
-
 /** Header selectors come from served captured inputs, never source catalogue labels. */
 function capturedPermissionHeader(
   inputs: readonly (readonly string[] | null | undefined)[],
@@ -232,55 +218,47 @@ function capturedPermissionHeader(
   return licenses.size ? [...licenses].sort().join(", ") : "unknown";
 }
 
-/** The largest speed feed a router accepts (OpenMapX's reader). */
-const SPEED_CSV_MAX_BYTES = 32 * 1024 * 1024;
-
 type RoutingSpeedRow = SegmentSpeedCsvRow & {
   permissionLicenses: string[] | null;
-  /** Derived from a travel time rather than measured. */
   derived?: boolean;
 };
 
-/**
- * The speed feed of `rows` and those of them it carries: measured speeds
- * first, as they were, then the ones derived from travel times. A router
- * refuses a feed above `maxBytes` whole, and the station column gives way
- * before that. Derived speeds that do not fit are left out first, so they
- * cost the measured ones neither.
- */
-export function routingSpeedCsv(
-  rows: RoutingSpeedRow[],
-  includeSites: boolean,
-  maxBytes = SPEED_CSV_MAX_BYTES,
-): { csv: string; served: RoutingSpeedRow[] } {
-  const render = (served: RoutingSpeedRow[], siteLimit: number) => ({
-    csv: flowToSegmentSpeedCsv(served, includeSites ? siteLimit : undefined),
-    served,
-  });
-  const derived = rows.filter((r) => r.derived);
-  if (derived.length === 0) return render(rows, maxBytes);
-  const measured = rows.filter((r) => !r.derived);
-  const all = render([...measured, ...derived], Number.POSITIVE_INFINITY);
-  return Buffer.byteLength(all.csv) > maxBytes ? render(measured, maxBytes) : all;
-}
-
-/** First/last local hour (inclusive) of Valhalla's `constrained` window --
- * `constrained` applies strictly 07:00-19:00 local, `freeflow` at night. */
-const DAYTIME_START_HOUR = 7;
-const DAYTIME_END_HOUR = 19;
-
-/** Median of a non-empty numeric array (average of the two middle values on
- * an even-length input). Caller guarantees non-empty. */
-function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  const upper = sorted[mid];
-  if (upper === undefined) return Number.NaN;
-  if (sorted.length % 2 === 0) {
-    const lower = sorted[mid - 1];
-    return lower === undefined ? upper : (lower + upper) / 2;
+/** Read bounded batches and send only after the entire scoped document fits.
+ * Exiting the loop early closes the cursor, including on an operator request. */
+async function sendRoutingDocument<T extends { permissionLicenses: string[] | null }>(
+  sql: Sql,
+  scope: Scope,
+  reply: FastifyReply,
+  query: string,
+  document: { add(row: T): void; finish(): string },
+  contentType: string,
+  privateFeed = false,
+) {
+  const allowance = scope === "operator" ? undefined : new ReadAllowance(readBytes());
+  const licenses = new Set<string>();
+  let body: string;
+  try {
+    for await (const batch of sql.unsafe<T[]>(query).cursor(128)) {
+      for (const row of batch) {
+        if (allowance && !allowance.take(row)) throw new AnswerTooLarge();
+        document.add(row);
+        if (!row.permissionLicenses?.length) licenses.add("unknown");
+        else for (const license of row.permissionLicenses) licenses.add(license);
+      }
+    }
+    body = document.finish();
+  } catch (error) {
+    if (!(error instanceof RoutingExportLimit)) throw error;
+    reply.header("Cache-Control", "private, no-store");
+    return reply.code(503).send({ error: error.message });
   }
-  return upper;
+  if (privateFeed) reply.header("Cache-Control", "private, no-store");
+  else mustRevalidate(reply);
+  reply.header(
+    "X-Data-License",
+    capturedPermissionHeader(licenses.size ? [[...licenses]] : [], licenses.size > 0),
+  );
+  return reply.type(contentType).send(body);
 }
 
 /** One row of the `GET /feeds/status` listing: feed metadata + its run status. */
@@ -717,7 +695,7 @@ export function registerPublishRoutes(
               COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL)) AS "fieldLineageComplete"
        FROM conditions.road_segment s
        LEFT JOIN conditions.segment_speed sp
-         ON sp.segment_id = s.segment_id AND (SELECT conditions.segment_speeds_current())
+         ON sp.segment_id = s.segment_id AND sp.expires_at > statement_timestamp() AND (SELECT conditions.segment_speeds_current())
          AND ${speedScopeClause(scopeOf(req))}
        CROSS JOIN LATERAL (
          SELECT CASE WHEN sp.segment_id IS NULL THEN s.geom
@@ -774,13 +752,17 @@ export function registerPublishRoutes(
     const includeSites = coverage === "1";
     const scope = scopeOf(req);
     const travelTimes = travelTimeRoutingFromEnv();
-    const rows = await dbOf(req).execute<RoutingSpeedRow[]>(
+    return sendRoutingDocument<RoutingSpeedRow>(
+      sql,
+      scope,
+      reply,
       `SELECT ${travelTimes ? "false AS derived," : ""} rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
               sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses",
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               ${
                 includeSites
-                  ? `sp.speed_sites::text[] AS "speedSites", (SELECT published_at FROM conditions.segment_speed_publication) AS "refreshedAt", NULL::timestamptz AS "validUntil",
+                  ? `sp.speed_sites::text[] AS "speedSites", p.published_at AS "refreshedAt",
+                 LEAST(sp.expires_at, p.published_at + interval '15 minutes') AS "validUntil",
                  sp.native_field_sources #>> '{speed,0}' AS "speedSource",`
                   : ""
               }
@@ -789,25 +771,15 @@ export function registerPublishRoutes(
               END AS shape
        FROM conditions.segment_speed sp
        JOIN conditions.road_segment rs USING (segment_id)
+       CROSS JOIN conditions.segment_speed_publication p
        WHERE sp.current_kph IS NOT NULL AND NOT sp.is_estimated
-         AND sp.from_fraction < sp.to_fraction AND (SELECT conditions.segment_speeds_current())
+         AND sp.from_fraction < sp.to_fraction AND sp.expires_at > statement_timestamp() AND (SELECT conditions.segment_speeds_current())
          AND ${speedScopeClause(scope)}
        ${travelTimes ? `UNION ALL ${travelTimeRowsSql(scope, includeSites)}` : ""}`,
+      new SegmentSpeedCsv(includeSites ? "deadlines" : "plain"),
+      "text/csv",
+      travelTimes,
     );
-    const { csv, served } = routingSpeedCsv(rows, includeSites);
-    if (served.length < rows.length)
-      app.log.warn("speed feed too large for a router: travel times left out");
-    reply.header("Content-Type", "text/csv");
-    if (travelTimes) reply.header("Cache-Control", "private, no-store");
-    else mustRevalidate(reply);
-    reply.header(
-      "X-Data-License",
-      capturedPermissionHeader(
-        served.map((r) => r.permissionLicenses),
-        served.length > 0,
-      ),
-    );
-    return reply.send(csv);
   });
 
   // Weekly speed-profile export for the OpenMapX predicted-traffic baker,
@@ -835,7 +807,13 @@ export function registerPublishRoutes(
     // The same acquisition often supplies an entire week. Group identical
     // evidence first so each receipt set is checked once per stretch, while a
     // single withheld bucket still disqualifies the whole public profile.
-    const rows = await dbOf(req).execute<SegmentProfileGroup[]>(
+    const [osm] = await sql<
+      { credits: Contributor[] }[]
+    >`SELECT conditions.flow_osm_credit() AS credits`;
+    return sendRoutingDocument<SegmentProfileGroup>(
+      sql,
+      scope,
+      reply,
       `WITH buckets AS (
          SELECT segment_id, from_fraction, to_fraction, contributing, permission_licenses,
                 contributor_receipt_ids, lineage_complete,
@@ -872,100 +850,9 @@ export function registerPublishRoutes(
        FROM profiles p JOIN conditions.road_segment rs USING (segment_id)
        WHERE p.allowed ${coverage === "1" ? "AND rs.free_flow_kph > 0 AND rs.free_flow_kph < 'Infinity'::float8" : ""}
        ORDER BY p.segment_id, p.from_fraction, p.to_fraction, p.part`,
+      new RoutingProfiles(osm?.credits ?? []),
+      "application/json",
     );
-
-    const byStretch = new Map<
-      string,
-      {
-        extent?: { from_fraction: number; to_fraction: number; geometry: [number, number][] };
-        wayId: string | number;
-        dir: string;
-        freeFlowKph: number | null;
-        hourly: (number | null)[];
-        nativeSources: Set<string>;
-        contributors: Map<string, Contributor>;
-        lineageComplete: boolean;
-      }
-    >();
-    for (const row of rows) {
-      const key = `${row.segmentId}:${row.fromFraction}:${row.toFraction}`;
-      let entry = byStretch.get(key);
-      if (!entry) {
-        const partial = row.fromFraction !== 0 || row.toFraction !== 1;
-        if (partial && !row.geometry) continue;
-        entry = {
-          ...(row.geometry
-            ? {
-                extent: {
-                  from_fraction: row.fromFraction,
-                  to_fraction: row.toFraction,
-                  geometry: row.geometry,
-                },
-              }
-            : {}),
-          wayId: row.wayId,
-          dir: row.dir,
-          freeFlowKph: row.freeFlowKph,
-          hourly: new Array<number | null>(168).fill(null),
-          nativeSources: new Set(),
-          contributors: new Map(),
-          lineageComplete: true,
-        };
-        byStretch.set(key, entry);
-      }
-      for (const [hour, speed] of Object.entries(row.hours)) entry.hourly[Number(hour)] = speed;
-      for (const source of row.nativeSources) entry.nativeSources.add(source);
-      for (const credit of row.contributors) entry.contributors.set(JSON.stringify(credit), credit);
-      entry.lineageComplete &&= row.lineageComplete;
-    }
-
-    const [osm] = await sql`SELECT conditions.flow_osm_credit() AS credits`;
-    const segments = [...byStretch.values()].map(
-      ({
-        wayId,
-        dir,
-        extent,
-        freeFlowKph,
-        hourly,
-        nativeSources,
-        contributors,
-        lineageComplete,
-      }) => {
-        // Median of the daytime (07:00-19:00 local, inclusive) buckets only;
-        // Valhalla treats an absent/0 constrained speed as "don't set" and
-        // warns on predicted-without-freeflow/constrained, so this always
-        // falls back to free_flow_kph rather than omitting the field.
-        const daytime = hourly.filter(
-          (v, i): v is number =>
-            v != null && i % 24 >= DAYTIME_START_HOUR && i % 24 <= DAYTIME_END_HOUR,
-        );
-        const constrainedKph = daytime.length > 0 ? median(daytime) : freeFlowKph;
-        for (const credit of osm?.credits ?? []) contributors.set(JSON.stringify(credit), credit);
-        return {
-          way_id: String(wayId),
-          dir,
-          ...extent,
-          free_flow_kph: freeFlowKph,
-          constrained_kph: constrainedKph,
-          hourly,
-          lineage_version: 1,
-          native_sources: [...nativeSources].sort(),
-          contributors: [...contributors.values()],
-          lineage_complete: lineageComplete,
-        };
-      },
-    );
-
-    reply.header("Content-Type", "application/json");
-    mustRevalidate(reply);
-    reply.header(
-      "X-Data-License",
-      capturedPermissionHeader(
-        rows.map((r) => r.permissionLicenses),
-        rows.length > 0,
-      ),
-    );
-    return reply.send(segments);
   });
 
   // Routing feed of the BOUND effects in effect at `at` (default now), one row

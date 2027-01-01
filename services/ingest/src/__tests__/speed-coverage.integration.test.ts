@@ -131,7 +131,7 @@ it("counts a site once across ways, overlaps and lanes and separates selection, 
   expect(plain.body).not.toContain("speed_sites");
   expect(rich.body).not.toContain("long-private-id");
   const [header, ...rows] = rich.body.split("\n");
-  expect(header).toMatch(/shape,speed_sites$/);
+  expect(header).toMatch(/shape,valid_until_ms,speed_sites$/);
   expect(rows).toHaveLength(4);
   const tags = rows.map((row) => row.split(",").at(-1)!);
   const prefix = `${src}:${refreshed}:`;

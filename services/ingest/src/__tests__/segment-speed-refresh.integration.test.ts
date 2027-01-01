@@ -194,6 +194,64 @@ describe("a refresh of the segment speeds", () => {
     expect(await refresh(0)).toMatchObject({ measured: 2, estimated: 2, changed: 4 });
   };
 
+  it("expires an average and its estimate at the oldest input, even after a delayed refresh", async () => {
+    await read("open", -3, { a: { speed: 50, at: minute(-8) }, b: { speed: 70 } });
+    await bind("open", "a", "1:f");
+    await bind("open", "b", "1:f");
+    let calls = 0;
+    expect(await refreshSegmentSpeed(sql, () => minute(calls++ === 0 ? -3 : 1))).toMatchObject({
+      measured: 1,
+      estimated: 1,
+    });
+    const result = await published();
+    expect(result.speeds.map((s) => s.current_kph)).toEqual([60, 60]);
+    expect(result.routing.filter((line) => line.startsWith("1,"))).toEqual([]);
+    expect(result.detail.filter((line) => line.startsWith("1,"))).toEqual([]);
+    for (const surface of [result.map, result.operatorMap, result.tile])
+      expect(surface.join("")).not.toContain("current_kph");
+    expect(result.publication[0]?.published_at).toEqual(new Date(minute(1)));
+    expect(await refresh(8)).toMatchObject({ measured: 1, estimated: 1, changed: 2 });
+    expect((await published()).routing).toContain("1,f,70,100,heavy,0,1,");
+  });
+
+  it("keeps the first explicit deadline on each clipped interval and removes withdrawn stations", async () => {
+    await read("open", 0, { a: { speed: 50 }, b: { speed: 70 } });
+    await bind("open", "a", "1:f");
+    await bind("open", "b", "1:f", 0.25, 0.75);
+    await sql`UPDATE conditions.observation_latest SET expires_at=${minute(12)},
+      reading=jsonb_set(reading,'{validUntil}',to_jsonb(${minute(11)}::text))
+      WHERE subject_key=${siteKey("open", "a")}`;
+    await sql`UPDATE conditions.observation_latest SET expires_at=${minute(4)}
+      WHERE subject_key=${siteKey("open", "b")}`;
+    expect(await refresh(1)).toMatchObject({ measured: 3 });
+    const result = await published();
+    expect(result.routing.filter((line) => line.startsWith("1,"))).toHaveLength(2);
+    for (const surface of [result.detail, result.operator]) {
+      const links = surface.filter((line) => line.startsWith("1,"));
+      expect(links.map((line) => line.split(",")[8])).toEqual(
+        Array(2).fill(String(Date.parse(minute(11)))),
+      );
+    }
+    await sql`DELETE FROM conditions.observation_latest`;
+    expect(await refresh(2)).toMatchObject({ measured: 0, estimated: 0 });
+    expect((await published()).speeds).toEqual([]);
+  });
+
+  it("retires the speed when its winning declared traffic level expires first", async () => {
+    await read("open", 0, { a: { speed: 50 } });
+    await bind("open", "a", "1:f");
+    await read("stated", 0, { b: { los: "queuing" } });
+    await bind("stated", "b", "1:f");
+    await sql`UPDATE conditions.observation_latest SET expires_at=${minute(3)}
+      WHERE source_id='stated'`;
+    expect(await refresh(1)).toMatchObject({ measured: 1, estimated: 1 });
+    const result = await published();
+    expect(result.speeds[0]).toMatchObject({ los: "queuing", expires_at: new Date(minute(3)) });
+    expect(result.operator.filter((line) => line.startsWith("1,"))).toEqual([]);
+    await refresh(4);
+    expect((await published()).routing).toContain("1,f,50,100,heavy,0,1,");
+  });
+
   it("writes nothing when nothing changed, and is noted all the same", async () => {
     await seed();
     const before = await versions();
@@ -354,6 +412,31 @@ describe("travel times", () => {
     }
     expect(await refresh(2)).toMatchObject({ travelTimes: 1 });
     expect(await routed()).toHaveLength(1);
+  });
+
+  it("withholds measured and travel speeds together on a future clock or nonmatching graph", async () => {
+    await read("open", 0, { a: { speed: 50 } });
+    await bind("open", "a", "1:f");
+    const ways = async () => (await published()).routing.filter((line) => /^[15],/.test(line));
+    expect(await refresh(1)).toMatchObject({ measured: 1, travelTimes: 1 });
+    expect(await ways()).toHaveLength(2);
+    await sql`UPDATE conditions.segment_speed_publication SET published_at=now()+interval '1 minute'`;
+    expect(await ways()).toEqual([]);
+    await refresh(1);
+    await sql`UPDATE conditions.road_graph_state SET status='building'`;
+    const building = await published();
+    expect(building.operator.filter((line) => /^[15],/.test(line))).toEqual([]);
+    for (const surface of [building.map, building.tile])
+      expect(surface.join("")).not.toContain("current_kph");
+    await refresh(2);
+    await sql`UPDATE conditions.road_graph_state SET status='ready'`;
+    expect(await ways()).toEqual([]);
+    await refresh(2);
+    await activate("graph-2");
+    expect(await ways()).toEqual([]);
+    await bindTravelTimeRoutes(sql, () => minute(3));
+    await refresh(3);
+    expect(await ways()).toHaveLength(2);
   });
 
   it("wait for a refresh on the graph that replaced theirs", async () => {

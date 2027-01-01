@@ -76,8 +76,9 @@ const SERVED_TRAVEL_TIMES = `
     JOIN conditions.travel_time_binding b ON b.feature_id=f.id
       AND b.definition_hash=tt.definition_hash AND b.graph_generation=g.generation
       AND b.rules_version=${TRAVEL_TIME_RULES_VERSION} AND b.reason IS NULL
-    WHERE tt.expires_at > now() AND NOT conditions.source_is_received(l.source_id)
-      AND ${readingRejection("now()")} IS NULL`;
+    WHERE (SELECT conditions.segment_speeds_current())
+      AND tt.expires_at > statement_timestamp() AND NOT conditions.source_is_received(l.source_id)
+      AND ${readingRejection("statement_timestamp()")} IS NULL`;
 
 function travelTimeLos(speed: string, freeFlow: string): string {
   return `CASE WHEN ${freeFlow} IS NULL OR ${freeFlow} <= 0 THEN 'unknown'
@@ -100,7 +101,7 @@ export function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
   const chain = `PARTITION BY segment_id, contributing, observed_at, permission_licenses
         ORDER BY from_fraction`;
   return `(WITH eligible AS MATERIALIZED (
-      SELECT tt.*, p.published_at, LEAST(tt.expires_at,l.expires_at,l.effective_until + make_interval(mins => ${READING_LIFETIME_MIN})) AS deadline, rs.way_id, rs.dir, rs.length_m,
+      SELECT tt.*, p.published_at, LEAST(p.published_at + interval '15 minutes',tt.expires_at,l.expires_at,l.effective_until + make_interval(mins => ${READING_LIFETIME_MIN})) AS deadline, rs.way_id, rs.dir, rs.length_m,
         CASE WHEN tt.from_fraction > 0 OR tt.to_fraction < 1 THEN
           ST_LineSubstring(rs.geom, tt.from_fraction, tt.to_fraction) END AS path
       FROM conditions.travel_time_speed tt

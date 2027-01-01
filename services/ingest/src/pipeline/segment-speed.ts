@@ -2,6 +2,7 @@ import { CONTRIBUTOR_RECEIPT_VERSION, coreLog, withheldFrom } from "@openconditi
 import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
+  CLOCK_SKEW_SECONDS,
   READING_LIFETIME_MIN,
   snapshotSpeedCoverage,
   speedState,
@@ -28,6 +29,7 @@ const SAID_BY_BOTH = [
   "los",
   "source_tier",
   "observed_at",
+  "expires_at",
   "native_field_sources",
   "field_sources",
   "field_contributors",
@@ -38,7 +40,7 @@ const SAID_BY_BOTH = [
 export const SEGMENT_OBSERVATION: SpeedTable = {
   name: "conditions.segment_observation",
   key: ["segment_id", "from_fraction", "to_fraction", "source"],
-  columns: [...SAID_BY_BOTH, "confidence_score", "sample_count", "expires_at"],
+  columns: [...SAID_BY_BOTH, "confidence_score", "sample_count"],
 };
 
 export const SEGMENT_SPEED: SpeedTable = {
@@ -153,8 +155,7 @@ function coveredIntervals(sql: FuseSql) {
  * segment's `road_segment.free_flow_kph`; when neither is known (e.g. a
  * Trafikverket-style feed with no baseline, on a segment OSM never gave a
  * maxspeed) the ratio and LOS are left `NULL`/`'unknown'`. `expires_at` is
- * the freshest reading's time plus 15 minutes, so the fusion step can drop a
- * source that has gone stale.
+ * the first time any input to the interval stops qualifying.
  */
 export async function writeSensorObservations(
   sql: FuseSql,
@@ -188,8 +189,9 @@ export async function writeSensorObservations(
             SELECT permission.license FROM jsonb_array_elements(COALESCE(receipt.provenance->'upstream', '[]'::jsonb)) u
             CROSS JOIN LATERAL(VALUES(CASE WHEN u ? 'license' THEN COALESCE(u->>'license','') END),(CASE WHEN u ? 'source' THEN COALESCE(u #>> '{source,attribution,license}','') END)) permission(license)
             WHERE permission.license IS NOT NULL) END AS permission_licenses,
+        LEAST(l.expires_at, (l.reading->>'validUntil')::timestamptz) AS valid_until,
         CASE WHEN l.property = 'traffic.los'
-          THEN GREATEST(COALESCE(l.effective_until, l.effective_from), l.los_confirmed_at,
+          THEN GREATEST(${speedTime(sql)}, l.los_confirmed_at,
             CASE WHEN l.los_confirmed_at = st.last_publication_at THEN st.last_success_at END)
           ELSE LEAST(${speedTime(sql)}, ${at}::timestamptz) END AS at
       FROM locations ss
@@ -213,7 +215,9 @@ export async function writeSensorObservations(
     staged: sql`WITH fresh AS (
       SELECT * FROM raw
        WHERE derivable AND same_location AND (usable_speed OR (property='traffic.los'
-         AND at >= ${at}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})))
+         AND (valid_until IS NULL OR valid_until > ${at}::timestamptz)
+         AND at <= ${at}::timestamptz + make_interval(secs => ${CLOCK_SKEW_SECONDS})
+         AND at > ${at}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})))
     ), selected AS (
       SELECT fresh.*,
         max(free_flow) FILTER (WHERE property = 'traffic.speed') OVER (PARTITION BY subject_key, source_id) AS selected_free_flow,
@@ -226,6 +230,8 @@ export async function writeSensorObservations(
         max(value_num) FILTER (WHERE property = 'traffic.speed') AS speed,
         max(free_flow) FILTER (WHERE property = 'traffic.speed') AS free_flow,
         max(value_text) FILTER (WHERE property = 'traffic.los') AS los,
+        min(LEAST(valid_until, LEAST(at, ${at}::timestamptz) +
+          make_interval(mins => ${READING_LIFETIME_MIN}))) AS expires_at,
         -- A declared traffic level must not make a measured speed look newer.
         coalesce(max(at) FILTER (WHERE property='traffic.speed'), max(at)) AS observed_at,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(permission_licenses))) AS permission_licenses,
@@ -269,7 +275,7 @@ export async function writeSensorObservations(
         ELSE 'stationary'
       END AS los,
       0.9::float8 AS confidence_score, agg.sample_count::integer AS sample_count, agg.observed_at,
-      agg.observed_at + make_interval(mins => ${READING_LIFETIME_MIN}) AS expires_at,
+      agg.expires_at,
       conditions.flow_native_field_sources(agg.field_contributors, agg.source) AS native_field_sources,
       conditions.flow_field_sources(agg.field_contributors) AS field_sources, agg.field_contributors,
       agg.completeness AS field_lineage_complete, agg.permission_licenses
@@ -295,7 +301,7 @@ export async function writeSensorObservations(
         CASE WHEN avg(site.ff_kph) > 0 AND avg(site.speed) IS NOT NULL
           THEN avg(site.speed) / avg(site.ff_kph) END AS speed_ratio,
         max(site.worst) AS declared_rank,
-        count(*) AS sample_count,
+        count(*) AS sample_count, min(site.expires_at) AS expires_at,
         conditions.flow_permission_union(jsonb_agg(to_jsonb(site.permission_licenses))) AS permission_licenses,
         coalesce(max(site.observed_at) FILTER (WHERE site.speed IS NOT NULL), max(site.observed_at)) AS observed_at,
         bool_and(site.speed_complete) FILTER (WHERE site.speed IS NOT NULL) AS speed_complete,
@@ -380,7 +386,7 @@ export async function fuseSegmentSpeed(
     ),
     speed AS (
       SELECT DISTINCT ON (segment_id, lo, hi)
-        segment_id, lo, hi, source, speed_sites, current_kph, free_flow_kph, speed_ratio, los AS speed_los, source_tier, observed_at,
+        segment_id, lo, hi, source, speed_sites, current_kph, free_flow_kph, speed_ratio, los AS speed_los, source_tier, observed_at, expires_at,
         field_contributors, native_field_sources, field_lineage_complete
       FROM covered
       WHERE current_kph IS NOT NULL
@@ -399,7 +405,7 @@ export async function fuseSegmentSpeed(
       GROUP BY segment_id, lo, hi
     ),
     declared_lineage AS (
-      SELECT l.segment_id, l.lo, l.hi, conditions.flow_credit_union(jsonb_agg(l.field_contributors->'los')) AS credits,
+      SELECT l.segment_id, l.lo, l.hi, min(l.expires_at) AS expires_at, conditions.flow_credit_union(jsonb_agg(l.field_contributors->'los')) AS credits,
         jsonb_agg(DISTINCT l.source ORDER BY l.source) AS native_ids,
         bool_and(COALESCE((l.field_lineage_complete->>'los')::boolean, l.field_contributors ? 'los', false)) AS complete
       FROM covered l JOIN declared d USING (segment_id, lo, hi)
@@ -424,6 +430,7 @@ export async function fuseSegmentSpeed(
             WHERE o2.segment_id = segs.segment_id AND (o2.expires_at IS NULL OR o2.expires_at > ${nowIso}::timestamptz)
             ORDER BY source) AS contributing,
       false AS is_estimated, COALESCE(sp.observed_at, d.observed_at) AS observed_at,
+      LEAST(sp.expires_at, declared_lineage.expires_at) AS expires_at,
       lineage.native_fields AS native_field_sources, conditions.flow_field_sources(lineage.fields) AS field_sources,
       lineage.fields AS field_contributors, lineage.completeness AS field_lineage_complete,
       permissions.licenses AS permission_licenses
@@ -521,7 +528,7 @@ export async function propagateSegmentSpeed(
            WHEN m.current_kph / nb.free_flow_kph >= 0.15 THEN 'queuing'
            ELSE 'stationary' END AS los,
       'estimated'::text AS confidence, 'sensor'::text AS source_tier, m.contributing,
-      true AS is_estimated, m.observed_at,
+      true AS is_estimated, m.observed_at, m.expires_at,
       lineage.native_fields AS native_field_sources, conditions.flow_field_sources(lineage.fields) AS field_sources,
       lineage.fields AS field_contributors, lineage.completeness AS field_lineage_complete, m.permission_licenses
     FROM conditions.segment_speed m
@@ -659,18 +666,17 @@ export async function refreshSegmentSpeed(
         } catch (err) {
           coreLog.warn("[ingest] travel-time speeds unavailable:", err);
         }
-        await completeRefresh(tx, at, travelTimesReady);
         // Diagnostic failure must never prevent publication. The previous
         // snapshot retains its own timestamp if it cannot be replaced.
         try {
           await tx.savepoint(async (sp) => {
-            // Last operation before commit.
             await limitStatements(sp);
             await snapshotSpeedCoverage(sp, at);
           });
         } catch (err) {
           coreLog.warn("[ingest] speed coverage unavailable:", err);
         }
+        await completeRefresh(tx, now(), travelTimesReady);
         return {
           written,
           measured: fused.measured,

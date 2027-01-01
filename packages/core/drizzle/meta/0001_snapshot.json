@@ -1,6 +1,6 @@
 {
-  "id": "06d0beaa-cbce-4cb3-a0ae-3d24d1ab8ff7",
-  "prevId": "b1e815e3-10d8-491e-8a04-4b949d14f83f",
+  "id": "87ae036c-e467-42e8-a7bd-a333ed0743f2",
+  "prevId": "30878643-2c14-41d4-a0f5-fcc4d87ba4e1",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -9586,6 +9586,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -9688,6 +9694,24 @@
           "type": "smallint",
           "primaryKey": false,
           "notNull": true
+        },
+        "location_hash": {
+          "name": "location_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "location_changed_at": {
+          "name": "location_changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "valid_until": {
+          "name": "valid_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "free_flow_kph": {
           "name": "free_flow_kph",

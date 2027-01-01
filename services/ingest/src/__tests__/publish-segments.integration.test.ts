@@ -439,6 +439,7 @@ it("clips public geometry and routes partial links without promoting point count
   await sql`INSERT INTO conditions.segment_speed
     (segment_id,from_fraction,to_fraction,current_kph,los,confidence,is_estimated,permission_licenses)
     VALUES ('600:f',0,1,25,'queuing','estimated',true,ARRAY['CC0-1.0'])`;
+  await speedsOfNow(sql);
   await withApp(TOKEN, async (app) => {
     const scoped = await app.inject({ url: "/segments/speed.csv" });
     expect(scoped.body.split("\n")).toEqual(
@@ -482,4 +483,51 @@ it("clips public geometry and routes partial links without promoting point count
       ]),
     );
   });
+});
+
+it("refuses entire simultaneous exports when a clipped line exceeds the reader limit", async () => {
+  await sql`UPDATE conditions.road_segment SET geom=(
+    SELECT ST_SetSRID(ST_MakeLine(ST_Point(5.14+i/420000.0,52.14) ORDER BY i),4326)
+    FROM generate_series(0,4200) i) WHERE segment_id=${PROFILE_SEGMENT_ID}`;
+  await sql`INSERT INTO conditions.segment_profile
+    (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at,contributing,permission_licenses,contributor_receipt_ids,lineage_complete)
+    VALUES ('600:f',0.25,0.75,1,8,18,30,${NOW},ARRAY['test-source'],ARRAY['CC0-1.0'],ARRAY['test-profile-acquisition'],true)`;
+  await sql`INSERT INTO conditions.segment_speed
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses)
+    VALUES ('600:f',0.25,0.75,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0'])`;
+  // More than one cursor batch. An aborted export must release its connection,
+  // and a later successful export must include even the last batch.
+  await sql`INSERT INTO conditions.segment_speed
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses)
+    SELECT '800:f',i/130.0,(i+1)/130.0,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0']
+    FROM generate_series(0,129) i`;
+  await speedsOfNow(sql);
+  try {
+    await withApp(TOKEN, async (app) => {
+      const [speed, profiles, plain] = await Promise.all([
+        app.inject({
+          url: "/segments/speed.csv?coverage=1",
+          headers: { authorization: `Bearer ${TOKEN}` },
+        }),
+        app.inject("/segments/profiles.json?coverage=1"),
+        app.inject("/segments/profiles.json"),
+      ]);
+      for (const res of [speed, profiles]) {
+        expect(res.statusCode).toBe(503);
+        expect(res.headers["cache-control"]).toContain("no-store");
+        expect(res.json()).toEqual({ error: expect.stringMatching(/limit/) });
+      }
+      expect(plain.statusCode).toBe(200);
+      expect(plain.json().length).toBeGreaterThan(0);
+      await sql`UPDATE conditions.road_segment SET geom=ST_GeomFromText(${PROFILE_WKT},4326) WHERE segment_id=${PROFILE_SEGMENT_ID}`;
+      const retry = await app.inject("/segments/speed.csv");
+      expect(retry.statusCode).toBe(200);
+      expect(retry.body.split("\n").filter((line) => line.startsWith("800,"))).toHaveLength(130);
+      expect(retry.body).toContain("600,f,30,");
+    });
+  } finally {
+    await sql`UPDATE conditions.road_segment SET geom=ST_GeomFromText(${PROFILE_WKT},4326) WHERE segment_id=${PROFILE_SEGMENT_ID}`;
+    await sql`DELETE FROM conditions.segment_profile WHERE segment_id='600:f' AND from_fraction=0.25`;
+    await sql`DELETE FROM conditions.segment_speed WHERE (segment_id='600:f' AND from_fraction=0.25) OR segment_id='800:f'`;
+  }
 });

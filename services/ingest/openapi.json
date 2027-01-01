@@ -3398,11 +3398,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB.",
+              "description": "Request valid_until_ms and speed_sites. Each measured or derived speed expires at valid_until_ms in Unix milliseconds. The speed_sites field gives the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence.",
               "type": "string",
               "const": "1"
             },
-            "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB."
+            "description": "Request valid_until_ms and speed_sites. Each measured or derived speed expires at valid_until_ms in Unix milliseconds. The speed_sites field gives the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence."
           }
         ],
         "security": [
@@ -3429,6 +3429,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The complete speed CSV exceeds 32 MiB or the router geometry limits. No partial feed is served.",
             "content": {
               "application/json": {}
             }
@@ -3477,6 +3483,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The complete profiles JSON exceeds 64 MiB, 65,536 profiles or the router geometry or structure limits. No partial feed is served.",
             "content": {
               "application/json": {}
             }

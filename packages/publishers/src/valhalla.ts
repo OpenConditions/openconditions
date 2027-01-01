@@ -210,7 +210,7 @@ export interface SegmentSpeedCsvRow {
   speedSites?: string[] | null;
   speedSource?: string | null;
   refreshedAt?: Date;
-  /** Earliest expiry of the travel times behind this row. Empty for direct links. */
+  /** Earliest deadline of this interval and its publication. */
   validUntil?: Date | null;
   shape: [number, number][] | null;
   wayId: string | number;
@@ -220,43 +220,97 @@ export interface SegmentSpeedCsvRow {
   los: string;
 }
 
+/** No prefix of an over-budget routing document is a valid replacement. */
+export class RoutingExportLimit extends Error {}
+
+const SPEED_HEADER = "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape";
+const SPEED_CSV_MAX_BYTES = 32 * 1024 * 1024;
+
+/** Accumulate one complete CSV within the OpenMapX reader's byte and path limits. */
+export class SegmentSpeedCsv {
+  private readonly measured: string[];
+  private readonly derived: string[] = [];
+  private readonly stations = new Map<string, number>();
+  private pointsLeft = 350_000;
+
+  constructor(
+    private readonly columns: "plain" | "sites" | "deadlines",
+    private bytesLeft = SPEED_CSV_MAX_BYTES,
+  ) {
+    const suffix =
+      columns === "deadlines"
+        ? ",valid_until_ms,speed_sites"
+        : columns === "sites"
+          ? ",speed_sites"
+          : "";
+    const header = SPEED_HEADER + suffix;
+    this.charge(Buffer.byteLength(header));
+    this.measured = [header];
+  }
+
+  private charge(bytes: number) {
+    this.bytesLeft -= bytes;
+    if (this.bytesLeft < 0) throw new RoutingExportLimit("speed CSV exceeds the router byte limit");
+  }
+
+  add(row: SegmentSpeedCsvRow & { derived?: boolean }): void {
+    const { fromFraction: from, toFraction: to } = row;
+    let shape = "";
+    if (from !== 0 || to !== 1) {
+      const points = row.shape;
+      if (
+        !(0 <= from && from < to && to <= 1) ||
+        !points ||
+        points.length < 2 ||
+        points.length > 2048 ||
+        points.length > this.pointsLeft
+      )
+        throw new RoutingExportLimit("speed path is outside the router geometry limits");
+      this.pointsLeft -= points.length;
+      shape = points.map(([lon, lat]) => `${lon} ${lat}`).join(";");
+    }
+    const fields = [row.wayId, row.dir, row.currentKph, row.freeFlowKph, row.los, from, to, shape];
+    if (this.columns !== "plain") {
+      if (this.columns === "deadlines") fields.push(row.validUntil?.getTime() ?? "");
+      const { speedSource, speedSites, refreshedAt } = row;
+      let sites = "";
+      if (
+        speedSource &&
+        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(speedSource) &&
+        speedSites?.length &&
+        refreshedAt
+      ) {
+        const ordinals = speedSites.map((id) => {
+          const ordinal = this.stations.get(id) ?? this.stations.size + 1;
+          this.stations.set(id, ordinal);
+          return ordinal;
+        });
+        sites = `${speedSource}:${refreshedAt.getTime()}:${ordinals.join(";")}`;
+      }
+      fields.push(sites);
+    }
+    const line = fields.join(",");
+    this.charge(1 + Buffer.byteLength(line));
+    (row.derived ? this.derived : this.measured).push(line);
+  }
+
+  finish(): string {
+    return this.measured.concat(this.derived).join("\n");
+  }
+}
+
 /** Fractions follow travel order. A partial interval always includes its clipped path. */
 export function flowToSegmentSpeedCsv(
   rows: SegmentSpeedCsvRow[],
   coverageByteLimit?: number,
 ): string {
-  const header = "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape";
-  const coverage = coverageByteLimit !== undefined;
-  const deadlines = coverage && rows.some((row) => row.validUntil != null);
-  const lines = [coverage ? `${header}${deadlines ? ",valid_until_ms" : ""},speed_sites` : header];
-  const stations = new Map<string, number>();
-  const ordinal = (id: string) => {
-    const number = stations.get(id) ?? stations.size + 1;
-    stations.set(id, number);
-    return number;
-  };
-  for (const row of rows) {
-    const { fromFraction: from, toFraction: to } = row;
-    if (!(0 <= from && from < to && to <= 1)) continue;
-    const whole = from === 0 && to === 1;
-    if (!whole && (!row.shape || row.shape.length < 2)) continue;
-    const shape = whole ? "" : row.shape?.map(([lon, lat]) => `${lon} ${lat}`).join(";");
-    const fields = [row.wayId, row.dir, row.currentKph, row.freeFlowKph, row.los, from, to, shape];
-    if (coverage) {
-      if (deadlines) fields.push(row.validUntil?.getTime() ?? "");
-      const { speedSource, speedSites, refreshedAt } = row;
-      fields.push(
-        speedSource &&
-          /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(speedSource) &&
-          speedSites?.length &&
-          refreshedAt
-          ? `${speedSource}:${refreshedAt.getTime()}:${speedSites.map(ordinal).join(";")}`
-          : "",
-      );
-    }
-    lines.push(fields.join(","));
-  }
-  const csv = lines.join("\n");
-  // A diagnostic must never turn a valid feed into an oversize response.
-  return coverage && Buffer.byteLength(csv) > coverageByteLimit ? flowToSegmentSpeedCsv(rows) : csv;
+  const columns =
+    coverageByteLimit === undefined
+      ? "plain"
+      : rows.some((row) => row.validUntil != null)
+        ? "deadlines"
+        : "sites";
+  const csv = new SegmentSpeedCsv(columns, coverageByteLimit);
+  for (const row of rows) csv.add(row);
+  return csv.finish();
 }
