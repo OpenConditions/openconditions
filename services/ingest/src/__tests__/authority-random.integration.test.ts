@@ -48,7 +48,7 @@ vi.mock("../domains.js", async (importOriginal) => {
  */
 
 const env = (name: string, otherwise: number) => Number(process.env[name] ?? otherwise);
-const STEPS = env("AUTHORITY_STEPS", 250);
+const STEPS = env("AUTHORITY_STEPS", 600);
 const RUNS = env("AUTHORITY_RUNS", 3);
 const SEED = env("AUTHORITY_SEED", 20270101);
 
@@ -63,7 +63,13 @@ let proxies: { proxy: LossyProxy; store: postgres.Sql }[];
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 6 } });
   sql = db.sql;
-  await sql`CREATE TABLE conditions.job_probe (attempt bigint, at timestamptz DEFAULT clock_timestamp())`;
+  // Everything a job stored or was let send, as the database has it.
+  await sql.unsafe(`
+    CREATE TABLE conditions.job_probe (attempt bigint);
+    CREATE FUNCTION conditions.note_request() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      INSERT INTO conditions.job_probe VALUES (NEW.attempt_id); RETURN NULL; END $$;
+    CREATE TRIGGER note_request AFTER INSERT ON conditions.dispatch_reservation
+      FOR EACH ROW EXECUTE FUNCTION conditions.note_request()`);
   proxies = [];
   for (let i = 0; i < 3; i++) {
     const proxy = await lossyProxy(db.url);
@@ -83,6 +89,14 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
+/** How much each attempt stored and sent so far. */
+async function effectsSoFar(of: postgres.Sql | postgres.TransactionSql) {
+  const rows = await of<{ attempt: string; n: number }[]>`
+    SELECT attempt, count(*)::int AS n FROM conditions.job_probe GROUP BY attempt`;
+  return new Map(rows.map(({ attempt, n }) => [Number(attempt), n]));
+}
+type Effects = Awaited<ReturnType<typeof effectsSoFar>>;
+
 /** A small generator of its own, so that a seed means the same run everywhere. */
 function randomOf(seed: number) {
   let a = seed >>> 0;
@@ -99,6 +113,7 @@ function randomOf(seed: number) {
   };
 }
 
+// biome-ignore lint/suspicious/noTemplateCurlyInString: a catalogue's own placeholder.
 const KEY = "&key=${@shared.key}";
 const cells = (name: string, host: string, key = "") =>
   onDemandFeed(name, {
@@ -147,6 +162,10 @@ interface Job {
   work: Work;
   /** Its authority ended: it is never to do anything again. */
   dead?: string;
+  /** What it had stored and sent when that happened: nothing may be added, begun before or not. */
+  effects?: number;
+  /** It was admitted while its authority ended: which came first shows by the first thing it does. */
+  unsure: boolean;
   finish: (how: "done" | "failed") => void;
   ended: Promise<unknown>;
 }
@@ -161,10 +180,16 @@ class World {
   readonly sent: Sent[] = [];
   readonly pauses: { host: string; accounts: string[]; at: number; forMs: number }[] = [];
   readonly received = new Set<string>();
+  /** Whose authority ended so far, in order. */
+  readonly ends: ((job: Job) => boolean)[] = [];
+  /** Settles once what goes on beside the present act is over, and noted for what it ended. */
+  beside: Promise<unknown> = Promise.resolve();
   /** What went by on the database's clock, in milliseconds, never less for a step back. */
   passed = 0;
   /** What of that really went by, as every process's own clock has it. */
   lived = 0;
+  /** When the database's clock was last set back. */
+  setBack = Number.NEGATIVE_INFINITY;
   readonly since = performance.now();
   done = { commits: 0, requests: 0, admitted: 0, refused: 0, lost: 0 };
 
@@ -184,9 +209,26 @@ class World {
     this.log.push(`${this.log.length + 1}. ${what}`);
   }
 
-  /** Ends the authority of every open job that `of` says it concerns, for good. */
-  kill(why: string, of: (job: Job) => boolean): void {
-    for (const job of this.jobs) if (job.dead === undefined && of(job)) job.dead = why;
+  /**
+   * Ends the authority of every open job that `of` says it concerns, for good.
+   * `effects` is what was stored once that held, as the change itself saw it where it can.
+   */
+  kill(why: string, of: (job: Job) => boolean, effects: Effects): void {
+    this.ends.push(of);
+    for (const job of this.jobs) {
+      if (job.dead !== undefined || !of(job)) continue;
+      job.dead = why;
+      job.effects = effects.get(job.permit.attemptId) ?? 0;
+    }
+  }
+
+  /** Nothing was stored or sent by work whose authority had ended, also where it had begun before. */
+  async check(): Promise<void> {
+    const now = await effectsSoFar(sql);
+    for (const { permit, dead, effects } of this.jobs) {
+      if (effects === undefined || (now.get(permit.attemptId) ?? 0) === effects) continue;
+      this.fail(`attempt ${permit.attemptId} stored or sent something after ${dead}`);
+    }
   }
 
   /** Whether a process may still trust its lease, by its own clock: five seconds short of what it lasts. */
@@ -204,7 +246,9 @@ class World {
     });
     this.passed += Math.max(0, seconds) * 1000;
     if (!set) this.lived += seconds * 1000;
-    this.kill("its process had lost the role", ({ process }) => !this.trusts(process));
+    if (seconds < 0) this.setBack = this.now();
+    const effects = await effectsSoFar(sql);
+    this.kill("its process had lost the role", ({ process }) => !this.trusts(process), effects);
   }
 
   /** Whether the database has the lease of a process lapsed just now, though that one does not know. */
@@ -221,7 +265,8 @@ class World {
     const owner = await claimRole(store, { role, holder: name, compatibility: "c" });
     if (owner === undefined) return;
     this.say(`${name} takes the role`);
-    this.kill(`${name} took the role`, ({ process }) => process.role === role);
+    const effects = await effectsSoFar(sql);
+    this.kill(`${name} took the role`, ({ process }) => process.role === role, effects);
     const trusts = () => this.trusts(process);
     const process: Process = {
       name,
@@ -248,18 +293,21 @@ class World {
     const renewed = await renewRole(process.authority.store, process.owner, ADOPTED);
     this.say(`${process.name} ${renewed ? "renews" : "is too late to renew"}`);
     process.renewed = renewed ? this.lived : Number.NEGATIVE_INFINITY;
-    if (!renewed) this.kill("its process had lost the role", (job) => job.process === process);
+    if (renewed) return;
+    const effects = await effectsSoFar(sql);
+    this.kill("its process had lost the role", (job) => job.process === process, effects);
   }
 
   /** Changes a feed's approval the way every decision writes one. */
-  async decide(feed: CatalogFeed, what: string, change: Partial<Approval>): Promise<void> {
+  async decide(feed: CatalogFeed, what: string, change: Partial<Approval>): Promise<Effects> {
     this.say(`${feed.id}: ${what}`);
-    await sql.begin(async (tx) => {
+    return sql.begin(async (tx) => {
       const before = (await readApprovals(tx)).get(feed.id) ?? NEVER_APPROVED;
       const after = { ...before, ...change };
       await writeApprovals(tx, [
         [feed.id, { ...after, generation: generationAfter(before, after) }],
       ]);
+      return effectsSoFar(tx);
     });
   }
 
@@ -268,8 +316,11 @@ class World {
   /** One change that ends the work of a feed, or lets new work begin. */
   async change(feed: CatalogFeed): Promise<void> {
     const now = await this.approval(feed);
-    const kill = (why: string) => this.kill(why, (job) => job.feed.id === feed.id);
-    const which = this.random.below(5);
+    const kill = (why: string, effects: Effects) =>
+      this.kill(why, (job) => job.feed.id === feed.id, effects);
+    // What keeps a feed from being worked for is mostly undone soon, or nothing would go on.
+    const undo = this.received.has(feed.id) ? 4 : now?.blocked ? 2 : undefined;
+    const which = undo !== undefined && this.random.chance(0.8) ? undo : this.random.below(5);
     if (now?.review == null) {
       const role = this.random.chance(0.7) ? "primary" : "heavy";
       const review = { review: "r", execution: executionDigest(feed), schedule: scheduleKey(feed) };
@@ -277,29 +328,27 @@ class World {
       const change = { ...review, accounts, delegated: role === "heavy", blocked: null };
       await this.decide(feed, `approved for ${role}`, change);
     } else if (which <= 1) {
-      await this.decide(feed, now.delegated ? "to the primary" : "to the heavy process", {
-        delegated: !now.delegated,
-      });
-      kill("its feed was given to another process");
+      const to = now.delegated ? "to the primary" : "to the heavy process";
+      const effects = await this.decide(feed, to, { delegated: !now.delegated });
+      kill("its feed was given to another process", effects);
       if (this.random.chance(0.6)) {
         await this.decide(feed, "and back", { delegated: now.delegated });
       }
     } else if (which === 2) {
-      await this.decide(feed, now.blocked ? "goes on" : "paused", {
+      const effects = await this.decide(feed, now.blocked ? "goes on" : "paused", {
         blocked: now.blocked ? null : "paused",
       });
-      if (!now.blocked) kill("its feed was paused");
+      if (!now.blocked) kill("its feed was paused", effects);
       if (!now.blocked && this.random.chance(0.6)) {
         await this.decide(feed, "goes on at once", { blocked: null });
       }
     } else if (which === 3) {
       const gone = { epoch: now.epoch + 1, review: null, delegated: false, blocked: null };
-      await this.decide(feed, "denied", gone);
-      kill("its feed was denied");
+      kill("its feed was denied", await this.decide(feed, "denied", gone));
     } else {
       const away = !this.received.has(feed.id);
       this.say(`${feed.id}: read from ${away ? "a peer" : "here again"}`);
-      await sql.begin(async (tx) => {
+      const effects = await sql.begin(async (tx) => {
         await endDirectWork(tx, [feed.id]);
         await tx`
           INSERT INTO conditions.source_authority AS a
@@ -307,10 +356,11 @@ class World {
           VALUES (${feed.id}, ${feed.id}, ${away ? "peer.example.org" : null}, 1, now(), 'test')
           ON CONFLICT (source_id) DO UPDATE SET origin = excluded.origin,
             generation = a.generation + 1`;
+        return effectsSoFar(tx);
       });
       if (away) this.received.add(feed.id);
       else this.received.delete(feed.id);
-      kill("who its feed is read from changed");
+      kill("who its feed is read from changed", effects);
     }
   }
 
@@ -322,18 +372,21 @@ class World {
         r.feed === feed.id && r.scope === scope && r.attempt !== attempt && now - r.at < r.forMs,
     );
     if (on !== undefined) return `a request of attempt ${on.attempt} may be under way`;
-    const accounts = feedAccounts(feed);
-    const pause = this.pauses.find(
-      (p) =>
-        now - p.at < p.forMs &&
-        (p.host === hostOf(feed) || p.accounts.some((account) => accounts.includes(account))),
-    );
+    const pause = this.pausesOf(feed).find((p) => now - p.at < p.forMs);
     return pause && `${pause.host} asked for a pause`;
+  }
+
+  pausesOf(feed: CatalogFeed) {
+    const accounts = feedAccounts(feed);
+    return this.pauses.filter(
+      (p) => p.host === hostOf(feed) || p.accounts.some((account) => accounts.includes(account)),
+    );
   }
 
   async admit(process: Process, feed: CatalogFeed): Promise<Job | undefined> {
     const scope = `cell:${this.random.below(2)}`;
     const before = this.held(feed, scope);
+    const ended = this.ends.length;
     const admission = await admitWork(process.authority, {
       feed,
       purpose: "cell",
@@ -347,10 +400,15 @@ class World {
     }
     const { permit } = admission;
     this.say(`${process.name}: ${feed.id} ${scope} admitted as attempt ${permit.attemptId}`);
+    await this.beside;
     const still = this.held(feed, scope);
     if (before !== undefined && still !== undefined) this.fail(`it was admitted although ${still}`);
     const beside = this.jobs.find(
-      (job) => job.dead === undefined && job.feed.id === feed.id && job.permit.scope === scope,
+      (job) =>
+        job.dead === undefined &&
+        !job.unsure &&
+        job.feed.id === feed.id &&
+        job.permit.scope === scope,
     );
     if (beside !== undefined) {
       this.fail(`attempt ${permit.attemptId} was admitted beside ${beside.permit.attemptId}`);
@@ -365,14 +423,16 @@ class World {
       finish = (how) => (how === "done" ? resolve(how) : reject(new Error("it failed")));
     });
     const { authority } = process;
-    const ended = carryOut({ authority, sql: authority.store }, permit, {
+    const over = carryOut({ authority, sql: authority.store }, permit, {
       name: `attempt ${permit.attemptId}`,
       run: (work) => {
         begun(work);
         return finished;
       },
     }).catch(() => {});
-    const job: Job = { process, feed, permit, work: await working, finish, ended };
+    const work = await working;
+    const job: Job = { process, feed, permit, work, finish, ended: over, unsure: false };
+    job.unsure = this.ends.slice(ended).some((of) => of(job));
     this.jobs.push(job);
     return job;
   }
@@ -389,8 +449,14 @@ class World {
     this.say(
       `${name}: ${what} ${error === undefined ? "went through" : `refused (${error.message})`}`,
     );
+    await this.beside;
     if (error === undefined && wasDead !== undefined) {
       this.fail(`${name} went through with its ${what} although ${wasDead}`);
+    }
+    if (job.unsure && job.dead === undefined) {
+      if (error === undefined) job.unsure = false;
+      else if (!disturbed) job.dead = "it was admitted before its authority ended";
+      return error === undefined;
     }
     // Its authority may end while it acts, or look ended for as long as a clock is wrong.
     if (error !== undefined && job.dead === undefined && !disturbed) {
@@ -415,8 +481,9 @@ class World {
     const forMs = 20_000;
     const at = this.now();
     let end: Sent["end"];
-    // A pause is a good reason to refuse it.
-    const paused = before !== undefined;
+    // A pause is a good reason to refuse it, also one that was over until the clock was set
+    // back: nothing tells it from one that was just asked for.
+    const paused = before !== undefined || this.pausesOf(feed).some((p) => p.at <= this.setBack);
     const went = await this.act(
       job,
       "request",
@@ -431,7 +498,7 @@ class World {
       return;
     }
     const still = this.held(feed, permit.scope, permit.attemptId);
-    if (paused && still !== undefined) this.fail(`it was sent although ${still}`);
+    if (before !== undefined && still !== undefined) this.fail(`it was sent although ${still}`);
     this.done.requests += 1;
     this.sent.push({
       feed: feed.id,
@@ -448,14 +515,14 @@ class World {
     const { end } = request;
     if (end === undefined) return;
     request.end = undefined;
-    const how = this.random.below(3);
+    const how = Math.max(0, this.random.below(6) - 3);
     this.say(
       `a request of attempt ${request.attempt} ${["ends", "is refused for a while", "is cut off"][how]}`,
     );
     if (how === 2) return;
     const feed = FEEDS.find(({ id }) => id === request.feed)!;
     if (how === 1) {
-      const seconds = 30 + this.random.below(90);
+      const seconds = 10 + this.random.below(60);
       const headers = { "retry-after": String(seconds) };
       this.pauses.push({
         host: hostOf(feed),
@@ -482,10 +549,12 @@ async function step(w: World): Promise<void> {
   const open = w.jobs.filter((job) => job.dead !== "it ended");
   const alive = open.filter((job) => job.dead === undefined);
   const job = random.pick(random.chance(0.7) && alive.length > 0 ? alive : open.slice(-12));
-  const process = random.chance(0.85) ? random.pick([...w.processes.values()]) : random.pick(w.all);
   const feed = random.pick(FEEDS)!;
+  const assigned = (await w.approval(feed))?.delegated ? "heavy" : "primary";
+  // Mostly the process the feed is given to, and sometimes one that was replaced long ago.
+  const process = random.chance(0.85) ? w.processes.get(assigned) : random.pick(w.all);
   const act = async () => {
-    const dice = random.below(100);
+    const dice = alive.length === 0 && random.chance(0.5) ? 0 : random.below(100);
     if (dice < 30 && process) {
       await w.admit(process, feed);
     } else if (dice < 55 && job) {
@@ -509,13 +578,14 @@ async function step(w: World): Promise<void> {
       await w.renew(holder);
     } else if (dice < 70) {
       await w.claim(role);
-    } else if (dice < 73 && holder) {
+    } else if (dice < 72 && holder) {
       if (await releaseRole(holder.authority.store, holder.owner)) {
         w.say(`${holder.name} gives the role up`);
         holder.renewed = Number.NEGATIVE_INFINITY;
-        w.kill(`${holder.name} gave the role up`, (own) => own.process === holder);
+        const effects = await effectsSoFar(sql);
+        w.kill(`${holder.name} gave the role up`, (own) => own.process === holder, effects);
       }
-    } else if (dice < 90) {
+    } else if (dice < 86) {
       await w.change(feed);
     } else {
       await closeAbandonedAttempts(sql);
@@ -528,10 +598,27 @@ async function step(w: World): Promise<void> {
   }
   const dice = random.below(100);
   if (dice < 12) {
-    const seconds = random.chance(0.15) ? 30 + random.below(120) : 1 + random.below(10);
+    const long = random.chance(0.1);
+    const seconds = long ? 30 + random.below(120) : 1 + random.below(14);
     w.say(`${seconds} s go by`);
     await w.clock(seconds);
-  } else if (dice < 15) {
+    if (long && random.chance(0.5)) {
+      // A machine that stood still, whose clock is put right before anybody looks at a lease.
+      w.say("the database's clock is set back by as much");
+      await w.clock(-seconds, true);
+      return;
+    }
+    const waiting = random.pick(FEEDS)!;
+    if ((await w.approval(waiting))?.review == null || w.received.has(waiting.id)) {
+      await w.change(waiting);
+    }
+    // As each process does by itself every five seconds, unless it is held up.
+    for (const holder of w.processes.values()) if (random.chance(0.85)) await w.renew(holder);
+    for (const role of ["primary", "heavy"] as const) {
+      const holder = w.processes.get(role);
+      if ((holder === undefined || !w.trusts(holder)) && random.chance(0.8)) await w.claim(role);
+    }
+  } else if (dice < 14) {
     const seconds = (random.chance(0.5) ? -1 : 1) * (1 + random.below(600));
     w.say(`the database's clock is set by ${seconds} s`);
     await w.clock(seconds, true);
@@ -545,7 +632,8 @@ async function step(w: World): Promise<void> {
     const table = random.pick(["source_approval", "source_poll_attempt", "ingest_role_lease"]);
     await held.unsafe("BEGIN");
     await held.unsafe(`SELECT 1 FROM conditions.${table} FOR UPDATE`);
-    const both = [act(), beside()];
+    const both = [act(), beside()] as const;
+    w.beside = both[1].catch(() => {});
     const settled = Promise.allSettled(both);
     await new Promise((resolve) => setTimeout(resolve, random.below(6)));
     await held.unsafe("COMMIT");
@@ -569,7 +657,7 @@ async function recovers(w: World): Promise<void> {
     });
   }
   w.received.clear();
-  w.kill("the run is over", () => true);
+  w.kill("the run is over", () => true, await effectsSoFar(sql));
   // No longer than a lease, a request and a pause last, whatever the clock did before.
   for (let i = 0; i < 12; i++) {
     const held = w.all.length;
@@ -605,9 +693,9 @@ describe("authority, whatever happens in whatever order", () => {
       for (const job of w.jobs) w.leave(job, "failed");
       await Promise.all(w.jobs.map(({ ended }) => ended));
       await recovers(w);
+      await w.check();
       for (const job of w.jobs) w.leave(job, "done");
       await Promise.all(w.jobs.map(({ ended }) => ended));
-      if (process.env["AUTHORITY_LOG"]) console.info(seed, w.done);
       // A run that did next to nothing proves nothing.
       if (w.done.commits < STEPS / 40 || w.done.requests < STEPS / 40) {
         w.fail(`too little happened: ${JSON.stringify(w.done)}`);
