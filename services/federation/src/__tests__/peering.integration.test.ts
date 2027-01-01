@@ -9,6 +9,7 @@ import { reconcileGrants } from "@openconditions/federation";
 import { observationId, schemaVersions } from "@openconditions/model";
 import {
   ensureObservationPartitions,
+  eraseRecord,
   publishSources,
   retentionClasses,
   tombstoneRecords,
@@ -403,6 +404,53 @@ describe("two services", () => {
     ahead += 125;
     await b.settle(A);
     expect(await seen()).toEqual([]);
+  });
+
+  it("remember an erased statement when only its received events remain", async () => {
+    const report = situationDraft("temporary");
+    const lasting = situationDraft("lasting");
+    await poll(a, EVENTS, clock.now(), { situations: [lasting] });
+    const pull = await b.settle(A);
+    ahead += 125;
+    await poll(a, EVENTS, clock.now(), { situations: [lasting, report] });
+    ahead += 125;
+    await poll(a, EVENTS, clock.now(), { situations: [lasting] });
+    await b.settle(A, pull);
+    const history = () =>
+      b.sql`SELECT record FROM conditions.peer_event WHERE record_id = ${report.id}`;
+    expect(await history()).toHaveLength(2);
+    expect(
+      await b.sql`SELECT 1 FROM conditions.peer_record WHERE record_id = ${report.id}`,
+    ).toHaveLength(0);
+    expect(
+      await eraseRecord(
+        b.sql,
+        { class: "situation", id: report.id },
+        {
+          registry,
+          instanceId: B,
+          now: clock.now(),
+        },
+      ),
+    ).toBe("erased");
+    expect(await history()).toHaveLength(0);
+
+    ahead += 125;
+    await poll(a, EVENTS, clock.now(), {
+      situations: [
+        lasting,
+        situationDraft("renamed", { headline: "temporary" }),
+        situationDraft("new"),
+      ],
+    });
+    await b.settle(A, pull);
+    expect((await situations(b)).sort()).toEqual(["lasting", "new"]);
+    expect(
+      await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:renamed'`,
+    ).toHaveLength(0);
+    ahead += 125;
+    await poll(a, EVENTS, clock.now(), { situations: [lasting] });
+    await b.settle(A, pull);
   });
 
   it("are still told of erasures in what one no longer wants of the other", async () => {

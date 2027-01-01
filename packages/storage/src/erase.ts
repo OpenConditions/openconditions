@@ -183,12 +183,27 @@ export async function removeReceived(
 
 /** What the record `id` says, by its digest; null where it is not held, or is not told by that. */
 async function statementOf(tx: Tx, id: string): Promise<string | null> {
+  // A cancellation can leave only an event, or a stripped current row.
+  // Read the last placed report before removeReceived deletes its history.
   const [row] = await tx<{ record: Rec }[]>`
-    SELECT record FROM conditions.situation WHERE id = ${id}
-    UNION ALL SELECT record FROM conditions.peer_record WHERE class = 'situation' AND record_id = ${id}
-    UNION ALL (SELECT snapshot FROM conditions.federation_outbox WHERE record_class = 'situation'
-      AND record_id = ${id} AND snapshot IS NOT NULL ORDER BY version DESC, ordinal DESC LIMIT 1)
-    LIMIT 1`;
+    SELECT record FROM (
+      SELECT record, 1 AS priority, recorded_at AS at, revision, 0 AS ordinal
+        FROM conditions.situation WHERE id = ${id} AND tombstoned_at IS NULL
+      UNION ALL
+      SELECT record, 2, received_at, 0, 0 FROM conditions.peer_record
+       WHERE class = 'situation' AND record_id = ${id}
+      UNION ALL
+      SELECT snapshot, 3, created_at, version, ordinal FROM conditions.federation_outbox
+       WHERE record_class = 'situation' AND record_id = ${id} AND snapshot IS NOT NULL
+      UNION ALL
+      SELECT record, 3, journalled_at, version, ordinal FROM conditions.peer_event
+       WHERE class = 'situation' AND record_id = ${id} AND record IS NOT NULL
+      UNION ALL
+      SELECT record, 4, recorded_at, revision, 0 FROM conditions.situation
+       WHERE id = ${id} AND tombstoned_at IS NOT NULL
+    ) reports
+    WHERE record #>> '{location,geometry}' IS NOT NULL
+    ORDER BY priority, at DESC, revision DESC, ordinal DESC LIMIT 1`;
   return (row && statementDigest(row.record)) ?? null;
 }
 
