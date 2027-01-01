@@ -563,8 +563,13 @@ export async function runFeedsCheck(
       onProgress: (event) => {
         if (event.kind === "plan") planned = event.feeds;
         else {
+          const { feedId, level } = event.result;
           results.push(event.result);
-          console.log(formatResult(event.result, annotate));
+          // Of a run that is cut short, this is what is left to see.
+          const sinceSec = Math.round((Date.now() - Date.parse(startedAt)) / 1000);
+          console.log(
+            `[${results.length}/${planned?.length}] ${feedId}: ${level}, ${sinceSec} s in`,
+          );
         }
       },
     });
@@ -576,6 +581,7 @@ export async function runFeedsCheck(
 
   const order = new Map(planned?.map((feed, i) => [feed.id, i]));
   results.sort((a, b) => (order.get(a.feedId) ?? 0) - (order.get(b.feedId) ?? 0));
+  for (const result of results) console.log(formatResult(result, annotate));
   const count = (level: FeedCheck["level"]) => results.filter((r) => r.level === level).length;
   console.log(
     `feeds:check: ${count("ok")} ok, ${count("warning")} warning(s), ${count("error")} error(s), ${count("skipped")} skipped`,
