@@ -226,6 +226,8 @@ A selection names one `source` and, under `coverage`, the guarantee wanted for e
 | `minEvidenceTier` | Weakest crowd evidence. Default `corroborated`.                                                                                |
 | `uses`            | `display`, `alerts` or `routing`                                                                                               |
 
+A granted object's `aliases` are other sources the publisher offers you and holds for the same one. They're a hint for your operator. Never let them claim, rename or replace a source on your side.
+
 Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection with a `granted` object or with `refused` and a `detail`.
 
 | Refusal                 | Cause                                                                                            |

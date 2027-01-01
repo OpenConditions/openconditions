@@ -1,6 +1,6 @@
 {
-  "id": "3dfe93de-415c-4916-bc36-2c86644bc025",
-  "prevId": "5aa664b5-4ec8-4831-8ac4-447a42315aab",
+  "id": "232da001-fefd-4b58-8c06-33013dd3670d",
+  "prevId": "2acf7e39-a8a3-4810-bdf3-cd9123b50d0c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3962,7 +3962,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "source_authority_source_id_check": {
+          "name": "source_authority_source_id_check",
+          "value": "source_id NOT IN ('crowd', '@fused', '@fused-public')"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.event_publication": {

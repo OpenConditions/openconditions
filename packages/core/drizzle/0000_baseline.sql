@@ -515,7 +515,8 @@ CREATE TABLE "conditions"."source_authority" (
 	"origin" text,
 	"generation" bigint DEFAULT 1 NOT NULL,
 	"chosen_at" timestamp with time zone NOT NULL,
-	"chosen_by" text NOT NULL
+	"chosen_by" text NOT NULL,
+	CONSTRAINT "source_authority_source_id_check" CHECK (source_id NOT IN ('crowd', '@fused', '@fused-public'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."event_publication" (

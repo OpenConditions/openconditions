@@ -1,3 +1,4 @@
+import { isFusedSourceId } from "@openconditions/model";
 import type postgres from "postgres";
 import { CROWD_SOURCE_ID } from "../publish/grants.js";
 
@@ -9,6 +10,13 @@ import { CROWD_SOURCE_ID } from "../publish/grants.js";
  */
 
 type Tx = postgres.TransactionSql;
+
+/**
+ * Whether an id names what every instance makes for itself: the reports of
+ * its crowd and what it fuses. No origin is ever chosen for one.
+ */
+export const isReservedSourceId = (id: string): boolean =>
+  id === CROWD_SOURCE_ID || isFusedSourceId(id);
 
 /** Closes grants for a reason of this instance's own, which hides what they hold in the same statement. */
 export async function closeGrants(
@@ -62,9 +70,11 @@ export type Claim =
   | { ok: false; reason: "collected_here" | "other_origin"; by: string };
 
 /**
- * The choice of `origin` for a source its configuration names. A source
- * nobody chose an origin for and this instance does not collect becomes the
- * peer's. One it does collect stays its own until the operator says otherwise.
+ * The choice of `origin` for a source its configuration names, by the ids the
+ * configuration gives it and no other: what a peer calls its source binds
+ * nobody here. A source nobody chose an origin for and this instance does not
+ * collect becomes the peer's. One it does collect stays its own until the
+ * operator says otherwise.
  */
 export async function claimSource(
   tx: Tx,
@@ -117,8 +127,9 @@ export async function switchAuthority(
     now: string;
   },
 ): Promise<{ generation: number; sources: string[]; changed: boolean }> {
-  if (opts.sourceId === CROWD_SOURCE_ID) {
-    throw new TypeError("crowd reports are each instance's own: no origin is chosen for them");
+  const reserved = [opts.sourceId, ...(opts.aliases ?? [])].find(isReservedSourceId);
+  if (reserved !== undefined) {
+    throw new TypeError(`${reserved} is each instance's own: no origin is chosen for it`);
   }
   return sql.begin(async (tx) => {
     await lockChoices(tx);
@@ -158,7 +169,7 @@ export async function switchAuthority(
   }) as Promise<{ generation: number; sources: string[]; changed: boolean }>;
 }
 
-/** Sources that may be one source under two names: the same product and operator, collected here and received, or from two peers. */
+/** Sources that may be one source under two names, collected here and received, or received twice. */
 export interface SuspectedOverlap {
   sourceId: string;
   origin: string | null;
@@ -167,21 +178,25 @@ export interface SuspectedOverlap {
 }
 
 /**
- * Pairs of sources shown side by side that state the same product, operator
- * and country. Whether they are one source is for the operator to say: names
- * that differ prove nothing either way.
+ * Pairs of sources shown side by side that state the same product and
+ * operator, or of which a peer says that one is the other. Whether they are
+ * one source is for the operator to say: neither proves it, and a peer's word
+ * changes nothing here.
  */
 export async function suspectedOverlaps(sql: postgres.Sql): Promise<SuspectedOverlap[]> {
   return sql<SuspectedOverlap[]>`
     WITH shown AS (
-      SELECT s.id, NULL::text AS origin, s.product, lower(s.operator) AS operator
+      SELECT s.id, NULL::text AS origin, s.product, lower(s.operator) AS operator, '[]'::jsonb AS aliases
         FROM conditions.source s WHERE s.active AND NOT conditions.source_is_received(s.id)
       UNION ALL
-      SELECT g.source_id, g.origin, g.terms ->> 'product', lower(g.terms ->> 'operator')
+      SELECT g.source_id, g.origin, g.terms ->> 'product', lower(g.terms ->> 'operator'),
+             COALESCE(g.terms -> 'aliases', '[]'::jsonb)
         FROM conditions.peer_grant g WHERE g.state <> 'closed' AND g.source_id <> ${CROWD_SOURCE_ID})
     SELECT DISTINCT a.id AS "sourceId", a.origin, b.id AS "otherId", b.origin AS "otherOrigin"
-      FROM shown a JOIN shown b ON a.product = b.product AND a.operator = b.operator
+      FROM shown a JOIN shown b
+        ON (a.product = b.product AND a.operator = b.operator AND a.operator <> '')
+           OR a.aliases ? b.id OR b.aliases ? a.id
      WHERE a.origin IS NOT NULL AND (a.id, COALESCE(a.origin, '')) <> (b.id, COALESCE(b.origin, ''))
-       AND (b.origin IS NULL OR (a.id, a.origin) < (b.id, b.origin)) AND a.operator <> ''
+       AND (b.origin IS NULL OR (a.id, a.origin) < (b.id, b.origin))
      ORDER BY 1, 3`;
 }

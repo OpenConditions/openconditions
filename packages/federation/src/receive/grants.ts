@@ -307,7 +307,7 @@ export async function takeGrants(
       const claim = await claimSource(
         tx,
         origin,
-        [selection.source, ...new Set([...aliases, ...grant.aliases])],
+        [selection.source, ...aliases.filter((id) => id !== selection.source)],
         now,
       );
       if (!claim.ok) {

@@ -1,4 +1,9 @@
-import { enumCheckSql, RECORD_CLASSES, TOMBSTONE_REASONS } from "@openconditions/model";
+import {
+  enumCheckSql,
+  FUSED_SOURCE_IDS,
+  RECORD_CLASSES,
+  TOMBSTONE_REASONS,
+} from "@openconditions/model";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -66,8 +71,8 @@ export const federationGrant = conditionsSchema.table(
  * without a row is this instance's own. Every id the source is known by has a
  * row, under the id it was chosen by (`logical_id`), and all of them change
  * together. `generation` rises with every change: what was received under an
- * earlier one is never shown again. The crowd's reports are each instance's
- * own and have no row.
+ * earlier one is never shown again. What every instance makes for itself, its
+ * crowd's reports and its fused records, can have no row.
  */
 export const sourceAuthority = conditionsSchema.table(
   "source_authority",
@@ -79,7 +84,15 @@ export const sourceAuthority = conditionsSchema.table(
     chosenAt: tstz("chosen_at").notNull(),
     chosenBy: text("chosen_by").notNull(),
   },
-  (t) => [index("source_authority_logical_id_idx").on(t.logicalId)],
+  (t) => [
+    index("source_authority_logical_id_idx").on(t.logicalId),
+    check(
+      "source_authority_source_id_check",
+      sql.raw(
+        `source_id NOT IN (${["crowd", ...FUSED_SOURCE_IDS].map((id) => `'${id}'`).join(", ")})`,
+      ),
+    ),
+  ],
 );
 
 /**

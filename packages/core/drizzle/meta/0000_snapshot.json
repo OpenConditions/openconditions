@@ -1,5 +1,5 @@
 {
-  "id": "5aa664b5-4ec8-4831-8ac4-447a42315aab",
+  "id": "2acf7e39-a8a3-4810-bdf3-cd9123b50d0c",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -3962,7 +3962,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "source_authority_source_id_check": {
+          "name": "source_authority_source_id_check",
+          "value": "source_id NOT IN ('crowd', '@fused', '@fused-public')"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.event_publication": {

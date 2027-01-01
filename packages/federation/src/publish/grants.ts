@@ -71,7 +71,7 @@ export const eventWindowOf = (ctx: PublisherContext, audience: string): number =
 /** What a source is published as, read in one statement with where its publication stands. */
 export interface PublishedSource {
   id: string;
-  /** Other ids this instance holds the same source under. */
+  /** Other sources of this instance, each open to peers, that the operator said are the same one. */
   aliases: string[];
   product: string;
   operator: string;
@@ -98,20 +98,24 @@ export interface PublishedSource {
   evidence: Evidence | null;
 }
 
-interface SourceRow {
+/** What decides whether a source may be passed on. */
+interface SourceTerms {
   id: string;
-  aliases: string[];
+  license: string | null;
+  access_mode: string | null;
+  withheld: SourceExit[] | null;
+}
+
+interface SourceRow extends SourceTerms {
+  aliases: SourceTerms[] | null;
   product: string | null;
   operator: string | null;
   credit_name: string | null;
   country: string | null;
-  license: string | null;
   attribution: string | null;
   cadence_sec: number | null;
   slowest_cadence_sec: number | null;
   freshness_window_sec: number | null;
-  withheld: SourceExit[] | null;
-  access_mode: string | null;
   rights: unknown;
   extras_federate: boolean | null;
   epoch: string | null;
@@ -137,9 +141,12 @@ async function loadPublishedSources(
   if (ids.length === 0) return new Map();
   const rows = await sql<SourceRow[]>`
     SELECT q.id,
-           ARRAY(SELECT o.source_id FROM conditions.source_authority a
-                   JOIN conditions.source_authority o ON o.logical_id = a.logical_id
-                  WHERE a.source_id = q.id AND o.source_id <> q.id ORDER BY 1) AS aliases,
+           (SELECT jsonb_agg(jsonb_build_object('id', o.source_id, 'license', x.license,
+                     'access_mode', x.access_mode, 'withheld', x.withheld) ORDER BY o.source_id)
+              FROM conditions.source_authority a
+              JOIN conditions.source_authority o ON o.logical_id = a.logical_id
+              JOIN conditions.source x ON x.id = o.source_id
+             WHERE a.source_id = q.id AND o.source_id <> q.id) AS aliases,
            s.product, s.operator, s.credit_name, s.country, s.license, s.attribution,
            COALESCE(ss.accepted_cadence_sec, s.cadence_sec) AS cadence_sec,
            COALESCE(ss.accepted_slowest_cadence_sec, s.cadence_sec) AS slowest_cadence_sec,
@@ -158,12 +165,19 @@ async function loadPublishedSources(
   return new Map(rows.map((row) => [row.id, sourceOf(row)]));
 }
 
+/** Whether a source's terms let it leave this instance at all. */
+const mayLeave = ({ id, license, access_mode: mode, withheld }: SourceTerms): boolean =>
+  withheld?.includes("copy") !== true &&
+  mode === "bulk" &&
+  !isFusedSourceId(id) &&
+  isPublicLicense(license ?? "");
+
 function sourceOf(row: SourceRow): PublishedSource {
   const crowd = row.id === CROWD_SOURCE_ID;
   const withheld = row.withheld?.includes("copy") === true;
   return {
     id: row.id,
-    aliases: row.aliases,
+    aliases: (row.aliases ?? []).filter(mayLeave).map((alias) => alias.id),
     product: row.product ?? "reports",
     operator: row.operator ?? "",
     name: row.credit_name,
@@ -174,12 +188,7 @@ function sourceOf(row: SourceRow): PublishedSource {
     cadenceSec: row.cadence_sec ?? 0,
     extrasFederate: row.extras_federate === true,
     withheld: row.withheld ?? [],
-    open:
-      crowd ||
-      (!withheld &&
-        row.access_mode === "bulk" &&
-        !isFusedSourceId(row.id) &&
-        isPublicLicense(row.license ?? "")),
+    open: crowd || mayLeave(row),
     rightsDigest: sha256Hex(
       JSON.stringify([row.withheld, row.license, row.rights, row.access_mode, row.extras_federate]),
     ).slice(0, 32),
@@ -199,6 +208,10 @@ function sourceOf(row: SourceRow): PublishedSource {
 
 const offered = (offer: PeerOffer | undefined, source: string): boolean =>
   offer !== undefined && (offer.sources === undefined || offer.sources.includes(source));
+
+/** The source's other names a peer may hear: those of sources it is offered too. */
+const aliasesFor = (offer: PeerOffer | undefined, source: PublishedSource): string[] =>
+  source.aliases.filter((id) => offered(offer, id));
 
 /** The classes whose events are journalled, as the operator configured them. */
 async function journalledClasses(sql: Sql): Promise<Set<RecordClass>> {
@@ -272,7 +285,7 @@ function termsOf(ctx: PublisherContext, row: GrantRow, source: PublishedSource):
     origin: ctx.origin,
     audience: row.audience,
     source: source.id,
-    aliases: source.aliases,
+    aliases: aliasesFor(ctx.offerTo(row.audience), source),
     product: source.product,
     operator: source.operator,
     selection: row.selection,
@@ -637,7 +650,7 @@ export async function readProducts(
         const classes = held.filter((h) => h.source_id === s.id).map((h) => h.class);
         return {
           source: s.id,
-          aliases: s.aliases,
+          aliases: aliasesFor(offer, s),
           product: s.product,
           operator: s.operator,
           ...(s.name === null ? {} : { name: s.name }),

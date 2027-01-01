@@ -163,6 +163,18 @@ describe("loadPeers", () => {
     expect(() => both(events("nl-ndw-events", ["ndw"]), events("ndw"))).toThrow(/one origin/);
     // Each instance has its own reports, so several peers may send theirs.
     expect(both(events("crowd"), events("crowd"))).toHaveLength(2);
+    // So no source goes by their name, nor they by another's.
+    const other = events("nl-ndw-flow");
+    for (const reserved of [
+      events("nl-ndw-events", ["crowd"]),
+      events("nl-ndw-events", ["ndw", "@fused"]),
+      events("crowd", ["ndw"]),
+      events("@fused-public"),
+    ]) {
+      expect(() => both(reserved, other), JSON.stringify(reserved)).toThrow(
+        /is each instance's own and no other source's name/,
+      );
+    }
   });
 
   it("parses what a peer may be granted, refusing anything but source ids", async () => {

@@ -182,7 +182,7 @@ A source has one origin at a time, either your own collection or one named peer.
 
 What the previous origin sent disappears with the command. The new peer's records appear after its first complete read, so expect a gap. **The service never switches by itself.** If the chosen peer fails, withdraws the source or denies it, the source stays empty. Your own stored records and their history stay in the database whichever origin you choose.
 
-One publisher's data can arrive under two different source IDs. `received` and the log name pairs that `may be one source`. Choose one origin for both, with `--alias`, or the same event can appear twice. Crowd reports are each instance's own and need no choice, so you can receive `crowd` from several peers.
+One publisher's data can arrive under two different source IDs. `received` and the log name pairs that `may be one source`, because they share a product and operator or because the peer says so. What a peer calls its source never changes an origin here. Choose one origin for both, with `--alias`, or the same event can appear twice. Crowd reports are each instance's own and need no choice, so you can receive `crowd` from several peers. Neither `crowd` nor your fused records can be an alias.
 
 ### Add push
 

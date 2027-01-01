@@ -105,7 +105,10 @@ export const Grant = z.object({
   origin: InstanceId,
   audience: InstanceId,
   source: SourceId,
-  /** Other ids the publisher knows the same source by. */
+  /**
+   * Other sources it offers this instance that it holds for the same one. A
+   * hint for the operator: it gives the publisher no say over those ids.
+   */
   aliases: z.array(SourceId).max(50),
   product: z.string().min(1).max(100),
   operator: z.string().max(500),

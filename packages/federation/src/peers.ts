@@ -15,7 +15,8 @@ import { Selection, SourceId } from "./contract/selection.js";
 import { isHttpUrl } from "./http-url.js";
 import { rawEd25519FromMultibase } from "./multibase.js";
 import type { PeerSubscribe } from "./peer-subscribe.js";
-import type { PeerOffer } from "./publish/grants.js";
+import { CROWD_SOURCE_ID, type PeerOffer } from "./publish/grants.js";
+import { isReservedSourceId } from "./receive/authority.js";
 import type { WantedSource } from "./receive/grants.js";
 import type { RecordFilter } from "./record-filter.js";
 import { validateSubscriptionShape } from "./subscriptions.js";
@@ -198,8 +199,12 @@ export function loadPeers(source: string | unknown): PeerRecord[] {
     if (record["receive"] !== undefined) {
       result.receive = parseReceive(record["receive"], (message) => fail(index, message));
       for (const { selection, aliases = [] } of result.receive) {
+        const reserved = [...aliases, selection.source].find(isReservedSourceId);
         // The crowd's reports are each instance's own, so any number of peers may send theirs.
-        if (selection.source === "crowd") continue;
+        if (reserved === CROWD_SOURCE_ID && aliases.length === 0) continue;
+        if (reserved !== undefined) {
+          fail(index, `receive: ${reserved} is each instance's own and no other source's name`);
+        }
         for (const source of [selection.source, ...aliases]) {
           const other = receivedFrom.get(source);
           if (other !== undefined && other !== instanceId) {

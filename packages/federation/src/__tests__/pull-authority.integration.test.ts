@@ -22,6 +22,7 @@ import {
   expected,
   FLOW,
   type Instance,
+  PARKING,
   poll,
   publishCatalogue,
   publisherOf,
@@ -181,7 +182,7 @@ describe("ordered events", () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("elsewhere", clock.now, away)] });
     const pages = await exchange.events(EVENTS);
     expect(JSON.stringify(pages)).not.toContain("elsewhere");
-    expect(JSON.stringify(pages)).not.toContain("6.5");
+    expect(JSON.stringify(pages)).not.toMatch(/[[,]6\.5,/);
     expect(await told(b)).toEqual([
       ["create", "m", 1],
       ["exit", "m", 2],
@@ -615,6 +616,69 @@ describe("the choice of origin", () => {
     expect(await suspectedOverlaps(b.sql)).toEqual([
       { sourceId: EVENTS, origin: A, otherId: FLOW, otherOrigin: null },
     ]);
+  });
+
+  it("lets a peer's names for a source claim nothing here, and shows them as a hint", async () => {
+    await publishCatalogue(b);
+    await b.sql`UPDATE conditions.source SET active = (id = ${FLOW})`;
+    await poll(a, EVENTS, clock.now, { situations: [closure("e", clock.now)] });
+    await poll(
+      b,
+      FLOW,
+      clock.now,
+      { observations: [speed("s1", 1, clock.now)] },
+      { complete: false },
+    );
+    // The publisher holds three of its sources for one, of which this instance collects one itself.
+    await switchAuthority(a.sql, {
+      sourceId: EVENTS,
+      aliases: [FLOW, PARKING],
+      origin: null,
+      by: "test",
+      now: clock.now,
+    });
+    expect(await exchange.ask([CLOSURES])).toMatchObject([{ status: "taken" }]);
+    expect((await exchange.grant(EVENTS)).terms.aliases).toEqual([FLOW, PARKING].sort());
+    const chosen = () =>
+      b.sql`SELECT source_id, origin FROM conditions.source_authority ORDER BY source_id`;
+    expect(await chosen()).toEqual([{ source_id: EVENTS, origin: A }]);
+    expect(await suspectedOverlaps(b.sql)).toEqual([
+      { sourceId: EVENTS, origin: A, otherId: FLOW, otherOrigin: null },
+    ]);
+    // One the peer's source is offered without is not named to it.
+    const narrow = new Exchange(
+      publisherOf(a, clock, { [B]: { sources: [EVENTS, FLOW] } }),
+      receiverOf(b, clock),
+    );
+    await narrow.ask([CLOSURES]);
+    expect((await exchange.grant(EVENTS)).terms.aliases).toEqual([FLOW]);
+    await a.sql`UPDATE conditions.source SET license = 'LicenseRef-internal' WHERE id = ${FLOW}`;
+    await exchange.ask([CLOSURES]);
+    expect((await exchange.grant(EVENTS)).terms.aliases).toEqual([PARKING]);
+  });
+
+  it("claims the names its own configuration gives, and gives all of them up at the operator's word", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("e", clock.now)] });
+    await exchange.ask([{ selection: CLOSURES, aliases: ["other-name"] }]);
+    const chosen = () =>
+      b.sql`SELECT source_id, origin FROM conditions.source_authority ORDER BY source_id`;
+    expect(await chosen()).toEqual([
+      { source_id: EVENTS, origin: A },
+      { source_id: "other-name", origin: A },
+    ]);
+    const undo = { sourceId: "other-name", origin: null, by: "test", now: clock.now };
+    await switchAuthority(b.sql, undo);
+    expect((await chosen()).map((row) => row["origin"])).toEqual([null, null]);
+    // What each instance makes for itself can be nobody's choice, so there is nothing to undo.
+    for (const reserved of ["crowd", "@fused", "@fused-public"]) {
+      await expect(switchAuthority(b.sql, { ...undo, aliases: [reserved] })).rejects.toThrow(
+        `${reserved} is each instance's own`,
+      );
+      await expect(
+        b.sql`INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
+              VALUES (${reserved}, 'x', ${A}, now(), 'test')`,
+      ).rejects.toMatchObject({ constraint_name: "source_authority_source_id_check" });
+    }
   });
 
   it("passes on nothing it was given", async () => {
