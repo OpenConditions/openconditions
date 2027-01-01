@@ -149,7 +149,7 @@ describe("pipeline — payload digests", () => {
   }, 30_000);
 });
 
-describe("pipeline — large work", () => {
+describe("pipeline: large work", () => {
   it("lets no other large payload be decoded before the records of one are written", async () => {
     const layout = { ...laneLayout(2048), small: { children: 2, active: 2, heapMb: 0.01 } };
     const large = testImporters({ layout });

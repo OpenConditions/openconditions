@@ -19,6 +19,8 @@ The catalogue includes `jp-jma-quakes` and `jp-jma-alerts`. Neither needs an acc
 
 On the first successful warning poll, ingest records the observed weather and volcano reports and the incomplete coverage status in one database transaction. An empty index can initialize an empty state. A restart or a new version reloads the stored areas, releases and report positions. If the installed reader cannot read them, the poll fails without contacting JMA and the error names the stored version. Install a version that reads it. Deleting the state would forget past releases. Recent indexes refresh every minute and longer indexes hourly. They can fill some gaps after downtime. They cannot reconstruct a complete list of active warnings.
 
+If you withdraw the `retain` use of a JMA feed, its polls stop. Ingest deletes the downloaded reports and empties the XML in the stored state. It keeps each report's clock, identity and release or cancellation, so a warning that ended does not come back when you grant the use again.
+
 An omitted area keeps its previous warning until an explicit release or publisher expiry. A message cancellation has different semantics and fails a warning poll. Earthquake reports for one event can supply complementary fields. Cancelling one report family removes its contribution. Earthquake state ages out after 30 days by the source revision clock.
 
 ## If updates stop
