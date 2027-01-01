@@ -7,6 +7,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   primaryKey,
   text,
 } from "drizzle-orm/pg-core";
@@ -47,6 +48,8 @@ export const importerRelease = conditionsSchema.table(
     attestationCiphertext: bytea("attestation_ciphertext").notNull(),
     attestationIv: bytea("attestation_iv").notNull(),
     attestationTag: bytea("attestation_tag").notNull(),
+    /** Set on installation, so even hosts unable to read the catalogue can enforce withdrawals. */
+    dependencies: jsonb("dependencies"),
     staged: boolean("staged").notNull().default(false),
     importedAt: tstz("imported_at").notNull().defaultNow(),
   },
