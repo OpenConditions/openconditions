@@ -164,7 +164,7 @@ describe("overpass", () => {
     ]);
     expect(enbw).toMatchObject({ details: { brand: "EnBW" } });
 
-    // A Tesla Supercharger: CCS at the Supercharger and the same posts as CCS.
+    // A Tesla Supercharger: its eleven CCS plugs, tagged as the Supercharger's and as CCS.
     const tesla = site(out, "way/1225082333");
     expect(tesla).toMatchObject({
       name: [{ lang: "und", text: "Karlsruhe Supercharger" }],
@@ -176,13 +176,12 @@ describe("overpass", () => {
       access: { audience: "public", authentication: ["rfid"] },
       details: { brand: "Tesla Supercharger" },
     });
-    expect(
-      components(tesla)
-        .filter((c) => c.kind === "connector")
-        .map((c) => [c.key, c.details["standard"], c.details["current"], c.details["maxPowerKw"]]),
-    ).toEqual([
-      ["tesla_supercharger_ccs/1", "IEC_62196_T2_COMBO", "dc", 250],
-      ["type2_combo/1", "IEC_62196_T2_COMBO", "dc", 250],
+    expect(components(tesla)).toMatchObject([
+      { key: "type2_combo", details: { quantity: 11 } },
+      {
+        key: "type2_combo/1",
+        details: { standard: "IEC_62196_T2_COMBO", current: "dc", maxPowerKw: 250 },
+      },
     ]);
 
     // A socket count of 0 is no socket; of two outputs the larger is the maximum.

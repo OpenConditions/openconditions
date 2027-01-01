@@ -162,6 +162,16 @@ function maxOutput(outputs: readonly (number | undefined)[]): number | undefined
   return max;
 }
 
+/**
+ * Whether a station's Supercharger CCS plugs are its CCS plugs tagged twice:
+ * as many of both, at the same output.
+ */
+const superchargerTwice = (tags: Record<string, string>) =>
+  ["", ":output"].every(
+    (part) =>
+      tag(tags, `socket:tesla_supercharger_ccs${part}`) === tag(tags, `socket:type2_combo${part}`),
+  );
+
 /** A bare positive number (`400`, `32`); a value with words is left out. */
 const amount = (value: string | undefined): number | undefined => {
   const n = value !== undefined && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : Number.NaN;
@@ -181,9 +191,11 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
     .split(";")
     .map((r) => emi3Of(r.trim()))
     .find((r) => r !== undefined);
+  const twice = superchargerTwice(tags);
   const types = Object.keys(tags).flatMap((key) => {
     const type = key.match(SOCKET_COUNT)?.[1];
     const value = tag(tags, key);
+    if (twice && type === "tesla_supercharger_ccs") return [];
     return type === undefined || value === undefined || value === "no" || value === "0"
       ? []
       : [{ key, type, value }];
