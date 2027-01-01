@@ -10,9 +10,11 @@ import { recordErasure, SecretsKey } from "@openconditions/core/server";
 import { createFetchState, PUN_HOST } from "@openconditions/ingest-framework";
 import {
   createTestDatabase,
+  createTestRole,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
+import postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { qualifications } from "../capacity/telemetry.js";
 import { credentialSource } from "../credentials/source.js";
@@ -312,6 +314,26 @@ describe("a setup export", () => {
     expect((await readBasis(recovered.ctx)).stored.approvals.get(IRVE)?.review).toBeNull();
     expect(await recovered.sql`SELECT 1 FROM conditions.federation_tombstone`).toHaveLength(1);
   }, 120_000);
+  it("reaches back before a transaction another service's role has under way", async () => {
+    const [federation, ingest] = [await createTestRole(t.db), await createTestRole(t.db)];
+    await t.sql.unsafe(`GRANT USAGE ON SCHEMA conditions TO "${ingest.name}";
+      GRANT SELECT ON ALL TABLES IN SCHEMA conditions TO "${ingest.name}"`);
+    const [theirs, ours] = [postgres(federation.url, { max: 1 }), postgres(ingest.url, { max: 2 })];
+    try {
+      await theirs.begin(async (tx) => {
+        const [row] = await tx<{ at: Date }[]>`SELECT now() AS at`;
+        await tx`SELECT pg_sleep(0.2)`;
+        const { exportedAt } = await new InstanceOperations({ ...t.ctx, sql: ours }).exportSetup(
+          RECOVERY,
+        );
+        expect(Date.parse(exportedAt)).toBeLessThanOrEqual(row!.at.getTime());
+      });
+    } finally {
+      await Promise.all([theirs.end(), ours.end()]);
+      await t.sql.unsafe(`DROP OWNED BY "${ingest.name}"`);
+      await Promise.all([federation.drop(), ingest.drop()]);
+    }
+  });
   it("holds what was decided, no secret in clear, and grows with nothing that feeds send", async () => {
     await setUp();
     const small = await t.operations.exportSetup(RECOVERY);

@@ -48,6 +48,13 @@ export const rememberedSettings = (env: NodeJS.ProcessEnv): Record<string, strin
     }),
   );
 
+/**
+ * How long a transaction of a service with a role of its own can be at work on a
+ * decision: an erasure takes several statements, each of which ends after 30
+ * seconds in both services. Too early a time only has the operator check more.
+ */
+const LONGEST_ELSEWHERE_SEC = 15 * 60;
+
 /** How much of each thing an export holds: the numbers say what it grows with. */
 export type SetupCounts = Partial<Record<SectionName, number>>;
 
@@ -106,9 +113,12 @@ export async function exportSetup(
     throw new UnusableExport("the secrets key is not sealed yet: start the primary once");
   }
   // Sample before taking the snapshot. Include transactions already in progress:
-  // their decision times can precede both the snapshot and their commits.
+  // their decision times can precede both the snapshot and their commits. Of another
+  // role's session PostgreSQL tells nobody else since when it is at work, so the
+  // longest that one of the services' may take counts.
   const [boundary] = await ctx.sql<{ since: Date }[]>`
-    SELECT least(statement_timestamp(), min(xact_start)) AS since
+    SELECT least(statement_timestamp(), min(xact_start), CASE WHEN bool_or(backend_type IS NULL)
+             THEN statement_timestamp() - make_interval(secs => ${LONGEST_ELSEWHERE_SEC}) END) AS since
       FROM pg_stat_activity WHERE datname = current_database()`;
   if (!boundary) throw new UnusableExport("could not determine the start of the export");
   const exportedAt = boundary.since.toISOString();
