@@ -1,6 +1,5 @@
 import { CROWD_SOURCE_ID } from "@openconditions/core";
-import { erasureKeptUntil, standingErasures } from "@openconditions/core/server";
-import { type RecordClass, sha256Hex } from "@openconditions/model";
+import type { RecordClass } from "@openconditions/model";
 import { lockPeerErasures, sharePeerErasures } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
@@ -15,17 +14,20 @@ import {
 } from "../contract/messages.js";
 import { classesOf } from "../contract/selection.js";
 import { settleAuthority } from "./authority.js";
+import { erasedAmong, landWithErasures } from "./erasures.js";
 import {
   type HeldGrant,
   type ReceiverContext,
   readWhole,
   stillHeld,
   takeEvidence,
+  voidBaseline,
   type WalkState,
 } from "./grants.js";
 import {
   admitEvent,
   admitItem,
+  ConflictingBody,
   type ItemSource,
   storeItems,
   type TakenEvent,
@@ -67,6 +69,17 @@ export type Landed =
   | { status: "stale" }
   /** The page does not answer what was asked, which is the peer's fault. */
   | { status: "malformed"; reason: string };
+
+const requestedFor = (
+  ctx: ReceiverContext,
+  grant: HeldGrant,
+  request: CurrentRequest | EventsRequest,
+) =>
+  request.grant === grant.grant_id &&
+  request.generation === grant.generation &&
+  request.epoch === grant.epoch &&
+  request.origin === grant.origin &&
+  request.audience === ctx.localInstanceId;
 
 /** What is wrong with a page as the answer to its request; undefined when nothing is. */
 function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, grant: HeldGrant) {
@@ -156,66 +169,20 @@ function namedIn(
 }
 
 /**
- * The ids among `sent` erased by this instance or by the peer they come from,
- * and those of records about one this instance's operator erased. Asked under
- * {@link lockReceived} only: what was looked up before the lock may be erased by
- * the time it is held.
- */
-export async function erasedAmong(
-  tx: Tx,
-  origin: string,
-  sent: readonly { id: string; record?: Record<string, unknown> | null }[],
-  now: string,
-): Promise<Set<string>> {
-  const erased = await erasedById(
-    tx,
-    origin,
-    sent.map(({ id }) => id),
-    now,
-  );
-  const standing = await standingErasures(tx);
-  for (const { id, record } of standing.none ? [] : sent) {
-    if (record != null && standing.concern(record)) erased.add(id);
-  }
-  return erased;
-}
-
-async function erasedById(
-  tx: Tx,
-  origin: string,
-  ids: readonly string[],
-  now: string,
-): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
-  const [any] = await tx<{ any: boolean }[]>`
-    SELECT EXISTS (SELECT 1 FROM conditions.federation_tombstone
-                    WHERE peer_instance_id IN ('', ${origin}) AND expires_at > ${now}) AS any`;
-  if (any?.any !== true) return new Set();
-  const byHash = new Map(ids.map((id) => [sha256Hex(id), id]));
-  const rows = await tx<{ record_id_hash: string }[]>`
-    SELECT record_id_hash FROM conditions.federation_tombstone
-     WHERE record_id_hash = ANY(${[...byHash.keys()]}::text[])
-       AND peer_instance_id IN ('', ${origin}) AND expires_at > ${now}`;
-  if (rows.length > 0) {
-    // Still sent, so still to be kept out: written again only once half its time is over.
-    await tx`
-      UPDATE conditions.federation_tombstone SET expires_at = ${erasureKeptUntil(now)}
-       WHERE record_id_hash = ANY(${rows.map((row) => row.record_id_hash)}::text[])
-         AND peer_instance_id IN ('', ${origin})
-         AND expires_at < ${now}::timestamptz + (${erasureKeptUntil(now)}::timestamptz - ${now}::timestamptz) / 2`;
-  }
-  return new Set(rows.flatMap((row) => byHash.get(row.record_id_hash) ?? []));
-}
-
-/**
  * Taken by everything that stores what was received, before it looks at what
  * it goes by. No erasure is then under way, and nobody else stores anything of
  * the same source of the same peer: two grants of it share their records, so
  * one must not delete a record the other is taking up. A grant's row is
  * locked before this, never after.
  */
-export async function lockReceived(tx: Tx, origin: string, sourceId: string): Promise<void> {
-  await sharePeerErasures(tx);
+export async function lockReceived(
+  tx: Tx,
+  origin: string,
+  sourceId: string,
+  erasing = false,
+): Promise<void> {
+  if (erasing) await lockPeerErasures(tx);
+  else await sharePeerErasures(tx);
   await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer:${origin}:${sourceId}`}, 0))`;
 }
 
@@ -304,7 +271,13 @@ export async function landCurrentPage(
   page: CurrentPage,
 ): Promise<Landed> {
   const { walk } = grant;
-  if (walk === null) return { status: "stale" };
+  if (
+    !requestedFor(ctx, grant, request) ||
+    walk === null ||
+    request.walk !== walk.id ||
+    request.page !== walk.page
+  )
+    return { status: "stale" };
   const wrong = mismatch(request, walk, page, grant);
   if (wrong !== undefined) return { status: "malformed", reason: wrong };
   const receivedAt = ctx.now();
@@ -335,17 +308,25 @@ export async function landCurrentPage(
     items: take(cls, answer.items),
   }));
 
-  return ctx.sql.begin(async (tx): Promise<Landed> => {
-    const held = await stillHeld(tx, grant, receivedAt, { settles: page.done !== undefined });
+  const landing = landWithErasures(ctx.sql, async (tx, erasing): Promise<Landed> => {
+    const held = await stillHeld(tx, grant, () => ctx.now(), { settles: page.done !== undefined });
     if (held?.walk == null || held.walk.id !== walk.id || held.walk.page !== walk.page) {
       return { status: "stale" };
     }
-    await lockReceived(tx, held.origin, held.source_id);
+    const withheld = page.withheld?.length ?? 0;
+    if (refused.length > 0 || withheld > 0) {
+      // No part of this page proves the interval. Discard its continuation too:
+      // a later successful page cannot repair a hole behind it.
+      await voidBaseline(tx, held.ref, "incomplete", refused.length + withheld);
+      return { status: "landed", written: 0, ended: 0, refused, erased: 0, withheld, done: false };
+    }
+    await lockReceived(tx, held.origin, held.source_id, erasing);
     const erased = await erasedAmong(
       tx,
-      held.origin,
+      held,
       [...intervals, ...named].flatMap(({ items }) => items),
       receivedAt,
+      erasing,
     );
     const missing: Record<string, number[]> = structuredClone(held.missing);
     const counts = { written: 0, ended: 0 };
@@ -365,7 +346,7 @@ export async function landCurrentPage(
         tx,
         held.ref,
         cls,
-        items.filter((item) => !erased.has(item.id)),
+        items.filter((item) => !erased.has(item)),
       );
       if (kept.length === 0) return kept;
       const stored = await storeItems(tx, cls, from, kept);
@@ -383,6 +364,7 @@ export async function landCurrentPage(
           tx,
           held,
           cls,
+          page.version,
           [...settled].filter((at) => !kept.has(at)),
         ),
       );
@@ -393,6 +375,7 @@ export async function landCurrentPage(
       page.page === 1 &&
       page.done !== undefined &&
       request.bodies === undefined &&
+      held.received_version <= page.version &&
       page.intervals.every((i) => i.mode === "whole" && i.items.length === 0);
     if (cleared) {
       await tx`
@@ -411,7 +394,7 @@ export async function landCurrentPage(
       }
       // What this instance cannot take, or erased, does not stand as it was either.
       const untaken = interval.items.map((item) => item.at).filter((at) => !stated.includes(at));
-      left(cls, await leaveAt(tx, held, cls, [...(interval.ends ?? []), ...untaken]));
+      left(cls, await leaveAt(tx, held, cls, page.version, [...(interval.ends ?? []), ...untaken]));
       const absent = await renew(tx, held, cls, interval.renewals ?? [], page.version);
       if (absent.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...absent])];
       if (walk.baseVersion !== null && held.received_version > walk.baseVersion) {
@@ -445,8 +428,6 @@ export async function landCurrentPage(
         null,
       );
     const last = page.intervals.at(-1);
-    const withheld = page.withheld?.length ?? 0;
-    const refusals = held.walk.refused + refused.length + withheld;
     if (page.done === undefined) {
       const next: WalkState = {
         ...held.walk,
@@ -455,7 +436,6 @@ export async function landCurrentPage(
         startVersion: page.startVersion,
         class: last?.class ?? held.walk.class,
         through: last?.through ?? held.walk.through,
-        refused: refusals,
         deadline,
       };
       await tx`
@@ -468,7 +448,6 @@ export async function landCurrentPage(
       await finishWalk(tx, held, page, page.done, {
         missing,
         received,
-        refused: refusals,
         receivedAt,
         deadline,
       });
@@ -481,6 +460,10 @@ export async function landCurrentPage(
       withheld,
       done: page.done !== undefined,
     };
+  });
+  return landing.catch((error: unknown) => {
+    if (error instanceof ConflictingBody) return { status: "malformed", reason: error.message };
+    throw error;
   }) as Promise<Landed>;
 }
 
@@ -498,29 +481,38 @@ async function finishWalk(
   state: {
     missing: Record<string, number[]>;
     received: number;
-    refused: number;
     receivedAt: string;
     deadline: string | null;
   },
 ): Promise<void> {
+  const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
+  if (lost > 0) {
+    // Ask for the missing bodies from the last proven base. Until they arrive,
+    // a shorter deadline applies but nothing renews the whole source.
+    await tx`
+      UPDATE conditions.peer_grant
+         SET walk = NULL, missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
+             received_version = ${state.received}, answered_at = ${state.receivedAt}
+       WHERE ref = ${held.ref}`;
+    await takeEvidence(tx, held.ref, page.evidence, false);
+    if (lost > MAX_MISSING) await readWhole(tx, held.ref);
+    return;
+  }
   await tx`
     DELETE FROM conditions.peer_mark
      WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}`;
-  const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            deadline_at = COALESCE(${state.deadline}::timestamptz, deadline_at),
            received_version = ${state.received},
-           missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
-           refused = ${state.refused}, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
+           missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, page.evidence, true);
   if (held.source_id !== CROWD_SOURCE_ID) {
     await settleAuthority(tx, held.source_id, state.receivedAt);
   }
-  if (lost > MAX_MISSING) await readWhole(tx, held.ref);
 }
 
 /** Has the grant hold the items, writing no row that says so already. */
@@ -531,26 +523,31 @@ export async function joinMembers(
   items: readonly TakenItem[],
   refs: readonly number[],
 ): Promise<void> {
-  const rows = items.map((item, i) => ({ item: refs[i], position: item.at }));
+  const rows = items.map((item, i) => ({
+    item: refs[i],
+    position: item.at,
+    version: item.version,
+  }));
   const params = [JSON.stringify(rows), held.ref, cls, held.baseline] as never[];
-  const wanted = `jsonb_to_recordset($1::text::jsonb) AS n(item bigint, position bigint)`;
+  const wanted = `jsonb_to_recordset($1::text::jsonb) AS n(item bigint, position bigint, version bigint)`;
   // A position is one row's of the publisher's: whatever else stood there is gone.
   await tx.unsafe(
     `DELETE FROM conditions.peer_member m USING ${wanted}
       WHERE m.grant_ref = $2 AND m.class = $3 AND m.position = n.position AND m.item <> n.item
-        AND $4::integer IS NOT NULL`,
+        AND (m.baseline <> $4 OR m.body_version <= n.version)`,
     params,
   );
   await tx.unsafe(
-    `INSERT INTO conditions.peer_member AS held (grant_ref, class, item, position, baseline)
-     SELECT $2, $3, n.item, n.position, $4 FROM ${wanted}
+    `INSERT INTO conditions.peer_member AS held (grant_ref, class, item, position, baseline, body_version)
+     SELECT $2, $3, n.item, n.position, $4, n.version FROM ${wanted}
       WHERE NOT EXISTS (
         SELECT 1 FROM conditions.peer_member m
          WHERE m.grant_ref = $2 AND m.class = $3 AND m.item = n.item AND m.baseline = $4
-           AND m.position = n.position)
+           AND m.position = n.position AND m.body_version = n.version)
      ON CONFLICT (grant_ref, class, item) DO UPDATE
        SET position = excluded.position, baseline = excluded.baseline,
-           renewed_version = NULL, expires_at = NULL`,
+           body_version = excluded.body_version, renewed_version = NULL, expires_at = NULL
+       WHERE held.baseline <> excluded.baseline OR held.body_version <= excluded.body_version`,
     params,
   );
 }
@@ -560,12 +557,14 @@ async function leaveAt(
   tx: Tx,
   held: HeldGrant,
   cls: RecordClass,
+  version: number,
   positions: readonly number[],
 ): Promise<number[]> {
   if (positions.length === 0) return [];
   const gone = await tx<{ item: string }[]>`
     DELETE FROM conditions.peer_member
      WHERE grant_ref = ${held.ref} AND class = ${cls} AND position = ANY(${positions as number[]}::bigint[])
+       AND (baseline <> ${held.baseline} OR body_version <= ${version})
     RETURNING item::text AS item`;
   return gone.map((row) => Number(row.item));
 }
@@ -654,10 +653,11 @@ async function renew(
   const absent: number[] = [];
   for (const { expiresAt, at } of renewals) {
     const rows = await tx<{ position: string }[]>`
-      UPDATE conditions.peer_member
+      UPDATE conditions.peer_member m
          SET expires_at = ${expiresAt}, renewed_version = ${version}
        WHERE grant_ref = ${held.ref} AND class = ${cls} AND baseline = ${held.baseline}
          AND position = ANY(${at}::bigint[])
+         AND body_version = ${tx.unsafe(bodyVersion(cls))} AND body_version <= ${version}
       RETURNING position::text AS position`;
     const found = new Set(rows.map((row) => Number(row.position)));
     absent.push(...at.filter((position) => !found.has(position)));
@@ -670,8 +670,10 @@ export type EventsLanded =
   | { status: "stale" }
   | { status: "malformed"; reason: string };
 
-const later = (a: { version: number; ordinal: number }, b: { version: number; ordinal: number }) =>
-  a.version > b.version || (a.version === b.version && a.ordinal > b.ordinal);
+export const later = (
+  a: { version: number; ordinal: number },
+  b: { version: number; ordinal: number },
+) => a.version > b.version || (a.version === b.version && a.ordinal > b.ordinal);
 
 /**
  * Lands one page of a grant's events, in its history and nowhere else: what a
@@ -684,6 +686,12 @@ export async function landEventsPage(
   request: EventsRequest,
   page: EventsPage,
 ): Promise<EventsLanded> {
+  if (
+    !requestedFor(ctx, grant, request) ||
+    (request.after?.version ?? null) !== grant.event_version ||
+    (request.after?.ordinal ?? null) !== grant.event_ordinal
+  )
+    return { status: "stale" };
   for (const field of ["grant", "generation", "epoch", "origin", "audience"] as const) {
     if (page[field] !== request[field]) {
       return { status: "malformed", reason: `the page's ${field} is not the one asked for` };
@@ -733,8 +741,8 @@ export async function landEventsPage(
       class: event.class,
     });
   }
-  return ctx.sql.begin(async (tx): Promise<EventsLanded> => {
-    const held = await stillHeld(tx, grant, receivedAt);
+  return landWithErasures(ctx.sql, async (tx, erasing): Promise<EventsLanded> => {
+    const held = await stillHeld(tx, grant, () => ctx.now());
     if (
       held === undefined ||
       held.event_version !== grant.event_version ||
@@ -742,9 +750,9 @@ export async function landEventsPage(
     ) {
       return { status: "stale" };
     }
-    await lockReceived(tx, held.origin, held.source_id);
-    const erased = await erasedAmong(tx, held.origin, taken, receivedAt);
-    const kept = taken.filter((event) => !erased.has(event.id));
+    await lockReceived(tx, held.origin, held.source_id, erasing);
+    const erased = await erasedAmong(tx, held, taken, receivedAt, erasing);
+    const kept = taken.filter((event) => !erased.has(event));
     await tx`
       INSERT INTO conditions.peer_event
         (grant_ref, epoch, version, ordinal, position, operation, class, record_id, revision,

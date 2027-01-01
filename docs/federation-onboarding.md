@@ -170,7 +170,7 @@ Look for `de-autobahn-events of de.example.org granted` in the log. The last com
 de-autobahn-events from de.example.org: current, 412 records, read 2026-09-06T10:02:11.000Z, source polled 2026-09-06T10:01:40.000Z
 ```
 
-`pending` means the first read hasn't finished. Nothing of the source is shown until it has. Then check for a known record in your [read API](api.md).
+`pending` means the subscriber is waiting for a complete read. This can happen on first contact, while a publisher rebuilds a source, or after a page was refused. The grant's records and events stay hidden until the read succeeds. Once `received` shows `current`, check for a known record in your [read API](api.md).
 
 If the log says `refused` or `not read`, act on the reason it gives. `refused (not_published)` can mean that the source hasn't published anything yet. The service asks again after a minute, and after ten minutes for other refusals. If it says `capabilities of … not refreshed`, compare both pins, the public URL and proxy path, and the clocks.
 
@@ -207,9 +207,9 @@ A webhook needs a bounded filter. Subscriptions last 30 days. Hourly upkeep crea
 
 ## Read what you receive in SQL
 
-The [read API](api.md) includes received records beside your own. In SQL, use the functions `conditions.peer_situations(now())`, `peer_features(now())`, `peer_offers(now())` and `peer_readings(now())`. They apply the grant, the chosen origin and the deadline of each record, and return only what the peer granted for display. Name another use as the second argument, as in `conditions.peer_readings(now(), 'alerts')`, when you read for that use. Don't read the `peer_` tables directly, because they also hold records that no longer apply.
+The [read API](api.md) includes received records beside your own. In SQL, use the functions `conditions.peer_situations(now())`, `peer_features(now())`, `peer_offers(now())` and `peer_readings(now())`. They check the grant, the chosen origin, the record's deadline and your local policy under every alias. The default is display for the operator. Name another use as the second argument, as in `conditions.peer_readings(now(), 'alerts')`, when you read for that use. For public display use a third argument, as in `conditions.peer_features(now(), 'display', 'share')`. The `peer_` tables also contain records that no longer apply. Keep direct table access for administration.
 
-`conditions.peer_event` holds the ordered events and `conditions.peer_event_gap` the stretches the publisher couldn't give. They are history. Use the functions to find out what holds now. Received events are deleted after 37 days.
+For history, use `conditions.peer_events(now())` and `conditions.peer_event_gaps(now())` with the same optional use and purpose. Order events by `grant_ref`, `version` and `ordinal`. Give history readers permission to execute these functions and keep the underlying tables private. Events require permission to retain history and expire after 37 days.
 
 ## When a peer falls behind
 
@@ -219,7 +219,7 @@ The [read API](api.md) includes received records beside your own. In SQL, use th
 - **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them. Records `too large for it to send` exceed 900,000 bytes, and only the publisher can change that. `received` counts both as `not taken`.
 - **The peer doesn't know what it gave out.** It lost the key or the state its page tokens depend on. The service reads the source whole again, and waits longer each time it happens in a row. Tell the peer's operator.
 - **Two installations answer as one peer.** The log says `two installations run as <peer>, and this one is the earlier`. The publisher was restored or moved and its old installation still runs. The service keeps what the newer one sent and refuses the older. Ask the operator to stop it.
-- **The source's terms changed.** The publisher issues a new grant and the source is read again from the start. If it withdrew its rights, the received records and events are deleted.
+- **The source's terms changed.** The publisher issues a new grant and the source is read again from the start. If it withdrew its rights, the received records and events are deleted. A change to your own permitted uses or a block on the peer also retires the grant. Restoring permissions or unblocking the peer requires a fresh grant and a complete read.
 
 ## Operator commands
 
@@ -255,7 +255,7 @@ Follow the [backup and restore procedure](backup-restore-upgrade.md). A [restore
 - **Journal.** Cursors belong to a database history, called an epoch. A restore to a different database, transaction IDs going backwards or a timeline change normally starts a new epoch. Detection depends on the database role's permissions. After an in-place physical rollback, or if you can't rely on detection, run `DELETE FROM conditions.federation_journal;` in the restored database before starting federation. Keep `conditions.federation_outbox` intact.
 - **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, empties the journal and starts a new history for every source. Your peers delete what they received of the former one, get new grants and read each source again from the start.
 
-A subscriber needs no command after its publisher was restored. It deletes what it held, its events included, because the publisher can no longer say what was erased of it. Then it reads each source again. After a restored setup, the publisher gives a source again only once it has read it completely. After restoring a **subscriber**, it continues from the position in its backup, and the publisher sends what changed since. Check `received` on both sides once traffic resumes.
+A subscriber needs no command after its publisher was restored. It deletes what it held, its events included, because the publisher can no longer say what was erased of it. Then it reads each source again. After a restored setup, the publisher gives a source again only once it has read it completely. A restored **subscriber** keeps its erasure digests. It asks for new grants and reads each source and its available history again, even if the publisher hasn't changed. While a publisher is unreachable, its records stay hidden. Check `received` on both sides once traffic resumes.
 
 ## Journal lag
 

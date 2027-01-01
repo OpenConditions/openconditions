@@ -245,6 +245,8 @@ export const peerMember = conditionsSchema.table(
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
     item: bigint("item", { mode: "number" }).notNull(),
     position: bigint("position", { mode: "number" }).notNull(),
+    /** The exact body this grant received. Another grant can replace the shared body. */
+    bodyVersion: bigint("body_version", { mode: "number" }).notNull(),
     renewedVersion: bigint("renewed_version", { mode: "number" }),
     expiresAt: tstz("expires_at"),
     baseline: integer("baseline").notNull(),

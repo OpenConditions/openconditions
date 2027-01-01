@@ -1,11 +1,23 @@
 import { ENDED_GRANT_TOLD_SEC, recordErasure } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
+import {
+  advanceInstanceRevision,
+  lockInstanceRevision,
+  removeReceived,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
 import { PURGED_REASONS } from "./authority.js";
-import { type HeldGrant, lockGrant, lockSourceGrants, type ReceiverContext } from "./grants.js";
-import { dropOrphans, lockErasures, lockReceived, markEnded } from "./landing.js";
+import { rememberPlaces } from "./erasures.js";
+import {
+  type HeldGrant,
+  lockGrant,
+  lockSourceGrants,
+  type ReceiverContext,
+  voidBaseline,
+} from "./grants.js";
+import { dropOrphans, later, lockErasures, lockReceived } from "./landing.js";
 
 /**
  * Erasures a peer tells of, applied before anything else it sends. They bind
@@ -37,12 +49,11 @@ export interface ErasedPlace {
 }
 
 /**
- * Deletes what a peer's source held at the places it erased, whichever grant
- * brought it and whether it is still shown: by the place of a record or of any
- * event of it, its id is found, and by the id everything of it. The id is then
- * refused from the peer. A place nothing is held of may still have a record on
- * its way, so nothing older is taken at it. Called under {@link lockErasures},
- * taken after {@link lockSourceGrants}. Returns how many rows went.
+ * A position may not have a known id yet, and a grant may have ended.
+ * Remember each position independently of grant membership. Resolve all known
+ * ids before deleting any bodies, including readings identified by series.
+ * Takes the instance revision, source grants and erasure lock, in that order,
+ * in the caller's transaction.
  */
 export async function eraseAt(
   tx: Tx,
@@ -50,61 +61,52 @@ export async function eraseAt(
   places: readonly ErasedPlace[],
   now: string,
 ): Promise<number> {
-  if (places.length === 0) return 0;
-  const grants = await tx<{ ref: string; state: string }[]>`
-    SELECT ref::text AS ref, state FROM conditions.peer_grant
+  if (!places.length) return 0;
+  const fresh = await rememberPlaces(tx, grant, places, now);
+  if (!fresh.length) return 0;
+  const grants = await tx<{ ref: string }[]>`
+    SELECT ref FROM conditions.peer_grant
      WHERE origin = ${grant.origin} AND source_id = ${grant.source_id} AND epoch = ${grant.epoch}`;
   const refs = grants.map((row) => Number(row.ref));
-  const wanted = JSON.stringify(places);
-  const held = await tx<{ class: RecordClass; id: string }[]>`
-    WITH p AS (SELECT * FROM jsonb_to_recordset(${wanted}::text::jsonb) AS p(class text, position bigint))
-    SELECT r.class, r.record_id AS id FROM p
-      JOIN conditions.peer_member m
+  const held = await tx<{ class: RecordClass; position: string; id: string }[]>`
+    WITH p AS (SELECT * FROM jsonb_to_recordset(${JSON.stringify(fresh)}::text::jsonb) AS p(class text, position bigint)),
+    members AS (
+      SELECT p.*,m.item FROM p JOIN conditions.peer_member m
         ON m.grant_ref = ANY(${refs}::bigint[]) AND m.class = p.class AND m.position = p.position
-      JOIN conditions.peer_record r ON r.class = m.class AND r.ref = m.item
+    )
+    SELECT m.class,m.position,r.record_id AS id FROM members m
+      JOIN conditions.peer_record r ON r.class=m.class AND r.ref=m.item AND r.epoch=${grant.epoch}
     UNION
-    SELECT e.class, e.record_id FROM conditions.peer_event e
-      JOIN p ON p.class = e.class AND p.position = e.position
-     WHERE e.grant_ref = ANY(${refs}::bigint[]) AND e.epoch = ${grant.epoch}`;
-  let gone = 0;
-  for (const { class: cls, id } of held) {
-    await recordErasure(tx, id, now, grant.origin);
-    gone += await deleteReceived(tx, grant.origin, cls, id);
+    SELECT m.class,m.position, conditions.observation_record(s.template,d.reading) ->> 'id'
+      FROM members m JOIN conditions.peer_series s ON m.class='observation' AND s.ref=m.item
+      JOIN conditions.peer_reading d ON d.series=s.ref AND d.epoch=${grant.epoch}
+    UNION
+    SELECT e.class,e.position,e.record_id FROM conditions.peer_event e
+      JOIN p ON p.class=e.class AND p.position=e.position
+     WHERE e.grant_ref=ANY(${refs}::bigint[]) AND e.epoch=${grant.epoch}`;
+  const ids = [...new Set(held.map((row) => row.id))];
+  for (const id of ids) await recordErasure(tx, id, now, grant.origin);
+  const removed = await removeReceived(tx, ids, grant.origin);
+  if (
+    fresh.some(
+      (p) =>
+        p.class !== "observation" &&
+        !held.some((h) => h.class === p.class && Number(h.position) === p.position),
+    )
+  ) {
+    // No parent id to compare with a subject, derivation or relation. Re-read
+    // this source from scratch. Drop possibly dependent historical bodies and
+    // rewind their cursor, preserving independent cancellation history.
+    for (const ref of refs) await voidBaseline(tx, ref, "erasure");
+    await tx`WITH gone AS (
+      DELETE FROM conditions.peer_event WHERE grant_ref=ANY(${refs}::bigint[])
+        AND (record ? 'subject' OR record ? 'relations' OR record #> '{provenance,derivedFrom}' IS NOT NULL)
+        RETURNING grant_ref
+    ) UPDATE conditions.peer_grant SET event_version=NULL,event_ordinal=NULL
+      WHERE ref IN (SELECT grant_ref FROM gone)`;
   }
-  for (const { ref, state } of grants) {
-    if (state === "closed") continue;
-    for (const cls of new Set(places.map((place) => place.class))) {
-      await markEnded(
-        tx,
-        Number(ref),
-        cls,
-        places
-          .filter((place) => place.class === cls)
-          .map(({ position, version }) => ({ at: position, version })),
-      );
-    }
-  }
-  return gone;
-}
-
-/** Deletes a peer's record and every event of it. Returns how many rows went. */
-async function deleteReceived(
-  tx: Tx,
-  origin: string,
-  cls: RecordClass,
-  id: string,
-): Promise<number> {
-  const gone = await tx<{ ref: string }[]>`
-    DELETE FROM conditions.peer_record
-     WHERE origin = ${origin} AND class = ${cls} AND record_id = ${id}
-    RETURNING ref::text AS ref`;
-  await tx`
-    DELETE FROM conditions.peer_member
-     WHERE class = ${cls} AND item = ANY(${gone.map((row) => Number(row.ref))}::bigint[])`;
-  const events = await tx`
-    DELETE FROM conditions.peer_event e USING conditions.peer_grant g
-     WHERE g.ref = e.grant_ref AND g.origin = ${origin} AND e.class = ${cls} AND e.record_id = ${id}`;
-  return gone.length + events.count;
+  await advanceInstanceRevision(tx, { restricts: true });
+  return removed.count;
 }
 
 export type ControlsLanded =
@@ -124,8 +126,26 @@ export async function landControlsPage(
       return { status: "malformed", reason: `the page's ${field} is not the one asked for` };
     }
   }
+  if (
+    request.grant !== grant.grant_id ||
+    request.epoch !== grant.epoch ||
+    request.origin !== grant.origin ||
+    request.audience !== ctx.localInstanceId ||
+    (request.after?.version ?? null) !== grant.control_version ||
+    (request.after?.ordinal ?? null) !== grant.control_ordinal
+  )
+    return { status: "stale" };
+  let last = request.after;
+  for (const control of page.controls) {
+    if (last && !later(control.at, last))
+      return { status: "malformed", reason: "erasures are out of order" };
+    last = control.at;
+  }
+  if (last && later(last, page.through))
+    return { status: "malformed", reason: "the cursor precedes an erasure" };
   const now = ctx.now();
   return ctx.sql.begin(async (tx): Promise<ControlsLanded> => {
+    if (page.controls.length) await lockInstanceRevision(tx);
     await lockSourceGrants(tx, grant);
     const held = await lockGrant(tx, grant.ref);
     if (
@@ -221,7 +241,7 @@ export async function reclaimReceived(
       `SELECT m.ctid FROM conditions.peer_grant g
          JOIN conditions.peer_member m ON m.grant_ref = g.ref
         WHERE g.origin = $1 AND g.source_id = $2
-          AND (g.state = 'closed' OR g.baseline <> m.baseline)`,
+          AND (g.state = 'closed' OR (g.baseline <> m.baseline AND g.reason IS DISTINCT FROM 'rebuilding'))`,
       [],
     );
     await leave(

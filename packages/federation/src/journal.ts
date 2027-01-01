@@ -38,6 +38,7 @@
  * long it has been holding entries back, so the service can warn when that
  * exceeds the convergence bound it advertises.
  */
+import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 
 /** Why a new epoch started. */
@@ -213,6 +214,9 @@ async function epochTransaction(
   // to keep nothing of it: no entry, erasure or position of it is carried over.
   // Wait for pending writers, the versions' first: a writer takes its source's
   // version, then journals.
+  await lockInstanceRevision(tx);
+  await tx`SELECT conditions.reset_received(${now})`;
+  await advanceInstanceRevision(tx, { restricts: true });
   await tx`LOCK TABLE conditions.source_publication IN EXCLUSIVE MODE`;
   await tx`
     UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version`;

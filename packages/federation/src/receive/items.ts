@@ -35,6 +35,7 @@ const orNull = (value: unknown) => value ?? null;
 
 /** A record a page states, admitted and ready to be stored. */
 export interface TakenItem {
+  class: RecordClass;
   at: number;
   version: number;
   id: string;
@@ -128,7 +129,14 @@ export function admitItem(
   const implausible = geometry === null ? [] : (ctx.implausible?.(geometry) ?? []);
   if (implausible.length > 0) return refuse(`implausible geometry: ${implausible.join(", ")}`);
   const canonical = jcs(record);
-  const taken = { at: item.at, version: item.version, id, digest: sha256Hex(canonical), record };
+  const taken = {
+    class: cls,
+    at: item.at,
+    version: item.version,
+    id,
+    digest: sha256Hex(canonical),
+    record,
+  };
   if (cls !== "observation")
     return { ok: true, item: { ...taken, ...recordRow(cls, record, from) } };
   const template = templateOf(record);
@@ -328,6 +336,9 @@ async function storedBodies(
   return new Map(rows.map((row) => [row.key.replaceAll("\u0001", SEPARATOR), row]));
 }
 
+/** No grant may authorize a different body by repeating another grant's version. */
+export class ConflictingBody extends Error {}
+
 export interface StoredItems {
   /** The `ref` of each item's row, in the order given. */
   refs: number[];
@@ -353,6 +364,9 @@ export async function storeItems(
     const fresh = batch.filter((item) => !held.has(item.key));
     const newer = batch.filter((item) => {
       const row = held.get(item.key);
+      if (row?.epoch === from.epoch && row.version === item.version && row.digest !== item.digest) {
+        throw new ConflictingBody("different records at the same publication version");
+      }
       return row !== undefined && (row.epoch !== from.epoch || row.version < item.version);
     });
     const same = newer.filter((item) => held.get(item.key)?.digest === item.digest);

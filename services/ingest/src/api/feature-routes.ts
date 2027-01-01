@@ -123,7 +123,8 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     // scope, or whose source is read from a peer.
     const withheld = await withheldFeatures(own?.memberIds ?? [], scope);
     const visible = own?.memberIds.filter((m) => !withheld.has(m)) ?? [];
-    const sent = visible.length > 0 ? undefined : await readReceivedRecord(db, "feature", id, at);
+    const sent =
+      visible.length > 0 ? undefined : await readReceivedRecord(db, "feature", id, at, scope);
     const [received] = await servable(sent === undefined ? [] : [sent], scope);
     const cluster = received === undefined ? own : clusterOfOne(received);
     const stored =
@@ -143,7 +144,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       record = shown?.record;
       if (shown) feature = shown.feature;
     } else {
-      const alone = await readCurrent("feature", id, at);
+      const alone = await readCurrent("feature", id, at, scope);
       const [shown] = egress(await servable(alone === undefined ? [] : [alone], scope), scope);
       // A member ID asks about that member alone, even if its cluster has other expired records.
       if (shown !== undefined && !currentAt(shown, at)) {
@@ -265,7 +266,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
     const at = now();
-    const stored = await readCurrent("offer", id, at);
+    const stored = await readCurrent("offer", id, at, scope);
     const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
     const [record] = egress(await servable(live, scope), scope);
     if (record === undefined) return reply.status(404).send({ error: "no such offer" });

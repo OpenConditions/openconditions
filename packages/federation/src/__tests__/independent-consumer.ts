@@ -323,7 +323,7 @@ export class Subscriber {
         continue;
       }
       if (g.state === "ended" || g.until <= ms(now)) continue;
-      if (result["status"] === "changed") {
+      if (result["status"] === "changed" || g.missing.length > 0 || g.walk !== undefined) {
         this.#hear(g, result["evidence"], false);
         continue;
       }
@@ -451,6 +451,12 @@ export class Subscriber {
       return;
     }
     delete g.walk;
+    // A renewal without its body leaves the previous base in force. Request
+    // the absent positions from there, keeping any shorter poll deadline.
+    if (g.missing.length > 0) {
+      this.#hear(g, page["evidence"], false);
+      return;
+    }
     g.state = "current";
     g.base = done.base;
     g.baseVersion = startVersion;

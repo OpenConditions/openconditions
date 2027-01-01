@@ -583,8 +583,8 @@ const WITHOUT_DATA: Readonly<Record<string, string>> = {
 };
 
 /** Puts the same permissions in force for every source, here and at the reader. */
-async function permitAll(permissions: StoredPermissions) {
-  for (const db of [sql, reader.sql]) {
+async function permitAll(permissions: StoredPermissions, databases = [sql, reader.sql]) {
+  for (const db of databases) {
     for (const { id } of await db<{ id: string }[]>`SELECT id FROM conditions.source`) {
       await setPermissions(db, id, permissions);
     }
@@ -764,7 +764,10 @@ describe.each(USES)("with %s denied", (use) => {
   it("every exit that exercises it shows nothing at once, and every other still does", async () => {
     await permitAll({});
     await derive();
-    await permitAll({ [use]: "no" });
+    // A changed reader policy retires its grants. Receive a fresh baseline while the publisher still allows it.
+    await permitAll({ [use]: "no" }, [reader.sql]);
+    await shareWithReader();
+    await permitAll({ [use]: "no" }, [sql]);
     expect(await showing(EXITS)).toEqual(named(EXITS.filter((e) => !e.uses.includes(use))));
   }, 60_000);
 

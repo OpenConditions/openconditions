@@ -271,7 +271,12 @@ export interface ApiContext {
   ) => Promise<OnDemandCoverage | undefined>;
   servable: (records: readonly Rec[], scope: Scope, opts?: { past?: boolean }) => Promise<Rec[]>;
   withheldFeatures: (featureIds: readonly string[], scope: Scope) => Promise<Set<string>>;
-  readCurrent: (cls: RevisionedClass, id: string, at: Date) => Promise<Rec | undefined>;
+  readCurrent: (
+    cls: RevisionedClass,
+    id: string,
+    at: Date,
+    scope: Scope,
+  ) => Promise<Rec | undefined>;
 }
 
 export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiContext {
@@ -393,8 +398,13 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
    * own while its polls carry it, ended or not, or else one a peer sent that
    * holds at `at`.
    */
-  async function readCurrent(cls: RevisionedClass, id: string, at: Date): Promise<Rec | undefined> {
-    return (await readOwnRecord(db, cls, id, at)) ?? readReceivedRecord(db, cls, id, at);
+  async function readCurrent(
+    cls: RevisionedClass,
+    id: string,
+    at: Date,
+    scope: Scope,
+  ): Promise<Rec | undefined> {
+    return (await readOwnRecord(db, cls, id, at)) ?? readReceivedRecord(db, cls, id, at, scope);
   }
 
   return {

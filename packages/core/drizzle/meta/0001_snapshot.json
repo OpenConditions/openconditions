@@ -1,6 +1,6 @@
 {
-  "id": "b3f9bced-e5a2-4dbd-90c6-4b095d2f3419",
-  "prevId": "aba7662b-40c4-416f-824e-54b388c3cae3",
+  "id": "5c88c17d-8824-47fc-9d00-2c8643272526",
+  "prevId": "d0ac843c-2491-4fe9-9a0b-25b6e1d66125",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3487,6 +3487,12 @@
         },
         "position": {
           "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body_version": {
+          "name": "body_version",
           "type": "bigint",
           "primaryKey": false,
           "notNull": true

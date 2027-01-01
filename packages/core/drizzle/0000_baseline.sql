@@ -477,6 +477,7 @@ CREATE TABLE "conditions"."peer_member" (
 	"grant_ref" bigint NOT NULL,
 	"item" bigint NOT NULL,
 	"position" bigint NOT NULL,
+	"body_version" bigint NOT NULL,
 	"renewed_version" bigint,
 	"expires_at" timestamp with time zone,
 	"baseline" integer NOT NULL,

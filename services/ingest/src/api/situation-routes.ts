@@ -293,7 +293,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
     const at = q.at ? new Date(q.at) : now();
-    const stored = await readCurrent("situation", id, at);
+    const stored = await readCurrent("situation", id, at, scope);
     const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
     const [record] = egress(await servable(live, scope), scope);
     if (record === undefined) return reply.status(404).send({ error: "no such situation" });

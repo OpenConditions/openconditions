@@ -1,5 +1,5 @@
 {
-  "id": "aba7662b-40c4-416f-824e-54b388c3cae3",
+  "id": "d0ac843c-2491-4fe9-9a0b-25b6e1d66125",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -3487,6 +3487,12 @@
         },
         "position": {
           "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body_version": {
+          "name": "body_version",
           "type": "bigint",
           "primaryKey": false,
           "notNull": true

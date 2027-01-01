@@ -104,7 +104,7 @@ export function statementDigest(record: Rec): string | undefined {
 }
 
 /** The records a record is of: itself, its subject and what it was derived from. */
-function namesOf(record: Rec): unknown[] {
+export function namesOf(record: Rec): unknown[] {
   const subject = record["subject"] as Rec | undefined;
   const derived = (record["provenance"] as Rec | undefined)?.["derivedFrom"] as
     | { records?: { id?: unknown }[] }

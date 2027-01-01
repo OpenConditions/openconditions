@@ -1,5 +1,5 @@
 import { CROWD_SOURCE_ID } from "@openconditions/core";
-import { GRANT_TTL_SEC } from "@openconditions/core/server";
+import { GRANT_TTL_SEC, isInstanceHeld } from "@openconditions/core/server";
 import { jcs, type RecordClass, type Registry } from "@openconditions/model";
 import { lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -20,7 +20,7 @@ import {
   eventClassesOf,
   PROTOCOL_VERSION,
   type Refusal,
-  type Selection,
+  Selection,
   selectionHash,
 } from "../contract/selection.js";
 import { isPeerBlocked } from "../peer-blocklist.js";
@@ -59,7 +59,6 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
-  refused: number;
   /** The earliest deadline stated so far, still to come. */
   deadline: string | null;
 }
@@ -156,7 +155,7 @@ export const lockSourceGrants = (
 export async function stillHeld(
   tx: Tx,
   asked: Pick<HeldGrant, "ref" | "source_id" | "grant_id" | "generation" | "epoch" | "baseline">,
-  at: string,
+  at: () => string,
   opts: { settles?: boolean } = {},
 ): Promise<HeldGrant | undefined> {
   const chosen =
@@ -167,7 +166,7 @@ export async function stillHeld(
   if (
     now === undefined ||
     now.state === "closed" ||
-    now.expires_at.getTime() <= Date.parse(at) ||
+    now.expires_at.getTime() <= Date.parse(at()) ||
     now.grant_id !== asked.grant_id ||
     now.generation !== asked.generation ||
     now.epoch !== asked.epoch ||
@@ -181,17 +180,25 @@ export async function stillHeld(
   ) {
     return undefined;
   }
-  return (await isPeerBlocked(tx as unknown as postgres.Sql, now.origin)) ? undefined : now;
+  const [allowed] = await tx`SELECT 1 WHERE NOT conditions.instance_is_held()
+    AND ${now.expires_at} > conditions.trusted_now()
+    AND NOT EXISTS (SELECT FROM conditions.federation_blocklist WHERE peer_id=${now.origin})`;
+  return allowed ? now : undefined;
 }
 
 /**
  * Voids what a grant's holder has read under it: everything of it is hidden by
  * this commit, and shown again only once it has been read whole anew.
  */
-async function voidBaseline(tx: Tx, ref: number, reason: string): Promise<void> {
+export async function voidBaseline(
+  tx: Tx,
+  ref: number,
+  reason: string,
+  refused = 0,
+): Promise<void> {
   await tx`
     UPDATE conditions.peer_grant
-       SET state = 'pending', reason = ${reason}, baseline = baseline + 1, base = NULL,
+       SET state = 'pending', reason = ${reason}, refused = ${refused}, baseline = baseline + 1, base = NULL,
            base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
            polled_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
            records_until = NULL, received_version = 0, missing = '{}'::jsonb
@@ -333,6 +340,9 @@ function mismatchOf(ctx: ReceiverContext, selection: Selection, grant: Grant): s
   if (grant.selection !== selectionHash(selection)) {
     return "the grant selects something else than was asked for";
   }
+  if (jcs(grant.uses) !== jcs(Selection.parse(selection).uses ?? ["display"])) {
+    return "the grant names different uses than were requested";
+  }
   if (Date.parse(grant.expiresAt) <= Date.parse(ctx.now())) return "the grant has run out";
   return undefined;
 }
@@ -351,11 +361,22 @@ export async function takeGrants(
   origin: string,
   wanted: readonly WantedSource[],
   answer: GrantsAnswer,
+  requestedAtRevision?: number,
 ): Promise<GrantOutcome[]> {
   const now = ctx.now();
   return ctx.sql.begin(async (tx) => {
-    await lockInstanceRevision(tx);
+    const revision = await lockInstanceRevision(tx);
+    if (
+      (requestedAtRevision !== undefined && requestedAtRevision !== revision.restrictedRevision) ||
+      (await isInstanceHeld(tx)) ||
+      (await isPeerBlocked(tx, origin))
+    )
+      return [];
     await lockPeer(tx, origin);
+    const [history] = await tx<
+      { epoch: string }[]
+    >`SELECT epoch FROM conditions.peer_history WHERE peer_instance_id = ${origin}`;
+    if (history && history.epoch !== answer.history.epoch) return [];
     const held = new Map(
       (await heldGrants(tx, origin, { closed: true })).map((row) => [row.selection_hash, row]),
     );
@@ -394,6 +415,7 @@ export async function takeGrants(
       const same =
         row !== undefined &&
         row.state !== "closed" &&
+        row.expires_at.getTime() > Date.parse(now) &&
         row.grant_id === grant.grant &&
         row.generation === grant.generation &&
         row.epoch === grant.epoch &&
@@ -466,7 +488,7 @@ async function beginGrant(
     (before.epoch !== grant.epoch ||
       (PURGED_REASONS as readonly (string | null)[]).includes(before.reason));
   if (emptied) {
-    for (const table of ["peer_event", "peer_mark"]) {
+    for (const table of ["peer_event", "peer_event_gap", "peer_mark"]) {
       await tx.unsafe(`DELETE FROM conditions.${table} WHERE grant_ref = $1`, [before.ref]);
     }
   }
@@ -499,7 +521,6 @@ const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkSta
   startVersion: null,
   class: null,
   through: 0,
-  refused: 0,
   deadline: null,
 });
 
@@ -516,7 +537,7 @@ export async function nextPageRequest(
   grant: HeldGrant,
 ): Promise<{ request: CurrentRequest; grant: HeldGrant } | undefined> {
   const held = (await ctx.sql.begin(async (tx) => {
-    const row = await stillHeld(tx, grant, ctx.now());
+    const row = await stillHeld(tx, grant, () => ctx.now());
     if (row === undefined || row.walk !== null) return row;
     const walk = newWalk(row);
     await tx`
@@ -658,7 +679,12 @@ async function takeStanding(
     await closeGrants(tx, [held.ref], "restored", now);
     return held.state === "closed" ? "nothing" : "ask";
   }
-  if (held.state === "closed" || status === "pending") return "nothing";
+  if (held.state === "closed") return "nothing";
+  if (status === "pending") {
+    if (held.state !== "pending" || held.walk !== null)
+      await voidBaseline(tx, held.ref, reason ?? "pending");
+    return "nothing";
+  }
   if (status === "stale") {
     await voidBaseline(tx, held.ref, reason ?? "stale");
     return "ask";
@@ -679,6 +705,7 @@ export async function takeRefusal(
       held?.grant_id !== asked.grant_id ||
       held.generation !== asked.generation ||
       held.epoch !== asked.epoch ||
+      held.baseline !== asked.baseline ||
       (refusal.status === "invalid" &&
         (held.walk?.id !== asked.walk?.id || held.walk?.page !== asked.walk?.page))
     ) {
@@ -717,14 +744,20 @@ export async function takeChecks(
       if (result.status !== "unchanged" && result.status !== "changed") {
         const held = await lockGrant(tx, grant.ref);
         todo.events = false;
-        if (held?.grant_id !== grant.grant_id || held.generation !== grant.generation) return;
+        if (
+          held?.grant_id !== grant.grant_id ||
+          held.generation !== grant.generation ||
+          held.epoch !== grant.epoch ||
+          held.baseline !== grant.baseline
+        )
+          return;
         const after = await takeStanding(tx, held, { ...result, status: result.status }, now);
         todo.grant = after === "ask";
         todo.walk = after === "read";
         todo.invalid = after === "read";
         return;
       }
-      const held = await stillHeld(tx, grant, now);
+      const held = await stillHeld(tx, grant, () => ctx.now());
       if (held === undefined) {
         todo.events = false;
         return;

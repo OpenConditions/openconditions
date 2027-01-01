@@ -11,9 +11,16 @@ import { currentReadingClauses, readingColumns } from "./live-rows.js";
 import { recordFromHistory } from "./observation-codec.js";
 import type { QueryRunner } from "./query-runner.js";
 import { pageOverBoth, receivedRelation } from "./received.js";
-import { binder, derivedExit, inBox, readUse, type Scope, scopeClauses } from "./record-filters.js";
+import {
+  binder,
+  derivedExit,
+  inBox,
+  readExit,
+  type Scope,
+  scopeClauses,
+} from "./record-filters.js";
 import { CROWD_SOURCE_ID } from "./record-namespace.js";
-import { grantedUse, noneWithheld, receivedMayDerive } from "./source-exits.js";
+import { noneWithheld, receivedMayDerive } from "./source-exits.js";
 import { validWhilePolled, withPolledValidity } from "./validity.js";
 
 type Rec = Record<string, unknown>;
@@ -209,7 +216,7 @@ async function receivedReadingPage(
   if (confident) clauses.push(confident);
   if (q.cursor !== undefined) clauses.push(`l.ref > ${p(q.cursor)}::bigint`);
   const rows = await db.execute<{ ref: string; record: Rec }[]>(
-    `SELECT l.ref::text AS ref, l.record FROM ${receivedRelation.observation("$1", readUse(q.scope))} l
+    `SELECT l.ref::text AS ref, l.record FROM ${receivedRelation.observation("$1", readExit(q.scope))} l
       WHERE ${clauses.join(" AND ")}
       ORDER BY l.ref LIMIT ${p(q.limit + 1)}`,
     params,
@@ -407,7 +414,7 @@ export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
                FROM conditions.observation_latest l WHERE ${clauses.join(" AND ")}
              UNION ALL
              SELECT l.geom, l.source_id, NULL, l.template, l.value_num, true
-               FROM ${receivedRelation.observation("$1", grantedUse(product))} l WHERE ${received.join(" AND ")}) l
+               FROM ${receivedRelation.observation("$1", product)} l WHERE ${received.join(" AND ")}) l
        CROSS JOIN LATERAL (SELECT ST_PointOnSurface(l.geom) AS g) pt
       GROUP BY 1, 2, 3, 4, 5, 6)
       SELECT grouped.*, CASE WHEN grouped.received THEN NULLIF(conditions.flow_credit(
@@ -603,7 +610,7 @@ export async function readSeries(
   if (candidates.length === 0) {
     // A peer's reading is kept as the one in effect only: it is no history to read here.
     const [received] = await db.execute<{ one: number }[]>(
-      `SELECT 1 AS one FROM ${receivedRelation.observation("$1", readUse(selector.scope))} l
+      `SELECT 1 AS one FROM ${receivedRelation.observation("$1", readExit(selector.scope))} l
         WHERE l.subject_key = $2 AND l.property = $3 AND l.qualifier_key = $4
           AND ($5::text IS NULL OR l.source_id = $5)
           AND ${scopeClauses("l", selector.scope).join(" AND ")} LIMIT 1`,

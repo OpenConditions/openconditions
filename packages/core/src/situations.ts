@@ -8,7 +8,7 @@ import {
   hasOnlySourceFilter,
   inBox,
   type RecordFilters,
-  readUse,
+  readExit,
   recordFilterClauses,
 } from "./record-filters.js";
 import { situationCompatibilityKey } from "./situation-compatibility.js";
@@ -225,7 +225,7 @@ async function situationPage(
       LIMIT ${limit}`;
   const rows = await db.execute<Rec[]>(
     received
-      ? pageOf(receivedRelation.situation("$1", readUse(q.scope)), "", [
+      ? pageOf(receivedRelation.situation("$1", readExit(q.scope)), "", [
           ...clauses,
           ...(bbox ? [inBox("s.reach", bbox, p)] : []),
         ])

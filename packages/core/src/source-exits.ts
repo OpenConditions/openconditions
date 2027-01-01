@@ -100,7 +100,7 @@ const DERIVED_EXIT = { read: "derive", share: "share_derived", copy: "share_deri
 export type RecordExit = keyof typeof DERIVED_EXIT;
 
 /** The exits what was received from peers can take. */
-type ReceivedExit = {
+export type ReceivedExit = {
   [E in SourceExit]: (typeof SOURCE_EXITS)[E] extends { received: GrantedUse } ? E : never;
 }[SourceExit];
 

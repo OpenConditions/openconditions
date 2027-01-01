@@ -13,7 +13,7 @@ import {
   binder,
   hasOnlySourceFilter,
   type RecordFilters,
-  readUse,
+  readExit,
   recordFilterClauses,
 } from "./record-filters.js";
 
@@ -71,7 +71,7 @@ async function receivedFeaturePage(
   const p = binder(params);
   const relation = receivedRelation.feature(
     p((q.at ?? new Date()).toISOString()),
-    readUse(q.scope),
+    readExit(q.scope),
   );
   const clauses = recordFilterClauses("f", q, p);
   if (q.cursor !== undefined) clauses.push(`f.id > ${p(q.cursor)}`);
