@@ -7,6 +7,10 @@ on:
         required: true
         type: choice
         options: [review, publish, withdraw, refresh]
+      host:
+        description: Product release tag of the installed Core to qualify (required for review and publish)
+        required: false
+        type: string
       digest:
         description: The digest to withdraw
         required: false
@@ -39,7 +43,8 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (inputs.operation == 'review' || inputs.operation == 'publish')
     name: build (${{ matrix.copy }})
-    runs-on: ${{ matrix.copy == 'second' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    # Cross-compile both targets twice on the same builder architecture.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       matrix:
@@ -84,6 +89,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       replaces: ${{ steps.published.outputs.commit }}
+      host: ${{ steps.host.outputs.commit }}
       digest: ${{ steps.describe.outputs.digest }}
       sequence: ${{ steps.describe.outputs.sequence }}
     steps:
@@ -91,6 +97,20 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
+      - name: Pin the released Core
+        id: host
+        env:
+          PRODUCT: ${{ inputs.host }}
+        run: |
+          if ! [[ "$PRODUCT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Name the product tag of the installed Core, such as v1.2.3." >&2
+            exit 1
+          fi
+          commit=$(git rev-parse --verify "refs/tags/$PRODUCT^{commit}")
+          git merge-base --is-ancestor "$commit" HEAD
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Qualify on product $PRODUCT ($commit)." >> "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -129,13 +149,70 @@ jobs:
           digest=$(sha256sum "$RUNNER_TEMP/first/release.json" | cut -d' ' -f1)
           sequence=$(jq -r .sequence "$RUNNER_TEMP/first/release.json")
           { echo "digest=$digest"; echo "sequence=$sequence"; } >> "$GITHUB_OUTPUT"
+  # Both CPUs exercise the very same x64-built files on Core from the product tag.
+  qualify:
+    needs: review
+    name: released Core (${{ matrix.cpu }})
+    runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.review.outputs.host }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Build the host dependencies and its Linux launcher
+        env:
+          HOST: ${{ needs.review.outputs.host }}
+          CPU: ${{ matrix.cpu }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$HOST"
+          test "$(node -p process.arch)" = "$CPU"
+          (cd importers && rustup toolchain install)
+          importers/build.sh "linux-$CPU-static"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm turbo run build --output-logs=errors-only --filter=@openconditions/ingest^...
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: candidate
+      - name: Bring only the test harness and fixtures to the host
+        run: |
+          tests=services/ingest/src/__tests__
+          cp "candidate/$tests/slot-ledger.test.ts" "$tests/"
+          cp "candidate/$tests/helpers/"{ledger-run,qualify}.ts "$tests/helpers/"
+          (cd candidate && bash scripts/importer-fixtures.sh "$GITHUB_SHA" "$RUNNER_TEMP/fixtures")
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-first
+          path: ${{ runner.temp }}/release
+      - name: Exercise the reviewed bytes
+        env:
+          OPENCONDITIONS_NATIVE_IMPORTERS: required
+          REVIEWED: ${{ needs.review.outputs.digest }}
+        run: |
+          actual=$(sha256sum "$RUNNER_TEMP/release/release.json")
+          test "${actual%% *}" = "$REVIEWED"
+          # The artifact download drops executable permissions.
+          chmod +x "$RUNNER_TEMP/release/importers/"*.linux-*-static
+          OPENCONDITIONS_QUALIFY_RELEASE="$RUNNER_TEMP/release" \
+            OPENCONDITIONS_QUALIFY_FIXTURES="$RUNNER_TEMP/fixtures" \
+            pnpm exec vitest run --project unit --maxWorkers=1 services/ingest/src/__tests__/slot-ledger.test.ts
   # The only job with the release key. It builds no importer and cannot write to the repository.
   sign:
-    needs: review
+    needs: [review, qualify]
     if: >-
       !cancelled() && github.repository == 'OpenConditions/openconditions' && github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
-      ((inputs.operation == 'publish' && needs.review.result == 'success') ||
+      ((inputs.operation == 'publish' && needs.review.result == 'success' && needs.qualify.result == 'success') ||
       inputs.operation == 'withdraw')
     environment: importer-release
     runs-on: ubuntu-24.04
