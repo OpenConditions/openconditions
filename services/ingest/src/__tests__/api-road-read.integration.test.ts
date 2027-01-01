@@ -3,6 +3,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
+import { readCompletePublicSnapshot } from "../api/traff.js";
 import { registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
 /**
@@ -160,4 +161,11 @@ it("refuses a cursor of another order rather than begin somewhere else", async (
     400,
   );
   expect((await get(`/features?cursor=${first}`)).status).toBe(400);
+});
+
+it("fills the feeds of navigation apps with road situations alone", async () => {
+  for (const format of ["TraFF", "CIFS"] as const) {
+    const { records } = await readCompletePublicSnapshot(db.sql, format, { at: new Date(NOW) });
+    expect(locals({ records }), format).toEqual([...OPEN, ...CLOSED]);
+  }
 });

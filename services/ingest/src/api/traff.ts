@@ -18,7 +18,9 @@ type CompleteQuery = Omit<SituationQuery, "scope" | "cursor" | "limit" | "ownOnl
 /**
  * Read a bounded, consistent public snapshot; never return a successful partial feed.
  * Both formats are read by navigation that routes by them, which no peer vouches
- * for what it sends, so nothing received from one is in them.
+ * for what it sends, so nothing received from one is in them. They have a place
+ * for what happens on roads alone: weather alerts and earthquakes stored beside
+ * it would only use up what a complete feed may hold.
  */
 export async function readCompletePublicSnapshot(
   sql: postgres.Sql,
@@ -34,6 +36,7 @@ export async function readCompletePublicSnapshot(
     let cursor: string | null = null;
     do {
       const read: Awaited<ReturnType<typeof listSituations>> = await listSituations(db, {
+        domain: "roads",
         ...query,
         scope: "public",
         ownOnly: true,
