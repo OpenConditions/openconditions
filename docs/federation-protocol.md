@@ -228,6 +228,8 @@ A selection names one `source` and, under `coverage`, the guarantee wanted for e
 
 A granted object's `aliases` are other sources the publisher offers you and holds for the same one. They're a hint for your operator. Never let them claim, rename or replace a source on your side.
 
+The answer's `budget` says how many `pages` the publisher serves you in any one minute, and how many `walks` of everything you can begin among them. Count what you send and wait before you exceed it. With more sources than walks a minute, the first read takes several minutes.
+
 Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection with a `granted` object or with `refused` and a `detail`.
 
 | Refusal                 | Cause                                                                                            |
@@ -327,7 +329,7 @@ A request under a grant that can't be answered gets a signed `409` with a `Grant
 
 ### When to ask
 
-Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes.
+Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes. A `429`, or a `503` for a page, isn't a failure. Hold back pages until `Retry-After` and keep sending checks and controls, or an erasure waits with them.
 
 ## 6. The public journal
 

@@ -39,6 +39,25 @@
         "startedAt"
       ]
     },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "walks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "pages",
+        "walks"
+      ]
+    },
     "results": {
       "maxItems": 500,
       "type": "array",
@@ -319,6 +338,7 @@
     "origin",
     "audience",
     "history",
+    "budget",
     "results"
   ],
   "title": "GrantsAnswer",

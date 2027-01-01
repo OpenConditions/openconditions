@@ -44,14 +44,18 @@ const GRANT_FRAME_BYTES = 800;
 /** How far back a peer reads events unless its trust tier says less. */
 export const EVENT_WINDOW_SEC = 30 * 86_400;
 
+/** What a peer is told it may read a minute unless its trust tier says otherwise. */
+const DEFAULT_BUDGET: GrantsAnswer["budget"] = { pages: 300, walks: 60 };
+
 /** What the operator lets one peer have: every public source, or those named. */
 export interface PeerOffer {
   sources?: readonly string[];
 }
 
-/** What a peer is offered, with how far back its trust tier lets it read events. */
+/** What a peer is offered, with how far back its trust tier lets it read events and how much a minute. */
 export interface OfferTerms extends PeerOffer {
   eventWindowSec?: number;
+  budget?: GrantsAnswer["budget"];
 }
 
 export interface PublisherContext {
@@ -457,6 +461,7 @@ export async function requestGrants(
     origin: ctx.origin,
     audience,
     history: await readHistory(ctx.sql),
+    budget: offer?.budget ?? DEFAULT_BUDGET,
     results: results as GrantsAnswer["results"],
   };
 }

@@ -20,6 +20,7 @@ import {
   GrantsRequest,
   MESSAGE_MAX_BYTES,
   type OfferTerms,
+  type PeerRatePolicy,
   type PeerRecord,
   PROTOCOL_VERSION,
   ProductsRequest,
@@ -106,10 +107,17 @@ export interface PullRouteContext extends SignedReadContext {
 }
 
 /** What this instance offers a peer it knows: its sources as configured, its events as far as its tier. */
-export function offerOf(peer: PeerRecord | undefined): OfferTerms | undefined {
+export function offerOf(
+  peer: PeerRecord | undefined,
+  budget?: PeerRatePolicy,
+): OfferTerms | undefined {
   return peer === undefined
     ? undefined
-    : { ...peer.offer, eventWindowSec: outboxWindowForTier(peer.trustTier).maxAgeSec };
+    : {
+        ...peer.offer,
+        eventWindowSec: outboxWindowForTier(peer.trustTier).maxAgeSec,
+        ...(budget === undefined ? {} : { budget: { pages: budget.read, walks: budget.walk } }),
+      };
 }
 
 type Schema<T> = {

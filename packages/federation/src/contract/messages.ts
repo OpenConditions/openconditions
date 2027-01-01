@@ -164,6 +164,11 @@ export type GrantsRequest = z.output<typeof GrantsRequest>;
 
 export const GrantsAnswer = answer("GrantsAnswer", {
   history: History,
+  /**
+   * What the publisher serves this instance in any one minute: pages of every
+   * kind, and among them walks of everything begun. More is refused with 429.
+   */
+  budget: z.object({ pages: z.int().min(1), walks: z.int().min(1) }),
   /** One result for each selection, in the order asked. */
   results: z
     .array(
