@@ -74,7 +74,7 @@ import {
 } from "./decisions.js";
 import { exportOf } from "./export.js";
 import { type FeedDetail, type FeedView, feedDetail, feedVersion, feedViews } from "./feeds.js";
-import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
+import { type Intake, previousIntake, requireTrustRoot, takeBundle } from "./intake.js";
 import { type Preset, presetOf } from "./presets.js";
 import { type Prepared, type Preview, prepare } from "./preview.js";
 import { type InstanceStatus, readInstanceStatus } from "./status.js";
@@ -110,12 +110,16 @@ export class InstanceOperations {
    * never installed. This is the only operation that leaves the host.
    */
   async check(who: Actor): Promise<Intake> {
+    const prior = await previousIntake(this.ctx.sql, who);
+    if (prior) return prior;
     await requireTrustRoot(this.ctx);
     return takeBundle(this.ctx, await downloadBundle(this.ctx.env), who);
   }
 
   /** Takes in a bundle that came as a file. */
   async import(bundle: string | Bundle, who: Actor): Promise<Intake> {
+    const prior = await previousIntake(this.ctx.sql, who);
+    if (prior) return prior;
     const opened = typeof bundle === "string" ? await readBundleFile(bundle) : bundle;
     return takeBundle(this.ctx, opened, who);
   }

@@ -478,6 +478,14 @@ function intakeLines(intake: Intake): string[] {
           "  instance preview --release staged",
         ]
       : []),
+    ...(intake.decision ? [`Withdrawal committed at revision ${intake.decision.revision}.`] : []),
+    ...(intake.stagingFailure === "unknown"
+      ? ["Staging could not be confirmed. Check the staged release before retrying."]
+      : intake.stagingFailure
+        ? [
+            `The release could not be staged. Check ${intake.stagingFailure === "storage" ? "storage" : "the bundle contents"} and try again.`,
+          ]
+        : []),
     ...(intake.unsupported
       ? [`This version of the service cannot run it: ${intake.unsupported}`]
       : []),
@@ -584,7 +592,7 @@ async function dispatch(call: Invocation): Promise<number> {
         ? operations.check(who)
         : operations.import(rest[0] as string, who));
       say(intake, () => intakeLines(intake));
-      return intake.unsupported === undefined ? 0 : 1;
+      return intake.unsupported || intake.stagingFailure ? 1 : 0;
     }
     case "preview": {
       const { change, options } = await changeFrom(values, ctx, operations);

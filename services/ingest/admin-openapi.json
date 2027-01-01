@@ -1835,6 +1835,9 @@
           "result": {
             "type": "object",
             "properties": {
+              "intake": {
+                "$ref": "#/components/schemas/Intake"
+              },
               "blockers": {
                 "description": "Why the rest of it, or all, is not in force",
                 "type": "array",
@@ -2937,6 +2940,33 @@
       "Intake": {
         "type": "object",
         "properties": {
+          "request": {
+            "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+            "type": "string",
+            "pattern": "^[\\w-]{16,64}$"
+          },
+          "decision": {
+            "description": "Withdrawal in force, independently of staging",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["id", "revision"]
+          },
+          "stagingFailure": {
+            "description": "Staging failed or its outcome is unknown. The withdrawal stands.",
+            "type": "string",
+            "enum": ["invalid_content", "storage", "unknown"]
+          },
           "publisher": {
             "type": "string"
           },

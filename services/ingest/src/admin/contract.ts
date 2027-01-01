@@ -207,7 +207,32 @@ const reviewSchema = z.object({
   exportedAt: z.string().optional(),
   sealed: z.boolean().optional(),
 });
+export const intakeSchema = describes<Intake>()(
+  z.object({
+    request: whoFields.request,
+    decision: z
+      .object({ id: z.int(), revision })
+      .optional()
+      .describe("Withdrawal in force, independently of staging"),
+    stagingFailure: z
+      .enum(["invalid_content", "storage", "unknown"])
+      .optional()
+      .describe("Staging failed or its outcome is unknown. The withdrawal stands."),
+    publisher: z.string(),
+    currentUntil: instant,
+    offered: z.array(z.object({ sequence: z.int(), digest })),
+    release: z
+      .object({ sequence: z.int(), digest })
+      .optional()
+      .describe("Held here now and not installed: preview it by its digest"),
+    unsupported: z.string().optional(),
+    withdrawn: z.array(digest),
+    blocked: z.array(z.string()),
+  }),
+).meta({ id: "Intake" });
+
 const resultSchema = z.object({
+  intake: intakeSchema.optional(),
   blockers: z
     .array(blockerSchema)
     .optional()
@@ -271,21 +296,6 @@ export const attemptSchema = z
     decision: decisionSchema.optional(),
   })
   .meta({ id: "Attempt" });
-
-export const intakeSchema = describes<Intake>()(
-  z.object({
-    publisher: z.string(),
-    currentUntil: instant,
-    offered: z.array(z.object({ sequence: z.int(), digest })),
-    release: z
-      .object({ sequence: z.int(), digest })
-      .optional()
-      .describe("Held here now and not installed: preview it by its digest"),
-    unsupported: z.string().optional(),
-    withdrawn: z.array(digest),
-    blocked: z.array(z.string()),
-  }),
-).meta({ id: "Intake" });
 
 const gapSchema = z
   .object({
