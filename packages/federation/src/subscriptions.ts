@@ -11,9 +11,9 @@
  * lanes, or an incident), and this cursor advances ONLY across those (the scan
  * is priority-restricted at SQL) — it can never be advanced past a
  * non-priority but subscriber-matching entry, because such an entry is not
- * part of the push channel. COMPLETENESS is the peer's OWN independent pull of
- * `/peer/outbox`, which is never `priorityOnly`-restricted; push is a latency
- * optimization for priority entries, never the completeness channel. A dropped
+ * part of the push channel. COMPLETENESS is the peer's OWN read of each source
+ * under its grants; push is a latency optimization for priority entries, never
+ * the completeness channel. A dropped
  * push loses nothing: the push cursor is not advanced (priority entries
  * re-push, idempotently) and the peer's pull covers everything regardless.
  *
@@ -29,8 +29,8 @@
  * A subscription is a lease ({@link SUBSCRIPTION_LEASE_SEC}): created with
  * one, renewed by every accepted PATCH. One that ran out stops acting (it is
  * not pushed and its peer no longer sees it) and is deleted by
- * {@link expireSubscriptions}, so a peer that disappeared stops having this
- * instance journal for it.
+ * {@link expireSubscriptions}, so a peer that disappeared is not pushed to for
+ * good.
  */
 
 import { assertPublicUrl } from "@openconditions/ingest-framework";
@@ -47,9 +47,8 @@ export const DELIVERY_MODES: readonly DeliveryMode[] = ["pull", "webhook", "sse"
 
 /**
  * How long a subscription lasts unless renewed, in seconds: 30 days, the
- * Tier-1 live window. A subscriber away longer than that has to start over
- * from the archive anyway, so a subscription it no longer renews is not worth
- * journalling for.
+ * Tier-1 live window. What a subscriber away longer than that missed is no
+ * longer served to it, so nothing is lost with its place.
  */
 export const SUBSCRIPTION_LEASE_SEC = 30 * 86_400;
 

@@ -994,9 +994,8 @@ export const federationBlocklist = conditionsSchema.table("federation_blocklist"
  * `priority_only` the push channel carries ONLY the priority classes and this
  * cursor advances ONLY over those priority events (the scan is priority-restricted
  * at SQL), so it can never be advanced past a non-priority but matching event.
- * COMPLETENESS is the peer's OWN independent pull of `/peer/outbox` (never
- * `priority_only`-restricted); push is a latency optimization for priority events,
- * not the completeness channel. A successful push advances `cursor` to the
+ * COMPLETENESS is the peer's OWN read of each source under its grants; push is
+ * a latency optimization for priority events, not the completeness channel. A successful push advances `cursor` to the
  * delivered priority page's frontier; a dropped push does NOT advance it, so the
  * same priority events re-push idempotently and the peer's pull covers everything.
  *
@@ -1007,9 +1006,8 @@ export const federationBlocklist = conditionsSchema.table("federation_blocklist"
  *
  * `expires_at` is the subscription's lease: every accepted PATCH renews it,
  * and a subscription not renewed in time stops acting, is no longer shown to
- * its peer and is deleted, so a peer that disappeared stops having this
- * instance journal for it. The default only fills rows written before the
- * lease existed; the code always writes it.
+ * its peer and is deleted, so a peer that disappeared is not pushed to for
+ * good.
  */
 export const federationSubscription = conditionsSchema.table(
   "federation_subscription",

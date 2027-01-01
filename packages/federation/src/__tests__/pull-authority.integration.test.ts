@@ -1,5 +1,10 @@
 import { sealRecord } from "@openconditions/model";
-import { publishSources, tombstoneRecords, writeSnapshot } from "@openconditions/storage";
+import {
+  publishSources,
+  rollupObservations,
+  tombstoneRecords,
+  writeSnapshot,
+} from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../index.js";
@@ -426,12 +431,14 @@ describe("the grant", () => {
 });
 
 describe("the choice of origin", () => {
-  it("leaves this instance's own history and readings as they are, whichever arrives first", async () => {
+  it("leaves this instance's own history, hourly values and readings as they are, whichever arrives first", async () => {
     const direct = async (value: number, at: string) =>
       poll(b, FLOW, at, { observations: [speed("s1", value, at)] }, { complete: false });
     const outcomes = [];
     for (const peerFirst of [false, true]) {
       await clear(b);
+      await b.sql`DELETE FROM conditions.observation_rollup_hourly`;
+      await b.sql`DELETE FROM conditions.observation_rollup_progress`;
       clock.now = START;
       await poll(
         a,
@@ -462,7 +469,15 @@ describe("the choice of origin", () => {
       expect(history.map((h) => h["value_num"])).toEqual([80, 90]);
       expect(latest?.expires_at).toBeNull();
       expect(JSON.stringify(latest)).not.toContain(A);
-      outcomes.push({ latest, history });
+      await rollupObservations(b.sql, {
+        registry,
+        period: "hourly",
+        now: new Date(Date.parse(START) + 12 * 3_600_000),
+      });
+      const hours = await b.sql`
+        SELECT * FROM conditions.observation_rollup_hourly ORDER BY hour_utc`;
+      expect(hours).toMatchObject([{ sample_count: 2, min: 80, max: 90, mean: 85 }]);
+      outcomes.push({ latest, history, hours: hours.map(({ series_id: _own, ...rest }) => rest) });
       // The peer's reading is the one shown, once, as the peer's.
       const readings = await b.sql<{ record: Rec; instance_id: string }[]>`
         SELECT record, instance_id FROM conditions.peer_readings(${clock.now})`;
