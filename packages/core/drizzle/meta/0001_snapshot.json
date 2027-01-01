@@ -1,6 +1,6 @@
 {
-  "id": "c5d6f2c8-07dd-4faa-bc6e-75e0be131444",
-  "prevId": "18249c23-bd87-4ea1-8cfa-6b5be0e7fc32",
+  "id": "93901691-f8ff-46c0-a838-2f4fd9bbed9c",
+  "prevId": "68d10cd1-79d4-4501-8c5b-d7e891abafe8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3432,8 +3432,8 @@
           "method": "btree",
           "concurrently": false
         },
-        "peer_event_place_idx": {
-          "name": "peer_event_place_idx",
+        "peer_event_grant_ref_epoch_class_position_idx": {
+          "name": "peer_event_grant_ref_epoch_class_position_idx",
           "columns": [
             {
               "expression": "grant_ref",

@@ -503,7 +503,12 @@ export const peerEvent = conditionsSchema.table(
       foreignColumns: [peerGrant.ref],
     }).onDelete("cascade"),
     index("peer_event_class_record_id_idx").on(t.class, t.recordId),
-    index("peer_event_place_idx").on(t.grantRef, t.epoch, t.class, t.position),
+    index("peer_event_grant_ref_epoch_class_position_idx").on(
+      t.grantRef,
+      t.epoch,
+      t.class,
+      t.position,
+    ),
     index("peer_event_journalled_at_idx").on(t.journalledAt),
     check(
       "peer_event_operation_check",

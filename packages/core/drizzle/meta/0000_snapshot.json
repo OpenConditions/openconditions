@@ -1,5 +1,5 @@
 {
-  "id": "18249c23-bd87-4ea1-8cfa-6b5be0e7fc32",
+  "id": "68d10cd1-79d4-4501-8c5b-d7e891abafe8",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -3432,8 +3432,8 @@
           "method": "btree",
           "with": {}
         },
-        "peer_event_place_idx": {
-          "name": "peer_event_place_idx",
+        "peer_event_grant_ref_epoch_class_position_idx": {
+          "name": "peer_event_grant_ref_epoch_class_position_idx",
           "columns": [
             {
               "expression": "grant_ref",

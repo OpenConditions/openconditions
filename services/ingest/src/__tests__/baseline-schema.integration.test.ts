@@ -63,6 +63,7 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   observation_rollup_daily_multiple_receipts_idx: "observation_rollup_daily",
   sensor_baseline_single_receipt_idx: "sensor_baseline",
   sensor_baseline_multiple_receipts_idx: "sensor_baseline",
+  peer_member_deadline_idx: "peer_member",
   segment_profile_single_receipt_idx: "segment_profile",
   segment_profile_multiple_receipts_idx: "segment_profile",
   observation_latest_series_key: "observation_latest",

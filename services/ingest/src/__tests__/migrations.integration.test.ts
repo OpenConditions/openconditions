@@ -112,6 +112,7 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
     expect(functions.map((f) => f.name)).toEqual([
       "accepted_after_restore",
       "after_restore",
+      "discard_forbidden_events",
       "federation_is_own",
       "federation_may_carry",
       "federation_situation_snapshot",
