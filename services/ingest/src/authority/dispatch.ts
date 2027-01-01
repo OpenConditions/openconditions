@@ -100,8 +100,8 @@ export async function settleDispatch(
   }
   await sql`
     UPDATE conditions.dispatch_reservation SET
-      settled_at = clock_timestamp(),
-      clear_at = clock_timestamp() + make_interval(secs => ${paceMs / 1000})
+      settled_at = t.now, clear_at = t.now + make_interval(secs => ${paceMs / 1000})
+      FROM (SELECT clock_timestamp() AS now) t
      WHERE id = ${reservation}`;
 }
 
