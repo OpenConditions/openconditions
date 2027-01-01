@@ -11,7 +11,12 @@ import { buildDailyArchive, pruneWithdrawnArchives } from "../pipeline/archive-b
 import { registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
 /** The process ends at the change of a file this counts down to: that one and all later ones fail. */
-const disk = vi.hoisted(() => ({ changesLeft: Number.POSITIVE_INFINITY, changes: 0 }));
+const disk = vi.hoisted(() => ({
+  changesLeft: Number.POSITIVE_INFINITY,
+  changes: 0,
+  /** Sees each file as it is about to take a name. */
+  naming: async (_file: string, _name: string): Promise<void> => {},
+}));
 
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
@@ -22,7 +27,11 @@ vi.mock("node:fs/promises", async (original) => {
       if (disk.changesLeft-- <= 0) throw new Error("the process is gone");
       return change(...args);
     };
-  return { ...real, rename: ending(real.rename), link: ending(real.link), rm: ending(real.rm) };
+  const rename = async (file: string, name: string) => {
+    await disk.naming(file, name);
+    return real.rename(file, name);
+  };
+  return { ...real, rename: ending(rename), link: ending(real.link), rm: ending(real.rm) };
 });
 
 const SOURCE = "de-autobahn-events";
@@ -175,8 +184,19 @@ describe("an erasure and the archive files kept from earlier nights", () => {
         };
       },
     });
+    const installed: string[] = [];
+    disk.naming = async (file, name) => {
+      if (!erased || !name.includes("archive-situation")) return;
+      for await (const page of readRecordArchive(file)) {
+        installed.push(...page.map((record) => record["id"] as string));
+      }
+    };
+    onTestFinished(() => {
+      disk.naming = async () => {};
+    });
     const now = () => new Date("2026-09-08T03:30:00Z");
     expect(await buildDailyArchive(racing, { outputDir: dir, now })).not.toBeNull();
+    expect(new Set(installed)).toEqual(new Set([KEPT]));
     expect(erased).toBe(true);
     await expectFreed();
   }, 60_000);

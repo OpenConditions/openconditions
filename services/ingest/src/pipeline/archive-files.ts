@@ -137,9 +137,9 @@ export async function archiveStates(dir: string): Promise<Map<string, string>> {
 /**
  * Has `fate` decide of every row of the archive files in `dir`, whatever name
  * each goes by, but of those known to be `free`: each file is read once for all
- * its names, and a rewritten one is read back before it takes them over one by
- * one. One that cannot be read or rewritten may hold what has to go, and is
- * served as it is, so it goes whole.
+ * its names, and a rewritten one is read back before it takes its place. Its
+ * stable name is moved after it ({@link alignLatest}). One that cannot be read or
+ * rewritten may hold what has to go, and is served as it is, so it goes whole.
  */
 export async function freeArchives(
   dir: string,
@@ -157,7 +157,7 @@ export async function freeArchives(
   const freed: FreedFiles = { rows: 0, whole: true };
   for (const { cls, names } of files.values()) {
     if (free(names.map((file) => path.basename(file)))) continue;
-    const [file, ...others] = names as [string, ...string[]];
+    const [file] = names as [string];
     const temp = temporaryName(file);
     try {
       const rows = await pruneRecordArchive(cls, file, fate, () => fileWriter(temp));
@@ -168,7 +168,6 @@ export async function freeArchives(
       if (left !== 0) throw new Error("a rewritten archive could not be verified");
       await settle(temp);
       await rename(temp, file);
-      for (const other of others) await nameAs(file, other);
       freed.rows += rows;
       coreLog.info(`[archive] took ${rows} withdrawn record(s) out of ${file}`);
     } catch (err) {
