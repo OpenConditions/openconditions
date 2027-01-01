@@ -378,12 +378,79 @@
     {
       "name": "child-too-many-bytes",
       "layer": "child",
-      "about": "more record bytes than the invocation allows",
+      "about": "an answer that weighs more than the invocation allows",
       "exchange": {
         "outputBytes": 100
       },
       "error": "limit_exceeded",
       "file": "child-too-many-bytes.bin"
+    },
+    {
+      "name": "child-weight-empty-records",
+      "layer": "child",
+      "about": "records that hold nothing, and all that is allowed for them",
+      "exchange": {
+        "outputBytes": 37934
+      },
+      "error": null,
+      "file": "child-weight-empty-records.bin"
+    },
+    {
+      "name": "child-overweight-empty-records",
+      "layer": "child",
+      "about": "records that hold nothing, one byte heavier than allowed",
+      "exchange": {
+        "outputBytes": 37933
+      },
+      "error": "limit_exceeded",
+      "file": "child-overweight-empty-records.bin"
+    },
+    {
+      "name": "child-weight-own-names",
+      "layer": "child",
+      "about": "a member name of its own for each record, and all that is allowed for them",
+      "exchange": {
+        "outputBytes": 19203
+      },
+      "error": null,
+      "file": "child-weight-own-names.bin"
+    },
+    {
+      "name": "child-overweight-own-names",
+      "layer": "child",
+      "about": "a member name of its own for each record, one byte heavier than allowed",
+      "exchange": {
+        "outputBytes": 19202
+      },
+      "error": "limit_exceeded",
+      "file": "child-overweight-own-names.bin"
+    },
+    {
+      "name": "child-weight-shared-members",
+      "layer": "child",
+      "about": "members put back on many records, and all that is allowed for them",
+      "exchange": {
+        "outputBytes": 363515
+      },
+      "error": null,
+      "file": "child-weight-shared-members.bin"
+    },
+    {
+      "name": "child-overweight-shared-members",
+      "layer": "child",
+      "about": "members put back on many records, one byte heavier than allowed",
+      "exchange": {
+        "outputBytes": 363514
+      },
+      "error": "limit_exceeded",
+      "file": "child-overweight-shared-members.bin"
+    },
+    {
+      "name": "child-shares-too-many",
+      "layer": "child",
+      "about": "a group that shares more members than a record has",
+      "error": "invalid_message",
+      "file": "child-shares-too-many.bin"
     },
     {
       "name": "child-oversized-artifact",

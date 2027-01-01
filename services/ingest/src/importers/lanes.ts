@@ -1,5 +1,6 @@
 import { totalmem } from "node:os";
-import type { Lane } from "@openconditions/importer-contract";
+import type { InvocationLimits, Lane } from "@openconditions/importer-contract";
+import { heapShare } from "../heap.js";
 
 /** How many children a lane keeps, how many of them work at once, and the heap of each. */
 export interface LaneSize {
@@ -71,6 +72,25 @@ export function laneLayout(memoryMb = importerMemoryMb()): LaneLayout {
  */
 export function isLarge(bytes: number, layout: LaneLayout): boolean {
   return bytes >= LARGE_BYTES || bytes * HEAP_PER_BYTE > layout.small.heapMb * MB;
+}
+
+/**
+ * An invocation's limits as far as this process has room for what comes of it,
+ * which stays on its own heap until it is written: two fifths of that for the one
+ * large piece of work there is at a time, a fifth for any other, and a sixteenth
+ * beside it for each opaque artifact.
+ *
+ * The largest register there is, IRVE with 135 MB of CSV and 9 MB of statuses, makes
+ * 59,000 sites and 118,000 readings. They weigh 0.94 GB as the contract counts it
+ * and take 0.48 GB in fact. A container of 8 GB has room for 1.75 GB, one of 6 GB
+ * for 1.3 GB, and below 5 GB there is too little for that one.
+ */
+export function withinHeap(limits: InvocationLimits, large: boolean): InvocationLimits {
+  return {
+    ...limits,
+    outputBytes: Math.min(limits.outputBytes, heapShare(large ? 2.5 : 5, 64)),
+    artifactBytes: Math.min(limits.artifactBytes, heapShare(16, 32, 256)),
+  };
 }
 
 /** The lane of a decode that reads `bytes`: the slot's own, but for a large job of the small one. */

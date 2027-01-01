@@ -7,9 +7,11 @@ import {
   frameHeader,
   MAX_CHUNK_BYTES,
   MAX_CONTROL_BYTES,
+  MAX_SHARED_MEMBERS,
   PROTOCOL_VERSION,
   type ProtocolErrorCode,
   type ResultClass,
+  WEIGHT,
   WINDOW_BYTES,
 } from "@openconditions/importer-contract";
 
@@ -230,6 +232,49 @@ const failed = {
 };
 
 const bytes = (...parts: Buffer[]) => Buffer.concat(parts);
+
+/** An answer of one batch, and what it weighs as the contract counts it. */
+function weighed(groups: { shared?: object; items: object[] }[]) {
+  const count = groups.reduce((sum, { items }) => sum + items.length, 0);
+  const messages = [need, { ...records(0), groups }, done(1, count)];
+  const payloads = messages.map(encodeJson);
+  const all = payloads.map(String).join("");
+  const times = (pattern: RegExp) => all.match(pattern)?.length ?? 0;
+  const names = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (typeof value !== "object" || value === null) return;
+    for (const [name, held] of Object.entries(value)) {
+      if (!Array.isArray(value)) names.add(name);
+      walk(held);
+    }
+  };
+  // As they are read: a member left out by being undefined is none.
+  for (const payload of payloads) walk(JSON.parse(payload.toString()));
+  const weight =
+    Buffer.byteLength(all) +
+    times(/[{[]/g) * WEIGHT.container +
+    times(/[,:]/g) * WEIGHT.separator +
+    names.size * WEIGHT.name +
+    groups.reduce(
+      (sum, { shared = {}, items }) =>
+        sum + Object.keys(shared).length * items.length * WEIGHT.shared,
+      0,
+    );
+  return { bytes: bytes(...messages.map(control)), weight };
+}
+
+const many = (n: number, member: (i: number) => object) =>
+  Array.from({ length: n }, (_, i) => member(i));
+/** Few bytes, and each an object of its own once read. */
+const EMPTY = weighed([{ items: many(400, () => ({})) }]);
+/** Every record has a member no other one has. */
+const NAMED = weighed([{ items: many(40, (i) => ({ [`n${i}`]: 0 })) }]);
+const sharing = (members: number) =>
+  Object.fromEntries(Array.from({ length: members }, (_, i) => [`s${i}`, i]));
+/** One set of members for many records. */
+const SHARED = weighed([
+  { shared: sharing(MAX_SHARED_MEMBERS), items: many(300, (i) => ({ id: i })) },
+]);
 
 export const VECTORS: readonly VectorCase[] = [
   {
@@ -635,10 +680,39 @@ export const VECTORS: readonly VectorCase[] = [
   {
     name: "child-too-many-bytes",
     layer: "child",
-    about: "more record bytes than the invocation allows",
+    about: "an answer that weighs more than the invocation allows",
     bytes: bytes(control(need), control(records(0))),
     exchange: { outputBytes: 100 },
     error: "limit_exceeded",
+  },
+  ...[
+    { name: "empty-records", what: "records that hold nothing", answer: EMPTY },
+    { name: "own-names", what: "a member name of its own for each record", answer: NAMED },
+    { name: "shared-members", what: "members put back on many records", answer: SHARED },
+  ].flatMap(({ name, what, answer }): VectorCase[] => [
+    {
+      name: `child-weight-${name}`,
+      layer: "child",
+      about: `${what}, and all that is allowed for them`,
+      bytes: answer.bytes,
+      exchange: { outputBytes: answer.weight },
+      error: null,
+    },
+    {
+      name: `child-overweight-${name}`,
+      layer: "child",
+      about: `${what}, one byte heavier than allowed`,
+      bytes: answer.bytes,
+      exchange: { outputBytes: answer.weight - 1 },
+      error: "limit_exceeded",
+    },
+  ]),
+  {
+    name: "child-shares-too-many",
+    layer: "child",
+    about: "a group that shares more members than a record has",
+    bytes: weighed([{ shared: sharing(MAX_SHARED_MEMBERS + 1), items: [{ id: 0 }] }]).bytes,
+    error: "invalid_message",
   },
   {
     name: "child-oversized-artifact",

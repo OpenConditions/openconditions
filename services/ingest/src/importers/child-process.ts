@@ -25,6 +25,7 @@ import {
   type ResultClass,
   type ServedSlot,
   WINDOW_BYTES,
+  weigh,
 } from "@openconditions/importer-contract";
 import { scrubFeedMessage } from "../feed-error.js";
 import type { InstalledArtifact } from "./artifacts.js";
@@ -287,7 +288,7 @@ export class ImporterChild {
               giveBack(payload.length);
               return;
             }
-            const event = exchange.accept(childMessage(decodeJson(payload)), payload.length);
+            const event = exchange.accept(payload);
             switch (event.type) {
               case "need":
                 void this.#sendBodies(invoke, bodies, held, event.digests, credit).catch(reject);
@@ -390,6 +391,9 @@ export class ImporterChild {
       this.#onFrame = (kind, payload) => {
         settle();
         try {
+          if (weigh(payload) > MAX_CONTROL_BYTES) {
+            throw new ProtocolError("limit_exceeded", "its handshake is too large");
+          }
           const message = kind === CONTROL_FRAME ? childMessage(decodeJson(payload)) : undefined;
           if (message?.type !== "ready")
             throw new ProtocolError("unexpected_message", "no handshake");

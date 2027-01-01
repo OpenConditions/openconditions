@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use oc_importer_protocol::error::Broken;
 use oc_importer_protocol::frames::{self, Kind};
-use oc_importer_protocol::host::{Event, Exchange, Limits, child_message};
+use oc_importer_protocol::host::{Event, Exchange, Limits};
 use oc_importer_protocol::json::{self, Json, Object};
 use oc_importer_protocol::messages::host_message;
 
@@ -91,8 +91,7 @@ fn read(case: &Object, base: &Object, bytes: &[u8], size: usize) -> Result<Vec<O
             }
             (_, Kind::Chunk) => exchange.chunk(&payload)?,
             (_, Kind::Control) => {
-                let message = child_message(json::parse(&payload)?)?;
-                if let Event::Records { records, .. } = exchange.accept(message, payload.len())? {
+                if let Event::Records { records, .. } = exchange.accept(&payload)? {
                     found.extend(records);
                 }
             }

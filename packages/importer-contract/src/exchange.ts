@@ -1,6 +1,13 @@
 import { createHash, type Hash } from "node:crypto";
-import type { ArtifactName, ChildMessage, Done, InvocationLimits } from "./messages.js";
-import { ProtocolError } from "./protocol.js";
+import { decodeJson, weigh } from "./json.js";
+import {
+  type ArtifactName,
+  type ChildMessage,
+  childMessage,
+  type Done,
+  type InvocationLimits,
+} from "./messages.js";
+import { MAX_SHARED_MEMBERS, ProtocolError, WEIGHT } from "./protocol.js";
 import type { ResultClass } from "./slots.js";
 
 /** An opaque result of a decode, which the host keeps and sends back by digest. */
@@ -43,7 +50,9 @@ export class Exchange {
   #credit: number;
   #needed = false;
   #terminal = false;
-  #outputBytes = 0;
+  /** What was taken in so far, as the limit counts it. */
+  #weight = 0;
+  readonly #names = new Set<string>();
   #records = 0;
   readonly #counts = new Map<ResultClass, number>();
   #chunks: Buffer[] = [];
@@ -82,8 +91,28 @@ export class Exchange {
     this.#chunks.push(Buffer.from(payload));
   }
 
-  /** One control message; `bytes` is its frame's payload length. */
-  accept(message: ChildMessage, bytes: number): ExchangeEvent {
+  /**
+   * One control frame. What it would take of the host's memory is counted from its
+   * bytes, and refused, before anything is made of them.
+   */
+  accept(payload: Buffer): ExchangeEvent {
+    this.#hold(weigh(payload));
+    const known = this.#names.size;
+    const message = childMessage(decodeJson(payload, this.#names));
+    this.#hold((this.#names.size - known) * WEIGHT.name);
+    return this.#take(message, payload.length);
+  }
+
+  /** Counts what the host is about to hold. */
+  #hold(weight: number): void {
+    this.#weight += weight;
+    const { outputBytes } = this.#opts.limits;
+    if (this.#weight > outputBytes) {
+      throw new ProtocolError("limit_exceeded", `the answer weighs more than ${outputBytes} bytes`);
+    }
+  }
+
+  #take(message: ChildMessage, bytes: number): ExchangeEvent {
     if (message.type === "ready") {
       throw new ProtocolError("unexpected_message", "a second handshake");
     }
@@ -102,13 +131,6 @@ export class Exchange {
       case "records":
         this.#next(message.seq);
         this.#spend(bytes);
-        this.#outputBytes += bytes;
-        if (this.#outputBytes > this.#opts.limits.outputBytes) {
-          throw new ProtocolError(
-            "limit_exceeded",
-            `the records exceed ${this.#opts.limits.outputBytes} bytes`,
-          );
-        }
         return this.#batch(message);
       case "artifact":
         this.#next(message.seq);
@@ -172,6 +194,14 @@ export class Exchange {
     if (!this.#opts.classes.has(message.class)) {
       throw new ProtocolError("invalid_message", `the slot returns no ${message.class}`);
     }
+    const count = message.groups.reduce((sum, { items }) => sum + items.length, 0);
+    this.#records += count;
+    if (this.#records > this.#opts.limits.records) {
+      throw new ProtocolError(
+        "limit_exceeded",
+        `the decode exceeds ${this.#opts.limits.records} records`,
+      );
+    }
     const records: Record<string, unknown>[] = [];
     for (const { shared, items } of message.groups) {
       if (shared === undefined) {
@@ -179,6 +209,13 @@ export class Exchange {
         continue;
       }
       const names = Object.keys(shared);
+      if (names.length > MAX_SHARED_MEMBERS) {
+        throw new ProtocolError(
+          "invalid_message",
+          `a group shares ${names.length} members, more than ${MAX_SHARED_MEMBERS}`,
+        );
+      }
+      this.#hold(names.length * items.length * WEIGHT.shared);
       for (const item of items) {
         const twice = names.find((name) => Object.hasOwn(item, name));
         if (twice !== undefined) {
@@ -187,14 +224,7 @@ export class Exchange {
         records.push({ ...shared, ...item });
       }
     }
-    this.#counts.set(message.class, (this.#counts.get(message.class) ?? 0) + records.length);
-    this.#records += records.length;
-    if (this.#records > this.#opts.limits.records) {
-      throw new ProtocolError(
-        "limit_exceeded",
-        `the decode exceeds ${this.#opts.limits.records} records`,
-      );
-    }
+    this.#counts.set(message.class, (this.#counts.get(message.class) ?? 0) + count);
     return { type: "records", class: message.class, records };
   }
 

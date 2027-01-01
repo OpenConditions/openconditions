@@ -44,7 +44,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       limits: {
         inputBytes: 48_000_000,
         decodedBytes: 48_000_000,
-        outputBytes: 48_000_000,
+        // Weighed as the contract does, which is about three times the text of what is in force.
+        outputBytes: 150_000_000,
         artifactBytes: 48_000_000,
       },
       // Every decode restates all that is in force from its state, never from an index.

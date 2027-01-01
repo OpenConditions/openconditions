@@ -112,13 +112,16 @@ export function factsFor(slot: SlotDescriptor, facts: Facts, mode: DecodeMode): 
   return given as unknown as Facts;
 }
 
-/** The ceilings of an invocation, with what its descriptor sets for itself. */
+/**
+ * The ceilings of an invocation, with what its descriptor sets for itself. How much
+ * of an answer there is room for is the runner's to say ({@link withinHeap}).
+ */
 export function limitsOf({ limits }: { limits?: Partial<InvocationLimits> }): InvocationLimits {
   const feedBytes = maxFeedBytes();
   return {
     inputBytes: feedBytes,
     decodedBytes: feedBytes,
-    outputBytes: 1024 * 1024 * 1024,
+    outputBytes: Number.MAX_SAFE_INTEGER,
     records: 5_000_000,
     artifactBytes: 256 * 1024 * 1024,
     ...limits,

@@ -25,7 +25,7 @@ export const OSM_EXTRACT_WAYS: AuxiliaryDescriptor<OsmWay> = {
   family: "osm",
   item: osmWay,
   // A country's export is past what a feed may send, and is read line by line.
-  limits: { inputBytes: 4 * GIB, decodedBytes: 4 * GIB, outputBytes: 4 * GIB },
+  limits: { inputBytes: 4 * GIB, decodedBytes: 4 * GIB },
 };
 
 /** The speed limit of the one way of an Overpass `out tags` answer; none when it states no number. */

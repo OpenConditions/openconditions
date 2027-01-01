@@ -1,10 +1,25 @@
-import { ProtocolError } from "./protocol.js";
+import { ProtocolError, WEIGHT } from "./protocol.js";
 
 /** An integer of 16 digits or more, or one in exponent form: perhaps beyond 2^53. */
 const LARGE_NUMBER = /[[:,]-?(?:\d{16,}|\d(?:\.\d+)?e\+\d+)[\],}]/;
 
 const unsafe = (value: number) =>
   !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
+
+/**
+ * What a JSON payload counts for ({@link WEIGHT}), but for its member names:
+ * read from its bytes, so that it is known before anything is made of them.
+ */
+export function weigh(payload: Uint8Array): number {
+  let containers = 0;
+  let separators = 0;
+  for (let i = 0; i < payload.length; i++) {
+    const byte = payload[i];
+    if (byte === 0x2c || byte === 0x3a) separators++;
+    else if (byte === 0x7b || byte === 0x5b) containers++;
+  }
+  return payload.length + containers * WEIGHT.container + separators * WEIGHT.separator;
+}
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -29,9 +44,10 @@ export function jsonText(value: unknown): string {
 
 /**
  * The value of a UTF-8 JSON payload. Refuses invalid UTF-8, a member named
- * twice, and an integer beyond 2^53, which would silently lose digits.
+ * twice, and an integer beyond 2^53, which would silently lose digits. Notes the
+ * member names it meets in `names`.
  */
-export function decodeJson(payload: Uint8Array): unknown {
+export function decodeJson(payload: Uint8Array, names?: Set<string>): unknown {
   let text: string;
   try {
     text = utf8.decode(payload);
@@ -47,17 +63,18 @@ export function decodeJson(payload: Uint8Array): unknown {
   // Text that reads back as itself names no member twice, since parsing keeps
   // only one of them. Anything else, such as a writer's own number format, is
   // read member by member.
-  if (holdsUnsafe(value) || JSON.stringify(value) !== text) scan(text);
+  if (holdsUnsafe(value, names) || JSON.stringify(value) !== text) scan(text);
   return value;
 }
 
 /** Whether a parsed value has a number its text may have written with other digits. */
-function holdsUnsafe(value: unknown): boolean {
+function holdsUnsafe(value: unknown, names: Set<string> | undefined): boolean {
   if (typeof value === "number") return unsafe(value);
   if (typeof value !== "object" || value === null) return false;
-  if (Array.isArray(value)) return value.some(holdsUnsafe);
+  if (Array.isArray(value)) return value.some((item) => holdsUnsafe(item, names));
   for (const name in value) {
-    if (holdsUnsafe((value as Record<string, unknown>)[name])) return true;
+    names?.add(name);
+    if (holdsUnsafe((value as Record<string, unknown>)[name], names)) return true;
   }
   return false;
 }

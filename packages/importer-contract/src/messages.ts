@@ -72,7 +72,7 @@ export const invocationLimitsSchema = z.strictObject({
   inputBytes: z.int().positive(),
   /** Input bodies after their encoding is undone. */
   decodedBytes: z.int().positive(),
-  /** Record batches as sent. */
+  /** What the host may come to hold of the answer's messages, as {@link WEIGHT} counts them. */
   outputBytes: z.int().positive(),
   /** Records of all classes together, by number. */
   records: z.int().positive(),

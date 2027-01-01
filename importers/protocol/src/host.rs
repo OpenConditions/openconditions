@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Broken, Code, broken};
-use crate::json::{Json, Object};
+use crate::json::{self, Json, Object};
 use crate::messages::{self, Fields, credit, short, text};
 use crate::write;
 
@@ -36,6 +36,36 @@ const REASONS: [&str; 5] = [
     "unsupported_version",
     "unknown_value",
 ];
+
+/// What a control payload counts for beside its length, in bytes, and the most
+/// members a group may share: `WEIGHT` and `MAX_SHARED_MEMBERS` of the contract.
+const CONTAINER: u64 = 64;
+const SEPARATOR: u64 = 16;
+const NAME: u64 = 256;
+const SHARED: u64 = 16;
+const MAX_SHARED_MEMBERS: usize = 64;
+
+/// What a payload counts for, but for its member names, from its bytes alone.
+fn weigh(payload: &[u8]) -> u64 {
+    let count = |bytes: [u8; 2]| payload.iter().filter(|b| bytes.contains(b)).count() as u64;
+    payload.len() as u64 + count(*b"{[") * CONTAINER + count(*b",:") * SEPARATOR
+}
+
+/// Notes every member name of a value.
+fn note_names(value: &Json, names: &mut BTreeSet<String>) {
+    match value {
+        Json::List(items) => items.iter().for_each(|item| note_names(item, names)),
+        Json::Object(Object(members)) => {
+            for (name, held) in members {
+                if !names.contains(name) {
+                    names.insert(name.clone());
+                }
+                note_names(held, names);
+            }
+        }
+        _ => {}
+    }
+}
 
 pub struct Group {
     pub shared: Option<Object>,
@@ -338,7 +368,9 @@ pub struct Exchange {
     seq: u64,
     needed: bool,
     terminal: bool,
-    output_bytes: u64,
+    /// What was taken in so far, as the limit counts it.
+    weight: u64,
+    names: BTreeSet<String>,
     records: u64,
     counts: Counts,
     open: Vec<u8>,
@@ -361,7 +393,8 @@ impl Exchange {
             seq: 0,
             needed: false,
             terminal: false,
-            output_bytes: 0,
+            weight: 0,
+            names: BTreeSet::new(),
             records: 0,
             counts: Counts::new(),
             open: Vec::new(),
@@ -384,7 +417,27 @@ impl Exchange {
         Ok(())
     }
 
-    pub fn accept(&mut self, message: ChildMessage, bytes: usize) -> Result<Event, Broken> {
+    /// One control frame. What it would take of the host's memory is counted
+    /// from its bytes, and refused, before anything is made of them.
+    pub fn accept(&mut self, payload: &[u8]) -> Result<Event, Broken> {
+        self.hold(weigh(payload))?;
+        let value = json::parse(payload)?;
+        let known = self.names.len();
+        note_names(&value, &mut self.names);
+        let message = child_message(value)?;
+        self.hold((self.names.len() - known) as u64 * NAME)?;
+        self.take(message, payload.len())
+    }
+
+    fn hold(&mut self, weight: u64) -> Result<(), Broken> {
+        self.weight += weight;
+        if self.weight > self.limits.output_bytes {
+            return Err(broken(Code::LimitExceeded, "the answer is too large"));
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, message: ChildMessage, bytes: usize) -> Result<Event, Broken> {
         let invocation = match &message {
             ChildMessage::Ready { .. } => {
                 return Err(broken(Code::UnexpectedMessage, "a second handshake"));
@@ -412,10 +465,6 @@ impl Exchange {
             } => {
                 self.next(seq)?;
                 self.spend(bytes)?;
-                self.output_bytes += bytes as u64;
-                if self.output_bytes > self.limits.output_bytes {
-                    return Err(broken(Code::LimitExceeded, "the records are too large"));
-                }
                 self.batch(class, groups)
             }
             ChildMessage::Artifact {
@@ -522,9 +571,18 @@ impl Exchange {
         if !self.classes.contains(&class) {
             return Err(invalid("a class the slot does not return"));
         }
-        let mut records = Vec::new();
+        let count = groups.iter().map(|group| group.items.len()).sum::<usize>();
+        self.records += count as u64;
+        if self.records > self.limits.records {
+            return Err(broken(Code::LimitExceeded, "too many records"));
+        }
+        let mut records = Vec::with_capacity(count);
         for Group { shared, items } in groups {
             let shared = shared.unwrap_or_default();
+            if shared.0.len() > MAX_SHARED_MEMBERS {
+                return Err(invalid("a group shares more members than a record has"));
+            }
+            self.hold((shared.0.len() * items.len()) as u64 * SHARED)?;
             for item in items {
                 if shared.0.iter().any(|(name, _)| item.get(name).is_some()) {
                     return Err(broken(Code::DuplicateKey, "a shared member named again"));
@@ -532,11 +590,7 @@ impl Exchange {
                 records.push(Object(shared.0.iter().cloned().chain(item.0).collect()));
             }
         }
-        *self.counts.entry(class.clone()).or_default() += records.len() as u64;
-        self.records += records.len() as u64;
-        if self.records > self.limits.records {
-            return Err(broken(Code::LimitExceeded, "too many records"));
-        }
+        *self.counts.entry(class.clone()).or_default() += count as u64;
         Ok(Event::Records { class, records })
     }
 

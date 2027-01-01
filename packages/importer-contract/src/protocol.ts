@@ -13,6 +13,25 @@ export const MAX_CHUNK_BYTES = 1024 * 1024;
  */
 export const WINDOW_BYTES = 8 * 1024 * 1024;
 
+/**
+ * What a control payload counts for beside its own length, in bytes: about the
+ * memory a host needs for what it reads from it. A dozen bytes of text may make
+ * an object of two hundred, so the length alone says little.
+ */
+export const WEIGHT = {
+  /** Each `{` and `[`. */
+  container: 64,
+  /** Each `,` and `:`. */
+  separator: 16,
+  /** Each member name that occurs for the first time in an answer. */
+  name: 256,
+  /** Each shared member put back on a record. */
+  shared: 16,
+} as const;
+
+/** The most members the records of a group may share; no record has that many of its own. */
+export const MAX_SHARED_MEMBERS = 64;
+
 /** Why a byte stream or a message is refused; part of the shared vectors. */
 export type ProtocolErrorCode =
   | "oversized_frame"

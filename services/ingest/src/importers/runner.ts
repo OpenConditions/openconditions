@@ -9,7 +9,14 @@ import {
   ImporterError,
 } from "./child-process.js";
 import { nodeUnfit } from "./confine.js";
-import { isLarge, type LaneLayout, type LaneSize, laneLayout, laneOf } from "./lanes.js";
+import {
+  isLarge,
+  type LaneLayout,
+  type LaneSize,
+  laneLayout,
+  laneOf,
+  withinHeap,
+} from "./lanes.js";
 import { Places, type Wanted } from "./places.js";
 import { Turns, WorkTurn } from "./work-turn.js";
 
@@ -295,6 +302,7 @@ export function createImporterRunner(opts: {
           return child.run({
             invoke: {
               ...invoke,
+              limits: withinHeap(invoke.limits, weight.large),
               invocation: randomBytes(8).toString("hex"),
               deadline: new Date(Date.now() + timeoutMs).toISOString(),
             },

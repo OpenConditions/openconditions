@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   CONTROL_FRAME,
-  childMessage,
   decodeJson,
   Exchange,
   type ExchangeEvent,
@@ -54,9 +53,8 @@ function read({ layer, exchange: own = {} }: Case, bytes: Buffer, size: number) 
         if (layer === "child") exchange.chunk(payload);
         continue;
       }
-      const value = decodeJson(payload);
-      if (layer === "host") hostMessage(value);
-      else events.push(exchange.accept(childMessage(value), payload.length));
+      if (layer === "host") hostMessage(decodeJson(payload));
+      else events.push(exchange.accept(payload));
     }
   }
   decoder.end();

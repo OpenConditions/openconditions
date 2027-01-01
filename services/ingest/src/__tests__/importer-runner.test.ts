@@ -10,6 +10,7 @@ import { NATIVE_PLATFORMS, type ServedSlot } from "@openconditions/importer-cont
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { entryOf, writeArtifact } from "../../tools/build-importers.js";
+import { heapBytes } from "../heap.js";
 import {
   type ArtifactSource,
   HOST_PLATFORM,
@@ -18,8 +19,15 @@ import {
 } from "../importers/artifacts.js";
 import { ImporterChild, ImporterError } from "../importers/child-process.js";
 import { confine, nodeUnfit, unfiltered } from "../importers/confine.js";
-import { decode, factsFor } from "../importers/decode.js";
-import { importerMemoryMb, isLarge, LARGE_BYTES, laneLayout, laneOf } from "../importers/lanes.js";
+import { decode, factsFor, limitsOf } from "../importers/decode.js";
+import {
+  importerMemoryMb,
+  isLarge,
+  LARGE_BYTES,
+  laneLayout,
+  laneOf,
+  withinHeap,
+} from "../importers/lanes.js";
 import { SLOTS } from "../importers/registry.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
 import { WorkTurn } from "../importers/work-turn.js";
@@ -669,7 +677,7 @@ describe("a reader with a plan and a state", { timeout: 60_000 }, () => {
   const limits = {
     inputBytes: 1024,
     decodedBytes: 1024,
-    outputBytes: 1024,
+    outputBytes: 65_536,
     records: 10,
     artifactBytes: 1024,
   };
@@ -902,6 +910,68 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     expect(await runner.probe(probe)).toEqual({ served: SLOTS_OF_PROBE, auxiliary: [] });
     expect(runner.children().small).toEqual([]);
     await expect(runner.probe({ ...rogue, digest: probe.digest })).rejects.toThrow();
+  });
+});
+
+describe("an answer larger than there is room for", { timeout: 60_000 }, () => {
+  const unlimited = limitsOf({});
+
+  it("is bounded by the heap the service has, and by what its slot asks for where that is less", () => {
+    const heap = heapBytes();
+    const large = withinHeap(unlimited, true);
+    const small = withinHeap(unlimited, false);
+    expect(large.outputBytes / heap).toBeCloseTo(0.4, 2);
+    expect(small.outputBytes / heap).toBeCloseTo(0.2, 2);
+    // One large piece of work and three smaller ones at a time leave a heap that is not full of
+    // ordinary records, which take half of what they weigh.
+    expect((large.outputBytes + 3 * small.outputBytes) / 2).toBeLessThan(heap * 0.55);
+    expect(large.artifactBytes).toBeLessThanOrEqual(256 * 1024 * 1024);
+    expect(withinHeap({ ...unlimited, outputBytes: 1_000 }, true).outputBytes).toBe(1_000);
+  });
+
+  it("is what every invocation is given", async () => {
+    const run = vi.spyOn(ImporterChild.prototype, "run");
+    try {
+      await order(runnerOf({ "fuel/registers": probe }), { do: "nothing" });
+      expect(run.mock.calls[0]?.[0].invoke.limits).toEqual(withinHeap(unlimited, false));
+    } finally {
+      run.mockRestore();
+    }
+  });
+
+  it("is given up while it arrives, and its child ends with it", async () => {
+    const runner = runnerOf({ "fuel/registers": probe });
+    const { pid } = await order(runner, { do: "nothing" });
+    const body = Buffer.from(JSON.stringify({ do: "records", count: 5_000 }));
+    const artifact = await runner.artifact("fuel/registers");
+    const answer = runner.run(artifact, {
+      lane: "small",
+      bytes: body.length,
+      invoke: {
+        type: "invoke",
+        slot: "fuel/minetur",
+        operation: "decode",
+        mode: "full",
+        roles: ["main"],
+        feed: { id: "xx-large" },
+        facts,
+        inputs: [
+          {
+            role: "main",
+            use: "payload",
+            encoding: "identity",
+            delivery: "held",
+            digest: createHash("sha256").update(body).digest("hex"),
+            bytes: body.length,
+          },
+        ],
+        limits: { ...unlimited, outputBytes: 1_000_000 },
+      },
+      bodies: [body],
+      classes: new Set(["features"]),
+    });
+    await expect(answer).rejects.toThrow(/weighs more than 1000000 bytes/);
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
   });
 });
 
