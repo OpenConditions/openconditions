@@ -42,7 +42,7 @@ export interface PlannedCall extends Pick<Call, "at" | "gives"> {
  * - `among`: one of several lists or messages. The others are published, it is
  *   counted as malformed, and nothing ends by being absent from that poll.
  */
-export type Passes = Readonly<Record<string, readonly ("cut-row" | "beside" | "among")[]>>;
+type Passes = Readonly<Record<string, readonly ("cut-row" | "beside" | "among")[]>>;
 
 /**
  * What one slot has to do, written down apart from the descriptor that says

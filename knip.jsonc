@@ -58,7 +58,9 @@
         // the readers the runner's tests build the same way.
         "src/importers/child/seal.ts",
         "src/importers/child/serve.ts",
-        "src/__tests__/importers/*.ts"
+        "src/__tests__/importers/*.ts",
+        // The importer ledger reads every file there, one for each domain.
+        "src/__tests__/ledger/facts/*.ts"
       ],
       "ignoreDependencies": [
         // Native module lazily imported by @openconditions/ingest-framework and

@@ -13,7 +13,7 @@ import { expect } from "vitest";
  */
 
 /** One record: by the end of its id, which is the publisher's own, or by what tells it from the rest. */
-export type RecordOf = string | ((draft: RecordDraft) => boolean);
+type RecordOf = string | ((draft: RecordDraft) => boolean);
 
 /**
  * What the payload says of a record. `closed`, `inEffectAt` and
@@ -22,7 +22,7 @@ export type RecordOf = string | ((draft: RecordDraft) => boolean);
  * a regular expression for a text, `null` for a member that has to be absent,
  * anything else as it is, an object or a list by the members it names.
  */
-export interface Expected {
+interface Expected {
   /** Whether the record closes its road, or the slip road it is on, to every vehicle. */
   closed?: boolean;
   /** Instants at which the payload has it in effect, and at which it has not. */
@@ -31,7 +31,7 @@ export interface Expected {
   readonly [path: string]: unknown;
 }
 
-export interface RecordFact {
+interface RecordFact {
   record: RecordOf;
   expect: Expected;
 }
