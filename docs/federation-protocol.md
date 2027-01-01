@@ -422,7 +422,7 @@ Keep asking under a grant that ended, every five minutes, for as long as you hol
 
 A grant can first be released and later withdrawn. Act on the later reason too.
 
-A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`, whose `status` and `reason` mean the same as in a check. `503` with `Retry-After` means too many of your own pages are waiting. The reference service makes one page per peer at a time and gives the peers turns, so ask for the next page once you have the last.
+If the grant itself prevents a read, the publisher sends a signed `409` with a `GrantRefusal`, whose `status` and `reason` mean the same as in a check. A [delivery limit](#9-limits-and-errors) can prevent a read even when the grant is valid. `503` with `Retry-After` means too many of your own pages are waiting. The reference service makes one page per peer at a time and gives the peers turns, so ask for the next page once you have the last.
 
 End a grant on your side without waiting for the publisher when you no longer want it, when it runs out or when you stop trusting the peer. Delete everything received from a peer you no longer trust.
 
@@ -699,7 +699,12 @@ Bytes are those of the message's JSON in UTF-8. Send nothing larger and read no 
 
 [Tier budgets](#3-trust) use one-minute windows starting with the first request after the previous window ends. Unsigned outbox reads use tier 0 per IPv4 address or IPv6 /64. IPv4-mapped addresses count as IPv4. Budgets apply after authentication and before any read, so `304` counts. An unused inbox window accepts one page of up to 500 entries even if that exceeds the budget.
 
-A `429` includes `Retry-After` in seconds, `Federation-Reason: rate-limited` and JSON fields `error` and `retryAfterSec`. Wait the indicated time. Two refusals in a window count as a violation. Three consecutive such windows, each starting within a minute of the previous end, lower the peer's rate by one tier for five minutes. Each further violation extends the penalty. A clean window or a single refusal resets the count. Accepted data stays in place.
+A rate limit returns `429` with `Retry-After` in seconds, `Federation-Reason: rate-limited` and JSON fields `error` and `retryAfterSec`. Wait the indicated time. Two refusals in a window count as a violation. Three consecutive such windows, each starting within a minute of the previous end, lower the peer's rate by one tier for five minutes. Each further violation extends the penalty. A clean window or a single refusal resets the count. Accepted data stays in place.
+
+The [pull routes](#5-reading-a-source) can also return `429` when a response exceeds the publisher's [delivery budget](capacity.md#when-space-runs-out). These answers are unsigned. They carry no grant decision and advance no position. Delay only the affected request. Keep checking grants, reading erasures and requesting other pages that may still fit.
+
+- `Federation-Reason: delivery-day-spent` means the response fits the full daily limit but exceeds what remains. `Retry-After` and `retryAfterSec` give the seconds until midnight UTC.
+- `Federation-Reason: delivery-too-large` means the response exceeds the full daily limit. There is no `Retry-After`. Tell the operator to narrow the request or ask the publisher to raise the limit. The reference subscriber checks again after ten minutes in case the data or limit changed.
 
 Blocked peers receive `403` with `{"error":"peer is blocked","reason":"blocked"}` on authenticated routes and signed outbox reads. Disabled federation routes return `404`.
 
