@@ -30,6 +30,11 @@ interface StreamWriter {
   onceDrain(listener: () => void): void;
 }
 
+export function formatGap(cursor: string, gap: NonNullable<OutboxPage["gap"]>): string {
+  const data = JSON.stringify({ cursor, ...gap });
+  return `event: gap\nid: ${cursor}\ndata: ${data}\n\n`;
+}
+
 export interface StreamPumpDeps {
   /** Reads the next (already limit-capped, filter/tier-scoped) page strictly
    *  after `cursor`; undefined when there is none to read now. */
@@ -119,8 +124,7 @@ export class SseStreamPump {
 
       if (page.gap) {
         const cursor = page.highWaterMark;
-        const data = JSON.stringify({ cursor, ...page.gap });
-        this.write(`event: gap\nid: ${cursor}\ndata: ${data}\n\n`, cursor);
+        this.write(formatGap(cursor, page.gap), cursor);
         return;
       }
 

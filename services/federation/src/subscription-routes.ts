@@ -49,7 +49,7 @@ import {
   respondIfBlocked,
   withinRate,
 } from "./peer-request.js";
-import { SseStreamPump } from "./stream-pump.js";
+import { formatGap, SseStreamPump } from "./stream-pump.js";
 import { warnWithheld } from "./withheld.js";
 
 const SUBSCRIPTIONS_PATH = "/peer/subscriptions";
@@ -347,7 +347,7 @@ export function registerSubscriptionRoutes(
           if (read) {
             const bytes = read.orderedItems.reduce(
               (sum, entry) => sum + Buffer.byteLength(formatEntry(entry)),
-              0,
+              read.gap ? Buffer.byteLength(formatGap(read.highWaterMark, read.gap)) : 0,
             );
             if (!(await reserveDelivery(ctx.sql, bytes))) {
               cleanup();

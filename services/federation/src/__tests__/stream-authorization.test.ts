@@ -103,6 +103,7 @@ async function stream(change: Change, resume: "poll" | "drain" = "poll") {
       highWaterMark: `10.${seq}`,
       epoch: "journal",
       withheld: [],
+      ...(change === "budget" ? { gap: { reason: "restricted", reset: true } as const } : {}),
       orderedItems: [
         {
           txid: "10",
@@ -191,6 +192,14 @@ it("checks the signing pin again when a full socket drains", async () => {
 it("ends the stream without a partial page when the delivery limit is reached", async () => {
   const response = await stream("budget");
   expect(response.body).not.toContain("event: record");
-  expect(vi.mocked(reserveDelivery).mock.calls[0]?.[1]).toBeGreaterThan(0);
+  expect(response.body).not.toContain("event: gap");
+  const page = await vi.mocked(readOutbox).mock.results[0]!.value;
+  const record = JSON.stringify({ cursor: "10.1", entry: page.orderedItems[0] });
+  const gap = JSON.stringify({ cursor: "10.1", reason: "restricted", reset: true });
+  expect(vi.mocked(reserveDelivery).mock.calls[0]?.[1]).toBe(
+    Buffer.byteLength(
+      `event: record\nid: 10.1\ndata: ${record}\n\nevent: gap\nid: 10.1\ndata: ${gap}\n\n`,
+    ),
+  );
   expect(vi.getTimerCount()).toBe(0);
 });
