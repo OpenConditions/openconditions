@@ -783,7 +783,11 @@ describe("JMA durable worker publication", () => {
       }) as typeof fetch,
     };
     expect((await runSource(feed, deps)).count).toBe(1);
-    const records = (await get("/situations?domain=hazards&type=earthquake"))["records"] as Rec[];
+    // Over as it is reported: no current read lists it, a read of its day does.
+    const ofItsDay =
+      "domain=hazards&type=earthquake&from=2012-02-14T00:00:00Z&to=2012-02-15T00:00:00Z";
+    expect(ids(await get("/situations?domain=hazards&type=earthquake"))).toEqual([]);
+    const records = (await get(`/situations?${ofItsDay}`))["records"] as Rec[];
     const record = records.find((r) => (r["provenance"] as Rec)["sourceId"] === feed.id)!;
     expect(record).toBeDefined();
     expect(record["details"]).toMatchObject({
@@ -795,7 +799,7 @@ describe("JMA durable worker publication", () => {
       (await app.inject({ url: `/situations/${encodeURIComponent(String(record["id"]))}` }))
         .statusCode,
     ).toBe(200);
-    const geo = await get("/situations.geojson?domain=hazards&type=earthquake");
+    const geo = await get(`/situations.geojson?${ofItsDay}`);
     expect((geo["features"] as Rec[]).length).toBeGreaterThan(0);
     const sources = (await get("/sources"))["sources"] as Rec[];
     expect(sources.filter((s) => s["id"] === feed.id)).toHaveLength(1);
@@ -830,7 +834,7 @@ describe("JMA durable worker publication", () => {
     expect((await runSource(feed, deps)).error).toContain("office");
     const [after] = [{ value: await jmaState(feed.id) }];
     expect(after!.value).toEqual(before!.value);
-    expect((await get("/situations?domain=hazards&type=earthquake"))["records"]).toHaveLength(1);
+    expect((await get(`/situations?${ofItsDay}`))["records"]).toHaveLength(1);
 
     // Withdrawn as it commits, a poll moves neither its state nor its status.
     clock = "2012-02-14T12:47:00Z";
@@ -884,10 +888,8 @@ describe("JMA durable worker publication", () => {
           .replace("<Status>訓練</Status>", "<Status>通常</Status>"),
       );
       await runSource(feed, deps);
-      const listing = await get("/situations?domain=hazards&type=earthquake");
-      return (listing["records"] as Rec[]).find(
-        (r) => ((r["details"] as Rec)["jma"] as Rec)["eventId"] === event,
-      );
+      const id = encodeURIComponent(`oc:situation:${feed.id}:${event}`);
+      return (await get(`/situations/${id}`))["record"] as Rec;
     };
     await native("32-35_01_02_240613_VXSE52", "VXSE52", 0);
     const folded = await native("32-35_01_01_100806_VXSE51", "VXSE51", 1);
@@ -1388,17 +1390,16 @@ describe("JMA durable worker publication", () => {
     // Whatever a refused poll journalled would come after what is there now.
     const { end } = await readWholeOutbox(sql, clock);
     await runSource(feed, deps);
-    const listing = (
-      await api.inject({ url: "/situations?domain=hazards&limit=1000" })
-    ).json() as Rec;
+    const ofItsDay = "domain=hazards&limit=1000&from=2012-02-14T00:00:00Z&to=2012-02-15T00:00:00Z";
+    const listing = (await api.inject({ url: `/situations?${ofItsDay}` })).json() as Rec;
     const record = (listing["records"] as Rec[]).find(
       (r) => (r["provenance"] as Rec)["sourceId"] === feed.id,
     )!;
     expect(record).toBeDefined();
     expect(JSON.stringify(record)).toContain(feed.attribution);
     const urls = [
-      "/situations?domain=hazards&limit=1000",
-      "/situations.geojson?domain=hazards&limit=1000",
+      `/situations?${ofItsDay}`,
+      `/situations.geojson?${ofItsDay}`,
       `/situations/${encodeURIComponent(String(record["id"]))}`,
     ];
     const before = await Promise.all(urls.map(async (url) => (await api.inject({ url })).json()));
@@ -1577,7 +1578,9 @@ describe("JMA retained operational byte qualification", () => {
     };
     await runSource(quakes, deps);
     await runSource(alerts, deps);
-    const records = (await get("/situations?domain=hazards&limit=1000"))["records"] as Rec[];
+    const records = (await get("/situations?domain=hazards&limit=1000&from=2026-11-09T00:00:00Z"))[
+      "records"
+    ] as Rec[];
     const native = records.filter((r) =>
       [quakes.id, alerts.id].includes((r["provenance"] as Rec)["sourceId"] as string),
     );
