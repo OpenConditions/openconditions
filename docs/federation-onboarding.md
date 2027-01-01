@@ -172,6 +172,20 @@ Each request must fit one selection in full. A peer can ask for a smaller area o
 
 A publisher refuses what it can't keep, and the log names the reason. Received records stay separate from your own. They don't enter your readings' history, averages, fused values, crowd evidence or archive, and you never pass them on.
 
+### Know how soon a change arrives
+
+The service asks when the peer's source is due for its next poll, so most changes arrive seconds after the peer has stored them. These times run from the peer's commit to the moment your readers see the change, while both are in contact.
+
+| What changes                                                   | Usually    | At most    |
+| -------------------------------------------------------------- | ---------- | ---------- |
+| A source polled every minute or two                            | 2 seconds  | 5 seconds  |
+| The same, if the peer's poll takes longer than three seconds   | 12 to 28 s | 15 to 30 s |
+| A source polled daily, by its daily poll                       | 2 seconds  | 5 seconds  |
+| A crowd report, or its end                                     | 30 seconds | a minute   |
+| A record the peer's operator withdraws or erases between polls | 2 minutes  | 4 minutes  |
+
+A lost answer adds about 2 seconds to a check and 10 to 15 seconds to a page. Add the time the peer itself needs to learn of a change, which is up to one of its polling intervals.
+
 ### Check the first exchange
 
 Use your own public URL in the first command.
