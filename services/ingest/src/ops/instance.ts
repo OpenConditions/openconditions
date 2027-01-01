@@ -46,6 +46,10 @@ import {
 /** The limits a command line may declare, by the name it uses. */
 const LIMITS = {
   database: "databaseBytes",
+  maintenance: "maintenanceBytes",
+  "peak-memory": "peakMemoryBytes",
+  "peer-egress": "peerEgressPerDay",
+  "cpu-ms": "cpuMsPerDay",
   reserve: "reserveBytes",
   "database-writes": "databaseWritesPerDay",
   "device-writes": "deviceWritesPerDay",
@@ -282,6 +286,7 @@ function capacityFrom(values: Values): NonNullable<Change["capacity"]> {
       throw new UsageError(`--limit: "${name}" is none of ${Object.keys(LIMITS).join(", ")}`);
     }
     if (value === "none") return [key, null];
+    if (key === "cpuMsPerDay") return [key, wholeNumber("limit", value)];
     return [key, key === "deviceWriteFactor" ? Number(value) : amountOf("limit", value)];
   });
   const area =

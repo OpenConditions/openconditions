@@ -27,11 +27,11 @@ const between = (low: number, high: number | undefined, as: (n: number) => strin
   return from === to ? to : `${from} to ${to}`;
 };
 
-function amount(value: Amount, as: (n: number) => string, polls: number): string {
+function amount(value: Amount, as: (n: number) => string, polls?: number): string {
   const range = between(value.low, value.high, as);
   if (value.basis === "unknown") return range === "unknown" ? range : `${range}, the rest unknown`;
   const mean = value.expected === undefined ? "" : `, ${as(value.expected)} on average`;
-  return `${range}${mean} (${value.basis === "measured" ? `measured over ${polls} polls` : "declared"})`;
+  return `${range}${mean} (${value.basis === "measured" ? (polls === undefined ? "qualification sample" : `measured over ${polls} polls`) : "declared"})`;
 }
 
 function total({ low, high, parts }: Total, as: (n: number) => string): string {
@@ -67,6 +67,20 @@ function feedLines(feed: FeedCost): string[] {
         }`;
   return [
     `${feed.id}:`,
+    ...(feed.qualification ? [line("qualification", feed.qualification)] : []),
+    line(
+      "CPU per poll",
+      amount(feed.cpuMs, (n) => `${count(n)} ms`),
+    ),
+    line("memory peak", amount(feed.peakMemoryBytes, bytes)),
+    line("per output", amount(feed.bytesPerOutput, bytes)),
+    line("peer egress", amount(feed.peerEgressPerDay, bytes, polls)),
+    line(
+      "cold transfer",
+      feed.recoveryBytes.expected === undefined
+        ? "unknown"
+        : `${bytes(feed.recoveryBytes.expected)} in the trial, full recovery unknown`,
+    ),
     line(
       "fetches",
       acquires.what === "cell"
@@ -85,7 +99,9 @@ function feedLines(feed: FeedCost): string[] {
     line("age", amount(feed.ageSec, span, polls)),
     line(
       "after a loss",
-      amount(feed.recoverySec, span, polls) +
+      (feed.recoverySec.expected === undefined
+        ? "unknown"
+        : `trial took ${span(feed.recoverySec.expected)}, full recovery unknown`) +
         (feed.historyDays === undefined ? "" : `; its history fills over ${feed.historyDays} days`),
     ),
   ];
@@ -93,13 +109,27 @@ function feedLines(feed: FeedCost): string[] {
 
 /** The cost of a selection: its totals, its feeds when they are asked for, and what may not fit. */
 export function capacityLines(capacity: CapacityPreview, options: { feeds: boolean }): string[] {
-  const { totals, memory, feeds, limits, databaseBytes, warnings, uncertain } = capacity;
+  const { totals, memory, feeds, limits, databaseBytes, warnings, uncertain, headroom } = capacity;
   if (feeds.length === 0) return [];
   const of = (limit: number | undefined) =>
     limit === undefined ? "; no limit declared" : `; limit ${bytes(limit)}`;
   return [
     `To run ${feeds.length} feed(s):`,
     line("requests a day", total(totals.requestsPerDay, count)),
+    line(
+      "CPU ms a day",
+      total(totals.cpuMsPerDay, count) +
+        (limits.cpuMsPerDay === undefined ? "" : `; limit ${count(limits.cpuMsPerDay)}`),
+    ),
+    line("ingest peak", total(totals.peakMemoryBytes, bytes) + of(limits.peakMemoryBytes)),
+    line("peer egress", total(totals.peerEgressPerDay, bytes) + of(limits.peerEgressPerDay)),
+    line(
+      "working space",
+      `${bytes(headroom.requiredBytes)} including reserve, ${bytes(headroom.reservedBytes)} outstanding, ${bytes(headroom.stageBytes)} staging, ${bytes(headroom.walBytes)} WAL, ${bytes(headroom.maintenanceBytes)} maintenance and ${bytes(headroom.growthBytes)} growth`,
+    ),
+    ...(headroom.rollupLagSec === undefined
+      ? []
+      : [line("rollup age", span(headroom.rollupLagSec))]),
     line("download a day", total(totals.downloadPerDay, bytes) + of(limits.downloadPerDay)),
     line(
       "database writes",

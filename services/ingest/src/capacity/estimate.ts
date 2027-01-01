@@ -1,11 +1,18 @@
 import { type Lane, type LeftOut, leftOut, plannedBy } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
-import { scheduleOf } from "../acquisition/execution.js";
+import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import { factsOf, slotOf } from "../domains.js";
-import { LARGE_BYTES, type LaneLayout, laneOf } from "../importers/lanes.js";
+import { type LaneLayout, laneOf } from "../importers/lanes.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } from "./measured.js";
+import {
+  largeSource,
+  MAX_FRONTIER_AGE_SEC,
+  maintenanceOf,
+  trialLimits,
+  workingSet,
+} from "./sizing.js";
 
 /**
  * What a selection takes to run, as far as it can be told without asking
@@ -40,11 +47,19 @@ const DIMENSIONS = [
   "databaseWritesPerDay",
   "deviceWritesPerDay",
   "storedBytes",
+  "cpuMsPerDay",
+  "peakMemoryBytes",
+  "peerEgressPerDay",
 ] as const;
 type Dimension = (typeof DIMENSIONS)[number];
 
 export interface FeedCost extends Record<Dimension, Amount> {
   id: string;
+  qualification?: "required" | "running" | "failed" | "qualified";
+  cpuMs: Amount;
+  bytesPerOutput: Amount;
+  recoveryBytes: Amount;
+  expands: boolean;
   /** The polls of this instance it was measured by. */
   polls: number;
   /** What its publisher allows, as the catalogue has it. */
@@ -85,6 +100,15 @@ export interface CapacityPreview {
   memory: LaneMemory[];
   /** The database as it is, before the change. */
   databaseBytes: number;
+  headroom: {
+    reservedBytes: number;
+    stageBytes: number;
+    walBytes: number;
+    growthBytes: number;
+    maintenanceBytes: number;
+    requiredBytes: number;
+    rollupLagSec?: number;
+  };
   limits: Capacity;
   /** What may not fit, or cannot be told to fit: it holds nothing up by itself. */
   warnings: CapacityWarning[];
@@ -97,7 +121,13 @@ export interface CapacityPreview {
 
 /** A limit a selection is measured against. */
 type MeasuredLimit =
-  "downloadPerDay" | "databaseWritesPerDay" | "deviceWritesPerDay" | "databaseBytes";
+  | "downloadPerDay"
+  | "databaseWritesPerDay"
+  | "deviceWritesPerDay"
+  | "databaseBytes"
+  | "cpuMsPerDay"
+  | "peakMemoryBytes"
+  | "peerEgressPerDay";
 
 interface CapacityWarning {
   /**
@@ -129,6 +159,7 @@ export interface EstimateContext {
   capacity: Capacity;
   /** Days the hourly summaries are kept. */
   hourlyDays: number;
+  approvals?: ReadonlyMap<string, { generation: number; epoch: number; delegated: boolean }>;
 }
 
 const pollsPerDay = (feed: CatalogFeed) => DAY_SEC / scheduleOf(feed).cadenceSec;
@@ -213,12 +244,12 @@ function writesPerDay(
   };
 }
 
-function storedBytes(
+export function storedBytes(
   feed: CatalogFeed,
   now: CatalogFeed | undefined,
   measured: FeedMeasured | undefined,
   rows: RowBytes,
-  { registry, hourlyDays }: EstimateContext,
+  { registry, hourlyDays }: Pick<EstimateContext, "registry" | "hourlyDays">,
 ): Amount {
   if (measured === undefined || measured.records + measured.series.length === 0) return UNKNOWN;
   const left = leftOut(factsOf(feed).outputs, feed.outputs);
@@ -230,7 +261,11 @@ function storedBytes(
     const history = left?.history ? undefined : historyOf(registry, series);
     if (history === undefined) continue;
     if (history.days === undefined) endless = true;
-    sizes.sample += series.series * pollsPerDay(feed) * (history.days ?? 0);
+    // Days leave together at UTC midnight plus one hour of drop slack.
+    if (history.days !== undefined)
+      sizes.sample +=
+        series.series *
+        Math.ceil((history.days * DAY_SEC + 25 * 3600) / scheduleOf(feed).cadenceSec);
     if (history.hourly) sizes.hour += series.series * 24 * hourlyDays;
   }
   const of = (kind: keyof RowBytes) =>
@@ -272,14 +307,8 @@ function acquiresOf(
   };
 }
 
-/** Whether a feed's definition and format say, before its first poll, that it is a lot of work. */
-function isLargeWork(feed: CatalogFeed): boolean {
-  const most = Math.max(
-    plannedBy(slotOf(feed), feed)?.totalBytes ?? feed.acquisitionLimits?.bytes ?? 0,
-    ...Object.values(feed.endpoints).map(({ maxResponseBytes = 0 }) => maxResponseBytes),
-  );
-  return slotOf(feed).kind === "measurements" || most >= LARGE_BYTES;
-}
+const point = (n: number | undefined): Amount =>
+  n === undefined ? UNKNOWN : { low: n, high: n, basis: "measured" };
 
 /**
  * The cost of one feed as it is to be read. `now` is the feed as it is read
@@ -313,6 +342,23 @@ export function feedCost(
           }).filter(([, value]) => value !== undefined),
         ) as unknown as Amount);
   const lane = laneOf(slotOf(feed).lane ?? "small", measured?.receivedBytes?.high ?? 0, lanes);
+  const large =
+    lane !== "small" ||
+    largeSource(feed, measured?.receivedBytes?.high) ||
+    !!measured?.qualification;
+  const prior = measured?.qualification;
+  const approval = ctx.approvals?.get(feed.id);
+  const trial =
+    prior &&
+    prior.execution === executionDigest(feed) &&
+    prior.schedule === scheduleKey(feed) &&
+    (!approval ||
+      (approval.generation === prior.generation &&
+        approval.epoch === prior.epoch &&
+        prior.role === (approval.delegated ? "heavy" : "primary")))
+      ? prior
+      : undefined;
+  const sample = trial?.sample;
   const took = measured?.durationMs;
   const seconds = (ms: number) => Math.ceil(ms / 1000);
   const { perMinute, perDay: stated } = feed.requestLimits ?? {};
@@ -337,7 +383,20 @@ export function feedCost(
     ...(Object.keys(budget).length > 0 ? { budget } : {}),
     acquires: acquiresOf(feed, facts.footprint, measured, capacity.area),
     lane,
-    large: lane !== "small" || isLargeWork(feed),
+    large,
+    expands:
+      now !== undefined &&
+      (adds(feed, now) || (now.keepsRawFiles === false && feed.keepsRawFiles !== false)),
+    ...(polled && large ? { qualification: trial?.state ?? "required" } : {}),
+    cpuMs: point(sample?.cpuMs),
+    cpuMsPerDay: point(sample?.cpuMs === undefined ? undefined : sample.cpuMs * pollsPerDay(feed)),
+    peakMemoryBytes: point(sample?.peakMemoryBytes),
+    // A grant is not evidence that a peer downloaded anything.
+    peerEgressPerDay: measured?.peerGrants === 0 ? { low: 0, high: 0, basis: "declared" } : UNKNOWN,
+    bytesPerOutput: point(
+      sample && sample.outputs > 0 ? sample.coldBytes / sample.outputs : undefined,
+    ),
+    recoveryBytes: sample ? { low: 0, expected: sample.coldBytes, basis: "measured" } : UNKNOWN,
     ageSec: took
       ? {
           low: 0,
@@ -347,9 +406,9 @@ export function feedCost(
       : polled
         ? { low: 0, high: schedule.slowestCadenceSec, basis: "declared" }
         : { low: 0, high: feed.onDemand?.ttlSec ?? schedule.cadenceSec, basis: "declared" },
-    // A start spreads its first polls over a minute, and more where many share a host.
-    recoverySec: took
-      ? { low: seconds(took.low), high: 60 + seconds(took.high), basis: "measured" }
+    // A poll is only part of recovery. Restoring a base can also wait for a quota reset.
+    recoverySec: sample
+      ? { low: 0, expected: seconds(sample.durationMs), basis: "measured" }
       : UNKNOWN,
     ...(keepsHistory ? { historyDays: hourlyDays } : {}),
   };
@@ -364,10 +423,21 @@ export function totalOf(amounts: readonly Amount[]): Total {
     : { low, high: amounts.reduce((sum, { high = 0 }) => sum + high, 0), parts };
 }
 
-const totalsOf = (feeds: readonly FeedCost[]) =>
-  Object.fromEntries(
+const totalsOf = (feeds: readonly FeedCost[], measured: InstanceMeasured) => {
+  const totals = Object.fromEntries(
     DIMENSIONS.map((name) => [name, totalOf(feeds.map((feed) => feed[name]))]),
   ) as Record<Dimension, Total>;
+  // A cgroup peak includes all overlapping readers of its role. Count it once.
+  const peaks = new Map<string, Amount>();
+  for (const feed of feeds) {
+    const role = measured.feeds.get(feed.id)?.qualification?.role;
+    const key = role && feed.peakMemoryBytes.high !== undefined ? role : "unknown:" + feed.id;
+    if ((peaks.get(key)?.low ?? -1) < feed.peakMemoryBytes.low)
+      peaks.set(key, feed.peakMemoryBytes);
+  }
+  totals.peakMemoryBytes = totalOf([...peaks.values()]);
+  return totals;
+};
 
 /** The memory the lanes in use may take: bounded by their children, never by the number of feeds. */
 function memoryOf(feeds: readonly FeedCost[], lanes: LaneLayout): LaneMemory[] {
@@ -395,9 +465,61 @@ export function estimateCapacity(
       feedCost(feed, now.get(feed.id), measured.feeds.get(feed.id), measured.rows, ctx),
     )
     .sort((a, b) => (a.id < b.id ? -1 : 1));
+  const byId = new Map(feeds.map((feed) => [feed.id, feed]));
+  const peaks = costs.map((cost) => {
+    const feed = byId.get(cost.id);
+    if (!feed) throw new Error(`no definition for ${cost.id}`);
+    const history = measured.feeds.get(cost.id);
+    const input =
+      cost.qualification && cost.qualification !== "qualified"
+        ? trialLimits(feed).bytes
+        : (history?.receivedBytes?.high ?? (cost.large ? trialLimits(feed).bytes : 64 * 1024));
+    const sample = cost.qualification === "qualified" ? history?.qualification?.sample : undefined;
+    return workingSet(
+      Math.max(input, sample?.bytes ?? 0),
+      Math.max(history?.walBytes?.high ?? 0, sample?.wal ?? 0),
+    );
+  });
+  const sum = (field: "stageBytes" | "walBytes" | "growthBytes") =>
+    peaks.reduce((n, peak) => n + peak[field], 0);
+  // A poll may wait on a decoder with its download staged. Count every concurrent input.
+  const stageBytes = sum("stageBytes");
+  const walBytes = sum("walBytes");
+  const growthBytes =
+    sum("growthBytes") +
+    costs.reduce(
+      (n, { storedBytes, id, qualification }) =>
+        n +
+        Math.max(
+          qualification === "qualified"
+            ? (measured.feeds.get(id)?.qualification?.sample?.growthBytes ?? 0)
+            : 0,
+          storedBytes.high === undefined ? 0 : Math.ceil(storedBytes.high - storedBytes.low),
+        ),
+      0,
+    );
+  const maintenanceBytes = maintenanceOf(ctx.capacity);
+  const reservedBytes = measured.reservedBytes ?? 0;
+  const requiredBytes =
+    measured.databaseBytes +
+    reservedBytes +
+    stageBytes +
+    walBytes +
+    growthBytes +
+    maintenanceBytes +
+    reserveOf(ctx.capacity);
   const preview: CapacityPreview = {
+    headroom: {
+      reservedBytes,
+      stageBytes,
+      walBytes,
+      growthBytes,
+      maintenanceBytes,
+      requiredBytes,
+      ...(measured.rollupLagSec === undefined ? {} : { rollupLagSec: measured.rollupLagSec }),
+    },
     feeds: costs,
-    totals: totalsOf(costs),
+    totals: totalsOf(costs, measured),
     memory: memoryOf(costs, ctx.lanes),
     databaseBytes: measured.databaseBytes,
     limits: ctx.capacity,
@@ -417,6 +539,27 @@ function measuresOf({ totals, limits, databaseBytes }: CapacityPreview) {
     total: Total;
     remedy: string;
   }[] = [
+    {
+      name: "cpuMsPerDay",
+      what: "ingest CPU milliseconds in a day",
+      limit: limits.cpuMsPerDay,
+      total: totals.cpuMsPerDay,
+      remedy: "lengthen the intervals or select fewer feeds",
+    },
+    {
+      name: "peakMemoryBytes",
+      what: "peak ingest memory",
+      limit: limits.peakMemoryBytes,
+      total: totals.peakMemoryBytes,
+      remedy: "reduce overlapping work or raise the memory limit",
+    },
+    {
+      name: "peerEgressPerDay",
+      what: "peer egress in a day",
+      limit: limits.peerEgressPerDay,
+      total: totals.peerEgressPerDay,
+      remedy: "reduce peer grants or raise the egress limit",
+    },
     {
       name: "downloadPerDay",
       what: "downloads in a day",
@@ -466,18 +609,35 @@ export function overCapacity(after: CapacityPreview, before: CapacityPreview): O
     measuresOf({ ...before, limits: after.limits }).map(({ what, total }) => [what, total]),
   );
   const known = new Set(before.feeds.map(({ id }) => id));
-  const grows = after.feeds.some(({ id }) => !known.has(id));
-  const found = measuresOf(after).flatMap(({ what, limit, total, remedy }) => {
+  const grows =
+    after.feeds.some(({ id, expands }) => !known.has(id) || expands) ||
+    after.totals.requestsPerDay.low > before.totals.requestsPerDay.low;
+  const found = measuresOf(after).flatMap(({ name, what, limit, total, remedy }) => {
     const was = prior.get(what)?.low ?? 0;
     return total.low > limit && total.low > was
-      ? [{ message: `${what}: at least ${total.low} of ${limit} bytes`, remedy }]
+      ? [
+          {
+            message: `${what}: at least ${total.low} of ${limit} ${name === "cpuMsPerDay" ? "ms" : "bytes"}`,
+            remedy,
+          },
+        ]
       : [];
   });
   const { databaseBytes: size } = after.limits;
   const room = size === undefined ? undefined : size - reserveOf(after.limits);
-  if (room !== undefined && after.databaseBytes > room && grows) {
+  if (
+    grows &&
+    (after.headroom.rollupLagSec ?? 0) > MAX_FRONTIER_AGE_SEC &&
+    after.feeds.some((f) => f.large && (!known.has(f.id) || f.expands))
+  ) {
     found.push({
-      message: `the database holds ${after.databaseBytes} of the ${room} bytes it may before its reserve`,
+      message: "hourly rollups are more than a day behind",
+      remedy: "restore rollup progress before increasing the workload",
+    });
+  }
+  if (size !== undefined && room !== undefined && after.headroom.requiredBytes > size && grows) {
+    found.push({
+      message: `the database and overlapping work need ${after.headroom.requiredBytes - reserveOf(after.limits)} of the ${room} bytes available before its reserve`,
       remedy: "free or declare more room before adding a feed",
     });
   }
@@ -507,16 +667,19 @@ export function uncertainCosts(
   const prior = new Map(before.feeds.map((feed) => [feed.id, feed]));
   const added = after.feeds.filter((feed) => {
     const was = prior.get(feed.id);
-    return isUntold(feed) && (was === undefined ? !approved.has(feed.id) : !isUntold(was));
+    return (
+      isUntold(feed) &&
+      (feed.expands || (was === undefined ? !approved.has(feed.id) : !isUntold(was)))
+    );
   });
-  const large = added.filter((feed) => feed.large).map(({ id }) => id);
+  const large = added.filter((feed) => feed.large || feed.expands).map(({ id }) => id);
   const limits = new Map(
     measuresOf({ ...before, limits: after.limits }).map(({ what, total }) => [what, total]),
   );
-  const over = measuresOf(after).flatMap(({ what, limit, total: { low, high } }) => {
+  const over = measuresOf(after).flatMap(({ name, what, limit, total: { low, high } }) => {
     const was = limits.get(what)?.high;
     return high !== undefined && high > limit && low <= limit && (was === undefined || high > was)
-      ? [`${what} may come to ${high} of ${limit} bytes`]
+      ? [`${what} may come to ${high} of ${limit} ${name === "cpuMsPerDay" ? "ms" : "bytes"}`]
       : [];
   });
   return [
@@ -576,7 +739,7 @@ function warningsOf(preview: CapacityPreview): CapacityWarning[] {
             code: "no_limit",
             limit: "databaseBytes",
             message:
-              "no database size is declared, so nothing holds the instance before its disk is full",
+              "declare a database size before a high-volume trial. Other polls have no database size protection",
           },
         ]
       : [];

@@ -244,6 +244,27 @@ describe("what a selection takes to run", () => {
     ).toMatchObject({ uncertainCost: now.capacity?.uncertain });
   }, 60_000);
 
+  it("checks a wider selection even if neither selection is measured, including on resume", async () => {
+    t = await instance();
+    await t.approve(TMS);
+    await t.apply({ feeds: { [TMS]: { options: { outputs: ["speeds"] } } } });
+    const wider = { options: { outputs: ["speeds", "history"] } };
+    const change = { feeds: { [TMS]: wider } };
+    expect((await t.operations.preview(change)).capacity?.uncertain).toEqual([
+      expect.stringContaining(TMS),
+    ]);
+    expect((await t.apply(change, { cost: "none" })).outcome).toBe("refused");
+    await t.apply({ feeds: { [TMS]: { paused: true } } });
+    const resume = { feeds: { [TMS]: { ...wider, paused: false } } };
+    expect((await t.apply(resume, { cost: "none" })).outcome).toBe("refused");
+    await t.apply({ capacity: { databaseBytes: 1_000_000 } });
+    expect(await t.apply(resume)).toMatchObject({
+      outcome: "refused",
+      result: { blockers: [{ code: "over_capacity" }] },
+    });
+    expect((await t.apply({ feeds: { [TMS]: null } })).outcome).toBe("committed");
+  }, 60000);
+
   it("refuses another feed where the database is at its declared size, and lets any go", async () => {
     t = await instance();
     await t.approve(IRVE);
