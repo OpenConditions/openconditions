@@ -665,6 +665,41 @@ describe("feeds:check", () => {
     expect(result!.bytes).toBeGreaterThan(cap.length);
   });
 
+  it("leaves a feed that takes too long, and holds no other publisher up for it", async () => {
+    quiet();
+    const { dir, file } = catalogue([
+      feed("slow", "https://slow.example.org/feed"),
+      feed("good", "https://good.example.org/feed"),
+    ]);
+    let ended: unknown;
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).includes("slow")) return stubFetch(input, init);
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          ended = init.signal?.reason;
+          reject(ended);
+        });
+      });
+    }) as typeof globalThis.fetch;
+    const came: string[] = [];
+    const results = await checkFeeds({
+      feedsDir: dir,
+      files: [file],
+      fetch,
+      env: {},
+      feedTimeoutMs: 3_000,
+      onProgress: (event) => event.kind === "result" && came.push(event.result.feedId),
+    });
+    expect(came).toEqual(["lu-good-events", "lu-slow-events"]);
+    // In the catalogue's order, whichever came first.
+    expect(results.map(({ feedId, level }) => [feedId, level])).toEqual([
+      ["lu-slow-events", "warning"],
+      ["lu-good-events", "ok"],
+    ]);
+    expect(results[0]?.message).toMatch(/^not finished after 3 s/);
+    expect(ended).toBeInstanceOf(Error);
+  });
+
   it("checks every region file of a domain directory, and still fails on a directory of no domain", async () => {
     quiet();
     const { dir } = catalogue([feed("good", "https://good.example.org/feed")]);

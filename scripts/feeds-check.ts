@@ -80,7 +80,14 @@ export interface FeedCheck {
 /** What one parse kept and left, for the report line. */
 type ParseStats = Pick<FeedCheck, "rejected" | "skipped" | "terminal" | "bytes" | "parseMs">;
 
+/** How many publishers are asked at once; the feeds of one always follow each other. */
+const PUBLISHERS_AT_ONCE = 4;
+/** A whole first fetch can take a paced feed longer than a check should last. */
+const FEED_TIMEOUT_MS = 8 * 60_000;
+
 export interface FeedsCheckOptions {
+  /** How long one feed may take before it is left as unfinished; overridden by tests. */
+  feedTimeoutMs?: number;
   feedsDir: string;
   /** Region files whose feeds are checked; every file when absent. */
   files?: readonly string[];
@@ -420,14 +427,60 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
       ...guard,
       timeoutMs: Math.max(guard.timeoutMs, timeoutSec * 1000),
     });
-  const results: FeedCheck[] = [];
+  const timeoutMs = opts.feedTimeoutMs ?? FEED_TIMEOUT_MS;
+  const results = new Map<CatalogFeed, FeedCheck>();
   opts.onProgress?.({ kind: "plan", feeds });
+  const byPublisher = new Map<string, CatalogFeed[]>();
   for (const feed of feeds) {
-    const result = await checkFeed(feed, fetchFor, credentialsFor, opts.keylessOnly);
-    results.push(result);
-    opts.onProgress?.({ kind: "result", result });
+    const own = byPublisher.get(feed.operator);
+    if (own) own.push(feed);
+    else byPublisher.set(feed.operator, [feed]);
   }
-  return results;
+  const queues = [...byPublisher.values()];
+  const next = async (): Promise<void> => {
+    for (let queue = queues.shift(); queue !== undefined; queue = queues.shift()) {
+      for (const feed of queue) {
+        const result = await withinTime(feed, timeoutMs, fetchFor, (limited) =>
+          checkFeed(feed, limited, credentialsFor, opts.keylessOnly),
+        );
+        results.set(feed, result);
+        opts.onProgress?.({ kind: "result", result });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: PUBLISHERS_AT_ONCE }, next));
+  return feeds.flatMap((feed) => results.get(feed) ?? []);
+}
+
+/** A feed's check, or after `timeoutMs` a warning that it did not finish; it sends nothing more then. */
+async function withinTime(
+  feed: CatalogFeed,
+  timeoutMs: number,
+  fetchFor: (timeoutSec?: number) => FetchFn,
+  check: (fetchFor: (timeoutSec?: number) => FetchFn) => Promise<FeedCheck>,
+): Promise<FeedCheck> {
+  const over = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<FeedCheck>((resolve) => {
+    timer = setTimeout(() => {
+      const message = `not finished after ${timeoutMs / 1000} s: what it answered so far was not assessed`;
+      over.abort(new Error(message));
+      resolve({ feed, feedId: feed.id, level: "warning", message });
+    }, timeoutMs);
+  });
+  const limited = (timeoutSec?: number): FetchFn => {
+    const send = fetchFor(timeoutSec);
+    return (input, init) => {
+      over.signal.throwIfAborted();
+      const signal = init?.signal ? AbortSignal.any([init.signal, over.signal]) : over.signal;
+      return send(input, { ...init, signal });
+    };
+  };
+  try {
+    return await Promise.race([check(limited), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** One result as a line, or as a GitHub annotation on the region file. */
@@ -493,6 +546,7 @@ export async function runFeedsCheck(
   }
 
   const startedAt = new Date().toISOString();
+  const annotate = env["GITHUB_ACTIONS"] === "true";
   const results: FeedCheck[] = [];
   let planned: CatalogFeed[] | undefined;
   let checksComplete = false;
@@ -504,10 +558,14 @@ export async function runFeedsCheck(
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
       env,
       ...(deps.credentialsFor ? { credentialsFor: deps.credentialsFor } : {}),
+      ...(deps.feedTimeoutMs ? { feedTimeoutMs: deps.feedTimeoutMs } : {}),
       keylessOnly,
       onProgress: (event) => {
         if (event.kind === "plan") planned = event.feeds;
-        else results.push(event.result);
+        else {
+          results.push(event.result);
+          console.log(formatResult(event.result, annotate));
+        }
       },
     });
     checksComplete = true;
@@ -516,8 +574,8 @@ export async function runFeedsCheck(
     failureStage = planned ? "checker" : "catalogue";
   }
 
-  const annotate = env["GITHUB_ACTIONS"] === "true";
-  for (const r of results) console.log(formatResult(r, annotate));
+  const order = new Map(planned?.map((feed, i) => [feed.id, i]));
+  results.sort((a, b) => (order.get(a.feedId) ?? 0) - (order.get(b.feedId) ?? 0));
   const count = (level: FeedCheck["level"]) => results.filter((r) => r.level === level).length;
   console.log(
     `feeds:check: ${count("ok")} ok, ${count("warning")} warning(s), ${count("error")} error(s), ${count("skipped")} skipped`,
