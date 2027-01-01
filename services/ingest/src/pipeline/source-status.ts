@@ -2,13 +2,14 @@ import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink } from "@openconditions/storage";
 import type postgres from "postgres";
-import { NOTHING_RENEWED } from "../authority/endpoint-account.js";
+import { NOTHING_SETTLED } from "../authority/endpoint-account.js";
 import type { RoleOwner } from "../authority/lease.js";
 import { type AttemptTerminal, guardRole } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
 import type { Work } from "../authority/work.js";
 import type { HoldReason } from "../capacity/reservations.js";
 import { scrubFeedMessage } from "../feed-error.js";
+import type { Heard } from "./heard.js";
 import {
   type Acceptance,
   type AcceptedInputs,
@@ -49,8 +50,6 @@ interface PublicationFacts {
 export type SweptParts = Partial<Record<"records" | "offers", boolean>>;
 
 export interface SourceStatusUpdate {
-  /** A complete empty answer can be accepted without a record publication. */
-  acceptedPolls?: readonly string[];
   freshnessWindowSec: number;
   outcome: SourcePollOutcome | "error";
   attemptAt?: string;
@@ -72,8 +71,8 @@ export interface SourceStatusUpdate {
   payloadHashes?: readonly string[];
   /** The attempt that came to this: the one a success is accepted from. */
   attemptId?: number;
-  /** What of the source the success speaks for; all of it when absent. */
-  answered?: PartsAnswered;
+  /** What the poll accepted of its endpoints; absent, a success speaks for all there is of the source. */
+  heard?: { parts: PartsAnswered } & Partial<Pick<Heard, "answered" | "bodies">>;
   /** The interval each part's deadline is counted by (`partRenewal`); absent, the attempt's own. */
   renewal?: Readonly<Record<Part, number>>;
   /**
@@ -151,8 +150,7 @@ export async function upsertSourceStatus(
   const skipped =
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
 
-  const basesOnly =
-    !complete && update.basesOnly === true && networkValidated && outcome !== "partial";
+  const basesOnly = !complete && update.basesOnly === true && networkValidated;
   const before = complete || basesOnly ? await heldParts(sql, sourceId) : undefined;
   const timing = complete || basesOnly ? await acceptedTiming(sql, update) : undefined;
   const accepted = complete ? timing : undefined;
@@ -374,19 +372,20 @@ export async function upsertSourceStatus(
   if (outcome === "validated_unchanged") {
     await clearShrink(sql, sourceId, "series");
   }
+  const { answered = [], bodies = [], parts: said = {} } = update.heard ?? {};
   const renewed = (part: Part): readonly string[] | "all" => {
-    const roles = update.answered?.[part];
-    // Readings are confirmed by what states them, and a part of no endpoint's own by the whole poll.
-    if (!timing || roles === null || (basesOnly && (part === "readings" || !roles))) return [];
+    const roles = said[part];
+    if (!timing || roles === null || (basesOnly && !roles)) return [];
     return roles ? Object.keys(roles).filter((role) => roles[role]) : "all";
   };
   return {
     outcome,
-    ...(update.acceptedPolls ? { acceptedPolls: update.acceptedPolls } : {}),
-    ...(networkValidated
+    ...(networkValidated || answered.length > 0
       ? {
           endpoints: {
-            ...NOTHING_RENEWED,
+            ...NOTHING_SETTLED,
+            answered,
+            bodies,
             ...(intervals ? { renewal: intervals } : {}),
             cadenceSec: timing?.cadenceSec ?? 0,
             windowSec: timing?.freshnessWindowSec ?? 0,
@@ -396,7 +395,7 @@ export async function upsertSourceStatus(
               records: renewed("records"),
             },
             restated: (["offers", "records"] as const).filter((part) => restated[part]),
-            heard: true,
+            heard: networkValidated,
           },
         }
       : {}),
@@ -478,7 +477,7 @@ async function heldParts(sql: Sql, sourceId: string): Promise<HeldParts | undefi
  */
 function partChanges(
   before: HeldParts | undefined,
-  { answered = {}, restated = {} }: SourceStatusUpdate,
+  { heard, restated = {} }: SourceStatusUpdate,
   {
     timing,
     intervals,
@@ -486,14 +485,14 @@ function partChanges(
   }: { timing: AcceptedTiming; intervals: Readonly<Record<Part, number>>; basesOnly: boolean },
 ): { changes: Record<Part, PartChange>; inputs: AcceptedInputs | null } {
   const inputs: AcceptedInputs = {};
+  const answered = heard?.parts ?? {};
   const change = (part: Part): PartChange => {
     const kept = before?.inputs?.[part];
     const keep = (): PartChange => {
       if (kept) inputs[part] = kept;
       return { kind: "held" };
     };
-    // Readings are confirmed by what states them, and a part of no endpoint's own by the whole poll.
-    if (basesOnly && (part === "readings" || answered[part] === undefined)) return keep();
+    if (basesOnly && answered[part] === undefined) return keep();
     if (part !== "readings" && before?.[`${part}_swept`] && !restated[part]) return keep();
     const windowSec = part === "readings" ? { windowSec: timing.freshnessWindowSec } : {};
     const current: Acceptance = { at: timing.at, intervalSec: intervals[part], ...windowSec };

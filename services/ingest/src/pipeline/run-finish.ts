@@ -180,11 +180,14 @@ function statesUnread(
 }
 
 /** The event or flow publication has committed and closed its attempt. */
-async function finishBoundPublication(poll: PollContext, summary: WriteSummary): Promise<void> {
+async function finishBoundPublication(
+  poll: PollContext,
+  { summary, heard }: Pick<Published, "summary" | "heard">,
+): Promise<void> {
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(poll.src.id, summary);
-  poll.acceptFetch?.();
+  poll.acceptFetch?.(heard);
   await bindChanged(poll, summary);
   poll.steps.lap("bind");
 }
@@ -356,7 +359,7 @@ async function finishEventPoll(
     return failPublish(poll, err);
   }
   const { summary, outcome } = published;
-  await finishBoundPublication(poll, summary);
+  await finishBoundPublication(poll, published);
 
   const c = summary.counts.situation;
   const durationMs = Date.now() - poll.start;
@@ -457,7 +460,7 @@ async function finishFlowPoll(
       durationMs: Date.now() - poll.start,
       ...(poll.warning ? { error: poll.warning } : {}),
     });
-    poll.acceptFetch?.();
+    poll.acceptFetch?.(poll.identity.heard?.(poll.states.confirmed ? "heard" : "missing"));
     return {
       count: 0,
       durationMs: Date.now() - poll.start,
@@ -518,7 +521,7 @@ async function finishFlowPoll(
     return failPublish(poll, err);
   }
   const { summary, counts, outcome } = published;
-  await finishBoundPublication(poll, summary);
+  await finishBoundPublication(poll, published);
 
   const { pastRollup, turnover } = summary.observations;
   if (turnover && turnover.bytes > 0)
@@ -748,15 +751,17 @@ export async function finishStatusPoll(
   };
 }
 
-/** Validators and the paged base move together. An incomplete list must be fetched again. */
+/** Validators and the paged base move together. A list that was withheld must be fetched again. */
 function settleReadings(
   poll: PollContext,
-  { summary, outcome }: Published,
-): Pick<RunResult, "withheld"> {
+  { summary, outcome, heard }: Published,
+): Pick<RunResult, "withheld" | "acceptedEndpoints"> {
   const { withheld } = summary.observations;
-  if (withheld !== undefined) return { withheld };
-  if (outcome !== "partial") poll.acceptFetch?.();
-  return {};
+  if (outcome !== "partial" || heard !== undefined) poll.acceptFetch?.(heard);
+  return {
+    ...(withheld === undefined ? {} : { withheld }),
+    ...(outcome === "partial" && heard ? { acceptedEndpoints: heard.answered } : {}),
+  };
 }
 
 /** A run result's skip counts, absent when the parse skipped nothing. */

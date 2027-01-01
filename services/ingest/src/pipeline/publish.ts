@@ -50,6 +50,7 @@ import { reservePublication } from "../capacity/publication.js";
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import type { Whole } from "./completeness.js";
+import type { Heard, StatesHeard } from "./heard.js";
 import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
 import {
   checkDecision,
@@ -65,7 +66,7 @@ import {
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./ownership.js";
-import type { Part, PartsAnswered } from "./part-evidence.js";
+import type { Part } from "./part-evidence.js";
 import type { ReplayLayout } from "./replay-input.js";
 import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
@@ -308,8 +309,6 @@ export function attributionStamp(
 
 /** One poll's identity, as its status and its records name it. */
 export interface PollIdentity {
-  /** Scheduled endpoint keys whose new bodies were decoded in this poll. */
-  replacements?: readonly string[];
   /** When the poll started. */
   at: string;
   /** The poll attempt row, closed by the publication; also the raw payloads' fetch id. */
@@ -318,8 +317,8 @@ export interface PollIdentity {
   permit: WorkPermit;
   payloadHashes?: readonly string[];
   replay?: ReplayLayout;
-  /** What of the source it speaks for; all of it when absent. */
-  answered?: PartsAnswered;
+  /** What it heard of its endpoints, given how things stand; absent, it speaks for all of them. */
+  heard?: (states: StatesHeard) => Heard;
   /** The interval each part's deadline is counted by (`partRenewal`). */
   renewal?: Readonly<Record<Part, number>>;
 }
@@ -366,6 +365,10 @@ async function openPublication(
 // reading that was read and rejected is no gap: its own series lapses.
 const acceptsReadings = (input: PublicationInput, summary: WriteSummary): boolean =>
   summary.observations.withheld === undefined && input.changesCovered !== false;
+
+/** What a publication accepts of the endpoints it was made from: nothing of a list it withheld. */
+const heardWith = ({ poll, statesConfirmed }: PublicationInput, accepted: boolean) =>
+  poll.heard?.(!accepted ? "withheld" : statesConfirmed === false ? "missing" : "heard");
 
 /**
  * The records a write did not store: refused, left out for another with the same
@@ -426,9 +429,6 @@ async function closePublication(
   // all be of the few places whose states cannot be stored.
   const refusal = input.changesCovered === undefined ? refusedWhole(taken, summary) : undefined;
   if (refusal !== undefined) throw new Error(refusal);
-  if (accepted && poll.replacements?.length) {
-    terminal.acceptedPolls = poll.replacements;
-  }
   await guardEffects(tx, poll.permit, terminal);
 }
 
@@ -469,6 +469,8 @@ export interface Published {
   summary: WriteSummary;
   counts: PublicationCounts;
   outcome: PublicationOutcome;
+  /** What it accepted of its poll's endpoints. */
+  heard: Heard | undefined;
 }
 
 function publicationOutcome(
@@ -487,6 +489,7 @@ async function recordPublication(
   counts: PublicationCounts,
   outcome: PublicationOutcome,
   restated: SweptParts,
+  heard: Heard | undefined,
   warning?: string,
 ): Promise<AttemptTerminal> {
   return upsertSourceStatus(tx, src.id, {
@@ -497,14 +500,14 @@ async function recordPublication(
     ...(input.statesConfirmed === false || outcome === "partial"
       ? { publicationFresh: false }
       : {}),
-    basesOnly: input.statesConfirmed === false,
+    basesOnly: input.statesConfirmed === false || (heard !== undefined && outcome === "partial"),
     restated,
     durationMs: input.durationMs,
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),
     ...(input.unlicensedSources ? { unlicensedSources: input.unlicensedSources } : {}),
     ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-    ...(input.poll.answered ? { answered: input.poll.answered } : {}),
+    ...(heard ? { heard } : {}),
     ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
     ...(warning ? { error: warning } : {}),
     publication: counts,
@@ -545,7 +548,7 @@ export async function publishSituations(
     /** Local ids of the records behind `unlocatable`; a stored effect's id begins with its record's. */
     unlocatableRecords?: readonly string[];
   },
-): Promise<{ summary: WriteSummary; outcome: PublicationOutcome }> {
+): Promise<Omit<Published, "counts">> {
   await reservePublication(sql, input.poll.permit, input);
   const situations = input.situations;
   const ids = situations.map((d) => String(d["id"]));
@@ -641,6 +644,7 @@ export async function publishSituations(
     }
     // Every message of it came, whatever its reader withholds for what one says.
     const wholeWindow = !!window && !!bulletin && !input.warning && !session?.partial;
+    const heard = heardWith(input, acceptsReadings(input, summary));
     const terminal = await upsertSourceStatus(tx, src.id, {
       // A window can confirm every retained situation without proving national absence.
       // A narrower answer must never renew records it did not cover.
@@ -660,7 +664,7 @@ export async function publishSituations(
       ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.unlicensedSources ? { unlicensedSources: input.unlicensedSources } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-      ...(input.poll.answered ? { answered: input.poll.answered } : {}),
+      ...(heard ? { heard } : {}),
       ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
       ...(bulletin
         ? {
@@ -683,8 +687,8 @@ export async function publishSituations(
     }
     const taken = takenOf("situation", situations, summary);
     await closePublication(tx, input, terminal, summary, taken, wholeWindow);
-    return { summary, outcome };
-  }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
+    return { summary, outcome, heard };
+  }) as Promise<Omit<Published, "counts">>;
 }
 
 /**
@@ -834,6 +838,7 @@ export async function publishFlows(
     };
     const outcome = publicationOutcome(input, summary);
     const restated = { records: true };
+    const heard = heardWith(input, outcome !== "partial");
     const terminal = await recordPublication(
       tx,
       src,
@@ -841,11 +846,12 @@ export async function publishFlows(
       counts,
       outcome,
       restated,
+      heard,
       input.warning,
     );
     const taken = takenOf("observation", output.observations, summary);
     await closePublication(tx, input, terminal, summary, taken);
-    return { summary, counts, outcome };
+    return { summary, counts, outcome, heard };
   });
   return withCache(cache, published);
 }
@@ -1058,12 +1064,9 @@ export async function publishFeatures(
         ? refusedWhole(takenOf("observation", output.observations, summary), summary)
         : undefined;
     const prices = refusedWhole(takenOf("offer", output.offers, summary), summary);
-    const { answered } = input.poll;
-    const said: PublicationInput = {
-      ...input,
-      ...(states ? { statesConfirmed: false } : {}),
-      ...(prices ? { poll: { ...input.poll, answered: { ...answered, offers: null } } } : {}),
-    };
+    const said: PublicationInput = { ...input, ...(states ? { statesConfirmed: false } : {}) };
+    const all = heardWith(said, outcome !== "partial");
+    const heard = prices && all ? { ...all, parts: { ...all.parts, offers: {} } } : all;
     const terminal = await recordPublication(
       tx,
       src,
@@ -1071,6 +1074,7 @@ export async function publishFeatures(
       counts,
       outcome,
       { records: true, offers: kept === undefined },
+      heard,
       conflicts.length > 0 ? describeConflicts(conflicts) : (input.warning ?? states ?? prices),
     );
     if (output.publication?.sourcePublishedAt !== undefined) {
@@ -1080,7 +1084,7 @@ export async function publishFeatures(
     }
     const taken = takenOf("feature", output.features, summary);
     await closePublication(tx, said, terminal, summary, taken);
-    return { summary, counts, outcome };
+    return { summary, counts, outcome, heard };
   });
   return withCache(cache, published);
 }
@@ -1146,10 +1150,20 @@ export async function publishReadings(
       rejected: input.rejected + refusedIn(summary),
     };
     const outcome = publicationOutcome(input, summary);
-    const terminal = await recordPublication(tx, src, input, counts, outcome, {}, input.warning);
+    const heard = heardWith(input, outcome !== "partial");
+    const terminal = await recordPublication(
+      tx,
+      src,
+      input,
+      counts,
+      outcome,
+      {},
+      heard,
+      input.warning,
+    );
     const taken = takenOf("observation", input.observations, summary);
     await closePublication(tx, input, terminal, summary, taken);
-    return { summary, counts, outcome };
+    return { summary, counts, outcome, heard };
   });
   return withCache(cache, published);
 }

@@ -4,7 +4,6 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { lockInstanceRevision } from "@openconditions/storage";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pollKey } from "../acquisition/execution.js";
 import { readApprovals } from "../acquisition/stored.js";
 import { previewSchema } from "../admin/contract.js";
 import { createPreflightResponder } from "../instance/adoption.js";
@@ -13,6 +12,7 @@ import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { previewLines } from "../ops/instance-text.js";
+import { askedAt } from "./helpers/endpoint-account.js";
 import {
   CATALOGUE,
   GEONET,
@@ -193,7 +193,7 @@ describe("settings", () => {
     await sql`INSERT INTO conditions.source_status
        (source, accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec, accepted_freshness_window_sec, accepted_records_at)
        VALUES (${IRVE}, ${start}, 600, 86400, 3600, now() - interval '3 days')`;
-    await sql`INSERT INTO conditions.provider_account (key, opened_at) VALUES (${pollKey(feed, "status")}, ${start})`;
+    await askedAt(sql, feed, { status: start });
     const current = async () => {
       const runner = {
         execute: async (query: string, params?: unknown[]) => sql.unsafe(query, params as never),
@@ -224,7 +224,7 @@ describe("settings", () => {
       if (seconds === 3600) expect(checked.digest).toBe(empty.digest);
     }
     await sql`UPDATE conditions.source_status SET accepted_finished_at = accepted_finished_at - interval '1 hour' WHERE source=${IRVE}`;
-    await sql`UPDATE conditions.provider_account SET opened_at=opened_at - interval '1 hour' WHERE key=${pollKey(feed, "status")}`;
+    await askedAt(sql, feed, { status: new Date(start.getTime() - 3600_000) });
     const delayed = await preview(3600);
     expect(delayed.digest).toBe(empty.digest);
     expect(delayed.feeds[0]!.interval!.coverage).toContainEqual(
@@ -243,9 +243,7 @@ describe("settings", () => {
     const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === IRVE)!;
     const asked = new Date(Date.now() - 20 * 60_000);
     const earlier = new Date(Date.now() - 2 * 3600_000);
-    await sql`INSERT INTO conditions.provider_account (key, opened_at) VALUES
-      (${pollKey(feed, "main")}, ${asked}), (${pollKey(feed, "status")}, ${asked}),
-      (${pollKey(feed, "tariffs")}, ${earlier})`;
+    await askedAt(sql, feed, { main: asked, status: asked, tariffs: earlier });
     const preview = previewSchema.parse(
       await t.operations.preview({ feeds: { [IRVE]: { role: "heavy" } } }),
     );
@@ -290,8 +288,7 @@ describe("settings", () => {
     await t.sql`INSERT INTO conditions.source_status
        (source, accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec, accepted_freshness_window_sec)
        VALUES (${id},${start},300,86400,3600)`;
-    await t.sql`INSERT INTO conditions.provider_account (key, opened_at)
-      VALUES (${pollKey(feed, "status")}, ${start}), (${pollKey(feed, "changes")}, ${start})`;
+    await askedAt(t.sql, feed, { status: start, changes: start });
     const check = async () =>
       (
         await t.operations.preview({ feeds: { [id]: { cadence: { changes: 600 } } } })

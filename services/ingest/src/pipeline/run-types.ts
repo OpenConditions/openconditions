@@ -38,11 +38,11 @@ import type { ImporterRunner } from "../importers/runner.js";
 import { WorkTurn, type WorkTurnOptions } from "../importers/work-turn.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { CachePacing } from "./cache-pacing.js";
+import type { Heard } from "./heard.js";
 import type { MessageWindow } from "./message-window.js";
-import type { Part, PartsAnswered } from "./part-evidence.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
-import { dataRoles, endpointsOf, liveRoles, pollTickSec, vouchingRoles } from "./roles.js";
+import { dataRoles, pollTickSec } from "./roles.js";
 import type { SessionPublication } from "./session.js";
 import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
@@ -105,6 +105,8 @@ export interface RunResult {
    * already closed: they never reach it. Absent when none.
    */
   pastRollup?: number;
+  /** Of a partial publication, the endpoints that were accepted without the rest. */
+  acceptedEndpoints?: readonly string[];
   /** Readings a features poll did not state, kept while that shrink is unconfirmed. Absent when none. */
   withheld?: number;
   /**
@@ -362,7 +364,8 @@ export interface PollContext {
   steps: PollSteps;
   recordStatus: (update: SourceStatusUpdate) => Promise<void>;
   identity: PollIdentity;
-  acceptFetch?: () => void;
+  /** Takes over what the poll's end accepted: all it fetched where nothing else is said. */
+  acceptFetch?: (heard?: Heard) => void;
   /** A data role failed and its held payload stood in; shown on the attempt's status. */
   warning?: string;
   /** The sources whose records the decode left out for their licence, where it read their licences. */
@@ -375,7 +378,7 @@ export interface PollContext {
   /** Every data role's states are in the parse: none was left out. */
   statesComplete: boolean;
   /** What the poll heard of what is current (`confirmingRoles`): what it confirms goes by this alone. */
-  states: StatesHeard;
+  states: StatesAsked;
   /** The role the offers are read from is not in the parse: the stored ones stand while valid. */
   offersLeftOut: boolean;
   /** Answers of earlier polls are read again, for the sweep ended what they said. */
@@ -468,45 +471,27 @@ export const pollTurn = (
   new WorkTurn(src.id, { group: turnGroup(src), room, onBegin: () => steps.lap("gate") });
 
 /** What one poll heard of the roles that state what is current. */
-export interface StatesHeard {
+export interface StatesAsked {
   /** Each of them it asked has answered, and it asked one at least: only then is what is stored confirmed. */
   confirmed: boolean;
   /** One it asked failed as a whole, and the decode reads what it said at an earlier poll. */
   standIn: boolean;
 }
 
-/**
- * Which endpoints of each part of a feed the poll at `at` accepted
- * (`endpointsOf`). Readings that no role gives apart are left out: they share the poll. A poll that `decoded` what is held accepts as well the payload of a
- * slower role that an earlier poll fetched and failed with.
- */
-export function partsAnswered(
-  src: CatalogFeed,
-  roles: RoleState | undefined,
-  at: string,
-  decoded = false,
-): PartsAnswered {
-  if (roles === undefined) return {};
-  const live = liveRoles(src);
-  const now = Date.parse(at);
-  const answered = (role: string) =>
-    roles.lastFetchedAt[role] === now ||
-    (decoded && roles.unaccepted[role] !== undefined && !live.includes(role));
-  const of = (part: Part) => {
-    const vouching = vouchingRoles(src, part);
-    return vouching.length === 0
-      ? undefined
-      : Object.fromEntries(vouching.map((role) => [role, answered(role)]));
+/** Copies what is known of one role's answers from one memory to another. */
+export function copyRole(to: RoleState, from: RoleState, role: string): void {
+  const copy = <T>(into: Record<string, T>, of: Readonly<Record<string, T>>) => {
+    if (of[role] === undefined) delete into[role];
+    else into[role] = of[role];
   };
-  // A whole list and the changes requested since its last covered instant
-  // describe one set of readings. Either a new list or a complete catch-up
-  // on the retained list covers it. Independent live roles still have to answer.
-  const readings = live.length === 0 ? undefined : of("readings");
-  for (const [role, { base }] of Object.entries(endpointsOf(src))) {
-    if (readings && base)
-      readings[base] ||= answered(role) && retainedAt(roles, base) !== undefined;
-  }
-  return { readings, offers: of("offers"), records: of("records") };
+  copy(to.lastFetchedAt, from.lastFetchedAt);
+  copy(to.acceptedRevision, from.acceptedRevision);
+  copy(to.payloads, from.payloads);
+  copy(to.urls, from.urls);
+  copy(to.items, from.items);
+  copy(to.answers, from.answers);
+  copy(to.incomplete, from.incomplete);
+  copy(to.failing, from.failing);
 }
 
 /** How much sooner than another tick one may fire: a timer's own lateness, and nothing an interval could be cut by. */

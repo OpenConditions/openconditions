@@ -15,8 +15,8 @@ export interface Spent {
   /** Where the write-ahead log stood when its publication began. */
   walFrom: string | null;
   byRole?: Record<string, RoleTransfer>;
-  /** Its scheduled endpoints that answered; see {@link EndpointAnswers}. */
-  answers?: EndpointAnswers;
+  /** The endpoints that answered it whole, "not modified" included. */
+  answered: string[];
   storage?: {
     /** A cold trial needs a body at each due URL, even where an old validator remains. */
     forceBody: boolean;
@@ -32,22 +32,12 @@ export interface Spent {
   };
 }
 
-/**
- * The endpoints of a scheduled poll that answered, each by its durable key. They are
- * accepted with their poll, "not modified" included: what it confirms is only recorded then.
- */
-export interface EndpointAnswers {
-  keys: string[];
-  /** A bulletin or a session publishes in parts: one of them accepts its answers. */
-  inParts?: true;
-}
-
 const spent = new WeakMap<WorkPermit, Spent>();
 
 export function spentBy(permit: WorkPermit): Spent {
   const known = spent.get(permit);
   if (known !== undefined) return known;
-  const fresh: Spent = { requests: 0, receivedBytes: 0, walFrom: null };
+  const fresh: Spent = { requests: 0, receivedBytes: 0, walFrom: null, answered: [] };
   spent.set(permit, fresh);
   return fresh;
 }

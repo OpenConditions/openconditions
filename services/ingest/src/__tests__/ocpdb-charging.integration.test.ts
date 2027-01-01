@@ -21,7 +21,6 @@ import {
 } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { pollKey } from "../acquisition/execution.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { claimRole, LEASE_TIMING, releaseRole } from "../authority/lease.js";
 import { FeedJob, type FeedMemory } from "../feed-job.js";
@@ -191,20 +190,23 @@ it("withdraws no location that a repeated one took the place of, and says why", 
   expect((await poll(START)).error).toBeUndefined();
   expect([await count("feature"), await count("offer")]).toEqual([3, 3]);
 
-  const { statusIndex, payloads, lastFetchedAt } = roles;
+  const { main, tariffs } = roles.payloads;
   const [first, , third] = answers["locations"] as Item[];
   answers["locations"] = [first, first, third];
-  const result = await poll(START + DAY);
-  expect(result.outcome).toBe("partial");
-  expect(roles.statusIndex).toBe(statusIndex);
-  expect(roles.payloads).toBe(payloads);
-  expect(roles.lastFetchedAt).toBe(lastFetchedAt);
+  // The list before it goes on, and what answered beside it is accepted.
+  expect((await poll(START + DAY)).outcome).toBe("changed");
+  expect(roles.payloads.main).toBe(main);
+  expect(roles.lastFetchedAt.main).toBe(START);
+  expect(roles.payloads.tariffs).not.toBe(tariffs);
+  expect(roles.lastFetchedAt.tariffs).toBe(START + DAY);
   expect([await count("feature"), await count("offer")]).toEqual([3, 3]);
-  expect(await lastError()).toBe("main: 1 of its 3 records came twice, so others may be missing");
+  const why = "main: 1 of its 3 records came twice, so others may be missing (held payload used)";
+  expect(await lastError()).toBe(why);
 
   // The incomplete role stays due.
-  expect((await poll(START + DAY + 3_600_000)).outcome).toBe("partial");
-  expect(await lastError()).toContain("main: 1 of its 3 records came twice");
+  await poll(START + DAY + 3_600_000);
+  expect(roles.lastFetchedAt.main).toBe(START);
+  expect(await lastError()).toBe(why);
 
   // Without the repetition the same two locations are all there is, and the third has ended.
   answers["locations"] = [first, third];
@@ -260,16 +262,19 @@ it("recovers a station change inside the gap left by a partial hourly list", asy
   expect(await latest()).toBe("available");
   expect((await run(5)).error).toBeUndefined();
   expect(await latest()).toBe("charging");
-  const { statusIndex, payloads, lastFetchedAt } = roles;
-  expect((await run(60)).outcome).toBe("partial");
+  const { payloads, lastFetchedAt } = roles;
+  // The list lacks the station. The changes of the same poll have it, and are asked for
+  // from the same boundary until a list or all changes since the last one were accepted.
+  expect((await run(60)).error).toBeUndefined();
+  expect(await lastError()).toMatch(/^status: 1 of its 2 records came twice/);
+  expect(await latest()).toBe("out_of_order");
   expect((await run(61)).outcome).toBe("failed");
   expect((await run(62)).outcome).toBe("failed");
+  // A whole list beside doubtful changes may lack what changed while it was read.
   expect((await run(63)).error).toMatch(/received 1 of the 2 records/);
   expect((await lastAttempt(db.sql, feed.id)).outcome).toBe("failed");
-  expect(await latest()).toBe("charging");
   expect(roles.payloads).toBe(payloads);
   expect(roles.lastFetchedAt).toBe(lastFetchedAt);
-  expect(roles.statusIndex).toBe(statusIndex);
   expect((await run(65)).error).toBeUndefined();
   expect(bounds.at(-1)).toBe("2026-10-06T03:04:00Z");
   expect(await latest()).toBe("out_of_order");
@@ -446,8 +451,8 @@ it.each(["withheld list", "failed second page"])(
       SELECT value_text FROM conditions.observation_latest
        WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`;
     const starts = async () => db.sql`
-      SELECT opened_at, accepted_attempt_id FROM conditions.provider_account
-       WHERE key IN (${pollKey(feed, "status")}, ${pollKey(feed, "changes")}) ORDER BY key`;
+      SELECT requested_at, answer_attempt FROM conditions.source_endpoint
+       WHERE source_id = ${feed.id} AND role IN ('status', 'changes') ORDER BY role`;
 
     const first = await worker("first", fetch);
     let base: Date | undefined;
@@ -485,7 +490,7 @@ it.each(["withheld list", "failed second page"])(
     }
     const before = await starts();
     expect(before).toHaveLength(2);
-    expect(before.every((row) => row.accepted_attempt_id !== null)).toBe(true);
+    expect(before.every((row) => row.answer_attempt !== null)).toBe(true);
     // Neither answer of a failed poll was accepted, so both are asked for again with the
     // next changes. After its second failure the list waits twice as long as they do.
     for (minute of [60, 65]) {
@@ -514,7 +519,7 @@ it.each(["withheld list", "failed second page"])(
         readingsUntil: held.readings.toISOString(),
       });
       expect(await starts()).toEqual(
-        before.map((row) => ({ ...row, opened_at: new Date(at(minute)) })),
+        before.map((row) => ({ ...row, requested_at: new Date(at(minute)) })),
       );
       expect(await live()).toHaveLength(6);
       expect((await first.tick(minute + 1)).notDue).toBe(true);
@@ -681,7 +686,7 @@ it("publishes the catalogue while a worker that took over still waits for the li
   expect(await live()).toBe(6);
 }, 60_000);
 
-it("waits for a complete daily poll before local handback and archive recovery", async () => {
+it("waits for an accepted answer of every endpoint before local handback and archive recovery", async () => {
   const { sql } = db;
   await approveFeed(sql, feed);
   let shrink = false;
@@ -709,18 +714,18 @@ it("waits for a complete daily poll before local handback and archive recovery",
   // Every role answered since the restore, but four series are still in doubt.
   shrink = true;
   expect(await owner.tick(1440)).toMatchObject({ outcome: "partial", withheld: 4 });
-  expect(await evidence()).toEqual(before);
+  const beside = await evidence();
+  expect(beside.readings).toEqual(before.readings);
+  expect(beside.records.getTime()).toBeGreaterThan(before.records.getTime());
+  expect(beside.offers.getTime()).toBeGreaterThan(before.offers.getTime());
   expect(await archiveReadiness(sql)).toBe("waiting");
   expect(await shown()).toBe(true);
   expect(await owner.tick(1445)).toMatchObject({ outcome: "partial", withheld: 4 });
   expect(await archiveReadiness(sql)).toBe("waiting");
-  // The list waits longer now, and a poll of the changes alone proves nothing about it.
-  expect((await owner.tick(1450)).outcome).toBe("changed");
-  expect(await archiveReadiness(sql)).toBe("waiting");
   expect(await shown()).toBe(true);
 
-  shrink = false;
-  expect((await owner.tick(2880)).outcome).toBe("changed");
+  // The list waits longer now. All changes since the one before it say what that would.
+  expect((await owner.tick(1450)).outcome).toBe("changed");
   expect(await archiveReadiness(sql)).toBe("ready");
   expect(await shown()).toBe(false);
 }, 60_000);

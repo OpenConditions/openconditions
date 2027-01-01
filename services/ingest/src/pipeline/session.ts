@@ -24,6 +24,7 @@ import {
   wrongSlot,
 } from "./checkpoint.js";
 import { endpointUrls } from "./facts.js";
+import { heardWhole, usedAnswers } from "./heard.js";
 import { PollSteps } from "./poll-steps.js";
 import { partRenewal } from "./roles.js";
 import { finishPoll } from "./run-finish.js";
@@ -122,7 +123,8 @@ export async function runSession(
   const renewal = partRenewal(src);
   const recordStatus = async (update: SourceStatusUpdate) => {
     deps.egress?.signal.throwIfAborted();
-    await recordAttempt(attempt, { attemptAt: attempt.at, renewal, ...update });
+    const heard = usedAnswers(update) ? { heard: heardWhole(src) } : {};
+    await recordAttempt(attempt, { attemptAt: attempt.at, renewal, ...heard, ...update });
   };
   const failed = (stage: "fetch" | "parse", err: unknown) => {
     if (err instanceof WorkSuperseded || deps.egress?.signal.aborted) throw err;
@@ -229,6 +231,7 @@ export async function runSession(
           id: attempt.id,
           permit: attempt.permit,
           payloadHashes: evidence.payloadHashes,
+          heard: () => heardWhole(src),
           renewal,
         },
         statesComplete: true,

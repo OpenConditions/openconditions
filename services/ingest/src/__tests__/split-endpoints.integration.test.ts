@@ -55,7 +55,9 @@ async function shown(source: string, path: "features" | "offers" | "observations
 }
 
 describe("prices read from two daily endpoints that answer five minutes apart", () => {
-  const feed = repoFeed("de-bw-mobidata-charging");
+  // Its publisher's rate is kept to in real time, which days of polls need not wait for.
+  const { requestLimits: _, ...unpaced } = repoFeed("de-bw-mobidata-charging");
+  const feed = permitAcquisition(unpaced as ReturnType<typeof repoFeed>);
   const items = (name: string) =>
     JSON.parse(
       readFileSync(
@@ -79,7 +81,8 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
     await syncSources(db.sql, [feed]);
     await approveFeed(db.sql, feed);
     const states = ["262347503", "262347502", "262347501", "262347500", "259994189", "259994190"];
-    const says = { shrunk: false, repeated: false };
+    /** `repeats` names an endpoint that lists one record twice, and so may lack another. */
+    const says = { shrunk: false, repeats: undefined as string | undefined };
     let first = true;
     const polls = await scheduledWorker(db.sql, feed, {
       start: START,
@@ -94,9 +97,9 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
                   status_last_updated: new Date(START - 300_000).toISOString(),
                 }))
               : role === "changes"
-                ? []
+                ? states.slice(0, says.repeats === "changes" ? 2 : 0).map((uid) => ({ uid }))
                 : items(role);
-        if (role === "associations" && says.repeated) list.splice(1, 1, list[0]!);
+        if (role === says.repeats) list.splice(0, 2, { ...list[0] }, { ...list[0] });
         if (role === "tariffs" && first) {
           first = false;
           wait(30_000);
@@ -137,71 +140,111 @@ describe("prices read from two daily endpoints that answer five minutes apart", 
     expect(offersUntil).toBeGreaterThan(Date.now() + 86_400_000);
   }, 120_000);
 
-  it("lets them lapse when one of the two stops", async () => {
+  /** Two days and two hours in which `role` gives only doubtful answers, a poll every ten minutes. */
+  async function doubtful(role: string) {
+    const w = await worker();
+    expect((await w.tick(0)).error).toBeUndefined();
+    const before = {
+      offers: await shown(feed.id, "offers"),
+      features: await shown(feed.id, "features"),
+      states: await shown(feed.id, "observations/latest"),
+    };
+    for (const list of Object.values(before)) expect(list.length).toBeGreaterThan(0);
+    w.says.repeats = role;
+    const requests: Record<string, number> = {};
+    const least = { readings: Infinity, offers: Infinity, records: Infinity };
+    for (let minute = 10; minute <= 2 * DAY + 120; minute += 10) {
+      await w.later(minute);
+      for (const name of w.asked) requests[name] = (requests[name] ?? 0) + 1;
+      const now = await standing(db.sql, feed.id);
+      for (const part of ["readings", "offers", "records"] as const)
+        least[part] = Math.min(least[part], now[part]);
+      if (minute % 120 === 0) await sweepNow(db.sql);
+    }
+    return { before, requests, least };
+  }
+
+  it.each(["tariffs", "associations"])(
+    "lets prices lapse after two days where %s stay doubtful, and nothing else",
+    async (role) => {
+      const { before, requests, least } = await doubtful(role);
+      expect(least.offers).toBeLessThan(0);
+      expect(await shown(feed.id, "offers")).toEqual([]);
+      // Stations and states were current throughout.
+      expect(least.records).toBeGreaterThan(DAY - 30);
+      expect(least.readings).toBeGreaterThan(0);
+      expect(await shown(feed.id, "features")).toEqual(before.features);
+      expect(await shown(feed.id, "observations/latest")).toEqual(before.states);
+      // Only the doubtful one is asked again and again, hourly at most.
+      for (const daily of ["main", "tariffs", "associations", "sources"])
+        if (daily !== role) expect(requests[daily], daily).toBeLessThanOrEqual(3);
+      expect(requests[role]).toBeGreaterThan(20);
+      expect(requests[role]).toBeLessThan(60);
+    },
+    180_000,
+  );
+
+  it.each(["status", "changes"])(
+    "keeps stations and prices current where the live %s stay doubtful",
+    async (role) => {
+      const { before, requests, least } = await doubtful(role);
+      expect(least.records).toBeGreaterThan(DAY - 30);
+      expect(least.offers).toBeGreaterThan(DAY - 30);
+      expect(await shown(feed.id, "offers")).toEqual(before.offers);
+      expect(await shown(feed.id, "features")).toEqual(before.features);
+      for (const daily of ["main", "tariffs", "associations", "sources"])
+        expect(requests[daily], daily).toBeLessThanOrEqual(3);
+      // The changes since the last whole list say all that a new one would.
+      if (role === "status")
+        expect(await shown(feed.id, "observations/latest")).toEqual(before.states);
+      else expect(await shown(feed.id, "observations/latest")).toEqual([]);
+    },
+    180_000,
+  );
+
+  it("are accepted beside a live list that is withheld, and not asked for again", async () => {
     const w = await worker();
     await w.tick(0);
-    w.says.repeated = true;
-    expect((await w.later(DAY)).error).toBeUndefined();
-    expect(w.asked).not.toContain("associations");
-    expect(await w.later(DAY + 5)).toMatchObject({ outcome: "partial" });
-    // It is still due when the others are, and their answers are not accepted beside it.
-    expect(await w.later(2 * DAY)).toMatchObject({ outcome: "partial" });
-    expect(w.asked).toEqual(expect.arrayContaining(["main", "tariffs", "associations"]));
-    // They are asked again at once, and it waits longer after its second failure.
-    expect(await w.later(2 * DAY + 5)).toMatchObject({ outcome: "changed" });
-    expect(w.asked).toEqual(expect.arrayContaining(["main", "tariffs"]));
-    expect(w.asked).not.toContain("associations");
-    expect((await standing(db.sql, feed.id)).offers).toBe(LATE - 5);
-    await age(db.sql, feed.id, LATE);
-    const { offers, records } = await standing(db.sql, feed.id);
-    expect(offers).toBe(-5);
-    expect(records).toBe(2 * DAY);
-    expect(await shown(feed.id, "offers")).toEqual([]);
-    expect(await shown(feed.id, "features")).not.toEqual([]);
+    w.says.shrunk = true;
+    expect(await w.later(DAY)).toMatchObject({ outcome: "partial", withheld: 4 });
+    expect(w.asked).toEqual(expect.arrayContaining(["main", "status", "tariffs"]));
+    const first = await standing(db.sql, feed.id);
+    expect(first).toMatchObject({ records: 2 * DAY + LATE, offers: DAY + LATE });
+    expect(first.readings).toBeLessThan(0);
+    expect(await w.later(DAY + 5)).toMatchObject({ outcome: "partial", withheld: 4 });
+    expect([...w.asked].sort()).toEqual(["associations", "changes", "sources", "status"]);
+    expect(await standing(db.sql, feed.id)).toMatchObject({
+      records: 2 * DAY + LATE - 5,
+      offers: 2 * DAY + LATE - 5,
+    });
   }, 120_000);
 
-  it.each(["a rejected association", "a withheld live list", "a rolled back publication"])(
+  it.each(["a doubtful association", "a rolled back publication"])(
     "counts nothing of a poll that ended in %s",
     async (failure) => {
       const w = await worker();
       await w.tick(0);
-      /** How long after the others the associations answer from here on. */
-      let late = 5;
-      if (failure === "a withheld live list") {
-        // The tariffs came with it, and go with it: also when they are asked again at once.
-        w.says.shrunk = true;
-        for (const minute of [DAY, DAY + 5]) {
-          expect(await w.later(minute)).toMatchObject({ outcome: "partial", withheld: 4 });
-          expect(w.asked).toContain("tariffs");
-        }
-        w.says.shrunk = false;
-        late = 10;
-        expect((await w.later(DAY + late)).error).toBeUndefined();
-        expect(w.asked).toContain("associations");
-        expect(w.asked).not.toContain("tariffs");
+      expect((await w.later(DAY)).error).toBeUndefined();
+      if (failure === "a doubtful association") {
+        w.says.repeats = "associations";
+        expect((await w.later(DAY + 5)).error).toBeUndefined();
+        w.says.repeats = undefined;
       } else {
-        expect((await w.later(DAY)).error).toBeUndefined();
-        if (failure === "a rejected association") {
-          w.says.repeated = true;
-          expect(await w.later(DAY + 5)).toMatchObject({ outcome: "partial" });
-          w.says.repeated = false;
-        } else {
-          // The last statement of the publication fails, and all of it with that.
-          await db.sql.unsafe(`
-            CREATE FUNCTION conditions.refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$
-              BEGIN RAISE EXCEPTION 'not now'; END $$;
-            CREATE TRIGGER refuse_write BEFORE UPDATE ON conditions.source_poll_attempt
-              FOR EACH ROW WHEN (NEW.outcome = 'changed')
-              EXECUTE FUNCTION conditions.refuse_write()`);
-          expect((await w.later(DAY + 5)).error).toMatch(/not now/);
-          await db.sql`DROP FUNCTION conditions.refuse_write CASCADE`;
-        }
+        // The last statement of the publication fails, and all of it with that.
+        await db.sql.unsafe(`
+          CREATE FUNCTION conditions.refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'not now'; END $$;
+          CREATE TRIGGER refuse_write BEFORE UPDATE ON conditions.source_poll_attempt
+            FOR EACH ROW WHEN (NEW.outcome = 'changed')
+            EXECUTE FUNCTION conditions.refuse_write()`);
+        expect((await w.later(DAY + 5)).error).toMatch(/not now/);
+        await db.sql`DROP FUNCTION conditions.refuse_write CASCADE`;
       }
       // One of the two is a day old and the other was never accepted since.
-      expect((await standing(db.sql, feed.id)).offers).toBe(DAY + LATE - late);
-      for (const minute of [2 * DAY, 2 * DAY + late])
+      expect((await standing(db.sql, feed.id)).offers).toBe(DAY + LATE - 5);
+      for (const minute of [2 * DAY, 2 * DAY + 5])
         expect((await w.later(minute)).error).toBeUndefined();
-      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY + LATE - late);
+      expect((await standing(db.sql, feed.id)).offers).toBe(2 * DAY + LATE - 5);
     },
     120_000,
   );
@@ -337,25 +380,29 @@ describe("what one poll makes of a source's parts", () => {
     )[0];
 
   it("counts each endpoint by the interval that accepted it", async () => {
-    await poll({ answered: { offers: { tariffs: true, associations: true } } });
+    await poll({ heard: { parts: { offers: { tariffs: true, associations: true } } } });
     await age(db.sql, SOURCE, 600);
     // Both are asked for hourly from now on, and one of them has answered since.
-    await poll({ answered: { offers: { tariffs: true, associations: false } } }, 1);
+    await poll({ heard: { parts: { offers: { tariffs: true, associations: false } } } }, 1);
     expect((await standing(db.sql, SOURCE)).offers).toBe(120);
     await age(db.sql, SOURCE, 30);
-    await poll({ answered: { offers: { tariffs: false, associations: true } } }, 1);
+    await poll({ heard: { parts: { offers: { tariffs: false, associations: true } } } }, 1);
     expect((await standing(db.sql, SOURCE)).offers).toBe(90);
   });
 
   it("moves nothing but the register's own part with a register alone", async () => {
-    await poll({ answered: { readings: { status: true }, records: { main: true } } });
+    await poll({ heard: { parts: { readings: { status: true }, records: { main: true } } } });
     await age(db.sql, SOURCE, 600);
     const before = await accepted();
     const held = await standing(db.sql, SOURCE);
-    await poll({ ...register, answered: { readings: { status: false }, records: { main: true } } });
+    await poll({
+      ...register,
+      heard: { parts: { readings: { status: false }, records: { main: true } } },
+    });
     expect(await accepted()).toEqual(before);
     expect(await standing(db.sql, SOURCE)).toEqual({ ...held, records: 2880 });
-    // A record it had to leave out changes nothing about the others. A partial answer does.
+    // A record it had to leave out changes nothing about the others. An answer that is
+    // partial as a whole does.
     for (const [outcome, minutes] of [
       ["changed", 2880],
       ["partial", 2820],
@@ -363,8 +410,9 @@ describe("what one poll makes of a source's parts", () => {
       await age(db.sql, SOURCE, 60);
       await poll({
         ...register,
+        basesOnly: outcome !== "partial",
         outcome,
-        answered: { records: { main: true } },
+        heard: { parts: { records: { main: true } } },
         publication: {
           activeEvents: 1,
           rowCount: 1,
@@ -384,33 +432,33 @@ describe("what one poll makes of a source's parts", () => {
       offers: { main },
       records: { main },
     });
-    await poll({ ...register, answered: answered(true) });
+    await poll({ ...register, heard: { parts: answered(true) } });
     // It stands by its own acceptance. How things are nobody has said yet.
     const alone = await standing(db.sql, SOURCE);
     expect(alone).toMatchObject({ offers: 2880, records: 2880 });
     expect(alone.readings).toBeLessThan(0);
-    await poll({ answered: answered(false) });
+    await poll({ heard: { parts: answered(false) } });
     expect(await standing(db.sql, SOURCE)).toEqual({ readings: 30, offers: 2880, records: 2880 });
   });
 
   it("renews no part the sweep ended until it is published again", async () => {
     const answered = { offers: { tariffs: true }, records: { main: true } };
-    await poll({ answered });
+    await poll({ heard: { parts: answered } });
     await age(db.sql, SOURCE, 3000);
     await db.sql`UPDATE conditions.source_status
       SET records_swept_at = now(), offers_swept_at = now() WHERE source = ${SOURCE}`;
     await db.sql`UPDATE conditions.source_endpoint e
       SET ended = ARRAY(SELECT x FROM (VALUES ('offers', offers_until), ('records', records_until)) p (x, until)
                          WHERE until IS NOT NULL) WHERE source_id = ${SOURCE}`;
-    await poll({ answered });
+    await poll({ heard: { parts: answered } });
     expect(await standing(db.sql, SOURCE)).toMatchObject({
       readings: 30,
       offers: -120,
       records: -120,
     });
-    await poll({ answered, restated: { records: true } });
+    await poll({ heard: { parts: answered }, restated: { records: true } });
     expect(await standing(db.sql, SOURCE)).toMatchObject({ offers: -120, records: 2880 });
-    await poll({ answered, restated: { offers: true } });
+    await poll({ heard: { parts: answered }, restated: { offers: true } });
     expect(await standing(db.sql, SOURCE)).toMatchObject({ offers: 2880, records: 2880 });
   });
 });

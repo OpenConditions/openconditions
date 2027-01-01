@@ -11,16 +11,11 @@ import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/executi
 import { feedAccounts } from "../credentials/requirements.js";
 import { dataHosts } from "../feed-host.js";
 import { boundParts, partsAllowed } from "../releases/dependencies.js";
-import {
-  alignEndpoints,
-  type EndpointsSettled,
-  NOTHING_RENEWED,
-  settleEndpoints,
-} from "./endpoint-account.js";
+import { alignEndpoints, type EndpointsSettled, settleEndpoints } from "./endpoint-account.js";
 import { type RoleOwner, roleIsHeld, type WorkAuthority } from "./lease.js";
 import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
 import { pauseOfWork } from "./pause.js";
-import { type EndpointAnswers, spentBy, transfersOf } from "./spent.js";
+import { spentBy, transfersOf } from "./spent.js";
 import { WorkSuperseded } from "./superseded.js";
 
 export { WorkSuperseded };
@@ -435,10 +430,8 @@ export async function closeAbandonedAttempts(sql: postgres.Sql): Promise<number>
 
 /** How an attempt ended, as its row records it. */
 export interface AttemptTerminal {
-  /** Scheduled endpoint keys whose held bodies this transaction accepts. */
-  acceptedPolls?: readonly string[];
   /** What it says of the source's endpoints from now on, where the publisher gave it anything to go by. */
-  endpoints?: Omit<EndpointsSettled, "answered" | "bodies">;
+  endpoints?: EndpointsSettled;
   outcome: string;
   networkValidated: boolean;
   published: boolean;
@@ -515,22 +508,6 @@ export async function holdPermit(
   if (stands?.running !== true) throw new WorkSuperseded(permit, "it was closed");
 }
 
-/** The outcomes with which a poll's answers were read, and what they say was stored. */
-const ACCEPTING = ["changed", "validated_unchanged", "complete_empty"];
-
-/** The endpoints whose answers stand with the end a poll came to. */
-function acceptedAnswers(
-  answers: EndpointAnswers | undefined,
-  { outcome, networkValidated, published, acceptedPolls = [] }: AttemptTerminal,
-): string[] {
-  const accepted =
-    ACCEPTING.includes(outcome) ||
-    // The live states failed, and the answers beside them were confirmed without them.
-    (outcome === "failed" && networkValidated) ||
-    (answers?.inParts === true && published);
-  return [...acceptedPolls, ...(accepted ? (answers?.keys ?? []) : [])];
-}
-
 /**
  * What ends every transaction that changes something on behalf of admitted
  * work: commits it only while `permit` stands ({@link holdPermit}), and rolls all
@@ -553,27 +530,7 @@ export async function guardEffects(
     ...(spent.byRole ? transfersOf(spent) : {}),
     ...(await spent.storage?.counters()),
   };
-  if (terminal.acceptedPolls?.length) {
-    // Take the account locks after the permit locks. A rollback leaves the
-    // reservation spent but every previous accepted revision intact.
-    await tx`UPDATE conditions.provider_account SET accepted_attempt_id = ${permit.attemptId}
-              WHERE key = ANY(${[...terminal.acceptedPolls]}::text[])`;
-  }
-  const answered = acceptedAnswers(spent.answers, terminal);
-  if (answered.length > 0) {
-    // Only now has the interval of these endpoints been spent. Any other is tried again soon.
-    await tx`UPDATE conditions.provider_account SET failures = 0
-              WHERE key = ANY(${answered}::text[]) AND failures > 0`;
-  }
-  const roleOf = (key: string) => key.slice(key.lastIndexOf(" ") + 1);
-  const bodies = (terminal.acceptedPolls ?? []).map(roleOf);
-  if (terminal.endpoints || answered.length > 0) {
-    await settleEndpoints(tx, permit, {
-      ...(terminal.endpoints ?? NOTHING_RENEWED),
-      answered: answered.map(roleOf),
-      bodies,
-    });
-  }
+  if (terminal.endpoints) await settleEndpoints(tx, permit, terminal.endpoints);
   const closed = await tx`
     UPDATE conditions.source_poll_attempt SET
       finished_at = clock_timestamp(), outcome = ${terminal.outcome},

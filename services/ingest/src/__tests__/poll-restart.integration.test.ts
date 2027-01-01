@@ -325,9 +325,9 @@ it("a death at the first reservation delays just that role, and only until the n
   );
   expect(await heldFor(irve)).toBe("interval");
   expect(next.calls).toEqual([]);
-  expect(await sql`SELECT 1 FROM conditions.provider_account WHERE key LIKE 'poll %'`).toHaveLength(
-    1,
-  );
+  expect(
+    await sql`SELECT role FROM conditions.source_endpoint WHERE requested_at IS NOT NULL`,
+  ).toHaveLength(1);
   expect(
     await sql`SELECT 1 FROM conditions.source_poll_attempt WHERE network_validated`,
   ).toHaveLength(0);
@@ -447,16 +447,14 @@ it.each([
     expect(asked).toBeGreaterThan(1);
     expect(asked).toBeLessThanOrEqual(most);
     const [row] = await sql<{ failures: number }[]>`
-      SELECT failures FROM conditions.provider_account WHERE key LIKE ${`poll % ${slow}`}`;
+      SELECT failures FROM conditions.source_endpoint WHERE role = ${slow}`;
     expect(row!.failures).toBe(asked);
 
     // The first process that lives has everything within the hour.
     const last = await worker(feed, "primary");
     expect((await last.tick(7200)).error).toBeUndefined();
     expect(last.calls).toContain(slow);
-    expect(
-      await sql`SELECT 1 FROM conditions.provider_account WHERE key LIKE 'poll %' AND failures > 0`,
-    ).toHaveLength(0);
+    expect(await sql`SELECT 1 FROM conditions.source_endpoint WHERE failures > 0`).toHaveLength(0);
   },
   60_000,
 );

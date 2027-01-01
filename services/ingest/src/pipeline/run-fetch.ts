@@ -14,8 +14,8 @@ import {
   holdPages,
   holdPayload,
 } from "@openconditions/ingest-framework";
-import { answerKeys, pollKey } from "../acquisition/execution.js";
-import { beginTransfer, type EndpointAnswers, type Spent } from "../authority/spent.js";
+import { answerKeys } from "../acquisition/execution.js";
+import { beginTransfer, type Spent } from "../authority/spent.js";
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
@@ -39,7 +39,7 @@ import {
   type RunResult,
   retainedAt,
   returnToAccepted,
-  type StatesHeard,
+  type StatesAsked,
 } from "./run-types.js";
 import type { SourceStatusUpdate, SweptParts } from "./source-status.js";
 
@@ -74,8 +74,11 @@ interface FetchedRoles {
   fetched: string[];
   fresh: Record<string, readonly Buffer[]>;
   keptRoles?: RoleState;
-  /** Keeps what the poll fetched as the base of the next one, as read by `decodedBy` (`readerOf`). */
-  acceptFetch: (decodedBy: string) => void;
+  /**
+   * Keeps what these endpoints answered, or all of them, as the base of the next poll, with
+   * its validators and as read by `decodedBy` (`readerOf`).
+   */
+  acceptFetch: (decodedBy: string, answered?: readonly string[]) => void;
   warning?: string;
   /** Why the payloads the poll decodes may not hold every record there is. */
   incomplete?: string;
@@ -84,7 +87,7 @@ interface FetchedRoles {
   /** The roles of which a URL did not answer, its held answer standing in for it or not. */
   stoodIn: ReadonlySet<string>;
   /** What it heard of what is current. */
-  states: StatesHeard;
+  states: StatesAsked;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
   offersLeftOut: boolean;
   /** What the sweep ended is confirmed: everything held is read again, whatever came. */
@@ -336,11 +339,12 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const failed = new Map<string, unknown>();
   /** The roles the network answered this poll, fetched or not modified. */
   const renewed = new Set<string>();
-  const answers: EndpointAnswers = {
-    keys: [],
-    ...(slot.messageWindow ? { inParts: true as const } : {}),
+  /** Counts an endpoint as not answered: its held payload stands in, or the poll lacks it. */
+  const goOnWithout = (role: string, why: string) => {
+    failed.set(role, new Error(why));
+    if (holdsPayload(role)) fallBack(role, why);
+    else leftOut(role, why);
   };
-  if (deps.scheduled && input.spent) input.spent.answers = answers;
 
   try {
     if (deps.scheduled) {
@@ -485,9 +489,16 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         const { failed: failedCount, total } = result.partitions;
         doubt(role, `${failedCount}/${total} items failed (left out)`);
       }
-      if (result.status === "partial" && !eachPartial && !completed && holdsPayload(role)) {
-        const { failed: failedCount, total } = result.partitions;
-        fallBack(role, `partial snapshot: ${failedCount}/${total} partitions failed`);
+      // A doubtful answer is none: it cannot replace a held snapshot, reset its changes,
+      // supply validators or renew anything. The others of the poll go on without it.
+      const doubtful =
+        result.status === "partial" && !eachPartial && !completed
+          ? `partial snapshot: ${result.partitions.failed}/${result.partitions.total} partitions failed`
+          : result.status === "fetched" && src.endpoints[role]?.pagination
+            ? result.incomplete
+            : undefined;
+      if (doubtful !== undefined && result.status === "partial" && holdsPayload(role)) {
+        goOnWithout(role, doubtful);
         continue;
       }
       if (result.status === "fetched" || result.status === "partial") {
@@ -529,20 +540,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           result: { count: 0, durationMs: Date.now() - start, outcome: "missing_configuration" },
         };
       }
-      // An ambiguous page cannot replace a held snapshot, reset its changes,
-      // supply validators or renew the frontier. Stop before preparing any
-      // role, including another role that answered in the same poll.
-      if (
-        (result.status === "partial" && !eachPartial && !completed) ||
-        (result.status === "fetched" &&
-          result.incomplete !== undefined &&
-          src.endpoints[role]?.pagination)
-      ) {
-        const { failed: failedCount, total } = result.partitions;
+      if (doubtful !== undefined) {
+        if (holdsPayload(role) || slot.roles[role]?.required === false) {
+          goOnWithout(role, doubtful);
+          continue;
+        }
         const error =
-          result.status === "fetched"
-            ? `${role}: ${result.incomplete}`
-            : `partial snapshot: ${failedCount}/${total} partitions failed — preserving last-good publication`;
+          result.status === "partial"
+            ? `${doubtful} — preserving last-good publication`
+            : `${role}: ${doubtful}`;
         coreLog.warn(`[ingest] ${src.id}: ${error}`);
         await recordStatus({
           freshnessWindowSec: src.freshnessWindowSec,
@@ -550,7 +556,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           attemptAt,
           networkValidated: false,
           durationMs: Date.now() - start,
-          partitions: result.partitions,
+          ...("partitions" in result ? { partitions: result.partitions } : {}),
           error,
         });
         return {
@@ -580,7 +586,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         }
       }
       renewed.add(role);
-      answers.keys.push(pollKey(src, role));
     }
 
     for (const [role, error] of failed) {
@@ -594,8 +599,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           src.endpoints[role]?.changesSince &&
           src.endpoints[since]?.pagination &&
           deps.roles?.lastFetchedAt[since] !== undefined
-        )
-          throw error;
+        ) {
+          // The old list goes on with the changes it has, and only it waits for them.
+          if (!holdsPayload(since)) throw error;
+          renewed.delete(since);
+          accepts.delete(since);
+          delete fresh[since];
+          delete freshUrls[since];
+          goOnWithout(since, `its ${role} failed`);
+        }
         continue;
       }
       // A role that asks for the changes since its last answer misses none
@@ -619,6 +631,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         delete deps.roles?.lastFetchedAt[since];
       }
     }
+
+    input.spent?.answered.push(...renewed);
 
     // Snapshot the changed roles before held copies replace the fresh bodies.
     const fetched = Object.keys(fresh);
@@ -742,7 +756,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
 
     const asked = confirmingRoles(src).filter((role) => due.includes(role));
-    const states: StatesHeard = {
+    const states: StatesAsked = {
       confirmed: asked.length > 0 && asked.every((role) => renewed.has(role)),
       // Answers held address by address stand in only for as long as each of them may.
       standIn: asked.some(
@@ -791,10 +805,12 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       };
     }
 
-    const acceptFetch = (decodedBy: string) => {
-      for (const accept of accepts.values()) accept(decodedBy);
+    const acceptFetch = (decodedBy: string, answered?: readonly string[]) => {
+      const taken = (role: string) => answered?.includes(role) ?? true;
+      for (const [role, accept] of accepts) if (taken(role)) accept(decodedBy);
       // What an earlier poll fetched and failed with has been read now as well.
       for (const [role, { accept }] of Object.entries(keptRoles?.unaccepted ?? {})) {
+        if (!taken(role)) continue;
         accept(decodedBy);
         delete keptRoles?.unaccepted[role];
       }

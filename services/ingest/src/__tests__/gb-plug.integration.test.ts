@@ -138,7 +138,7 @@ it("keeps all sites and offers when a proxy strips both Link and X-Total-Count",
   const before = await current();
   stripped.add("locations");
   expect((await poll(1)).result).toMatchObject({
-    outcome: "partial",
+    outcome: "failed",
     error: expect.stringMatching(/no total/),
   });
   expect(await current()).toEqual(before);

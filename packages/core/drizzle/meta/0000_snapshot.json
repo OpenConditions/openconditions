@@ -1,5 +1,5 @@
 {
-  "id": "4a23f006-fb01-4769-9c22-11fc0d491abf",
+  "id": "8f67bfe5-1fd9-47a7-9fce-fb396c71a8eb",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -414,12 +414,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "accepted_attempt_id": {
-          "name": "accepted_attempt_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         },
         "requests": {
           "name": "requests",

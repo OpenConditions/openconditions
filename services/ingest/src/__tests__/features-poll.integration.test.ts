@@ -1495,8 +1495,14 @@ describe("status-only polls", () => {
       "unaccepted",
       "urls",
     ]);
-    // Only scheduled polls record revisions for other workers.
-    expect(roles.acceptedRevision).toEqual({});
+    // By the attempt that brought it, another worker's answer is told from one still held.
+    const brought = await sql<{ role: string; attempt: string }[]>`
+      SELECT role, answer_attempt AS attempt FROM conditions.source_endpoint
+       WHERE source_id = ${h.feed.id}`;
+    expect(brought).toHaveLength(2);
+    expect(roles.acceptedRevision).toEqual(
+      Object.fromEntries(brought.map(({ role, attempt }) => [role, Number(attempt)])),
+    );
     expect(roles.unaccepted).toEqual({});
     const held = roles.payloads as Record<string, readonly HeldPayload[]>;
     expect(Object.keys(held).sort()).toEqual(["sites", "status"]);

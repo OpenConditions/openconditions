@@ -159,8 +159,6 @@ export const providerAccount = conditionsSchema.table(
   {
     key: text("key").primaryKey(),
     openedAt: tstz("opened_at").notNull(),
-    /** For a scheduled endpoint, the publication that replaced its held answer. Attempts can be pruned. */
-    acceptedAttemptId: bigint("accepted_attempt_id", { mode: "number" }),
     requests: integer("requests").notNull().default(0),
     bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
     notBefore: tstz("not_before"),

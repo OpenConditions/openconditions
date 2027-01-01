@@ -25,6 +25,20 @@ export const accountFor = (sql: postgres.Sql, source: TestSource, answered: Part
     await alignRows(tx, typeof source === "string" ? source : source.id, wanted);
   });
 
+/** Notes that endpoints of a feed were last asked then, `answer` the attempt that brought their bodies. */
+export async function askedAt(
+  sql: postgres.Sql,
+  feed: CatalogFeed,
+  at: Readonly<Record<string, Date | string>>,
+  answer: number | null = null,
+): Promise<void> {
+  await sql.begin((tx) => alignEndpoints(tx, feed));
+  for (const [role, when] of Object.entries(at))
+    await sql`
+      UPDATE conditions.source_endpoint SET requested_at = ${when}, answer_attempt = ${answer}
+       WHERE source_id = ${feed.id} AND role = ${role}`;
+}
+
 /** Dates what an attempt was accepted with by a suite's own clock, and ends it as much sooner or later. */
 export const acceptedAt = (sql: postgres.Sql, source: string, attempt: number, at: string) => {
   const moved = (part: Part) =>

@@ -229,7 +229,7 @@ export async function recordPoll(
     update.attemptAt,
     { freshnessWindowSec: update.freshnessWindowSec, ...timing },
     "primary",
-    update.answered,
+    update.heard?.parts,
   );
   await asPoll(sql, permit, update.attemptAt ?? "", (attempt) =>
     recordAttemptReal(attempt, update),

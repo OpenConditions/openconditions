@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { isInstanceHeld, recordErasure } from "@openconditions/core/server";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { pollKey } from "../acquisition/execution.js";
 import { claimRole, releaseRole } from "../authority/lease.js";
 import { createPreflightResponder } from "../instance/adoption.js";
 import type { InstanceContext } from "../instance/basis.js";
@@ -14,6 +13,7 @@ import { discardReplaced, lastRequests } from "../pipeline/poll-schedule.js";
 import { createRoleState, rolesDue } from "../pipeline/run-types.js";
 import { databaseMarker, holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
 import { archiveReadiness } from "../setup/recovery.js";
+import { askedAt } from "./helpers/endpoint-account.js";
 import {
   GEONET,
   INSTANCE,
@@ -131,9 +131,8 @@ describe("a database that was restored from a backup", () => {
     const { plan: polled } = await readRoleView(t.ctx, "primary");
     const irve = polled.bulk.find(({ id }) => id === IRVE)!;
     const roles = ["main", "status", "tariffs"];
-    await t.sql`
-      INSERT INTO conditions.provider_account (key, opened_at, accepted_attempt_id)
-      SELECT unnest(${roles.map((role) => pollKey(irve, role))}::text[]), now() - interval '20 minutes', 7`;
+    const asked = new Date(Date.now() - 20 * 60_000);
+    await askedAt(t.sql, irve, Object.fromEntries(roles.map((role) => [role, asked])), 7);
     await t.sql`INSERT INTO conditions.provider_account (key, opened_at, requests)
       VALUES ('daily source other', now(), 5)`;
     const restored = await backup();

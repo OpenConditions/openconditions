@@ -291,7 +291,14 @@ describe("sites that came with what nobody can store", () => {
       output: { features: [feature("s1")], observations, offers },
       whole: { features: true, offers: false, states: false },
       rejected: 0,
-      poll: { ...poll, answered: { records: main, offers: main } },
+      poll: {
+        ...poll,
+        heard: (states) => ({
+          answered: [],
+          bodies: [],
+          parts: { readings: { main: states === "heard" }, offers: main, records: main },
+        }),
+      },
       now: at,
       model,
       durationMs: 25,

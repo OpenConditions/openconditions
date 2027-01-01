@@ -5,7 +5,8 @@ import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
-import { createRoleState, partsAnswered, rolesDue } from "../pipeline/run-types.js";
+import { heardBy } from "../pipeline/heard.js";
+import { createRoleState, rolesDue } from "../pipeline/run-types.js";
 import { recordAttempt } from "../pipeline/source-status.js";
 import { asPoll, openAttempt, recordPoll } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
@@ -275,7 +276,7 @@ describe("a feed of several intervals", () => {
           outcome: failed ? "failed" : "validated_unchanged",
           freshnessWindowSec: current.freshnessWindowSec,
           attemptAt: at,
-          answered: partsAnswered(current, roles, at),
+          heard: heardBy(current, roles, due, { reads: false, states: "heard" }),
         },
         scheduleOf(current),
       );
@@ -302,7 +303,7 @@ describe("a feed of several intervals", () => {
         outcome: "validated_unchanged",
         attemptAt: at,
         freshnessWindowSec: next.freshnessWindowSec,
-        answered: partsAnswered(next, roles, at),
+        heard: heardBy(next, roles, ["status"], { reads: false, states: "heard" }),
       },
       scheduleOf(next),
     );
@@ -322,7 +323,7 @@ describe("a feed of several intervals", () => {
       {
         outcome: "validated_unchanged",
         freshnessWindowSec: feed.freshnessWindowSec,
-        answered: { offers: null, records: null },
+        heard: { parts: { offers: null, records: null } },
       },
       scheduleOf(feed),
     );
@@ -341,7 +342,7 @@ describe("a feed of several intervals", () => {
       {
         outcome: "validated_unchanged",
         freshnessWindowSec: 900,
-        answered: { readings: null },
+        heard: { parts: { readings: null } },
       },
       timing(600),
     );

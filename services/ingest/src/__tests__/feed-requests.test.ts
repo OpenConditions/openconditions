@@ -3,10 +3,10 @@ import { type CatalogFeed, endpointSchema } from "@openconditions/ingest-framewo
 import { afterEach, describe, expect, it } from "vitest";
 import {
   executionDigest,
-  pollKey,
   readAs,
   readerOf,
   requestDigest,
+  requestKeys,
 } from "../acquisition/execution.js";
 import { nextApproval } from "../acquisition/plan.js";
 import {
@@ -45,7 +45,7 @@ describe("publisher intervals and reusable answers", () => {
     const feed = repoFeed("ca-bc-drivebc-cameras");
     const slower = withSettings(feed, { ...DEFAULT_SETTINGS, options: { perMinute: 1 } });
     expect(executionDigest(slower)).not.toBe(executionDigest(feed));
-    expect(pollKey(slower, "main")).toBe(pollKey(feed, "main"));
+    expect(requestKeys(slower)["main"]).toBe(requestKeys(feed)["main"]);
     expect(requestDigest(slower)).toBe(requestDigest(feed));
     expect(readerOf(slower, "reader")).toBe(readerOf(feed, "reader"));
   });
@@ -61,10 +61,10 @@ describe("publisher intervals and reusable answers", () => {
       ]) {
         const revised = { ...feed, ...edit };
         expect(bindings(revised)).toEqual(bindings(feed));
-        expect(pollKey(revised, role)).toBe(pollKey(feed, role));
+        expect(requestKeys(revised)[role]).toBe(requestKeys(feed)[role]);
       }
       const other = readAs(feed, { publisher: 2 });
-      expect(pollKey(other, role)).not.toBe(pollKey(feed, role));
+      expect(requestKeys(other)[role]).not.toBe(requestKeys(feed)[role]);
       expect(requestDigest(other)).not.toBe(requestDigest(feed));
       const terms = { ...feed.terms, revision: "new scope" };
       expect(bindings({ ...feed, terms }).execution).not.toBe(bindings(feed).execution);
@@ -75,8 +75,9 @@ describe("publisher intervals and reusable answers", () => {
     const feed = repoFeed("fr-irve-charging");
     const status = { ...feed.endpoints["status"]!, url: "https://example.org/status" };
     const moved = { ...feed, endpoints: { ...feed.endpoints, status } };
-    expect(pollKey(moved, "status")).not.toBe(pollKey(feed, "status"));
-    for (const role of ["main", "tariffs"]) expect(pollKey(moved, role)).toBe(pollKey(feed, role));
+    expect(requestKeys(moved)["status"]).not.toBe(requestKeys(feed)["status"]);
+    for (const role of ["main", "tariffs"])
+      expect(requestKeys(moved)[role]).toBe(requestKeys(feed)[role]);
   });
 });
 

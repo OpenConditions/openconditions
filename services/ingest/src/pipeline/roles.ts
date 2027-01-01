@@ -96,6 +96,22 @@ export function endpointsOf(src: CatalogFeed): Record<string, EndpointFacts> {
 export const confirmingRoles = (src: CatalogFeed): string[] =>
   Object.entries(endpointsOf(src)).flatMap(([role, { confirms }]) => (confirms ? [role] : []));
 
+/**
+ * Whether a poll of the feed is accepted whole or not at all, since its endpoints make sense
+ * only together: a session, a rolling bulletin, a format that says so, and a feed of which
+ * nothing may be kept for the next poll.
+ */
+export function acceptedWhole(src: CatalogFeed): boolean {
+  const slot = slotOf(src);
+  return (
+    sessionOf(slot, src) !== undefined ||
+    slot.messageWindow !== undefined ||
+    slot.coherent === true ||
+    slot.atomicMeasurements === true ||
+    src.rawRetention === "none"
+  );
+}
+
 /** The endpoints whose answers a part of a feed stands by. */
 export const vouchingRoles = (src: CatalogFeed, part: Part): string[] =>
   Object.entries(endpointsOf(src)).flatMap(([role, { vouches }]) =>

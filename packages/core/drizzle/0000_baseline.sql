@@ -55,7 +55,6 @@ CREATE TABLE "conditions"."instance_state" (
 CREATE TABLE "conditions"."provider_account" (
 	"key" text PRIMARY KEY NOT NULL,
 	"opened_at" timestamp with time zone NOT NULL,
-	"accepted_attempt_id" bigint,
 	"requests" integer DEFAULT 0 NOT NULL,
 	"bytes" bigint DEFAULT 0 NOT NULL,
 	"not_before" timestamp with time zone,

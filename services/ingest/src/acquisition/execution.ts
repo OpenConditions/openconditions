@@ -180,10 +180,6 @@ export const answerKeys = (feed: CatalogFeed) => digestsOf(feed).answers;
 /** What is asked at each data endpoint, and as whom: its interval counts for that request alone. */
 export const requestKeys = (feed: CatalogFeed) => digestsOf(feed).polls;
 
-/** The durable publisher interval for one role. */
-export const pollKey = (feed: CatalogFeed, role: string) =>
-  `poll ${digestsOf(feed).polls[role]} ${role}`;
-
 /**
  * Who makes what of a feed's answers: the artifact that decodes them for the
  * feed as it is read now. An answer is unchanged only for the reader that

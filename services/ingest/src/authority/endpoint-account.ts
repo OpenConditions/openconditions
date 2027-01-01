@@ -150,6 +150,11 @@ export async function noteRequested(
        AND requested_at IS DISTINCT FROM ${at}::timestamptz`;
 }
 
+/** Counts the requests that a clock since set back dates after `at` from then on. */
+export const startAgain = (tx: Tx, sourceId: string, at: string) => tx`
+  UPDATE conditions.source_endpoint SET requested_at = ${at}
+   WHERE source_id = ${sourceId} AND requested_at > ${at}::timestamptz`;
+
 /** What the end of a poll settles of its source's endpoints. */
 export interface EndpointsSettled {
   /** The publisher answered them whole: their interval is spent. */
@@ -168,7 +173,9 @@ export interface EndpointsSettled {
   heard: boolean;
 }
 
-export const NOTHING_RENEWED: Omit<EndpointsSettled, "answered" | "bodies"> = {
+export const NOTHING_SETTLED: EndpointsSettled = {
+  answered: [],
+  bodies: [],
   renews: { readings: [], offers: [], records: [] },
   restated: [],
   renewal: { readings: 0, offers: 0, records: 0 },

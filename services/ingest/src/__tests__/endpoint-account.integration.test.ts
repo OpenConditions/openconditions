@@ -270,7 +270,8 @@ it("takes the rows last, so a change that holds the approvals never waits for a 
         durationMs: 1,
         error: null,
         endpoints: {
-          ...{ renews: ALL, restated: [], renewal: partRenewal(IRVE), heard: true },
+          ...{ answered: ["status"], bodies: [], renews: ALL, restated: [], heard: true },
+          renewal: partRenewal(IRVE),
           ...{ cadenceSec: IRVE.cadenceSec, windowSec: IRVE.freshnessWindowSec },
         },
       }),

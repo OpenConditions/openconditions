@@ -59,7 +59,7 @@ describe("durable source operational status", () => {
       expect(await waiting()).toHaveLength(3);
       await recordPoll(sql, last, { ...success, outcome: "partial", networkValidated: true });
       expect(await waiting()).toHaveLength(3);
-      await recordPoll(sql, last, { ...success, answered: { offers: null } });
+      await recordPoll(sql, last, { ...success, heard: { parts: { offers: null } } });
       expect(await waiting()).toHaveLength(3);
       await recordPoll(sql, last, success);
       expect(await waiting()).toEqual([]);
@@ -445,7 +445,7 @@ describe("upsertSourceStatus — the unchanged/304 write path", () => {
 
 it("keeps a retained part on the cadence that confirmed it when another part slows down", async () => {
   const source = "parts";
-  const confirm = (at: string, cadenceSec: number, answered: { readings?: null; records?: null }) =>
+  const confirm = (at: string, cadenceSec: number, parts: { readings?: null; records?: null }) =>
     recordPoll(
       sql,
       source,
@@ -454,7 +454,7 @@ it("keeps a retained part on the cadence that confirmed it when another part slo
         freshnessWindowSec: 900,
         outcome: "validated_unchanged",
         networkValidated: true,
-        answered,
+        heard: { parts },
       },
       { cadenceSec, slowestCadenceSec: cadenceSec },
     );
@@ -482,7 +482,7 @@ it("renews the source by what its poll came to, not by how many records it left 
       attemptAt: at,
       freshnessWindowSec: 900,
       outcome: "validated_unchanged",
-      answered: {},
+      heard: { parts: {} },
     },
     { cadenceSec: 120, slowestCadenceSec: 120 },
   );
@@ -499,7 +499,7 @@ it("renews the source by what its poll came to, not by how many records it left 
         freshnessWindowSec: 7200,
         outcome,
         networkValidated: true,
-        answered: {},
+        heard: { parts: {} },
         publication: {
           activeEvents: 1,
           rowCount: 1,

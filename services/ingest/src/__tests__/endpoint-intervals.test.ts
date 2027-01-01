@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type CatalogFeed, createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
-import { pollKey, readAs, requestDigest } from "../acquisition/execution.js";
+import { readAs, requestDigest, requestKeys } from "../acquisition/execution.js";
 import { estimateCapacity } from "../capacity/estimate.js";
 import { laneLayout } from "../importers/lanes.js";
 import { atOneInterval, type FeedSettings, withSettings } from "../instance/configuration.js";
@@ -186,11 +186,30 @@ describe("polls after losing the process's answers", () => {
   it("distinguishes a new reservation from a published answer even at identical start times", async () => {
     const feed = bulk.find((f) => f.id === "fr-irve-charging")!;
     const now = new Date(T0 + 1);
+    const keys = requestKeys(feed);
     const { requested, accepted, unanswered } = await lastRequests(
       (async () => [
-        { key: pollKey(feed, "main"), opened_at: now, accepted_attempt_id: "8", failures: 0 },
-        { key: pollKey(feed, "tariffs"), opened_at: now, accepted_attempt_id: "7", failures: 2 },
-        { key: pollKey(feed, "status"), opened_at: now, accepted_attempt_id: null, failures: 1 },
+        {
+          role: "main",
+          request: keys["main"],
+          requested_at: now,
+          answer_attempt: "8",
+          failures: 0,
+        },
+        {
+          role: "tariffs",
+          request: keys["tariffs"],
+          requested_at: now,
+          answer_attempt: "7",
+          failures: 2,
+        },
+        {
+          role: "status",
+          request: keys["status"],
+          requested_at: now,
+          answer_attempt: null,
+          failures: 1,
+        },
       ]) as never,
       feed,
       now.toISOString(),

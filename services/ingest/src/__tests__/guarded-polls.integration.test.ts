@@ -6,7 +6,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
-import { pollKey, readAs, readBy, scheduleKey } from "../acquisition/execution.js";
+import { readAs, readBy, scheduleKey } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { readApprovals } from "../acquisition/stored.js";
 import { guardEffects, NOTHING_PUBLISHED, WorkSuperseded } from "../authority/permit.js";
@@ -23,6 +23,7 @@ import { readRoleView } from "../instance/view.js";
 import { type RunResult, runSource } from "../pipeline/run.js";
 import { admitWork, approveFeed, testAuthority } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { askedAt } from "./helpers/endpoint-account.js";
 import { type TestInstance, testInstance, WHO } from "./helpers/instance.js";
 import { testStorage } from "./helpers/storage.js";
 
@@ -431,8 +432,7 @@ it("measures a moved feed without waiting for the optional tariff file", async (
   expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
   primary.job.retire("delegated");
   // The publisher was asked for it a while ago, and nothing of that answer was kept.
-  await db.sql`UPDATE conditions.provider_account SET opened_at=${at(2400)}
-    WHERE key=${pollKey(slower, "tariffs")}`;
+  await askedAt(db.sql, slower, { tariffs: at(2400) });
   const moved = await worker(slower, "heavy");
   expect(await moved.tick(3600)).toMatchObject({ outcome: "changed" });
   expect(moved.calls).toEqual(["main", "status"]);

@@ -3,9 +3,10 @@ import { expect, test } from "vitest";
 import { repoFeed } from "../../__tests__/helpers/catalog.js";
 import { stubAuthority } from "../../__tests__/helpers/stub-authority.js";
 import { slotOf } from "../../domains.js";
+import { heardBy } from "../heard.js";
 import { discardReplaced } from "../poll-schedule.js";
 import { fetchDataRoles } from "../run-fetch.js";
-import { createRoleState, dataRoles, partsAnswered, rolesDue } from "../run-types.js";
+import { createRoleState, dataRoles, rolesDue } from "../run-types.js";
 
 test("a large paged role survives a dropped or cancelled refresh", async () => {
   const src = repoFeed("de-bw-mobidata-charging");
@@ -163,12 +164,12 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
     offers: { tariffs: false, associations: false },
     records: { main: false },
   };
-  const answered = (minute: number) =>
-    partsAnswered(src, roles, new Date(start + minute * 60_000).toISOString());
-  expect(answered(5)).toEqual(live);
+  const heard = { reads: false, states: "heard" } as const;
+  const answered = (role: string) => heardBy(src, roles, [role], heard).parts;
+  expect(answered("changes")).toEqual(live);
   const { changesSince: _, ...unbounded } = src.endpoints["changes"]!;
   const withoutSince = { ...src, endpoints: { ...src.endpoints, changes: unbounded } };
-  expect(partsAnswered(withoutSince, roles, "2026-12-30T12:05:00Z").readings).toEqual({
+  expect(heardBy(withoutSince, roles, ["changes"], heard).parts.readings).toEqual({
     status: false,
     changes: true,
   });
@@ -180,7 +181,8 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   expect(roles.payloads.status).toBe(snapshot);
   expect(roles.payloads.changes).toBe(changes);
   expect(roles.lastFetchedAt.status).toBe(start);
-  expect(failed).toMatchObject({ status: "done", result: { outcome: "partial" } });
+  // Nothing else was asked, so nothing was heard.
+  expect(failed).toMatchObject({ status: "done", result: { outcome: "failed" } });
   // Linked requests have no conditional validators. An unsolicited 304
   // cannot validate these pages or reset their dependent changes.
   expect(await run(61, ["status"], undefined)).toMatchObject({
@@ -195,7 +197,7 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   await run(65, due, ["b"]);
   expect(bounds.at(-1)).toBe("2026-12-30T12:04:00Z");
   expect(roles.payloads.changes).toHaveLength(2);
-  expect(answered(65)).toEqual(live);
+  expect(answered("changes")).toEqual(live);
   const count = bounds.length;
   // A change cursor alone is not a base, even if its clock survived.
   delete roles.payloads.status;
@@ -220,10 +222,10 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   expect(bounds.at(-1)).toBe("2026-12-30T14:09:00Z");
   expect(roles.payloads.changes).toHaveLength(1);
   await run(190, ["status"], ["b"]);
-  expect(answered(190)).toEqual(live);
+  expect(answered("status")).toEqual(live);
   await run(195, ["changes"], ["b"]);
   delete roles.payloads.changes;
   await run(200, ["changes"], []);
   expect(bounds.at(-1)).toBe("2026-12-30T15:09:00Z");
-  expect(answered(200)).toEqual(live);
+  expect(answered("changes")).toEqual(live);
 });

@@ -9,6 +9,7 @@ import {
 } from "@openconditions/ingest-framework";
 import {
   acceptedRoles,
+  copyRole,
   createRoleState,
   dataRoles,
   keepsAnswers,
@@ -62,17 +63,11 @@ export function recall(
 }
 
 function take(to: Answers, from: Answers, feed: CatalogFeed, role: string): void {
-  const copy = <T>(into: Record<string, T>, of: Readonly<Record<string, T>>) => {
-    if (of[role] !== undefined) into[role] = of[role];
-  };
-  copy(to.roles.lastFetchedAt, from.roles.lastFetchedAt);
-  copy(to.roles.acceptedRevision, from.roles.acceptedRevision);
-  if (!keepsAnswers(feed) || from.roles.payloads[role] === undefined) return;
-  copy(to.roles.payloads, from.roles.payloads);
-  copy(to.roles.urls, from.roles.urls);
-  copy(to.roles.items, from.roles.items);
-  copy(to.roles.answers, from.roles.answers);
-  copy(to.roles.incomplete, from.roles.incomplete);
+  const { lastFetchedAt, acceptedRevision, payloads } = from.roles;
+  const body = keepsAnswers(feed) && payloads[role] !== undefined;
+  const times = { ...createRoleState(), lastFetchedAt, acceptedRevision };
+  copyRole(to.roles, body ? from.roles : times, role);
+  if (!body) return;
   const config = from.state.sourceConfig.get(`${feed.id}#${role}`);
   if (config !== undefined) to.state.sourceConfig.set(`${feed.id}#${role}`, config);
   for (const [key, validator] of from.state.conditional) {

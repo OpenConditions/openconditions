@@ -1,6 +1,6 @@
 {
-  "id": "13e2253f-23cc-47f9-b95c-fe9aefa743d7",
-  "prevId": "4a23f006-fb01-4769-9c22-11fc0d491abf",
+  "id": "7d4d14c8-2731-4e3f-9dc5-fe3760d35635",
+  "prevId": "8f67bfe5-1fd9-47a7-9fce-fb396c71a8eb",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -414,12 +414,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "accepted_attempt_id": {
-          "name": "accepted_attempt_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         },
         "requests": {
           "name": "requests",
