@@ -282,6 +282,35 @@ describe("restriction record lifecycle", () => {
     expect((await stored(WEIGHT_ID))?.tombstone_reason).toBe("expired");
   }, 180_000);
 
+  it("routes on a record for no longer than it is served itself", async () => {
+    await createGraph("rebuilding");
+    const seeded = await runSource(feed, {
+      sql,
+      fetch: serve(weightOnly()),
+      lookup: fakeLookup,
+      now: () => "2026-09-12T07:14:00.000Z",
+      model: MODEL,
+    });
+    expect(seeded.error).toBeUndefined();
+    await placeOnGraph();
+    // A health window of two hours, while the last poll carries the records for half an hour more.
+    await sql`UPDATE conditions.source_status
+      SET last_network_success_at = now(), freshness_deadline = now() + interval '2 hours',
+          accepted_finished_at = now() - interval '30 minutes' WHERE source = ${SOURCE}`;
+    const freshUntil = async () =>
+      (await routed(new Date())).find((c) => c.id === LANES)?.routing_evidence.fresh_until;
+    const [carried] = await sql<{ until: Date }[]>`
+      SELECT records_until AS until FROM conditions.source_evidence WHERE source = ${SOURCE}`;
+    expect(carried!.until.getTime()).toBeLessThan(Date.now() + 31 * 60_000);
+    expect(await freshUntil()).toBe(carried!.until.toISOString());
+
+    // One whose new draft was rejected, or that says so itself, lapses before its source does.
+    const [own] = await sql<{ until: Date }[]>`
+      UPDATE conditions.situation SET expires_at = date_trunc('second', now()) + interval '10 minutes'
+       WHERE id = ${WEIGHT_ID} RETURNING expires_at AS until`;
+    expect(await freshUntil()).toBe(own!.until.toISOString());
+  }, 120_000);
+
   it("keeps a confirmed open-ended record with an old source update timestamp", async () => {
     const seeded = await runSource(feed, {
       sql,

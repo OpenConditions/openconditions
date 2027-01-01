@@ -102,7 +102,8 @@ export interface SegmentConditionQuery {
  * An effect whose own location has no geometry (only a description) applies somewhere
  * the situation's binding does not establish, so it is not read at all.
  * What peers sent is bound to no graph here and never routed on, nor are this
- * instance's own situations of a source it reads from a peer.
+ * instance's own situations of a source it reads from a peer. Its evidence is
+ * fresh for no longer than the situation itself is served (`standingClauses`).
  * Ordered by situation, then effect.
  */
 export async function readSegmentConditionRows(
@@ -126,7 +127,9 @@ export async function readSegmentConditionRows(
             s.record #> '{provenance,attribution}' AS provenance_attribution,
             s.record #>> '{provenance,sourceUri}' AS source_uri,
             ss.last_network_success_at AS source_checked_at,
-            ss.freshness_deadline AS fresh_until,
+            CASE WHEN ss.freshness_deadline IS NOT NULL
+                 THEN LEAST(ss.freshness_deadline, carried.records_until, s.expires_at)
+            END AS fresh_until,
             b.status AS binding_status, b.confidence AS binding_confidence,
             b.resolver_version AS binding_resolver_version,
             b.direction_mode AS binding_direction_mode,
@@ -149,6 +152,7 @@ export async function readSegmentConditionRows(
        JOIN conditions.road_graph_state graph ON graph.singleton AND graph.status = 'ready'
         AND graph.generation = b.graph_generation
        LEFT JOIN conditions.source_status ss ON ss.source = s.source_id
+       LEFT JOIN conditions.source_evidence carried ON carried.source = s.source_id
        LEFT JOIN LATERAL (
          SELECT jsonb_agg(jsonb_build_object('segmentId', r.segment_id,
                   'wayId', r.way_id, 'dir', r.dir,

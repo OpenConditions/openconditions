@@ -19,7 +19,7 @@ export interface CoverageRow {
   sources: string[];
   /** The latest successful poll among those sources. */
   lastSuccessAt: string | null;
-  /** The earliest freshness deadline among those sources: when the first may go stale. */
+  /** When the first of those sources may go stale, or its polls no longer carry these records. */
   freshUntil: string | null;
 }
 
@@ -53,7 +53,12 @@ export async function readCoverage(
             count(*)::int AS records,
             array_agg(DISTINCT c.source_id ORDER BY c.source_id) AS sources,
             max(ss.last_success_at) AS last_success_at,
-            min(ss.freshness_deadline) AS fresh_until
+            min(CASE WHEN ss.freshness_deadline IS NULL OR c.access_mode <> 'bulk'
+                  THEN ss.freshness_deadline
+                  ELSE LEAST(ss.freshness_deadline,
+                    CASE c.class WHEN 'observation' THEN e.readings_until
+                                 WHEN 'offer' THEN e.offers_until ELSE e.records_until END)
+                END) AS fresh_until
        FROM (SELECT r.country, r.subdivision, 'situation' AS class, r.kind,
                     NULL::text AS property, r.access_mode, r.source_id,
                     r.source_id AS polled
@@ -80,6 +85,7 @@ export async function readCoverage(
                FROM ${receivedRelation.observation("$1", readExit(opts.scope))} l
               WHERE ${scopeClauses("l", opts.scope).join(" AND ")}) c
        LEFT JOIN conditions.source_status ss ON ss.source = c.polled
+       LEFT JOIN conditions.source_evidence e ON e.source = c.polled
       GROUP BY c.country, c.subdivision, c.class, c.kind, c.property, c.access_mode
       ORDER BY c.country NULLS LAST, c.subdivision NULLS FIRST, c.class, c.kind,
                c.property NULLS FIRST, c.access_mode`,
