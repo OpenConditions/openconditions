@@ -467,6 +467,11 @@ describe("a walk", () => {
     await b.sql`UPDATE conditions.peer_grant SET state = 'closed', reason = 'released', closed_at = ${clock.now}`;
     const reclaim = (origin: string) =>
       reclaimReceived(b.sql, { origin, now: clock.now, batch: 1000 });
+    // Ordinary release preserves the gap until its 37-day event window expires.
+    clock.advance(37 * 86_400);
+    expect(await reclaim(A)).toMatchObject({ grants: 0, gaps: 0 });
+    expect(await count(b, "peer_event_gap")).toBe(2001);
+    clock.advance(1);
     expect((await reclaim("other.example.org")).grants).toBe(0);
     expect(await count(b, "peer_event_gap")).toBe(2001);
     expect((await reclaim(A)).grants).toBe(0);
