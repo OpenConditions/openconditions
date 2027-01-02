@@ -1,5 +1,5 @@
 import { defineImporter } from "@openconditions/ingest-framework/importer";
-import { parseCars, parseCarsSnapshot } from "../cars.js";
+import { parseCarsSnapshot } from "../cars.js";
 import { parseCarsSigns } from "../cars-signs.js";
 import { events } from "../events.js";
 import type { RoadReaderFeed } from "../feed-schema.js";
@@ -10,7 +10,7 @@ import { parseOpen511 } from "../open511.js";
 export default defineImporter<RoadReaderFeed>({
   family: "roads/us-511",
   slots: {
-    "roads/cars": { full: events({ parse: parseCars, report: parseCarsSnapshot }) },
+    "roads/cars": { full: events({ report: parseCarsSnapshot }) },
     "roads/cars-signs": { full: parseCarsSigns },
     "roads/ibi511": { full: events({ parse: parseIbi511 }) },
     "roads/ibi511-conditions": { full: events({ parse: parseIbi511Conditions }) },

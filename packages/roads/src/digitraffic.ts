@@ -23,12 +23,11 @@ import { coarseOf, coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
 import {
   canonicalSnapshotValue,
-  endSaidOver,
+  type ReadOptions,
   type RoadSnapshotError,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
-  readableOf,
-  reconcileRoadSnapshots,
+  readSnapshots,
   snapshotFingerprint,
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
@@ -833,6 +832,19 @@ interface DigitrafficRecordResult {
   error?: RoadSnapshotError;
 }
 
+/** The version a feature states, as far as it can be read. */
+function versionOf(
+  props: DigitrafficProperties,
+): Pick<RoadSnapshotRecord, "version" | "versionTime"> {
+  const version = props["version"];
+  const versionTime = coerceString(props.versionTime);
+  return {
+    version:
+      typeof version === "number" && Number.isSafeInteger(version) && version >= 0 ? version : null,
+    versionTime: parseRestrictionInstant(versionTime) === null ? null : versionTime,
+  };
+}
+
 /**
  * Account for exactly one source feature. Each feature becomes a disposition,
  * never a silent drop: a feature with no stable identity is an error rather
@@ -856,13 +868,7 @@ function digitrafficSnapshotRecord(
       return { error: { code: "missing_identity", id: null, sourcePath } };
     }
     const id = `${src.id}:${situationId}`;
-    const rawVersion = props["version"];
-    const version =
-      typeof rawVersion === "number" && Number.isSafeInteger(rawVersion) && rawVersion >= 0
-        ? rawVersion
-        : null;
-    const rawVersionTime = coerceString(props.versionTime);
-    const versionTime = parseRestrictionInstant(rawVersionTime) === null ? null : rawVersionTime;
+    const { version, versionTime } = versionOf(props);
     const refuse = (code: string, field?: string): DigitrafficRecordResult => ({
       error: {
         code,
@@ -887,8 +893,8 @@ function digitrafficSnapshotRecord(
         },
       };
     }
-    if (rawVersion != null && version === null) return refuse("invalid_version", "version");
-    if (rawVersionTime !== null && versionTime === null)
+    if (props["version"] != null && version === null) return refuse("invalid_version", "version");
+    if (coerceString(props.versionTime) !== null && versionTime === null)
       return refuse("invalid_version_time", "versionTime");
 
     if (strictMetadata) {
@@ -951,6 +957,9 @@ function digitrafficSnapshotRecord(
         code: "malformed_record",
         id: situationId === null ? null : `${src.id}:${situationId}`,
         sourcePath,
+        ...(situationId === null
+          ? {}
+          : versionOf((rawFeature as DigitrafficFeature).properties ?? {})),
       },
     };
   }
@@ -967,16 +976,13 @@ function canonicalTerminalFingerprint(
 
 /**
  * Account for every record of one Digitraffic partition, reporting rather than
- * suppressing errors. The tolerant array-returning `parseDigitraffic` wrapper
- * stays available for sources that do not declare a complete snapshot.
+ * suppressing errors.
  */
-function parseDigitrafficInternal(
+export function parseDigitrafficSnapshot(
   input: unknown,
   src: SourceDescriptor,
-  opts: { fetchedAt?: string } = {},
-  strictMetadata = true,
+  { fetchedAt = new Date().toISOString(), strict = true }: ReadOptions = {},
 ): RoadSnapshotReport {
-  const fetchedAt = opts.fetchedAt ?? new Date().toISOString();
   const payload = readFeatureCollection(input as string | Buffer | object);
   if (payload === null || typeof payload !== "object") {
     return {
@@ -996,7 +1002,7 @@ function parseDigitrafficInternal(
 
   if (Buffer.isBuffer(input)) accountFor(input);
   const publicationTime = toRestrictionInstant(payload["dataUpdatedTime"]);
-  if (strictMetadata && payload["dataUpdatedTime"] != null && publicationTime === null) {
+  if (strict && payload["dataUpdatedTime"] != null && publicationTime === null) {
     return {
       inputCount: features.length,
       records: [],
@@ -1012,21 +1018,12 @@ function parseDigitrafficInternal(
       src,
       fetchedAt,
       publicationTime,
-      strictMetadata,
+      strict,
     );
     if (outcome.error) errors.push(outcome.error);
     if (outcome.record) records.push(outcome.record);
   });
   return { inputCount: features.length, records, errors };
-}
-
-/** Strict companion entry point for complete-snapshot acceptance. */
-export function parseDigitrafficSnapshot(
-  input: unknown,
-  src: SourceDescriptor,
-  opts: { fetchedAt?: string } = {},
-): RoadSnapshotReport {
-  return parseDigitrafficInternal(input, src, opts);
 }
 
 /**
@@ -1043,21 +1040,6 @@ export function parseDigitraffic(
   geojson: string | Buffer | object,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  const report = readableOf(parseDigitrafficInternal(geojson, src, {}, false), src.id);
-  try {
-    const { observations, records } = reconcileRoadSnapshots([report]);
-    endSaidOver(src.id, [report], records);
-    return observations as RoadEvent[];
-  } catch (err) {
-    // The tolerant entry point never fails a whole feed on a version conflict;
-    // the reporting entry point is where such a snapshot is rejected.
-    coreLog.warn(`[digitraffic] ${src.id}: reconciliation fell back to last-wins:`, err);
-    const byId = new Map<string, RoadEvent>();
-    for (const record of report.records) {
-      if (record.disposition === "accepted" && record.event) {
-        byId.set(record.id, record.event as RoadEvent);
-      }
-    }
-    return [...byId.values()];
-  }
+  const report = parseDigitrafficSnapshot(geojson, src, { strict: false });
+  return readSnapshots(src.id, [report], { strict: false }).events as RoadEvent[];
 }

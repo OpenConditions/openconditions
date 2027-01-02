@@ -1,8 +1,8 @@
 import { drainSkipped, drainUnread, type ParseContext } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, it } from "vitest";
-import { parseCars, parseCarsSnapshot } from "../cars.js";
-import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
-import { parseDigitraffic, parseDigitrafficSnapshot } from "../digitraffic.js";
+import { parseCarsSnapshot } from "../cars.js";
+import { parseDatexSnapshot } from "../datex.js";
+import { parseDigitrafficSnapshot } from "../digitraffic.js";
 import { type EventFormat, events } from "../events.js";
 import type { RoadReaderFeed } from "../feed-schema.js";
 import { parseGeoJson } from "../geojson.js";
@@ -44,9 +44,10 @@ interface Datex {
   /** The record's own id; none where "". */
   id: string;
   status?: string;
-  version?: number;
+  version?: number | string;
   /** Its window ends before it begins. */
   inverted?: true;
+  unplaced?: true;
 }
 /** One situation's records; those that are neither inverted nor nameless can be read. */
 const situation = (id: string, records: Datex[]) =>
@@ -60,9 +61,13 @@ const situation = (id: string, records: Datex[]) =>
           <overallStartTime>2026-11-10T10:00:00Z</overallStartTime>
           ${r.inverted ? "<overallEndTime>2026-11-10T09:00:00Z</overallEndTime>" : ""}
         </validityTimeSpecification></validity>
-        <groupOfLocations xsi:type="Point"><pointByCoordinates><pointCoordinates>
+        ${
+          r.unplaced
+            ? ""
+            : `<groupOfLocations xsi:type="Point"><pointByCoordinates><pointCoordinates>
           <latitude>52.37</latitude><longitude>4.89</longitude>
-        </pointCoordinates></pointByCoordinates></groupOfLocations>
+        </pointCoordinates></pointByCoordinates></groupOfLocations>`
+        }
         <roadOrCarriagewayOrLaneManagementType>roadClosed</roadOrCarriagewayOrLaneManagementType>
       </situationRecord>`,
     )
@@ -71,7 +76,7 @@ const datexBody = (...situations: string[]) =>
   `<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="2">
     <payloadPublication xsi:type="SituationPublication"><publicationTime>2026-11-10T12:00:00Z</publicationTime>
     ${situations.join("")}</payloadPublication></d2LogicalModel>`;
-const DATEX: EventFormat = { parse: parseDatexSituations, report: parseDatexSnapshot };
+const DATEX: EventFormat = { report: parseDatexSnapshot };
 
 const announcement = (id: string, more: object = {}, details: object = {}) => ({
   type: "Feature",
@@ -90,10 +95,7 @@ const announcements = (...features: object[]) =>
     dataUpdatedTime: "2026-11-10T12:00:00Z",
     features,
   });
-const DIGITRAFFIC: EventFormat = {
-  parse: parseDigitraffic,
-  report: parseDigitrafficSnapshot,
-};
+const DIGITRAFFIC: EventFormat = { report: parseDigitrafficSnapshot };
 
 const carsEvent = (id: string, more: object) => ({
   "event-id": id,
@@ -103,7 +105,7 @@ const carsEvent = (id: string, more: object) => ({
   geometry: { type: "Point", coordinates: [-93, 45] },
   ...more,
 });
-const CARS: EventFormat = { parse: parseCars, report: parseCarsSnapshot };
+const CARS: EventFormat = { report: parseCarsSnapshot };
 
 const INVERTED = {
   timeAndDuration: { startTime: "2026-11-10T14:00:00Z", endTime: "2026-11-10T12:00:00Z" },
@@ -222,6 +224,89 @@ describe("an older version that is over", () => {
       const { unread } = read(format, bodies);
       expect(unread?.ids).toContain(stored("E"));
       expect(unread?.settled).toEqual([]);
+    }
+  });
+});
+
+/** Two copies of an event, each in a body of its own: one that is over, and one nobody can read. */
+const copies = {
+  "DATEX II": (over: string, unread: string): [EventFormat, string, string] => [
+    DATEX,
+    datexBody(situation("S", [{ id: "E", status: "cancelled", version: over, unplaced: true }])),
+    datexBody(situation("S", [{ id: "E", version: unread, inverted: true, unplaced: true }])),
+  ],
+  Digitraffic: (over: string, unread: string): [EventFormat, string, string] => [
+    DIGITRAFFIC,
+    announcements(announcement("E", { version: Number(over), earlyClosing: "CLOSED" })),
+    announcements(
+      announcement(
+        "E",
+        { version: Number(unread) || unread },
+        { roadWorkPhases: [{ workTypes: form("x") }] },
+      ),
+    ).replace('"geometry":null', '"geometry":{"type":"Point","coordinates":[25,60]}'),
+  ],
+  CARS: (over: string, unread: string): [EventFormat, string, string] => [
+    CARS,
+    JSON.stringify([carsEvent("E", { "update-number": Number(over), status: "ENDED" })]),
+    JSON.stringify([
+      carsEvent("E", {
+        "update-number": Number(unread) || unread,
+        headline: { category: form("closure") },
+      }),
+    ]),
+  ],
+};
+
+describe.each(Object.entries(copies))("%s: an event of which one copy is over", (_, of) => {
+  describe.each([
+    ["a complete snapshot", true],
+    ["any other answer", false],
+  ])("in %s", (__, complete) => {
+    it.each([
+      ["a later version", "1", "2"],
+      ["a version that cannot be read", "1", "2a"],
+      ["the same version", "2", "2"],
+    ])("stands for another with %s", (___, over, unread) => {
+      const [format, first, second] = of(over, unread);
+      for (const bodies of [
+        [first, second],
+        [second, first],
+      ]) {
+        const answer = read(format, bodies, complete);
+        expect(answer.unread?.ids).toContain(stored("E"));
+        expect(answer.unread?.settled).toEqual([]);
+      }
+    });
+
+    it("has ended where the other is an older version", () => {
+      const [format, first, second] = of("2", "1");
+      for (const bodies of [
+        [first, second],
+        [second, first],
+      ])
+        expect(read(format, bodies, complete).unread?.settled).toContain(stored("E"));
+    });
+  });
+});
+
+describe.each([
+  ["a complete snapshot", true],
+  ["any other answer", false],
+])("a DATEX II situation of %s, one record of which is over", (_, complete) => {
+  const over: Datex = { id: "A", status: "suspended", unplaced: true };
+  it.each<[string, Datex]>([
+    ["has no id", { id: "" }],
+    ["has no place", { id: "B", unplaced: true }],
+  ])("has not ended while another %s, in whichever body", (__, other) => {
+    for (const bodies of [
+      [datexBody(situation("S", [over, other]))],
+      [datexBody(situation("S", [over])), datexBody(situation("S", [other]))],
+      [datexBody(situation("S", [other])), datexBody(situation("S", [over]))],
+    ]) {
+      const { unread } = read(DATEX, bodies, complete);
+      expect(unread?.ids).toContain(stored("S"));
+      expect(unread?.settled).toEqual([stored("A")]);
     }
   });
 });

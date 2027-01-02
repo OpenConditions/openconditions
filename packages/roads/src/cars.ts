@@ -12,12 +12,10 @@ import { buildLocalSchedule, jsDayToICal, type LocalSchedule, withTimezone } fro
 import { coarseOf } from "./situation/classes.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import {
-  endSaidOver,
   type RoadSnapshotError,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
-  readableOf,
-  reconcileRoadSnapshots,
+  readSnapshots,
   snapshotFingerprint,
 } from "./snapshot.js";
 import positiveDirections from "./snapshots/nysdot-positive-directions.json" with { type: "json" };
@@ -514,8 +512,6 @@ export function parseCarsSnapshot(
  * malformed.
  */
 export function parseCars(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  const report = readableOf(parseCarsSnapshot(input, src), src.id);
-  const { observations, records } = reconcileRoadSnapshots([report]);
-  endSaidOver(src.id, [report], records);
-  return observations as RoadEvent[];
+  const report = parseCarsSnapshot(input, src);
+  return readSnapshots(src.id, [report], { strict: false }).events as RoadEvent[];
 }

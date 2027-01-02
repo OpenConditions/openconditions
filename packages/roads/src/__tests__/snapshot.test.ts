@@ -79,6 +79,19 @@ describe("reconcileRoadSnapshots", () => {
     ).toThrow(/conflict/);
   });
 
+  it("takes the first of two contradicting records of an answer that is not strict", () => {
+    const event = restrictionEvent();
+    const a = acceptedRecord(event, 1, null, "a");
+    const b = { ...a, fingerprint: "b", event: { ...event, headline: "Other" } };
+    const report = (record: RoadSnapshotRecord) => ({
+      inputCount: 1,
+      records: [record],
+      errors: [],
+    });
+    const out = reconcileRoadSnapshots([report(a), report(b)], { strict: false });
+    expect(out.observations).toEqual([a.event]);
+  });
+
   it("reconciles across partitions independent of partition order", () => {
     const base = restrictionEvent();
     const older = acceptedRecord(base, 3, "2026-09-11T10:00:00Z", "v3");
