@@ -93,12 +93,14 @@ function withoutTrailingSlash(url: string): string {
  * `http://openmapx-overpass:80/api/interpreter` all name
  * `http://openmapx-overpass:80` for `/api/interpreter`. The path matches only whole: it starts with `/`. A
  * base URL carries no query or fragment; a value with one never ends with the
- * path, so it is taken as written apart from its trailing slashes.
+ * path, so it is taken as written apart from its trailing slashes. Its host is
+ * never part of that path: without it, what follows in the template would name another.
  */
 function settingBase(value: string, path: string): string {
   const base = withoutTrailingSlash(value);
   const tail = withoutTrailingSlash(path);
-  return tail.startsWith("/") && base.endsWith(tail)
+  const host = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i.exec(base)?.[0] ?? "";
+  return tail.startsWith("/") && base.slice(host.length).endsWith(tail)
     ? withoutTrailingSlash(base.slice(0, -tail.length))
     : base;
 }

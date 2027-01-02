@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { addressIssue } from "../catalog/address.js";
 import { endpointSchema, feedAuthSchema, feedBaseShape } from "../catalog/schema.js";
-import { endpointAddresses } from "../catalog/templates.js";
+import { endpointAddresses, resolveEndpointUrls } from "../catalog/templates.js";
 import { assertPublicUrl } from "../egress.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
@@ -103,6 +103,26 @@ describe("the addresses an endpoint asks", () => {
       ),
       "main",
     );
+
+  it("keep the host of a setting, whatever path the template repeats of it", () => {
+    const settings = { home: { url: { title: "URL", default: "https://a.test" } } };
+    const credentials = { tag: { title: "Tag", default: ".elsewhere.test/?" } };
+    for (const again of ["//a.test", "/a.test", "//a.test/"]) {
+      const feed = catalogFeed(
+        {
+          homepage: "https://c.test",
+          endpoints: { main: { cadenceSec: 60, url: `\${@home.url}${again}\${tag}@c.test/feed` } },
+          credentials,
+        },
+        settings,
+      );
+      const asked = [
+        ...endpointAddresses(feed, "main"),
+        ...resolveEndpointUrls(feed, "main", { "xx-test-events.tag": ".elsewhere.test/?" }),
+      ];
+      expect(asked.map((url) => new URL(url).hostname)).toEqual(["a.test", "a.test"]);
+    }
+  });
 
   it("are those of its requests, each setting filled in and no credential", () => {
     expect(of({ url: "${@overpass.urls}/api", expand: "@overpass.urls" })).toEqual([
