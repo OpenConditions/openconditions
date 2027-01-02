@@ -12,17 +12,25 @@ import type { Weight } from "../importers/work-turn.js";
 import { confirmingRoles } from "../pipeline/roles.js";
 import { dataRoles } from "../pipeline/run-types.js";
 import { type DayUse, limitsDays, peaksBeside, readDayUse, waitsForDay } from "./day.js";
-import { storedBytes } from "./estimate.js";
 import { NoRoom, type StorageGuard } from "./guard.js";
 import { workOf } from "./held-polls.js";
+import { type HistoryKept, historyBytes, historyRows, historyToCome } from "./history.js";
 import { type Capacity, reserveOf } from "./limits.js";
-import { largestPoll, measuredSeries, otherWork, readPollCosts } from "./measured.js";
+import {
+  largestPoll,
+  measuredSeries,
+  otherWork,
+  readPollCosts,
+  type SeriesCount,
+  type StoredSeries,
+} from "./measured.js";
 import { dayOver, type OverLimit, trialOver } from "./over-limit.js";
 import { batchExcess } from "./publication.js";
 import { recurringCosts, trialTransfers } from "./recurring.js";
 import type { Allocation, Hold, HoldReason } from "./reservations.js";
 import {
   largeSource,
+  limitFor,
   MAX_FRONTIER_AGE_SEC,
   MIB,
   maintenanceOf,
@@ -31,14 +39,7 @@ import {
   workingSet,
 } from "./sizing.js";
 import { counters, databaseLoad } from "./telemetry.js";
-import {
-  clearOverLimit,
-  isMeasured,
-  noteLarge,
-  qualifications,
-  storeGrowth,
-  Trial,
-} from "./trials.js";
+import { clearOverLimit, isMeasured, noteLarge, qualifications, Trial } from "./trials.js";
 
 type Tx = postgres.TransactionSql;
 
@@ -57,6 +58,8 @@ const waits = (reason: HoldReason, why: string) => new PollWaits(reason, `held: 
 /** What an operator can do about a limit that a measurement does not fit. */
 const reasonOf = ({ limit }: OverLimit): HoldReason =>
   limit === "databaseBytes" ? "no_room" : "budget";
+
+const DAY_SEC = 86_400;
 
 /** How old the sums of a day may be that a poll is judged by. */
 const DAY_USE_MS = 30_000;
@@ -77,27 +80,23 @@ async function currentLimits(sql: postgres.Sql | Tx) {
   return row?.capacity ?? {};
 }
 
-/** Count retained samples and rollups, including before autovacuum first analyzes their tables. */
-async function projectedHistory(tx: Tx, feed: CatalogFeed) {
-  const { series, rows } = await measuredSeries(tx, [feed.id]);
-  if (!series.length) return 0;
-  const history = storedBytes(
-    feed,
-    feed,
-    { series, records: 0 },
-    { record: 1024, latest: 1024, sample: 1024, hour: 1024, ...rows },
-    { registry: productionRegistry(), hourlyDays: rollupRetentionDaysFromEnv(process.env).hourly },
-  );
-  if (history.high === undefined)
-    throw held("trial", "cannot bound the retention of a high-volume trial");
-  return Math.ceil(history.high - history.low);
-}
+const historyKept = (): HistoryKept => ({
+  registry: productionRegistry(),
+  hourlyDays: rollupRetentionDaysFromEnv(process.env).hourly,
+});
 
+/** The series whose readings are kept as history, as they were last written. */
+const withHistory = (series: readonly StoredSeries[]) =>
+  series.flatMap(({ property, component, kept }) =>
+    kept > 0 ? [{ property, component, series: kept }] : [],
+  );
+
+/** Goes by what is stored and reserved now. What a history will still come to was the trial's to weigh. */
 async function checkSpace(
   tx: Tx,
   limits: Capacity,
-  extra = 0,
-  work: "bulk" | "events" | "readings" = "bulk",
+  extra: number,
+  work: "bulk" | "events" | "readings",
 ) {
   if (limits.databaseBytes === undefined && work !== "bulk") return;
   if (limits.databaseBytes === undefined)
@@ -116,21 +115,12 @@ async function checkSpace(
     throw held("no_room", "the database cannot fit another publication and its safety reserve");
 }
 
-/** What the history of the other measured feeds will still come to. */
-async function otherGrowth(tx: Tx, id: string) {
-  const [row] = await tx<{ bytes: number }[]>`
-    SELECT COALESCE(sum((q.sample->>'growthBytes')::float8), 0)::float8 AS bytes
-      FROM conditions.source_approval p
-      JOIN conditions.storage_qualification q ON q.source_id = p.source_id
-     WHERE p.blocked IS NULL AND p.review IS NOT NULL AND p.source_id <> ${id}
-       AND q.measured_at IS NOT NULL AND q.over_limit IS NULL`;
-  return row?.bytes ?? 0;
-}
-
 /**
  * The operator's limit that a measured feed does not fit together with everything
  * else that is polled, if there is one. Each other feed counts as its polls are on
  * average, and one that stands still at a limit itself does not count. Closures, warnings and other events are never stopped by a day's limits.
+ * The database has to hold what is in it, what other work has reserved and what the
+ * history of all these feeds is still to grow by.
  */
 async function overLimit(
   tx: Tx,
@@ -141,13 +131,13 @@ async function overLimit(
   /** What it holds itself while it is measured, which goes back when it ends. */
   ownClaim = 0,
 ): Promise<OverLimit | undefined> {
+  const others = await tx<{ id: string; cadence: number | null; schedule: string | null }[]>`
+    SELECT p.source_id AS id, s.cadence_sec AS cadence, p.schedule
+      FROM conditions.source_approval p LEFT JOIN conditions.source s ON s.id = p.source_id
+     WHERE p.blocked IS NULL AND p.review IS NOT NULL AND p.source_id <> ${feed.id}
+       AND NOT EXISTS (SELECT 1 FROM conditions.storage_qualification q
+                        WHERE q.source_id = p.source_id AND q.over_limit IS NOT NULL)`;
   if (limitsDays(limits) && workOf(feed) !== "events") {
-    const others = await tx<{ id: string; cadence: number | null; schedule: string | null }[]>`
-      SELECT p.source_id AS id, s.cadence_sec AS cadence, p.schedule
-        FROM conditions.source_approval p LEFT JOIN conditions.source s ON s.id = p.source_id
-       WHERE p.blocked IS NULL AND p.review IS NOT NULL AND p.source_id <> ${feed.id}
-         AND NOT EXISTS (SELECT 1 FROM conditions.storage_qualification q
-                          WHERE q.source_id = p.source_id AND q.over_limit IS NOT NULL)`;
     const history = await readPollCosts(
       tx,
       others.map(({ id }) => id),
@@ -163,9 +153,9 @@ async function overLimit(
       const costs = history.get(other.id);
       const cadence = other.cadence ?? costs?.cadenceSec;
       if (!costs?.polls || !cadence) continue;
-      add(recurringCosts(cadence, costs, undefined, other.schedule), 86400 / cadence);
+      add(recurringCosts(cadence, costs, undefined, other.schedule), DAY_SEC / cadence);
     }
-    const runs = 86400 / feed.cadenceSec;
+    const runs = DAY_SEC / feed.cadenceSec;
     const own = recurringCosts(feed.cadenceSec, undefined, sample, scheduleKey(feed));
     add(own, runs);
     const factor = limits.deviceWriteFactor;
@@ -195,11 +185,32 @@ async function overLimit(
   const { databaseBytes } = limits;
   if (databaseBytes === undefined) return undefined;
   const load = await databaseLoad(tx);
-  const claims = load.reservedBytes - ownClaim;
-  const beside = load.databaseBytes + claims + (await otherGrowth(tx, feed.id));
-  const needs = beside + sample.growthBytes + reserveOf(limits) + maintenanceOf(limits);
+  const stored = await measuredSeries(
+    tx,
+    others.map(({ id }) => id),
+  );
+  const cadences = new Map(others.map(({ id, cadence }) => [id, cadence]));
+  const full = (series: readonly SeriesCount[], cadenceSec: number) => {
+    const rows = historyRows(series, cadenceSec, historyKept());
+    return rows ? [historyBytes(rows, stored.rows)] : [];
+  };
+  const own = full(sample.series, feed.cadenceSec);
+  const theirs = stored.series.flatMap((s) =>
+    full(withHistory([s]), cadences.get(s.id) ?? DAY_SEC),
+  );
+  const needs = limitFor(
+    load.databaseBytes +
+      (load.reservedBytes - ownClaim) +
+      historyToCome([...own, ...theirs], stored.history),
+    limits,
+  );
   return needs > databaseBytes
-    ? { limit: "databaseBytes", allowed: databaseBytes, needs, own: sample.growthBytes }
+    ? {
+        limit: "databaseBytes",
+        allowed: databaseBytes,
+        needs,
+        own: historyToCome(own, { sample: 0, hour: 0 }),
+      }
     : undefined;
 }
 
@@ -315,10 +326,6 @@ export async function pollSpace(
       raw = await guard.admit("readings", "raw", reserved * 2);
     const measures = asks.some((role) => confirming.includes(role));
     if (trial) attempt = await Trial.begin(sql, permit, reading, row, { measures, events });
-    else if (sample)
-      await sql.begin(async (tx) =>
-        checkSpace(tx, capacity, (await otherGrowth(tx, feed.id)) + sample.growthBytes),
-      );
     const before = await counters();
     const measure = async () => {
       const after = await counters();
@@ -410,14 +417,7 @@ export async function pollSpace(
           throw held("unmeasured", "WAL measurement unavailable");
         const excess = Math.max(0, wal - peak.walBytes);
         await checkSpace(tx, now, excess, work);
-        if (!large) return;
-        // The number of writes says nothing about the retained population or its row widths.
-        const growthBytes = await projectedHistory(tx, feed);
-        if (sample) {
-          await checkSpace(tx, now, excess + (await otherGrowth(tx, feed.id)) + growthBytes);
-          if (growthBytes !== sample.growthBytes) await storeGrowth(tx, feed.id, growthBytes);
-          return;
-        }
+        if (!large || sample) return;
         const outputs = (terminal.inserted ?? 0) + (terminal.updated ?? 0);
         // Most publishers have records that cannot be used. One that had nothing else to
         // publish has measured no publication, whatever still stands of the ones before it.
@@ -431,12 +431,16 @@ export async function pollSpace(
           (complete || (terminal.outcome !== "partial" && heard(feed, asks, spent)));
         // What it brought is published like that of any poll. Only the trial comes again.
         if (!measured) return attempt?.ended(tx);
+        // The number of writes says nothing about how many series keep a history.
+        const series = withHistory((await measuredSeries(tx, [feed.id])).series);
+        if (historyRows(series, feed.cadenceSec, historyKept()) === undefined)
+          throw held("trial", "cannot bound the retention of a high-volume trial");
         const after = await roleCounters();
         const lately = (await readPollCosts(tx, [feed.id])).get(feed.id)?.byRole;
         const reached: TrialSample = {
           requestDigest: requestDigest(feed),
           transfers: trialTransfers(feed, transfersOf(spent), row?.sample, lately),
-          growthBytes,
+          series,
           bytes: spent.receivedBytes,
           wal,
           outputs,

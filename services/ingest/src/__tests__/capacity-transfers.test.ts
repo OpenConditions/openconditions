@@ -70,7 +70,7 @@ function worker(incompleteRole?: string) {
       requestDigest: requestDigest(src),
       transfers: trialTransfers(src, transfersOf(spent), prior),
       bytes: spent.receivedBytes,
-      growthBytes: 0,
+      series: [],
       wal: 100,
       outputs: 1,
       durationMs: 100,

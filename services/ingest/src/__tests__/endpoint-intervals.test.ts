@@ -115,7 +115,12 @@ describe("the interval of each endpoint", () => {
       capacity: {},
       hourlyDays: 30,
     };
-    const measured = { feeds: new Map(), rows: {}, databaseBytes: 0 };
+    const measured = {
+      feeds: new Map(),
+      rows: {},
+      history: { sample: 0, hour: 0 },
+      databaseBytes: 0,
+    };
     const requests = (feed: CatalogFeed) =>
       estimateCapacity([feed], new Map(), measured, ctx).feeds[0]!.requestsPerDay.low;
     for (const feed of several) {

@@ -1,6 +1,7 @@
 import type postgres from "postgres";
 
 import type { RoleTransfer, Transfers } from "../authority/spent.js";
+import type { History } from "./history.js";
 import { databaseLoad } from "./telemetry.js";
 import { type Qualification, qualifications } from "./trials.js";
 
@@ -19,6 +20,9 @@ export interface SeriesCount {
   component: boolean;
   series: number;
 }
+
+/** With how many of them keep a history, as they were last written. */
+export type StoredSeries = SeriesCount & { kept: number };
 
 export interface PollCosts {
   polls: number;
@@ -51,7 +55,10 @@ export interface FeedMeasured extends PollCosts {
   insideArea?: number;
 }
 
-/** What a row of each kind takes with its indexes, as the database's own statistics have it. */
+/**
+ * What a row of each kind takes with its indexes, as the database's own statistics have
+ * it: a summary without the room that deleted ones left in their table.
+ */
 export interface RowBytes {
   latest?: number;
   sample?: number;
@@ -64,6 +71,8 @@ export interface InstanceMeasured {
   other?: Awaited<ReturnType<typeof otherWork>>;
   feeds: ReadonlyMap<string, FeedMeasured>;
   rows: RowBytes;
+  /** What the tables of the history take, whoever it is of. */
+  history: History;
   databaseBytes: number;
   reservedBytes?: number;
   rollupLagSec?: number;
@@ -110,7 +119,7 @@ export async function readMeasured(
     SELECT bytes FROM conditions.federation_egress
      WHERE day >= date_trunc('day', statement_timestamp(), 'UTC')`;
   const attempts = await readPollCosts(sql, list);
-  const { series, rows } = await measuredSeries(sql, list);
+  const { series, rows, history } = await measuredSeries(sql, list);
   const box = area
     ? sql`ST_MakeEnvelope(${area[0]}, ${area[1]}, ${area[2]}, ${area[3]}, 4326)`
     : sql`NULL::geometry`;
@@ -149,7 +158,7 @@ export async function readMeasured(
       {
         ...costs,
         ...(qualification ? { qualification } : {}),
-        series: series.filter((s) => s.id === id).map(({ id: _, ...count }) => count),
+        series: series.filter((s) => s.id === id).map(({ id: _, kept: __, ...count }) => count),
         records: held?.records ?? 0,
         derived: held?.derived ?? 0,
         ...(area && held && held.placed > 0 && held.placed === held.population
@@ -162,6 +171,7 @@ export async function readMeasured(
     feeds: new Map(feeds),
     peerBytesToday: Number(delivery?.bytes ?? 0),
     rows,
+    history,
     other: await otherWork(sql),
     ...(await databaseLoad(sql)),
   };
@@ -169,18 +179,25 @@ export async function readMeasured(
 
 /** The committed series population plus rows staged in this publication, without scanning records. */
 export async function measuredSeries(sql: Sql, list: string[]) {
-  const series = await sql<(SeriesCount & { id: string })[]>`
-    SELECT source_id AS id, property, component_key IS NOT NULL AS component, count(*)::int AS series
+  const series = await sql<(StoredSeries & { id: string })[]>`
+    SELECT source_id AS id, property, component_key IS NOT NULL AS component, count(*)::int AS series,
+           count(retention_days)::int AS kept
       FROM conditions.observation_latest WHERE source_id = ANY(${list}::text[])
      GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
-  // A table never analyzed has no row count yet, and so no size of a row.
-  const [sizes] = await sql<Record<keyof RowBytes, number | null>[]>`
+  // A table never analyzed has no row count yet, and so no size of a row. The table of the
+  // summaries keeps the room of deleted ones, so a row is no more than what it needs itself:
+  // its columns as they were analyzed, 28 bytes of header and pointer, and a quarter for indexes.
+  const [sizes] = await sql<
+    (Record<keyof RowBytes, number | null> & Record<"samples" | "hours", string>)[]
+  >`
     WITH RECURSIVE parts AS (
       SELECT 'conditions.observation'::regclass AS oid
       UNION ALL SELECT i.inhrelid FROM pg_inherits i JOIN parts p ON i.inhparent = p.oid
     ), samples AS (
-      SELECT sum(pg_total_relation_size(c.oid)) AS bytes, sum(c.reltuples) AS n
-        FROM parts JOIN pg_class c USING (oid) WHERE c.relkind = 'r' AND c.reltuples > 0
+      SELECT sum(pg_total_relation_size(c.oid)) AS held,
+             sum(pg_total_relation_size(c.oid)) FILTER (WHERE c.reltuples > 0) AS bytes,
+             sum(c.reltuples) FILTER (WHERE c.reltuples > 0) AS n
+        FROM parts JOIN pg_class c USING (oid) WHERE c.relkind = 'r'
     ), sized AS (
       SELECT c.relname, pg_total_relation_size(c.oid) / c.reltuples AS bytes
         FROM pg_class c
@@ -189,14 +206,19 @@ export async function measuredSeries(sql: Sql, list: string[]) {
     )
     SELECT (SELECT bytes FROM sized WHERE relname = 'observation_latest') AS latest,
            (SELECT (bytes / n)::float8 FROM samples) AS sample,
-           (SELECT bytes FROM sized WHERE relname = 'observation_rollup_hourly') AS hour,
-           (SELECT bytes FROM sized WHERE relname = 'feature') AS record`;
+           (SELECT LEAST(bytes, (SELECT 1.25 * (28 + sum(avg_width * (1 - null_frac))) FROM pg_stats
+              WHERE schemaname = 'conditions' AND tablename = relname))
+              FROM sized WHERE relname = 'observation_rollup_hourly') AS hour,
+           (SELECT bytes FROM sized WHERE relname = 'feature') AS record,
+           (SELECT held FROM samples) AS samples,
+           pg_total_relation_size('conditions.observation_rollup_hourly') AS hours`;
   const rows = Object.fromEntries(
     (["latest", "sample", "hour", "record"] as const).flatMap((kind) =>
       sizes?.[kind] == null ? [] : [[kind, Number(sizes[kind])]],
     ),
   );
-  return { series, rows };
+  const history = { sample: Number(sizes?.samples ?? 0), hour: Number(sizes?.hours ?? 0) };
+  return { series, rows, history };
 }
 
 /** Average each endpoint over the polls that actually asked it, including 304s. */

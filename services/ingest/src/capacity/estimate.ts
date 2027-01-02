@@ -11,6 +11,15 @@ import {
 import { factsOf, slotOf } from "../domains.js";
 import { type LaneLayout, laneOf } from "../importers/lanes.js";
 import { partCadence } from "../pipeline/roles.js";
+import { bytes } from "./amounts.js";
+import {
+  type History,
+  type HistoryKept,
+  historyBytes,
+  historyOf,
+  historyRows,
+  historyToCome,
+} from "./history.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import type { FeedMeasured, InstanceMeasured, RowBytes, SeriesCount, Spread } from "./measured.js";
 import { type OverLimit, trialOver } from "./over-limit.js";
@@ -18,6 +27,7 @@ import { recurringCosts } from "./recurring.js";
 import {
   coldBytes,
   largeSource,
+  limitFor,
   MAX_FRONTIER_AGE_SEC,
   maintenanceOf,
   trialLimits,
@@ -170,12 +180,9 @@ const times = ({ low, mean, high }: Spread, factor: number): Amount => ({
 });
 
 /** How a feed is asked and kept: the facts the estimate rests on. */
-export interface EstimateContext {
-  registry: Registry;
+export interface EstimateContext extends HistoryKept {
   lanes: LaneLayout;
   capacity: Capacity;
-  /** Days the hourly summaries are kept. */
-  hourlyDays: number;
   approvals?: ReadonlyMap<string, { delegated: boolean }>;
 }
 
@@ -209,15 +216,6 @@ function declaredDownload(feed: CatalogFeed): Amount {
   return perPoll === undefined
     ? UNKNOWN
     : { low: 0, high: perPoll * pollsPerDay(feed), basis: "declared" };
-}
-
-/** Whether readings of a property are kept as samples, for how many days, and summed up by the hour. */
-function historyOf(registry: Registry, { property, component }: SeriesCount) {
-  const retention = registry.property(property)?.retention;
-  if (retention?.latestOnly || (component && retention?.componentHistory === false))
-    return undefined;
-  const hourly = retention?.rollup?.period === "hourly";
-  return { days: retention?.rawDays, hourly };
 }
 
 const isKept = (series: SeriesCount, left: LeftOut | undefined) =>
@@ -265,37 +263,38 @@ function writesPerDay(
   };
 }
 
-export function storedBytes(
+/** The series of a feed as it is to be read. */
+const seriesOf = (feed: CatalogFeed, { series }: Pick<FeedMeasured, "series">) => {
+  const left = leftOut(factsOf(feed).outputs, feed.outputs);
+  return series.filter((s) => isKept(s, left));
+};
+
+/** The rows its history comes to; undefined where that has no end. */
+const historyIn = (
+  feed: CatalogFeed,
+  measured: Pick<FeedMeasured, "series">,
+  kept: HistoryKept,
+): History | undefined =>
+  leftOut(factsOf(feed).outputs, feed.outputs)?.history
+    ? { sample: 0, hour: 0 }
+    : historyRows(seriesOf(feed, measured), scheduleOf(feed).cadenceSec, kept);
+
+function storedBytes(
   feed: CatalogFeed,
   now: CatalogFeed | undefined,
-  measured: Pick<FeedMeasured, "series" | "records"> | undefined,
+  measured: FeedMeasured | undefined,
   rows: RowBytes,
-  { registry, hourlyDays }: Pick<EstimateContext, "registry" | "hourlyDays">,
+  kept: HistoryKept,
 ): Amount {
   if (measured === undefined || measured.records + measured.series.length === 0) return UNKNOWN;
-  const left = leftOut(factsOf(feed).outputs, feed.outputs);
-  const kept = measured.series.filter((s) => isKept(s, left));
-  const sizes = { record: measured.records, latest: 0, sample: 0, hour: 0 };
-  let endless = false;
-  for (const series of kept) {
-    sizes.latest += series.series;
-    const history = left?.history ? undefined : historyOf(registry, series);
-    if (history === undefined) continue;
-    if (history.days === undefined) endless = true;
-    // Days leave together at UTC midnight plus one hour of drop slack.
-    if (history.days !== undefined)
-      sizes.sample +=
-        series.series *
-        Math.ceil((history.days * DAY_SEC + 25 * 3600) / scheduleOf(feed).cadenceSec);
-    if (history.hourly) sizes.hour += series.series * 24 * hourlyDays;
-  }
-  const of = (kind: keyof RowBytes) =>
-    (sizes[kind] === 0 ? 0 : (rows[kind] ?? Number.NaN)) * sizes[kind];
-  const now_ = of("record") + of("latest");
-  const filled = now_ + of("sample") + of("hour");
+  const latest = seriesOf(feed, measured).reduce((sum, { series }) => sum + series, 0);
+  const history = historyIn(feed, measured, kept);
+  const of = (kind: keyof RowBytes, n: number) => (n === 0 ? 0 : (rows[kind] ?? Number.NaN)) * n;
+  const now_ = of("record", measured.records) + of("latest", latest);
+  const filled = history && now_ + of("sample", history.sample) + of("hour", history.hour);
   if (Number.isNaN(now_)) return UNKNOWN;
   // At its least without any history, at its most once that reaches as far back as it is kept.
-  return Number.isNaN(filled) || endless || adds(feed, now)
+  return filled === undefined || Number.isNaN(filled) || adds(feed, now)
     ? { low: now_, basis: "unknown" }
     : { low: now_, high: filled, basis: "measured" };
 }
@@ -546,19 +545,13 @@ export function estimateCapacity(
   // A poll may wait on a decoder with its download staged. Count every concurrent input.
   const stageBytes = sum("stageBytes");
   const walBytes = sum("walBytes");
-  const growthBytes =
-    sum("growthBytes") +
-    costs.reduce(
-      (n, { storedBytes, id, qualification }) =>
-        n +
-        Math.max(
-          qualification === "qualified"
-            ? (measured.feeds.get(id)?.qualification?.sample?.growthBytes ?? 0)
-            : 0,
-          storedBytes.high === undefined ? 0 : Math.ceil(storedBytes.high - storedBytes.low),
-        ),
-      0,
-    );
+  // One that stands still at a limit adds nothing, as in a trial of another feed.
+  const histories = costs.flatMap(({ id, overLimit }) => {
+    const [feed, stored] = [byId.get(id), measured.feeds.get(id)];
+    const rows = feed && stored && !overLimit ? historyIn(feed, stored, ctx) : undefined;
+    return rows ? [historyBytes(rows, measured.rows)] : [];
+  });
+  const growthBytes = sum("growthBytes") + historyToCome(histories, measured.history);
   const maintenanceBytes = maintenanceOf(ctx.capacity);
   const reservedBytes = measured.reservedBytes ?? 0;
   const requiredBytes =
@@ -777,6 +770,24 @@ function warningsOf(preview: CapacityPreview): CapacityWarning[] {
           ]
         : [],
   );
+  const { databaseBytes: size } = preview.limits;
+  const { requiredBytes, maintenanceBytes } = preview.headroom;
+  const needs = limitFor(
+    requiredBytes - maintenanceBytes - reserveOf(preview.limits),
+    preview.limits,
+  );
+  const outgrown: CapacityWarning[] =
+    size !== undefined && needs > size
+      ? [
+          {
+            code: "may_exceed",
+            limit: "databaseBytes",
+            message:
+              `the database needs a limit of ${bytes(needs)} for its history that is still to come and for the work of these feeds, ` +
+              `and has ${bytes(size)}. Polls wait once the room is used up`,
+          },
+        ]
+      : [];
   const beyond = preview.feeds.flatMap(({ id, acquires }): CapacityWarning[] =>
     acquires.area === "beyond"
       ? [
@@ -815,5 +826,5 @@ function warningsOf(preview: CapacityPreview): CapacityWarning[] {
         ]
       : [],
   );
-  return [...stopped, ...tight, ...overBudget, ...beyond, ...undeclared];
+  return [...stopped, ...outgrown, ...tight, ...overBudget, ...beyond, ...undeclared];
 }

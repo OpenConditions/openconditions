@@ -3,7 +3,11 @@
  * the suites on what is kept of a feed. The reader is a stub; the slot is the
  * real one. Test-only.
  */
-import { emptyParseOutput, recordSkipped } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  emptyParseOutput,
+  recordSkipped,
+} from "@openconditions/ingest-framework";
 import { observationId } from "@openconditions/model";
 import { roadsDomain } from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
@@ -122,7 +126,13 @@ function parsed(sites: readonly Site[], fetchedAt: string) {
   return out;
 }
 
-export const flowFeed = (outputs?: readonly string[]) =>
+/** What one poll may fetch where a suite is about less than a trial's default allowance. */
+export const SMALL_POLL = { requests: 10, bytes: 64 * 1024, deadlineSec: 60 };
+
+export const flowFeed = (
+  outputs?: readonly string[],
+  acquisitionLimits?: CatalogFeed["acquisitionLimits"],
+) =>
   testFeed({
     id: FLOW,
     region: "nl",
@@ -132,6 +142,7 @@ export const flowFeed = (outputs?: readonly string[]) =>
     cadenceSec: 60,
     endpoints: { main: { url: "https://flow.example.test/sites", cadenceSec: 60 } },
     ...(outputs ? { outputs } : {}),
+    ...(acquisitionLimits ? { acquisitionLimits } : {}),
   });
 
 /** One process polling the feed; each poll answers with the sites it is given. */
@@ -139,7 +150,16 @@ export function flowPoller(
   sql: postgres.Sql,
   outputs?: readonly string[],
   raw?: RawArchive,
-  { storage }: { storage?: StorageGuard } = {},
+  {
+    storage,
+    limits,
+    whole,
+  }: {
+    storage?: StorageGuard;
+    limits?: CatalogFeed["acquisitionLimits"];
+    /** Each document lists every station there is. */
+    whole?: boolean;
+  } = {},
 ) {
   const roles = createRoleState();
   const domain = {
@@ -150,13 +170,16 @@ export function flowPoller(
         products: ["flow"],
         roles: {},
         parse: (_feed, payloads, ctx) =>
-          parsed(JSON.parse(String(payloads["main"]?.[0])) as Site[], ctx.fetchedAt),
+          Object.assign(
+            parsed(JSON.parse(String(payloads["main"]?.[0])) as Site[], ctx.fetchedAt),
+            whole === undefined ? {} : { featuresComplete: whole },
+          ),
       },
     },
   } satisfies StubDomain;
   const importers = stubImporters(domain);
   return (at: string, sites: readonly Site[], kept: readonly string[] | undefined = outputs) =>
-    runSource(flowFeed(kept), {
+    runSource(flowFeed(kept, limits), {
       sql,
       roles,
       ...(storage ? { storage } : {}),

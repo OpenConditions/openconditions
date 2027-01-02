@@ -4,11 +4,23 @@ import type { Transfers } from "../authority/spent.js";
 import { slotOf } from "../domains.js";
 import { LARGE_BYTES } from "../importers/lanes.js";
 import type { Capacity } from "./limits.js";
+import type { SeriesCount } from "./measured.js";
 
 export const MIB = 2 ** 20;
 /** Leave a separate allocation for vacuum, checkpoint spill and rebuilding indexes. */
 export const maintenanceOf = (capacity: Capacity) =>
   capacity.maintenanceBytes ?? Math.ceil((capacity.databaseBytes ?? 0) / 20);
+
+/**
+ * The least limit that holds `bytes` beside the reserve and the room for maintenance.
+ * Both are shares of the limit and grow with it, unless the operator declares them.
+ */
+export function limitFor(bytes: number, { reserveBytes, maintenanceBytes }: Capacity): number {
+  const shares = (reserveBytes === undefined ? 10 : 0) + (maintenanceBytes === undefined ? 5 : 0);
+  // Two bytes, since each share is rounded up.
+  const fixed = bytes + (reserveBytes ?? 0) + (maintenanceBytes ?? 0) + 2;
+  return Math.ceil((fixed * 100) / (100 - shares));
+}
 
 /** Do not spend another day's disk while hourly closure is stuck. Normal lateness is six hours. */
 export const MAX_FRONTIER_AGE_SEC = 24 * 3600;
@@ -69,7 +81,8 @@ export interface TrialSample {
   requestDigest: string;
   /** What each endpoint sent with a body, also where this poll had it from an earlier one. */
   transfers: Transfers;
-  growthBytes: number;
+  /** The series that keep a history. Of one that does not fit, nothing else says so. */
+  series: readonly SeriesCount[];
   bytes: number;
   wal: number;
   outputs: number;

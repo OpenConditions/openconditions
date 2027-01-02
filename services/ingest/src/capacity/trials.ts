@@ -213,12 +213,6 @@ export async function noteLarge(
   });
 }
 
-/** Keeps what a measured feed's history will still come to, which grows with its stations. */
-export const storeGrowth = (tx: Tx, sourceId: string, growthBytes: number) => tx`
-  UPDATE conditions.storage_qualification
-     SET sample = jsonb_set(sample, '{growthBytes}', to_jsonb(${growthBytes}::float8))
-   WHERE source_id = ${sourceId} AND measured_at IS NOT NULL`;
-
 /** A measurement that did not fit a limit fits now: the limit, the feed or what runs beside it changed. */
 export const clearOverLimit = (sql: Sql, sourceId: string) => sql`
   UPDATE conditions.storage_qualification SET over_limit = NULL WHERE source_id = ${sourceId}`;

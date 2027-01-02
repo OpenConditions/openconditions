@@ -51,6 +51,7 @@ const MEASURED: FeedMeasured = {
 const measured = (over: Partial<InstanceMeasured> = {}): InstanceMeasured => ({
   feeds: new Map([[flowFeed().id, MEASURED]]),
   rows: ROWS,
+  history: { sample: 0, hour: 0 },
   databaseBytes: 5e9,
   ...over,
 });
@@ -161,7 +162,7 @@ describe("what a feed takes to run", () => {
           state: "qualified",
           sample: {
             requestDigest: requestDigest(feed),
-            growthBytes: 0,
+            series: [],
             bytes: 152_100,
             wal: 100,
             outputs: 5,
@@ -433,7 +434,7 @@ it("prices a six-hour reference separately from the five-minute poll, by the tri
       state: "qualified",
       sample: {
         requestDigest: requestDigest(feed),
-        growthBytes: 0,
+        series: [],
         bytes: 1000,
         wal: 100,
         outputs: 1,
@@ -464,7 +465,7 @@ it("still prices the daily files of a feed whose last trial failed, and not thos
     qualification: tried(feed, {
       state: "failed",
       sample: {
-        growthBytes: 0,
+        series: [],
         bytes: 111_000,
         wal: 100,
         outputs: 5,

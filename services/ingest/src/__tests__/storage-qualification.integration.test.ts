@@ -1,3 +1,4 @@
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -6,12 +7,15 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { estimateCapacity, overCapacity } from "../capacity/estimate.js";
 import { largestPoll, readMeasured } from "../capacity/measured.js";
 import { trialLimits, workingSet } from "../capacity/sizing.js";
 import { counters } from "../capacity/telemetry.js";
+import { laneLayout } from "../importers/lanes.js";
 import { catalogueSources } from "../sources.js";
-import { testPlan } from "./helpers/catalog.js";
-import { FLOW, flowFeed, flowPoller, type Site } from "./helpers/flow-poll.js";
+import { approveFeed } from "./helpers/authority.js";
+import { testFeed, testPlan } from "./helpers/catalog.js";
+import { FLOW, flowFeed, flowPoller, type Site, SMALL_POLL } from "./helpers/flow-poll.js";
 import { testStorage } from "./helpers/storage.js";
 
 /** What the cgroup counts, where a test says so; otherwise what it really does. */
@@ -43,10 +47,10 @@ afterEach(() => {
   return db.close();
 });
 /** As with real feeds, every document holds a lane the reader cannot place. */
-async function start() {
+async function start(limits?: typeof SMALL_POLL) {
   const { sql } = db;
   const guard = await testStorage(sql);
-  return flowPoller(sql, ["speeds"], undefined, { storage: guard });
+  return flowPoller(sql, ["speeds"], undefined, { storage: guard, ...(limits ? { limits } : {}) });
 }
 const facts = async () => (await readMeasured(db.sql, [FLOW])).feeds.get(FLOW);
 
@@ -294,23 +298,133 @@ it("does not take what stands from before for a publication of its own", async (
   expect((await facts())?.qualification).toMatchObject({ state: "failed", failures: 1 });
 }, 30000);
 
-it("reserves cumulative speed history when small additions never exceed the first mutation count", async () => {
-  const { sql } = db;
-  const poll = await start();
+describe("a history that builds up", () => {
   const history = ["speeds", "history"];
-  const stations = Array.from({ length: 14 }, (_, i) => ({ ...sites[0]!, id: `s${i}` }));
-  expect((await poll(at(0), stations.slice(0, 10), history)).count).toBe(20);
-  const first = (await facts())!.qualification!.sample!.growthBytes;
-  expect(first).toBeGreaterThan(0);
-  for (let i = 11; i <= 13; i++) {
-    expect((await poll(at(i - 10), stations.slice(0, i), history)).count).toBeLessThan(20);
-    expect((await facts())!.qualification!.sample!.growthBytes).toBe((first * i) / 10);
+  const stations = (n: number, from = 0): Site[] =>
+    Array.from({ length: n }, (_, i) => ({ ...sites[0]!, id: `s${from + i}`, speedOnly: true }));
+  /** What the trial allows for one station: 49 hours of samples and five weeks of summaries. */
+  const STATION = 1024 * ((49 * 3600) / 60 + 35 * 24);
+  const size = async () =>
+    Number((await db.sql`SELECT pg_database_size(current_database()) AS bytes`)[0]!["bytes"]);
+  const limit = (databaseBytes: number) =>
+    db.sql`UPDATE conditions.instance_state SET capacity = ${db.sql.json({
+      databaseBytes: Math.ceil(databaseBytes),
+      reserveBytes: 1,
+      maintenanceBytes: 1,
+    })}`;
+  /** As days of polls leave them: rows of a planned kilobyte, from one share of what the stations come to up to another. */
+  async function build(from: number, to: number) {
+    const { sql } = db;
+    const filler = sql`(SELECT string_agg(md5(g || '/' || random()), '') FROM generate_series(1, 26) g)`;
+    await sql`
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
+        issued_at, fetched_at, recorded_at, temporality, aggregation, value_num, extra)
+      SELECT o.descriptor_id, l.series_id, 1, date_trunc('hour', now()) - make_interval(secs => 30 * t),
+             o.issued_at, now(), now(), o.temporality, o.aggregation, 1, jsonb_build_object('filler', ${filler})
+        FROM conditions.observation_latest l
+        JOIN LATERAL (SELECT * FROM conditions.observation x WHERE x.series_id = l.series_id LIMIT 1) o ON true
+        CROSS JOIN generate_series(${2880 * from}::int, ${2880 * to - 1}::int) t`;
+    await sql`
+      INSERT INTO conditions.observation_rollup_hourly
+        (series_id, hour_utc, min, max, mean, sample_count, location_hash)
+      SELECT l.series_id, date_trunc('hour', now()) - make_interval(hours => t), 1, 1, 1, 60, ${filler}
+        FROM conditions.observation_latest l
+        CROSS JOIN generate_series(${840 * from}::int, ${840 * to - 1}::int) t`;
+    await sql`ANALYZE`;
+    await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
+      VALUES ('hourly', date_trunc('hour', now()) - interval '6 hours') ON CONFLICT DO NOTHING`;
+    // The log of this and of autovacuum after it is none that a poll has to have room for.
+    await sql`UPDATE conditions.source_poll_attempt SET wal_bytes = NULL`;
   }
-  // Existing history fits beside the stage, but the next series does not.
-  await sql`UPDATE conditions.instance_state SET capacity=jsonb_build_object('databaseBytes',pg_database_size(current_database())+${Math.floor(first * 1.35)}::bigint,'reserveBytes',1,'maintenanceBytes',1)`;
-  expect((await poll(at(5), stations, history)).outcome).toBe("held");
-  expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(13);
-  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000}'`;
-  expect((await poll(at(7), stations, history)).count).toBeGreaterThan(0);
-  expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(14);
+  const beside = async (databaseBytes: number, adds: CatalogFeed[]) => {
+    const feed = flowFeed(history, SMALL_POLL);
+    const measured = await readMeasured(db.sql, [FLOW]);
+    const now = new Map([[FLOW, feed]]);
+    const ctx = {
+      registry: productionRegistry(),
+      lanes: laneLayout(2048),
+      hourlyDays: 35,
+      capacity: { databaseBytes: Math.ceil(databaseBytes), reserveBytes: 1, maintenanceBytes: 1 },
+    };
+    const before = estimateCapacity([feed], now, measured, ctx);
+    return overCapacity(estimateCapacity([feed, ...adds], now, measured, ctx), before);
+  };
+
+  it("goes on under a limit that holds all of it, and lets a small feed in beside it", async () => {
+    const poll = await start(SMALL_POLL);
+    const sites = stations(20);
+    expect((await poll(at(0), sites, history)).outcome).toBe("changed");
+    const empty = await size();
+    // Room for the whole history and the work of a few small polls, and not for two histories.
+    const fits = empty + 20 * STATION * 1.2 + 5e6;
+    await limit(fits);
+    const small = [testFeed({ id: "lu-small-events" })];
+    expect(await beside(fits, small)).toEqual([]);
+    for (const [n, from, to] of [
+      [2, 0, 0.5],
+      [4, 0.5, 1],
+    ] as const) {
+      await build(from, to);
+      expect(await size()).toBeGreaterThan(empty + to * 20 * STATION * 0.8);
+      expect((await poll(at(n), sites, history)).error).toBeUndefined();
+      expect(await beside(fits, small)).toEqual([]);
+    }
+    // It is the room really left that stops a poll, and gives it back.
+    await limit(await size());
+    expect(await poll(at(6), sites, history)).toMatchObject({ held: { reason: "no_room" } });
+    await limit(fits);
+    expect((await poll(at(8), sites, history)).error).toBeUndefined();
+  }, 60_000);
+
+  it("weighs at a trial what every feed is still to grow by, and not what is there", async () => {
+    const { sql } = db;
+    const poll = await start(SMALL_POLL);
+    const other = { ...flowFeed(history), id: "nl-other-flow" };
+    const feeds = [flowFeed(), other];
+    await syncSources(sql, catalogueSources({ ...testPlan([]).catalog, feeds }));
+    await approveFeed(sql, other);
+    expect((await poll(at(0), stations(10), history)).outcome).toBe("changed");
+    // These stations are the other feed's from now on.
+    await sql`UPDATE conditions.observation_latest SET source_id = ${other.id}`;
+    const empty = await size();
+    // Hours without a row have their tables all the same, which says little at any real size.
+    const { sample, hour } = (await readMeasured(sql, [])).history;
+    const trial = async (n: number, room: number) => {
+      await sql`DELETE FROM conditions.storage_qualification`;
+      await limit(empty + room * STATION);
+      await poll(at(n), stations(5, 100), history);
+      return { ...(await facts())?.qualification };
+    };
+    const { state, overLimit } = await trial(2, 12);
+    expect(state).toBe("over_limit");
+    expect((overLimit!.needs! - empty + sample + hour) / STATION).toBeCloseTo(15, 0);
+    expect(overLimit!.own! / STATION).toBeCloseTo(5, 1);
+    expect((await trial(4, 17)).state).toBe("qualified");
+    // The reserve and the maintenance are shares of a limit that declares neither.
+    const declare = (databaseBytes: number) =>
+      sql`UPDATE conditions.instance_state SET capacity = ${sql.json({ databaseBytes })}`;
+    await sql`DELETE FROM conditions.storage_qualification`;
+    await declare(Math.ceil((empty + 8 * STATION) / 0.85));
+    const { error } = await poll(at(5), stations(5, 100), history);
+    expect(error).toContain("more than the limit of");
+    const { needs } = (await facts())!.qualification!.overLimit!;
+    await declare(needs!);
+    expect((await poll(at(6), stations(5, 100), history)).error).toBeUndefined();
+    // Nothing more is needed once most of it has come, and nothing less.
+    await build(0, 1);
+    expect((await trial(7, 17)).state).toBe("qualified");
+    expect((await trial(8, 12)).state).not.toBe("qualified");
+  }, 60_000);
+
+  it("prices a summary without the room that deleted ones left in the table", async () => {
+    const { sql } = db;
+    const poll = await start();
+    expect((await poll(at(0), stations(20), history)).outcome).toBe("changed");
+    await build(0, 1);
+    const before = await readMeasured(sql, [FLOW]);
+    await sql`DELETE FROM conditions.observation_rollup_hourly WHERE hour_utc < now() - interval '20 hours'`;
+    await sql`VACUUM ANALYZE conditions.observation_rollup_hourly`;
+    const after = await readMeasured(sql, [FLOW]);
+    expect(after.rows.hour! / before.rows.hour!).toBeCloseTo(1, 0);
+  }, 60_000);
 });
