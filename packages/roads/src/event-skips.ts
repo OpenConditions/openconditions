@@ -9,7 +9,7 @@ import {
 import { sourceRecordId } from "@openconditions/model";
 
 /** An event's own id, without the source it is prefixed with. */
-export const localIdOf = (sourceId: string, eventId: string): string =>
+const localIdOf = (sourceId: string, eventId: string): string =>
   eventId.startsWith(`${sourceId}:`) ? eventId.slice(sourceId.length + 1) : eventId;
 
 const storedAs = (sourceId: string, localId: string) =>
