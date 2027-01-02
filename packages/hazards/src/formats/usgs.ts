@@ -95,7 +95,7 @@ function quakeOf(feature: unknown, feedId: string): Quake | RecordSkipReason {
   };
 }
 
-/** What a feature that is no event may be stored under: any of its ids, if it gives one. */
+/** What a feature may be stored under: any of its ids, if it gives one. */
 function storedAs(feed: HazardsReaderFeed, feature: unknown): string[] | undefined {
   const id = isRecord(feature) ? text(feature["id"]) : undefined;
   if (!isRecord(feature) || id === undefined) return undefined;
@@ -103,6 +103,10 @@ function storedAs(feed: HazardsReaderFeed, feature: unknown): string[] | undefin
   const listed = isRecord(properties) ? (text(properties["ids"]) ?? "").split(",") : [];
   return [id, ...listed.filter((other) => other !== "")].map((one) => situationId(feed, one));
 }
+
+const endAll = (feedId: string, ids: readonly string[] = []) => {
+  for (const id of ids) recordEnded(feedId, id);
+};
 
 /** Whether a seismologist reviewed the solution, by the feed's `status`; a deleted event leaves the feed. */
 const REVIEW_STATUS: Readonly<Record<string, boolean>> = { reviewed: true, automatic: false };
@@ -216,7 +220,12 @@ export function parseUsgs(
         inputCount++;
         const quake = quakeOf(feature, feed.id);
         if (typeof quake === "string") {
-          recordUnread(feed.id, quake, storedAs(feed, feature));
+          const ids = storedAs(feed, feature);
+          recordUnread(feed.id, quake, ids);
+          // What is no earthquake ends one that was taken for it, whatever else cannot be read.
+          const { type } =
+            (feature as { properties?: { type?: unknown } } | null)?.properties ?? {};
+          if ((text(type) ?? "earthquake") !== "earthquake") endAll(feed.id, ids);
           continue;
         }
         const held = byId.get(quake.id);
@@ -239,7 +248,10 @@ export function parseUsgs(
       recordUnread(feed.id, "unknown_type", situationId(feed, quake.id));
     } else {
       terminal++;
-      recordEnded(feed.id, situationId(feed, quake.id));
+      endAll(
+        feed.id,
+        quake.ids.map((id) => situationId(feed, id)),
+      );
     }
   }
 

@@ -7,6 +7,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   type RecordSkipReason,
+  recordEnded,
   recordSkipped,
   recordUnread,
 } from "@openconditions/ingest-framework/importer";
@@ -239,6 +240,10 @@ function placeOf(item: Record<string, unknown>): {
   };
 }
 
+/** Whether GDACS says that an event is over. */
+const isOver = (item: Record<string, unknown>): boolean =>
+  str(item["iscurrent"])?.toLowerCase() === "false";
+
 function toDraft(
   item: Record<string, unknown>,
   eventType: string,
@@ -254,7 +259,7 @@ function toDraft(
   if (currency !== undefined && currency !== "true" && currency !== "false") {
     recordSkipped(feed.id, "unknown_value");
   }
-  const current = currency !== "false";
+  const current = !isOver(item);
   const end = gdacsTime(item["todate"]);
   const alert = str(item["alertlevel"]);
   const label = alertLabel(alert);
@@ -377,8 +382,11 @@ export function parseGdacs(
   let inputCount = 0;
   let duplicates = 0;
   let terminal = 0;
-  const skip = (reason: RecordSkipReason, localId?: string) =>
-    recordUnread(feed.id, reason, localId === undefined ? undefined : situationId(feed, localId));
+  const skip = (reason: RecordSkipReason, localId?: string, over = false) => {
+    const stored = localId === undefined ? undefined : situationId(feed, localId);
+    recordUnread(feed.id, reason, stored);
+    if (stored !== undefined && over) recordEnded(feed.id, stored);
+  };
   for (const body of payloads["events"] ?? []) {
     for (const item of itemsOf(channelOf(body, "events"))) {
       inputCount++;
@@ -398,12 +406,13 @@ export function parseGdacs(
         continue;
       }
       seen.add(localId);
+      const over = isOver(item);
       if (LEFT_TO_OTHERS.has(eventType)) {
         terminal++;
         continue;
       }
       if (!Object.hasOwn(TYPES, eventType)) {
-        skip("unknown_type", localId);
+        skip("unknown_type", localId, over);
         continue;
       }
       const rings =
@@ -411,11 +420,11 @@ export function parseGdacs(
       const geometry: Geometry | null =
         rings.length > 0 ? { type: "MultiPolygon", coordinates: rings } : rssPoint(item);
       if (geometry === null) {
-        skip("no_geometry", localId);
+        skip("no_geometry", localId, over);
         continue;
       }
       const draft = toDraft(item, eventType, localId, geometry, feed, ctx.fetchedAt);
-      if (draft === null) skip("malformed", localId);
+      if (draft === null) skip("malformed", localId, over);
       else out.situations.push(draft);
     }
   }

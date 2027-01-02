@@ -134,24 +134,37 @@ export function capOutput(
   // quiet one by the skipped records against `uniqueCount - terminal`.
   let unreadableMessages = undecodedCount;
   let duplicates = 0;
-  /** What the hazards of a message that cannot be read are stored under, when it gives its id. */
-  const keep = (alert: CapAlert) => {
+  /**
+   * Says what a message that cannot be read is stored under, when it gives its id: its own
+   * hazards, and as an update of which nothing can be read those of the messages it continues.
+   * It counts as named only where it says how many hazards these are.
+   */
+  const keep = (alert: CapAlert, lost = true): 0 | 1 => {
     const identifier = capToken(alert.identifier);
-    const infos = Array.isArray(alert.info) ? alert.info.length : 1;
     if (identifier === "" || !reportSkips) return 0;
-    keepStored(
-      feed.id,
-      Array.from({ length: Math.max(1, infos) }, (_, n) =>
-        situationId(feed, hazardLocalId(identifier, n)),
-      ),
-    );
-    return 1;
+    const infos = Array.isArray(alert.info) ? alert.info.length : 1;
+    const own = Array.from({ length: Math.max(1, infos) }, (_, n) => hazardLocalId(identifier, n));
+    const continued = lost ? replacedBy([alert]) : [];
+    const named = Array.isArray(alert.info) && continued.length === 0 ? 1 : 0;
+    const ids = [...own, ...continued].map((id) => situationId(feed, id));
+    keepStored(feed.id, ids, named);
+    return named;
   };
+  /** Whether a message says that what it refers to is over, whatever else of it cannot be read. */
+  const isOver = (alert: CapAlert) =>
+    capToken(alert.status) === "Actual" &&
+    (capToken(alert.msgType) === "Cancel" ||
+      (Array.isArray(alert.info) &&
+        alert.info.length > 0 &&
+        alert.info.every((i) => isRecord(i) && !warns(i))));
+  const ending: CapAlert[] = [];
   let named = 0;
   for (const alert of alerts) {
     if (!readable(alert)) {
       skip("malformed");
-      named += keep(alert);
+      const over = isOver(alert);
+      if (over) ending.push(alert);
+      named += keep(alert, !over);
       unreadableMessages++;
     } else if (unique.has(alert.identifier)) {
       duplicates++;
@@ -175,13 +188,18 @@ export function capOutput(
     if (typeof alert.references === "string")
       for (const ref of capReferences(alert.references)) claim(ref.identifier);
   }
-  // What a message updates or cancels has ended by its word, and is none of those nobody can read.
-  if (reportSkips) for (const id of replacedBy(actual)) recordEnded(feed.id, situationId(feed, id));
+  const cancelled = new Set(replacedBy(ending));
+  /** The messages of which nothing can be read: what they continue is still listed by them. */
+  const lost = new Set<CapAlert>();
   // An update or cancel supersedes what it references whoever it is for.
   const { current, superseded, groupOf } = currentMessages(actual);
   terminal += superseded;
   for (const alert of current) {
-    if (NO_HAZARD.has(capToken(alert.msgType)) || capToken(alert.scope) !== "Public") {
+    if (
+      NO_HAZARD.has(capToken(alert.msgType)) ||
+      capToken(alert.scope) !== "Public" ||
+      cancelled.has(alert.identifier)
+    ) {
       terminal++;
       continue;
     }
@@ -191,6 +209,7 @@ export function capOutput(
       else {
         skip("malformed");
         named += keep(alert);
+        lost.add(alert);
       }
       continue;
     }
@@ -215,12 +234,17 @@ export function capOutput(
     }
     skipped = addSkips(skipped, drafts.skipped);
     // Its other hazards are drafted under the ids they have.
-    if ((drafts.skipped.malformed ?? 0) > 0 && keep(alert) > 0)
-      named += drafts.skipped.malformed ?? 0;
+    const { malformed = 0 } = drafts.skipped;
+    const none = drafts.drafts.length === 0 && !isOver(alert);
+    if (none) lost.add(alert);
+    if (malformed > 0 && keep(alert, none) > 0) named += malformed;
   }
   if (rejectMalformed && (skipped.malformed ?? 0) > 0)
     throw new Error("SMN: unusable CAP hazard refuses the bulletin");
   if (reportSkips) {
+    // What a message updates or cancels has ended by its word, and is none of those nobody can read.
+    for (const id of replacedBy([...actual.filter((alert) => !lost.has(alert)), ...ending]))
+      recordEnded(feed.id, situationId(feed, id));
     countSkipped(feed.id, "malformed", named);
     for (const [reason, count] of Object.entries(skipped) as [SkipReason, number][])
       recordSkipped(feed.id, reason, reason === "malformed" ? count - named : count);

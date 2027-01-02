@@ -192,7 +192,6 @@ const NAMELESS: Readonly<Record<string, string>> = {
   "charging/evroam": "a site's id is its place and its name",
   "charging/oicp": "a row is one charge point of a site that is made of several",
   "charging/csv": "the table tried here makes a site's id of its place",
-  "roads/trafikverket": "the events tried here have their place in more than one form",
   "weather/eccc-swob": "none of its stations ends by being absent",
   "border/cbp-bwt": "a port that gives its number is always read",
 };

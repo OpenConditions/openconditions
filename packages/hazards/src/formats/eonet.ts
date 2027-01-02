@@ -270,6 +270,11 @@ export function parseEonet(
 
   let terminal = 0;
   for (const [id, event] of byId) {
+    const unread = (reason: RecordSkipReason) => {
+      recordUnread(feed.id, reason, situationId(feed, id));
+      // EONET says when an event closed, whatever else of it cannot be read.
+      if (instantMs(event["closed"]) !== undefined) recordEnded(feed.id, situationId(feed, id));
+    };
     const kind = typeOf(event);
     if (kind === "terminal") {
       terminal++;
@@ -277,12 +282,12 @@ export function parseEonet(
       continue;
     }
     if (typeof kind === "string") {
-      recordUnread(feed.id, kind, situationId(feed, id));
+      unread(kind);
       continue;
     }
     const listed = Array.isArray(event["geometry"]) ? event["geometry"] : [];
     if (!listed.some(isRecord)) {
-      recordUnread(feed.id, "no_geometry", situationId(feed, id));
+      unread("no_geometry");
       continue;
     }
     const dated = datedGeometries(event);
@@ -292,7 +297,7 @@ export function parseEonet(
         ? null
         : (pointGeometry(last.geometry) ?? polygonalGeometry(last.geometry));
     if (last === undefined || geometry === null) {
-      recordUnread(feed.id, "malformed", situationId(feed, id));
+      unread("malformed");
       continue;
     }
     out.situations.push(toDraft(event, id, kind.type, dated, geometry, feed, ctx.fetchedAt));
