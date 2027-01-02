@@ -277,6 +277,15 @@ fn positive(value: f64) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
+/// Whether a value of this property can be one.
+fn plausible(property: Property, value: f64) -> bool {
+    match property {
+        Property::Speed => plausible_speed(value).is_some(),
+        Property::Volume => not_negative(value).is_some(),
+        Property::Occupancy => (0.0..=100.0).contains(&value),
+    }
+}
+
 impl<'t> MeasuredData<'t> {
     pub fn new(table: &'t Table, conventions: Conventions) -> MeasuredData<'t> {
         MeasuredData {
@@ -396,14 +405,17 @@ impl<'t> MeasuredData<'t> {
                 .or(value.period_sec);
             let mut add = |property, amount, sample_count| {
                 let spec = spec(value.key, declared, property);
-                self.readings.values.push(Value {
-                    key: value.key,
-                    property: spec.property,
-                    value: amount,
-                    period_sec,
-                    sample_count,
-                });
-                value_specs.push(spec);
+                // The table can call a value something it cannot be.
+                if plausible(spec.property, amount) {
+                    self.readings.values.push(Value {
+                        key: value.key,
+                        property: spec.property,
+                        value: amount,
+                        period_sec,
+                        sample_count,
+                    });
+                    value_specs.push(spec);
+                }
                 period = period.with(period_sec);
                 spec
             };

@@ -136,6 +136,20 @@ describe.skipIf(native === undefined)("the native measured reader", { timeout: 6
     }
   });
 
+  it("publishes no speed of a channel whose flow the site table calls one", async () => {
+    const feed = FEEDS.find(({ id }) => id === "nl-ndw-flow")!;
+    const sites = Buffer.from(
+      fixture("ndw-flow-v3/sites.xml").toString().replaceAll(">trafficFlow<", ">trafficSpeed<"),
+    );
+    const document = fixture("ndw-flow-v3/measurements.xml");
+    const { output } = (await both({ feed, document, sites })) as unknown as {
+      output: { observations: { property: string; result: { value: number } }[] };
+    };
+    const speeds = output.observations.filter(({ property }) => property === "traffic.speed");
+    expect(speeds.length).toBeGreaterThan(0);
+    expect(Math.max(...speeds.map(({ result }) => result.value))).toBeLessThan(250);
+  });
+
   it("places French stations from their Lambert-93 register", async () => {
     const header =
       "code_pme;source;source_2;code_insee_commune;axe;pr_debut;abscisse_debut;pr_fin;abscisse_fin;sens_gestionnaire;sens_cardinal;sens_migratoire;sens_giratoire;longueur;nb_voies;x_deb;y_deb;x_fin;y_fin;code_traficolor";
