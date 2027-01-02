@@ -73,11 +73,6 @@
           ]
         }
       ],
-      "direction": {
-        "value": "unknown",
-        "basis": "text",
-        "text": "N/A"
-      },
       "admin": {
         "country": "CA"
       }
@@ -126,7 +121,7 @@
     "validity": {
       "status": "active",
       "start": "2022-05-11T04:00:00.000Z",
-      "end": "2026-06-30T04:00:00.000Z"
+      "estimatedEnd": "2026-06-30T04:00:00.000Z"
     },
     "effects": [],
     "details": {
@@ -137,7 +132,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "36f7d2a757d33103cb95f9d893e2874d791dc862d6c78aa9f12345a3571c57ff"
+    "contentHash": "2e87cc361ebab12e2ea2ecd6b3c10bbd58ecc01e476909bb0755f5b39ff5d39a"
   },
   {
     "id": "oc:situation:ca-on-511-events:101",

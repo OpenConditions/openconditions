@@ -1,8 +1,11 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { slotOf } from "../domains.js";
+import { wholeOf } from "../pipeline/completeness.js";
 import { publishFeatures, writeModel } from "../pipeline/publish.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { pollOf, runSource } from "./helpers/authority.js";
 import { prepareTaipeiApp, taipeiFeed, taipeiFixture } from "./taipei-fixtures.js";
 
 let db: TestDatabase;
@@ -153,21 +156,17 @@ it.each([
     const before =
       await db.sql`SELECT id FROM conditions.feature WHERE source_id=${base.id} AND tombstoned_at IS NULL ORDER BY id`;
     expect(before).toHaveLength(5);
+    const publication = {
+      featuresComplete: parserComplete,
+      offersComplete: false,
+      statesComplete: false,
+    };
+    const said = { featuresComplete, publication };
     await publishFeatures(db.sql, base, {
-      output: {
-        features: [],
-        observations: [],
-        offers: [],
-        publication: {
-          featuresComplete: parserComplete,
-          offersComplete: false,
-          statesComplete: false,
-        },
-      },
-      featuresComplete,
-      statesComplete: true,
+      output: { features: [], observations: [], offers: [], publication },
+      whole: wholeOf(slotOf(base), said, { feed: base, statesComplete: true }),
       rejected: 0,
-      poll: { id: 100000, at: now },
+      poll: await pollOf(db.sql, base, now),
       durationMs: 0,
       now,
       model: writeModel(),

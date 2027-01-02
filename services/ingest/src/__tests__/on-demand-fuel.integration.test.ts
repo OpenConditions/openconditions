@@ -36,6 +36,9 @@ const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
         ? "overpass-fuel.json"
         : undefined;
   if (name === undefined) return new Response("unknown upstream", { status: 404 });
+  // The recorded answer is about one cell; OpenStreetMap has nothing in any other.
+  if (host === "overpass-api.de" && !String(init?.body).includes("(52.5,13.4,52.6,13.5)"))
+    return Response.json({ elements: [] });
   return new Response(readFileSync(join(FIXTURES, name)), {
     headers: { "content-type": "application/json" },
   });
@@ -46,7 +49,7 @@ const api = useOnDemandApi({
   token: TOKEN,
   fetch: upstream,
   feeds: [repoFeed("de-tankerkoenig-fuel"), repoFeed("osm-fuel")],
-  env: { DE_TANKERKOENIG_FUEL_API_KEY: "tk-test-key" },
+  credentials: { "de-tankerkoenig-fuel.api_key": "tk-test-key" },
 });
 const read = (operator: boolean) =>
   api.get<Rec & { records: Rec[]; latest: Record<string, Rec[]>; coverage: Rec }>(READ, operator);
@@ -134,8 +137,8 @@ describe("on-demand fuel read-through", () => {
     expect(operator["coverage"]).toEqual({
       partial: true,
       sources: [
-        { id: "de-tankerkoenig-fuel", complete: false, reason: "limited" },
-        { id: "osm-fuel", complete: true },
+        { id: "de-tankerkoenig-fuel", complete: false, reason: "limited", action: "wait" },
+        { id: "osm-fuel", complete: true, empty: true },
       ],
     });
   });

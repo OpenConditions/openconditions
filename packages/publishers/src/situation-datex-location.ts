@@ -59,12 +59,14 @@ const CODED_DIRECTION = ["positive", "negative"] as const;
  * named table edition, with the direction along the table's axis an Alert-C
  * reference must state (its own, else the place's Alert-C direction), and,
  * by method 4, the whole metres each lies from its location. An extent, a
- * second location on a point or none on a line say what the reference cannot.
+ * second location on a point or none on a line say what the reference cannot,
+ * and so does a place of several directions, of which it would state one.
  */
 function alertCOf(location: DatexRec, linear: boolean): DatexRec | undefined {
   const tmc = location["tmc"] as AlertC | undefined;
   if (tmc?.version === undefined || tmc["extent"] !== undefined) return undefined;
   const place = location["direction"] as DirectionRef | undefined;
+  if (place?.basis === "alert_c" && place.value === "unknown") return undefined;
   const coded =
     typeof tmc["direction"] === "number"
       ? CODED_DIRECTION[tmc["direction"]]
@@ -108,20 +110,35 @@ export function datexStatesTablePlace(location: DatexRec | undefined): boolean {
   return location?.["geometryOrigin"] === "tmc_table" && alertCOf(location, false) !== undefined;
 }
 
+const isLine = (location: DatexRec) =>
+  (location["geometry"] as { type?: string } | undefined)?.type === "LineString";
+
 /**
- * Whether the DATEX location of a place states its direction: a point's
- * bearing, or the direction of its Alert-C point.
+ * The Alert-C point of a line without a linear reference, written after the
+ * line as the publishers who place a line by a point code write them. The
+ * itinerary that holds both is no location of its own, so it has no external
+ * codes.
+ */
+function alertCPointOnLine(location: DatexRec): DatexRec | undefined {
+  const external = (location["external"] as unknown[] | undefined) ?? [];
+  return isLine(location) && external.length === 0 && alertCOf(location, true) === undefined
+    ? alertCOf(location, false)
+    : undefined;
+}
+
+/**
+ * Whether the DATEX location of a place states its direction: that of its
+ * Alert-C reference, or a point's bearing.
  */
 export function statesDirection(location: DatexRec): boolean {
-  const geometry = location["geometry"] as { type?: string } | undefined;
-  if (geometry?.type === "LineString") return false;
   const direction = location["direction"] as DirectionRef | undefined;
-  return (
-    (direction?.basis === "alert_c" && alertCOf(location, false) !== undefined) ||
-    (direction?.basis === "bearing" &&
-      direction.bearingDeg !== undefined &&
-      representativePoint(geometry) !== null)
-  );
+  const line = isLine(location);
+  return direction?.basis === "alert_c"
+    ? (alertCOf(location, line) ?? alertCPointOnLine(location)) !== undefined
+    : direction?.basis === "bearing" &&
+        direction.bearingDeg !== undefined &&
+        !line &&
+        representativePoint(location["geometry"]) !== null;
 }
 
 /**
@@ -194,7 +211,6 @@ export function buildLocation(
   if (Object.keys(supplementary).length > 0) {
     loc["loc:supplementaryPositionalDescription"] = supplementary;
   }
-  let bearing = false;
   if (line) {
     loc["loc:gmlLineString"] = { "loc:posList": posList(line) };
   } else if (!(alertC && location["geometryOrigin"] === "tmc_table")) {
@@ -222,18 +238,13 @@ export function buildLocation(
           "DATEX states a bearing in whole degrees from 0 to 359; it is rounded.",
           effect,
         );
-      bearing = bearingDeg !== undefined;
       loc["loc:pointByCoordinates"] = {
         ...(bearingDeg !== undefined ? { "loc:bearing": bearingDeg } : {}),
         "loc:pointCoordinates": { "loc:latitude": pt[1], "loc:longitude": pt[0] },
       };
     }
   }
-  // A line whose Alert-C reference is a point: the line, then the point, as
-  // the publishers who place a line by a point code write them. The
-  // itinerary is no location of its own, so it holds no external codes.
-  const pointOnLine =
-    line && !alertC && external.length === 0 ? alertCOf(location, false) : undefined;
+  const pointOnLine = alertCPointOnLine(location);
   let reference: DatexRec = loc;
   if (alertC) loc[line ? "loc:alertCLinear" : "loc:alertCPoint"] = alertC;
   else if (pointOnLine)
@@ -256,7 +267,7 @@ export function buildLocation(
       "An Alert-C reference needs its table edition, a direction along the table's axis, a second location on a line and none on a point, whole-metre offsets for method 4, and no extent.",
       effect,
     );
-  if (direction !== undefined && !bearing && !(alertC && direction.basis === "alert_c" && !line))
+  if (direction !== undefined && !statesDirection(location))
     diagnostics.emit(
       "direction_not_exported",
       "field",

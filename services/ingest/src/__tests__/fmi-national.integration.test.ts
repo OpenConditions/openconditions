@@ -3,6 +3,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
   retentionClasses,
+  syncEventPublication,
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase } from "@openconditions/test-database";
@@ -10,9 +11,10 @@ import Fastify from "fastify";
 import { expect, test } from "vitest";
 import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 const fixture = (n: string) =>
   readFileSync(
@@ -35,7 +37,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     ).url,
   };
   const db = await createTestDatabase();
-  let child = createParseProcess({ minBytes: 0 });
+  let child = testImporters();
   const app = Fastify();
   let clock = "2026-11-09T16:40:18.421Z";
   let mode = "cold";
@@ -45,7 +47,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     runSource(feed, {
       sql: db.sql,
       roles,
-      parseProcess: child,
+      importers: child,
       now: () => clock,
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
       model: { registry, instanceId: "test.local" },
@@ -92,7 +94,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
       now: new Date(clock),
     });
     await syncSources(db.sql, [feed]);
-    await db.sql`INSERT INTO conditions.federation_subscription (id,peer_id,filter,delivery_mode,created_at,updated_at) VALUES ('fmi-all','peer-fmi',${db.sql.json({ properties: ["weather.air_temperature", "weather.dew_point", "weather.humidity", "weather.visibility", "weather.wind_speed", "weather.wind_direction", "weather.wind_gust"] })},'pull',now(),now())`;
+    await syncEventPublication(db.sql, ["feature"]);
     registerApiRoutes(app, db.sql, { registry, now: () => new Date(clock) });
     await app.ready();
     expect((await run()).error).toBeUndefined();
@@ -116,12 +118,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     );
     const journal =
       await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE snapshot #>> '{provenance,sourceId}'=${feed.id}`;
-    expect(journal[0]?.n).toBe(1301);
-    const snapshots =
-      await db.sql`SELECT snapshot FROM conditions.federation_outbox WHERE record_class='observation'`;
-    expect(snapshots.map((r) => r.snapshot).sort((a, b) => a.id.localeCompare(b.id))).toEqual(
-      [...readings].sort((a, b) => a.id.localeCompare(b.id)),
-    );
+    expect(journal[0]?.n).toBe(193);
     const expiry = readings.map((o) => [o.id, o.freshness.expiresAt]);
     mode = "304";
     clock = "2026-11-09T16:51:00Z";
@@ -145,7 +142,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     expect((await run()).error).toBeDefined();
     expect(JSON.stringify(roles)).toBe(accepted);
     await child.close();
-    child = createParseProcess({ minBytes: 0 });
+    child = testImporters();
     mode = "identical";
     clock = "2026-11-09T17:24:00Z";
     expect((await run()).error).toBeUndefined();

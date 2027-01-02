@@ -28,7 +28,7 @@ function addDays(date: string, n: number): string {
 }
 
 /** A DATEX date-time as epoch milliseconds; one without a zone designator is local. */
-function instantOf(value: string | undefined, timeZone: string): number | undefined | null {
+export function instantOf(value: string | undefined, timeZone: string): number | undefined | null {
   if (value === undefined) return undefined;
   if (/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
     const ms = Date.parse(value);

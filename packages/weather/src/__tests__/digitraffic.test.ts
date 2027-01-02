@@ -8,12 +8,12 @@ import {
 } from "@openconditions/ingest-framework";
 import { sealRecord } from "@openconditions/model";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { weatherDomain } from "../domain.js";
 import {
   DIGITRAFFIC_SENSOR_BY_ID,
   DIGITRAFFIC_SENSORS,
   DIGITRAFFIC_UNREAD_SENSORS,
 } from "../formats/digitraffic-sensors.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { sealFailures, weatherRegistry } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -21,7 +21,7 @@ import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 const FETCHED = "2026-10-14T23:25:19Z";
 
 const feed = () => catalogFeed("fi-digitraffic-weather");
-const format = weatherDomain.formats["digitraffic-weather"]!;
+const format = weatherReaders["digitraffic-weather"]!;
 
 /** The capture: 8003's details answer stands for one that failed, and the list leaves out 1002. */
 const payloads = (): FeedPayloads => ({
@@ -103,6 +103,31 @@ describe("digitraffic-weather", () => {
       admin: { subdivision: "FI-13" },
     });
     expect(drainSkipped(feed().id)).toEqual({ no_geometry: 1 });
+  });
+
+  test("a station without a place stays listed, unless it is gone for good", () => {
+    const list = JSON.parse(payloads()["sites"]![0]!.toString("utf8"));
+    const [first, second] = list.features;
+    for (const { properties } of [first, second]) properties.collectionStatus = "GATHERING";
+    for (const one of [first, second]) one.geometry = null;
+    second.properties.collectionStatus = "REMOVED_PERMANENTLY";
+    const { unread } = parse({ ...payloads(), sites: [Buffer.from(JSON.stringify(list))] });
+    expect(unread?.ids).toContain(featureId(first.properties.id));
+    expect(unread?.ids).not.toContain(featureId(second.properties.id));
+    expect(unread?.settled).toEqual([featureId(second.properties.id)]);
+  });
+
+  test("a station that is gone by one of two entries stands for the other, if that has no place", () => {
+    const list = JSON.parse(payloads()["sites"]![0]!.toString("utf8"));
+    const [first] = list.features;
+    first.properties.collectionStatus = "GATHERING";
+    first.geometry = null;
+    const gone = structuredClone(first);
+    gone.properties.collectionStatus = "REMOVED_PERMANENTLY";
+    list.features.push(gone);
+    const { unread } = parse({ ...payloads(), sites: [Buffer.from(JSON.stringify(list))] });
+    expect(unread?.ids).toContain(featureId(first.properties.id));
+    expect(unread?.settled).toEqual([]);
   });
 
   test("a station off the road network has no road; an unknown region is counted", () => {
@@ -438,6 +463,17 @@ describe("digitraffic-weather", () => {
     const out = parse();
     expect(out.observations.length).toBeGreaterThan(50);
     expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
+  });
+
+  test("a station only its values describe is missing, and not gone, where they do not read", () => {
+    const answers = { ...payloads(), details: [] };
+    const whole = parse(answers);
+    const out = parse({ ...answers, status: [Buffer.from("<html>Service unavailable</html>")] });
+    expect(out.features.length).toBeLessThan(whole.features.length);
+    // The list still has it, so what is stored of it stands.
+    const read = new Set(out.features.map((f) => f["id"]));
+    const missing = whole.features.map((f) => f["id"]).filter((id) => !read.has(id));
+    expect(out.unread?.ids).toEqual(expect.arrayContaining(missing));
   });
 
   test("the status-only parse writes the full parse's readings through its index", () => {

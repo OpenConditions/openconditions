@@ -36,14 +36,20 @@ function sitesWith(edit: (items: Record<string, unknown>[]) => Record<string, un
 }
 
 describe("parkapi-v3", () => {
-  test("ParkAPI v3: a Toll Collect site is truck parking with live counts", () => {
-    const out = both();
+  /** The capture's lorry park as one of Esslingen's, which names no licence of its own. */
+  const lorryPark = (item: Record<string, unknown>) => ({ ...item, source_id: 61 });
+
+  test("ParkAPI v3: a site for lorries is truck parking with live counts", () => {
+    const out = parse(
+      sitesWith((items) => [lorryPark(items[0]!)]),
+      fixture("parkapi-v3-sources.json"),
+    );
     const aachen = site(out, "50294");
     expect(aachen).toMatchObject({
       type: "truck_parking",
       name: [{ lang: "de", text: "Aachener Land Süd" }],
       externalIds: [
-        { scheme: "provider", id: "50294", authority: "de-bw-mobidata-parking/toll_collect" },
+        { scheme: "provider", id: "50294", authority: "de-bw-mobidata-parking/esslingen" },
       ],
       components: [
         {
@@ -92,12 +98,88 @@ describe("parkapi-v3", () => {
     });
   });
 
+  test("ParkAPI v3: of the sources MobiData BW lists, Toll Collect alone is left out", () => {
+    const sources = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8")).items as {
+      id: number;
+      uid: string;
+    }[];
+    expect(sources).toHaveLength(71);
+    const id = mobidataFeed().id;
+    drainSkipped(id);
+    const out = parse(
+      sitesWith((items) =>
+        sources.map((source) => ({ ...items[3], ...source, source_id: source.id })),
+      ),
+      fixture("parkapi-v3-sources.json"),
+    );
+    const kept = new Set(out.features.map((f) => f["id"]));
+    expect(
+      sources.filter((s) => !kept.has(`oc:feature:${id}:${s.id}`)).map(({ uid }) => uid),
+    ).toEqual(["toll_collect"]);
+    expect(drainSkipped(id)).toEqual({ unlicensed: 1 });
+    expect(out.unlicensed?.sources).toEqual([
+      {
+        source: "Toll Collect: Truck Parking",
+        license: "Nutzungsbedingungen der Toll Collect GmbH",
+      },
+    ]);
+    // Its captured lorry park, and the live count with it.
+    expect(site(both(), "50294")).toBeUndefined();
+    expect(JSON.stringify(both().observations)).not.toContain("50294");
+  });
+
+  test("ParkAPI v3: a site that names no source of the list is left out, as one not in it", () => {
+    const { id } = mobidataFeed();
+    const unlisted: Record<string, unknown>[] = [
+      { source_id: undefined, source_uid: undefined },
+      { source_id: null },
+      { source_id: "12" },
+      { source_id: 4_711 },
+      { source_id: undefined, source_uid: "gone" },
+    ];
+    for (const named of unlisted) {
+      drainSkipped(id);
+      const out = parse(
+        sitesWith((items) => [{ ...items[3], id: 1, ...named }, items[3]!]),
+        fixture("parkapi-v3-sources.json"),
+      );
+      expect(site(out, "1"), JSON.stringify(named)).toBeUndefined();
+      expect(out.features, JSON.stringify(named)).toHaveLength(1);
+      expect(drainSkipped(id)).toEqual({ unlicensed: 1 });
+      expect(out.unlicensed?.sources).toMatchObject([{ license: "not in the source list" }]);
+      // What is stored of it stays until a later list may name it.
+      expect(out.publication?.stated?.unlicensed).toEqual([`oc:feature:${id}:1`]);
+    }
+  });
+
+  test("ParkAPI v3: a source listed without the field for its licence has one nobody knows", () => {
+    const { id } = mobidataFeed();
+    const doc = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8"));
+    const karlsruhe = doc.items.find((s: { uid: string }) => s.uid === "karlsruhe");
+    const given = (attribution_license: unknown) => {
+      Object.assign(karlsruhe, { attribution_license, attribution_url: null });
+      drainSkipped(id);
+      const out = parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
+      drainSkipped(id);
+      return out;
+    };
+    // Naming none is an answer: the bundle's licence holds.
+    for (const none of [null, ""]) expect(site(given(none), "19780")).toBeDefined();
+    for (const unread of [undefined, { id: "cc-by/4.0" }]) {
+      const out = given(unread);
+      expect(site(out, "19780")).toBeUndefined();
+      expect(out.publication?.stated?.unlicensed).toContain(`oc:feature:${id}:19780`);
+      expect(out.unlicensed?.sources).toContainEqual({ source: "Stadt Karlsruhe: PKW-Parkplätze" });
+    }
+  });
+
   test.each(["CC BY 4.0", "ODbL-1.0"])(
     "captures %s upstream on every live reading and enforces public admission",
     (license) => {
       const doc = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8"));
       for (const source of doc.items)
-        if (source.uid === "karlsruhe") source.attribution_license = license;
+        if (source.uid === "karlsruhe")
+          Object.assign(source, { attribution_license: license, attribution_url: null });
       const out = parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
       const feature = site(out, "19780")!;
       const selected = out.observations.filter(
@@ -113,19 +195,50 @@ describe("parkapi-v3", () => {
     },
   );
 
-  test("ParkAPI v3: a licence text longer than the model holds is left out and counted", () => {
+  test("ParkAPI v3: a source under a licence that does not let its sites pass on gives none", () => {
     drainSkipped(mobidataFeed().id);
     const doc = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8"));
-    for (const source of doc.items)
-      if (source.uid === "karlsruhe") source.attribution_license = "x".repeat(1001);
-    const out = parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
-    expect(site(out, "19780")?.["provenance"]).toMatchObject({
-      upstream: [{ publisher: expect.any(String) }],
+    const karlsruhe = doc.items.find((s: { uid: string }) => s.uid === "karlsruhe");
+    const given = (attribution_license: string, attribution_url: string | null) => {
+      Object.assign(karlsruhe, { attribution_license, attribution_url });
+      return parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
+    };
+    const out = given("CC BY-NC 4.0", "https://creativecommons.org/licenses/by-nc/4.0/");
+    expect(site(out, "19780")).toBeUndefined();
+    // Its other sources name none, and are under the licence of the bundle.
+    expect(out.features.length).toBeGreaterThan(0);
+    expect(JSON.stringify(out.observations)).not.toContain("19780");
+    // Once for each of the source's two sites, beside Toll Collect's.
+    expect(drainSkipped(mobidataFeed().id)).toEqual({ unlicensed: 3 });
+    // The licence is known to withhold them: what is stored of them ends now.
+    expect(out.publication?.stated?.unlicensed).toEqual([
+      "oc:feature:de-bw-mobidata-parking:50294",
+    ]);
+    // Words nobody knows beside the page of a licence that does.
+    const paged = given("Offene Daten", "https://creativecommons.org/licenses/by/4.0/deed.de");
+    expect(site(paged, "19780")?.["provenance"]).toMatchObject({
+      upstream: [{ license: "CC-BY-4.0" }],
     });
-    const provenance = site(out, "19780")?.["provenance"] as { upstream: object[] } | undefined;
-    expect(provenance?.upstream[0]).not.toHaveProperty("license");
-    // Once for each of the source's two sites.
-    expect(drainSkipped(mobidataFeed().id)).toEqual({ unknown_value: 2 });
+    // Words nobody knows, and no page that settles them: what is stored stays a while.
+    const unread = given("Offene Daten", "https://example.org/offene-daten");
+    expect(site(unread, "19780")).toBeUndefined();
+    expect(unread.publication).toEqual({
+      featuresComplete: true,
+      offersComplete: true,
+      statesComplete: true,
+      stated: {
+        idPrefixes: ["oc:feature:de-bw-mobidata-parking:"],
+        unlicensed: [50294, 19776, 19780].map((id) => `oc:feature:de-bw-mobidata-parking:${id}`),
+        graceSec: 14 * 86_400,
+      },
+    });
+    expect(unread.unlicensed?.sources).toEqual([
+      { source: "Stadt Karlsruhe: PKW-Parkplätze", license: "Offene Daten" },
+      {
+        source: "Toll Collect: Truck Parking",
+        license: "Nutzungsbedingungen der Toll Collect GmbH",
+      },
+    ]);
   });
 
   test("ParkAPI v3: a publisher name too long for a licensing record leaves it out, not the poll", () => {
@@ -139,7 +252,7 @@ describe("parkapi-v3", () => {
     const out = parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
     const provenance = site(out, "19780")?.["provenance"] as { upstream: object[] } | undefined;
     expect(provenance?.upstream[0]).not.toHaveProperty("licensing");
-    expect(drainSkipped(mobidataFeed().id)).toEqual({ unknown_value: 2 });
+    expect(drainSkipped(mobidataFeed().id)).toEqual({ unknown_value: 2, unlicensed: 1 });
   });
 
   test("ParkAPI v3: a source without a contributor is credited by its name and licence text", () => {
@@ -238,10 +351,10 @@ describe("parkapi-v3", () => {
   test("ParkAPI v3: a site restricted to lorries as a whole is a lorry park, whatever its source", () => {
     const out = parse(
       sitesWith((items) => [
-        // Esslingen restricts a car site to lorries the way Toll Collect does.
+        // A car site restricted to lorries, as Esslingen has one.
         { ...items[1], id: 1, capacity: 12, restrictions: [{ type: "TRUCK" }] },
-        // A Toll Collect site without the restriction is no lorry park.
-        { ...items[0], id: 2, restrictions: [] },
+        // A site without the restriction is no lorry park.
+        { ...lorryPark(items[0]!), id: 2, restrictions: [] },
       ]),
       fixture("parkapi-v3-sources.json"),
     );
@@ -253,20 +366,55 @@ describe("parkapi-v3", () => {
     });
     expect(site(out, "2")).toMatchObject({
       type: "off_street",
-      externalIds: [{ authority: "de-bw-mobidata-parking/toll_collect" }],
+      externalIds: [{ authority: "de-bw-mobidata-parking/esslingen" }],
     });
     expect(site(out, "2")?.["components"]).toBeUndefined();
   });
 
-  test("ParkAPI v3: a poll without the source list is refused", () => {
-    // Without it every site would go uncredited under the bare feed authority.
-    expect(() =>
-      parseParkApiV3(
-        mobidataFeed(),
-        { main: [fixture("parkapi-v3-sites.json")] },
+  test("ParkAPI v3: without any list of sources nothing is published, for they have licences of their own", () => {
+    const main = fixture("parkapi-v3-sites.json");
+    expect(() => parse(main)).toThrow("without the list of their sources");
+    const empty = Buffer.from(JSON.stringify({ items: [], total_count: 0 }));
+    expect(() => parse(main, empty)).toThrow("without the list of their sources");
+  });
+
+  test("ParkAPI v3: a record of a source that is not in the list is left out until the list names it", () => {
+    const feed = mobidataFeed();
+    const { items } = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8")) as {
+      items: { uid: string }[];
+    };
+    const listing = (sources: object[]) => {
+      drainSkipped(feed.id);
+      return parseParkApiV3(
+        feed,
+        {
+          main: [
+            sitesWith(([, karstadt, , kirchheim]) => [
+              karstadt!,
+              { ...kirchheim, source_uid: "vrs_kirchheim", source_id: undefined },
+            ]),
+          ],
+          sources: [Buffer.from(JSON.stringify(sources))],
+          spots: [spotsWith(([, mannheim]) => [{ ...mannheim, source_id: 12 }])],
+        },
         parseContext(FETCHED),
-      ),
-    ).toThrow(/sources/);
+      );
+    };
+    const out = listing(items.filter(({ uid }) => !["karlsruhe", "vrs_kirchheim"].includes(uid)));
+    expect([...out.features, ...out.observations]).toEqual([]);
+    expect(drainSkipped(feed.id)).toEqual({ unlicensed: 3 });
+    const sites = ["spot/762", "19776", "16590"].map((id) => `oc:feature:${feed.id}:${id}`);
+    expect(out.unlicensed).toEqual({
+      sources: [
+        { source: "source 12", license: "not in the source list" },
+        { source: "vrs_kirchheim", license: "not in the source list" },
+      ],
+      sites,
+    });
+    // What is stored of them may stay: the next list may name them again.
+    expect(out.publication?.stated?.unlicensed).toEqual(sites);
+    expect(listing(items).features).toHaveLength(3);
+    expect(drainSkipped(feed.id)).toEqual({});
   });
 
   test("ParkAPI v3: only car sites and sites without a purpose are kept", () => {
@@ -463,7 +611,7 @@ describe("parkapi-v3", () => {
     const out = parse(
       sitesWith((items) => [
         { ...items[2], id: 1 },
-        { ...items[0], id: 2 },
+        { ...items[4], id: 2 },
       ]),
       fixture("parkapi-v3-sources.json"),
     );
@@ -606,7 +754,7 @@ describe("parkapi-v3", () => {
     });
     // No bay stands alone.
     expect(out.features.filter((f) => String(f["id"]).includes(":spot/"))).toEqual([]);
-    expect(drainSkipped(mobidataFeed().id)).toEqual({});
+    expect(drainSkipped(mobidataFeed().id)).toEqual({ unlicensed: 1 });
   });
 
   test("ParkAPI v3: interleaved bays keep their order per site and repeated IDs keep both readings", () => {
@@ -659,6 +807,7 @@ describe("parkapi-v3", () => {
       no_geometry: 1,
       malformed: 1,
       unknown_value: 1,
+      unlicensed: 1,
     });
   });
 });

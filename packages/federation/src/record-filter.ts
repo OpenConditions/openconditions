@@ -1,27 +1,17 @@
 /**
- * Federation of model records: the snapshot the outbox may carry, and the
- * subscriber filter applied at source to every page of records before it
- * leaves the instance. Federation is always public scope: only records whose
- * licence is public leave, whatever the subscriber asks. Crowd records pass
- * once corroborated by default, and a delete tombstone always passes,
- * because a retraction must reach every subscriber that might still hold
- * the record.
+ * The filter of an outbox read, applied at source to every page before it
+ * leaves the instance. The outbox is public: only records whose licence is
+ * public leave, whatever the reader asks. Crowd records pass once corroborated
+ * by default, and identifying ends require a prior match. An erasure names a
+ * place and no record.
  */
-import {
-  type EgressRecord,
-  publicRecords,
-  withoutReporter,
-} from "@openconditions/ingest-framework";
-import { contentHash, federationEligible, type RecordClass } from "@openconditions/model";
+import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
+import type { RecordClass } from "@openconditions/model";
+import type { PriorSelectionFacts } from "@openconditions/storage";
 import type { Geometry } from "geojson";
 import { intersectsBbox } from "./bbox.js";
+import { DEFAULT_MIN_EVIDENCE_TIER, EVIDENCE_TIERS } from "./contract/selection.js";
 import type { OutboxOperation } from "./outbox.js";
-
-/** The evidence tiers a subscriber can ask for, weakest first. */
-export const EVIDENCE_TIERS = ["self_reported", "corroborated", "externally_resolved"] as const;
-
-/** Crowd records reach a subscriber once corroborated, unless it asks for less. */
-export const DEFAULT_MIN_EVIDENCE_TIER = "corroborated";
 
 /** The parts of a stored model record federation reads. */
 export interface FederatedRecord extends EgressRecord {
@@ -30,7 +20,6 @@ export interface FederatedRecord extends EgressRecord {
   revision?: number;
   kind: string;
   domain: string;
-  property?: string;
   location: { geometry: unknown };
   provenance: EgressRecord["provenance"] & {
     origin: string;
@@ -41,24 +30,30 @@ export interface FederatedRecord extends EgressRecord {
   };
   freshness: { fetchedAt: string };
   evidence?: { state: string };
-  phenomenonTime?: { instant: string } | { start: string; end: string };
   extras?: Record<string, unknown>;
 }
 
-/** One outbox entry of a model record; the journal's columns say what it is without reading it. */
-export interface RecordOutboxEntry<R extends FederatedRecord = FederatedRecord> {
+/** One outbox entry; the journal's columns say what it is without reading its record. */
+export interface OutboxEntry<R extends FederatedRecord = FederatedRecord> {
   seq: number;
   txid: string;
+  sourceId: string;
+  /** The history its version belongs to; empty for a source no history is kept of any more. */
+  sourceEpoch: string;
+  /** Its place among the changes of its source: the version, and its order in it. */
+  version: number;
+  ordinal: number;
   operation: OutboxOperation;
   recordClass: RecordClass;
-  recordId: string;
-  canonicalId: string | null;
-  kind: string;
-  domain: string;
-  /** Observations: the property; `kind` is then "observation". */
-  property?: string;
+  /** Where the record stands among its source's rows of the class. */
+  position: number;
   createdAt: string;
-  /** The point-in-time record; absent on delete entries. */
+  /** Which record it was; an erasure says its place alone. */
+  recordId?: string;
+  canonicalId?: string | null;
+  kind?: string;
+  domain?: string;
+  /** The point-in-time record; only present on creates and updates. */
   record?: R;
   tombstone?: true;
   reason?: string;
@@ -66,51 +61,21 @@ export interface RecordOutboxEntry<R extends FederatedRecord = FederatedRecord> 
   revision?: number;
 }
 
-/**
- * One outbox entry saying that this instance polled a source successfully
- * (`polledAt`): the peer's unchanged readings of the source still hold. Only
- * a subscriber that asks for them (`sourceLiveness`) is served these.
- */
-export interface SourceLivenessEntry {
-  seq: number;
-  txid: string;
-  operation: "liveness";
-  sourceId: string;
-  /** The source's domain. */
-  domain: string;
-  polledAt: string;
-  /** How often this instance polls the source, in seconds. */
-  cadenceSec?: number;
-  createdAt: string;
-}
-
-/** One entry of an outbox page. */
-export type OutboxEntry<R extends FederatedRecord = FederatedRecord> =
-  RecordOutboxEntry<R> | SourceLivenessEntry;
-
 export interface RecordFilter {
   /** [west, south, east, north]; kept when the geometry's bbox intersects. */
   bbox?: [number, number, number, number];
+  /** Situations, features and offers: a reading has no entry. */
   classes?: RecordClass[];
-  /** Kinds of features, situations and offers; with `properties`, what a subscriber names is all it gets. */
   kinds?: string[];
   domains?: string[];
-  /** Properties of observations. */
-  properties?: string[];
   privacyClasses?: string[];
   /**
    * Weakest crowd evidence to pass (default "corroborated"); feed records are
-   * never gated by it, and neither is a negated or expired crowd record.
+   * never gated by it. A withdrawal needs a match before the change.
    */
   minEvidenceTier?: string;
-  /** Drop records last stated (a reading: stated or journalled) more than this many seconds ago. */
+  /** Drop records last stated more than this many seconds ago. */
   maxAgeSec?: number;
-  /**
-   * Also serve the liveness of the sources whose readings the filter admits
-   * (of its domains, when it names them). An instance that predates these
-   * entries ignores the field, and its subscribers never ask for it.
-   */
-  sourceLiveness?: boolean;
 }
 
 /** Every key of {@link RecordFilter}, so a key added there must be added here too. */
@@ -119,87 +84,64 @@ const RECORD_FILTER_KEY_SET: Record<keyof RecordFilter, true> = {
   classes: true,
   kinds: true,
   domains: true,
-  properties: true,
   privacyClasses: true,
   minEvidenceTier: true,
   maxAgeSec: true,
-  sourceLiveness: true,
 };
 
 /**
- * The filter keys this build knows: the keys a subscription's filter may
- * hold, the filter parameters of an outbox or backfill query, and what the
- * actor document advertises as `subscriptionFilters`. Anything else is
- * refused rather than ignored, since ignoring it would send a subscriber more
- * than it asked for.
+ * The filter keys this build knows: the filter parameters of an outbox query,
+ * which the actor document advertises as `outboxFilters`. Anything else is
+ * refused rather than ignored, since ignoring it would send a reader more than
+ * it asked for.
  */
 export const RECORD_FILTER_KEYS = Object.freeze(
   Object.keys(RECORD_FILTER_KEY_SET) as (keyof RecordFilter)[],
 );
 
-/**
- * Crowd states that withdraw a report. They have no tier rank, yet must pass
- * the tier gate: the filter cannot know whether the subscriber holds the
- * corroborated copy, and a subscriber that does would otherwise keep showing
- * it until the origin's delete arrives. A withdrawn report claims nothing a
- * subscriber could act on, so passing it to one that never held it is harmless.
- */
-const WITHDRAWN_STATES = new Set(["negated", "expired"]);
-
 const TIER_RANK = new Map<string, number>(EVIDENCE_TIERS.map((tier, rank) => [tier, rank]));
 const DEFAULT_MIN_EVIDENCE_RANK = EVIDENCE_TIERS.indexOf(DEFAULT_MIN_EVIDENCE_TIER);
 
-/**
- * What the outbox carries of a record, or undefined for a record that never
- * leaves the instance: an on-demand answer or a fused row. The reporter is
- * stripped, and the source's allow-listed extras ride along only when the
- * source opted in to federating them.
- */
-export function federatedSnapshot<T extends FederatedRecord>(
-  record: T,
-  opts: { federateExtras: boolean },
-): T | undefined {
-  if (!federationEligible(record)) return undefined;
-  let stripped = withoutReporter(record);
-  if (!opts.federateExtras && stripped.extras !== undefined) {
-    const { extras: _extras, ...rest } = stripped;
-    stripped = rest as T;
-  }
-  return stripped !== record && stripped.contentHash !== undefined
-    ? ({
-        ...stripped,
-        contentHash: contentHash(stripped as unknown as Record<string, unknown>),
-      } as T)
-    : stripped;
+/** When a record was last stated: by its publisher, or else fetched. */
+function statedAt(record: FederatedRecord): number {
+  return Date.parse(record.provenance.sourceUpdatedAt ?? record.freshness.fetchedAt);
 }
 
-/** When a record was last stated: an observation's reading, else the publisher's or the fetch's time. */
-function statedAt(record: FederatedRecord): number {
-  const t = record.phenomenonTime;
-  if (t !== undefined) return Date.parse("instant" in t ? t.instant : t.start);
-  return Date.parse(record.provenance.sourceUpdatedAt ?? record.freshness.fetchedAt);
+/** Identifying ends use the last visible side, even once its body has aged out of the journal. */
+export function matchedBefore(
+  before: PriorSelectionFacts | null,
+  cls: RecordClass,
+  filter: RecordFilter | undefined,
+  now: string,
+): boolean {
+  if (!before) return false;
+  if (filter?.classes && !filter.classes.includes(cls)) return false;
+  if (filter?.kinds && !filter.kinds.includes(before.kind)) return false;
+  if (filter?.domains && !filter.domains.includes(before.domain)) return false;
+  if (filter?.privacyClasses && !filter.privacyClasses.includes(before.privacy ?? "")) return false;
+  if (filter?.maxAgeSec !== undefined) {
+    const at = Date.parse(before.statedAt ?? "");
+    if (!Number.isFinite(at) || Date.parse(now) - at > filter.maxAgeSec * 1000) return false;
+  }
+  if (before.origin === "crowd" || before.privacy === "crowd_pseudonym") {
+    const min =
+      TIER_RANK.get(filter?.minEvidenceTier ?? DEFAULT_MIN_EVIDENCE_TIER) ??
+      DEFAULT_MIN_EVIDENCE_RANK;
+    if ((TIER_RANK.get(before.evidence ?? "") ?? -1) < min) return false;
+  }
+  if (!filter?.bbox) return true;
+  const [west, south, east, north] = filter.bbox;
+  const box = before.bbox;
+  return box !== null && box[2] >= west && box[0] <= east && box[3] >= south && box[1] <= north;
 }
 
 const isCrowd = (record: FederatedRecord) =>
   record.provenance.origin === "crowd" || record.provenance.privacy.class === "crowd_pseudonym";
 
 /**
- * Whether a subscriber is served a source's liveness: it asked for it, and
- * would be served the source's readings by class and domain.
- */
-function wantsLiveness(entry: SourceLivenessEntry, filter: RecordFilter | undefined): boolean {
-  return (
-    filter?.sourceLiveness === true &&
-    (filter.classes === undefined || filter.classes.includes("observation")) &&
-    (filter.domains === undefined || filter.domains.includes(entry.domain))
-  );
-}
-
-/**
- * Applies a subscriber's filter to a page of entries. Classes, kinds,
- * domains and properties are read from the journal columns; a record that
- * fails any constraint is dropped and leaves a gap in the sequence, as does
- * a source's liveness nobody asked for.
+ * Applies a reader's filter to a page of entries. Classes, kinds and
+ * domains are read from the journal columns; a record that fails any
+ * constraint is dropped and leaves a gap in the sequence.
  */
 export function applyRecordFilter<E extends OutboxEntry>(
   entries: readonly E[],
@@ -210,54 +152,26 @@ export function applyRecordFilter<E extends OutboxEntry>(
     TIER_RANK.get(filter?.minEvidenceTier ?? DEFAULT_MIN_EVIDENCE_TIER) ??
     DEFAULT_MIN_EVIDENCE_RANK;
   const nowMs = Date.parse(now);
-  const named = filter?.kinds !== undefined || filter?.properties !== undefined;
   const out: E[] = [];
   for (const item of entries) {
     const entry = item as OutboxEntry;
-    if (entry.operation === "liveness") {
-      if (wantsLiveness(entry, filter)) out.push(item);
-      continue;
-    }
     const record = entry.record;
-    if (entry.operation === "delete" || record === undefined) {
+    if (entry.operation === "erase") {
       out.push(item);
       continue;
     }
-    if (filter?.classes !== undefined && !filter.classes.includes(entry.recordClass)) continue;
-    if (filter?.domains !== undefined && !filter.domains.includes(entry.domain)) continue;
-    if (named) {
-      const listed =
-        entry.recordClass === "observation"
-          ? filter?.properties?.includes(entry.property ?? "")
-          : filter?.kinds?.includes(entry.kind);
-      if (!listed) continue;
-    }
-    if (isCrowd(record) && WITHDRAWN_STATES.has(record.evidence?.state ?? "")) {
-      // A report the crowd withdrew goes out as a retraction: a subscriber
-      // holding it ends its copy, and one the tier kept it from learns
-      // nothing of what it said.
-      const { record: _content, ...ref } = entry;
-      out.push({
-        ...ref,
-        operation: "delete",
-        tombstone: true,
-        reason: record.evidence?.state === "expired" ? "expired" : "withdrawn",
-        ...(record.revision === undefined ? {} : { revision: record.revision }),
-      } as E);
+    // An identifying end needs its before facts. Only the journal reader has those.
+    if (entry.operation === "delete" || entry.operation === "exit" || record === undefined)
       continue;
-    }
+    if (filter?.classes !== undefined && !filter.classes.includes(entry.recordClass)) continue;
+    if (filter?.domains !== undefined && !filter.domains.includes(entry.domain ?? "")) continue;
+    if (filter?.kinds !== undefined && !filter.kinds.includes(entry.kind ?? "")) continue;
     if (isCrowd(record)) {
       const rank = TIER_RANK.get(record.evidence?.state ?? "");
       if (rank === undefined || rank < minRank) continue;
     }
     if (filter?.maxAgeSec !== undefined) {
-      // A reading is journalled when it changes, its time the publisher's: a
-      // state stated days ago and first written now is news now.
-      const stated = statedAt(record);
-      const at =
-        entry.recordClass === "observation"
-          ? Math.max(stated, Date.parse(entry.createdAt))
-          : stated;
+      const at = statedAt(record);
       if (!Number.isFinite(at) || nowMs - at > filter.maxAgeSec * 1000) continue;
     }
     if (filter?.bbox !== undefined) {
@@ -270,7 +184,7 @@ export function applyRecordFilter<E extends OutboxEntry>(
     ) {
       continue;
     }
-    // Federation is always public scope: no subscriber can ask for more.
+    // The outbox is public: no reader can ask for more.
     const [exported] = publicRecords([record]);
     if (exported === undefined) continue;
     out.push({ ...entry, record: exported } as E);

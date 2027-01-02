@@ -106,7 +106,6 @@ describe("readCapXml", () => {
       '<!DOCTYPE alert SYSTEM "urn:example:<A xmlns=other>">',
       '<!DOCTYPE alert [<!-- <A xmlns="urn:example:other"> ] --> <!ELEMENT alert ANY>]>',
       '<![CDATA[<A xmlns="urn:example:other">]]>',
-      'text xmlns="urn:example:other" ',
     ])("ignores namespace-like prolog data: %s", (prolog) => {
       expect(read(prolog + message(`xmlns="${ns}"`)).identifier).toBe("x");
     });
@@ -143,25 +142,25 @@ describe("readCapXml", () => {
       expect(read(message(`xmlns="${ns}" note=" xmlns='urn:example:other'"`)).identifier).toBe("x");
     });
 
-    test.each(["/ignored", "/"])(
-      "an ignored %s attribute cannot hide a declaration",
-      (attribute) => {
-        expect(() => read(message(`${attribute} xmlns="urn:example:other"`))).toThrow(
-          /not CAP 1.2's namespace/,
-        );
-      },
-    );
+    test.each([
+      ["a slash in the opening tag", `/ xmlns="${ns}"`],
+      ["an unquoted attribute", "xmlns=urn:example:other"],
+      ["attributes without a space between them", "note='x'xmlns='urn:example:other'"],
+      ["an attribute without a value", `flag xmlns="${ns}"`],
+      ["a repeated declaration", `xmlns="${ns}" xmlns="urn:example:other"`],
+    ])("a document with %s is no well-formed XML", (_, attributes) => {
+      expect(() => read(message(attributes))).toThrow(/no well-formed XML/);
+    });
+
+    test("text before the alert is no well-formed XML", () => {
+      expect(() => read(`text ${message(`xmlns="${ns}"`)}`)).toThrow(/no well-formed XML/);
+    });
 
     test("keeps absent versus explicit-empty declarations and ignores other prefixes/children", () => {
       expect(read(message('xmlns:other="urn:example:other"')).identifier).toBe("x");
       expect(
         read('<alert><identifier xmlns="urn:example:other">x</identifier></alert>').identifier,
       ).toBe("x");
-      expect(read(message("xmlns=urn:example:other")).identifier).toBe("x");
-      expect(read(message("note='x'xmlns='urn:example:other'")).identifier).toBe("x");
-      expect(() => read(message('flag xmlns="urn:example:other"'))).toThrow(
-        /not CAP 1.2's namespace/,
-      );
       expect(
         read(
           `<p:alert xmlns="urn:example:other" xmlns:p="${ns}"><identifier>x</identifier></p:alert>`,
@@ -181,11 +180,7 @@ describe("readCapXml", () => {
       ).toThrow(/not CAP 1.2's namespace/);
     });
 
-    test("preserves the first quoted declaration and raw declaration values", () => {
-      expect(read(message(`xmlns="${ns}" xmlns="urn:example:other"`)).identifier).toBe("x");
-      expect(() => read(message(`xmlns="urn:example:other" xmlns="${ns}"`))).toThrow(
-        /not CAP 1.2's namespace/,
-      );
+    test("preserves raw declaration values", () => {
       expect(() => read(message('xmlns="urn:oasis:names:tc:emergency:cap:1.&#50;"'))).toThrow(
         /not CAP 1.2's namespace/,
       );

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
+import { camerasDomain } from "../descriptor.js";
 import { parseQuebecCameras } from "../formats/quebec-cameras.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -24,7 +24,7 @@ describe("Québec metadata inventory", () => {
       location: {
         geometry: { coordinates: [-71.35488, 46.78853] },
         geometryOrigin: "source",
-        roads: [{ ref: "00540" }],
+        roads: [{ ref: "540" }],
       },
       provenance: { recordId: "3998", sourceFormat: "quebec-cameras" },
       description: [

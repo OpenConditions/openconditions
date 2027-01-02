@@ -410,3 +410,15 @@ export const CAP_AU_CLASSES: Readonly<Record<string, string | null>> = {
   "CAP-AU:bushFire": "alert.fire.wildfire",
   "CAP-AU:grassFire": "alert.fire.wildfire",
 };
+
+/**
+ * The `event` words of Argentina's weather service (SMN), which sends no event
+ * code. The Zonda is a downslope wind, as its warnings describe it.
+ */
+export const SMN_CLASSES: Readonly<Record<string, string | null>> = {
+  "SMN:Tormentas": "alert.thunderstorm",
+  "SMN:Lluvias": "alert.rain",
+  "SMN:Nevadas": "alert.snow_ice.snowfall",
+  "SMN:Viento": "alert.wind",
+  "SMN:Viento Zonda": "alert.wind",
+};

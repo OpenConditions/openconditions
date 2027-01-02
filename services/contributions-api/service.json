@@ -23,6 +23,7 @@
       "HOST": "0.0.0.0"
     },
     "memory": "1g",
+    "capDrop": ["ALL"],
     "restart": "unless-stopped",
     "dependsOn": [
       {
@@ -85,13 +86,13 @@
       "OPENCONDITIONS_GRANT_SECRET": {
         "type": "string",
         "title": "Reporting grant secret",
-        "description": "Required. HMAC secret that signs reporting grants. Under OpenMapX the extension generates it; standalone, generate with openssl rand -hex 32. The service refuses to start without it.",
+        "description": "Required. HMAC secret that signs reporting grants, at least 32 characters. Under OpenMapX the extension generates it; standalone, generate with openssl rand -hex 32. The service refuses to start without it or with a shorter one.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_REVIEWER_TOKEN": {
         "type": "string",
         "title": "Reviewer token",
-        "description": "Required. Bearer token of the operator reviewer surface. Under OpenMapX the extension generates it; standalone, generate with openssl rand -hex 32. The service refuses to start without it.",
+        "description": "Required. Bearer token of the operator reviewer surface, at least 32 characters. Under OpenMapX the extension generates it; standalone, generate with openssl rand -hex 32. The service refuses to start without it or with a shorter one.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_RELAY_TOKEN": {

@@ -9,8 +9,7 @@ import {
   stripXmlNamespace,
   type XmlObject,
 } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
-import type { Text } from "@openconditions/model";
+import type { DirectionRef, Text } from "@openconditions/model";
 import type { RestrictionIssue, RoadRestrictionFact } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
 import { resolveGeometry } from "./datex-geometry.js";
@@ -23,57 +22,73 @@ import {
   text,
 } from "./datex-xml.js";
 import type { RoadEvent, RoadRef } from "./model.js";
-import { entryOf, UNDETERMINED } from "./situation/location.js";
+import { bearingIn, entryOf, UNDETERMINED } from "./situation/location.js";
 import { resolveAlertC, tmcTables } from "./tmc/index.js";
 import { resolveVild, type VildReference } from "./tmc/vild.js";
 
-export function directionOf(rec: XmlObject): string | undefined {
-  const locRef = getXmlChild(rec, "locationReference");
-  if (!locRef) return undefined;
-
-  const pointByCoords = getXmlChild(locRef, "pointByCoordinates");
-  if (pointByCoords) {
-    const bearing = text(pointByCoords["bearing"]);
-    if (bearing) return bearing;
-  }
-
-  const alertCDir = getXmlChild(getXmlChild(locRef, "alertCPoint"), "alertCDirection");
-  return text(alertCDir?.["alertCDirectionCoded"]);
-}
-
-const ALERT_C_DIRECTIONS: Record<string, "positive" | "negative" | "both"> = {
+/** `alertCDirectionCoded` of v3 and v2, and DGT's `tpegDirectionRoad`; `unknown` states none. */
+const AXIS_DIRECTIONS: Record<string, "positive" | "negative" | "both"> = {
   positive: "positive",
   negative: "negative",
   both: "both",
   bothWays: "both",
 };
 
-/** One Alert-C reference block found in a selected location alternative. */
+const OPPOSITE = { positive: "negative", negative: "positive", both: "both" } as const;
+
+/** What `alertCAffectedDirection` makes of the coded direction. Any other word says nobody knows what. */
+const AFFECTED_DIRECTIONS: Record<string, "coded" | "opposite" | "both"> = {
+  aligned: "coded",
+  unknown: "coded",
+  opposite: "opposite",
+  both: "both",
+};
+
+/**
+ * One Alert-C reference block found in a location: the way of the road it
+ * affects, which its `alertCAffectedDirection` states against the coded one.
+ */
 interface AlertCDirectionRef {
   value: "positive" | "negative" | "both" | "unknown";
   directionCoded: string | null;
   affectedDirection: string | null;
+  /** Whether another direction than the coded one is affected, or one nobody can tell. */
+  isOther: boolean;
   refs: Record<string, unknown>;
 }
 
 /**
- * The record's own location alternatives. A DATEX itinerary lists them under
- * `locationContainedInItinerary`; any other location reference is a single
- * alternative. Reading these explicitly keeps direction tied to the location
- * that declared it, instead of the first direction token found anywhere.
+ * The locations a record's own location is made of: the ones a DATEX itinerary
+ * or group lists, else the location itself. Reading these explicitly keeps
+ * direction tied to the location that declared it, instead of the first
+ * direction token found anywhere.
  */
-function locationAlternatives(locRef: XmlObject): XmlObject[] {
-  const itinerary = getXmlChildren(locRef, "locationContainedInItinerary");
-  if (itinerary.length === 0) return [locRef];
-  return itinerary.map((entry) => getXmlChild(entry, "location") ?? entry);
+function locationsOf(rec: XmlObject): XmlObject[] {
+  const locRef = getXmlChild(rec, "locationReference") ?? getXmlChild(rec, "groupOfLocations");
+  if (!locRef) return [];
+  const members = ["locationContainedInItinerary", "locationContainedInGroup"]
+    .flatMap((name) => getXmlChildren(locRef, name))
+    .map((entry) => getXmlChild(entry, "location") ?? entry);
+  return members.length === 0 ? [locRef] : members;
 }
 
+/**
+ * Whether a location element is itself declared an Alert-C type, with the
+ * fields of an `alertCPoint` or `alertCLinear` inline on it and no wrapper.
+ * Both are valid DATEX and publishers differ.
+ */
+const isInlineAlertC = (location: XmlObject) =>
+  /^AlertC/i.test(stripXmlNamespace(getXmlAttribute(location, "type") ?? ""));
+
 function alertCDirectionIn(location: XmlObject): AlertCDirectionRef | null {
-  const block = getXmlChild(location, "alertCLinear") ?? getXmlChild(location, "alertCPoint");
+  const block =
+    getXmlChild(location, "alertCLinear") ??
+    getXmlChild(location, "alertCPoint") ??
+    (isInlineAlertC(location) ? location : undefined);
   if (!block) return null;
   const direction = getXmlChild(block, "alertCDirection");
   // An empty element states no direction.
-  const filled = (value: string | undefined) => (value?.trim() ? value : null);
+  const filled = (value: string | undefined) => value?.trim() || null;
   const directionCoded = filled(getXmlChildText(direction, "alertCDirectionCoded"));
   const affectedDirection = filled(getXmlChildText(direction, "alertCAffectedDirection"));
   const refs: Record<string, unknown> = { scheme: "alert_c" };
@@ -101,20 +116,77 @@ function alertCDirectionIn(location: XmlObject): AlertCDirectionRef | null {
   );
   if (directionCoded !== null) refs["directionCoded"] = directionCoded;
   if (affectedDirection !== null) refs["affectedDirection"] = affectedDirection;
+  const coded = directionCoded === null ? undefined : entryOf(AXIS_DIRECTIONS, directionCoded);
+  const affected =
+    affectedDirection === null ? undefined : entryOf(AFFECTED_DIRECTIONS, affectedDirection);
   return {
     value:
-      directionCoded === null
-        ? "unknown"
-        : (entryOf(ALERT_C_DIRECTIONS, directionCoded) ?? "unknown"),
+      affectedDirection === null || affected === "coded"
+        ? (coded ?? "unknown")
+        : affected === "both"
+          ? "both"
+          : affected === "opposite" && coded !== undefined
+            ? OPPOSITE[coded]
+            : "unknown",
     directionCoded,
     affectedDirection,
+    isOther: affectedDirection !== null && affected !== "coded",
     refs,
   };
 }
 
+const alertCDirectionsOf = (locations: readonly XmlObject[]) =>
+  locations.map(alertCDirectionIn).filter((entry) => entry !== null);
+
+const statesDirection = ({ directionCoded, isOther }: AlertCDirectionRef) =>
+  directionCoded !== null || isOther;
+
+/** The one value several locations agree on. */
+const agreed = <T>(values: readonly T[]): T | undefined =>
+  new Set(values).size === 1 ? values[0] : undefined;
+
 /**
- * Source direction for restriction facts, read from the record's own selected
- * location alternatives. The value stays in its declared reference scheme: an
+ * The direction a record's location states, in the scheme it states it in.
+ *
+ * An Alert-C direction both ways or opposite to the coded one, or Alert-C
+ * directions that disagree from one location to the next, hold whatever a
+ * bearing says: the bearing is how the road runs at one point. Otherwise a
+ * bearing comes first, as it alone tells the carriageways of a point apart
+ * without the location table, then the Alert-C direction, then the one DGT
+ * states along the road (see
+ * `DatexCameraDevice.directionRoad`). `tpegDirection` is not read: DGT gives
+ * `eastBound` for both ways of a road.
+ */
+export function directionOf(rec: XmlObject): DirectionRef | undefined {
+  const locations = locationsOf(rec);
+  const coded = alertCDirectionsOf(locations).filter(statesDirection);
+  const alertC = agreed(coded.map((entry) => entry.value));
+  const isOther = coded.some((entry) => entry.isOther);
+  if (coded.length > 0 && (alertC === undefined || alertC === "both" || isOther)) {
+    return { value: alertC ?? "unknown", basis: "alert_c" };
+  }
+
+  const bearings = locations.flatMap((location) => {
+    const raw = text(getXmlChild(location, "pointByCoordinates")?.["bearing"])?.trim() ?? "";
+    // NDW writes 0 where it has no bearing, on roads that run any way.
+    return Number(raw) === 0 ? [] : (bearingIn(raw) ?? []);
+  });
+  const bearingDeg = agreed(bearings);
+  if (bearingDeg !== undefined) return { value: "unknown", basis: "bearing", bearingDeg };
+  if (alertC !== undefined) return { value: alertC, basis: "alert_c" };
+
+  const road = locations
+    .flatMap((location) => collectLeaf(location, "tpegDirectionRoad"))
+    .filter((value) => value.trim() !== "")
+    .map((value) => entryOf(AXIS_DIRECTIONS, value) ?? "unknown");
+  if (road.some((value) => value !== "unknown"))
+    return { value: agreed(road) ?? "unknown", basis: "road_reference" };
+  return bearings.length > 0 ? { value: "unknown", basis: "bearing" } : undefined;
+}
+
+/**
+ * Source direction for restriction facts, read from the record's own
+ * locations. The value stays in its declared reference scheme: an
  * Alert-C `positive` is not an OSM forward orientation, and mapping it to one
  * would need the location table this parser does not consult.
  */
@@ -128,12 +200,7 @@ export function restrictionDirectionOf(rec: XmlObject): {
     sourceLocationRefs: {} as Record<string, unknown>,
     issues: [] as RestrictionIssue[],
   };
-  const locRef = getXmlChild(rec, "locationReference") ?? getXmlChild(rec, "groupOfLocations");
-  if (!locRef) return unknown;
-
-  const found = locationAlternatives(locRef)
-    .map(alertCDirectionIn)
-    .filter((entry): entry is AlertCDirectionRef => entry !== null);
+  const found = alertCDirectionsOf(locationsOf(rec));
   const firstFound = found[0];
   if (firstFound === undefined) {
     const openlr = collectOpenLr(rec);
@@ -142,7 +209,7 @@ export function restrictionDirectionOf(rec: XmlObject): {
   }
 
   const refs = firstFound.refs;
-  const declared = found.filter((entry) => entry.directionCoded !== null);
+  const declared = found.filter(statesDirection);
   const distinct = new Set(declared.map((entry) => entry.value));
   if (distinct.size > 1) {
     return {
@@ -260,14 +327,10 @@ function specificLocationOf(wrapper: XmlObject | undefined, strict = false): num
 function alertCBlockOf(rec: XmlObject): XmlObject | undefined {
   const locRef = getXmlChild(rec, "locationReference") ?? getXmlChild(rec, "groupOfLocations");
   if (!locRef) return undefined;
-  // Either a nested `alertCPoint`/`alertCLinear` element, or — where the
-  // location element is itself declared an Alert-C type — the same fields
-  // inline on it, with no wrapper. Both are valid DATEX and publishers differ.
-  const inline = /^AlertC/i.test(stripXmlNamespace(getXmlAttribute(locRef, "type") ?? ""));
   return (
     findFirst(locRef, "alertCPoint") ??
     findFirst(locRef, "alertCLinear") ??
-    (inline ? locRef : undefined)
+    (isInlineAlertC(locRef) ? locRef : undefined)
   );
 }
 
@@ -568,8 +631,5 @@ export function logGeometryStats(sourceId: string, stats: DatexGeometryStats): v
         (reasons ? ` (${reasons})` : "") +
         (shapes ? ` [${shapes}]` : ""),
     );
-    // Also counted per source, so the loss is measurable in GET /feeds/status
-    // rather than visible only in a debug log line.
-    recordSkipped(sourceId, "no_geometry", stats.skippedAlertCOnly);
   }
 }

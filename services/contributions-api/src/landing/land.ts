@@ -14,7 +14,7 @@ import {
 import { writeRecordIn } from "@openconditions/storage";
 import type postgres from "postgres";
 import { checkReportRate, countRefusal, ReportRateLimitError } from "../abuse/rate.js";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { recomputeEvidence } from "../evidence/recompute.js";
 
 type Sql = postgres.Sql;
@@ -124,7 +124,7 @@ async function landWithin(
   return sql.begin(async (tx) => {
     // Admission and evidence insertion share the crowd lock. Replays return
     // before admission, including when the key has filled its quota.
-    await lockCrowd(tx);
+    const publication = await publishCrowd(tx);
     const [existing] = await tx<
       { evidence_state: EvidenceState | null; routing_eligible: boolean }[]
     >`SELECT evidence_state, routing_eligible FROM conditions.situation WHERE id = ${id}`;
@@ -142,7 +142,7 @@ async function landWithin(
     if (!admission.ok) throw new ReportRateLimitError(admission.reason);
 
     const written = await writeRecordIn(
-      tx,
+      publication,
       { draft },
       { registry, instanceId: ctx.instanceId, now: ctx.now },
     );
@@ -161,7 +161,7 @@ async function landWithin(
       VALUES ('situation', ${id}, 'report', ${keyId}, ${ctx.now},
               ${tx.json({ cell: coarseCell(lon, lat), reportedAt })})
     `;
-    const result = await recomputeEvidence(sql, registry, id, ctx.now, tx);
+    const result = await recomputeEvidence(publication, registry, id, ctx.now);
     const kinematicFlagged = await flagIfKinematicallyImplausible(tx, id, geometry, keyId, ctx.now);
     return {
       record: { class: "situation", id },

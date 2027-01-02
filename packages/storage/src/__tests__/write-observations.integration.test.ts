@@ -3,7 +3,7 @@ import { captureLicensing } from "@openconditions/ingest-framework";
 import { contentHash, observationId, sealRecord } from "@openconditions/model";
 import postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
-import { writeRecord } from "../write-record.js";
+import { openSourcePublication } from "../publication.js";
 import { type WriteContext, writeSnapshot, writeSnapshotIn } from "../write-records.js";
 import { FETCHED_AT, featureDraft, firePixel, observationDraft } from "./drafts.js";
 import { historyRegistry } from "./history-registry.js";
@@ -151,6 +151,7 @@ describe("observation writes", () => {
       outsideRetention: 0,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
     const [latest] = await sql`
       SELECT subject_key, property, qualifier_key, source_id, subject_kind, feature_id,
@@ -204,6 +205,7 @@ describe("observation writes", () => {
       outsideRetention: 0,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
   });
 
@@ -226,6 +228,37 @@ describe("observation writes", () => {
     expect(latest).toEqual({ value_num: 70, effective_from: new Date("2026-10-01T10:02:00Z") });
     expect((await history()).map((r) => r["value_num"])).toEqual([60, 80, 70]);
   });
+
+  it.each([false, true])(
+    "rejects finer instants in either order before comparison (separate polls %s)",
+    async (separate) => {
+      const write = (observations: Record<string, unknown>[]) =>
+        writeSnapshot(sql, "nl-ndw-flow", { observations }, { ...ctx, complete: false });
+      const earlier = speed(55, "2026-10-01T10:00:00.123Z");
+      const later = speed(57, "2026-10-01T10:00:00.124Z");
+      const invalid = ["400", "401"].map((digits, i) => ({
+        ...speed(55 + i, "2026-10-01T10:00:00.123Z"),
+        phenomenonTime: { instant: `2026-10-01T10:00:00.123${digits}Z` },
+      }));
+      for (const pair of [invalid, [...invalid].reverse()]) {
+        for (const batch of separate ? pair.map((d) => [d]) : [pair]) {
+          const summary = await write(batch);
+          expect(summary.rejected).toHaveLength(batch.length);
+          expect(summary.observations.kept).toBe(0);
+        }
+      }
+      expect(await history()).toEqual([]);
+      expect(await sql`SELECT 1 FROM conditions.observation_latest`).toEqual([]);
+      for (const batch of separate ? [[later], [earlier]] : [[later, earlier]]) await write(batch);
+      const correction = speed(59, "2026-10-01T12:00:00.123000+02:00");
+      expect(correction["id"]).toBe(earlier["id"]);
+      expect((await write([correction])).observations).toMatchObject({ latest: 0, history: 1 });
+      expect((await history()).map((r) => r["value_num"])).toEqual([59, 57]);
+      expect(await sql`SELECT value_num FROM conditions.observation_latest`).toEqual([
+        { value_num: 57 },
+      ]);
+    },
+  );
 
   it("replace the reading in effect with a correction of the same instant", async () => {
     await writeSnapshot(
@@ -336,6 +369,7 @@ describe("observation writes", () => {
       outsideRetention: 0,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
     expect(await sql`SELECT * FROM conditions.observation_latest`).toEqual(before);
     expect(await history()).toHaveLength(1);
@@ -757,6 +791,37 @@ describe("observation writes", () => {
         expect(shrinkRow?.["n"]).toBe(0);
       });
 
+      it("does not end a different set of unstated series on every poll", async () => {
+        await pollAt(all, 0);
+        await pollAt(all.slice(1, 2), 1);
+        await pollAt(all.slice(2), 6);
+        expect((await pollAt(one, 11)).observations.ended).toBe(0);
+        expect(await validity()).toEqual({ s1: null, s2: null, s3: null });
+        await pollAt(one, 16);
+        expect((await pollAt(one, 21)).observations.ended).toBe(2);
+      });
+
+      it("ends them as well where single points come and go between the polls", async () => {
+        const named = (from: number, to: number) =>
+          Array.from({ length: to - from }, (_, i) =>
+            at(`n${from + i}`, "queuing", "2026-10-01T09:00:00Z"),
+          );
+        await pollAt(named(0, 30), 0);
+        // Ten of thirty are left. At each poll one of them goes, and one comes.
+        for (const [minutes, n] of [
+          [1, 0],
+          [6, 1],
+        ] as const) {
+          expect(
+            (await pollAt([...named(n, 10), ...named(40, 40 + n)], minutes)).observations,
+          ).toMatchObject({ ended: 0, withheld: { shrink: { answers: n + 1 } } });
+        }
+        const confirmed = await pollAt([...named(2, 10), ...named(40, 42)], 11);
+        expect(confirmed.observations).toMatchObject({ ended: 22 });
+        const current = Object.entries(await validity()).filter(([, until]) => until === null);
+        expect(current).toHaveLength(10);
+      });
+
       it("starts over when a complete poll states the series again", async () => {
         await pollAt(all, 0);
         await pollAt(one, 1);
@@ -795,28 +860,6 @@ describe("observation writes", () => {
         { observations: [at("s1", "queuing", "2026-10-01T09:00:00Z"), onDemand] },
         complete,
       );
-      // A peer's copy of the same source id, as the federation inbox writes it.
-      const sealed = sealRecord(registry, at("s3", "free_flow", "2026-10-01T09:00:00Z"), {
-        instanceId: "peer.example",
-        revision: 1,
-        recordedAt: FETCHED_AT,
-      });
-      if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
-      const peer = {
-        ...sealed.value,
-        provenance: {
-          ...(sealed.value["provenance"] as object),
-          originChain: [
-            { instanceId: "peer.example", viaPeer: "peer.example", receivedAt: FETCHED_AT },
-          ],
-        },
-      };
-      const landed = await writeRecord(
-        sql,
-        { stored: peer },
-        { registry, instanceId: "test.local", now: NOW },
-      );
-      expect(landed.status).not.toBe("rejected");
       const summary = await writeSnapshot(
         sql,
         "nl-ndw-flow",
@@ -832,7 +875,6 @@ describe("observation writes", () => {
       expect(await validity()).toEqual({
         s1: null,
         s2: "2026-10-01T12:00:00.000Z",
-        s3: null,
       });
     });
   });
@@ -929,6 +971,7 @@ describe("observation writes", () => {
       outsideRetention: 1,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
   });
 
@@ -1087,7 +1130,7 @@ describe("observation writes", () => {
         },
       });
       return writeSnapshotIn(
-        racing,
+        await openSourcePublication(racing, ["nl-ndw-flow"]),
         "nl-ndw-flow",
         { observations: [speed(88, "2026-10-01T10:01:00Z")] },
         ctx,
@@ -1120,8 +1163,15 @@ describe("observation writes", () => {
         },
       },
     );
-    const summary = await writeSnapshot(sql, "nl-ndw-flow", { observations: [far] }, ctx);
+    const summary = await writeSnapshot(
+      sql,
+      "nl-ndw-flow",
+      { observations: [far] },
+      { ...ctx, stableSeries: true, completeSeries: true },
+    );
     expect(summary.observations).toMatchObject({ latest: 1, history: 0, outsideRetention: 1 });
+    expect(summary.observations.turnover).toMatchObject({ births: 0, overlap: 0, products: {} });
+    expect(await sql`SELECT source_id FROM conditions.observation_turnover`).toHaveLength(0);
   });
 
   it("keep no history of a reading about a component when the property keeps none", async () => {
@@ -1180,7 +1230,7 @@ describe("observation writes", () => {
     expect(await history()).toEqual([]);
   });
 
-  it("count readings the rollup has already passed, and keep them as history", async () => {
+  it("count and refuse readings the rollup has already passed", async () => {
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
       VALUES ('hourly', '2026-10-01T10:00:00Z')`;
     try {
@@ -1196,7 +1246,7 @@ describe("observation writes", () => {
         },
         ctx,
       );
-      expect(summary.observations).toMatchObject({ history: 3, pastRollup: 1 });
+      expect(summary.observations).toMatchObject({ history: 2, pastRollup: 1 });
     } finally {
       await sql`DELETE FROM conditions.observation_rollup_progress`;
     }
@@ -1367,50 +1417,6 @@ describe("transient readings", () => {
       await traced.end();
     }
     expect(await pixels()).toEqual({ latest: 20_001, history: 20_001 });
-  }, 120_000);
-
-  it("attach receipts to a large restated poll a statement of at most 1,000 series at a time", async () => {
-    const drafts = Array.from({ length: 2_500 }, (_, i) =>
-      firePixel(-100 + (i % 50) * 0.01, 30 + Math.floor(i / 50) * 0.01, "2026-10-01T09:30:00Z"),
-    );
-    const seed = await writeSnapshot(sql, FIRMS, { observations: drafts }, ctx);
-    expect(seed.rejected).toEqual([]);
-    expect(seed.observations.latest).toBe(2_500);
-    const receipts =
-      () => sql`SELECT series_id, contributor_receipt_id FROM conditions.observation_latest
-      WHERE source_id = ${FIRMS} ORDER BY series_id`;
-    const original = await receipts();
-    const cleared = await sql`UPDATE conditions.observation_latest SET contributor_receipt_id = NULL
-      WHERE source_id = ${FIRMS} AND contributor_receipt_id IS NOT NULL`;
-    expect(cleared.count).toBe(2_500);
-    const sent: number[] = [];
-    const traced = postgres(dbUrl, {
-      max: 1,
-      onnotice: () => {},
-      debug: (_, query, params) => {
-        if (
-          /UPDATE\s+conditions\.observation_latest\b[^;]*\bSET\s+contributor_receipt_id\s*=/i.test(
-            query,
-          )
-        ) {
-          sent.push(JSON.parse(params[0]).length);
-        }
-      },
-    });
-    try {
-      const summary = await writeSnapshot(
-        traced,
-        FIRMS,
-        { observations: drafts },
-        { ...ctx, captureEvidence: "acquired" },
-      );
-      expect(summary.rejected).toEqual([]);
-      expect(summary.observations).toMatchObject({ latest: 0, history: 0, unchanged: 2_500 });
-      expect(sent).toEqual([1_000, 1_000, 500]);
-      expect(await receipts()).toEqual(original);
-    } finally {
-      await traced.end();
-    }
   }, 120_000);
 });
 

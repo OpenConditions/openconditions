@@ -1,11 +1,14 @@
 import { isXmlObject, parseXmlDocument, xmlNodeToArray, xmlText } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { DirectionRef } from "@openconditions/model";
 import {
   cameraDraft,
@@ -15,8 +18,16 @@ import {
   matchesImageHost,
   type ViewInput,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { clean, lonLat, numberOf, positionSkip, streamUrlOf, urlOf } from "../records.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
+import {
+  cameraFeatureId,
+  clean,
+  lonLat,
+  numberOf,
+  positionSkip,
+  streamUrlOf,
+  urlOf,
+} from "../records.js";
 
 const LANG = "en";
 
@@ -62,7 +73,7 @@ const LINK_DIRECTION_NAMES = [
  * "not directional", and for a value the schema does not define, which is
  * counted as unknown.
  */
-function directionOf(feed: CamerasCatalogFeed, value: string): DirectionRef | undefined {
+function directionOf(feed: CamerasReaderFeed, value: string): DirectionRef | undefined {
   const code = /^\d+$/.test(value) ? Number(value) : undefined;
   const name = code === undefined ? value.toLowerCase() : LINK_DIRECTION_NAMES[code];
   if (name === undefined || !(LINK_DIRECTION_NAMES as readonly string[]).includes(name)) {
@@ -84,11 +95,12 @@ function directionOf(feed: CamerasCatalogFeed, value: string): DirectionRef | un
  * Every `<inventory-item>` of the inventory, with the organisation whose
  * inventory lists it; an item without a device id is skipped as malformed.
  */
-function devicesOf(feed: CamerasCatalogFeed, body: Buffer): Device[] {
+function devicesOf(feed: CamerasReaderFeed, body: Buffer): Device[] {
   // The root is namespace-qualified (`cctv:cctvInventories`), its children not.
   const doc = parseXmlDocument(body, { removeNSPrefix: true });
   const root = doc["cctvInventories"];
   if (!isXmlObject(root)) throw new Error("the camera inventory has no cctvInventories root");
+  accountFor(body);
   return xmlNodeToArray(root["cctvInventory"]).flatMap((inventory) => {
     if (!isXmlObject(inventory)) return [];
     const owner = isXmlObject(inventory["owner"])
@@ -156,7 +168,7 @@ const degrees = (micro: string | undefined): number | undefined => {
  * agreement: they are only linked, unless the feed says otherwise.
  */
 export function parseCarsCctv(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -170,11 +182,17 @@ export function parseCarsCctv(
         (still) => hosts.length === 0 || matchesImageHost(still.url, hosts),
       );
       if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(device.longitude, device.latitude));
+        recordUnread(
+          feed.id,
+          positionSkip(device.longitude, device.latitude),
+          cameraFeatureId(feed, device.id),
+        );
         continue;
       }
       if (stills.length === 0 && device.videoUrl === undefined) {
         out.rejected = (out.rejected ?? 0) + 1;
+        // Without any image that can be read, it does not say that it has none to show.
+        if (device.stills.length === 0) keepStored(feed.id, cameraFeatureId(feed, device.id));
         continue;
       }
       // An agency that names no route repeats the camera's name in its place.

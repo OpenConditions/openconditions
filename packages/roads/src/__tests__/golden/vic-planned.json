@@ -29,6 +29,11 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "text",
+        "text": "Inbound"
+      },
       "admin": {
         "country": "AU"
       }
@@ -101,6 +106,11 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "unknown",
+          "basis": "text",
+          "text": "Inbound"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -112,6 +122,11 @@
         "id": "PLN-90001/speed_limit",
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "text",
+          "text": "Inbound"
         },
         "compliance": "mandatory",
         "normalization": "complete",
@@ -126,6 +141,11 @@
         "id": "PLN-90001/delay",
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "text",
+          "text": "Inbound"
         },
         "compliance": "unknown",
         "normalization": "complete",
@@ -145,7 +165,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "6448c3bf4e6f6bb5d18470fb67fe2318f947164fbf70dcf83ebfe0279c9761a0"
+    "contentHash": "3423cf826d46c2b923b052e96203f53a763eb61f122dab1cb6563417445a070c"
   },
   {
     "id": "oc:situation:au-vic-transportvic-planned-events:PLN-90002",

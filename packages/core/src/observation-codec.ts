@@ -55,15 +55,7 @@ function fusionRecordIds(record: Rec): string[] | undefined {
     !isFusedSourceId(p["sourceId"])
   )
     return;
-  const id = parseRecordId(record["id"] as string);
-  if (
-    id === null ||
-    id.class !== "observation" ||
-    !LOCAL_OBSERVATION_ID.test(id.localId) ||
-    p["recordId"] !== id.localId ||
-    record["canonicalId"] !== canonicalIdOf(id.namespace, id.localId)
-  )
-    return;
+  if (p["recordId"] !== parseRecordId(record["id"] as string)?.localId) return;
   const merged = p["mergedSources"];
   const derivation = p["derivedFrom"] as Rec | undefined;
   const refs = derivation?.["records"];
@@ -98,8 +90,8 @@ function fusionRecordIds(record: Rec): string[] | undefined {
 }
 
 /**
- * The parts of an observation every reading of its series shares: what it
- * is about and who published it. A history row stores none of them.
+ * The metadata shared until the next change of a series. Each retained
+ * reading pins the descriptor in force when that reading was acquired.
  */
 export function templateOf(record: Rec): Rec {
   const provenance = { ...(record["provenance"] as Rec) };
@@ -148,10 +140,9 @@ const LOCAL_OBSERVATION_ID = /^[0-9a-f]{64}$/;
 /**
  * What a series' latest row stores of its reading in effect: the stored
  * observation minus what its series template holds, with only the
- * provenance fields that vary between readings. A regular observation's id
- * keeps only its local hash: the template supplies its namespace, and its
- * canonical id is derived from those two parts when read. The content hash
- * and every time stay as sealed. Nonstandard identities are kept whole.
+ * provenance fields that vary between readings. Of its id it keeps the local
+ * hash: the template supplies its namespace, and its canonical id is derived
+ * from those two parts when read. The content hash and every time stay as sealed.
  */
 export function readingOf(record: Rec): Rec {
   const reading: Rec = { ...record };
@@ -165,14 +156,15 @@ export function readingOf(record: Rec): Rec {
   if (Object.keys(varying).length > 0) reading["provenance"] = varying;
   const id = parseRecordId(record["id"] as string);
   if (
-    id !== null &&
-    id.class === "observation" &&
-    LOCAL_OBSERVATION_ID.test(id.localId) &&
-    record["canonicalId"] === canonicalIdOf(id.namespace, id.localId)
+    id === null ||
+    id.class !== "observation" ||
+    !LOCAL_OBSERVATION_ID.test(id.localId) ||
+    record["canonicalId"] !== canonicalIdOf(id.namespace, id.localId)
   ) {
-    reading["id"] = id.localId;
-    delete reading["canonicalId"];
+    throw new TypeError(`${String(record["id"])} is not the id of a sealed observation`);
   }
+  reading["id"] = id.localId;
+  delete reading["canonicalId"];
   const lineage = fusionRecordIds(record);
   if (lineage !== undefined) reading["_ocFusionRecordIds"] = lineage;
   return reading;
@@ -186,12 +178,10 @@ export function readingOf(record: Rec): Rec {
 export function recordOf(template: Rec, reading: Rec): Rec {
   const { namespace: _namespace, provenance, ...shared } = template;
   const { provenance: varying, _ocFusionRecordIds: lineage, ...own } = reading;
-  const localId = own["id"];
-  if (typeof localId === "string" && LOCAL_OBSERVATION_ID.test(localId)) {
-    const namespace = template["namespace"] as string;
-    own["id"] = `oc:observation:${namespace}:${localId}`;
-    own["canonicalId"] = canonicalIdOf(namespace, localId);
-  }
+  const localId = own["id"] as string;
+  const namespace = template["namespace"] as string;
+  own["id"] = `oc:observation:${namespace}:${localId}`;
+  own["canonicalId"] = canonicalIdOf(namespace, localId);
   const credit = { ...(provenance as Rec), ...((varying as Rec | undefined) ?? {}) };
   if (lineage !== undefined) {
     const merged = credit["mergedSources"];
@@ -208,9 +198,7 @@ export function recordOf(template: Rec, reading: Rec): Rec {
       credit["origin"] !== "derived" ||
       typeof credit["sourceId"] !== "string" ||
       !isFusedSourceId(credit["sourceId"]) ||
-      method?.["method"] !== "fusion" ||
-      typeof localId !== "string" ||
-      !LOCAL_OBSERVATION_ID.test(localId)
+      method?.["method"] !== "fusion"
     ) {
       throw new TypeError("Invalid compact fused lineage");
     }
@@ -394,7 +382,7 @@ const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : (
 
 /**
  * Rebuilds the stored observation a history row was written from, given its
- * series template and, when the row names one, its poll's payload hashes.
+ * pinned template and, when the row names one, its poll's payload hashes.
  * The id, canonical id and content hash are derived again. Instants read back
  * in UTC with milliseconds: a source's spelling of an instant is not kept
  * (the id already treats two spellings as one point), so the content hash is

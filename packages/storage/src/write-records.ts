@@ -12,7 +12,7 @@ import {
   type ColumnSpec,
   insertRows,
   type Sql,
-  updateRows,
+  serializeBatch,
   upsertClause,
   writeBatches,
 } from "./bulk.js";
@@ -20,10 +20,18 @@ import { updateCanonicalView } from "./canonical-view.js";
 import { capRows, maxObservationsPerPollFromEnv } from "./caps.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
 import { applyObservationRevisions, guardRetainedRights } from "./observation-revisions.js";
+import { endRetiredChannels } from "./observation-series-end.js";
+import { guardTurnover } from "./observation-turnover.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import { publishSources, type SourcePublication } from "./publication.js";
+import { type Deadline, endRecords, moveDeadlines, upsertRecords } from "./published-rows.js";
+import { ERASURE_REASON, type RecordChange } from "./record-events.js";
+import { foreignDraft } from "./record-ownership.js";
 import { componentRows, effectRows, expiryOf, relationRows, rowOf } from "./record-rows.js";
 import { stepTimer } from "./steps.js";
+import { carriedUntil, earlierDeadline, isBulk } from "./unconfirmed.js";
 import {
+  endLeftOutSeries,
   endUnrestatedTransient,
   endUnstatedSeries,
   type ObservationCounts,
@@ -42,13 +50,13 @@ export interface SnapshotDrafts {
 }
 
 export interface WriteContext extends PollRef {
-  /** An admitted fresh acquisition may attach a first receipt to an unchanged legacy row. Cache replay must omit this. */
-  captureEvidence?: "acquired";
   registry: Registry;
   /** This instance's id, stamped on every record it seals. */
   instanceId: string;
   /** The transaction time: every revision written now records it. */
   now: string;
+  /** When the poll began that the snapshot came with, where it differs: its answers are counted by that. */
+  polledAt?: string;
   /**
    * The snapshot holds every record the source publishes, so a stored record
    * it no longer holds has been withdrawn. False for a partial poll; per
@@ -62,6 +70,11 @@ export interface WriteContext extends PollRef {
   retained?: ReadonlySet<string>;
   /** A required canonical rejection aborts the entire candidate within its transaction. */
   atomicCandidate?: boolean;
+  /**
+   * An answer of an earlier poll is read again to restore what the sweep ended.
+   * It brings back no record whose own deadline has passed since.
+   */
+  reread?: boolean;
   observationRevisions?: readonly import("@openconditions/ingest-framework").ObservationRevision[];
   /**
    * The snapshot states every change-only reading its source publishes now
@@ -71,11 +84,24 @@ export interface WriteContext extends PollRef {
    */
   statesComplete?: boolean;
   /**
+   * Features the snapshot's source answered for and the decode left out: their
+   * change-only readings have ended, whatever else the snapshot states.
+   */
+  leftOut?: readonly string[];
+  /**
    * The snapshot restates every transient reading of its source still in
    * effect (each vehicle's latest position): a transient series it does not
    * restate has ended.
    */
   restatesTransient?: boolean;
+  /** False when the operator keeps no history of the source: its readings only move their latest rows. */
+  keepsHistory?: false;
+  /** Measure flow series growth. Enforce overlap for complete stable-id polls. */
+  stableSeries?: boolean;
+  /** The snapshot changes most of the source's places, and enough polls have stated the same change. */
+  confirmedChange?: boolean;
+  /** A full acquisition of the reporting sites' channel inventories, even when site coverage is partial. */
+  completeSeries?: boolean;
   /** The most records of one class a poll may hold (default `MAX_ROWS_PER_SOURCE`). */
   maxRowsPerClass?: number;
   /**
@@ -115,6 +141,10 @@ export interface WriteSummary {
   counts: Record<RevisionedClass, ClassCounts>;
   observations: ObservationCounts;
   rejected: Rejection[];
+  /** Drafts left out for a later one of the poll with the same id: a fault of the reader's. */
+  repeated: { class: RevisionedClass; id: string }[];
+  /** Drafts left out because the operator erased what they are or are about: no fault of the poll. */
+  erased: number;
   /** Records whose stored revision changed (created, updated, restored, withdrawn). */
   changed: { class: RevisionedClass; id: string; revision: number }[];
   /** Wall-clock ms of each stage of the write that ran, in the order they ran. */
@@ -242,21 +272,22 @@ export async function writeSnapshot(
   drafts: SnapshotDrafts,
   ctx: WriteContext,
 ): Promise<WriteSummary> {
-  return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${sourceId}))`;
-    return writeSnapshotIn(tx, sourceId, drafts, ctx);
-  }) as Promise<WriteSummary>;
+  return publishSources(sql, [sourceId], (publication) =>
+    writeSnapshotIn(publication, sourceId, drafts, ctx),
+  );
 }
 
 /**
- * Writes one poll of one source inside the caller's transaction, which must
- * hold the source's advisory lock. An unchanged draft is not written: the
+ * Writes one poll of one source inside the caller's transaction, which
+ * publishes the source. An unchanged draft is not written: the
  * source's poll time says it was seen again. Revisioned records also skip
  * validation; an observation lookup may validate before comparison but
  * reports failures only for drafts it would write. A new or changed draft
  * is sealed and stored with a revision
  * naming what changed; a draft that fails validation is rejected and the
- * poll goes on. When the snapshot is complete, a stored record it no longer
+ * poll goes on. The record it was to replace stands as it was last read, for its
+ * publisher still lists it. An offer is left to lapse instead (`carriedUntil`), since a
+ * price says what something costs now. When the snapshot is complete, a stored record it no longer
  * holds is tombstoned `withdrawn`; one that comes back is restored with a
  * new revision. A poll holding more records of one class than a source may
  * publish is refused as a whole. The features that changed are relinked and
@@ -264,11 +295,12 @@ export async function writeSnapshot(
  * same transaction.
  */
 export async function writeSnapshotIn(
-  tx: Sql,
+  publication: SourcePublication,
   sourceId: string,
   drafts: SnapshotDrafts,
   ctx: WriteContext,
 ): Promise<WriteSummary> {
+  const { tx } = publication;
   if (ctx.atomicCandidate) {
     for (const entries of Object.values(drafts)) {
       for (const draft of entries ?? []) {
@@ -285,7 +317,14 @@ export async function writeSnapshotIn(
     }
   }
   if (ctx.atomicCandidate) await guardRetainedRights(tx, sourceId, drafts);
-  const authority = await applyObservationRevisions(tx, sourceId, drafts.observations ?? [], ctx);
+  const erasures = await publication.erasures();
+  const revisions = ctx.observationRevisions?.filter(({ featureId }) => !erasures.names(featureId));
+  const authority = await applyObservationRevisions(
+    publication,
+    sourceId,
+    drafts.observations ?? [],
+    revisions === undefined ? ctx : { ...ctx, observationRevisions: revisions },
+  );
   drafts = { ...drafts, observations: authority.observations };
   const summary: WriteSummary = {
     counts: { situation: emptyCounts(), feature: emptyCounts(), offer: emptyCounts() },
@@ -296,9 +335,12 @@ export async function writeSnapshotIn(
       unchanged: 0,
       outsideRetention: 0,
       pastRollup: 0,
+      erased: 0,
       ended: 0,
     },
     rejected: [],
+    repeated: [],
+    erased: 0,
     changed: [],
     stepsMs: {},
   };
@@ -314,47 +356,73 @@ export async function writeSnapshotIn(
   for (const cls of ["feature", "situation", "offer"] as const) {
     const classDrafts = drafts[DRAFTS_OF[cls]] ?? [];
     if (classDrafts.length === 0 && !completeFor(ctx, cls)) continue;
-    await writeClass(tx, cls, sourceId, classDrafts, ctx, summary);
+    await writeClass(publication, cls, sourceId, classDrafts, ctx, summary);
     lap(DRAFTS_OF[cls]);
   }
   if (ctx.atomicCandidate && completeFor(ctx, "feature")) {
     // Retained readings may survive a missing value, but never their source feature's withdrawal.
-    await tx`UPDATE conditions.observation_latest l
-      SET expires_at = ${ctx.now}::timestamptz,
-          reading = jsonb_set(l.reading, '{freshness,expiresAt}', to_jsonb(${ctx.now}::text)),
-          updated_at = ${ctx.now}::timestamptz
+    const orphaned = await tx<{ series_id: string }[]>`
+      SELECT l.series_id::text AS series_id FROM conditions.observation_latest l
       WHERE l.source_id = ${sourceId} AND l.feature_id IS NOT NULL
         AND (l.expires_at IS NULL OR l.expires_at > ${ctx.now}::timestamptz)
         AND NOT EXISTS (SELECT 1 FROM conditions.feature f
           WHERE f.id = l.feature_id AND f.source_id = ${sourceId} AND f.tombstoned_at IS NULL)`;
+    await moveDeadlines(
+      publication,
+      sourceId,
+      "observation_latest",
+      orphaned.map((l) => ({ key: l.series_id, expiresAt: ctx.now })),
+    );
   }
   const changedFeatures = new Set(
     summary.changed.filter((c) => c.class === "feature").map((c) => c.id),
   );
   summary.observations = await writeObservationsIn(
-    tx,
+    publication,
     sourceId,
     drafts.observations ?? [],
     { ...ctx, changedFeatures, stepsMs: summary.stepsMs },
     summary.rejected,
   );
+  summary.erased += summary.observations.erased;
   lap("readings");
-  const unstated = ctx.statesComplete
-    ? await endUnstatedSeries(tx, sourceId, drafts.observations ?? [], ctx)
-    : { ended: [], withheld: 0 };
+  const leftOut = ctx.leftOut?.length
+    ? await endLeftOutSeries(publication, sourceId, ctx.leftOut, ctx)
+    : [];
+  const unstated: Awaited<ReturnType<typeof endUnstatedSeries>> = ctx.statesComplete
+    ? await endUnstatedSeries(publication, sourceId, drafts.observations ?? [], ctx)
+    : { ended: [] };
+  const completeSeries =
+    ctx.completeSeries === true &&
+    !summary.rejected.length &&
+    !summary.observations.pastRollup &&
+    !summary.erased;
+  const retired = completeSeries
+    ? await endRetiredChannels(
+        publication,
+        sourceId,
+        drafts.features ?? [],
+        drafts.observations ?? [],
+        ctx.now,
+      )
+    : [];
+  if (summary.observations.turnover)
+    await guardTurnover(tx, sourceId, ctx, completeSeries, summary.observations.turnover, retired);
   const ended = [
+    ...retired,
+    ...leftOut,
     ...unstated.ended,
     ...(ctx.restatesTransient
-      ? await endUnrestatedTransient(tx, sourceId, drafts.observations ?? [], ctx)
+      ? await endUnrestatedTransient(publication, sourceId, drafts.observations ?? [], ctx)
       : []),
   ];
   summary.observations.ended = authority.ended + ended.length;
-  if (unstated.withheld > 0) summary.observations.withheld = unstated.withheld;
-  if (ctx.statesComplete || ctx.restatesTransient) lap("ended");
+  if (unstated.withheld) summary.observations.withheld = unstated.withheld;
+  if (ctx.statesComplete || ctx.restatesTransient || completeSeries) lap("ended");
   if (ctx.atomicCandidate && summary.rejected.length > 0)
     throw new Error("atomic candidate rejected by storage");
   await updateCanonicalView(
-    tx,
+    publication,
     ctx.registry,
     {
       sourceId,
@@ -375,66 +443,48 @@ interface Stored {
   revision: number;
   tombstoned: boolean;
   expires_at: Date | null;
-  instance_id: string;
 }
 
-/**
- * Whether a draft written here leaves its stored record as it is: same
- * content, live, and this instance's own. A peer's copy of the same content
- * (it reached us before our own first poll of the feed) is taken over and
- * sealed anew as ours: left peer-owned, it would never be journalled to this
- * instance's subscribers, and the peer's retraction could tombstone it.
- */
-export function unchangedOwn(
-  stored: Pick<Stored, "content_hash" | "tombstoned" | "instance_id">,
+/** Whether a draft leaves its stored record as it is: live, with the same content. */
+export function unchanged(
+  stored: Pick<Stored, "content_hash" | "tombstoned">,
   hash: string,
-  instanceId: string,
 ): boolean {
-  return !stored.tombstoned && stored.content_hash === hash && stored.instance_id === instanceId;
+  return !stored.tombstoned && stored.content_hash === hash;
 }
 
 /**
- * Moves the expiry of records whose content is unchanged to what the source
- * now says, in place: the expiry is when the source's statement lapses, not
- * content, so it takes no revision. Left at the first fetch's expiry, a record
- * the source still publishes would be expired by the sweep and restored by
- * the next poll, over and over.
+ * The deadline a draft whose content is unchanged now states: the expiry is
+ * when the source's statement lapses, not content, so it takes no revision.
+ * Left at the first fetch's expiry, a record the source still publishes would
+ * be expired by the sweep and restored by the next poll, over and over.
  */
-export async function refreshExpiries(tx: Sql, cls: RevisionedClass, drafts: readonly Rec[]) {
-  for (const batch of writeBatches(drafts)) {
-    const rows = batch.map((d) => ({
-      id: d["id"],
-      expires_at: (d["freshness"] as Rec | undefined)?.["expiresAt"] ?? null,
-    }));
-    await tx.unsafe(
-      `UPDATE conditions.${cls} r
-        SET expires_at = n.expires_at,
-            record = CASE WHEN n.expires_at IS NULL
-              THEN r.record #- '{freshness,expiresAt}'
-              ELSE jsonb_set(r.record, '{freshness,expiresAt}', to_jsonb(n.expires_text)) END
-       FROM (SELECT id, expires_at::timestamptz AS expires_at, expires_at AS expires_text
-               FROM jsonb_to_recordset($1::text::jsonb) AS x(id text, expires_at text)) n
-      WHERE r.id = n.id`,
-      [JSON.stringify(rows)],
-    );
-  }
-}
+export const deadlineOf = (draft: Rec): Deadline => ({
+  key: draft["id"] as string,
+  expiresAt: ((draft["freshness"] as Rec | undefined)?.["expiresAt"] as string | undefined) ?? null,
+});
 
 // Cap the list even for partial polls. Sending and planning 1,000 IDs cost
 // more than reading by source when the source itself held only 1,000 rows.
 const PARTIAL_LOOKUP_LIMIT = 500;
 
 async function writeClass(
-  tx: Sql,
+  publication: SourcePublication,
   cls: RevisionedClass,
   sourceId: string,
   drafts: readonly Rec[],
   ctx: WriteContext,
   summary: WriteSummary,
 ): Promise<void> {
+  const { tx } = publication;
   const counts = summary.counts[cls];
   const complete = completeFor(ctx, cls);
-  const byId = new Map(drafts.map((d) => [d["id"], d]));
+  const byId = new Map<unknown, Rec>();
+  for (const draft of drafts) {
+    const id = draft["id"];
+    if (typeof id === "string" && byId.has(id)) summary.repeated.push({ class: cls, id });
+    byId.set(id, draft);
+  }
   // Complete classes need every stored row to detect withdrawals. Partial lookups
   // run before validation, so only bind IDs that can occur in a Postgres text column.
   const ids =
@@ -444,51 +494,56 @@ async function writeClass(
   const existing = new Map(
     (
       await tx.unsafe<(Stored & { id: string })[]>(
-        `SELECT id, content_hash, revision, tombstoned_at IS NOT NULL AS tombstoned, expires_at,
-                instance_id
+        `SELECT id, content_hash, revision, tombstoned_at IS NOT NULL AS tombstoned, expires_at
            FROM conditions.${cls} WHERE source_id = $1${ids ? " AND id = ANY($2::text[])" : ""}`,
         ids ? [sourceId, ids] : [sourceId],
       )
     ).map((r) => [r.id, r]),
   );
 
+  const erasures = await publication.erasures();
   const sealed: { record: Rec; prev: Stored | undefined }[] = [];
   const expiryMoved: Rec[] = [];
+  const unconfirmed: string[] = [];
+  const reject = (draft: Rec, id: string | undefined, issues: readonly ValidationIssue[]) => {
+    summary.rejected.push({ class: cls, id, issues });
+    const prev = id === undefined ? undefined : existing.get(id);
+    if (cls === "offer" && id !== undefined && prev && !prev.tombstoned && isBulk(draft))
+      unconfirmed.push(id);
+  };
   let handled = 0;
-  for (const draft of byId.values()) {
+  for (const stated of byId.values()) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
+    const draft = erasures.withoutRelations(stated);
     const id = typeof draft["id"] === "string" ? draft["id"] : undefined;
-    const owner = (draft["provenance"] as Rec | undefined)?.["sourceId"];
-    if (draft["class"] !== cls || owner !== sourceId) {
-      summary.rejected.push({
-        class: cls,
-        id,
-        issues: [
-          {
-            path: [],
-            code: "custom",
-            message: `a ${cls} draft of source ${sourceId} is expected`,
-          },
-        ],
-      });
+    const foreign = foreignDraft(draft, cls, sourceId, ctx.instanceId);
+    if (foreign !== undefined) {
+      reject(draft, id, [{ path: [], code: "custom", message: foreign }]);
       continue;
     }
     let hash: string;
     try {
       hash = contentHash(draft);
     } catch (err) {
-      summary.rejected.push({
-        class: cls,
-        id,
-        issues: [{ path: [], code: "custom", message: (err as Error).message }],
-      });
+      reject(draft, id, [{ path: [], code: "custom", message: (err as Error).message }]);
       continue;
     }
     const prev = id === undefined ? undefined : existing.get(id);
-    if (prev !== undefined && unchangedOwn(prev, hash, ctx.instanceId)) {
+    if (prev !== undefined && unchanged(prev, hash)) {
       counts.unchanged++;
       if (expiryOf(draft) !== (prev.expires_at?.getTime() ?? null)) expiryMoved.push(draft);
       continue;
+    }
+    if (prev === undefined ? erasures.cover(draft) : erasures.concern(draft)) {
+      summary.erased++;
+      continue;
+    }
+    if (ctx.reread && (prev === undefined || prev.tombstoned)) {
+      const until = expiryOf(draft);
+      if (until !== null && until <= Date.parse(ctx.now)) {
+        counts.unchanged++;
+        continue;
+      }
     }
     const result = sealRecord(ctx.registry, draft, {
       instanceId: ctx.instanceId,
@@ -496,15 +551,24 @@ async function writeClass(
       recordedAt: ctx.now,
     });
     if (!result.ok) {
-      summary.rejected.push({ class: cls, id, issues: result.issues });
+      reject(draft, id, result.issues);
       continue;
     }
     sealed.push({ record: result.value, prev });
   }
 
-  await refreshExpiries(tx, cls, expiryMoved);
+  const until = unconfirmed.length > 0 ? await carriedUntil(tx, sourceId, "offer") : undefined;
+  await moveDeadlines(publication, sourceId, cls, [
+    ...expiryMoved.map(deadlineOf),
+    ...(until === undefined
+      ? []
+      : unconfirmed.map((id) => ({
+          key: id,
+          expiresAt: earlierDeadline(existing.get(id)?.expires_at, until),
+        }))),
+  ]);
   const changedIds = sealed.filter((s) => s.prev && !s.prev.tombstoned).map((s) => s.record["id"]);
-  const previous = await loadRecords(tx, cls, changedIds as string[]);
+  const previous = await loadRecords(tx, sourceId, cls, changedIds as string[]);
   const revisions: Rec[] = [];
   for (const { record, prev } of sealed) {
     const id = record["id"] as string;
@@ -527,22 +591,14 @@ async function writeClass(
   }
 
   const records = sealed.map((s) => s.record);
-  await storeRecords(tx, cls, records, ctx.registry);
+  await storeRecords(publication, sourceId, cls, records, ctx.registry, previous);
   await insertRows(tx, `${cls}_revision`, REVISION_COLUMNS(cls), revisions);
 
   if (complete) {
-    // Only this instance's own records: a peer's copy of the same source ends
-    // when the peer says so, or two instances polling it would flap.
     const gone = [...existing.entries()]
-      .filter(
-        ([id, r]) =>
-          !r.tombstoned &&
-          !byId.has(id) &&
-          r.instance_id === ctx.instanceId &&
-          ctx.retained?.has(id) !== true,
-      )
+      .filter(([id, r]) => !r.tombstoned && !byId.has(id) && ctx.retained?.has(id) !== true)
       .map(([id]) => id);
-    await tombstoneRecords(tx, cls, gone, "withdrawn", ctx, summary);
+    await tombstoneRecords(publication, sourceId, cls, gone, "withdrawn", ctx, summary);
     counts.withdrawn += gone.length;
   }
 }
@@ -563,35 +619,57 @@ export function revisionRow(
   };
 }
 
-async function loadRecords(tx: Sql, cls: RevisionedClass, ids: readonly string[]) {
+/** Stored records of a source by id, ended ones too, each with its evidence when it has some. */
+export async function loadRecords(
+  tx: Sql,
+  sourceId: string,
+  cls: RevisionedClass,
+  ids: readonly string[],
+) {
   if (ids.length === 0) return new Map<string, Rec>();
+  const record = cls === "situation" ? "conditions.federation_situation_snapshot(r)" : "r.record";
   const rows = await tx.unsafe<{ id: string; record: Rec }[]>(
-    `SELECT id, record FROM conditions.${cls} WHERE id = ANY($1::text[])`,
-    [ids as string[]],
+    `SELECT r.id, ${record} AS record FROM conditions.${cls} r
+      WHERE r.id = ANY($1::text[]) AND r.source_id = $2`,
+    [ids as string[], sourceId],
   );
   return new Map(rows.map((r) => [r.id, r.record]));
 }
 
 /**
- * Upserts sealed records, synchronises a feature's changed components and
- * re-materialises a situation's effects and every record's relations. A
- * tombstoned record (a peer's tombstone) keeps its components for its
- * history but gets no effect or relation rows, as a local tombstone.
+ * Upserts sealed records of one source, synchronises a feature's changed
+ * components and re-materialises a situation's effects and every record's
+ * relations. A tombstoned record keeps its components for its history but gets
+ * no effect or relation rows.
+ * `previous` holds the stored record each replaces, unless it had ended.
  */
 export async function storeRecords(
-  tx: Sql,
+  publication: SourcePublication,
+  sourceId: string,
   cls: RevisionedClass,
   records: readonly Rec[],
   registry: Registry,
+  previous: ReadonlyMap<string, Rec>,
 ): Promise<void> {
   if (records.length === 0) return;
-  const columns = CLASS_COLUMNS[cls];
-  await insertRows(
-    tx,
+  const { tx } = publication;
+  await upsertRecords(
+    publication,
+    sourceId,
     cls,
-    columns,
+    CLASS_COLUMNS[cls],
     records.map((r) => rowOf(cls, r)),
-    upsertClause(["id"], columns),
+  );
+  await publication.journal(
+    sourceId,
+    cls,
+    records.map((record) => {
+      const before = previous.get(record["id"] as string);
+      // A write leaves the evidence beside the record as it is.
+      const evidence = before?.["evidence"];
+      const after = evidence === undefined ? record : { ...record, evidence };
+      return { before, after };
+    }),
   );
   const ids = records.map((r) => r["id"] as string);
   await clearRelationsAndEffects(tx, cls, ids);
@@ -636,7 +714,7 @@ async function syncFeatureComponents(tx: Sql, records: readonly Rec[]): Promise<
     for (const gone of writeBatches(missing)) {
       await tx`
         DELETE FROM conditions.feature_component c
-         USING jsonb_to_recordset(${tx.json(gone)})
+         USING jsonb_to_recordset(${await serializeBatch(tx, gone)}::text::jsonb)
                AS gone(feature_id text, key text)
          WHERE c.feature_id = gone.feature_id AND c.key = gone.key`;
     }
@@ -667,7 +745,7 @@ async function enqueueBindings(tx: Sql, refs: readonly { id: string; revision: n
       (record_class, record_id, effect_id, record_revision, attempts, next_attempt_at,
        last_error, updated_at)
     SELECT 'situation', r.id, '', r.revision, 0, now(), NULL, now()
-      FROM jsonb_to_recordset(${JSON.stringify(refs)}::text::jsonb) AS r(id text, revision int)
+      FROM jsonb_to_recordset(${await serializeBatch(tx, refs)}::text::jsonb) AS r(id text, revision int)
      ORDER BY r.id
     ON CONFLICT (record_class, record_id, effect_id) DO UPDATE SET
       record_revision = excluded.record_revision, attempts = 0, next_attempt_at = now(),
@@ -684,43 +762,8 @@ async function clearRelationsAndEffects(tx: Sql, cls: RevisionedClass, ids: stri
 }
 
 /**
- * Tombstone reasons that are this instance's decision about a record
- * (a reviewer's rejection, a merge into another report): a peer's copy ended
- * for one stays ended through the peer's later revisions.
- */
-export const DECIDED_TOMBSTONE_REASONS: ReadonlySet<string> = new Set(["rejected", "superseded"]);
-
-/** The tombstone reason that erases a record: the rights to it were revoked. */
-const ERASURE_REASON = "rights_revoked";
-
-/** Whether a stored record is a peer's copy: it carries the origin chain of its receipt. */
-function isPeerCopy(record: Rec): boolean {
-  const chain = (record["provenance"] as Rec | undefined)?.["originChain"];
-  return Array.isArray(chain) && chain.length > 0;
-}
-
-/**
- * Tombstones stored records: a new revision whose record carries the
- * tombstone (content unchanged, so the content hash stays), the row marked,
- * and the effect and relation rows removed so nothing joins a record that no
- * longer exists. A feature keeps its component rows for its history.
- *
- * A peer's copy ended here (expired, withdrawn, rejected, superseded, erased)
- * keeps the peer's revision and takes no history row: its revisions are the
- * peer's to number, and a local one would make the stale check drop the
- * peer's next change. Whether a later revision of the peer's restores it is
- * the reason's ({@link DECIDED_TOMBSTONE_REASONS}). The peer's own retraction
- * (`byOwner`) is a revision of the peer's, numbered as the peer numbered it.
- *
- * An erasure (`rights_revoked`) also removes the record's revision history:
- * the erased content must not outlive the erasure there for the history
- * window. The tombstoned row stays, as the fact that the record is erased.
- */
-/**
  * What an erased record keeps of its provenance: whose and which record it
- * was, under what terms, and where a peer's copy came from — the origin chain
- * keeps a peer's erased copy from being federated as this instance's own, the
- * upstream terms keep its licence what it was.
+ * was, and under what terms.
  */
 const ERASED_PROVENANCE = [
   "origin",
@@ -731,7 +774,6 @@ const ERASED_PROVENANCE = [
   "instanceId",
   "attribution",
   "upstream",
-  "originChain",
   "privacy",
 ] as const;
 
@@ -752,92 +794,71 @@ function erasedStub(record: Rec): Rec {
   return stub;
 }
 
+/**
+ * Tombstones stored records of one source: a new revision whose record carries the
+ * tombstone (content unchanged, so the content hash stays), the row marked,
+ * and the effect and relation rows removed so nothing joins a record that no
+ * longer exists. Ids of another source's records are left alone. A feature keeps its component rows for its history.
+ *
+ * An erasure (`rights_revoked`) also removes the record's revision history
+ * and its earlier events: the erased content must not outlive the erasure
+ * there for the history window. The tombstoned row stays, as the fact that the
+ * record is erased.
+ */
 export async function tombstoneRecords(
-  tx: Sql,
+  publication: SourcePublication,
+  sourceId: string,
   cls: RevisionedClass,
   ids: readonly string[],
   reason: string,
-  ctx: Pick<WriteContext, "registry" | "now"> & {
-    byOwner?: boolean;
-    /** With `byOwner`: the revision the owner ended the record at. */
-    ownerRevision?: number;
-  },
+  ctx: Pick<WriteContext, "registry" | "now">,
   summary?: WriteSummary,
 ): Promise<void> {
   if (ids.length === 0) return;
-  const previous = await loadRecords(tx, cls, ids);
+  const { tx } = publication;
+  const previous = await loadRecords(tx, sourceId, cls, ids);
+  ids = [...previous.keys()];
+  if (ids.length === 0) return;
+  const erased = reason === ERASURE_REASON;
   const revisions: Rec[] = [];
   const bindings: { id: string; revision: number }[] = [];
-  for (const batch of ids.length === 1 ? [ids] : writeBatches(ids)) {
-    // UPDATE ... FROM updates each target once. Keep point updates for repeated IDs and singletons.
-    const updates: Rec[] | undefined =
-      batch.length === 1 || new Set(batch).size !== batch.length ? undefined : [];
-    for (const id of batch) {
-      const prev = previous.get(id);
-      if (prev === undefined) continue;
-      const prevRevision = prev["revision"] as number;
-      const keepRevision = ctx.byOwner !== true && isPeerCopy(prev);
-      const revision =
-        ctx.byOwner === true && ctx.ownerRevision !== undefined
-          ? ctx.ownerRevision
-          : prevRevision + (keepRevision ? 0 : 1);
-      const recordedAt = keepRevision ? (prev["recordedAt"] as string) : ctx.now;
-      const kept = reason === ERASURE_REASON ? erasedStub(prev) : prev;
-      const next = { ...kept, tombstone: { reason, at: ctx.now }, revision, recordedAt };
-      if (
-        revision !== prevRevision &&
-        historyEligible(prev as unknown as Parameters<typeof historyEligible>[0])
-      ) {
-        revisions.push(revisionRow(cls, next, computeChangeKinds(ctx.registry, prev, next)));
-      }
-      summary?.changed.push({ class: cls, id, revision });
-      bindings.push({ id, revision });
-      if (updates) {
-        updates.push({
-          id,
-          record: next,
-          revision,
-          recorded_at: recordedAt,
-          tombstone_reason: reason,
-          tombstoned_at: ctx.now,
-        });
-        continue;
-      }
-      await tx.unsafe(
-        `UPDATE conditions.${cls}
-            SET record = $2::text::jsonb, revision = $3, recorded_at = $4,
-                tombstone_reason = $5, tombstoned_at = $6
-          WHERE id = $1`,
-        [id, JSON.stringify(next), revision, recordedAt, reason, ctx.now],
-      );
+  const rows: Rec[] = [];
+  const changes: RecordChange[] = [];
+  for (const id of new Set(ids)) {
+    const before = previous.get(id);
+    if (before === undefined) continue;
+    const { evidence, ...prev } = before;
+    const prevRevision = prev["revision"] as number;
+    const revision = prevRevision + 1;
+    const recordedAt = ctx.now;
+    const kept = erased ? erasedStub(prev) : prev;
+    const next: Rec = { ...kept, tombstone: { reason, at: ctx.now }, revision, recordedAt };
+    if (historyEligible(prev as unknown as Parameters<typeof historyEligible>[0])) {
+      revisions.push(revisionRow(cls, next, computeChangeKinds(ctx.registry, prev, next)));
     }
-    if (updates?.length) {
-      await updateRows(
-        tx,
-        cls,
-        { name: "id", type: "text" },
-        [
-          { name: "record", type: "jsonb" },
-          { name: "revision", type: "integer" },
-          { name: "recorded_at", type: "timestamptz" },
-          { name: "tombstone_reason", type: "text" },
-          { name: "tombstoned_at", type: "timestamptz" },
-        ],
-        updates,
-      );
-    }
+    summary?.changed.push({ class: cls, id, revision });
+    bindings.push({ id, revision });
+    rows.push({
+      id,
+      record: next,
+      revision,
+      recorded_at: recordedAt,
+      tombstone_reason: reason,
+      tombstoned_at: ctx.now,
+    });
+    changes.push({ before, after: evidence === undefined ? next : { ...next, evidence } });
   }
-  if (reason === ERASURE_REASON) {
+  await endRecords(publication, sourceId, cls, rows, erased);
+  if (erased) {
+    await publication.retract(sourceId, cls, changes);
     await tx.unsafe(`DELETE FROM conditions.${cls}_revision WHERE ${cls}_id = ANY($1::text[])`, [
-      ids as string[],
-    ]);
-    await tx.unsafe(`UPDATE conditions.${cls} SET geom = NULL WHERE id = ANY($1::text[])`, [
       ids as string[],
     ]);
     if (cls === "feature") {
       await tx`DELETE FROM conditions.feature_component WHERE feature_id = ANY(${ids as string[]})`;
     }
   } else {
+    await publication.journal(sourceId, cls, changes);
     await insertRows(tx, `${cls}_revision`, REVISION_COLUMNS(cls), revisions);
   }
   if (cls === "situation") {

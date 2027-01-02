@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import {
+  accountFor,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-  recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   isRecord,
   normaliseEmi3,
@@ -22,12 +23,17 @@ import {
   type RawRecord,
   text,
 } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { instantIn, statusIsLive } from "../site.js";
-import { type EvseState, heldTariff, locationUid, mapOcpi, ocpiStatusReadings } from "./ocpi.js";
-
-/** The UTF-8 byte order mark both files start with, which is no JSON. */
-const BYTE_ORDER_MARK = Buffer.from("\uFEFF");
+import {
+  type EvseState,
+  heldTariff,
+  locationUid,
+  mapOcpi,
+  ocpiStatusReadings,
+  skipLocation,
+  unreadSite,
+} from "./ocpi.js";
 
 /**
  * The records of a file's `Locations`. The register always lists thousands,
@@ -35,24 +41,26 @@ const BYTE_ORDER_MARK = Buffer.from("\uFEFF");
  */
 function* recordsOf(bodies: readonly Buffer[]): Generator<unknown, void> {
   for (const body of bodies) {
-    const marked = body.subarray(0, BYTE_ORDER_MARK.length).equals(BYTE_ORDER_MARK);
-    const json = marked ? body.subarray(BYTE_ORDER_MARK.length) : body;
     let empty = true;
-    for (const { value } of ocpiListEntries<unknown>(json, ["Locations"])) {
+    for (const { value } of ocpiListEntries<unknown>(body, ["Locations"])) {
       empty = false;
       yield value;
     }
     if (empty) throw new OcpiDecodeError("the payload lists no locations");
+    accountFor(body);
   }
 }
 
-/** What `read` makes of a record; one the decoder refuses is skipped under its reason. */
-function readOne<T>(feedId: string, read: () => T): T | undefined {
+/** What `read` makes of a record; one the decoder refuses is `refused` under its reason. */
+function readOne<T>(
+  read: () => T,
+  refused: (reason: OcpiDecodeError["reason"]) => void,
+): T | undefined {
   try {
     return read();
   } catch (error) {
     if (!(error instanceof OcpiDecodeError)) throw error;
-    recordSkipped(feedId, error.reason);
+    refused(error.reason);
     return undefined;
   }
 }
@@ -64,7 +72,7 @@ function* liveEvses(
 ): Generator<{ key: string; evse: RawRecord; state: EvseState }, void> {
   for (const location of recordsOf(bodies)) {
     if (!isRecord(location) || !Array.isArray(location["evses"])) {
-      recordSkipped(feedId, "malformed");
+      countSkipped(feedId, "malformed");
       continue;
     }
     const country = text(location["country_code"])?.toUpperCase();
@@ -74,7 +82,7 @@ function* liveEvses(
       const uid = isRecord(evse) ? text(evse["uid"]) : undefined;
       const status = isRecord(evse) ? text(evse["status"])?.toUpperCase() : undefined;
       if (!isRecord(evse) || uid === undefined || status === undefined) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         continue;
       }
       const at = text(evse["last_updated"]);
@@ -148,7 +156,10 @@ function liveOf(feedId: string, bodies: readonly Buffer[]): Live {
       const inline: unknown = isRecord(connector) ? connector["_openapiTariffs"] : undefined;
       if (id === undefined || !Array.isArray(inline)) continue;
       const ids = inline.flatMap((raw: unknown) => {
-        const tariff = readOne(feedId, () => inlineTariff(raw));
+        const tariff = readOne(
+          () => inlineTariff(raw),
+          (reason) => countSkipped(feedId, reason),
+        );
         if (tariff === undefined) return [];
         live.tariffs.set(tariff.id, tariff);
         return [tariff.id];
@@ -249,7 +260,7 @@ function withoutLeftBehind(
  * not say so.
  */
 export function parseMyfah(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -258,8 +269,11 @@ export function parseMyfah(
   const live = liveOf(feed.id, payloads["status"] ?? []);
   const locations: OcpiLocation[] = [];
   for (const raw of recordsOf(main)) {
-    const location = readOne(feed.id, () => normaliseLocation(raw));
-    if (location === undefined || location.publish === false) continue;
+    const location = readOne(
+      () => normaliseLocation(raw),
+      (reason) => skipLocation(feed, reason, raw, unreadSite(feed, raw, { ofParty: true })),
+    );
+    if (location === undefined) continue;
     locations.push(tidied(location, live.named));
   }
   return mapOcpi(
@@ -277,7 +291,7 @@ export function parseMyfah(
 
 /** The status-only reading of the `status` role; its prices are the full parse's. */
 export function parseMyfahStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

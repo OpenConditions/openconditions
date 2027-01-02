@@ -3,16 +3,16 @@ import type {
   ParseContext,
   ParseOutput,
   RecordSkipReason,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
+import { accountFor } from "@openconditions/ingest-framework/importer";
 import { capReferences } from "@openconditions/model-hazards";
-import { XMLValidator } from "fast-xml-parser";
 import { capOutput } from "../cap/accounting.js";
 import { areaShapes } from "../cap/area-shapes.js";
 import { capDrafts, type DerivedShape } from "../cap/situations.js";
 import { smnOutput } from "../cap/smn.js";
 import type { CapAlert, CapArea } from "../cap/types.js";
 import { CapReadError, readCapXml } from "../cap/xml.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { unionPolygons } from "../geometry.js";
 import { isRecord } from "../records.js";
 
@@ -50,15 +50,16 @@ const LAKE_GROUPS: ReadonlyMap<string, readonly string[]> = new Map([
 /**
  * The shape of an area CAP names only by warn cell: the union of the shapes
  * the `areas` role gives its `WARNCELLID` codes (derived, simplified once). A
- * lake group the layers give no shape stands for its members; a member they
- * lack adds nothing. Undefined without the role, so a feed without it pays
- * nothing.
+ * lake group the layers give no shape stands for its members; a cell they
+ * lack leaves the shape partial. Undefined without the role, so a feed
+ * without it pays nothing.
  */
 function warnCellGeometry(
+  sourceId: string,
   bodies: readonly Buffer[] | undefined,
 ): ((area: CapArea) => DerivedShape | undefined) | undefined {
   if (bodies === undefined || bodies.length === 0) return undefined;
-  const cells = areaShapes(bodies, (properties) => {
+  const cells = areaShapes(sourceId, bodies, (properties) => {
     const id = properties["WARNCELLID"];
     return typeof id === "number" || typeof id === "string"
       ? String(id).trim() || undefined
@@ -74,8 +75,11 @@ function warnCellGeometry(
           : [],
       ),
     );
-    const geometry = unionPolygons([...ids].flatMap((id) => cells.shapeOf(id) ?? []));
-    return geometry === null ? undefined : { geometry, origin: "derived" };
+    const found = [...ids].flatMap((id) => cells.shapeOf(id) ?? []);
+    const geometry = unionPolygons(found);
+    return geometry === null
+      ? undefined
+      : { geometry, origin: "derived", partial: found.length < ids.size };
   };
 }
 
@@ -91,28 +95,26 @@ function warnCellGeometry(
  *
  * Each payload is one record: one that is no CAP message is skipped as
  * `malformed`, a message of an earlier CAP version as `unsupported_version`,
- * and the others publish. Only when every payload fails is the answer the
- * publisher's error rather than a bad record, and the parse fails, so the
- * last good publication stands.
+ * and the others publish. What the unreadable message warned of has not ended
+ * for that, so the situations are then not complete. Only when every payload
+ * fails is the answer the publisher's error rather than a bad record, and the
+ * parse fails, so the last good publication stands.
  */
 export function parseCap(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const bodies = payloads["alerts"] ?? [];
+  // The host has walked the listing to the messages.
+  for (const body of payloads["index"] ?? []) accountFor(body);
   const alerts: CapAlert[] = [];
   const undecoded: Partial<Record<RecordSkipReason, number>> = {};
   let firstError: unknown;
   for (const body of bodies) {
     try {
-      if (
-        feed.endpoints?.["alerts"]?.smnRss &&
-        XMLValidator.validate(body.toString("utf8")) !== true
-      )
-        throw new Error("SMN: malformed CAP XML");
-      const alert = readCapXml(body, Boolean(feed.endpoints?.["alerts"]?.smnRss));
-      if (feed.endpoints?.["alerts"]?.smnRss) {
+      const alert = readCapXml(body, Boolean(feed.endpoints?.["alerts"]?.plan));
+      if (feed.endpoints?.["alerts"]?.plan) {
         const rawReferences = (alert.references ?? "").trim();
         if (
           rawReferences &&
@@ -140,18 +142,20 @@ export function parseCap(
       }
       alerts.push(alert);
     } catch (error) {
-      if (feed.endpoints?.["alerts"]?.smnRss) throw error;
+      if (feed.endpoints?.["alerts"]?.plan) throw error;
       firstError ??= error;
       const reason = error instanceof CapReadError ? error.reason : "malformed";
       undecoded[reason] = (undecoded[reason] ?? 0) + 1;
     }
+    accountFor(body);
   }
   if (bodies.length > 0 && alerts.length === 0) throw firstError;
-  const geometryOf = warnCellGeometry(payloads["areas"]);
-  if (feed.endpoints?.["alerts"]?.smnRss) return smnOutput(alerts, bodies, feed, ctx.fetchedAt);
-  return capOutput(alerts, feed, {
+  const geometryOf = warnCellGeometry(feed.id, payloads["areas"]);
+  if (feed.endpoints?.["alerts"]?.plan) return smnOutput(alerts, bodies, feed, ctx.fetchedAt);
+  const out = capOutput(alerts, feed, {
     fetchedAt: ctx.fetchedAt,
     undecoded,
     ...(geometryOf ? { geometryOf } : {}),
   });
+  return out;
 }

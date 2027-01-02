@@ -2,7 +2,9 @@ import { cellsCovering } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { describe, expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
-import { onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
+import { heldFor } from "./helpers/credentials.js";
+import { interactive, onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("@openconditions/ingest-framework", async (importOriginal) => {
   const original = await importOriginal<typeof import("@openconditions/ingest-framework")>();
@@ -12,6 +14,10 @@ vi.mock("@openconditions/ingest-framework", async (importOriginal) => {
 vi.mock("../domains.js", async (importOriginal) => {
   const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
   return mockOnDemandDomain(importOriginal);
+});
+vi.mock("../importers/installed.js", async () => {
+  const { mockOnDemandImporters } = await import("./helpers/on-demand.js");
+  return mockOnDemandImporters();
 });
 
 const WORLD: [number, number, number, number] = [-180, -90, 180, 90];
@@ -40,13 +46,13 @@ describe("on-demand read-through limits", () => {
     const coverage = await readThrough(
       sql,
       { feeds: [feed] },
-      { bbox: WORLD, class: "feature", kinds: ["fuel_station"], scope: "operator" },
-      readThroughDeps(up.fetch, 3000),
+      { bbox: WORLD, class: "feature", kinds: ["fuel_station"], ...interactive(feed) },
+      { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
     );
     expect(performance.now() - started).toBeLessThan(500);
     expect(coverage).toEqual({
       partial: true,
-      sources: [{ id: feed.id, complete: false, reason: "too_many_cells" }],
+      sources: [{ id: feed.id, complete: false, reason: "too_many_cells", action: "smaller_area" }],
     });
     expect(cellsCovering).not.toHaveBeenCalled();
     expect(queries).toEqual([]);
@@ -65,9 +71,10 @@ describe("on-demand read-through limits", () => {
         class: "feature",
         kinds: ["fuel_station"],
         sources: [feed.id],
+        ...interactive(feed),
         scope: "public",
       },
-      readThroughDeps(up.fetch, 3000),
+      { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
     );
     expect(coverage).toBeUndefined();
     expect(queries).toEqual([]);
@@ -94,8 +101,13 @@ describe("on-demand read-through limits", () => {
       const coverage = readThrough(
         sql,
         { feeds },
-        { bbox: [8, 49, 8.3, 49.1], class: "feature", kinds: ["fuel_station"], scope: "operator" },
-        readThroughDeps(up.fetch, 3000, { env: {} }),
+        {
+          bbox: [8, 49, 8.3, 49.1],
+          class: "feature",
+          kinds: ["fuel_station"],
+          ...interactive(...feeds),
+        },
+        { ...readThroughDeps(up.fetch, 3000, heldFor(feeds, {})), authority: stubAuthority() },
       );
       return { coverage, queries, up };
     };
@@ -103,7 +115,9 @@ describe("on-demand read-through limits", () => {
     const alone = read([keyed]);
     expect(await alone.coverage).toEqual({
       partial: false,
-      sources: [{ id: keyed.id, complete: false, reason: "missing_configuration" }],
+      sources: [
+        { id: keyed.id, complete: false, reason: "missing_configuration", action: "operator" },
+      ],
     });
     expect(alone.queries).toEqual([]);
     expect(alone.up.calls).toEqual([]);
@@ -112,8 +126,8 @@ describe("on-demand read-through limits", () => {
     expect(await both.coverage).toEqual({
       partial: true,
       sources: [
-        { id: keyed.id, complete: false, reason: "missing_configuration" },
-        { id: wide.id, complete: false, reason: "too_many_cells" },
+        { id: keyed.id, complete: false, reason: "missing_configuration", action: "operator" },
+        { id: wide.id, complete: false, reason: "too_many_cells", action: "smaller_area" },
       ],
     });
   });
@@ -127,8 +141,8 @@ describe("on-demand read-through limits", () => {
       const coverage = readThrough(
         sql,
         { feeds: [feed] },
-        { bbox: [8, 49, 8.1, 49.1], class: "offer", scope: "public", ...q },
-        readThroughDeps(up.fetch, 3000),
+        { bbox: [8, 49, 8.1, 49.1], class: "offer", ...interactive(feed), ...q },
+        { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
       );
       return { coverage, queries, up };
     };
@@ -144,7 +158,7 @@ describe("on-demand read-through limits", () => {
       const { coverage } = read(q);
       expect(await coverage, JSON.stringify(q)).toEqual({
         partial: true,
-        sources: [{ id: feed.id, complete: false, reason: "failed" }],
+        sources: [{ id: feed.id, complete: false, reason: "failed", action: "wait" }],
       });
     }
   });

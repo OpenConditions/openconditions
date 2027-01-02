@@ -1,0 +1,63 @@
+/** The Metobs parameters read, with the unit each is stated in. */
+export const SMHI_PARAMETERS = [
+  {
+    key: "1",
+    property: "weather.air_temperature",
+    wireUnit: "celsius",
+    unit: "Cel",
+    aggregation: "instantaneous",
+  },
+  {
+    key: "39",
+    property: "weather.dew_point",
+    wireUnit: "celsius",
+    unit: "Cel",
+    aggregation: "instantaneous",
+  },
+  {
+    key: "6",
+    property: "weather.humidity",
+    wireUnit: "procent",
+    unit: "%",
+    aggregation: "instantaneous",
+  },
+  {
+    key: "12",
+    property: "weather.visibility",
+    wireUnit: "meter",
+    unit: "m",
+    aggregation: "instantaneous",
+  },
+  {
+    key: "3",
+    property: "weather.wind_direction",
+    wireUnit: "grader",
+    unit: "deg",
+    aggregation: "mean",
+    windowSec: 600,
+  },
+  {
+    key: "4",
+    property: "weather.wind_speed",
+    wireUnit: "meter per sekund",
+    unit: "m/s",
+    aggregation: "mean",
+    windowSec: 600,
+  },
+  {
+    key: "21",
+    property: "weather.wind_gust",
+    wireUnit: "meter per sekund",
+    unit: "m/s",
+    aggregation: "max",
+    windowSec: 3600,
+  },
+  {
+    key: "7",
+    property: "weather.precipitation_amount",
+    wireUnit: "millimeter",
+    unit: "mm",
+    aggregation: "sum",
+    windowSec: 3600,
+  },
+] as const;

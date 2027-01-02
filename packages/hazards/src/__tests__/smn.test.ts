@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { expect, it } from "vitest";
 import { parseCap } from "../formats/cap.js";
 import { catalogFeed, parseContext } from "./helpers/hazards-feed.js";
@@ -14,13 +15,40 @@ it("projects SMN Spanish text, country, CAP identity, geometry and zoned validit
   const s = out.situations[0]!;
   expect(s).toMatchObject({
     kind: "alert",
-    type: "other",
+    type: "wind",
     location: { admin: { country: "AR" }, geometry: { type: "Polygon" } },
   });
   expect(JSON.stringify(s)).toContain("Evitá salir");
   expect(JSON.stringify(s)).toContain("2026-11-07T09:01:37-03:00");
   expect(out.observations).toEqual([]);
 });
+it("classifies the Spanish event words of SMN, and counts one it does not know", () => {
+  drainSkipped("ar-smn-alerts");
+  const classOf = (event: string, sender = "smn@smn.gob.ar") => {
+    const text = body
+      .toString()
+      .replace(/<event>.*?<\/event>/, `<event>${event}</event>`)
+      .replace("smn@smn.gob.ar", sender);
+    const [s] = parseCap(
+      catalogFeed("ar-smn-alerts"),
+      { alerts: [Buffer.from(text)] },
+      parseContext("2026-11-07T15:48:00Z"),
+    ).situations;
+    return [s?.["type"], s?.["subtype"]];
+  };
+  expect(classOf("Tormentas")).toEqual(["thunderstorm", undefined]);
+  expect(classOf("Lluvias")).toEqual(["rain", undefined]);
+  expect(classOf("Nevadas")).toEqual(["snow_ice", "snowfall"]);
+  expect(classOf("Viento")).toEqual(["wind", undefined]);
+  expect(classOf("Viento Zonda")).toEqual(["wind", undefined]);
+  expect(drainSkipped("ar-smn-alerts")).toEqual({});
+  expect(classOf("Ceniza volc\u00e1nica")).toEqual(["other", undefined]);
+  expect(drainSkipped("ar-smn-alerts")).toEqual({ unknown_value: 1 });
+  // Another sender's word is none of SMN's list, and names no hazard as any word without a code.
+  expect(classOf("Viento", "someone@example.test")).toEqual(["other", undefined]);
+  expect(drainSkipped("ar-smn-alerts")).toEqual({});
+});
+
 it("rejects a partial SMN CAP parse rather than withdrawing failed messages", () => {
   expect(() =>
     parseCap(
@@ -100,16 +128,24 @@ it("validity begins at effective or sent and preserves forecast onset separately
 });
 
 it("enforces ACP qualification and refuses complete-snapshot authority in catalogue lint", async () => {
-  const { hazardsDomain } = await import("../domain.js");
+  const { hazardsDomain } = await import("../descriptor.js");
   expect(
     hazardsDomain.lintFeed?.({ ...catalogFeed("ar-smn-acp-alerts"), disabled: undefined }),
-  ).toEqual(["SMN ACP requires a real active CAP capture before activation"]);
+  ).toEqual(["SMN ACP messages have to state their clocks correctly before activation"]);
   expect(
     hazardsDomain.lintFeed?.({
       ...catalogFeed("ar-smn-alerts"),
       snapshot: { completeness: "complete" },
     }),
   ).toEqual(["SMN RSS requires rolling CAP acquisition without complete-snapshot authority"]);
+  const feed = catalogFeed("ar-smn-alerts");
+  const { alerts } = feed.endpoints;
+  const asking = (over: object) =>
+    hazardsDomain.refuseFeed?.({ ...feed, endpoints: { alerts: { ...alerts!, ...over } } });
+  expect(asking({})).toBeUndefined();
+  for (const over of [{ url: "https://example.org/AR.php" }, { plan: "acp" }, { plan: "other" }]) {
+    expect(asking(over)).toMatch(/official index/);
+  }
 });
 
 it("admits the selected CAP licence and denies unknown, NC and share-alike own/upstream rights", async () => {
@@ -143,7 +179,7 @@ it("refuses a malformed secondary hazard while generic CAP stays tolerant", () =
   expect(() => parseCap(feed, { alerts: [mixed] }, ctx)).toThrow("unusable");
   const generic = {
     ...feed,
-    endpoints: { alerts: { url: "https://example.org/cap", cadenceSec: 180 } },
+    endpoints: { alerts: {} },
   };
   expect(parseCap(generic, { alerts: [mixed] }, ctx).situations).toHaveLength(1);
 });
@@ -172,8 +208,8 @@ it("projects every independent captured variant without fabricating reference au
       terminal: 8,
       accepted: 33,
     });
-    expect(out.smn).toMatchObject({ partial: true, expired: 8, withheld: 0 });
-    expect(out.smn?.diagnostics).toHaveLength(41);
+    expect(out.bulletin).toMatchObject({ expired: 8, withheld: 0 });
+    expect(out.bulletin?.diagnostics).toHaveLength(41);
     for (const s of out.situations) {
       expect(s["relations"]).toBeUndefined();
       expect(s["groupId"]).toBeUndefined();
@@ -210,8 +246,8 @@ it("resolves only unique exact tuples and withholds ambiguous effects and affect
     ]) {
       const out = parse(alerts);
       expect(out.situations).toHaveLength(kind === "Update" ? 1 : 0);
-      expect(out.smn?.withheld).toBe(0);
-      expect(out.smn?.diagnostics).toHaveLength(1);
+      expect(out.bulletin?.withheld).toBe(0);
+      expect(out.bulletin?.diagnostics).toHaveLength(1);
       if (kind === "Update") expect(out.situations[0]!["relations"]).toHaveLength(1);
     }
     for (const alerts of [
@@ -220,19 +256,19 @@ it("resolves only unique exact tuples and withholds ambiguous effects and affect
     ]) {
       const out = parse(alerts);
       expect(out.situations).toEqual([]);
-      expect(out.smn?.withheld).toBe(3);
+      expect(out.bulletin?.withheld).toBe(3);
       expect(out.records?.terminal).toBe(0);
-      expect(out.smn?.diagnostics.some((d) => d.reason === "ambiguous-lifecycle")).toBe(true);
+      expect(out.bulletin?.diagnostics.some((d) => d.reason === "ambiguous-lifecycle")).toBe(true);
     }
     const missing = parse([body, action(kind, `${sender},MISSING,${sent}`, kind === "Update")]);
     expect(missing.situations).toHaveLength(kind === "Update" ? 2 : 1);
-    expect(missing.smn?.withheld).toBe(kind === "Cancel" ? 1 : 0);
+    expect(missing.bulletin?.withheld).toBe(kind === "Cancel" ? 1 : 0);
     const multiple = parse([
       body,
       action(kind, `${tuple} ${sender},MISSING,${sent}`, kind === "Update"),
     ]);
     expect(multiple.situations).toHaveLength(kind === "Update" ? 1 : 0);
-    expect(multiple.smn?.withheld).toBe(kind === "Cancel" ? 2 : 0);
+    expect(multiple.bulletin?.withheld).toBe(kind === "Cancel" ? 2 : 0);
     const wrongSender = parse([
       body,
       action(kind, `other@sender,${id},${sent}`, kind === "Update"),
@@ -252,7 +288,7 @@ it.each(["severity", "urgency", "certainty"])(
     expect(() => parseCap(feed, { alerts: [Buffer.from(xml)] }, ctx)).toThrow("unusable");
     const generic = {
       ...feed,
-      endpoints: { alerts: { url: "https://example.org/cap", cadenceSec: 180 } },
+      endpoints: { alerts: {} },
     };
     expect(() => parseCap(generic, { alerts: [Buffer.from(xml)] }, ctx)).not.toThrow();
   },
@@ -271,7 +307,7 @@ it.each([false, true])(
     expect(() => parseCap(feed, { alerts: [grouped] }, ctx)).toThrow("unusable");
     const generic = {
       ...feed,
-      endpoints: { alerts: { url: "https://example.org/cap", cadenceSec: 180 } },
+      endpoints: { alerts: {} },
     };
     expect(() => parseCap(generic, { alerts: [grouped] }, ctx)).not.toThrow();
   },

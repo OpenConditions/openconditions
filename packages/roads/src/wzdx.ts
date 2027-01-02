@@ -1,6 +1,12 @@
 import type { Confidence, GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, deriveSeverity } from "@openconditions/core";
-import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework";
+import {
+  listAt,
+  type RecordSkipReason,
+  readAnswer,
+  recordSkipped,
+  statedId,
+} from "@openconditions/ingest-framework/importer";
 import {
   toRestrictionInstant,
   WZDX,
@@ -10,6 +16,8 @@ import {
   WZDX_WORKER_PRESENCE_METHODS,
   wzdxClassification,
 } from "@openconditions/model-roads";
+import { msOf } from "./dedupe.js";
+import { endEntry, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
   LANE_STATUSES,
@@ -710,11 +718,46 @@ function rawIdOf(feature: WzdxFeature, props: WzdxProperties): string | undefine
   return named(props.core_details?.id) ?? named(feature.id) ?? named(props["road_event_id"]);
 }
 
+/**
+ * The id a road event that cannot be read is listed under, if it gives one. Its data source is
+ * part of that, so in a feed that states them (`ofDataSource`) the event has to as well.
+ */
+function idOfUnread(
+  feature: WzdxFeature | null | undefined,
+  ofDataSource: boolean,
+): string | undefined {
+  if (!feature || typeof feature !== "object") return undefined;
+  const { properties } = feature;
+  const props = properties && typeof properties === "object" ? liftV3Properties(properties) : {};
+  const id = statedId(props.core_details?.id, feature.id, props["road_event_id"]);
+  const source = props.core_details?.data_source_id;
+  if (id === undefined || (source == null ? ofDataSource : statedId(source) === undefined))
+    return undefined;
+  return qualified(source, id);
+}
+
+/** Whether a feed states data sources: one that it lists itself, or that of any road event. */
+function statesDataSources(feed: WzdxFeed & { features: readonly WzdxFeature[] }): boolean {
+  const listed = (feed.feed_info ?? feed.road_event_feed_info)?.data_sources;
+  return (
+    (Array.isArray(listed) && listed.some((source) => source?.data_source_id != null)) ||
+    feed.features.some((feature) => {
+      const properties = feature?.properties;
+      return (
+        !!properties &&
+        typeof properties === "object" &&
+        liftV3Properties(properties).core_details?.data_source_id != null
+      );
+    })
+  );
+}
+
 /** A road event's id, qualified by its data source as the parser names events. */
-const qualified = (dataSourceId: unknown, rawId: string) =>
-  typeof dataSourceId === "string" || typeof dataSourceId === "number"
+function qualified(dataSourceId: unknown, rawId: string): string {
+  return typeof dataSourceId === "string" || typeof dataSourceId === "number"
     ? `${dataSourceId}:${rawId}`
     : rawId;
+}
 
 /**
  * The parser's id of each road event of a feed, by the ids the feed names it
@@ -752,7 +795,7 @@ function latestById(events: RoadEvent[]): RoadEvent[] {
   const byId = new Map<string, RoadEvent>();
   for (const event of events) {
     const seen = byId.get(event.id);
-    if (!seen || Date.parse(event.dataUpdatedAt) > Date.parse(seen.dataUpdatedAt)) {
+    if (!seen || msOf(event.dataUpdatedAt) > msOf(seen.dataUpdatedAt)) {
       byId.set(event.id, event);
     }
   }
@@ -784,54 +827,37 @@ function unreadVersion(feed: WzdxFeed): string | undefined {
  * FeatureCollection) and return an array of RoadEvent observations. Severity
  * is always derived from vehicle_impact and lane data.
  *
- * What is left out is counted per source: a feed in a version the parser does
- * not read (`unsupported_version`), a feature with no valid geometry
+ * Throws on a feed without features, or with features in a version the parser
+ * does not read. What is left out is counted per source: a feature with no valid geometry
  * (`no_geometry`), one without the required `event_type` or that cannot be
  * read (`malformed`), and one whose `event_type` is not a WZDx road event type
  * (`unknown_type`). An enumerated value outside the standard is left out of
  * the event that carries it and counted as `unknown_value`.
  */
-export function parseWzdx(geojson: string | Buffer | object, src: SourceDescriptor): RoadEvent[] {
-  let feed: WzdxFeed;
-  try {
-    const str = Buffer.isBuffer(geojson) ? geojson.toString("utf8") : geojson;
-    if (typeof str === "string") {
-      // A feed that returns an HTML block/login/error page with a 2xx isn't JSON;
-      // skip cleanly instead of letting JSON.parse throw a noisy SyntaxError.
-      if (str.trimStart().startsWith("<")) {
-        coreLog.warn(`[wzdx] ${src.id}: feed returned HTML, not JSON; skipping`);
-        return [];
-      }
-      feed = JSON.parse(str) as WzdxFeed;
-    } else {
-      feed = str as WzdxFeed;
-    }
-  } catch (err) {
-    coreLog.warn(`[wzdx] ${src.id}: failed to parse JSON input:`, err);
-    return [];
-  }
-
-  const features = feed?.features;
-  if (!Array.isArray(features) || features.length === 0) return [];
-
+export function parseWzdx(geojson: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const feed = readAnswer(geojson, "the WZDx feed", (doc) => {
+    listAt(doc, "the WZDx feed", "features");
+    return doc as WzdxFeed & { features: NonNullable<WzdxFeed["features"]> };
+  });
+  const { features } = feed;
+  if (features.length === 0) return [];
   const version = unreadVersion(feed);
-  if (version !== undefined) {
-    coreLog.warn(`[wzdx] ${src.id}: WZDx version ${version} is not read; skipping the feed`);
-    recordSkipped(src.id, "unsupported_version", features.length);
-    return [];
-  }
+  if (version !== undefined) throw new Error(`WZDx version ${version} is not read`);
 
   const out: RoadEvent[] = [];
-  const skipped: Partial<Record<RecordSkipReason, number>> = {};
-  const skip = (reason: RecordSkipReason) => {
-    skipped[reason] = (skipped[reason] ?? 0) + 1;
-  };
   const unread: Unread = { count: 0 };
   let localCounter = 0;
   const index = feedIndexOf(features);
+  const ofDataSource = statesDataSources(feed);
   const sourceLocationMethod = locationMethodsOf(feed);
 
   for (const feature of features) {
+    const skip = (reason: RecordSkipReason) => {
+      const id = idOfUnread(feature, ofDataSource);
+      const { status } = lifecycleOf(feature?.properties?.event_status, { count: 0 });
+      if (id !== undefined && status !== "active") endEntry(src.id, reason, id);
+      else skipEvent(src.id, reason, id);
+    };
     try {
       if (!feature || typeof feature !== "object") {
         skip("malformed");
@@ -1046,11 +1072,6 @@ export function parseWzdx(geojson: string | Buffer | object, src: SourceDescript
     }
   }
 
-  // Counted per source so the loss shows up in GET /feeds/status.
-  for (const [reason, count] of Object.entries(skipped) as [RecordSkipReason, number][]) {
-    coreLog.debug(`[wzdx] ${src.id}: skipped ${count} feature(s): ${reason}`);
-    recordSkipped(src.id, reason, count);
-  }
   recordSkipped(src.id, "unknown_value", unread.count);
 
   return latestById(out);

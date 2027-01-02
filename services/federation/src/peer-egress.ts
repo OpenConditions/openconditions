@@ -1,9 +1,8 @@
 /**
- * The guarded fetch every request to a peer goes through: its pull, the
- * comparison of copies, the webhook push, the subscription upkeep, the
- * capability refresh and the archive download. With a configured client
- * certificate it presents that certificate, for peers that require mutual
- * TLS of this instance. The registry is not a peer and is fetched without it.
+ * The guarded fetch every request to a peer goes through: its pull and the
+ * capability refresh. With a configured client certificate it presents that
+ * certificate, for peers that require mutual TLS of this instance. The registry
+ * is not a peer and is fetched without it.
  */
 import {
   type FetchGuardOptions,

@@ -1,22 +1,28 @@
 import {
+  countSkipped,
   DIGITRAFFIC_PROVINCES,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readAnswer,
+  readList,
+  recordOver,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-} from "@openconditions/ingest-framework";
+  setAside,
+} from "@openconditions/ingest-framework/importer";
 import type { LIFECYCLES, LocalizedText } from "@openconditions/model";
 import { WEATHER_PROPERTIES } from "@openconditions/model-weather";
-import type { WeatherCatalogFeed } from "../feed-schema.js";
+import type { WeatherReaderFeed } from "../feed-schema.js";
 import {
   instantOf,
   isRecord,
-  jsonOf,
   listOf,
   lonLat,
   numberOf,
@@ -147,12 +153,9 @@ interface Sample {
  * One that is not an object or has no id is skipped as malformed, one without
  * a position as unplaced, and one whose position is off the globe as malformed.
  */
-function stationsOf(feed: WeatherCatalogFeed, body: Buffer, listed: Set<string>): Station[] {
-  const doc = jsonOf(body, "the weather station list");
-  if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-    throw new Error("the weather station list carries no features");
-  }
-  return doc["features"].flatMap((feature): Station[] => {
+function stationsOf(feed: WeatherReaderFeed, body: Buffer, listed: Set<string>): Station[] {
+  const features = readList(body, "the weather station list", "features");
+  return features.flatMap((feature): Station[] => {
     const props = isRecord(feature) ? feature["properties"] : undefined;
     const geometry = isRecord(feature) ? feature["geometry"] : undefined;
     const coordinates = isRecord(geometry) ? listOf(geometry["coordinates"]) : [];
@@ -162,16 +165,20 @@ function stationsOf(feed: WeatherCatalogFeed, body: Buffer, listed: Set<string>)
       return [];
     }
     listed.add(id);
+    const collectionStatus = textOf(props["collectionStatus"]);
+    if (collectionStatus === RETIRED) {
+      recordOver(feed.id, stationFeatureId(feed, id));
+      return [];
+    }
     // The published altitude is always zero, which says nothing.
     const point = lonLat(coordinates[0], coordinates[1]);
     if (point === undefined) {
       const [lon, lat] = coordinates.map(numberOf);
       const absent = lon === undefined || lat === undefined || (lon === 0 && lat === 0);
-      recordSkipped(feed.id, absent ? "no_geometry" : "malformed");
+      recordUnread(feed.id, absent ? "no_geometry" : "malformed", stationFeatureId(feed, id));
       return [];
     }
     const name = textOf(props["name"]);
-    const collectionStatus = textOf(props["collectionStatus"]);
     const state = textOf(props["state"]);
     const updatedAt = instantOf(textOf(props["dataUpdatedTime"]));
     return [
@@ -236,7 +243,7 @@ const REGIONS: Readonly<Record<string, string | null>> = {
 };
 
 /** A province's ISO 3166-2 code; another name is counted as a value not read. */
-function subdivisionOf(feed: WeatherCatalogFeed, province: string | undefined): string | undefined {
+function subdivisionOf(feed: WeatherReaderFeed, province: string | undefined): string | undefined {
   if (province === undefined) return undefined;
   if (!Object.hasOwn(REGIONS, province)) {
     recordSkipped(feed.id, "unknown_value");
@@ -251,24 +258,23 @@ function subdivisionOf(feed: WeatherCatalogFeed, province: string | undefined): 
  * are fetched one by one, and one bad answer must not cost the others.
  */
 function detailsOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
+  unread: (body: Buffer) => void,
 ): Map<string, StationDetails> {
   const details = new Map<string, StationDetails>();
   for (const body of bodies) {
-    let doc: unknown;
+    let props: Record<string, unknown> | undefined;
     try {
-      doc = JSON.parse(body.toString("utf8"));
+      props = readAnswer(body, "the station", (doc) => {
+        const stated = isRecord(doc) ? doc["properties"] : undefined;
+        return isRecord(stated) && textOf(stated["id"]) !== undefined ? stated : undefined;
+      });
     } catch {
-      recordSkipped(feed.id, "malformed");
+      unread(body);
       continue;
     }
-    const props = isRecord(doc) ? doc["properties"] : undefined;
-    const id = isRecord(props) ? textOf(props["id"]) : undefined;
-    if (!isRecord(props) || id === undefined) {
-      recordSkipped(feed.id, "malformed");
-      continue;
-    }
+    const id = String(textOf(props["id"]));
     const names = isRecord(props["names"]) ? props["names"] : {};
     const road = roadAddressOf(props["roadAddress"]);
     const subdivision = subdivisionOf(feed, textOf(props["province"]));
@@ -299,32 +305,29 @@ function detailsOf(
  * station entry that is not an object or has no id is skipped as malformed;
  * a value without a sensor id or a numeric value is not one, and one with no
  * time it was measured at is skipped as malformed. A malformed
- * document fails the read, unless `tolerant`: the hourly full parse still has
- * its stations to write, so there the document is skipped as malformed and
- * the stations are read without values.
+ * document fails the read, unless `unread` takes it: the hourly full parse
+ * still has its stations to write, so there the document is skipped as
+ * malformed and the stations are read without values.
  */
 function samplesOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
-  tolerant = false,
+  unread?: (body: Buffer) => void,
 ): Map<string, Sample[]> {
   const samples = new Map<string, Sample[]>();
   for (const body of bodies) {
-    let doc: unknown;
+    let stations: unknown[];
     try {
-      doc = jsonOf(body, "the weather station data document");
-      if (!isRecord(doc) || !Array.isArray(doc["stations"])) {
-        throw new Error("the weather station data document carries no stations");
-      }
+      stations = readList(body, "the weather station data document", "stations");
     } catch (error) {
-      if (!tolerant) throw error;
-      recordSkipped(feed.id, "malformed");
+      if (unread === undefined) throw error;
+      unread(body);
       continue;
     }
-    for (const station of doc["stations"]) {
+    for (const station of stations) {
       const id = isRecord(station) ? textOf(station["id"]) : undefined;
       if (!isRecord(station) || id === undefined) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       const updated = textOf(station["dataUpdatedTime"]);
@@ -337,7 +340,7 @@ function samplesOf(
           textOf(v["timeWindowEnd"]) ?? textOf(v["measuredTime"]) ?? updated,
         );
         if (measuredAt === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           return [];
         }
         const name = textOf(v["name"]);
@@ -459,7 +462,7 @@ function resultOf(sensor: DigitrafficSensor, value: number): Record<string, unkn
  * on purpose (`DIGITRAFFIC_UNREAD_SENSORS`).
  */
 function readingOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   fetchedAt: string,
   subject: StationSubject,
   sample: Sample,
@@ -514,7 +517,7 @@ function readingOf(
  * hold, for the caller to account for.
  */
 function readingsOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   fetchedAt: string,
   index: StatusIndex,
   samples: ReadonlyMap<string, readonly Sample[]>,
@@ -573,32 +576,35 @@ function sensorsOf(
  * list.
  */
 export function parseDigitrafficWeather(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
   const sites = payloads["sites"] ?? [];
   if (sites.length === 0) return out;
-  const details = detailsOf(feed, payloads["details"] ?? []);
-  const samples = samplesOf(feed, payloads["status"] ?? [], true);
+  const unread = (body: Buffer) => setAside(feed.id, body);
+  const details = detailsOf(feed, payloads["details"] ?? [], unread);
+  const samples = samplesOf(feed, payloads["status"] ?? [], unread);
   const index = new Map<string, StationSubject[]>();
   const listed = new Set<string>();
   const featureIds = new Set<string>();
   for (const station of sites.flatMap((body) => stationsOf(feed, body, listed))) {
-    if (station.collectionStatus === RETIRED || index.has(station.id)) continue;
-    const unread =
+    if (index.has(station.id)) continue;
+    const unknown =
       (station.state !== undefined && !Object.hasOwn(DEVICE_STATUS, station.state) ? 1 : 0) +
       (station.collectionStatus !== undefined && !Object.hasOwn(LIFECYCLE, station.collectionStatus)
         ? 1
         : 0);
-    recordSkipped(feed.id, "unknown_value", unread);
+    recordSkipped(feed.id, "unknown_value", unknown);
     const detail = details.get(station.id);
     const sensors = sensorsOf(detail, samples.get(station.id) ?? []);
-    // A well-formed, placed station that nothing says what it measures: no
-    // skip reason fits, so it stays among the parse's rejected records.
+    // A well-formed, placed station that nothing says what it measures, as where its
+    // details cannot be read. It is listed, so what is stored of it stands. No skip
+    // reason fits, so it stays among the parse's rejected records.
     if (sensors.length === 0) {
       out.rejected = (out.rejected ?? 0) + 1;
+      keepStored(feed.id, stationFeatureId(feed, station.id));
       continue;
     }
     // Exact repeats were handled by the station index. Different native IDs
@@ -668,14 +674,14 @@ export function parseDigitrafficWeather(
   }
   const { readings, unplaced } = readingsOf(feed, ctx.fetchedAt, index, samples);
   out.observations.push(...readings);
-  recordSkipped(feed.id, "no_geometry", unplaced.filter((id) => !listed.has(id)).length);
+  countSkipped(feed.id, "no_geometry", unplaced.filter((id) => !listed.has(id)).length);
   out.statusIndex = index;
   return out;
 }
 
 /** The status-only reading of the `status` data document, placed through the last full parse's index. */
 export function parseDigitrafficWeatherStatus(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

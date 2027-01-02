@@ -140,10 +140,11 @@ export async function seedBulkSituations(sql: postgres.Sql, count: number, over:
     WITH copies AS MATERIALIZED (
     SELECT jsonb_populate_record(NULL::conditions.situation, to_jsonb(s) ||
       jsonb_build_object('id', n.id, 'canonical_id', n.id, 'source_record_id', n.local,
+        'position', s.position + n.i,
         'record', jsonb_set(jsonb_set(s.record, '{id}', to_jsonb(n.id)),
           '{provenance,recordId}', to_jsonb(n.local)))) AS row
     FROM conditions.situation s
-    CROSS JOIN (SELECT 'item-' || lpad(i::text, 5, '0') AS local,
+    CROSS JOIN (SELECT i, 'item-' || lpad(i::text, 5, '0') AS local,
       'oc:situation:de-autobahn-events:item-' || lpad(i::text, 5, '0') AS id
       FROM generate_series(1, ${count}) i) n
     WHERE s.id = 'oc:situation:de-autobahn-events:seed')
@@ -156,7 +157,6 @@ export function sweepSituations(sql: postgres.Sql) {
     registry,
     instanceId: "test.local",
     now: new Date().toISOString(),
-    maxAgeSec: 3600,
     historyDays: 7,
   });
 }

@@ -32,7 +32,9 @@ COPY packages/core/package.json packages/core/
 COPY packages/contrib-core/package.json packages/contrib-core/
 COPY packages/datex2/package.json packages/datex2/
 COPY packages/ocpi/package.json packages/ocpi/
+COPY packages/importer-contract/package.json packages/importer-contract/
 COPY packages/ingest-framework/package.json packages/ingest-framework/
+COPY packages/road-network/package.json packages/road-network/
 COPY packages/roads/package.json packages/roads/
 COPY packages/publishers/package.json packages/publishers/
 COPY packages/openlr/package.json packages/openlr/
@@ -59,7 +61,6 @@ COPY packages/model-roads/package.json packages/model-roads/
 COPY packages/model-vehicles/package.json packages/model-vehicles/
 COPY packages/model-weather/package.json packages/model-weather/
 COPY services/ingest/package.json services/ingest/
-COPY services/contributions-api/package.json services/contributions-api/
 COPY services/federation/package.json services/federation/
 
 # Production runtime dependencies only (fastify, postgres — everything else is
@@ -78,7 +79,9 @@ COPY packages/core/ packages/core/
 COPY packages/contrib-core/ packages/contrib-core/
 COPY packages/datex2/ packages/datex2/
 COPY packages/ocpi/ packages/ocpi/
+COPY packages/importer-contract/ packages/importer-contract/
 COPY packages/ingest-framework/ packages/ingest-framework/
+COPY packages/road-network/ packages/road-network/
 COPY packages/roads/ packages/roads/
 COPY packages/publishers/ packages/publishers/
 COPY packages/openlr/ packages/openlr/
@@ -105,7 +108,6 @@ COPY packages/model-roads/ packages/model-roads/
 COPY packages/model-vehicles/ packages/model-vehicles/
 COPY packages/model-weather/ packages/model-weather/
 COPY services/ingest/ services/ingest/
-COPY services/contributions-api/ services/contributions-api/
 COPY services/federation/ services/federation/
 # `...` builds the federation service's workspace dependencies first
 # (topological), so tsup can inline their freshly built dist into the bundle.
@@ -140,15 +142,16 @@ COPY --from=prod-deps /app/services/federation/node_modules ./services/federatio
 COPY --from=builder /app/services/federation/dist ./services/federation/dist
 COPY services/federation/package.json ./services/federation/
 
-# Run as a dedicated non-root user. Its signing keys live in the database; the
-# one place it writes is /data: the registry's verified metadata, and a peer's
-# archive files while they land (the documented compose file points
-# OPENCONDITIONS_FEDERATION_REGISTRY_CACHE and TMPDIR there). The directory is
-# the user's own, so a fresh named volume mounted over it takes that ownership.
+# Run as a dedicated non-root user that can change nothing of the image. Its signing
+# keys live in the database; the one place it writes is /data: the registry's
+# verified metadata, and a peer's archive files while they land (the documented
+# compose file points TMPDIR there). The directory is the user's own, so a fresh
+# named volume mounted over it takes that ownership.
+ENV OPENCONDITIONS_FEDERATION_REGISTRY_CACHE=/data/registry
 RUN addgroup --system --gid 1001 federation \
     && adduser --system --uid 1001 --ingroup federation federation \
     && mkdir -p /data \
-    && chown -R federation:federation /app /data
+    && chown federation:federation /data
 USER federation:federation
 
 WORKDIR /app/services/federation
@@ -157,7 +160,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS "http://localhost:${PORT}/status" -o /dev/null || exit 1
 
 LABEL org.opencontainers.image.title="OpenConditions federation" \
-      org.opencontainers.image.description="Instance-to-instance exchange of road and traffic conditions: actor document, signed peer outbox, subscriptions, inbox and backfill over the shared PostGIS conditions schema." \
+      org.opencontainers.image.description="Instance-to-instance exchange of road and traffic conditions: actor document, signed pulls under grants and the public outbox over the shared PostGIS conditions schema." \
       org.opencontainers.image.source="https://github.com/openconditions/openconditions" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 

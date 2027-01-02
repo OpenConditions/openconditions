@@ -17,14 +17,15 @@ export const JmaDetails = z.strictObject({
   infoKindVersion: z.string().min(1),
   publishingOffice: z.string().min(1),
   editorialOffice: z.string().min(1),
-  nativeXml: z.string().min(1),
+  /** The report as sent; absent where the source may keep no document any more. */
+  nativeXml: z.string().min(1).optional(),
   contributingReports: z
     .array(
       z.strictObject({
         family: z.enum(["VXSE51", "VXSE52", "VXSE53"]),
         messageUrl: z.url(),
         controlAt: Iso8601,
-        nativeXml: z.string().min(1),
+        nativeXml: z.string().min(1).optional(),
       }),
     )
     .max(3)

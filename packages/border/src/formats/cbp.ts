@@ -3,8 +3,10 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { type BorderCrossing, crossingOfCbpPort } from "../crossings.js";
 import {
   type BorderFeed,
@@ -12,6 +14,7 @@ import {
   type BorderProgram,
   type CrossingDraft,
   crossingDraft,
+  crossingId,
   type LaneGroupInput,
   openStatusDraft,
   utcInstant,
@@ -221,9 +224,7 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
   const fetched = Date.parse(ctx.fetchedAt);
   const located: Located[] = [];
   for (const payload of payloads["main"] ?? []) {
-    const answer = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as unknown;
-    if (!Array.isArray(answer)) throw new Error("cbp: the answer is not a list of ports");
-    for (const port of answer as CbpPort[]) {
+    for (const port of readList(payload, "the cbp answer") as CbpPort[]) {
       // A list entry that is no object (a `null`) is a malformed port, not a failed poll.
       const portNumber =
         typeof port === "object" && port !== null && !Array.isArray(port)
@@ -236,7 +237,8 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
       }
       if (crossing === undefined) {
         // A port the table lacks that states no queue has nothing to place.
-        if (!statesNoQueue(port)) recordSkipped(feed.id, "no_geometry");
+        if (!statesNoQueue(port))
+          recordUnread(feed.id, "no_geometry", crossingId(feed, portNumber));
         continue;
       }
       const page = pageClock(port);
@@ -273,7 +275,7 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
 
     const other = crossing.countries.find((c) => c !== "US") ?? crossing.countries[0];
     if (other === undefined) {
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", crossingId(feed, portNumber));
       continue;
     }
     const lanes: LaneGroupInput[] = [];
@@ -315,7 +317,7 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
     const modes = [...new Set(lanes.map((l) => l.mode))];
     if (modes.length === 0) modes.push(...MODES.map(([, m]) => m).filter((m) => reported.has(m)));
     if (modes.length === 0) {
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", crossingId(feed, portNumber));
       continue;
     }
 

@@ -1,7 +1,7 @@
 import { stripXmlNamespace } from "@openconditions/datex2";
+import { instantMs } from "@openconditions/ingest-framework/importer";
 import { SaxesParser } from "saxes";
-
-export type XmlAttributes = Readonly<Record<string, string>>;
+import { type Publication, PublicationGuard, type XmlAttributes } from "../datex-document.js";
 
 /** What a document reader learns as the elements of a document go by. */
 export interface XmlHandler {
@@ -14,16 +14,8 @@ export interface XmlHandler {
 export interface XmlReader {
   /** Reads on. Chunks may split anywhere. Throws on the first syntax error. */
   write(chunk: string): void;
-  /** Ends the document. Throws when it broke off. */
+  /** Ends the document. Throws when it broke off or is another publication. */
   end(): void;
-}
-
-/** The value of an attribute whatever prefix the document gives it, such as `xsi:type`. */
-export function prefixedAttribute(attributes: XmlAttributes, name: string): string | undefined {
-  for (const key in attributes) {
-    if (key !== name && stripXmlNamespace(key) === name) return attributes[key];
-  }
-  return undefined;
 }
 
 /**
@@ -32,7 +24,8 @@ export function prefixedAttribute(attributes: XmlAttributes, name: string): stri
  * gone, so unlike the tolerant flow readers it never returns what it read
  * before an error.
  */
-export function createXmlReader(handler: XmlHandler): XmlReader {
+export function createXmlReader(publication: Publication, handler: XmlHandler): XmlReader {
+  const guard = new PublicationGuard(publication);
   const path: string[] = [];
   let text = "";
   // No error listener: saxes then throws at the first error.
@@ -41,6 +34,7 @@ export function createXmlReader(handler: XmlHandler): XmlReader {
     throw new Error("XML DOCTYPE/entity declarations are not allowed");
   });
   parser.on("opentag", (tag) => {
+    guard.open(tag.name, tag.attributes as XmlAttributes);
     const name = stripXmlNamespace(tag.name);
     text = "";
     handler.open(name, tag.attributes as XmlAttributes, path);
@@ -52,6 +46,7 @@ export function createXmlReader(handler: XmlHandler): XmlReader {
   parser.on("text", read);
   parser.on("cdata", read);
   parser.on("closetag", (tag) => {
+    guard.close();
     path.pop();
     handler.close(stripXmlNamespace(tag.name), text.trim(), path);
     text = "";
@@ -62,6 +57,7 @@ export function createXmlReader(handler: XmlHandler): XmlReader {
     },
     end: () => {
       parser.close();
+      guard.finish();
     },
   };
 }
@@ -95,18 +91,11 @@ export function zonedTime(text: string | undefined): number | undefined {
     (zoneMinute || 0) > 59
   )
     return undefined;
-  const ms = Date.parse(text);
-  return Number.isFinite(ms) ? ms : undefined;
+  return instantMs(text);
 }
 
-/**
- * Checks that a payload is the DATEX II v3 publication its reader is written
- * for; throws when it is another one or does not say.
- */
-export function requirePublication(attributes: XmlAttributes, expected: string): void {
-  const type = prefixedAttribute(attributes, "type")?.split(":").at(-1);
-  if (type !== expected)
-    throw new Error(`travel times: a ${type ?? "payload without a type"} is no ${expected}`);
+/** Throws when a publication is of another DATEX II version than the one its reader is written for. */
+export function requireVersion3(attributes: XmlAttributes): void {
   const version = attributes["modelBaseVersion"];
   if (version !== "3")
     throw new Error(`travel times: DATEX model version ${version ?? "(none)"} is not read`);

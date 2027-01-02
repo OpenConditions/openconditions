@@ -12,11 +12,11 @@ import { parseIbi511, parseIbi511Conditions } from "../ibi511.js";
 import { parseLtaIncidents } from "../lta.js";
 import { parseOhgoEvents } from "../ohgo-events.js";
 import { parseOpen511 } from "../open511.js";
-import { parseEvents } from "../parse.js";
 import { parseTrafikverket } from "../trafikverket.js";
 import type { SourceDescriptor } from "../types.js";
 import { parseVicDisruptions } from "../vic-disruptions.js";
 import { parseWzdx } from "../wzdx.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
@@ -146,7 +146,7 @@ describe("event parsers report malformed records and unknown values", () => {
     expect(drainSkipped("c")).toEqual({ malformed: 1, unknown_value: 1 });
   });
 
-  it("cars: a complete snapshot refuses an event without an id rather than counting it", () => {
+  it("cars: a complete snapshot names an event nobody can place, and counts one without an id", () => {
     const feed = roadFeed({
       id: "c-snap",
       region: "us",
@@ -161,9 +161,20 @@ describe("event parsers report malformed records and unknown values", () => {
     ]);
     const out = parseEvents(feed, [Buffer.from(ok)]);
     expect(out.records).toMatchObject({ accepted: 1, unlocatable: 1 });
+    expect(out.unread).toMatchObject({ ids: ["oc:situation:c-snap:b"], unnamed: 0 });
     expect(drainSkipped("c-snap")).toEqual({ no_geometry: 1, unknown_value: 1 });
-    const unnamed = JSON.stringify([{ headline: { code: "crash" }, geometry: point }]);
-    expect(() => parseEvents(feed, [Buffer.from(unnamed)])).toThrow(/missing_identity/);
+    const unnamed = parseEvents(feed, [
+      Buffer.from(
+        JSON.stringify([
+          { "event-id": "a", headline: { code: "crash" }, geometry: point },
+          { headline: { code: "crash" }, geometry: point },
+        ]),
+      ),
+    ]);
+    expect(unnamed.situations).toHaveLength(1);
+    expect(unnamed.records).toMatchObject({ inputCount: 2, uniqueCount: 2, accepted: 1 });
+    expect(unnamed.unread).toMatchObject({ ids: [], unnamed: 1 });
+    expect(drainSkipped("c-snap")).toEqual({ malformed: 1 });
   });
 
   it("digitraffic: a feature without an identity, and an unknown situation type", () => {

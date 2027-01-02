@@ -5,14 +5,14 @@ import {
   routingBlockers,
   type Validity,
 } from "@openconditions/model";
-import { describe, expect, it } from "vitest";
-import { parseEvents } from "../parse.js";
+import { describe, expect, it, vi } from "vitest";
 import {
   type DatexVersion,
   datexDocument,
   parseRecord,
   type RecordSpec,
 } from "./helpers/datex-records.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 /**
@@ -116,6 +116,31 @@ describe.each(["v2", "v3"] as const)("DATEX %s measures", (version) => {
     expect(routingBlockers(closure)).toContain("applicability_unknown");
   });
 
+  it("makes the size of a vehicle a limit only where a measure applies to it", () => {
+    const c = version === "v3" ? "com:" : ":";
+    const size = `<${c}grossWeightCharacteristic><${c}comparisonOperator>equalTo</${c}comparisonOperator><${c}grossVehicleWeight>40</${c}grossVehicleWeight></${c}grossWeightCharacteristic><${c}heightCharacteristic><${c}comparisonOperator>equalTo</${c}comparisonOperator><${c}vehicleHeight>4</${c}vehicleHeight></${c}heightCharacteristic>`;
+    const described = `<${c}vehicleCharacteristics>${size}</${c}vehicleCharacteristics>`;
+    for (const [recordClass, body] of [
+      ["Accident", `<:vehicleInvolved>${described}</:vehicleInvolved>`],
+      [
+        "VehicleObstruction",
+        `<:vehicleObstructionType>brokenDownHeavyLorry</:vehicleObstructionType><:obstructingVehicle>${described}</:obstructingVehicle>`,
+      ],
+    ] as const) {
+      expect(draftOf(version, { recordClass, body }).effects, recordClass).toEqual([]);
+    }
+    const { effects } = draftOf(
+      version,
+      management(
+        `${MANDATORY}<:forVehiclesWithCharacteristicsOf>${size}</:forVehiclesWithCharacteristicsOf>`,
+      ),
+    );
+    expect(effects.flatMap((e) => (e.kind === "dimension_limit" ? [e.dimension] : []))).toEqual([
+      "height",
+      "gross_weight",
+    ]);
+  });
+
   it("keeps a measure for some kinds of place partial", () => {
     const { of } = draftOf(
       version,
@@ -167,6 +192,21 @@ describe.each(["v2", "v3"] as const)("DATEX %s measures", (version) => {
       expect.objectContaining({ code: "unsupported_schedule" }),
     );
     expect(state(closure, FETCHED_AT)).toBe("unknown");
+  });
+
+  it("reads an end without an offset where the record applies, not where it is read", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      // 07:30 in UTC, before the record's version at 08:00.
+      const { validity } = draftOf(version, {
+        ...management(MANDATORY),
+        overrunning: "<:overrunning>true</:overrunning>",
+        timeSpec: "<:overallEndTime>2026-09-18T09:30:00</:overallEndTime>",
+      });
+      expect(validity.end).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps an overrun record in force past the end it planned", () => {

@@ -1,65 +1,59 @@
-import { fetch as undiciFetch } from "undici";
+import { boundedJson } from "./bounded-body.js";
 import {
   type CredentialRef,
-  type Env,
+  type CredentialValues,
+  credentialValue,
   type FeedCredentialName,
+  feedAccounts,
   feedCredentialNames,
   oauthGrantKey,
-  resolveCredential,
 } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint } from "./catalog/types.js";
-import { guardedFetch, guardOptionsFromEnv } from "./egress.js";
-import { endpointFetch } from "./endpoint-budget.js";
+import { assertConfidential } from "./confidential.js";
+import { withConnection } from "./egress.js";
 import { abortable } from "./fetch-transport.js";
 import type { AuthorizationCodeAuth, GrantRequest, OAuthGrants } from "./oauth-grant.js";
 import { assertProviderMethod } from "./provider-policy.js";
 
 /**
  * Per-feed authentication. Turns a feed's declared `auth` into a `fetch`
- * wrapper that injects the right credential (from env) on every request, and
- * exposes credential-presence helpers so the scheduler can skip a feed whose
- * secrets are not configured. Keeping this here (not in the parser package)
- * keeps secrets and HTTP concerns out of the pure feed registry.
+ * wrapper that injects the right credential, of those the work was given, on
+ * every request, and says which ones a feed lacks. Keeping this here (not in
+ * the parser package) keeps secrets and HTTP concerns out of the pure feed
+ * registry.
  */
 
 type FeedAuth = NonNullable<CatalogFeed["auth"]>;
 
 /**
- * The env vars a feed still needs: every credential it reads (auth, endpoint
- * `${field}`s and `expand`) that is unset in `env` and its `_FILE` variant.
- * An optional field, or one with a `default`, is never missing.
+ * The credentials a feed still needs, by name: every one it reads (auth, endpoint
+ * `${field}`s and `expand`) that `values` holds nothing for. An optional field,
+ * or one with a `default`, is never missing.
  */
-export function missingCredentials(feed: CatalogFeed, env: Env = process.env): string[] {
+export function missingCredentials(feed: CatalogFeed, values: CredentialValues): string[] {
   return feedCredentialNames(feed)
     .filter((name) => !name.optional && name.default === undefined)
-    .filter((name) => resolveCredential(env, name.env) === undefined)
-    .map((name) => name.env);
+    .filter((name) => credentialValue(values, name) === undefined)
+    .map(({ name }) => name);
 }
 
-/** True when the feed needs no credentials, or every one it needs is set. */
-export function hasCredentials(feed: CatalogFeed, env: Env = process.env): boolean {
-  return missingCredentials(feed, env).length === 0;
-}
-
-/** Reads a feed's credentials by ref: env (or `_FILE`) first, then the field's `default`. */
-function credentialReader(feed: CatalogFeed, env: Env) {
+/** Reads a feed's credentials by ref, each with its field's `default` behind it. */
+function credentialReader(feed: CatalogFeed, values: CredentialValues) {
   const byRef = new Map<CredentialRef, FeedCredentialName>(
     feedCredentialNames(feed).map((name) => [name.ref, name]),
   );
   const nameOf = (ref: CredentialRef): FeedCredentialName => {
     const name = byRef.get(ref);
-    if (!name) throw new Error(`feed ${feed.id}: credential ${ref} is not declared`);
+    // Not quoted: a value written where its name belongs would be in every log.
+    if (!name) throw new Error(`feed ${feed.id}: it uses a credential that it does not declare`);
     return name;
   };
   return {
-    optional: (ref: CredentialRef): string | undefined => {
-      const name = nameOf(ref);
-      return resolveCredential(env, name.env) ?? name.default;
-    },
+    optional: (ref: CredentialRef): string | undefined => credentialValue(values, nameOf(ref)),
     need: (ref: CredentialRef): string => {
       const name = nameOf(ref);
-      const value = resolveCredential(env, name.env) ?? name.default;
-      if (!value) throw new Error(`missing credential env var ${name.env} (or ${name.env}_FILE)`);
+      const value = credentialValue(values, name);
+      if (!value) throw new Error(`missing credential ${name.name}`);
       return value;
     },
   };
@@ -135,6 +129,7 @@ function oauthClientCredentialsFetch(
       client_secret: credentials.need(auth.clientSecret),
     });
     if (auth.scope) body.set("scope", auth.scope);
+    assertConfidential("OAuth client", auth.tokenUrl);
     const res = await baseFetch(auth.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -145,7 +140,7 @@ function oauthClientCredentialsFetch(
       void res.body?.cancel().catch(() => {});
       throw new Error(`OAuth token request failed: HTTP ${res.status}`);
     }
-    const json = (await res.json()) as TokenResponse;
+    const json = (await boundedJson(res)) as TokenResponse;
     signal?.throwIfAborted();
     if (typeof json?.access_token !== "string" || !/^[\x21-\x7e]+$/.test(json.access_token))
       throw new Error("OAuth token response missing access_token");
@@ -203,11 +198,11 @@ function grantRequest(
 export function feedGrantRequest(
   feed: CatalogFeed,
   baseFetch: typeof fetch,
-  env: Env = process.env,
+  values: CredentialValues,
 ): GrantRequest | undefined {
   const auth = feed.auth;
   if (auth?.kind !== "oauth2-authorization-code") return undefined;
-  return grantRequest(feed, auth, baseFetch, credentialReader(feed, env));
+  return grantRequest(feed, auth, baseFetch, credentialReader(feed, values));
 }
 
 /**
@@ -232,31 +227,37 @@ function oauthGrantFetch(
     if (!grants) {
       throw new Error(`feed ${feed.id}: no store of OAuth2 grants to read ${request.key} from`);
     }
-    const token = await grants.accessToken(request);
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const token = await grants.accessToken(request, signal);
     const res = await send(token, input, init);
     if (res.status !== 401) return res;
     await res.body?.cancel();
-    await grants.invalidate(request.key, token);
-    return send(await grants.accessToken(request), input, init);
+    await grants.invalidate(request.key, token, signal);
+    return send(await grants.accessToken(request, signal), input, init);
   };
 }
 
 /**
  * Wraps `baseFetch` so every request for `feed` carries its credential, a
  * keyless feed's going out as it is, and refuses one its publisher forbids
- * (see `assertProviderMethod`). Reads each credential from its
- * derived env var (or `_FILE` variant), else its field's `default` (e.g. a
- * public key); throws if a required static secret is missing (the scheduler
- * gates on {@link hasCredentials} first, so this only fires on misconfiguration).
- * A feed reading an OAuth2 grant takes its tokens from `grants`. Pass the
- * role's endpoint so the pinned mTLS transport applies its limits and
- * tolerant requests can acquire OAuth client tokens independently.
+ * (see `assertProviderMethod`). Takes each credential from `values`, else its
+ * field's `default` (e.g. a public key); throws if a required static secret is
+ * missing, which {@link missingCredentials} tells beforehand.
+ * A feed reading an OAuth2 grant takes its tokens from `grants`. Pass the role's
+ * endpoint so that tolerant requests can acquire OAuth client tokens independently.
+ * `baseFetch` has to end at `guardedFetch`: a client certificate goes with the
+ * request, and only the guard puts it on the connection.
  */
 export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>): typeof fetch {
+  const [feed] = args;
   const send = authorizedFetch(...args);
+  // In a header, or filled into the address itself.
+  const secret = feedAccounts(feed).length > 0;
   // Before the authorization: a request the publisher forbids asks for no token either.
   return async (input, init) => {
-    assertProviderMethod(input instanceof Request ? input.url : String(input), init);
+    const url = input instanceof Request ? input.url : String(input);
+    assertProviderMethod(url, init);
+    if (secret) assertConfidential(`feed ${feed.id}`, url);
     return send(input, init);
   };
 }
@@ -264,14 +265,14 @@ export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>)
 function authorizedFetch(
   feed: CatalogFeed,
   baseFetch: typeof fetch,
-  env: Env = process.env,
+  values: CredentialValues,
   now: () => number = Date.now,
   grants?: OAuthGrants,
   endpoint?: FeedEndpoint,
 ): typeof fetch {
   const auth = feed.auth;
   if (!auth || auth.kind === "none") return baseFetch;
-  const credentials = credentialReader(feed, env);
+  const credentials = credentialReader(feed, values);
 
   switch (auth.kind) {
     case "query-key": {
@@ -303,25 +304,12 @@ function authorizedFetch(
     case "oauth2-authorization-code":
       return oauthGrantFetch(feed, auth, baseFetch, credentials, grants);
     case "mtls": {
-      // Fold the client certificate into the egress guard's OWN pinned
-      // dispatcher, so mTLS gets the same SSRF/DNS-rebinding protection as every
-      // other auth kind: the guard resolves+validates the host once and dials the
-      // pinned IP with the cert on a single Agent — no separate, unpinned
-      // handshake path that a 302 could redirect to an internal address, and no
-      // second unchecked DNS resolution. `dispatcher` is honored by undici's
-      // fetch (the guard's default base), version-matched to its Agent.
       const ca = auth.ca ? credentials.optional(auth.ca) : undefined;
-      const guard = guardOptionsFromEnv();
-      if (endpoint?.maxResponseBytes !== undefined)
-        guard.maxBytes = Math.min(guard.maxBytes, endpoint.maxResponseBytes);
-      if (endpoint?.timeoutSec !== undefined)
-        guard.timeoutMs = Math.max(guard.timeoutMs, endpoint.timeoutSec * 1000);
-      const pinned = guardedFetch(undiciFetch as unknown as typeof fetch, guard, {
+      return withConnection(baseFetch, {
         cert: normalizePem(credentials.need(auth.cert)),
         key: normalizePem(credentials.need(auth.key)),
         ...(ca ? { ca: normalizePem(ca) } : {}),
       });
-      return endpoint ? endpointFetch(pinned, endpoint, feed.rawRetention) : pinned;
     }
   }
 }

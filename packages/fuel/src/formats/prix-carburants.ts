@@ -3,8 +3,10 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import type { FuelGrade } from "../grades.js";
 import { type Interval, interval, osmOpeningHours } from "../hours.js";
@@ -15,6 +17,7 @@ import {
   priceDraft,
   priceText,
   stationDraft,
+  stationFeatureId,
   stationPosition,
   utcInstant,
 } from "../station.js";
@@ -228,9 +231,7 @@ export function parsePrixCarburants(
 ): ParseOutput {
   const out = emptyParseOutput();
   for (const payload of payloads["main"] ?? []) {
-    const stations = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as unknown;
-    if (!Array.isArray(stations)) throw new Error("prix-carburants: the export is not a list");
-    for (const station of stations as Station[]) {
+    for (const station of readList(payload, "the prix-carburants export") as Station[]) {
       const stationId =
         isObject(station) &&
         (typeof station["id"] === "number" || typeof station["id"] === "string")
@@ -243,7 +244,7 @@ export function parsePrixCarburants(
       const geom = station["geom"] as { lon?: unknown; lat?: unknown } | null | undefined;
       const position = stationPosition(coordinate(geom?.lon), coordinate(geom?.lat));
       if ("skip" in position) {
-        recordSkipped(feed.id, position.skip);
+        recordUnread(feed.id, position.skip, stationFeatureId(feed, stationId));
         continue;
       }
       const available = names(station["carburants_disponibles"]);

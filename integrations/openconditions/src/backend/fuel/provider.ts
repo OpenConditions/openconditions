@@ -30,10 +30,9 @@ export interface FuelStationProviderOptions {
 /**
  * A `fuel-stations` provider backed by the OpenConditions feature API:
  * canonical `fuel_station` features with their products and latest price and
- * availability readings. On-demand sources (Tankerkönig, OpenStreetMap) are
- * fetched by OpenConditions as the read asks for them; Tankerkönig's records
- * expire after 15 minutes and OpenStreetMap's after an hour, so a searched
- * station is opened from a fresh read of the box around it.
+ * availability readings.
+ * When stored records expire, a station's cluster can change. Reopen
+ * a searched station by reading the stored features around its last position.
  *
  * It fails closed on the live source list (`sources`): until the first list
  * arrives it serves no station, and after it a source that is not listed is
@@ -62,11 +61,8 @@ export function createFuelStationProvider(
     id: PROVIDER_ID,
     async searchStations(bbox, q) {
       if (!sources.ready) return { stations: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
-        bbox,
-        excludedBy(sources, q?.excludedSourceIds),
-      );
-      return partArea ? { stations: items, partial: "area" } : { stations: items };
+      const { items, ...rest } = await reader.search(bbox, sources, q?.excludedSourceIds);
+      return { stations: items, ...rest };
     },
     async getStation(id, q) {
       if (!sources.ready) return null;

@@ -16,6 +16,8 @@ export interface Maintainer {
 
 /** A feed as the loader hands it out: the written definition plus everything derived. */
 export interface CatalogFeed extends FeedDefinition {
+  /** Daily allowances shared with other feeds by provider account, including limits declared on a sibling. */
+  dailyByAccount?: Record<string, number>;
   id: string;
   domain: string;
   region: string;
@@ -51,4 +53,12 @@ export interface CatalogFeed extends FeedDefinition {
   parentSourceId?: string;
   policyIds?: string[];
   selectionState?: "approved" | "discovered";
+  /** The outputs of its slot this instance keeps, as its operator selected them; absent, all. */
+  outputs?: readonly string[];
+  /**
+   * False where the operator keeps no raw file of it. That is the archive alone: what
+   * a poll remembers to ask each endpoint no sooner than its interval, and to read
+   * its answers together, is not meant. `rawRetention: "none"` forbids that as well.
+   */
+  keepsRawFiles?: false;
 }

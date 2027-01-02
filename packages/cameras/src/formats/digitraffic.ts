@@ -1,37 +1,40 @@
 import {
+  countSkipped,
   DIGITRAFFIC_PROVINCES,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readAnswer,
+  readList,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-} from "@openconditions/ingest-framework";
-import type { DirectionRef, LocalizedText } from "@openconditions/model";
+  setAside,
+} from "@openconditions/ingest-framework/importer";
+import type { DirectionRef, LIFECYCLES, LocalizedText } from "@openconditions/model";
 import {
-  type CameraStatus,
-  type CameraType,
   cameraDraft,
   type DraftContext,
   imageReading,
   imageRedistributionOf,
   type ViewInput,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import {
   cameraFeatureId,
   entryOf,
   instantOf,
   isRecord,
-  jsonOf,
   lonLat,
   numberOf,
   positionSkip,
   textOf,
 } from "../records.js";
+import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** Where every preset's still is served; the list and the details name the preset only. */
 const IMAGES = "https://weathercam.digitraffic.fi";
@@ -99,11 +102,11 @@ const NO_DIRECTION: ReadonlySet<string> = new Set([
 ]);
 
 /** The documented collection statuses: gathering, or removed for a while or for good. */
-const COLLECTION_STATUSES: ReadonlySet<string> = new Set([
-  "GATHERING",
-  "REMOVED_TEMPORARILY",
-  "REMOVED_PERMANENTLY",
-]);
+const COLLECTION_STATUSES: Readonly<Record<string, (typeof LIFECYCLES)[number]>> = {
+  GATHERING: "operational",
+  REMOVED_TEMPORARILY: "temporarily_closed",
+  REMOVED_PERMANENTLY: "decommissioned",
+};
 
 /**
  * Where a preset's image readings belong, as the full parse found the preset:
@@ -157,12 +160,9 @@ const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
  * The stations of the `sites` list; one without an id or a place is skipped,
  * and so is a preset without an id.
  */
-function stationsOf(feed: CamerasCatalogFeed, body: Buffer): Station[] {
-  const doc = jsonOf(body, "the weather camera station list");
-  if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-    throw new Error("the weather camera station list carries no features");
-  }
-  return doc["features"].flatMap((feature): Station[] => {
+function stationsOf(feed: CamerasReaderFeed, body: Buffer): Station[] {
+  const features = readList(body, "the weather camera station list", "features");
+  return features.flatMap((feature): Station[] => {
     const props = isRecord(feature) ? feature["properties"] : undefined;
     const geometry = isRecord(feature) ? feature["geometry"] : undefined;
     const coordinates = isRecord(geometry) ? listOf(geometry["coordinates"]) : [];
@@ -173,7 +173,11 @@ function stationsOf(feed: CamerasCatalogFeed, body: Buffer): Station[] {
       return [];
     }
     if (point === undefined) {
-      recordSkipped(feed.id, positionSkip(coordinates[0], coordinates[1]));
+      recordUnread(
+        feed.id,
+        positionSkip(coordinates[0], coordinates[1]),
+        cameraFeatureId(feed, id),
+      );
       return [];
     }
     const name = textOf(props["name"]);
@@ -190,7 +194,7 @@ function stationsOf(feed: CamerasCatalogFeed, body: Buffer): Station[] {
           const presetId = isRecord(preset) ? textOf(preset["id"]) : undefined;
           // The id names the preset's still, so one that is no well-formed text names none.
           if (presetId === undefined || UNPAIRED_SURROGATE.test(presetId)) {
-            recordSkipped(feed.id, "malformed");
+            countSkipped(feed.id, "malformed");
             return [];
           }
           return [
@@ -213,24 +217,22 @@ function stationsOf(feed: CamerasCatalogFeed, body: Buffer): Station[] {
  * list's data.
  */
 function detailsOf(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   bodies: readonly Buffer[],
 ): Map<string, StationDetails> {
   const details = new Map<string, StationDetails>();
   for (const body of bodies) {
-    let doc: unknown;
+    let props: Record<string, unknown> | undefined;
     try {
-      doc = JSON.parse(body.toString("utf8"));
+      props = readAnswer(body, "the station", (doc) => {
+        const stated = isRecord(doc) ? doc["properties"] : undefined;
+        return isRecord(stated) && textOf(stated["id"]) !== undefined ? stated : undefined;
+      });
     } catch {
-      recordSkipped(feed.id, "malformed");
+      setAside(feed.id, body);
       continue;
     }
-    const props = isRecord(doc) ? doc["properties"] : undefined;
-    const id = isRecord(props) ? textOf(props["id"]) : undefined;
-    if (!isRecord(props) || id === undefined) {
-      recordSkipped(feed.id, "malformed");
-      continue;
-    }
+    const id = String(textOf(props["id"]));
     const names = isRecord(props["names"]) ? props["names"] : {};
     const address = isRecord(props["roadAddress"]) ? props["roadAddress"] : {};
     const number = textOf(address["roadNumber"]);
@@ -259,7 +261,7 @@ function detailsOf(
         listOf(props["presets"]).flatMap((preset) => {
           const presetId = isRecord(preset) ? textOf(preset["id"]) : undefined;
           if (presetId === undefined) {
-            recordSkipped(feed.id, "malformed");
+            countSkipped(feed.id, "malformed");
             return [];
           }
           const name = textOf((preset as Record<string, unknown>)["presentationName"]);
@@ -289,35 +291,32 @@ function detailsOf(
  * one with no image time yet is not.
  */
 function imageTimesOf(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   bodies: readonly Buffer[],
   lenient = false,
 ): Map<string, string> {
   const times = new Map<string, string>();
   for (const body of bodies) {
-    let doc: unknown;
+    let stations: unknown[];
     try {
-      doc = jsonOf(body, "the weather camera data document");
-      if (!isRecord(doc) || !Array.isArray(doc["stations"])) {
-        throw new Error("the weather camera data document carries no stations");
-      }
+      stations = readList(body, "the weather camera data document", "stations");
     } catch (error) {
       if (!lenient) throw error;
-      recordSkipped(feed.id, "malformed");
+      setAside(feed.id, body);
       continue;
     }
-    for (const station of doc["stations"]) {
+    for (const station of stations) {
       for (const preset of listOf(isRecord(station) ? station["presets"] : undefined)) {
         const id = isRecord(preset) ? textOf(preset["id"]) : undefined;
         if (id === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           continue;
         }
         const stated = textOf((preset as Record<string, unknown>)["measuredTime"]);
         if (stated === undefined) continue;
         const at = instantOf(stated);
         if (at === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           continue;
         }
         times.set(id, at);
@@ -348,7 +347,7 @@ function statusOf(
 
 /** The image reading of one preset, as both the full and the status-only parse write it. */
 function presetReading(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   dc: DraftContext,
   subject: PresetSubject,
   imageAt: string | undefined,
@@ -371,7 +370,7 @@ function presetReading(
  * counted as rejected.
  */
 function readingsOf(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   dc: DraftContext,
   index: StatusIndex,
   times: ReadonlyMap<string, string>,
@@ -394,7 +393,7 @@ function readingsOf(
  * A station without details keeps the list's technical name.
  */
 export function parseDigitraffic(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -410,15 +409,13 @@ export function parseDigitraffic(
     const featureId = cameraFeatureId(feed, station.id);
     const owner = owners.get(featureId);
     if (owner !== undefined && owner !== station.id) {
-      recordSkipped(feed.id, "malformed");
+      countSkipped(feed.id, "malformed");
       continue;
     }
     owners.set(featureId, station.id);
     const detail = details.get(station.id);
-    if (
-      station.collectionStatus !== undefined &&
-      !COLLECTION_STATUSES.has(station.collectionStatus)
-    ) {
+    const lifecycle = entryOf(COLLECTION_STATUSES, station.collectionStatus);
+    if (station.collectionStatus !== undefined && lifecycle === undefined) {
       recordSkipped(feed.id, "unknown_value");
     }
     if (
@@ -470,6 +467,7 @@ export function parseDigitraffic(
         point: station.point,
         names,
         type: entryOf(PURPOSES, detail?.purpose) ?? "weather",
+        ...(lifecycle === undefined ? {} : { lifecycle }),
         ...(detail?.roadNumber === undefined ? {} : { road: { ref: detail.roadNumber } }),
         ...(detail?.roadNumber === undefined ||
         detail.roadSection === undefined ||
@@ -524,7 +522,7 @@ export function parseDigitraffic(
 
 /** The status-only reading of the `status` data document, placed through the last full parse's index. */
 export function parseDigitrafficStatus(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

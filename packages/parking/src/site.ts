@@ -4,14 +4,13 @@ import {
   countryOf,
   freshness,
   type ParseContext,
-  type ParseOutput,
   pointLocation,
   siteProvenance as provenance,
   type RecordDraft,
   recordSkipped,
   utcInstant,
   webUrl,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   type AUDIENCES,
   type ExternalId,
@@ -37,7 +36,6 @@ import {
   type ParkingUserGroup,
   type ParkingVehicleType,
 } from "@openconditions/model-parking";
-import { z } from "zod";
 
 /** What a parking record takes from its feed. */
 export type ParkingFeed = Pick<
@@ -180,11 +178,10 @@ export interface SpaceInput {
   userGroup?: ParkingUserGroup;
 }
 
-/** An organisation's web page, phone and e-mail. */
+/** An organisation's web page and phone. An e-mail address has no place here: it may be a person's. */
 export interface Contact {
   website?: string;
   phone?: string;
-  email?: string;
 }
 
 /** A reading of a site, or of one of its areas. */
@@ -284,48 +281,12 @@ export function areaKey(area: { vehicleType: string; userGroup: string }): strin
   return `${area.vehicleType}:${area.userGroup}`;
 }
 
-/**
- * Reads one source record with `read`. A field of another JSON type than the
- * format gives it (a number for a name, a string for a list) makes reading it
- * throw a TypeError; that record is then counted as malformed and whatever it
- * had added to `out` taken back, so it cannot fail the poll or leave half a
- * site. Any other error still fails the parse.
- */
-export function readRecord(
-  feedId: string,
-  read: () => void,
-  out?: Pick<ParseOutput, "features" | "observations" | "offers">,
-): void {
-  const lengths =
-    out === undefined
-      ? undefined
-      : {
-          features: out.features.length,
-          observations: out.observations.length,
-          offers: out.offers.length,
-        };
-  try {
-    read();
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    if (out && lengths) {
-      out.features.length = lengths.features;
-      out.observations.length = lengths.observations;
-      out.offers.length = lengths.offers;
-    }
-    recordSkipped(feedId, "malformed");
-  }
-}
-
 /** The id of a site's feature. */
 export function siteId(feed: Pick<ParkingFeed, "id">, stationId: string): string {
   return sourceRecordId("feature", feed.id, stationId);
 }
 
 const UNLOCATED = { geometry: null, extent: "none", geometryOrigin: "none", fuzziness: "exact" };
-
-/** An e-mail address the model can hold. */
-const EMAIL = z.email();
 
 function addressOf(input: SiteInput, country: string | undefined) {
   if (country === undefined || input.address === undefined) return undefined;
@@ -457,13 +418,11 @@ export function siteDraft(feed: ParkingFeed, input: SiteInput, fetchedAt: string
     if (named === undefined) return undefined;
     const website = webUrl(contact?.website);
     const phone = clean(contact?.phone);
-    const email = clean(contact?.email);
     return {
       role,
       name: named,
       ...(website === undefined ? {} : { website }),
       ...(phone === undefined ? {} : { phone }),
-      ...(email !== undefined && EMAIL.safeParse(email).success ? { email } : {}),
     };
   };
   const operator = organisation("operator", input.operator, input.operatorContact);
@@ -721,7 +680,8 @@ export function trendDraft(
  * The count readings a source's free, taken and total spaces give: the free
  * count as published, else `capacity − occupied` (at least 0) when both are
  * known; the occupied count only when the source gives it. Counts are never
- * invented: an impossible one gives no reading.
+ * invented: more free than there are spaces is impossible, and counted as a
+ * value not read.
  */
 export function occupancyDrafts(
   feed: ParkingFeed,
@@ -735,6 +695,7 @@ export function occupancyDrafts(
   // count derived from the same publication's occupied spaces is not one either.
   const impossible =
     validCount(counts.available) && capacity !== undefined && counts.available > capacity;
+  if (impossible) recordSkipped(feed.id, "unknown_value");
   let available = validCount(counts.available) && !impossible ? counts.available : undefined;
   if (available === undefined && !impossible && occupied !== undefined && capacity !== undefined) {
     available = Math.max(0, capacity - occupied);
@@ -806,6 +767,7 @@ export function rateDraft(
         components: [
           {
             type: row.component ?? "flat",
+            ...(row.component === "parking_time" ? { unit: "h" } : {}),
             price: { amount: money(row.amount), currency: input.currency },
             ...(step !== undefined && Number.isSafeInteger(step) && step > 0
               ? { stepSize: step }
@@ -835,4 +797,4 @@ export function rateDraft(
   };
 }
 
-export { entryOf, utcInstant } from "@openconditions/ingest-framework";
+export { entryOf, utcInstant } from "@openconditions/ingest-framework/importer";

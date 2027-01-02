@@ -15,7 +15,7 @@ import {
   ROAD_EVENTS,
   SITE_DOMAINS,
 } from "./boxes.js";
-import { reviewedEntry } from "./reviews.js";
+import { reviewedConfiguration } from "./reviews.js";
 
 export type Phase = "install" | "reinstall" | "removed";
 
@@ -104,11 +104,13 @@ const outcomeOf = (problems: string[]): Outcome =>
   problems.length === 0 ? pass : fail(problems.join("; "));
 
 /**
- * The `key=value` lines of the extension settings a run needs beyond the
- * required ones. An approval belongs to one instance, so they are made for the
- * `instanceId` the extension is installed with.
+ * The configuration an instance needs for the checks: the feeds they read,
+ * each approved by the review this release holds. An approval belongs to one
+ * instance, so it is made for the `instanceId` the extension is installed with;
+ * undefined where none is named. The `instance` command of the ingest service
+ * previews and applies it: no setting of the extension approves a feed.
  */
-export function installSettings(explicitId?: string, hostSettings = ""): string[] {
+export function installConfiguration(explicitId?: string, hostSettings = "") {
   // OpenMapX reads one line and keeps the first value of each key. Never
   // echo the other pairs: they may hold credentials. Its restore rehearsal
   // passes no settings and needs no publisher access.
@@ -120,8 +122,7 @@ export function installSettings(explicitId?: string, hostSettings = ""): string[
       .find((pair) => pair.startsWith("instanceId="))
       ?.slice("instanceId=".length)
       .trim();
-  if (!instanceId) return [];
-  return [`ingestFeeds=${ACCEPTANCE_FEEDS.map((id) => reviewedEntry(instanceId, id)).join(",")}`];
+  return instanceId ? reviewedConfiguration(instanceId, ACCEPTANCE_FEEDS) : undefined;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -485,16 +486,11 @@ const LOCAL_ENGINES = new Map([
   ["http://openmapx-overpass:80", "overpass"],
   ["http://openmapx-regol-server:8080", "regol-server"],
 ]);
-const PUBLIC_OVERPASS = "https://overpass-api.de,https://overpass.kumi.systems";
 
 /** Only local entries in the ordered grant authorize an engine bridge. */
 function osmGrant(env: Map<string, string>, id: string, problems: string[]) {
   const marker = env.get("OPENMAPX_OSM_QUERY_ENGINE");
-  const first = env.get("OVERPASS_URL");
-  const list = env.get("OVERPASS_URLS") || first || "";
-  // Hosts predating engine selection granted only the Overpass bridge.
-  if (!marker && !env.get("OVERPASS_URLS"))
-    return { list, networks: ["openmapx-ext-overpass"], legacy: true };
+  const list = env.get("OVERPASS_URLS") ?? "";
   const entries = list.split(",");
   const engines: string[] = [];
   for (const url of entries) {
@@ -502,15 +498,8 @@ function osmGrant(env: Map<string, string>, id: string, problems: string[]) {
     if (!engine) break;
     engines.push(engine);
   }
-  const tail = entries.slice(engines.length);
-  const validTail =
-    tail.length === 0 || tail.join(",") === PUBLIC_OVERPASS || list === "http://127.0.0.1:1";
-  if (
-    !validTail ||
-    new Set(engines).size !== engines.length ||
-    first !== entries[0] ||
-    marker !== (engines[0] ?? "none")
-  )
+  const validList = entries.length === engines.length || list === "http://127.0.0.1:1";
+  if (!validList || new Set(engines).size !== engines.length || marker !== (engines[0] ?? "none"))
     problems.push(`${id} has an invalid OSM query grant`);
   return { list, networks: engines.map((engine) => `openmapx-ext-${engine}`) };
 }
@@ -553,8 +542,7 @@ function composeIsolation(instance: Instance): Check {
             problems.push(`${id} has a different OSM query list from the other ingest worker`);
           ingestUrls = grant.list;
           for (const network of grant.networks)
-            if (!grant.legacy && !joined.includes(network))
-              problems.push(`${id} is missing ${network}`);
+            if (!joined.includes(network)) problems.push(`${id} is missing ${network}`);
         }
         for (const network of joined) {
           if (grant?.networks.includes(network)) continue;

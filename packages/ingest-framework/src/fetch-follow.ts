@@ -1,16 +1,17 @@
 import type { Cell } from "./catalog/cells.js";
-import type { Env } from "./catalog/credentials.js";
+import type { CredentialValues } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import type { PayloadDigest } from "./digest.js";
 import { fetchOne, followedInit, requestInit } from "./fetch-transport.js";
 import type { FetchResult } from "./fetch-types.js";
-import type { PayloadDigest } from "./payload.js";
 import { assertProviderMethod, listingInit } from "./provider-policy.js";
+import { jsonOf } from "./values.js";
 
 /** The string at a dotted JSON path (numeric segments index arrays), or undefined. */
 function jsonPathString(buffer: Buffer, path: string): string | undefined {
   let node: unknown;
   try {
-    node = JSON.parse(buffer.toString("utf8"));
+    node = jsonOf(buffer, "the page");
   } catch {
     return undefined;
   }
@@ -53,7 +54,7 @@ export async function fetchEndpointFollow(
   pageUrls: string[],
   authorizedFetch: FetchFn,
   baseFetch: FetchFn,
-  env: Env,
+  credentials: CredentialValues,
   cell: Cell | undefined,
   at: number,
   redact: (s: string) => string,
@@ -62,8 +63,8 @@ export async function fetchEndpointFollow(
   if (pageUrls.length === 0) {
     return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
   }
-  const pageInit = { ...listingInit(requestInit(feed, role, env, cell, at)), signal };
-  const targetInit = { ...followedInit(feed, role, env, cell, at), signal };
+  const pageInit = { ...listingInit(requestInit(feed, role, credentials, cell, at)), signal };
+  const targetInit = { ...followedInit(feed, role, credentials, cell, at), signal };
   const buffers: Buffer[] = [];
   const targets: string[] = [];
   const payloads: PayloadDigest[] = [];
@@ -82,7 +83,6 @@ export async function fetchEndpointFollow(
     buffers,
     urls: targets,
     payloads,
-    bodyFreshness: "acquired",
     validatedAtNetwork: true,
     partitions: { succeeded: pageUrls.length, failed: 0, total: pageUrls.length },
   };

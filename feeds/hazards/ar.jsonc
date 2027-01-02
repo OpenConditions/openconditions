@@ -2,6 +2,11 @@
   "$schema": "../schema/hazards.schema.json",
   "feeds": [
     {
+      // The index lists warnings of three kinds. Those under CAP/xml_generados are
+      // read. Heat warnings (CAP/oladecalor) and short-term ones
+      // (CAP/avisocortoplazo) are left out, and the feed's status counts them: they
+      // write UTC digits with Argentina's offset, so each claims to begin and end
+      // three hours later than it does (captured 2 January 2027).
       "operator": "smn",
       "product": "alerts",
       "name": "SMN Argentina weather warnings",
@@ -10,7 +15,7 @@
       "endpoints": {
         "alerts": {
           "url": "https://ssl.smn.gob.ar/CAP/AR.php",
-          "smnRss": "ar",
+          "plan": "ar",
           "cadenceSec": 180,
         },
       },
@@ -38,7 +43,7 @@
       "endpoints": {
         "alerts": {
           "url": "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml",
-          "smnRss": "acp",
+          "plan": "acp",
           "cadenceSec": 180,
         },
       },
@@ -54,7 +59,7 @@
       },
       "attribution": "Fuente: Servicio Meteorológico Nacional (SMN), República Argentina; normalizado por OpenConditions",
       "disabled": {
-        "reason": "A real active ACP CAP capture and lifecycle qualification are required before enabling this separate product. Only the no-warning RSS sentinel has been captured.",
+        "reason": "The messages write UTC digits with Argentina's offset, so a warning that lasts two hours claims to begin three hours late, when it is over (captured 2 January 2027). SMN has to correct their clocks first.",
         "since": "2026-11-07",
       },
       "homepage": "https://www.smn.gob.ar/",

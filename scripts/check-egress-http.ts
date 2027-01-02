@@ -79,18 +79,14 @@ const SKIP_PACKAGE_PREFIXES = [
 
 export const EGRESS_HTTP_EXCEPTIONS: EgressHttpExceptions = {
   "raw-fetch": {
-    "packages/ingest-framework/src/auth.ts": {
-      count: 1,
-      reason: "Imports undici fetch as default transport inside OAuth/token helper.",
-    },
     "packages/ingest-framework/src/download.ts": {
       count: 1,
       reason: "Imports undici fetch as default transport for guarded download helper.",
     },
     "packages/ingest-framework/src/egress.ts": {
-      count: 2,
+      count: 3,
       reason:
-        "Canonical SSRF + DNS-pinning egress guard importing undici Agent/fetch and invoking its pinned baseFetch.",
+        "Canonical SSRF + DNS-pinning egress guard importing undici Agent/fetch, connecting to the pinned addresses and invoking its pinned baseFetch.",
     },
     "packages/openlr/src/client.ts": {
       count: 1,
@@ -100,13 +96,9 @@ export const EGRESS_HTTP_EXCEPTIONS: EgressHttpExceptions = {
       count: 1,
       reason: "Wires undici fetch into the guarded egress transport stack at service boot.",
     },
-    "services/ingest/src/ops/feed-auth.ts": {
+    "services/ingest/src/ops/command-work.ts": {
       count: 1,
-      reason: "Operator CLI helper wiring undici fetch into guarded auth probe.",
-    },
-    "services/ingest/src/ops/smoke-road-restrictions.ts": {
-      count: 1,
-      reason: "Operator smoke CLI querying a local disposable ingest server.",
+      reason: "Wires undici fetch beneath the guard and the gate of every operator command.",
     },
     "services/ingest/src/scheduler.ts": {
       count: 1,

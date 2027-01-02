@@ -13,18 +13,14 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
-    },
-    "./admit": {
-      "types": "./dist/admit.d.ts",
-      "import": "./dist/admit.js",
-      "require": "./dist/admit.cjs"
     }
   },
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "schemas"
   ],
   "scripts": {
     "build": "tsup",
@@ -35,20 +31,23 @@
     "@openconditions/core": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",
     "@openconditions/model": "workspace:*",
+    "@openconditions/storage": "workspace:*",
     "@tufjs/canonical-json": "2.0.0",
     "@tufjs/models": "5.0.3",
     "http-message-signatures": "1.1.6",
     "postgres": "^4.3.0",
     "structured-headers": "^2.1.1",
     "tuf-js": "6.0.3",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@openconditions/model-registry": "workspace:*",
-    "@openconditions/storage": "workspace:*",
     "@openconditions/test-database": "workspace:*",
     "@types/geojson": "^7946.0.16",
     "@typescript/native": "npm:typescript@^7.1.2",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "testcontainers": "^12.2.3",
     "tsup": "^9.0.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",

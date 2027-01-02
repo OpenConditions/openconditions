@@ -5,11 +5,14 @@
  * same streets) as a parser would hand them to the write seam.
  * Test-only: no runtime module imports this file.
  */
+
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
+import type { ChargingCatalogFeed } from "@openconditions/charging";
+import { chargingReaders } from "@openconditions/charging/test/readers";
 import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
+import { acceptSource } from "@openconditions/test-database";
 import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
 import { syncSources } from "../sources.js";
@@ -79,12 +82,18 @@ export async function seedSources(sql: postgres.Sql, tiers: Record<string, strin
   );
 }
 
-/** Records the sources' last successful poll, which their staleness is read from. */
-export async function polled(sql: postgres.Sql, sourceId: string, at: string) {
-  await sql`
-    INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-    VALUES (${sourceId}, ${at}, 900)
-    ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at`;
+/**
+ * Records a source's last accepted success, which its staleness is read from;
+ * `freshSince` where that success brought it back after a lapse.
+ */
+export async function polled(
+  sql: postgres.Sql,
+  sourceId: string,
+  at: string,
+  freshSince: string | null = null,
+) {
+  await acceptSource(sql, sourceId, at, { cadenceSec: 300 });
+  await sql`UPDATE conditions.source_status SET fresh_since = ${freshSince} WHERE source = ${sourceId}`;
 }
 
 const feed = (
@@ -131,7 +140,7 @@ const ocpdbFeed = {
  * register's rows carry no live state and no eMI3 ids.
  */
 function chargingSites(file: string, fetchedAt: string): { feature: Rec; statuses: Rec[] }[] {
-  const parsed = chargingDomain.formats["ocpi"]!.parse(
+  const parsed = chargingReaders["ocpi"]!.parse(
     ocpdbFeed,
     { main: [readFileSync(path.join(MODEL_TESTS, file))] },
     { fetchedAt, cadenceSec: 300, reference: {} },

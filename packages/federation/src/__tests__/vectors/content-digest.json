@@ -10,7 +10,7 @@
     {
       "body": "{\"type\":\"OrderedCollectionPage\",\"partOf\":\"https://publisher.example/peer/outbox\",\"highWaterMark\":\"0.0\",\"epoch\":\"3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93\",\"orderedItems\":[]}",
       "contentDigest": "sha-256=:Unf3/MSI/ga0n5zrpmXyX5R95lN6ocXOTICS8YaBW0c=:",
-      "source": "the page in signing.json"
+      "source": "an empty outbox page"
     },
     {
       "body": "",

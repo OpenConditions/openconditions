@@ -1,15 +1,20 @@
 import {
+  accountForTable,
   emptyParseOutput,
   type FeedPayloads,
+  instantMs,
+  latestStated,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { type BorderCrossing, crossingOfCbsaOffice } from "../crossings.js";
 import {
   type BorderFeed,
   type BorderMode,
   crossingDraft,
+  crossingId,
   type LaneGroupInput,
   utcInstant,
   type WaitValue,
@@ -70,22 +75,20 @@ export function cbsaFlow(cell: string | undefined): WaitValue | undefined {
 
 /**
  * `Last updated` (`2026-10-14 16:15 CST`) as an instant: by its zone label,
- * or by the crossing's zone where the label is missing or unknown; undefined
- * when it is no date and time.
+ * or by the crossing's zone without one. Undefined when it is no date and
+ * time, or has a label that is none of CBSA's.
  */
-function updatedAt(cell: string | undefined, crossing: BorderCrossing): number | undefined {
-  const m = /^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2})(?: ([A-Z]{2,4}))?$/.exec(cell?.trim() ?? "");
+function updatedAt(cell: string, crossing: BorderCrossing): number | undefined {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2})(?: ([A-Z]{2,4}))?$/.exec(cell);
   if (m === null) return undefined;
   const [, date, hour, minute, zone] = m;
   if (date === undefined || hour === undefined || minute === undefined) return undefined;
   const time = `${hour.padStart(2, "0")}:${minute}`;
   if (!validWallClock(date, time)) return undefined;
-  const offset = zone === undefined ? undefined : ZONE_OFFSETS[zone];
-  const at =
-    offset === undefined
-      ? zonedInstant(date, time, crossing.zone).getTime()
-      : Date.parse(`${date}T${time}:00${offset}`);
-  return Number.isNaN(at) ? undefined : at;
+  if (zone === undefined) return zonedInstant(date, time, crossing.zone).getTime();
+  return Object.hasOwn(ZONE_OFFSETS, zone)
+    ? instantMs(`${date}T${time}:00${ZONE_OFFSETS[zone]}`)
+    : undefined;
 }
 
 /** An office name as a feature's local id: lower case, accents dropped, anything else a dash. */
@@ -111,8 +114,10 @@ const slug = (name: string): string =>
  * passenger queue. `No Delay` is no delay without minutes, a stated wait a
  * delay of that many minutes, `Closed` and `Temporarily closed` a closed
  * queue; any other cell is a queue whose state is unknown, counted as a
- * value not read, as is a U.S.-bound cell that is not `--`. A row without a readable update time is dated by the fetch, and one
- * dated after the fetch is read as the fetch.
+ * value not read, as is a U.S.-bound cell that is not `--`. A row that states no
+ * update time, or one just after the fetch, is dated by the fetch. One whose
+ * time cannot be read, or is still to come, has no readings and is counted as
+ * a value not read: its queues may be as old as any.
  */
 export function parseCbsa(
   feed: BorderFeed,
@@ -122,18 +127,17 @@ export function parseCbsa(
   const out = emptyParseOutput();
   const fetched = Date.parse(ctx.fetchedAt);
   for (const payload of payloads["main"] ?? []) {
-    const [header, ...rows] = payload
-      .toString("utf8")
-      .replace(/^﻿/, "")
+    const text = payload.toString("utf8").replace(/^﻿/, "");
+    const [columns = [], ...rows] = text
       .split(/\r?\n/)
-      .filter((line) => line.trim() !== "");
-    const columns = (header ?? "").split(";;").map((c) => c.trim());
+      .filter((line) => line.trim() !== "")
+      .map((line) => line.split(";;").map((c) => c.trim()));
     const column = (name: string) => columns.indexOf(name);
     if (column(OFFICE) < 0 || column(UPDATED) < 0 || FLOWS.every(([name]) => column(name) < 0)) {
       throw new Error("cbsa: the CSV lacks the office, update or Canada-bound flow columns");
     }
-    for (const row of rows) {
-      const cells = row.split(";;").map((c) => c.trim());
+    accountForTable(payload, text, columns.length, rows);
+    for (const cells of rows) {
       const cell = (name: string) => (column(name) < 0 ? undefined : cells[column(name)]);
       const office = cell(OFFICE);
       if (!office) {
@@ -142,12 +146,13 @@ export function parseCbsa(
       }
       const crossing = crossingOfCbsaOffice(office);
       if (crossing === undefined) {
+        // An office is known by its name alone, and a renamed one may be any of them.
         recordSkipped(feed.id, "no_geometry");
         continue;
       }
       const other = crossing.countries.find((c) => c !== "CA") ?? crossing.countries[0];
       if (other === undefined) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", crossingId(feed, slug(office)));
         continue;
       }
       const lanes: LaneGroupInput[] = [];
@@ -159,7 +164,7 @@ export function parseCbsa(
         waits.push({ key: mode, value });
       }
       if (lanes.length === 0) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", crossingId(feed, slug(office)));
         continue;
       }
       recordSkipped(
@@ -171,8 +176,10 @@ export function parseCbsa(
             return value !== undefined && value !== "" && value !== "--";
           }).length,
       );
-      const updated = updatedAt(cell(UPDATED), crossing);
-      const at = utcInstant(new Date(Math.min(updated ?? fetched, fetched)));
+      const stated = cell(UPDATED);
+      const updated = stated ? updatedAt(stated, crossing) : fetched;
+      const readable = updated !== undefined && updated <= latestStated(ctx.fetchedAt);
+      if (!readable) recordSkipped(feed.id, "unknown_value");
       const location = cell(LOCATION);
       const feature = crossingDraft(
         feed,
@@ -189,6 +196,8 @@ export function parseCbsa(
         ctx.fetchedAt,
       );
       out.features.push(feature);
+      if (!readable) continue;
+      const at = utcInstant(new Date(Math.min(updated, fetched)));
       for (const { key, value } of waits) out.observations.push(waitDraft(feature, key, value, at));
     }
   }

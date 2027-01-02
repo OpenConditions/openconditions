@@ -1,15 +1,20 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
+  listAt,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { haversineMetres } from "@openconditions/model";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import { SAME_SITE_METRES } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { compareIds, reserveKey } from "../records.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { compareIds, reserveKey, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -106,16 +111,14 @@ interface Batch {
  * or the list itself.
  */
 function batchOf(body: Buffer): Batch {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (Array.isArray(doc)) return { stations: doc };
-  if (!isRecord(doc)) return { stations: [] };
-  const inner = isRecord(doc["value"]) ? doc["value"] : doc;
-  const list = inner["evLocationsData"] ?? inner["value"];
-  const updatedAt = instantIn(ZONE, inner["LastUpdatedTime"] ?? doc["LastUpdatedTime"]);
-  return {
-    stations: Array.isArray(list) ? list : [],
-    ...(updatedAt === undefined ? {} : { updatedAt }),
-  };
+  return readAnswer(body, "the batch file", (doc) => {
+    if (Array.isArray(doc)) return { stations: doc };
+    if (!isRecord(doc)) return undefined;
+    const inner = isRecord(doc["value"]) ? doc["value"] : doc;
+    const stations = listAt(inner["evLocationsData"] ?? inner["value"], "the batch file");
+    const updatedAt = instantIn(ZONE, inner["LastUpdatedTime"] ?? doc["LastUpdatedTime"]);
+    return { stations, ...(updatedAt === undefined ? {} : { updatedAt }) };
+  });
 }
 
 /** The station's six-digit postal code: its own field, else the end of its address. */
@@ -170,7 +173,7 @@ function inOrder<T>(rows: readonly T[], fieldsOf: (row: T) => readonly unknown[]
  * then wrong, and since nothing tells which, none is kept. The order of the
  * records and of their chargers changes nothing.
  */
-function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Station[] {
+function stationsOf(feed: ChargingReaderFeed, bodies: readonly Buffer[]): Station[] {
   const byId = new Map<string, Part[]>();
   for (const { stations, updatedAt } of bodies.map(batchOf)) {
     for (const record of stations) {
@@ -181,11 +184,22 @@ function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Stati
       // `longtitude` is the guide's own spelling.
       const [lat, lon] = [record["latitude"], record["longtitude"] ?? record["longitude"]];
       const point = placeFromText(lat, lon);
+      const statedId = text(record["locationId"]);
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(lat, lon));
+        const chargers = listOf(record["chargingPoints"]);
+        // Its sites are named after the operators of its chargers as well.
+        const named =
+          Array.isArray(record["chargingPoints"]) &&
+          chargers.every((c) => c["operator"] == null || typeof c["operator"] === "string");
+        recordUnread(
+          feed.id,
+          unplacedReason(lat, lon),
+          statedId === undefined || !named
+            ? undefined
+            : siteIdsOf(feed, { id: statedId, chargers }),
+        );
         continue;
       }
-      const statedId = text(record["locationId"]);
       // The location id ends in the six-digit postal code.
       const postalCode = postalCodeOf(record) ?? statedId?.match(/(\d{6})$/)?.[1];
       const id = statedId ?? derivedId(point[0], postalCode);
@@ -214,11 +228,12 @@ function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Stati
     ]);
     const [first] = parts;
     if (first === undefined) return [];
+    const chargers = parts.flatMap((p) => listOf(p.record["chargingPoints"]));
     if (!oneSite(parts)) {
-      recordSkipped(feed.id, "malformed", parts.length);
+      countSkipped(feed.id, "malformed", parts.length);
+      keepStored(feed.id, siteIdsOf(feed, { id: first.id, chargers }), parts.length);
       return [];
     }
-    const chargers = parts.flatMap((p) => listOf(p.record["chargingPoints"]));
     // A status is left out, so that a change of status moves no charger.
     const ordered = inOrder(chargers, (charger) => [
       charger["operator"],
@@ -283,7 +298,7 @@ const operatorOf = (charger: Raw) => text(charger["operator"])?.replace(/\s+/g, 
  * A charger's site follows from its own operator alone, also where that is the
  * only one, so an operator that comes or goes changes no other's site.
  */
-function sitesOf(station: Station): Site[] {
+function sitesOf(station: Pick<Station, "id" | "chargers">): Site[] {
   const sites = new Map<string, Site>();
   for (const charger of station.chargers) {
     const operator = operatorOf(charger);
@@ -296,6 +311,10 @@ function sitesOf(station: Station): Site[] {
   }
   return [...sites.values()].sort((a, b) => compareIds(a.id, b.id));
 }
+
+/** What the sites of a location are stored under. */
+const siteIdsOf = (feed: ChargingReaderFeed, station: Pick<Station, "id" | "chargers">) =>
+  sitesOf(station).map(({ id }) => siteId(feed, id));
 
 /** `AC` or `DC`: a plug's `current` in the live file, its `powerRating` in the guide. */
 function currentOf(plug: Raw): "ac" | "dc" | undefined {
@@ -344,7 +363,7 @@ interface PlugReading {
   tariff?: OcpiTariff;
 }
 
-function readPlug(feed: ChargingCatalogFeed, plug: Raw): PlugReading {
+function readPlug(feed: ChargingReaderFeed, plug: Raw): PlugReading {
   const tariff = tariffOf(plug);
   const written = [text(plug["price"]), text(plug["priceType"])];
   const price =
@@ -382,7 +401,7 @@ interface ListedPoint {
  * Never transfer data between listings. Withhold the point if two named
  * operators claim it, and count the inconsistent id once in either case.
  */
-function pointOwners(feed: ChargingCatalogFeed, sites: Site[]): Map<string, Site | null> {
+function pointOwners(feed: ChargingReaderFeed, sites: Site[]): Map<string, Site | null> {
   const owners = new Map<string, Site | null>();
   const inconsistent = new Set<string>();
   if (sites.length < 2) return owners;
@@ -399,12 +418,12 @@ function pointOwners(feed: ChargingCatalogFeed, sites: Site[]): Map<string, Site
       }
     }
   }
-  if (inconsistent.size) recordSkipped(feed.id, "malformed", inconsistent.size);
+  if (inconsistent.size) countSkipped(feed.id, "malformed", inconsistent.size);
   return owners;
 }
 
 function listedPoints(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   locationId: string,
   site: Site,
   owners: Map<string, Site | null>,
@@ -496,7 +515,7 @@ function agreedConnector(id: string, readings: readonly PlugReading[]) {
  * guide does not list is left unread and counted.
  */
 export function parseLta(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -517,7 +536,7 @@ export function parseLta(
         const agreed = [...plugs].map(([id, readings]) => agreedConnector(id, readings));
         for (const { tariff } of agreed) if (tariff !== undefined) tariffs.set(tariff.id, tariff);
         if (statuses.size > 1 || agreed.some(({ disputed }) => disputed)) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
         }
         evses.push({
           key,

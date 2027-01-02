@@ -14,7 +14,7 @@
  * skipped as malformed. A site with no value this interval says nothing and
  * is left out.
  */
-import { coreLog } from "@openconditions/core";
+
 import {
   getXmlChild,
   getXmlChildText,
@@ -25,7 +25,8 @@ import {
   xmlNodeToArray,
   xmlText,
 } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped } from "@openconditions/ingest-framework/importer";
+import { SPEED, VOLUME } from "@openconditions/road-network";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import {
@@ -37,11 +38,9 @@ import {
   laneIndex,
   measuredReading,
   plausibleSpeed,
-  SPEED,
   siteSpeed,
   siteVolume,
   unreadStatus,
-  VOLUME,
 } from "./flow-reading.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -158,34 +157,26 @@ export function parseElaboratedFlow(
   sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      validate: false,
-      removeNSPrefix: true,
-      ignoreAttributes: false,
-      isArray: (n) => n === "elaboratedData" || n === "basicData",
-    });
-  } catch (err) {
-    coreLog.warn("[datex2-elaborated] failed to parse XML:", err);
-    return { readings: [], failed: true };
-  }
-
+  const doc = parseXmlDocument(input, {
+    removeNSPrefix: true,
+    ignoreAttributes: false,
+    isArray: (n) => n === "elaboratedData" || n === "basicData",
+  });
   const publication = findElaboratedPublication(doc);
-  if (!publication) return { readings: [], failed: true };
+  if (!publication) throw new Error("the document has no publication of elaborated data");
 
   const items = xmlNodeToArray(publication["elaboratedData"]);
   const acc = new Map<string, SiteAcc>();
 
   for (const item of items) {
     if (!isXmlObject(item)) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const basics = xmlNodeToArray(item["basicData"]).filter(isXmlObject);
     const itemRef = locationRefId(item);
     if (!itemRef && basics.length > 0 && basics.every((basic) => !locationRefId(basic))) {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     for (const basic of basics) {
@@ -274,7 +265,7 @@ export function parseElaboratedFlow(
     }));
     const geometry = site.inlineGeom ?? meta?.geometry;
     if (!geometry) {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     const speed = siteSpeed(site.speeds);
@@ -294,10 +285,10 @@ export function parseElaboratedFlow(
       ...(meta?.nameLang !== undefined ? { nameLang: meta.nameLang } : {}),
     });
     if (reading) {
-      if (statusUnread) recordSkipped(src.id, "unknown_value");
+      if (statusUnread) countSkipped(src.id, "unknown_value");
       readings.push(reading);
     } else if (statusUnread) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
   return { readings };

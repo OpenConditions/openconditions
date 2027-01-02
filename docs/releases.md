@@ -6,6 +6,8 @@ Use **Actions → Product release** on main. The workflow has three explicit ope
 2. **Review**: enter the committed version. CI verifies source, images and manifests, runs the bounded installation/recovery and rights/privacy checks, and uploads the complete review artifact. Inspect the readable summary, notes and results. Review has no publication permissions.
 3. **Publish**: enter the same version. CI repeats those checks, then waits for one approval in the native `product-release` environment. After approval it rechecks the exact artifact and current source, copies the original tested images without rebuilding, verifies the complete draft assets, publishes the immutable prerelease, and moves preview last. No stable channel is moved.
 
+If importers or feeds changed since the last published [importer release](importer-publishing.md#publish-a-release), raise its `sequence` before you prepare a product release. Importer releases have their own workflow, keys and approval.
+
 Run IDs, image digests, local paths and passing readiness JSON are not operator inputs. Pending or failed current-main CI blocks the operation with a diagnostic; an older green run, PR or fork cannot substitute for it. Product publication does not publish npm packages or deploy a host.
 
 ## Extension release rehearsal
@@ -39,6 +41,8 @@ A failure is fixed where the defect lies, and the rehearsal repeats from the fir
 Before the first publication, configure the **product-release** environment with a required maintainer reviewer and restrict deployment branches to **main**. Self-review is allowed for this single-maintainer repository. The native environment gate supplies approval; the workflow also rejects a missing reviewer rule to catch an accidentally auto-created unprotected environment. Allow Actions to create preparation PRs through the normal repository setting.
 
 Enable [release immutability](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes) in the repository settings. This is owner setup, not a per-release administrative API check or a reason to create an App/PAT. Publication reads the release's own `immutable` status before moving preview. If immutability has been disabled, publication stops with preview unchanged; the release may already have been published. Setup and later administrator changes are not an atomic security boundary.
+
+Hold the [key ceremony for importer releases](importer-publishing.md#create-the-keys) before the first product release that carries importers. An image built without a trust root can never take an importer release or learn of a withdrawal. Every fix to an importer then needs a new image. Nothing in the workflow checks this.
 
 ## What is checked
 

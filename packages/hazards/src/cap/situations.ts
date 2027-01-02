@@ -1,9 +1,10 @@
-import type { RecordDraft, SkipCounts } from "@openconditions/ingest-framework";
+import type { RecordDraft, SkipCounts } from "@openconditions/ingest-framework/importer";
 import { Bcp47, Iso8601 } from "@openconditions/model";
 import {
   type CapPair,
   capCircle,
   capClassification,
+  capEventClassification,
   capGroupList,
   capPolygon,
   capReferences,
@@ -37,6 +38,8 @@ export interface ShapeTable {
 export interface DerivedShape {
   geometry: Geometry;
   origin: "derived";
+  /** The area names places whose shape the format does not hold: the hazard reaches further than this one. */
+  partial?: boolean;
   /** Set when the shape is a third party's rather than the alert publisher's, whose licence asks for credit. */
   table?: ShapeTable;
 }
@@ -61,8 +64,8 @@ export interface CapSituationOptions {
    * next expected issuance, until the hazard `ends`.
    */
   endOf?: (info: CapInfo) => string | undefined;
-  /** When a situation stops being current, from the end its hazard is in force until; that end itself by default. */
-  expiresAt?: (end: string | undefined) => string | undefined;
+  /** When a situation stops being current, by the end its hazard is in force until and by when it was fetched; that end itself by default. */
+  expiresAt?: (end: string | undefined, fetchedAt: string) => string | undefined;
   /** The country a message warns in, for a feed that spans several; the message's own OID and the feed's country otherwise. */
   countryOf?: (alert: CapAlert) => string | undefined;
 }
@@ -170,16 +173,20 @@ const optional = (key: string, value: unknown) => (value === undefined ? {} : { 
  * code-only area is derived, since it is unioned and simplified from a
  * table, and a supplied shape from a third party's table brings that table's
  * credit; an area with only codes and no
- * supplied shape has no geometry. Undefined when a shape CAP gives does not
+ * supplied shape has no geometry, and where others have one the geometry is
+ * partial. Undefined when a shape CAP gives does not
  * read (a position out of range, an open ring): the hazard is skipped.
  */
 function capGeometry(
   areas: readonly CapArea[],
   geometryOf: CapSituationOptions["geometryOf"],
-): { geometry: Geometry | null; derived: boolean; table?: ShapeTable } | undefined {
+):
+  | { geometry: Geometry | null; derived: boolean; partial: boolean; table?: ShapeTable }
+  | undefined {
   const polygons: Position[][][] = [];
   const shapes: Geometry[] = [];
   let derived = false;
+  let partial = false;
   let table: ShapeTable | undefined;
   for (const a of areas) {
     const holes: Position[][] = [];
@@ -212,6 +219,7 @@ function capGeometry(
     }
     if (own.length > 0 || circles.length > 0) continue;
     const supplied = geometryOf?.(a);
+    partial ||= supplied === undefined || supplied.partial === true;
     if (supplied === undefined) continue;
     derived = true;
     // A location credits one table; no format draws an area from two.
@@ -236,7 +244,12 @@ function capGeometry(
       : all.length === 1
         ? firstGeometry
         : { type: "GeometryCollection", geometries: all };
-  return { geometry, derived, ...optional("table", table) };
+  return {
+    geometry,
+    derived,
+    partial: partial && geometry !== null,
+    ...optional("table", table),
+  };
 }
 
 function capLocation(
@@ -277,7 +290,7 @@ function capLocation(
     // epicentre, is a point.
     extent: shape.geometry?.type === "Point" ? "point" : "area",
     geometryOrigin: shape.geometry === null ? "none" : shape.derived ? "derived" : "source",
-    fuzziness: "exact",
+    fuzziness: shape.partial ? "extent_unknown" : "exact",
     ...(country === undefined
       ? {}
       : { admin: geocodes.length > 0 ? { country, geocodes } : { country } }),
@@ -396,6 +409,10 @@ function vtecGroup(events: readonly Vtec[], sent: string): string | undefined {
   const year = new Date(Date.parse(e.begin ?? sent)).getUTCFullYear();
   return `VTEC:${e.office}.${e.phenomenon}.${e.significance}.${String(e.eventNumber).padStart(4, "0")}:${year}`;
 }
+
+/** The id of a message's hazard by its place in it. */
+export const hazardLocalId = (messageId: string, n: number): string =>
+  n === 0 ? messageId : `${messageId}#${n + 1}`;
 
 /** The relation a message's references have to the messages they name; an alert's are only related. */
 const RELATION_OF: Readonly<Record<string, string>> = {
@@ -522,8 +539,9 @@ function tokens(vocabulary: string, raw: unknown): { values: string[]; unknown: 
  * not define, no category it defines, no event, a shape out of range, or an
  * info block or area that is no element; the message's other hazards are
  * kept. A category or response type CAP does not define, a resource the model
- * cannot hold, a time that names no instant and a language that is no tag are
- * left out of a hazard that is kept, as `unknown_value`.
+ * cannot hold, a time that names no instant, a language that is no tag and an
+ * event word a sender's list does not have are left out of a hazard that is
+ * kept, as `unknown_value`.
  */
 export function capDrafts(
   alert: CapAlert,
@@ -613,7 +631,10 @@ export function capDrafts(
     const parameters = pairs(info.parameter);
     const vtec = vtecEvents(parameters);
     const { resources, unread: unreadResources } = resourcesOf(infos);
-    // A time or language that does not read is left out, the hazard kept.
+    const coded = capClassification(pairs(info.eventCode), parameters);
+    const worded =
+      coded === undefined ? capEventClassification(alert.sender, event[0]?.text ?? "") : undefined;
+    // A time, a language or an event word that does not read is left out, the hazard kept.
     const unknown =
       categories.unknown +
       responses.unknown +
@@ -622,28 +643,24 @@ export function capDrafts(
       untimedReferences +
       unreadTimes(info) +
       unreadZones +
+      Number(worded === null) +
       infos.filter((i) => validLanguage(i) === undefined).length;
     if (unknown > 0) skipped.unknown_value = (skipped.unknown_value ?? 0) + unknown;
     // The first hazard keeps the message's id, so a reference to the message names a record.
-    const baseId = opts.localId ?? alert.identifier;
-    const localId = n === 0 ? baseId : `${baseId}#${n + 1}`;
-    const c = capClassification(pairs(info.eventCode), pairs(info.parameter)) ?? {
-      kind: "alert",
-      type: "other",
-    };
+    const localId = hazardLocalId(opts.localId ?? alert.identifier, n);
+    const c = coded ?? worded ?? { kind: "alert", type: "other" };
     const end = capEnd(info, opts.endOf);
     const ending =
       vtecEnding(vtec.events) ?? (responseType.includes("all_clear") ? "source_ended" : undefined);
     const validity = capValidity(alert, info, ending, end);
     const onset = capInstant(info.onset);
-    const expiresAt = opts.expiresAt === undefined ? end : opts.expiresAt(end);
+    const expiresAt = opts.expiresAt === undefined ? end : opts.expiresAt(end, opts.fetchedAt);
     const eventCodes = pairs(info.eventCode);
     const headline = text(infos, (i) => i.headline);
     const description = text(infos, (i) => i.description);
     const instruction = text(infos, (i) => i.instruction);
     const audience = text(infos, (i) => i.audience);
     const senderName = text(infos, (i) => i.senderName);
-    const contact = text(infos, (i) => i.contact);
     drafts.push({
       id: situationId(feed, localId),
       class: "situation",
@@ -706,7 +723,6 @@ export function capDrafts(
           ...optional("web", webOf(info.web)),
           ...optional("localizedWeb", localizedWeb(infos)),
           ...optional("senderName", senderName),
-          ...optional("contact", contact),
           ...optional("source", string(alert.source)),
           ...optional("note", string(alert.note)),
           ...(incidents.length > 0 ? { incidents } : {}),

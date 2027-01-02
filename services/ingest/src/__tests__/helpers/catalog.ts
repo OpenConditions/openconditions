@@ -10,9 +10,9 @@ import {
 } from "@openconditions/ingest-framework";
 import { type PermittedFeed, permitAcquisition } from "../../acquisition/permit.js";
 import type { AcquisitionPlan } from "../../acquisition/plan.js";
-import { loadIngestCatalog } from "../../domains.js";
+import { loadCheckoutCatalog } from "../../domains.js";
 
-const loaded = await loadIngestCatalog({});
+const loaded = loadCheckoutCatalog();
 
 /**
  * The repo catalogue, with no operator mount and no remote layer, every feed
@@ -29,17 +29,21 @@ export const REPO_CATALOG = {
 export const permittedFeed = (...args: Parameters<typeof toCatalogFeed>): PermittedFeed =>
   permitAcquisition(toCatalogFeed(...args));
 
-/** What a scheduler is given to poll `bulk` as the primary, or as a feeds process. */
+/** What a scheduler is given to poll `bulk` as the primary, or as a heavy process. */
 export function testPlan(
   bulk: readonly CatalogFeed[],
   over: Partial<AcquisitionPlan> = {},
-): Pick<AcquisitionPlan, "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources"> {
+): Pick<
+  AcquisitionPlan,
+  "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources" | "approvals"
+> {
   return {
     role: "primary",
     catalog: REPO_CATALOG,
     bulk: bulk.map(permitAcquisition),
     baseline: [],
     maxspeedSources: [],
+    approvals: new Map(),
     ...over,
   };
 }

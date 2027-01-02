@@ -1,10 +1,13 @@
 {
   "name": "@openconditions/ingest",
   "version": "0.1.0",
-  "description": "OpenConditions ingest service — fetch → parse → atomic PostGIS swap",
+  "description": "OpenConditions ingest service \u2014 fetch \u2192 parse \u2192 atomic PostGIS swap",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
+  "engines": {
+    "node": ">=25"
+  },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
@@ -13,9 +16,10 @@
     "start": "node dist/index.js",
     "raw": "tsx src/ops/raw.ts",
     "inspect-feed": "tsx src/ops/feed-inspect-command.ts",
-    "feed-auth": "tsx src/ops/feed-auth.ts",
-    "feed-review": "tsx src/ops/feed-review.ts",
-    "bootstrap": "tsx src/ops/bootstrap.ts"
+    "bootstrap": "tsx src/ops/bootstrap.ts",
+    "instance": "tsx src/ops/instance.ts",
+    "ocpi-modules": "tsx src/ops/ocpi-modules.ts",
+    "importer-release": "tsx tools/publish-release.ts"
   },
   "dependencies": {
     "@fastify/proxy-addr": "^6.0.0",
@@ -26,12 +30,14 @@
     "@openconditions/datex2": "workspace:*",
     "@openconditions/fuel": "workspace:*",
     "@openconditions/hazards": "workspace:*",
+    "@openconditions/importer-contract": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",
     "@openconditions/model": "workspace:*",
     "@openconditions/model-registry": "workspace:*",
     "@openconditions/openlr": "workspace:*",
     "@openconditions/parking": "workspace:*",
     "@openconditions/publishers": "workspace:*",
+    "@openconditions/road-network": "workspace:*",
     "@openconditions/roads": "workspace:*",
     "@openconditions/storage": "workspace:*",
     "@openconditions/vehicles": "workspace:*",
@@ -41,16 +47,21 @@
     "fastify": "^5.12.10",
     "hyparquet-writer": "0.18.12",
     "impit": "^0.14.10",
+    "jsonc-parser": "^3.3.1",
     "postgres": "^4.3.0",
     "saxes": "^6.0.0",
+    "tuf-js": "6.0.3",
     "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@openconditions/federation": "workspace:*",
     "@openconditions/test-database": "workspace:*",
+    "@tufjs/canonical-json": "2.0.0",
+    "@tufjs/models": "5.0.3",
     "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@^7.1.2",
+    "esbuild": "^0.28.1",
     "eventsource": "5.1.7",
     "hyparquet": "1.35.3",
     "testcontainers": "^12.2.3",

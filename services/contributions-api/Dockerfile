@@ -31,7 +31,9 @@ COPY packages/core/package.json packages/core/
 COPY packages/contrib-core/package.json packages/contrib-core/
 COPY packages/datex2/package.json packages/datex2/
 COPY packages/ocpi/package.json packages/ocpi/
+COPY packages/importer-contract/package.json packages/importer-contract/
 COPY packages/ingest-framework/package.json packages/ingest-framework/
+COPY packages/road-network/package.json packages/road-network/
 COPY packages/roads/package.json packages/roads/
 COPY packages/publishers/package.json packages/publishers/
 COPY packages/openlr/package.json packages/openlr/
@@ -75,7 +77,9 @@ COPY packages/core/ packages/core/
 COPY packages/contrib-core/ packages/contrib-core/
 COPY packages/datex2/ packages/datex2/
 COPY packages/ocpi/ packages/ocpi/
+COPY packages/importer-contract/ packages/importer-contract/
 COPY packages/ingest-framework/ packages/ingest-framework/
+COPY packages/road-network/ packages/road-network/
 COPY packages/roads/ packages/roads/
 COPY packages/publishers/ packages/publishers/
 COPY packages/openlr/ packages/openlr/
@@ -135,11 +139,10 @@ COPY --from=prod-deps /app/services/contributions-api/node_modules ./services/co
 COPY --from=builder /app/services/contributions-api/dist ./services/contributions-api/dist
 COPY services/contributions-api/package.json ./services/contributions-api/
 
-# Run as a dedicated non-root user. The service only reads its own bundle and
-# talks to PostGIS over the network — it writes nothing to the filesystem.
+# Run as a dedicated non-root user that can change nothing of the image. The service
+# only reads its own bundle and talks to PostGIS over the network.
 RUN addgroup --system --gid 1001 contrib \
-    && adduser --system --uid 1001 --ingroup contrib contrib \
-    && chown -R contrib:contrib /app
+    && adduser --system --uid 1001 --ingroup contrib contrib
 USER contrib:contrib
 
 WORKDIR /app/services/contributions-api

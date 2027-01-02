@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseOhgoEvents } from "../ohgo-events.js";
+import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";
 
 const SRC: SourceDescriptor = {
@@ -102,11 +103,34 @@ describe("parseOhgoEvents — incidents", () => {
   });
 });
 
+describe("the direction OHGO states", () => {
+  const draft = (direction: string) => {
+    const closure = {
+      id: "1",
+      latitude: 41.5,
+      longitude: -81.7,
+      routeName: "I-90",
+      roadStatus: "Closed",
+    };
+    const body = JSON.stringify({ Results: [{ ...closure, direction }] });
+    return situationDrafts(parseOhgoEvents(body, SRC), { source: SRC })[0]!;
+  };
+
+  it("is the location's, and the closure's", () => {
+    const westbound = { value: "unknown", basis: "compass", compass: "W", text: "Westbound" };
+    expect(draft("Westbound")["location"]).toMatchObject({ direction: westbound });
+    expect(draft("Westbound")["effects"]).toMatchObject([
+      { kind: "closure", direction: westbound },
+    ]);
+    expect(draft("Both Directions")["location"]).toMatchObject({ direction: { value: "both" } });
+  });
+});
+
 describe("parseOhgoEvents — malformed input", () => {
-  it("returns [] for unparseable JSON, a missing envelope or a non-array payload", () => {
-    expect(parseOhgoEvents("not json", SRC)).toEqual([]);
-    expect(parseOhgoEvents(JSON.stringify({ nothing: true }), SRC)).toEqual([]);
-    expect(parseOhgoEvents(JSON.stringify({ Results: "nope" }), SRC)).toEqual([]);
-    expect(parseOhgoEvents(JSON.stringify([]), SRC)).toEqual([]);
+  it("refuses unparseable JSON and a missing envelope, and reads an empty one", () => {
+    for (const body of ["not json", '{"nothing":true}', '{"Results":"nope"}', "[]"])
+      expect(() => parseOhgoEvents(body, SRC), body).toThrow("the OHGO answer");
+    expect(parseOhgoEvents('{"Results":[]}', SRC)).toEqual([]);
+    expect(parseOhgoEvents('{"results":[]}', SRC)).toEqual([]);
   });
 });

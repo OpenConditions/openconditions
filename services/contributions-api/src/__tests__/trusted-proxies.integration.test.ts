@@ -12,7 +12,7 @@ import { INSTANCE } from "./crowd-fixtures.integration.js";
 /** The client address for enrollment and reputation reads behind reverse proxies. */
 
 const BASE_ENV = {
-  OPENCONDITIONS_GRANT_SECRET: "trusted-proxies-test-secret",
+  OPENCONDITIONS_GRANT_SECRET: "trusted-proxies-test-secret-of-32-characters-and-more",
   OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
   OPENCONDITIONS_INSTANCE_ID: INSTANCE,
 };
@@ -160,6 +160,17 @@ describe("the enrollment limit behind reverse proxies", () => {
       /OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES: entry #1/,
     );
   });
+});
+
+it("waits half a minute for a request, and takes no body larger than a batch of tokens", async () => {
+  const server = await app("");
+  expect(server.server.requestTimeout).toBe(30_000);
+  const res = await server.inject({
+    method: "POST",
+    url: "/contrib/tokens",
+    payload: { padding: "x".repeat(256 * 1024) },
+  });
+  expect(res.statusCode).toBe(413);
 });
 
 describe("GET /contrib/reporter/me behind reverse proxies", () => {

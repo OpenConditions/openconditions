@@ -29,7 +29,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "HC_SIT_1",
-      "recordVersion": "1",
+      "recordVersion": "HC_REC_1/1",
       "sourceUpdatedAt": "2026-07-30T08:45:00Z",
       "attribution": {
         "provider": "Hrvatske ceste",
@@ -74,7 +74,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "7d3eb03624bd3244bcbe61fd0cdcbce55d8b6405a43ca2b739bebb2621acf830"
+    "contentHash": "605712841d203d2d9c129cead87cf59ce47409e097085802c365389bded8b004"
   },
   {
     "id": "oc:situation:hr-hc-events:HC_SIT_2",
@@ -106,7 +106,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "HC_SIT_2",
-      "recordVersion": "1",
+      "recordVersion": "HC_REC_2/1",
       "sourceUpdatedAt": "2026-07-30T07:10:00Z",
       "attribution": {
         "provider": "Hrvatske ceste",
@@ -151,7 +151,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "2209d7974555b2835628efbd8da2076e7f5c5c6ae3c482db8bff1379ee23b864"
+    "contentHash": "6cd98d5b9fe07ddf1ea8df298310df93452edd697e3f787dbd45b574d14b8b01"
   },
   {
     "id": "oc:situation:hr-hc-events:HC_SIT_3",
@@ -183,7 +183,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "HC_SIT_3",
-      "recordVersion": "1",
+      "recordVersion": "HC_REC_3/1",
       "sourceUpdatedAt": "2026-07-30T06:00:00Z",
       "attribution": {
         "provider": "Hrvatske ceste",
@@ -227,6 +227,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "cbc0ebc30b21c2762c956efabc2e848092bdf1325d1f02f953d8c11dd4325197"
+    "contentHash": "048cefd7f406592eb09c3376636e25ade5d204a7486763ad9a5ec3c50b8fba0b"
   }
 ]

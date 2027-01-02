@@ -218,6 +218,11 @@ Wartung`, no EVSE ids), 1085129 (`Kostenlos`, a cable plug), 1142486 and
   `evLocationsData` beside `LastUpdatedTime`, `postalCode` without
   `locationId`, `operatingHours`, no charger `id`, AC/DC in `current`, the kW
   in `powerRating`, and the evIds under each plug type.
+- `ocm-providers.json`: the 107 data providers of Open Charge Map's public
+  export `openchargemap/ocm-export`, `data/referencedata.json`, read on
+  2 January 2027: of each its id, its licence text and whether Open
+  Charge Map calls it open data. Some titles are not names but markup
+  somebody entered, so none is kept.
 - `ocm.json`: full objects as the API returns them with `compact=false`,
   built from the public export `openchargemap/ocm-export` (commit
   `8e3bedca`, 2026-04-22): the records `data/LU/OCM-32021.json` (provider 26,

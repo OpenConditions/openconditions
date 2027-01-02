@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { historyDaysFromEnv, windowedRuns } from "../record-jobs.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { historyDaysFromEnv, untilThrough } from "../record-jobs.js";
 
 describe("historyDaysFromEnv", () => {
   it("keeps a week of history unless told otherwise", () => {
@@ -15,31 +15,41 @@ describe("historyDaysFromEnv", () => {
   });
 });
 
-describe("windowedRuns", () => {
-  it("covers the hour before its first run, then the time since the last good one", async () => {
-    const windows: { from: string; to: string }[] = [];
-    let fail = false;
-    let clock = new Date("2026-10-08T10:00:00Z");
-    const run = windowedRuns(
-      async (window) => {
-        windows.push(window);
-        if (fail) throw new Error("database away");
-        return 0;
-      },
-      () => clock,
-    );
-    await run();
-    clock = new Date("2026-10-08T10:05:00Z");
-    fail = true;
-    await expect(run()).rejects.toThrow();
-    clock = new Date("2026-10-08T10:10:00Z");
-    fail = false;
-    await run();
-    expect(windows).toEqual([
-      { from: "2026-10-08T09:00:00.000Z", to: "2026-10-08T10:00:00.000Z" },
-      { from: "2026-10-08T10:00:00.000Z", to: "2026-10-08T10:05:00.000Z" },
-      // The failed run's window is covered again.
-      { from: "2026-10-08T10:00:00.000Z", to: "2026-10-08T10:10:00.000Z" },
-    ]);
+describe("untilThrough", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("looks again within half a minute, for as long as something is in the way", async () => {
+    const at: number[] = [];
+    const attempt = vi.fn(async () => at.push(Date.now()) === 4);
+    const done = untilThrough("rollup", attempt, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await done;
+    expect(attempt).toHaveBeenCalledTimes(4);
+    const rests = at.slice(1).map((t, i) => t - at[i]!);
+    for (const rest of rests) expect(rest).toBeGreaterThanOrEqual(13_000);
+    for (const rest of rests) expect(rest).toBeLessThan(23_000);
+    // Not the same rest each time: a poll that comes back every so often would be met again.
+    expect(new Set(rests).size).toBeGreaterThan(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("ends with the job, and with its failure", async () => {
+    const stop = new AbortController();
+    const waiting = untilThrough("rollup", async () => false, stop.signal);
+    await vi.advanceTimersByTimeAsync(5_000);
+    stop.abort();
+    await waiting;
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(
+      untilThrough("rollup", () => Promise.reject(new Error("database away")), stop.signal),
+    ).resolves.toBeUndefined();
+    await expect(
+      untilThrough(
+        "rollup",
+        () => Promise.reject(new Error("database away")),
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("database away");
   });
 });

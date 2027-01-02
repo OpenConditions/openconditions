@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { FlowOutput } from "@openconditions/road-network";
 import type { RoadFeed } from "../feed-schema.js";
-import type { FlowContext, FlowOutput, FlowSites } from "../flow-output.js";
-import { parseFlows } from "../parse.js";
+import type { FlowContext, FlowSites } from "../flow-output.js";
+import { parseFlows } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 import { hasTestFeed, testFeed } from "./helpers/test-feeds.js";
 
 /** The poll instant flow tests parse at. */
+/** How a flow reader refuses a body it finds no publication in. */
+export const UNREADABLE =
+  /is not JSON|is no list|holds no list|Invalid XML|has neither|has no |parse failed/;
+
 export const NOW = "2026-09-18T10:00:00.000Z";
 export const CTX: FlowContext = { now: NOW, cadenceSec: 60 };
 

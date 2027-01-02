@@ -3,17 +3,19 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync, zstdDecompressSync } from "node:zlib";
+import { WINDOW_BYTES } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   createFetchState,
   type LookupFn,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { clearReferenceCaches } from "../pipeline/reference.js";
-import { runSource } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 const FIXTURES = path.resolve(
@@ -57,6 +59,10 @@ beforeEach(async () => {
   return () => rmSync(dir, { recursive: true, force: true });
 });
 
+/** The readers of the checkout, on any host: the reference stands in for a native one. */
+const readers = testImporters();
+afterAll(() => readers.close());
+
 const poll = (src: CatalogFeed, serve: (url: string) => Buffer, archive = raw) =>
   runSource(src, {
     sql,
@@ -66,6 +72,7 @@ const poll = (src: CatalogFeed, serve: (url: string) => Buffer, archive = raw) =
     }) as typeof fetch,
     now: () => new Date().toISOString(),
     lookup: fakeLookup,
+    importers: readers,
     raw: archive,
   });
 
@@ -144,6 +151,7 @@ describe("raw payload capture", () => {
       }) as typeof fetch,
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
+      importers: readers,
       raw,
     });
     expect(result.error).toContain("upstream reset the stream");
@@ -162,8 +170,9 @@ describe("raw payload capture", () => {
   it("discards a partial archive when the parser stops reading before EOF", async () => {
     const times = feed("nl-ndw-traveltimes", { rights: affirmed });
     const routes = readFileSync(path.join(FIXTURES, "ndw-travel-times/routes.xml"));
-    // A wrong publication fails in the first decoded chunk, with more still to come.
-    const invalid = Buffer.from(`<payload>${" ".repeat(128 * 1024)}</payload>`);
+    // A wrong publication fails in the first decoded chunk. The rest is far more
+    // than may be on its way to a reader that takes nothing more.
+    const invalid = Buffer.from(`<payload>${" ".repeat(4 * WINDOW_BYTES)}</payload>`);
     let written = 0;
     const result = await poll(
       times,
@@ -176,14 +185,14 @@ describe("raw payload capture", () => {
           return {
             ...writer,
             write(chunk) {
-              writer.write(chunk);
               written += chunk.length;
+              return writer.write(chunk);
             },
           };
         },
       },
     );
-    expect(result.error).toContain("payload without a type");
+    expect(result.error).toContain("a payload of no namespace is none of");
     expect(written).toBeGreaterThan(0);
     expect(written).toBeLessThan(invalid.length);
     expect((await payloads()).map((p) => p.tier)).toEqual(["reference"]);
@@ -195,7 +204,12 @@ describe("raw payload capture", () => {
     const failing = new Proxy(sql, {
       apply(target, self, args) {
         const strings = args[0] as readonly string[] | undefined;
-        if (Array.isArray(strings) && strings.join("").includes("last_row_count FROM")) {
+        if (
+          Array.isArray(strings) &&
+          /SELECT\s+last_row_count\b[^;]*?\bFROM\s+conditions\.source_status\b/i.test(
+            strings.join(""),
+          )
+        ) {
           return Promise.reject(new Error("connection terminated"));
         }
         return Reflect.apply(target, self, args);

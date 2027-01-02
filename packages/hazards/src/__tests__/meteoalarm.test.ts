@@ -10,7 +10,6 @@ import {
 import type { MultiPolygon, Polygon, Position } from "geojson";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CapAlert } from "../cap/types.js";
-import { hazardsDomain } from "../domain.js";
 import { HR_NUTS3, type HrCountySnapshot } from "../formats/hr-counties.js";
 import { readMeteoAlarm } from "../formats/meteoalarm.js";
 import {
@@ -21,12 +20,19 @@ import {
 import hrCountySnapshot from "../formats/snapshots/hr-counties.json" with { type: "json" };
 import aliasSnapshot from "../formats/snapshots/meteoalarm-aliases.json" with { type: "json" };
 import { pointInRing } from "../geometry.js";
-import { catalogFeed, fixture, meteoalarmFeed, parseContext } from "./helpers/hazards-feed.js";
+import {
+  catalogFeed,
+  fixture,
+  meteoalarmFeed,
+  parseContext,
+  yellowIreland,
+} from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
-const meteoalarm = hazardsDomain.formats["meteoalarm"]!;
+const meteoalarm = hazardsReaders["meteoalarm"]!;
 const feed = meteoalarmFeed();
 const parse = (payloads: FeedPayloads, at: string): ParseOutput =>
   meteoalarm.parse(feed, payloads, parseContext(at, 120));
@@ -44,6 +50,7 @@ const locationOf = (s: RecordDraft) =>
     geometry: { type: string; coordinates: unknown[] } | null;
     geometryOrigin: string;
     extent: string;
+    fuzziness: string;
     admin?: { country: string; geocodes: { scheme: string; code: string }[] };
     locationTable?: Record<string, unknown>;
   };
@@ -190,12 +197,13 @@ describe("the meteoalarm format over the captured feeds", () => {
   });
 
   test("Ireland: the FIPS 10-4 region codes are fips10_4, not the US scheme, and reach IE006", () => {
-    const out = parse({ alerts: [fixture("meteoalarm-ireland.json")], geocodes: geocodes() }, NOW);
+    const out = parse({ alerts: [buffer(yellowIreland())], geocodes: geocodes() }, NOW);
     expect(sealFailures(out.situations)).toEqual([]);
     const [warning] = out.situations as [RecordDraft];
     // EI26 is IE006, the one Irish region in the trimmed file.
     expect(locationOf(warning)).toMatchObject({
       geometryOrigin: "derived",
+      fuzziness: "extent_unknown",
       admin: { country: "IE" },
     });
     const schemes = locationOf(warning).admin!.geocodes;
@@ -213,7 +221,11 @@ describe("the meteoalarm format over the captured feeds", () => {
     expect(found.country).toBe("CZ");
     expect(found.geocodes).toContainEqual({ scheme: "cisorp", code: "3104" });
     expect(found.geocodes).toContainEqual({ scheme: "emma_id", code: "CZ03104" });
-    expect(locationOf(first).geometryOrigin).toBe("derived");
+    // The trimmed file holds CZ03104 but not CZ03105, which the warning names too.
+    expect(locationOf(first)).toMatchObject({
+      geometryOrigin: "derived",
+      fuzziness: "extent_unknown",
+    });
     const without = parse({ alerts: [fixture("meteoalarm-czechia.json")] }, NOW);
     expect(locationOf(without.situations[0]!).geometry).toBeNull();
   });
@@ -234,6 +246,7 @@ describe("the meteoalarm format over the captured feeds", () => {
     expect(locationOf(city)).toMatchObject({
       geometryOrigin: "derived",
       extent: "area",
+      fuzziness: "exact",
       admin: {
         country: "HR",
         geocodes: [
@@ -266,26 +279,22 @@ describe("the meteoalarm format over the captured feeds", () => {
       { alerts: [fixture("meteoalarm-austria.json")], geocodes: geocodes() },
       AUSTRIA_AT,
     );
-    expect(locationOf(out.situations[0]!).geometryOrigin).toBe("derived");
+    expect(locationOf(out.situations[0]!)).toMatchObject({
+      geometryOrigin: "derived",
+      fuzziness: "exact",
+    });
     expect(locationOf(out.situations[0]!).locationTable).toBeUndefined();
   });
 
-  test("the fit capture: France, Norway and Spain, an all-clear that names no area", () => {
+  test("the fit capture: France and Norway, an all-clear that names no area, and Spain's green level", () => {
     const out = parse({ alerts: [fixture("meteoalarm-warnings.json")] }, FIT_AT);
     expect(sealFailures(out.situations)).toEqual([]);
-    expect(out.situations.map(kind)).toEqual([
-      "flood.rain",
-      "flood.rain",
-      "flood",
-      "wind",
-      "avalanche",
-    ]);
+    expect(out.situations.map(kind)).toEqual(["flood.rain", "flood.rain", "flood", "wind"]);
     expect(out.situations.map((s) => locationOf(s).admin?.country)).toEqual([
       "FR",
       undefined,
       "FR",
       "NO",
-      "ES",
     ]);
     const allClear = out.situations[1]!;
     expect(allClear["location"]).toEqual({
@@ -319,22 +328,21 @@ describe("the meteoalarm format: serving window", () => {
     ["meteoalarm-austria.json", AUSTRIA_AT],
     ["meteoalarm-switzerland.json", NOW],
     ["meteoalarm-france.json", NOW],
-    ["meteoalarm-ireland.json", NOW],
     ["meteoalarm-czechia.json", NOW],
   ] as const;
 
-  test.each(warnings)("%s: freshness.expiresAt is min(expires, fetchedAt + 180 s)", (name, at) => {
+  test.each(warnings)("%s: freshness.expiresAt is min(expires, fetchedAt + 300 s)", (name, at) => {
     const out = parse({ alerts: [fixture(name)], geocodes: geocodes() }, at);
     expect(out.situations.length).toBeGreaterThan(0);
     for (const s of out.situations) {
       const expires = (s["validity"] as { end: string }).end;
       const freshness = s["freshness"] as { fetchedAt: string; expiresAt: string };
       expect(freshness.fetchedAt).toBe(at);
-      expect(instant(freshness.expiresAt)).toBe(Math.min(instant(expires), instant(at) + 180_000));
+      expect(instant(freshness.expiresAt)).toBe(Math.min(instant(expires), instant(at) + 300_000));
     }
   });
 
-  test("a warning that expires within the window keeps its own expiry; a longer one is cut to three minutes", () => {
+  test("a warning that expires within the window keeps its own expiry; a longer one is cut to five minutes", () => {
     const france = json("meteoalarm-france.json") as { warnings: { alert: CapAlert }[] };
     const [first] = france.warnings as [{ alert: CapAlert }];
     const expires = first.alert.info![0]!.expires!;
@@ -344,16 +352,66 @@ describe("the meteoalarm format: serving window", () => {
     expect((soon["freshness"] as { expiresAt: string }).expiresAt).toBe(expires);
     const early = parse({ alerts: [fixture("meteoalarm-france.json")] }, NOW);
     expect((early.situations[0]!["freshness"] as { expiresAt: string }).expiresAt).toBe(
-      "2026-10-08T15:03:00Z",
+      "2026-10-08T15:05:00Z",
     );
   });
 
+  test("a country's earlier answer counts from when it was given, beside those of this poll", () => {
+    const [austria, france] = [
+      fixture("meteoalarm-austria.json"),
+      fixture("meteoalarm-france.json"),
+    ];
+    const earlier = "2026-10-08T14:58:00.000Z";
+    const out = meteoalarm.parse(
+      feed,
+      { alerts: [austria, france] },
+      {
+        ...parseContext(NOW, 120),
+        answeredAt: (body) => (body === france ? earlier : undefined),
+      },
+    );
+    const freshness = (country: string) =>
+      out.situations
+        .filter((s) => locationOf(s).admin?.country === country)
+        .map((s) => s["freshness"] as { fetchedAt: string; expiresAt: string });
+    expect(freshness("FR").length).toBeGreaterThan(0);
+    for (const fr of freshness("FR")) {
+      expect(fr.fetchedAt).toBe(earlier);
+      expect(instant(fr.expiresAt)).toBe(instant(earlier) + 300_000);
+    }
+    for (const at of freshness("AT")) expect(at.fetchedAt).toBe(NOW);
+  });
+
+  test("a country's earlier answer says nothing any more five minutes after it was given", () => {
+    const france = fixture("meteoalarm-france.json");
+    const ireland = buffer(yellowIreland());
+    const read = (answered: number) =>
+      meteoalarm.parse(
+        feed,
+        { alerts: [ireland, france] },
+        {
+          ...parseContext(NOW, 120),
+          answeredAt: (body) =>
+            body === france ? new Date(Date.parse(NOW) - answered).toISOString() : undefined,
+        },
+      );
+    const french = (out: ParseOutput) =>
+      out.situations.filter((s) => locationOf(s).admin?.country === "FR").length;
+    expect(french(read(299_000))).toBeGreaterThan(0);
+    const out = read(300_000);
+    expect(french(out)).toBe(0);
+    expect(out.situations.length).toBeGreaterThan(0);
+    const { uniqueCount, accepted, terminal } = out.records!;
+    expect(accepted + terminal).toBe(uniqueCount);
+    expect(out.unread).toBeUndefined();
+  });
+
   test("a warning with no expiry is served for the window alone", () => {
-    const ireland = json("meteoalarm-ireland.json") as { warnings: { alert: CapAlert }[] };
+    const ireland = yellowIreland();
     for (const info of ireland.warnings[0]!.alert.info!) delete info.expires;
     const out = parse({ alerts: [buffer(ireland)] }, NOW);
     expect((out.situations[0]!["freshness"] as { expiresAt: string }).expiresAt).toBe(
-      "2026-10-08T15:03:00Z",
+      "2026-10-08T15:05:00Z",
     );
   });
 });
@@ -401,7 +459,7 @@ describe("the meteoalarm format: countries", () => {
   ];
 
   test("every country of the feed list is read from its identifier's ISO numeric code", () => {
-    const ireland = json("meteoalarm-ireland.json") as { warnings: { alert: CapAlert }[] };
+    const ireland = yellowIreland();
     const [first] = ireland.warnings as [{ alert: CapAlert }];
     const out = parse(
       {
@@ -550,7 +608,7 @@ describe("the meteoalarm format: payloads", () => {
     const out = parse(
       {
         alerts: [
-          fixture("meteoalarm-ireland.json"),
+          buffer(yellowIreland()),
           Buffer.from('{"warnings":[]}'),
           fixture("meteoalarm-france.json"),
         ],
@@ -566,10 +624,7 @@ describe("the meteoalarm format: payloads", () => {
       {
         alerts: [
           buffer({
-            warnings: [
-              { uuid: "x" },
-              ...(json("meteoalarm-ireland.json")["warnings"] as unknown[]),
-            ],
+            warnings: [{ uuid: "x" }, ...yellowIreland().warnings],
           }),
           Buffer.from("<html>Service Unavailable</html>"),
         ],
@@ -577,15 +632,60 @@ describe("the meteoalarm format: payloads", () => {
       NOW,
     );
     expect(out.situations).toHaveLength(1);
+    // The warnings of the country whose payload did not read have not ended.
+    expect(out.unread).toMatchObject({ unnamed: 2 });
     expect(out.rejected).toBeUndefined();
     expect(drainSkipped(feed.id)).toEqual({ malformed: 2 });
   });
 
   test("when no payload is an envelope, the answer is the publisher's error and the parse fails", () => {
     expect(() => parse({ alerts: [Buffer.from('{"error":"limit"}')] }, NOW)).toThrow(
-      /no warnings envelope/,
+      /no list at warnings/,
     );
     expect(() => parse({ alerts: [Buffer.from("not json")] }, NOW)).toThrow();
+  });
+
+  test("awareness level green is no warning, and ends the one it updates", () => {
+    const doc = json("meteoalarm-ireland.json") as {
+      warnings: { alert: Record<string, unknown> & { info: Record<string, unknown>[] } }[];
+    };
+    const [green] = doc.warnings;
+    const at = "2026-10-05T01:00:00Z";
+    const out = parse({ alerts: [buffer(doc)] }, at);
+    expect(out.situations).toEqual([]);
+    // By design, so nothing of it was left unread.
+    expect(out.records).toMatchObject({ inputCount: 1, accepted: 0, terminal: 1 });
+    expect(drainSkipped(feed.id)).toEqual({});
+
+    // The yellow warning it updates is over, whether or not the message says so.
+    const level = (info: Record<string, unknown>, value: string) => ({
+      ...info,
+      parameter: [{ valueName: "awareness_level", value }],
+    });
+    const info = green!.alert.info[0]!;
+    const yellow = {
+      ...green!.alert,
+      identifier: "yellow",
+      info: [level(info, "2; yellow; Moderate")],
+    };
+    const update = {
+      ...green!.alert,
+      msgType: "Update",
+      references: `${String(green!.alert["sender"])},yellow,${String(green!.alert["sent"])}`,
+    };
+    const poll = (...alerts: object[]) =>
+      parse({ alerts: [buffer({ warnings: alerts.map((alert) => ({ alert })) })] }, at);
+    expect(poll(yellow).situations).toHaveLength(1);
+    expect(poll(yellow, update).situations).toEqual([]);
+    expect(poll(yellow, update).records).toMatchObject({ uniqueCount: 2, terminal: 2 });
+    // An all-clear is what a green message ends a warning with: it is published as ended.
+    const allClear = { ...update, info: [{ ...info, responseType: ["AllClear"] }] };
+    expect(poll(allClear).situations).toMatchObject([{ validity: { status: "ended" } }]);
+    // Of a message with a green hazard and a yellow one, the yellow one is left.
+    const both = { ...green!.alert, info: [info, { ...yellow.info[0], event: "Rain" }] };
+    expect(poll(both).situations).toMatchObject([
+      { details: { cap: { event: [{ text: "Rain" }] } } },
+    ]);
   });
 
   test("a message that is not Actual is terminal", () => {

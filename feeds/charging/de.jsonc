@@ -49,6 +49,10 @@
       // their associations also page by at most 1,000. OCPDB sends no OCPI
       // paging headers; each page names the next in `next_path` (none on the
       // last) and the total in `total_count`.
+      // EnBW's tariffs price the time after a while at 0.1008 or 0.2017 EUR
+      // before VAT (0.12 and 0.24 with it), by OCPI's rule an hour. That is
+      // far below an idle fee and looks like one per minute in the wrong unit.
+      // Nothing in the data says so, so it is read as written.
       // A page of a bulk request takes seconds, and at times more than 60 s
       // (December 2026), so every paged role has 180 s, like the ParkAPI feed.
       "endpoints": {
@@ -59,6 +63,7 @@
             "recordsPath": "items",
             "nextPath": "next_path",
             "totalPath": "total_count",
+            "idPath": "id",
           },
           "cadenceSec": 86400,
           "timeoutSec": 180,
@@ -70,6 +75,7 @@
             "recordsPath": "items",
             "nextPath": "next_path",
             "totalPath": "total_count",
+            "idPath": "uid",
             "maxPages": 300,
           },
           "cadenceSec": 3600,
@@ -83,6 +89,7 @@
             "recordsPath": "items",
             "nextPath": "next_path",
             "totalPath": "total_count",
+            "idPath": "uid",
             "maxPages": 300,
           },
           "cadenceSec": 300,
@@ -95,6 +102,7 @@
             "recordsPath": "items",
             "nextPath": "next_path",
             "totalPath": "total_count",
+            "idPath": "id",
           },
           "cadenceSec": 86400,
           "timeoutSec": 180,
@@ -106,6 +114,7 @@
             "recordsPath": "items",
             "nextPath": "next_path",
             "totalPath": "total_count",
+            "idPath": "id",
           },
           "cadenceSec": 86400,
           "timeoutSec": 180,
@@ -128,7 +137,7 @@
       "terms": {
         "url": "https://mobidata-bw.de/dataset/e-ladesaulen",
         "reviewedAt": "2026-10-06",
-        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (BNetzA and EnBW CC BY 4.0 with contributor, Mobilithek DATEX feeds CC0). The opendata_swiss source is excluded: SFOE data needs permission for commercial use.",
+        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (read 2027-01-01: Bundesnetzagentur, EnBW and Eco-Movement CC BY 4.0, eight Mobilithek DATEX feeds CC0, the others none of their own). The opendata_swiss source is excluded: SFOE data needs permission for commercial use.",
       },
       "homepage": "https://mobidata-bw.de/dataset/e-ladesaulen",
       "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",

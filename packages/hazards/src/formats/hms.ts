@@ -4,10 +4,11 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { accountSituations } from "../accounting.js";
 import { arcgisFeatures } from "../arcgis.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 
@@ -52,7 +53,7 @@ function ordinalTime(value: unknown): { at: string; day: string } | undefined {
  * document fails the parse.
  */
 export function parseHms(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -69,22 +70,23 @@ export function parseHms(
       const fid = isRecord(p) && Number.isInteger(p["FID"]) ? Number(p["FID"]) : undefined;
       const density =
         isRecord(p) && typeof p["Density"] === "string" ? p["Density"].trim().toLowerCase() : "";
+      const localId = start === undefined || fid === undefined ? undefined : `${start.day}-${fid}`;
+      const stored = localId === undefined ? undefined : situationId(feed, localId);
       if (isRecord(feature) && feature["geometry"] == null) {
-        recordSkipped(feed.id, "no_geometry");
+        recordUnread(feed.id, "no_geometry", stored);
         continue;
       }
-      if (!isRecord(p) || geometry === null || start === undefined || fid === undefined) {
-        recordSkipped(feed.id, "malformed");
+      if (!isRecord(p) || geometry === null || start === undefined || localId === undefined) {
+        recordUnread(feed.id, "malformed", stored);
         continue;
       }
       if (density === "") {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", stored);
         continue;
       }
       // A grade the analysts do not use leaves the plume without one.
       const graded = DENSITIES.has(density);
       if (!graded) recordSkipped(feed.id, "unknown_value");
-      const localId = `${start.day}-${fid}`;
       if (seen.has(localId)) {
         duplicates++;
         continue;

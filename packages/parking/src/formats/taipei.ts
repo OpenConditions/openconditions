@@ -5,14 +5,18 @@ import {
   xmlNodeToArray,
 } from "@openconditions/datex2";
 import {
+  accountFor,
+  CLOCK_LEAD_MS,
   emptyParseOutput,
   type FeedPayloads,
+  latestStated,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
-import { type AreaInput, availableDraft, siteDraft } from "../site.js";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
+import type { ParkingReaderFeed } from "../feed-schema.js";
+import { type AreaInput, availableDraft, siteDraft, siteId } from "../site.js";
 import { text } from "./values.js";
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -123,11 +127,13 @@ function document(
   }
   if (!rows.size)
     throw new Error(`taipei: empty ${role} document is not qualified withdrawal evidence`);
+  accountFor(body);
   return { at, rows };
 }
 const categories: readonly {
   total: string;
-  available: string;
+  /** Its free count; the charging bays have none. */
+  available?: string;
   vehicleType: AreaInput["vehicleType"];
   userGroup: AreaInput["userGroup"];
 }[] = [
@@ -146,20 +152,34 @@ const categories: readonly {
     vehicleType: "any",
     userGroup: "family",
   },
+  { total: "CHARGINGSTATION", vehicleType: "any", userGroup: "ev_charging" },
 ];
+
+/**
+ * How many charging sockets a site lists with a state (充電中 charging,
+ * 待機中 standby). Standby says nothing of whether the bay is free, and a
+ * site has no reading of a socket, so each is counted as an unread value.
+ */
+function socketStates(live: XmlObject | undefined): number {
+  return xmlNodeToArray(live?.["CHARGESTATION"])
+    .flatMap((station) => xmlNodeToArray(object(station)["SCOKETSTATUSLIST"]))
+    .flatMap((list) => xmlNodeToArray(object(list)["SPOT_STATUS"]))
+    .filter((state) => text(state) !== undefined).length;
+}
+
 /** Pure XML join. Reserved categories overlap vehicle totals; heavy motorcycles remain raw only. */
 export function parseTaipei(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const sites = document(payloads, "sites"),
     status = document(payloads, "status");
   const age = Date.parse(ctx.fetchedAt) - Date.parse(status.at);
-  if (!Number.isFinite(age) || age < 0 || age >= feed.freshnessWindowSec * 1000)
+  if (!Number.isFinite(age) || age < -CLOCK_LEAD_MS || age >= feed.freshnessWindowSec * 1000)
     throw new Error("taipei: stale or future status publication");
   if (
-    Date.parse(sites.at) > Date.parse(ctx.fetchedAt) ||
+    Date.parse(sites.at) > latestStated(ctx.fetchedAt) ||
     Date.parse(ctx.fetchedAt) - Date.parse(sites.at) > 172800000
   )
     throw new Error("taipei: stale or future inventory publication");
@@ -175,11 +195,15 @@ export function parseTaipei(
   };
   for (const [id, row] of sites.rows) {
     const point = twd97ToWgs84(number(row["TW97X"]), number(row["TW97Y"]));
-    if (!inTaipei(point)) throw new Error(`taipei: invalid site coordinate ${id}`);
+    if (!inTaipei(point)) {
+      recordUnread(feed.id, "malformed", siteId(feed, id));
+      continue;
+    }
     const live = status.rows.get(id);
     const areas: AreaInput[] = categories.flatMap((c) => {
       const capacity = count(row[c.total]);
-      return capacity === undefined && count(live?.[c.available]) === undefined
+      const available = c.available === undefined ? undefined : count(live?.[c.available]);
+      return capacity === undefined && available === undefined
         ? []
         : [
             {
@@ -207,7 +231,7 @@ export function parseTaipei(
         address: { text: text(row["ADDRESS"]), city: "臺北市", country: "TW" },
         tariffText: text(row["PAYEX"]),
         openingHoursText: text(row["SERVICETIME"]),
-        notes: `TYPE=${text(row["TYPE"]) ?? "unknown"}; ${text(row["SUMMARY"]) ?? ""}`,
+        notes: text(row["SUMMARY"]),
         areas,
         entrances,
       },
@@ -215,7 +239,9 @@ export function parseTaipei(
     );
     draft["provenance"] = { ...(draft["provenance"] as object), sourceUpdatedAt: sites.at };
     out.features.push(draft);
+    recordSkipped(feed.id, "unknown_value", socketStates(live));
     for (const c of categories) {
+      if (c.available === undefined) continue;
       const value = count(live?.[c.available]);
       if (value === undefined) {
         const raw = text(live?.[c.available]);

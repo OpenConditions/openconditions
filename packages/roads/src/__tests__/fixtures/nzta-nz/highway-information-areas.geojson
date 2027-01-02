@@ -1,0 +1,719 @@
+{
+  "type": "FeatureCollection",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "EPSG:4326"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": 89273,
+      "geometry": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              175.329445645027,
+              -37.7986921041804
+            ],
+            [
+              175.330002798992,
+              -37.7983776291551
+            ],
+            [
+              175.330350482043,
+              -37.7981519534297
+            ],
+            [
+              175.332955509448,
+              -37.7963032383338
+            ]
+          ],
+          [
+            [
+              175.332921140343,
+              -37.796264810069
+            ],
+            [
+              175.33366700852,
+              -37.7957449449328
+            ],
+            [
+              175.33585445935,
+              -37.7941623862753
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "OBJECTID": 89273,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "locationArea": "SH 26 Hillcrest",
+        "directLineDistance1": "2.64 km southwest of Newstead",
+        "directLineDistance2": "2.84 km east of Hamilton East",
+        "directLineDistance3": "3.73 km northwest of Tamahere",
+        "alternativeRoute": "Eastbound traffic from SH 1C turn left onto Wairere Dr, right onto Clyde St, left onto Knighton Rd, right onto Ruakura Rd, and rejoin SH 26. Westbound follow in reverse.",
+        "eventDescription": "Road Works",
+        "eventType": "Area Warning",
+        "expectedResolution": "19/05/2026 09:00",
+        "impact": "Road Closed",
+        "planned": "False",
+        "restrictions": null,
+        "startDate": 1771548540000,
+        "endDate": null,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1771549920000,
+        "eventModified": 1771825320000,
+        "GlobalID": "fb4e77dd-2a66-44b9-b9c1-53ee01aeb921",
+        "eventComments": "Due to roadworks, SH26 is closed between East Ridge Grove and Te Ara Hou Village. ",
+        "eventId": 541001,
+        "CreationDate": 1771552824000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798856111000,
+        "Editor": "ETL_Integration_NZTA",
+        "Shape__Length": 755.8265037967519
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 95078,
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            174.78029000001,
+            -41.2994100860959
+          ],
+          [
+            174.78084000001,
+            -41.2996100860959
+          ],
+          [
+            174.78099000001,
+            -41.2996400860959
+          ]
+        ]
+      },
+      "properties": {
+        "OBJECTID": 95078,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "locationArea": "SH N/A Buckle Street, Wellington",
+        "directLineDistance1": null,
+        "directLineDistance2": null,
+        "directLineDistance3": null,
+        "alternativeRoute": "Use an alternative route.",
+        "eventDescription": "Public Event",
+        "eventType": "Area Warning",
+        "expectedResolution": "21/01/2027 21:00",
+        "impact": "Road Closed",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1794762000000,
+        "endDate": 1800518400000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1794509460000,
+        "eventModified": 1798822800000,
+        "GlobalID": "c966ed63-b1c7-4904-a702-8598338ece4d",
+        "eventComments": "Due to a Basin Reserve events, this slip lane closure will be closed from Monday 16th November to Tuesday 24th November, Monday 14th December to Saturday 19th December, Saturday 2nd January to Thursday 7th January and Sunday 17th January to Wednesday 20th January. Plan your journey accordingly allowing extra time for travel.",
+        "eventId": 567415,
+        "CreationDate": 1794510016000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798856111000,
+        "Editor": "ETL_Integration_NZTA",
+        "Shape__Length": 64.12899876789798
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 95022,
+      "geometry": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              176.140002095624,
+              -37.703107902683
+            ],
+            [
+              176.139414104529,
+              -37.7032670058508
+            ],
+            [
+              176.138886471959,
+              -37.7034321424697
+            ],
+            [
+              176.137670542442,
+              -37.7039075612364
+            ],
+            [
+              176.137065096769,
+              -37.7042059676876
+            ],
+            [
+              176.136268756458,
+              -37.7046648750153
+            ],
+            [
+              176.135607306039,
+              -37.7051199161762
+            ],
+            [
+              176.13533996032,
+              -37.7053229983705
+            ],
+            [
+              176.134784503707,
+              -37.7057989098527
+            ],
+            [
+              176.134332425054,
+              -37.7062362085691
+            ],
+            [
+              176.133860580722,
+              -37.7067670139397
+            ],
+            [
+              176.133601831095,
+              -37.7070962729194
+            ],
+            [
+              176.133184065946,
+              -37.7076996085378
+            ],
+            [
+              176.132832746032,
+              -37.7083082032913
+            ],
+            [
+              176.13260771141,
+              -37.7087891916704
+            ],
+            [
+              176.132391194431,
+              -37.7093216701202
+            ]
+          ],
+          [
+            [
+              176.132443681163,
+              -37.7093373030858
+            ],
+            [
+              176.132270290918,
+              -37.7097306023253
+            ],
+            [
+              176.132075513037,
+              -37.7101142888176
+            ],
+            [
+              176.131864220423,
+              -37.7104775110827
+            ],
+            [
+              176.131470498301,
+              -37.7110438916631
+            ],
+            [
+              176.130980546011,
+              -37.7116413904657
+            ],
+            [
+              176.128498067618,
+              -37.7142153575821
+            ],
+            [
+              176.128015974272,
+              -37.7146799195569
+            ],
+            [
+              176.127572779826,
+              -37.7150501939387
+            ],
+            [
+              176.12707575231,
+              -37.7154242385397
+            ],
+            [
+              176.126597070542,
+              -37.7157357156734
+            ],
+            [
+              176.125963010212,
+              -37.7160878951092
+            ],
+            [
+              176.125454550153,
+              -37.7163225824926
+            ],
+            [
+              176.125150962658,
+              -37.7164448840257
+            ],
+            [
+              176.124702888699,
+              -37.7166025528052
+            ],
+            [
+              176.124280184754,
+              -37.7167297240528
+            ],
+            [
+              176.121909521179,
+              -37.7173765185103
+            ],
+            [
+              176.121494833248,
+              -37.7175219377976
+            ],
+            [
+              176.121046952827,
+              -37.7177088700531
+            ],
+            [
+              176.120458950867,
+              -37.7180028571192
+            ],
+            [
+              176.119962012656,
+              -37.7182992944845
+            ],
+            [
+              176.119470743497,
+              -37.718655225504
+            ],
+            [
+              176.119008530934,
+              -37.7190603902805
+            ],
+            [
+              176.118659363388,
+              -37.7194160687484
+            ],
+            [
+              176.118293461552,
+              -37.7198676947181
+            ],
+            [
+              176.117949380191,
+              -37.7204015433721
+            ],
+            [
+              176.117291195776,
+              -37.7216190906951
+            ],
+            [
+              176.117026557834,
+              -37.7220434355172
+            ],
+            [
+              176.116557470437,
+              -37.7226505958836
+            ],
+            [
+              176.116162558293,
+              -37.7230710879933
+            ],
+            [
+              176.115746209697,
+              -37.7234457446976
+            ],
+            [
+              176.115174696678,
+              -37.723880275792
+            ],
+            [
+              176.113003694741,
+              -37.7253634140907
+            ],
+            [
+              176.11253449457,
+              -37.7257118863282
+            ],
+            [
+              176.111988620835,
+              -37.7261960904873
+            ],
+            [
+              176.111483284763,
+              -37.7267410295237
+            ],
+            [
+              176.110907315059,
+              -37.7275119098493
+            ],
+            [
+              176.108976030132,
+              -37.7301927347272
+            ],
+            [
+              176.108735891444,
+              -37.7305510027804
+            ],
+            [
+              176.108474437274,
+              -37.7310153395791
+            ],
+            [
+              176.108271308715,
+              -37.7314502956781
+            ],
+            [
+              176.108074834521,
+              -37.7320226578594
+            ]
+          ],
+          [
+            [
+              176.108015916573,
+              -37.7320189870115
+            ],
+            [
+              176.107598125761,
+              -37.7336168457726
+            ],
+            [
+              176.107501371438,
+              -37.7341460307809
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "OBJECTID": 95022,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "locationArea": "SH 2 Tauriko to Tauranga (Takitimu Drive Toll Road), Northbound",
+        "directLineDistance1": "0.64 km southeast of Judea",
+        "directLineDistance2": "1.36 km northeast of Gate Pa",
+        "directLineDistance3": "1.89 km south of Brookfield",
+        "alternativeRoute": "Northbound traffic detour through SH29A.",
+        "eventDescription": "Maintenance",
+        "eventType": "Area Warning",
+        "expectedResolution": "05/11/2026 04:00",
+        "impact": "Caution",
+        "planned": "False",
+        "restrictions": null,
+        "startDate": 1793669520000,
+        "endDate": null,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1793669580000,
+        "eventModified": 1793669580000,
+        "GlobalID": "6c99edd4-f8fb-4025-ab01-01bbeac7bc2c",
+        "eventComments": "The northbound lanes between the SH29/SH36 intersection and SH2 will be closed overnight between 8pm and 4am, from 2 to 4 November, because of maintenance work. The road will reopen at 4am on Thursday 5 November. Allow extra time for a detour through SH29A. \n",
+        "eventId": 566387,
+        "CreationDate": 1793670341000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798856111000,
+        "Editor": "ETL_Integration_NZTA",
+        "Shape__Length": 4662.311621285593
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 95355,
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            170.485409999995,
+            -45.273230085164
+          ],
+          [
+            170.485109999995,
+            -45.273190085164
+          ],
+          [
+            170.484349999995,
+            -45.2729800851642
+          ],
+          [
+            170.484059999995,
+            -45.2728700851644
+          ],
+          [
+            170.483689999995,
+            -45.2726900851645
+          ],
+          [
+            170.483329999995,
+            -45.2724800851647
+          ],
+          [
+            170.483119999995,
+            -45.2723400851648
+          ],
+          [
+            170.482809999995,
+            -45.272080085165
+          ],
+          [
+            170.482559999995,
+            -45.2718100851652
+          ],
+          [
+            170.482339999995,
+            -45.2715000851655
+          ],
+          [
+            170.482149999995,
+            -45.2711100851658
+          ],
+          [
+            170.482039999995,
+            -45.270820085166
+          ],
+          [
+            170.481949999995,
+            -45.2702300851665
+          ],
+          [
+            170.481749999995,
+            -45.268440085168
+          ],
+          [
+            170.481719999995,
+            -45.2678800851684
+          ],
+          [
+            170.481729999995,
+            -45.2675200851687
+          ],
+          [
+            170.481769999995,
+            -45.267260085169
+          ],
+          [
+            170.481819999995,
+            -45.2670600851691
+          ],
+          [
+            170.482169999995,
+            -45.2661000851699
+          ]
+        ]
+      },
+      "properties": {
+        "OBJECTID": 95355,
+        "status": "Scheduled",
+        "eventIsland": "South Island",
+        "locationArea": "SH 85 Morrisons",
+        "directLineDistance1": null,
+        "directLineDistance2": null,
+        "directLineDistance3": null,
+        "alternativeRoute": "Not Applicable",
+        "eventDescription": "Resurfacing",
+        "eventType": "Area Warning",
+        "expectedResolution": "08/01/2027 18:00",
+        "impact": "Caution",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1799258400000,
+        "endDate": 1799384400000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1797799200000,
+        "eventModified": 1797799200000,
+        "GlobalID": "3e275adc-3468-41e9-bb98-820db7a51c9b",
+        "eventComments": "Due to chip sealing work, there will be Stop/Go traffic management with a 30km/h speed restriction in place on Thursday 7th January & Friday 8th January between 7am and 6pm . Take extra care. ",
+        "eventId": 571136,
+        "CreationDate": 1797799537000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798856111000,
+        "Editor": "ETL_Integration_NZTA",
+        "Shape__Length": 929.4433406613139
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 95376,
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            174.81221000001,
+            -41.2423200860796
+          ],
+          [
+            174.81294000001,
+            -41.2425300860797
+          ]
+        ]
+      },
+      "properties": {
+        "OBJECTID": 95376,
+        "status": "Scheduled",
+        "eventIsland": "North Island",
+        "locationArea": "SH 1 Ngauranga Southbound Off-Ramp",
+        "directLineDistance1": null,
+        "directLineDistance2": null,
+        "directLineDistance3": null,
+        "alternativeRoute": "Detour via Aotea Quay",
+        "eventDescription": "Other",
+        "eventType": "Area Warning",
+        "expectedResolution": "11/01/2027 04:30",
+        "impact": "Caution",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1799222400000,
+        "endDate": 1799595000000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1798578540000,
+        "eventModified": 1798578540000,
+        "GlobalID": "4dd410a9-3037-412e-b19b-6973d98fd79a",
+        "eventComments": "Due to linemarking works, this off-ramp will be closed on Wednesday 6th January, Thursday 7th January and Sunday 10th January nights between 9pm and 4:30am. Plan your journey accordingly, allowing extra time for travel.",
+        "eventId": 571768,
+        "CreationDate": 1798578912000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798856111000,
+        "Editor": "ETL_Integration_NZTA",
+        "Shape__Length": 65.47922800577211
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 95382,
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            176.885180000052,
+            -39.2119500849873
+          ],
+          [
+            176.884990000052,
+            -39.2115400849869
+          ],
+          [
+            176.884900000052,
+            -39.2112500849867
+          ],
+          [
+            176.884840000052,
+            -39.2106500849862
+          ],
+          [
+            176.884780000052,
+            -39.2102900849859
+          ],
+          [
+            176.884640000052,
+            -39.2099900849856
+          ],
+          [
+            176.884490000052,
+            -39.2098100849854
+          ],
+          [
+            176.884230000052,
+            -39.2096200849853
+          ],
+          [
+            176.883840000051,
+            -39.2094600849851
+          ],
+          [
+            176.883300000051,
+            -39.209360084985
+          ],
+          [
+            176.882960000051,
+            -39.2092700849849
+          ],
+          [
+            176.882530000051,
+            -39.2090200849847
+          ],
+          [
+            176.882160000051,
+            -39.2087200849844
+          ],
+          [
+            176.880590000051,
+            -39.2075200849833
+          ],
+          [
+            176.880310000051,
+            -39.2072200849831
+          ],
+          [
+            176.880110000051,
+            -39.2068000849827
+          ],
+          [
+            176.880050000051,
+            -39.2065700849825
+          ],
+          [
+            176.880040000051,
+            -39.2063700849823
+          ],
+          [
+            176.880110000051,
+            -39.206020084982
+          ],
+          [
+            176.880320000051,
+            -39.2056400849818
+          ],
+          [
+            176.880630000051,
+            -39.2053200849815
+          ],
+          [
+            176.881020000051,
+            -39.2049700849812
+          ],
+          [
+            176.881730000051,
+            -39.2044300849808
+          ],
+          [
+            176.882170000051,
+            -39.2041600849806
+          ]
+        ]
+      },
+      "properties": {
+        "OBJECTID": 95382,
+        "status": "Resolved",
+        "eventIsland": "North Island",
+        "locationArea": "SH 2 Tutira, between Matahorua Road and Lake Tutira.",
+        "directLineDistance1": null,
+        "directLineDistance2": null,
+        "directLineDistance3": null,
+        "alternativeRoute": "Not applicable",
+        "eventDescription": "Fire",
+        "eventType": "Area Warning",
+        "expectedResolution": "Until further notice",
+        "impact": "Caution",
+        "planned": "False",
+        "restrictions": null,
+        "startDate": 1798760880000,
+        "endDate": 1798778220000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1798760880000,
+        "eventModified": 1798778340000,
+        "GlobalID": "a9a4c2dd-cde0-4de0-a8db-0a08367a2227",
+        "eventComments": "The road is now clear.",
+        "eventId": 571917,
+        "CreationDate": 1798764314000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798856111000,
+        "Editor": "ETL_Integration_NZTA",
+        "Shape__Length": 1133.9427528576493
+      }
+    }
+  ]
+}

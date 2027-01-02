@@ -160,8 +160,9 @@ describe("road-conditions provider and the live source list", () => {
     expect(calls).toEqual([]);
   });
 
-  it("serves only listed feeds, their catalogue children and non-feed records", async () => {
+  it("serves only listed feeds, their catalogue children and credited reports", async () => {
     const live = listed("nl-ndw-events", "nl-parent");
+    live.updateCrowd({ sourceId: "crowd", name: "Reports" });
     const p = provider({ serve: api(records), sources: live });
     const ids = ["oc:situation:nl-ndw-events:a", "oc:situation:nl-child:c", "oc:situation:crowd:r"];
     expect((await p.getEvents(BBOX)).map((e) => e.id)).toEqual(ids);
@@ -224,6 +225,7 @@ describe("road-conditions provider and the live source list", () => {
 
   it("stops serving a source once a refresh drops it", async () => {
     const live = listed("nl-ndw-events", "fi-digitraffic-events");
+    live.updateCrowd({ sourceId: "crowd", name: "Reports" });
     const p = provider({ serve: api(records), sources: live });
     expect((await p.getEvents(BBOX)).map((e) => e.id)).toContain(
       "oc:situation:fi-digitraffic-events:f",
@@ -237,6 +239,7 @@ describe("road-conditions provider and the live source list", () => {
 
   it("uses the final exclusions and live list but keeps credits from the page that supplied them", async () => {
     const live = listed("fi-digitraffic-events", "nl-parent");
+    live.updateCrowd({ sourceId: "crowd", name: "Reports" });
     const excludedSourceIds = ["nl-ndw-events"];
     const attribution = { provider: "NDW", notice: "Original notice" };
     const first = situation("a", {
@@ -307,6 +310,8 @@ describe("road-conditions provider", () => {
     expect(calls).toEqual([
       {
         bbox: "4,51,6,53",
+        domain: "roads",
+        order: "closures",
         limit: 1000,
         kind: "closure,roadworks",
         excludeKind: "incident,public_event",
@@ -787,7 +792,13 @@ describe("complete routing reads", () => {
     expect(result).toMatchObject({ complete: true });
     expect(result.events).toHaveLength(6001);
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toEqual({ bbox: "4,51,6,53", limit: 5000 });
+    expect(calls[0]).toEqual({
+      bbox: "4,51,6,53",
+      domain: "roads",
+      order: "closures",
+      limit: 5000,
+      use: "routing",
+    });
   });
 
   it("attaches each effect's evidence to its situation", async () => {
@@ -1489,8 +1500,8 @@ describe("situation acquisition receipts", () => {
         const records = [
           situation(String(page), {
             provenance: {
-              sourceId: page === 3 ? "parent-child" : "child",
-              origin: "federation",
+              sourceId: page === 3 ? "parent" : "child",
+              origin: "derived",
               attribution: page === 3 ? {} : { parentSourceId: "parent" },
             },
           }),
@@ -1505,7 +1516,7 @@ describe("situation acquisition receipts", () => {
     expect(events.map((event) => event.contributors?.map((c) => c.name))).toEqual([
       ["parent"],
       ["parent"],
-      ["parent-child"],
+      ["parent"],
     ]);
   });
   it("preserves captured record credits and native empty receipts across catalogue changes", async () => {

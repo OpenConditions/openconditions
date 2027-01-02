@@ -4,12 +4,13 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
 import { colocateSites } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -346,7 +347,7 @@ function deviceSite(
  * nothing, is counted as such.
  */
 export function parseBnetza(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -355,7 +356,12 @@ export function parseBnetza(
   for (const body of payloads["main"] ?? []) {
     readDelimited(
       body,
-      { delimiter: ";", columns: COLUMNS, headerStartsWith: HEADER_START },
+      {
+        delimiter: ";",
+        columns: COLUMNS,
+        headerStartsWith: HEADER_START,
+        requiredColumns: ["Breitengrad", "Längengrad"],
+      },
       (row) => {
         const id = text(row[HEADER_START]);
         if (id === undefined) {
@@ -364,7 +370,12 @@ export function parseBnetza(
         }
         const point = placeFromText(row["Breitengrad"], row["Längengrad"]);
         if (point === undefined) {
-          recordSkipped(feed.id, unplacedReason(row["Breitengrad"], row["Längengrad"]));
+          // The register numbers its devices, so anything else is no id of one.
+          recordUnread(
+            feed.id,
+            unplacedReason(row["Breitengrad"], row["Längengrad"]),
+            /^\d+$/.test(id) ? siteId(feed, id) : undefined,
+          );
           return;
         }
         // A device listed twice is the device once, not a malformed row.

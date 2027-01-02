@@ -10,7 +10,12 @@ import {
   recId,
   xmlNodeToArray,
 } from "@openconditions/datex2";
-import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework";
+import {
+  accountFor,
+  type RecordSkipReason,
+  recordSkipped,
+  reprojectorFor,
+} from "@openconditions/ingest-framework/importer";
 import {
   datexClassification,
   datexDiscriminator,
@@ -65,15 +70,17 @@ import {
   recordBody,
   text,
 } from "./datex-xml.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, UnresolvedRoadEvent } from "./model.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import {
   canonicalSnapshotValue,
-  compareSnapshotRank,
+  type ReadOptions,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
+  readSnapshots,
   snapshotFingerprint,
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
@@ -87,23 +94,12 @@ import type { SourceDescriptor } from "./types.js";
  * are returned as UnresolvedRoadEvent (geometry absent, externalRefs.openlr
  * set); the ingest resolve stage will either fill geometry or drop them.
  * Records with neither geometry nor OpenLR are skipped entirely.
- *
- * Unresolved markers bypass deduplication (which requires coordinate geometry)
- * and are appended after the deduped set.
  */
-interface DatexParseResult {
-  withGeom: RoadEvent[];
-  unresolved: UnresolvedRoadEvent[];
-  records: RoadSnapshotRecord[];
-  errors: RoadSnapshotReport["errors"];
-  inputCount: number;
-}
-
 function parseDatexInternal(
   input: string | Buffer,
   src: SourceDescriptor,
   strictMetadata = false,
-): DatexParseResult {
+): RoadSnapshotReport {
   const doc = parseXmlDocument(input, {
     removeNSPrefix: true,
     ignoreAttributes: false,
@@ -119,28 +115,21 @@ function parseDatexInternal(
   const lonFirst = src.posListLonLat ?? false;
 
   const sourceRecords = listSituationRecords(doc);
-  const withGeom: RoadEvent[] = [];
-  const unresolved: UnresolvedRoadEvent[] = [];
   const records: RoadSnapshotRecord[] = [];
   const errors: RoadSnapshotReport["errors"] = [];
 
-  if (sourceRecords === undefined) {
-    if (strictMetadata) errors.push({ code: "invalid_envelope", id: null, sourcePath: "$" });
-    return { withGeom, unresolved, records, errors, inputCount: 0 };
-  }
+  if (sourceRecords === undefined) throw new Error("the document holds no SituationPublication");
 
   // A DATEX version this parser was not written against (v1, or a future
-  // major) shares element names with v2 and v3 but not their meaning. Its
-  // records are counted, not read; a complete snapshot of one is refused
-  // rather than read as the publisher withdrawing everything.
+  // major) shares element names with v2 and v3 but not their meaning. It is
+  // refused rather than read as the publisher withdrawing everything.
   const modelVersion = datexModelVersion(input);
   if (modelVersion !== undefined && !READ_MODEL_VERSIONS.has(modelVersion)) {
-    recordSkipped(src.id, "unsupported_version", sourceRecords.length);
-    if (strictMetadata) {
-      errors.push({ code: "unsupported_version", id: null, sourcePath: "modelBaseVersion" });
-    }
-    return { withGeom, unresolved, records, errors, inputCount: sourceRecords.length };
+    if (!strictMetadata) throw new Error(`DATEX II ${modelVersion} is not read`);
+    errors.push({ code: "unsupported_version", id: null, sourcePath: "modelBaseVersion" });
+    return { inputCount: sourceRecords.length, records, errors };
   }
+  accountFor(input);
 
   const geometryStats = createGeometryStats();
 
@@ -169,8 +158,8 @@ function parseDatexInternal(
         ? rawVersionTime
         : null;
     if (!recordId) {
-      errors.push({ code: "missing_identity", id: null, sourcePath: "situationRecord" });
-      recordSkipped(src.id, "malformed");
+      const sourcePath = "situationRecord";
+      errors.push({ code: "missing_identity", id: null, sourcePath, situationId });
       continue;
     }
 
@@ -179,7 +168,22 @@ function parseDatexInternal(
     const lifecycle = datexLifecycle(validity);
     const status = lifecycle.status;
     const dataUpdatedAt = versionTime ?? toRestrictionInstant(publicationTime);
+    const leaveOut = (disposition: "terminal" | "unlocatable", content: unknown) =>
+      records.push({
+        id: prefixedId,
+        version,
+        versionTime,
+        fingerprint: canonicalSnapshotValue(content),
+        disposition,
+        situationId,
+      });
+    const over = () => leaveOut("terminal", { id: prefixedId, status, version, versionTime });
     if (strictMetadata) {
+      // One that is over needs nothing else that can be read.
+      if (status !== "active") {
+        over();
+        continue;
+      }
       const invalidField = [
         ["situationRecordVersionTime", rawVersionTime],
         ["publicationTime", publicationTime],
@@ -205,30 +209,15 @@ function parseDatexInternal(
                   }
                 : null;
       if (error) {
-        errors.push({ ...error, id: prefixedId });
-        continue;
-      }
-      if (status !== "active") {
-        records.push({
-          id: prefixedId,
-          version,
-          versionTime,
-          fingerprint: canonicalSnapshotValue({ id: prefixedId, status, version, versionTime }),
-          disposition: "terminal",
-        });
+        errors.push({ ...error, id: prefixedId, version, versionTime, situationId });
         continue;
       }
     }
 
-    const recordUnlocatable = () => {
-      records.push({
-        id: prefixedId,
-        version,
-        versionTime,
-        fingerprint: canonicalSnapshotValue(rec),
-        disposition: "unlocatable",
-        ...(situationId ? { situationId } : {}),
-      });
+    const recordUnlocatable = (reason: RecordSkipReason) => {
+      if (status !== "active") return over();
+      skipEvent(src.id, reason, recordId, situationId);
+      return leaveOut("unlocatable", rec);
     };
 
     // The record class says what the record is. Without one (`SituationRecord`
@@ -238,8 +227,7 @@ function parseDatexInternal(
     // like an unplaceable record, so its situation is not ended.
     const recType = elementType(rec) || className || "";
     if (!RECORD_CLASSES.has(recType)) {
-      recordSkipped(src.id, recType === "" ? "malformed" : "unknown_type");
-      recordUnlocatable();
+      recordUnlocatable(recType === "" ? "malformed" : "unknown_type");
       continue;
     }
 
@@ -257,7 +245,7 @@ function parseDatexInternal(
       geometryStats.skippedAlertCOnly++;
       // A valid record we cannot place is accounted for, never fabricated at a
       // centroid and never mistaken for a withdrawal upstream.
-      recordUnlocatable();
+      recordUnlocatable("no_geometry");
       continue;
     }
 
@@ -382,7 +370,7 @@ function parseDatexInternal(
       ...severityFields,
       confidence: confidenceOf(rec),
       status,
-      direction: directionOf(rec),
+      directionRef: directionOf(rec),
       roads,
       roadState: declaredState ?? constriction?.roadState,
       lanesAffected: lanesOf(rec),
@@ -431,7 +419,6 @@ function parseDatexInternal(
         ...(locationTable ? { locationTable } : {}),
         ...(locationTable?.ref === "VILD" ? { fuzziness: "low_res" as const } : {}),
       };
-      withGeom.push(located);
       observation = located;
     } else if (openlr !== undefined) {
       const pending: UnresolvedRoadEvent = {
@@ -439,7 +426,6 @@ function parseDatexInternal(
         geometry: undefined,
         externalRefs: { ...externalRefsOf(rec), openlr },
       };
-      unresolved.push(pending);
       observation = pending;
     } else {
       continue;
@@ -452,15 +438,14 @@ function parseDatexInternal(
       versionTime,
       fingerprint: snapshotFingerprint(observation),
       disposition: "accepted",
+      situationId,
       event: observation,
     });
   }
 
   logGeometryStats(src.id, geometryStats);
 
-  // Unresolved OpenLR markers (no geometry yet) are appended after the located
-  // set and resolved to geometry by the ingest resolve stage.
-  return { withGeom, unresolved, records, errors, inputCount: sourceRecords.length };
+  return { inputCount: sourceRecords.length, records, errors };
 }
 
 /**
@@ -474,52 +459,24 @@ export function parseDatexSituations(
   input: string | Buffer,
   src: SourceDescriptor,
 ): (RoadEvent | UnresolvedRoadEvent)[] {
-  const parsed = parseDatexInternal(input, src);
-  return collapseByIdentity<RoadEvent | UnresolvedRoadEvent>(
-    [...parsed.withGeom, ...parsed.unresolved],
-    parsed.records,
-  );
-}
-
-/**
- * Keep one event per source identity, preserving first-seen order so existing
- * consumers see a stable sequence. The retained revision is the highest-ranked
- * one the reporting path would also select.
- */
-function collapseByIdentity<T extends { id: string }>(
-  events: T[],
-  records: RoadSnapshotRecord[],
-): T[] {
-  const best = new Map<string, RoadSnapshotRecord>();
-  for (const record of records) {
-    const existing = best.get(record.id);
-    if (existing === undefined || compareSnapshotRank(record, existing) > 0) {
-      best.set(record.id, record);
-    }
-  }
-  const emitted = new Set<string>();
-  const out: T[] = [];
-  for (const event of events) {
-    if (emitted.has(event.id)) continue;
-    const winner = best.get(event.id);
-    emitted.add(event.id);
-    if (winner?.event) out.push(winner.event as unknown as T);
-  }
-  return out;
+  const report = parseDatexSnapshot(input, src, { strict: false });
+  return readSnapshots(src.id, [report], { strict: false }).events;
 }
 
 /**
  * Account for every record of one DATEX partition, reporting rather than
- * suppressing errors.
+ * suppressing errors. One that is not read `strict` throws where the document
+ * cannot be read.
  */
 export function parseDatexSnapshot(
   input: string | Buffer,
   src: SourceDescriptor,
+  { strict = true }: ReadOptions = {},
 ): RoadSnapshotReport {
   try {
-    const parsed = parseDatexInternal(input, src, true);
-    return { inputCount: parsed.inputCount, records: parsed.records, errors: parsed.errors };
+    return parseDatexInternal(input, src, strict);
   } catch (err) {
+    if (!strict) throw err;
     coreLog.warn(`[datex] ${src.id}: unreadable snapshot envelope:`, err);
     return {
       inputCount: 0,

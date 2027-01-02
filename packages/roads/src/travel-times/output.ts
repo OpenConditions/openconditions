@@ -1,6 +1,7 @@
 import { observationId, sourceRecordId } from "@openconditions/model";
+import type { FlowOutput } from "@openconditions/road-network";
 import type { LineString } from "geojson";
-import type { FlowOutput } from "../flow-output.js";
+
 import { provenanceOf } from "../sites/assemble.js";
 import type { SourceDescriptor } from "../types.js";
 import {

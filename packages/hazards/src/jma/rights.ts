@@ -31,7 +31,8 @@ function office(value: unknown): void {
 export function assertJmaRights(report: JmaReport): void {
   office(report.publishingOffice);
   office(report.editorialOffice);
-  if (reviewed.get(report) === report.nativeXml) return;
+  // One without its document was reviewed when it was admitted, and holds nothing of it since.
+  if (report.nativeXml === "" || reviewed.get(report) === report.nativeXml) return;
   const visit = (value: unknown, parent = "") => {
     if (typeof value === "string") {
       if (restricted.test(value))

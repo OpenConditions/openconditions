@@ -9,7 +9,6 @@ import {
   signSubClaim,
 } from "@openconditions/contrib-core";
 import { crowdLocalId } from "@openconditions/model";
-import { tombstoneRecords } from "@openconditions/storage";
 import {
   createTestDatabase,
   TEST_SECRETS_KEY,
@@ -22,17 +21,17 @@ import { createReportingGrant } from "../attester/grant.js";
 import { build } from "../server.js";
 import {
   createEnrollment,
+  endReport,
   feedSituationDraft,
   INSTANCE,
   readPosterior,
-  registry,
   reportAs,
   seedFeedSituation,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
 
 const NOW = "2026-07-12T08:00:00.000Z";
-const GRANT_SECRET_VALUE = "subclaims-route-test-secret";
+const GRANT_SECRET_VALUE = "subclaims-route-test-secret-of-32-characters-and-more";
 const GRANT_SECRET = new TextEncoder().encode(GRANT_SECRET_VALUE);
 
 let db: TestDatabase;
@@ -719,7 +718,7 @@ describe("POST /contrib/reports/:class/:id/:action — rejections at the trust b
 
   it("rejects a vote on a tombstoned situation with 409", async () => {
     const { id } = await landSituation("reject-ended-000001");
-    await tombstoneRecords(sql, "situation", [id], "withdrawn", { registry, now: nowValue });
+    await endReport(sql, id, "withdrawn", nowValue);
     const keyB = await generateReporterKey();
     const grantB = await enroll(keyB);
     const res = await vote(id, "confirm", await signSub(keyB, id, "confirm"), grantB);

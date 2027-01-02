@@ -8,13 +8,17 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { acceptedAt } from "./helpers/endpoint-account.js";
+import { lastAttempt } from "./helpers/fuel-poll.js";
 
 interface Answer {
   cpo: {
     idro_id: string;
     locations?: {
+      id?: string;
       evses?: { uid: string; status?: string; connectors?: { tariff_ids?: string[] }[] }[];
     }[];
     tariffs?: { id?: string; end_date_time?: string }[];
@@ -79,6 +83,11 @@ function harness() {
       model: { registry, instanceId: "test.local" },
     });
     expect(result.error).toBeUndefined();
+    // PostgreSQL records completion on its own clock. Place only the accepted
+    // attempt on the fixture clock, leaving any held part's earlier deadline intact.
+    const at = new Date(START + offsetMs);
+    const { id } = await lastAttempt(db.sql, feed.id);
+    await acceptedAt(db.sql, feed.id, id, at.toISOString());
     return requested.sort();
   };
   return { answers, down, poll, restart };
@@ -132,7 +141,6 @@ describe("Ireland's national feed in storage", () => {
       registry,
       instanceId: "test.local",
       now: new Date(START + offsetMs).toISOString(),
-      maxAgeSec: 30 * 86_400,
       historyDays: 30,
     });
 
@@ -167,8 +175,8 @@ describe("Ireland's national feed in storage", () => {
 
     leave();
     await poll(DAY);
-    // The week runs from the first poll without it, not from each.
-    await poll(4 * DAY);
+    // Keep the national files current. The operator's week still runs from day one.
+    for (let day = 2; day <= 7; day++) await poll(day * DAY);
     await sweep(8 * DAY - 1000);
     expect(await live("feature", "IE*ESB")).toEqual(sites);
     expect(await live("offer", "IE*ESB")).toEqual(offers);
@@ -184,8 +192,7 @@ describe("Ireland's national feed in storage", () => {
     expect(await holding("IE*ESB")).toBeGreaterThan(0);
 
     leave();
-    await poll(10 * DAY);
-    await poll(17 * DAY);
+    for (let day = 10; day <= 17; day++) await poll(day * DAY);
     await sweep(17 * DAY + 1000);
     expect(await live("feature", "IE*ESB")).toEqual([]);
     expect(await live("offer", "IE*ESB")).toEqual([]);
@@ -277,8 +284,10 @@ describe("Ireland's national feed in storage", () => {
     expect(await live("feature", "IE*ESB")).toHaveLength(2);
     expect(await live("offer", "IE*ESB")).toEqual([]);
     expect(await named("IE*ESB")).toEqual([]);
+    await poll(7 * DAY);
     await sweep(8 * DAY + 1000);
     expect(await live("feature", "IE*ESB")).toEqual([]);
+    expect(await live("feature", "IE*EPO")).toHaveLength(2);
   });
 
   it("an unidentified location cannot preserve a readable site's superseded price", async () => {
@@ -301,15 +310,29 @@ describe("Ireland's national feed in storage", () => {
     const { answers, poll, restart, down } = harness();
     await poll(0);
     const esb = answers.static.cpo.find((cpo) => cpo.idro_id === "IE-ESB")!;
+    const [readable, missing] = esb.locations!.map((l) => `oc:feature:${feed.id}:IE*ESB*${l.id}`);
     esb.locations![1] = {};
     restart();
     down.add("tariffs");
     await poll(DAY);
     expect(await live("feature", "IE*ESB")).toHaveLength(2);
     expect(await live("offer", "IE*ESB")).toHaveLength(2);
+    const prices = await db.sql`
+      SELECT record->'subject'->>'id' AS site, expires_at FROM conditions.offer
+       WHERE source_id = ${feed.id} AND id LIKE '%:IE*ESB*%' AND tombstoned_at IS NULL
+       ORDER BY expires_at NULLS FIRST`;
+    expect(prices).toEqual([
+      { site: readable, expires_at: null },
+      { site: missing, expires_at: new Date(START + 8 * DAY) },
+    ]);
     await poll(7 * DAY);
+    // A malformed list cannot renew the national files. The next complete
+    // answer omits ESB altogether, starting the other site's own week.
+    down.clear();
+    answers.static = without(answers.static, "IE-ESB");
+    await poll(8 * DAY);
     await sweep(8 * DAY + 1000);
-    expect(await live("feature", "IE*ESB")).toHaveLength(1);
+    expect(await live("feature", "IE*ESB")).toEqual([readable]);
     const refs = await named("IE*ESB");
     expect(refs).toHaveLength(1);
     expect(await live("offer", "IE*ESB")).toEqual(refs);
@@ -323,14 +346,22 @@ describe("Ireland's national feed in storage", () => {
     expect(prices.length).toBeGreaterThan(0);
     answers.static = without(whole, "IE-ESB");
     await poll(DAY);
+    // The last good tariff file must still cover the end of the operator's week.
+    await poll(6.5 * DAY);
     restart();
     down.add("tariffs");
     answers.static = whole;
-    await poll(3 * DAY);
-    await poll(7 * DAY);
+    await poll(7.5 * DAY);
     await sweep(8 * DAY + 1000);
     expect(await live("offer", "IE*ESB")).toEqual(prices);
     expect(await named("IE*ESB")).toEqual(prices);
+
+    // Another successful site poll still cannot renew the missing tariffs. They stand for
+    // two days and the twenty minutes their file may come late.
+    await poll(8.5 * DAY);
+    await sweep(8.5 * DAY + 21 * 60_000);
+    expect(await live("feature", "IE*ESB")).toHaveLength(2);
+    expect(await live("offer", "IE*ESB")).toEqual([]);
   });
 
   it.each(["PLANNED", "REMOVED"])(

@@ -81,6 +81,7 @@ describe("charging-sites-openconditions", () => {
     const { sites, partial } = await provider.searchSites(BBOX);
 
     expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "charging_site",
       canonical: 1,
@@ -473,7 +474,10 @@ describe("charging-sites-openconditions", () => {
     assert.isNotNull(site);
 
     expect(http.calls).toHaveLength(1);
-    expect(http.calls[0]?.options?.params).toEqual({ expand: "components,latest,offers" });
+    expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
+      expand: "components,latest,offers",
+    });
     expect(site).toMatchObject({ id, name: "Schnellladepunkt Durlacher Tor", sources: [MOBIDATA] });
     expect(site.evses[0]?.connectors[0]).toMatchObject({
       maxPowerKw: 300,
@@ -709,7 +713,7 @@ describe("data-flow disclosures", () => {
         /OpenStreetMap|Overpass|Open Charge Map|MobiData|NDW|BNetzA|Bundesnetzagentur|Karlsruhe/i,
       );
     }
-    expect(stringsEn.dataSources["domain:charging-sites"].dataSent).toMatch(/grid cells/);
+    expect(stringsEn.dataSources["domain:charging-sites"].dataSent).toMatch(/stored data only/i);
     expect(stringsEn.description).toMatch(/charging/i);
     expect(stringsDe.description).toMatch(/Ladestation/);
   });

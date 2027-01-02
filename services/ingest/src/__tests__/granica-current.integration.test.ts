@@ -2,7 +2,7 @@ import { contentHash } from "@openconditions/model";
 import { expect, it } from "vitest";
 import { useGranicaCapture } from "./helpers/granica.js";
 
-const capture = useGranicaCapture("2026-11-09T18:26:35.741Z", { subscribe: true });
+const capture = useGranicaCapture("2026-11-09T18:26:35.741Z", { events: true });
 const { body, poll, get, registry } = capture;
 
 it("preserves waits through 304 and schema drift and hides expired waits before cleanup", async () => {
@@ -18,10 +18,7 @@ it("preserves waits through 304 and schema drift and hides expired waits before 
   const journal =
     await capture.sql`SELECT record_class, snapshot FROM conditions.federation_outbox WHERE operation = 'create' ORDER BY seq`;
   expect(journal.filter((r) => r.record_class === "feature")).toHaveLength(3);
-  const journalWaits = journal
-    .filter((r) => r.record_class === "observation")
-    .map((r) => r.snapshot);
-  expect(journalWaits).toHaveLength(6);
+  expect(journal).toHaveLength(3);
   for (const row of journal) {
     expect(registry.validate(row.snapshot).ok).toBe(true);
     expect(row.snapshot.contentHash).toBe(contentHash(row.snapshot));
@@ -37,10 +34,6 @@ it("preserves waits through 304 and schema drift and hides expired waits before 
       "pl-ua-dmc-gt7500",
     ]);
   }
-  expect(journalWaits.map((r) => r.result.value.waitMinutes).sort((a, b) => a - b)).toEqual([
-    0, 0, 120, 180, 600, 780,
-  ]);
-  expect(journalWaits.every((r) => r.freshness.expiresAt.startsWith("2026-11-09T20:"))).toBe(true);
   const held = await capture.refresh("2026-11-09T18:57:00Z");
   capture.setTime("2026-11-09T19:28:00Z");
   expect((await poll(null, 304)).error).toBeUndefined();

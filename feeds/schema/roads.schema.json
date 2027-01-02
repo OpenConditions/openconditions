@@ -266,6 +266,26 @@
                         "xmlLists": {
                           "type": "boolean",
                           "const": true
+                        },
+                        "idPath": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          ]
+                        },
+                        "totalPath": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       },
                       "required": [
@@ -296,6 +316,22 @@
                         "totalPath": {
                           "type": "string",
                           "minLength": 1
+                        },
+                        "idPath": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -404,12 +440,9 @@
                   ],
                   "additionalProperties": false
                 },
-                "smnRss": {
+                "plan": {
                   "type": "string",
-                  "enum": [
-                    "ar",
-                    "acp"
-                  ]
+                  "pattern": "^[a-z][a-z0-9-]*$"
                 },
                 "unzip": {
                   "type": "object",
@@ -451,6 +484,88 @@
                   "type": "integer",
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991
+                },
+                "terms": {
+                  "type": "object",
+                  "properties": {
+                    "license": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "reviewedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                        },
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "notice": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "display": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "redistribution": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "derivedRedistribution": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "commercialUse": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "attributionRequired": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "changeNotice": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "retention": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
                 },
                 "maxPayloadAgeSec": {
                   "type": "integer",
@@ -866,6 +981,22 @@
               "totalCountPath": {
                 "type": "string",
                 "minLength": 1
+              },
+              "idPath": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                ]
               }
             },
             "required": [
@@ -877,6 +1008,10 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "renewsIds": {
+            "type": "boolean",
+            "const": true
           },
           "accessMode": {
             "type": "string",
@@ -1011,14 +1146,19 @@
               "CC0-1.0",
               "CC-BY-4.0",
               "CC-BY-SA-4.0",
+              "CC-BY-SA-3.0-DE",
               "LicenseRef-CC-BY-2.5-AR",
               "ODbL-1.0",
+              "ODC-By-1.0",
+              "PDDL-1.0",
+              "LicenseRef-DL-DE-BY-1.0",
               "DL-DE-ZERO-2.0",
               "DL-DE-BY-2.0",
               "LicenseRef-GeoNutzV",
               "LicenseRef-Licence-Ouverte-1.0",
               "etalab-2.0",
               "NLOD-2.0",
+              "OGL-UK-2.0",
               "OGL-UK-3.0",
               "LicenseRef-National-Highways-Transport-Data-Feeds",
               "OGL-Canada-2.0",
@@ -1026,6 +1166,7 @@
               "LicenseRef-OGL-ON",
               "LicenseRef-OD-HR",
               "LicenseRef-511NY-DAA",
+              "CC-BY-3.0",
               "CC-BY-3.0-AU",
               "CC-BY-3.0-AT",
               "CC-BY-3.0-DE",
@@ -1559,6 +1700,9 @@
                   ]
                 }
               },
+              "typeFallbackField": {
+                "type": "string"
+              },
               "defaultType": {
                 "type": "string",
                 "enum": [
@@ -1583,6 +1727,48 @@
                   "transit_disruption",
                   "other"
                 ]
+              },
+              "closed": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "include": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "exclude": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "includeMatching": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "excludeMatching": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "field"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "headlineField": {
                 "type": "string"
@@ -1642,10 +1828,79 @@
                 }
               },
               "roadField": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "pattern": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               },
               "directionField": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "pattern": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "rampField": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "pattern": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               },
               "lanesTotalField": {
                 "type": "string"

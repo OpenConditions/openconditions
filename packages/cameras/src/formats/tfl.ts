@@ -3,12 +3,13 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { COMPASS_POINTS, DirectionRef } from "@openconditions/model";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, placedCamera, textOf } from "../records.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
+import { entryOf, isRecord, placedCamera, textOf } from "../records.js";
 
 /** TfL says its images refresh every three minutes. */
 const REFRESH_SEC = 180;
@@ -85,7 +86,7 @@ function directionOf(view: string): DirectionRef {
  * no geometry.
  */
 export function parseTfl(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -93,9 +94,7 @@ export function parseTfl(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the JamCam list");
-    if (!Array.isArray(doc)) throw new Error("the JamCam list is no array of places");
-    for (const record of doc) {
+    for (const record of readList(body, "the JamCam list")) {
       const place = isRecord(record) ? record : {};
       const placed = placedCamera(feed.id, place["id"], place["lon"], place["lat"]);
       if (placed === undefined) continue;

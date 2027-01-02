@@ -10,17 +10,14 @@
       "endpoints": {
         "recent": {
           "url": "https://api.geonet.org.nz/quake?MMI=-1",
-          "headers": { "Accept": "application/vnd.geo+json;version=2" },
           "cadenceSec": 600,
         },
         "detail": {
           "url": "https://api.geonet.org.nz/quake/{item}",
-          "headers": { "Accept": "application/vnd.geo+json;version=2" },
           "cadenceSec": 600,
         },
         "history": {
           "url": "https://api.geonet.org.nz/quake/history/{item}",
-          "headers": { "Accept": "application/vnd.geo+json;version=2" },
           "cadenceSec": 600,
         },
         "solutions": {

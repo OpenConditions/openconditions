@@ -1,14 +1,9 @@
 import { SecretsKey } from "@openconditions/core/server";
-import type {
-  InstanceKey,
-  RecordOutboxEntry,
-  OutboxPage as WireOutboxPage,
-} from "@openconditions/federation";
+import type { OutboxEntry, OutboxPage as WireOutboxPage } from "@openconditions/federation";
 import {
   createInMemoryRateLimiter,
   encodeOutboxCursor,
   generateInstanceKey,
-  getPeerHealth,
   InMemoryNonceStore,
   loadActiveKeys,
   verifyMessage,
@@ -20,14 +15,15 @@ import type { ArchiveManifest } from "../archive.js";
 import { build } from "../server.js";
 import { routeActor } from "./actor-fixtures.js";
 import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
+import { syncNdwSource } from "./ndw-fixtures.js";
 import {
   noteArchive,
   type OwnSituationOptions,
   ownSituation,
+  publishThenCancel,
   setOutboxAge,
   situationId,
   storeSituation,
-  subscribeAll,
   tombstoneSituation,
 } from "./record-fixtures.js";
 import { headerStrings, responseVerifier, signedGet } from "./signed-requests.js";
@@ -38,11 +34,11 @@ const resources = suiteResources();
 const NOW = "2026-07-13T12:00:00.000Z";
 const OUTBOX_URL = "https://conditions.example.org/peer/outbox";
 
-/** A served page of records: these tests ask for no source's liveness. */
-type OutboxPage = Omit<WireOutboxPage, "orderedItems"> & { orderedItems: RecordOutboxEntry[] };
+/** A served page of records. */
+type OutboxPage = Omit<WireOutboxPage, "orderedItems"> & { orderedItems: OutboxEntry[] };
 
 /** The wire-encoded composite cursor of a served entry. */
-function cursorOf(entry: RecordOutboxEntry): string {
+function cursorOf(entry: OutboxEntry): string {
   return encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
 }
 
@@ -69,12 +65,27 @@ function anonymousGet(path: string) {
 
 beforeAll(async () => {
   sql = await dedicatedDatabase(resources, "outbox-route.integration.test", { max: 3 });
-  await subscribeAll(sql, "sub-outbox-route");
+  await syncNdwSource(sql);
   await seed("route-a");
   await seed("route-b");
 }, 120_000);
 
 describe("GET /peer/outbox", () => {
+  it("holds an anonymous page over budget without charging a denied transfer", async () => {
+    const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
+    try {
+      await sql`INSERT INTO conditions.instance_state (revision, capacity)
+        VALUES (0,'{"peerEgressPerDay":1}') ON CONFLICT (id) DO UPDATE SET capacity=excluded.capacity`;
+      const res = await app.inject({ method: "GET", url: "/peer/outbox" });
+      expect(res.statusCode).toBe(429);
+      expect(res.headers["retry-after"]).toBeDefined();
+      expect(await sql`SELECT 1 FROM conditions.federation_egress`).toHaveLength(0);
+    } finally {
+      await sql`UPDATE conditions.instance_state SET capacity = '{}'`;
+      await app.close();
+    }
+  });
+
   it("serves a signed OrderedCollectionPage of record entries with a strong ETag", async () => {
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
     try {
@@ -119,11 +130,11 @@ describe("GET /peer/outbox", () => {
       expect(ids(firstPage)).toEqual([situationId("route-a")]);
       expect(firstPage.next).toContain(`after=${firstPage.highWaterMark}`);
       expect(firstPage.next).toContain("limit=1");
-      const live = await app.inject({
+      const filtered = await app.inject({
         method: "GET",
-        url: "/peer/outbox?limit=1&sourceLiveness=true",
+        url: "/peer/outbox?limit=1&kinds=incident",
       });
-      expect((live.json() as OutboxPage).next).toContain("sourceLiveness=true");
+      expect((filtered.json() as OutboxPage).next).toContain("kinds=incident");
 
       const second = await app.inject({
         method: "GET",
@@ -176,12 +187,11 @@ describe("GET /peer/outbox", () => {
       });
       expect(ids(otherDomain.json() as OutboxPage)).toEqual([]);
 
-      // Naming properties narrows to the observations named: no situation passes.
-      const properties = await app.inject({
-        method: "GET",
-        url: "/peer/outbox?properties=traffic.speed",
-      });
-      expect(ids(properties.json() as OutboxPage)).toEqual([]);
+      // A reading has no entry, so asking for them is refused rather than answered with nothing.
+      for (const query of ["properties=traffic.speed", "classes=observation"]) {
+        const readings = await app.inject({ method: "GET", url: `/peer/outbox?${query}` });
+        expect(readings.statusCode, query).toBe(400);
+      }
     } finally {
       await app.close();
     }
@@ -261,7 +271,7 @@ describe("GET /peer/outbox", () => {
   it("changes the signed page and ETag when maxAgeSec expires a record at the same cursor", async () => {
     let now = NOW;
     const fetchedAt = new Date(Date.parse(NOW) - 59_000).toISOString();
-    await seed("route-age", { fetchedAt, recordedAt: fetchedAt });
+    await seed("route-age", { fetchedAt });
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => now });
     try {
       const path = "/peer/outbox?maxAgeSec=60";
@@ -411,20 +421,18 @@ describe("GET /peer/outbox", () => {
     }
   }, 30_000);
 
-  it("serves nothing of an erased record but its rights_revoked delete", async () => {
+  it("serves nothing of an erased record but where it was", async () => {
     await seed("route-erased", { headline: "Reporter's free text" });
     await tombstoneSituation(sql, situationId("route-erased"), "rights_revoked");
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
     try {
       const res = await app.inject({ method: "GET", url: "/peer/outbox?limit=500" });
       const page = res.json() as OutboxPage;
-      const entries = page.orderedItems.filter((e) => e.recordId === situationId("route-erased"));
-      expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatchObject({
-        operation: "delete",
-        tombstone: true,
-        reason: "rights_revoked",
-      });
+      const erased = page.orderedItems.filter((e) => e.operation === "erase");
+      expect(erased).toEqual([
+        expect.objectContaining({ recordClass: "situation", position: expect.any(Number) }),
+      ]);
+      expect(res.body).not.toContain("route-erased");
       expect(res.body).not.toContain("Reporter's free text");
     } finally {
       await app.close();
@@ -436,23 +444,8 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const ARCHIVE_URL = "https://conditions.example.org/archive";
 
-function peersEnv(peer: InstanceKey, tier: 0 | 1 | 2): Record<string, string> {
-  return {
-    ...ENABLED_ENV,
-    OPENCONDITIONS_FEDERATION_ARCHIVE_URL: ARCHIVE_URL,
-    OPENCONDITIONS_FEDERATION_PEERS: JSON.stringify([
-      {
-        instanceId: "peer-snap",
-        actorUrl: "https://a.example.net/.well-known/openconditions/actor.json",
-        trustTier: tier,
-        pinnedKeys: [peer.keyId],
-      },
-    ]),
-  };
-}
-
-describe("GET /peer/outbox — the tier-bounded public snapshot", () => {
-  it("floors an UNAUTHENTICATED request to Tier-0 (24h) and redirects older history to the archive", async () => {
+describe("GET /peer/outbox — the last day", () => {
+  it("serves the last 24 hours and names the archive for what is older", async () => {
     await seed("snap-fresh");
     await seed("snap-2day");
     await setOutboxAge(sql, situationId("snap-fresh"), 2 * HOUR, NOW);
@@ -483,79 +476,80 @@ describe("GET /peer/outbox — the tier-bounded public snapshot", () => {
     }
   }, 30_000);
 
-  it("serves an AUTHENTICATED Tier-1 peer its 30-day window (an entry the Tier-0 floor excludes)", async () => {
-    await seed("snap-t1-2day");
-    await setOutboxAge(sql, situationId("snap-t1-2day"), 2 * DAY, NOW);
-    const peer = await generateInstanceKey(new Date().toISOString());
-
-    const app = await build({ sql, env: peersEnv(peer, 1), logger: false, now: () => NOW });
-    try {
-      const path = "/peer/outbox?limit=500";
-      const res = await app.inject({
+  it("replaces a cached delete with a signed reset when held", async () => {
+    const local = "held";
+    const [start] = await sql<{ cursor: string }[]>`
+        SELECT txid::text || '.' || seq::text AS cursor FROM conditions.federation_outbox AS o
+        ORDER BY o.txid DESC, o.seq DESC LIMIT 1`;
+    await publishThenCancel(sql, local, 5.2);
+    let path = `/peer/outbox?after=${start!.cursor}&limit=1`;
+    const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
+    const read = (etag?: string) =>
+      app.inject({
         method: "GET",
         url: path,
-        headers: await signedGet(peer, path),
+        headers: etag ? { "if-none-match": etag } : {},
       });
-      expect(res.statusCode).toBe(200);
-      expect(ids(res.json() as OutboxPage)).toContain(situationId("snap-t1-2day"));
+    try {
+      const first = await read();
+      expect(first.json().orderedItems).toMatchObject([
+        { operation: "create", recordId: situationId(local) },
+      ]);
+      path = `/peer/outbox?after=${first.json().highWaterMark}&limit=1`;
+      const allowed = await read();
+      expect(allowed.json().orderedItems).toMatchObject([
+        { operation: "delete", reason: "cancelled", recordId: situationId(local) },
+      ]);
+      await sql`UPDATE conditions.source_publication SET pending=true WHERE source_id='nl-ndw-events'`;
+      const reset = await read(String(allowed.headers["etag"]));
+      expect(reset.statusCode).toBe(200);
+      expect(reset.headers["signature"]).toBeTruthy();
+      expect(reset.json()).toMatchObject({
+        highWaterMark: allowed.json().highWaterMark,
+        orderedItems: [],
+        gap: { reason: "restricted", reset: true },
+      });
+      expect(reset.body).not.toContain(local);
+      const cached = await read(String(reset.headers["etag"]));
+      expect(cached.statusCode).toBe(304);
+      expect(cached.headers["signature"]).toBeTruthy();
+      expect(cached.body).toBe("");
     } finally {
+      await sql`UPDATE conditions.source_publication SET pending=false WHERE source_id='nl-ndw-events'`;
       await app.close();
     }
-  }, 30_000);
+  });
 
-  it("binds a signed page to the signed request it answers, query included", async () => {
+  it("serves a peer that signs its request the page anyone gets", async () => {
+    await seed("anonymous-only");
     const peer = await generateInstanceKey(new Date().toISOString());
-    const app = await build({ sql, env: peersEnv(peer, 1), logger: false, now: () => NOW });
+    const env = {
+      ...ENABLED_ENV,
+      OPENCONDITIONS_FEDERATION_PEERS: JSON.stringify([
+        {
+          instanceId: "peer-snap",
+          offer: { sources: ["nl-rws"] },
+          actorUrl: "https://a.example.net/.well-known/openconditions/actor.json",
+          trustTier: 2,
+          pinnedKeys: [peer.keyId],
+        },
+      ]),
+    };
+    const app = await build({ sql, env, logger: false, now: () => NOW });
     try {
-      const path = "/peer/outbox?limit=2&kinds=incident";
+      const path = "/peer/outbox?limit=500";
+      const plain = await app.inject({ method: "GET", url: path });
+      expect(ids(plain.json() as OutboxPage)).toContain(situationId("anonymous-only"));
       const sent = await signedGet(peer, path);
-      const res = await app.inject({ method: "GET", url: path, headers: sent });
-      expect(res.statusCode).toBe(200);
-      expect(res.headers["signature-input"]).toContain(
-        '"@method";req "@target-uri";req "signature";req',
-      );
-
+      const signed = await app.inject({ method: "GET", url: path, headers: sent });
+      expect(signed.body).toBe(plain.body);
+      expect(signed.headers["etag"]).toBe(plain.headers["etag"]);
+      // The answer is still bound to the request it came for, its signature included.
       const [key] = await loadActiveKeys(sql, SecretsKey.parse(TEST_SECRETS_KEY), NOW);
-      const verifyAs = responseVerifier(key!, res);
+      const verifyAs = responseVerifier(key!, signed);
       const url = `${ACTOR_CONFIG.baseUrl}${path}`;
-      expect(await verifyAs({ method: "GET", url, headers: sent })).toEqual({
-        ok: true,
-        keyId: key!.keyId,
-      });
-      // The same page offered as the answer to another cursor.
-      const otherPath = "/peer/outbox?limit=2&kinds=incident&after=1.1";
-      const other = await signedGet(peer, otherPath);
-      expect(
-        await verifyAs({
-          method: "GET",
-          url: `${ACTOR_CONFIG.baseUrl}${otherPath}`,
-          headers: other,
-        }),
-      ).toEqual({ ok: false, reason: "bad-signature" });
-      // Or as the answer to the request without the Signature it carried.
-      expect(await verifyAs({ method: "GET", url, headers: {} })).toEqual({
-        ok: false,
-        reason: "bad-signature",
-      });
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("rejects a present-but-invalid signature with 401 (no silent downgrade to Tier-0)", async () => {
-    const now = new Date().toISOString();
-    const peer = await generateInstanceKey(now);
-    const stranger = await generateInstanceKey(now);
-
-    const app = await build({ sql, env: peersEnv(peer, 1), logger: false, now: () => NOW });
-    try {
-      const res = await app.inject({
-        method: "GET",
-        url: "/peer/outbox",
-        headers: await signedGet(stranger, "/peer/outbox"),
-      });
-      expect(res.statusCode).toBe(401);
-      expect(res.headers["federation-reason"]).toBe("unknown-key");
+      expect(await verifyAs({ method: "GET", url, headers: sent })).toMatchObject({ ok: true });
+      expect(await verifyAs(anonymousGet(path))).toEqual({ ok: false, reason: "bad-signature" });
     } finally {
       await app.close();
     }
@@ -563,11 +557,9 @@ describe("GET /peer/outbox — the tier-bounded public snapshot", () => {
 });
 
 describe("GET /peer/outbox — rate limits", () => {
-  /** Two journal reads a minute at tier 0, three above it. */
+  /** Two reads a minute. */
   const tight = () =>
-    createInMemoryRateLimiter({
-      policyForTier: (tier) => ({ inboxPerMin: 1000, backfillPerMin: tier === 0 ? 2 : 3 }),
-    });
+    createInMemoryRateLimiter({ policyForTier: () => ({ read: 2, walk: 1, control: 1 }) });
 
   const anonymous = (
     app: Awaited<ReturnType<typeof build>>,
@@ -575,7 +567,7 @@ describe("GET /peer/outbox — rate limits", () => {
     headers: Record<string, string> = {},
   ) => app.inject({ method: "GET", url: "/peer/outbox", remoteAddress, headers });
 
-  it("meters an anonymous reader at tier 0 per client address, the 304 included", async () => {
+  it("meters a reader per client address, the 304 included", async () => {
     const app = await build({
       sql,
       env: ENABLED_ENV,
@@ -599,34 +591,6 @@ describe("GET /peer/outbox — rate limits", () => {
       expect((await anonymous(app, "2001:db8:1:2::1")).statusCode).toBe(200);
       expect((await anonymous(app, "2001:db8:1:2::2")).statusCode).toBe(200);
       expect((await anonymous(app, "2001:db8:1:2::3")).statusCode).toBe(429);
-    } finally {
-      await app.close();
-    }
-  }, 30_000);
-
-  it("draws a signed peer's outbox and backfill reads from one budget, at its pinned tier", async () => {
-    const peer = await generateInstanceKey(new Date().toISOString());
-    const app = await build({
-      sql,
-      env: peersEnv(peer, 1),
-      logger: false,
-      now: () => NOW,
-      rateLimiter: tight(),
-    });
-    try {
-      const read = async (path: string) =>
-        app.inject({ method: "GET", url: path, headers: await signedGet(peer, path) });
-      expect((await read("/peer/outbox")).statusCode).toBe(200);
-      expect((await read("/peer/backfill")).statusCode).toBe(200);
-      expect((await read("/peer/outbox?limit=5")).statusCode).toBe(200);
-      const before = (await getPeerHealth(sql, "peer-snap"))?.rateViolations ?? 0;
-      const over = await read("/peer/outbox?limit=6");
-      expect(over.statusCode).toBe(429);
-      expect(over.headers["federation-reason"]).toBe("rate-limited");
-      expect((await getPeerHealth(sql, "peer-snap"))?.rateViolations).toBe(before + 1);
-      expect((await read("/peer/backfill?limit=6")).statusCode).toBe(429);
-      // Anonymous readers from the same address keep their own budget.
-      expect((await app.inject({ method: "GET", url: "/peer/outbox" })).statusCode).toBe(200);
     } finally {
       await app.close();
     }

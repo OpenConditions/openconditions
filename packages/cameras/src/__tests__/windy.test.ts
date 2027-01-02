@@ -5,9 +5,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import type { CamerasBlock } from "../feed-schema.js";
 import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -21,7 +21,7 @@ const page = () => JSON.parse(fixture("windy-webcams.json").toString("utf8"));
 const body = (doc: unknown): Buffer => Buffer.from(JSON.stringify(doc));
 
 const parse = (payloads: FeedPayloads, withCell = false, cameras?: CamerasBlock): ParseOutput =>
-  camerasDomain.formats["windy"]!.parse(windyFeed(cameras), payloads, {
+  camerasReaders["windy"]!.parse(windyFeed(cameras), payloads, {
     ...parseContext(FETCHED, 540),
     ...(withCell ? { cell: INNSBRUCK } : {}),
   });

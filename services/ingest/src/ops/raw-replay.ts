@@ -1,11 +1,16 @@
 import { type CatalogFeed, readRawPayload } from "@openconditions/ingest-framework";
 import { contentHash } from "@openconditions/model";
 import type { MapMatchClient } from "@openconditions/openlr";
+import { RAW_SOURCES, RAW_UNARCHIVED } from "@openconditions/storage";
 import type postgres from "postgres";
-import { formatOf } from "../domains.js";
-import { parseMainPayloads } from "../pipeline/parse.js";
+import { slotOf } from "../domains.js";
+import { decode, sha256 } from "../importers/decode.js";
+import { importers } from "../importers/installed.js";
 import { stampAttribution } from "../pipeline/publish.js";
+import { replayInput, unsupportedReplay } from "../pipeline/replay-input.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
+import { RETIRED_RAW } from "../raw/keeping.js";
+import { rawTierFor } from "../raw/tiers.js";
 
 /** What one archived poll reads as now, against what it stored then. */
 interface ReplayedPoll {
@@ -13,6 +18,8 @@ interface ReplayedPoll {
   attemptedAt: string;
   /** Hashes of the poll's payloads the archive no longer holds; the poll is then not diffed. */
   unavailable: string[];
+  /** A non-comparable poll gives a reason and no conclusions. */
+  reason?: string;
   /** Situations the current parser drafts exactly as stored. */
   same: number;
   /** Situations it drafts with different content. */
@@ -33,8 +40,8 @@ export interface ReplayReport {
  * Re-parses the archived payloads of each published poll of `feed` since
  * `from` with the current parser, and compares the drafts with the
  * situations that poll left stored: what the source's live set was when the
- * poll finished, by content hash. A poll whose payloads were evicted is
- * listed but not compared. Writes nothing.
+ * poll finished, by content hash. Lists a poll without a comparison when
+ * its original inputs cannot be reproduced. Writes nothing.
  */
 export async function replayRaw(
   sql: postgres.Sql,
@@ -47,23 +54,37 @@ export async function replayRaw(
   },
 ): Promise<ReplayReport> {
   const { feed } = opts;
-  if (formatOf(feed).kind !== "situations") {
+  if (slotOf(feed).kind !== "situations") {
     throw new Error(`${feed.id} is a measurements feed; replay covers situation feeds`);
   }
+  const [forbidden] = await sql`
+    SELECT 1 FROM ${sql.unsafe(RAW_SOURCES)} s WHERE s.id = ${feed.id} AND ${sql.unsafe(RAW_UNARCHIVED)}`;
+  if (forbidden || !rawTierFor(feed, "feed"))
+    throw new Error(`${feed.id}: no raw file of it is kept, so none is replayed`);
   // A revision is stamped with the writer's clock, as an attempt's start is;
   // `finished_at` is the database's. So the state a poll left is bounded by the
-  // next attempt's start, never by its own finish.
+  // next attempt's start, never by its own finish. A tick skipped while the poll
+  // still ran starts nothing.
   const attempts = await sql<
-    { id: string; attempted_at: Date; until: Date | null; payload_hashes: string[] }[]
+    {
+      id: string;
+      attempted_at: Date;
+      until: Date | null;
+      payload_hashes: string[] | null;
+      replay: unknown;
+      active_event_count: number | null;
+    }[]
   >`
-    SELECT id, attempted_at, until, payload_hashes FROM (
-      SELECT id, attempted_at, published, payload_hashes,
+    SELECT id, attempted_at, until, payload_hashes, replay, active_event_count FROM (
+      SELECT id, attempted_at, purpose, published, payload_hashes, replay, active_event_count,
              lead(attempted_at) OVER (ORDER BY attempted_at, id) AS until
-        FROM conditions.source_poll_attempt WHERE source = ${feed.id}) a
-     WHERE published AND payload_hashes IS NOT NULL
+        FROM conditions.source_poll_attempt
+       WHERE source = ${feed.id} AND outcome <> 'skipped_overlap') a
+     WHERE published AND purpose = 'poll'
        AND attempted_at >= ${opts.from} AND attempted_at <= ${opts.to ?? new Date()}
      ORDER BY attempted_at, id`;
   const polls: ReplayedPoll[] = [];
+  const unsupported = unsupportedReplay(feed);
   for (const attempt of attempts) {
     const poll: ReplayedPoll = {
       attemptId: Number(attempt.id),
@@ -76,24 +97,65 @@ export async function replayRaw(
       unplaced: [],
     };
     polls.push(poll);
-    const blobs = await sql<{ hash: string; storage_key: string; evicted: boolean }[]>`
-      SELECT hash, storage_key, evicted_at IS NOT NULL AS evicted FROM conditions.raw_payload
-       WHERE source_id = ${feed.id} AND hash = ANY(${attempt.payload_hashes}::text[])`;
-    const byHash = new Map(blobs.filter((b) => !b.evicted).map((b) => [b.hash, b.storage_key]));
-    poll.unavailable = attempt.payload_hashes.filter((h) => !byHash.has(h));
-    if (poll.unavailable.length > 0) continue;
-    const storageKeys = attempt.payload_hashes.map((h) => {
-      const key = byHash.get(h);
-      if (key === undefined) throw new Error(`missing raw payload key for ${h}`);
-      return key;
-    });
-    const buffers = await Promise.all(storageKeys.map((key) => readRawPayload(opts.dir, key)));
-
-    const parsed = parseMainPayloads(feed, buffers, poll.attemptedAt);
-    const { resolved, unlocatable } = await resolveOpenLr(
-      parsed.situations,
+    if (unsupported) {
+      poll.reason = unsupported;
+      continue;
+    }
+    const hashes = attempt.payload_hashes ?? [];
+    let input: ReturnType<typeof replayInput>;
+    try {
+      input = replayInput(feed, attempt.attempted_at, hashes, attempt.replay);
+    } catch {
+      // The installed slot may now require facts the archive never held.
+    }
+    if (!input) {
+      poll.reason = "incomplete or changed reader inputs";
+      continue;
+    }
+    const blobs = await sql<{ hash: string; storage_key: string }[]>`
+      SELECT hash, storage_key FROM conditions.raw_payload h
+       WHERE source_id = ${feed.id} AND hash = ANY(${hashes}::text[]) AND evicted_at IS NULL
+         AND NOT ${sql.unsafe(RETIRED_RAW)}
+         AND NOT EXISTS (SELECT 1 FROM conditions.raw_purge p WHERE p.source_id = h.source_id
+                          AND p.role = 'primary' AND p.through_attempt >= ${attempt.id}::bigint)`;
+    const byHash = new Map(blobs.map((b) => [b.hash, b.storage_key]));
+    poll.unavailable = hashes.filter((hash) => !byHash.has(hash));
+    if (poll.unavailable.length) {
+      poll.reason = "missing or evicted payloads";
+      continue;
+    }
+    const buffers: Buffer[] = [];
+    for (const hash of hashes) {
+      const key = byHash.get(hash);
+      const body = key && (await readRawPayload(opts.dir, key).catch(() => undefined));
+      if (!body || sha256(body) !== hash) {
+        poll.unavailable.push(hash);
+        poll.reason = "unreadable or mismatched payload";
+        break;
+      }
+      buffers.push(body);
+    }
+    if (poll.reason) continue;
+    const parsed = await decode(importers(), { feed, mode: "full", ...input(buffers) }).catch(
+      () => undefined,
+    );
+    if (
+      !parsed ||
+      parsed.output.truncated ||
+      parsed.inspection?.repeated !== undefined ||
+      parsed.output.qualification === "unqualified"
+    ) {
+      poll.reason = "reader refused or returned an incomplete snapshot";
+      continue;
+    }
+    const { resolved, unlocatable, failed } = await resolveOpenLr(
+      parsed.output.situations,
       opts.openlrClient ?? null,
     );
+    if (failed > 0) {
+      poll.reason = "OpenLR resolution failed";
+      continue;
+    }
     poll.unplaced = unlocatable;
     const drafts = new Map(
       resolved.map((d) => [
@@ -113,6 +175,10 @@ export async function replayRaw(
          AND (${attempt.until}::timestamptz IS NULL OR r.recorded_at < ${attempt.until})
        ORDER BY r.situation_id, r.revision DESC`;
     const live = new Map(stored.filter((s) => !s.tombstoned).map((s) => [s.id, s.hash]));
+    if (live.size !== attempt.active_event_count) {
+      poll.reason = "incomplete revision history";
+      continue;
+    }
     for (const [id, hash] of drafts) {
       const was = live.get(id);
       if (was === undefined) poll.created.push(id);

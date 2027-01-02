@@ -12,7 +12,7 @@ import {
   type SpineSegment,
   type StatedDirection,
   travelDirectionOf,
-} from "@openconditions/roads";
+} from "@openconditions/road-network";
 import { pathOffsetM } from "../path-offset.js";
 
 export interface SensorLocation {

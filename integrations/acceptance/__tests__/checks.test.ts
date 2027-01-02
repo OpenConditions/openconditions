@@ -3,7 +3,7 @@ import {
   CHECK_MIN_RETRY_MS,
   DEADLINE_MS,
   type Instance,
-  installSettings,
+  installConfiguration,
   RETRY_MS,
   RUN_LIMIT_MS,
   runChecks,
@@ -62,9 +62,7 @@ function installedCompose(): Record<string, unknown> {
   });
   const osm = {
     OPENMAPX_OSM_QUERY_ENGINE: "regol-server",
-    OVERPASS_URL: "http://openmapx-regol-server:8080",
-    OVERPASS_URLS:
-      "http://openmapx-regol-server:8080,http://openmapx-overpass:80,https://overpass-api.de,https://overpass.kumi.systems",
+    OVERPASS_URLS: "http://openmapx-regol-server:8080,http://openmapx-overpass:80",
   };
   const endpoints = {
     "road-conditions-feed": [
@@ -524,6 +522,22 @@ describe("runChecks", () => {
     expect(await resultOf(8, { trafficJobs }, "reinstall")).toMatchObject({ ok: true });
   });
 
+  it.each(["", "https://overpass-api.de,https://overpass.kumi.systems"])(
+    "refuses missing or public interpreter grants on a managed host (%s)",
+    async (urls) => {
+      const compose = installedCompose();
+      const services = compose.services as Record<string, { environment: Record<string, string> }>;
+      for (const id of ["openconditions-ingest", "openconditions-ingest-heavy"]) {
+        services[id]!.environment.OVERPASS_URLS = urls;
+        services[id]!.environment.OPENMAPX_OSM_QUERY_ENGINE = "none";
+      }
+      expect(await resultOf(9, { compose }, "reinstall")).toMatchObject({
+        ok: false,
+        detail: expect.stringContaining("invalid OSM query grant"),
+      });
+    },
+  );
+
   it("fails when a built-in service joins a community network", async () => {
     const compose = installedCompose();
     const services = compose.services as Record<string, { networks: Record<string, unknown> }>;
@@ -633,27 +647,30 @@ describe("runChecks", () => {
   });
 });
 
-describe("installSettings", () => {
+describe("installConfiguration", () => {
   it("uses the same instance as the host's install smoke test", () => {
     const settings = "key=private\tinstanceId=smoke.example.org  instanceId=other.example.org";
-    expect(installSettings(undefined, settings)).toEqual(installSettings("smoke.example.org"));
-    expect(installSettings("explicit.example.org", settings)).toEqual(
-      installSettings("explicit.example.org"),
+    expect(installConfiguration(undefined, settings)).toEqual(
+      installConfiguration("smoke.example.org"),
+    );
+    expect(installConfiguration("explicit.example.org", settings)).toEqual(
+      installConfiguration("explicit.example.org"),
     );
   });
 
   it("offers no approvals without an instance, including during a restore rehearsal", () => {
-    expect(installSettings()).toEqual([]);
-    expect(installSettings(undefined, "key=private\ninstanceId=ignored.example.org")).toEqual([]);
-    expect(installSettings(undefined, "instanceId= instanceId=ignored.example.org")).toEqual([]);
+    expect(installConfiguration()).toBeUndefined();
+    expect(
+      installConfiguration(undefined, "key=private\ninstanceId=ignored.example.org"),
+    ).toBeUndefined();
+    expect(
+      installConfiguration(undefined, "instanceId= instanceId=ignored.example.org"),
+    ).toBeUndefined();
   });
 
   it("asks for the feeds its boxes need", () => {
-    const [setting, ...rest] = installSettings("maps.example.org");
-    expect(rest).toEqual([]);
-    expect(setting).toMatch(/^ingestFeeds=/);
-    const entries = setting?.slice("ingestFeeds=".length).split(",") ?? [];
-    expect(entries.map((entry) => entry.split("@")[0])).toEqual([
+    const configuration = installConfiguration("maps.example.org");
+    expect(Object.keys(configuration?.feeds ?? {})).toEqual([
       "fi-digitraffic-events",
       "fi-digitraffic-cameras",
       "fi-digitraffic-weather",
@@ -667,8 +684,10 @@ describe("installSettings", () => {
       "us-nws-alerts",
       "usgs-quakes",
     ]);
-    for (const entry of entries) expect(entry).toMatch(/@r1\.0\.[0-9a-f]{20}$/);
+    for (const { review } of Object.values(configuration?.feeds ?? {})) {
+      expect(review).toMatch(/^r1\.0\.[0-9a-f]{20}$/);
+    }
     // An approval is one instance's own.
-    expect(installSettings("other.example.org")).not.toEqual([setting]);
+    expect(installConfiguration("other.example.org")?.feeds).not.toEqual(configuration?.feeds);
   });
 });

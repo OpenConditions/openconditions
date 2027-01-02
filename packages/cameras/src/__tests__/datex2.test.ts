@@ -1,6 +1,5 @@
-import type { ParseOutput } from "@openconditions/ingest-framework";
+import { drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import {
   catalogFeed,
   dgtCapture,
@@ -8,18 +7,15 @@ import {
   value,
   viewDetails,
 } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
 
 const dgtFeed = () => catalogFeed("es-dgt-cameras");
 
-const parse = (): ParseOutput =>
-  camerasDomain.formats["datex2"]!.parse(
-    dgtFeed(),
-    { main: [dgtCapture()] },
-    parseContext(FETCHED, 3600),
-  );
+const parse = (body: Buffer = dgtCapture()): ParseOutput =>
+  camerasReaders["datex2"]!.parse(dgtFeed(), { main: [body] }, parseContext(FETCHED, 3600));
 
 const camera = (out: ParseOutput, id: string) =>
   out.features.find((f) => f["id"] === `oc:feature:es-dgt-cameras:${id}`);
@@ -40,7 +36,7 @@ describe("datex2", () => {
       location: {
         geometry: { coordinates: [-3.9403, 42.2624] },
         roads: [{ ref: "A-62", kmFrom: 25.3 }],
-        admin: { country: "ES", subdivision: "BURGOS" },
+        admin: { country: "ES", subdivision: "ES-BU" },
       },
       details: { kind: "camera", v: 1, imageRedistribution: "unknown" },
     });
@@ -57,6 +53,25 @@ describe("datex2", () => {
     });
     // The device's update time dates its record, not its image.
     expect(out.observations[0]).toMatchObject({ phenomenonTime: { instant: FETCHED } });
+  });
+
+  test("a province is its ISO 3166-2 code however its name is written; another is left out and counted", () => {
+    drainSkipped("es-dgt-cameras");
+    const placedIn = (province: string) => {
+      const xml = dgtCapture().toString("utf8");
+      const out = parse(Buffer.from(xml.replace("province>BURGOS<", `province>${province}<`)));
+      const location = camera(out, "176130")?.["location"] as
+        | { admin: { subdivision?: string } }
+        | undefined;
+      return location?.admin.subdivision;
+    };
+    expect(placedIn("Las Palmas")).toBe("ES-GC");
+    expect(placedIn("Santa Cruz de Tenerife")).toBe("ES-TF");
+    expect(placedIn("Rioja, La")).toBe("ES-LO");
+    expect(placedIn("\u00c1VILA")).toBe("ES-AV");
+    expect(drainSkipped("es-dgt-cameras")).toEqual({});
+    expect(placedIn("Andorra")).toBeUndefined();
+    expect(drainSkipped("es-dgt-cameras")).toEqual({ unknown_value: 1 });
   });
 
   test("a device without a destination is named for its road; both ways stay both", () => {

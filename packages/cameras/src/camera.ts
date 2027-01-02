@@ -1,4 +1,9 @@
-import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import {
+  instantMs,
+  type ParseOutput,
+  type RecordDraft,
+  recordSkipped,
+} from "@openconditions/ingest-framework/importer";
 import {
   type DirectionRef,
   type ExternalId,
@@ -9,12 +14,10 @@ import {
   observationId,
   type RoadRef,
 } from "@openconditions/model";
-import type { CAMERA_STATUSES } from "@openconditions/model-roads";
 import {
   type CamerasFeed,
   cameraFeatureId,
   clean,
-  ENCODED_SEPARATOR,
   freshness,
   pointLocation,
   provenance,
@@ -23,29 +26,14 @@ import {
   urlOf,
   utcInstant,
 } from "./records.js";
-
-/** The model's camera types. */
-export const CAMERA_TYPES = ["traffic", "landscape", "city", "weather", "beach", "other"] as const;
-export const STREAM_TYPES = ["hls", "rtsp", "mjpeg", "webrtc", "mp4"] as const;
-export const MOUNTINGS = [
-  "gantry",
-  "pole",
-  "bridge",
-  "vehicle",
-  "wall",
-  "ceiling",
-  "building",
-  "doorbell",
-  "unknown",
-] as const;
-/** What a camera's image licence allows: republish the image, or only link to it. */
-export const IMAGE_REDISTRIBUTIONS = ["allowed", "link_only", "unknown"] as const;
-
-export type CameraType = (typeof CAMERA_TYPES)[number];
-export type CameraStatus = (typeof CAMERA_STATUSES)[number];
-export type StreamType = (typeof STREAM_TYPES)[number];
-export type Mounting = (typeof MOUNTINGS)[number];
-export type ImageRedistribution = (typeof IMAGE_REDISTRIBUTIONS)[number];
+import {
+  type CameraStatus,
+  type CameraType,
+  ENCODED_SEPARATOR,
+  type ImageRedistribution,
+  type Mounting,
+  type StreamType,
+} from "./vocabulary.js";
 
 /** One view of a camera: a fixed direction, or a preset of a movable camera. */
 export interface ViewInput {
@@ -64,7 +52,7 @@ export interface ViewInput {
 /** The administrative areas a publisher places a camera in; `country` is ISO 3166-1 alpha-2. */
 export interface AdminInput {
   country: string;
-  /** An ISO 3166-2 code or the publisher's own name of the region. */
+  /** Its ISO 3166-2 code. */
   subdivision?: string;
   municipality?: string;
 }
@@ -408,9 +396,10 @@ export function imageReading(
   const thumbnailUrl = still(input.thumbnailUrl);
   const streamUrl = streamUrlOf(input.streamUrl);
   const fetched = Date.parse(ctx.fetchedAt);
-  const stated = input.imageAt === undefined ? Number.NaN : Date.parse(input.imageAt);
+  const stated = input.imageAt === undefined ? undefined : instantMs(input.imageAt.trim());
+  if (input.imageAt !== undefined && stated === undefined) recordSkipped(feed.id, "unknown_value");
   // An image cannot be newer than the fetch that read of it: a later time is the fetch's.
-  const held = Number.isFinite(stated) ? Math.min(stated, fetched) : undefined;
+  const held = stated === undefined ? undefined : Math.min(stated, fetched);
   const imageAt = held === undefined ? undefined : utcInstant(new Date(held));
   const at = held ?? fetched;
   const source = provenance(feed, input.cameraId, clean(input.upstream));

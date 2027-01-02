@@ -7,35 +7,24 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createGunzip } from "node:zlib";
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, buildConnector, fetch as undiciFetch } from "undici";
+import { hostOfUrl, isAddress, isGlobalAddress } from "./addresses.js";
 import { envInt } from "./env-number.js";
 import { GUNZIP_CHUNK_BYTES } from "./held.js";
 import { assertProviderMethod } from "./provider-policy.js";
 import { redactUrl as redact } from "./redact.js";
 
-const PRIVATE_HOST_RANGES: RegExp[] = [
-  /^127\./,
-  /^10\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^192\.168\./,
-  /^169\.254\./, // link-local incl. the 169.254.169.254 cloud-metadata IP
-  /^0\./,
-  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // 100.64.0.0/10 (CGNAT)
-  /^::1$/,
-  /^f[cd]/, // fc00::/7 unique-local
-  /^fe[89ab]/i, // fe80::/10 link-local (2nd byte 0x80-0xbf: fe8/fe9/fea/feb)
-];
-
 /**
- * Throws unless `url` is a public http(s) URL. Rejects non-http(s) schemes,
- * `localhost`, and any host matching the private/loopback/link-local/CGNAT/ULA
- * denylist. Textual only — DNS resolution is checked separately by
- * {@link assertResolvesToPublicIp} to close the rebinding window.
+ * Throws unless `url` is http(s) and leads to a public host: an address in it is
+ * judged by {@link isGlobalAddress}, a name must not be one of this machine, and
+ * there is no login.
+ * What a name resolves to is checked by {@link resolvePublicIps} before a
+ * connection is made.
  *
  * `allowedHosts` is an operator-configured set of trusted internal hostnames
- * (e.g. a self-hosted Overpass on the compose network) that bypass the
- * private-range denylist — the scheme check always applies. Empty by default,
- * so the guard is strict unless an operator explicitly opts a host in.
+ * (e.g. a self-hosted Overpass on the compose network) that may be private: the
+ * scheme check always applies. Empty by default, so the guard is strict unless
+ * an operator explicitly opts a host in.
  */
 export function assertPublicUrl(url: string, allowedHosts?: ReadonlySet<string>): void {
   let parsed: URL;
@@ -47,10 +36,12 @@ export function assertPublicUrl(url: string, allowedHosts?: ReadonlySet<string>)
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("Only HTTP(S) URLs are allowed");
   }
-  const raw = parsed.hostname;
-  const host = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1) : raw;
-  if (allowedHosts?.has(host.toLowerCase())) return;
-  if (host === "localhost" || host === "" || PRIVATE_HOST_RANGES.some((re) => re.test(host))) {
+  // No client here sends one, and undici repeats it in what it says of that.
+  if (parsed.username || parsed.password) throw new Error("URLs with a login are not allowed");
+  const host = hostOfUrl(parsed);
+  if (allowedHosts?.has(host)) return;
+  const local = /(^|\.)localhost\.?$/.test(host);
+  if (host === "" || local || (isAddress(host) && !isGlobalAddress(host))) {
     throw new Error("URLs targeting internal/private addresses are not allowed");
   }
 }
@@ -65,45 +56,17 @@ export function isPublicUrl(url: string): boolean {
   }
 }
 
-const PRIVATE_IPV4_RANGES: Array<[number, number]> = [
-  [0x00000000, 0x00ffffff], // 0.0.0.0/8
-  [0x0a000000, 0x0affffff], // 10.0.0.0/8
-  [0x7f000000, 0x7fffffff], // 127.0.0.0/8
-  [0xa9fe0000, 0xa9feffff], // 169.254.0.0/16 link-local
-  [0xac100000, 0xac1fffff], // 172.16.0.0/12
-  [0xc0a80000, 0xc0a8ffff], // 192.168.0.0/16
-  [0xe0000000, 0xffffffff], // 224.0.0.0/4 + 240.0.0.0/4 (multicast, reserved)
-  [0x64400000, 0x647fffff], // 100.64.0.0/10 (CGNAT)
-];
-
-function ipv4ToInt(ip: string): number | null {
-  const parts = ip.split(".");
-  if (parts.length !== 4) return null;
-  let out = 0;
-  for (const part of parts) {
-    const n = Number(part);
-    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
-    out = out * 256 + n;
-  }
-  return out >>> 0;
-}
-
-function isPrivateIpv4(address: number): boolean {
-  return PRIVATE_IPV4_RANGES.some(([lo, hi]) => address >= lo && address <= hi);
-}
-
-function isPrivateIpv6(address: string): boolean {
-  const lower = address.toLowerCase();
-  if (lower === "::1" || lower === "::") return true;
-  // fe80::/10 link-local: 2nd byte 0x80-0xbf, i.e. fe8/fe9/fea/feb.
-  if (/^fe[89ab]/.test(lower)) return true;
-  if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
-  const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped?.[1] !== undefined) {
-    const ip = ipv4ToInt(mapped[1]);
-    if (ip !== null && isPrivateIpv4(ip)) return true;
-  }
-  return false;
+/**
+ * The private hosts a request may still go to on its way from `from`, the host
+ * whose redirect it follows: that one only. The operator allows a private host
+ * for what is configured to go there, not for where a publisher sends it.
+ */
+function allowedHostsFrom(
+  from: string | undefined,
+  allowedHosts: ReadonlySet<string> | undefined,
+): ReadonlySet<string> | undefined {
+  if (from === undefined || allowedHosts === undefined) return allowedHosts;
+  return allowedHosts.has(from) ? new Set([from]) : undefined;
 }
 
 export type LookupAddress = { address: string; family: number };
@@ -116,8 +79,8 @@ const defaultLookup: LookupFn = (hostname, opts) =>
   dnsLookup(hostname, opts) as Promise<LookupAddress[]>;
 
 /**
- * Resolves `hostname`, validates every returned address (rejecting private,
- * loopback, link-local, CGNAT, reserved, and IPv6 ULA/link-local), and RETURNS
+ * Resolves `hostname`, validates every returned address by
+ * {@link isGlobalAddress}, and RETURNS
  * the validated addresses so the caller can PIN the connection to one of them —
  * closing the DNS-rebinding TOCTOU where a second, independent resolution inside
  * the network stack could land the socket on a private address the check never
@@ -137,17 +100,8 @@ export async function resolvePublicIps(
   // private-IP rejection. Trust is explicit and host-scoped, so there is no
   // rebinding gap: we allow the private address AND dial exactly it.
   if (opts.allowPrivate) return addresses;
-  for (const { address, family } of addresses) {
-    if (family === 4) {
-      const int = ipv4ToInt(address);
-      if (int === null || isPrivateIpv4(int)) {
-        throw new Error(`Hostname ${hostname} resolves to private IP ${address}`);
-      }
-    } else if (family === 6) {
-      if (isPrivateIpv6(address)) {
-        throw new Error(`Hostname ${hostname} resolves to private IP ${address}`);
-      }
-    }
+  if (!addresses.every(({ address }) => isGlobalAddress(address))) {
+    throw new Error(`Hostname ${hostname} resolves to a private IP`);
   }
   return addresses;
 }
@@ -163,20 +117,51 @@ export async function assertResolvesToPublicIp(
   await resolvePublicIps(hostname, lookup);
 }
 
+/** One request about to leave: a redirect hop or a token exchange is one of its own. */
+export interface DispatchRequest {
+  host: string;
+  /** How long it may still take, its body included. */
+  timeoutMs: number;
+}
+
+/**
+ * Asked immediately before every request leaves, once its address is known.
+ * Rejecting keeps it from being sent. What it returns is called when the
+ * request certainly ended, with the response where there was one: its body was
+ * read, or given up and the connection closed. It is not called for a request cut
+ * off before its answer began, by its deadline or its caller, which the publisher
+ * may still be working on. `receivedBytes` is what the answer's body took on the
+ * wire where its length was declared, else what of it was read; absent, none.
+ */
+export type DispatchGate = (request: DispatchRequest) => Promise<DispatchSettled>;
+export type DispatchSettled = (
+  response?: Pick<Response, "status" | "headers">,
+  receivedBytes?: number,
+) => void;
+
 export interface FetchGuardOptions {
+  /** What every request, redirect hops included, has to pass before it is sent. */
+  dispatch?: DispatchGate;
+  /**
+   * Wraps the client that sends, whichever a request goes by: what it sends and receives is
+   * counted there. `kept` marks a request that must not be cut off once it was let go
+   * ({@link GuardedConnectOptions.connected}): it may be refused before it is sent, and is
+   * only counted after that.
+   */
+  metered?: (send: typeof fetch, kept: boolean) => typeof fetch;
   /** Exact local interpreters granted to this service, independent of the host allowlist. */
   osmQueryInterpreters?: ReadonlySet<string>;
   /** Max response-body bytes (declared + streamed). Aborts mid-stream when exceeded. */
   maxBytes: number;
-  /** Total deadline for DNS, redirects, headers and response body consumption. */
+  /** Total deadline for DNS, redirects, headers and response body consumption, without the wait for `dispatch`. */
   timeoutMs: number;
   /** Cap on redirect hops before giving up. */
   maxRedirects: number;
   /**
    * Operator-configured trusted internal hostnames (lowercased) that bypass the
    * private-IP rejection — every other check (scheme, redirect re-validation,
-   * size/timeout caps) still applies, and a redirect to a NON-allowed host is
-   * still rejected. Undefined/empty keeps the guard strict.
+   * size/timeout caps) still applies, and a redirect reaches one from that host
+   * itself only. Undefined/empty keeps the guard strict.
    */
   allowedHosts?: ReadonlySet<string>;
 }
@@ -184,7 +169,7 @@ export interface FetchGuardOptions {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /** The request headers a redirect to another host keeps: none can carry a credential. */
-export const CROSS_HOST_HEADERS: ReadonlySet<string> = new Set([
+const CROSS_HOST_HEADERS: ReadonlySet<string> = new Set([
   "accept",
   "accept-language",
   "content-type",
@@ -192,7 +177,7 @@ export const CROSS_HOST_HEADERS: ReadonlySet<string> = new Set([
 ]);
 
 /** The headers that describe a request body, dropped with it when a redirect turns the request into a GET. */
-export const BODY_HEADERS: ReadonlySet<string> = new Set([
+const BODY_HEADERS: ReadonlySet<string> = new Set([
   "content-encoding",
   "content-language",
   "content-length",
@@ -201,7 +186,7 @@ export const BODY_HEADERS: ReadonlySet<string> = new Set([
 ]);
 
 /** Wait for an operation without letting an unresponsive DNS resolver or body outlive the deadline. */
-export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     // A request budget can abort synchronously while creating this promise.
     // Observe its rejection even though the caller already has the reason.
@@ -215,13 +200,50 @@ export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): P
   });
 }
 
-/** Bound streamed bytes and retain the request deadline until consumption or cancellation. */
+/**
+ * The time one request has, its body and redirects included. The wait for its
+ * reservation is not the publisher's and is counted apart, within as much again.
+ */
+function spentTime(budgetMs: number, late: (what: "fetch" | "reservation") => void) {
+  let left = budgetMs;
+  let since = performance.now();
+  const arm = (ms: number, what: "fetch" | "reservation") => {
+    const timer = setTimeout(() => late(what), ms);
+    timer.unref();
+    return timer;
+  };
+  let timer = arm(left, "fetch");
+  return {
+    /** Stops the clock, and returns what is left of it. */
+    pause(): number {
+      left = Math.max(0, left - (performance.now() - since));
+      clearTimeout(timer);
+      timer = arm(budgetMs, "reservation");
+      return left;
+    },
+    resume(): void {
+      clearTimeout(timer);
+      since = performance.now();
+      timer = arm(left, "fetch");
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
+/** As much of a refusal is taken in at once: more than any message of an API. */
+const REFUSAL_BYTES = 64 * 1024;
+
+/**
+ * Bound streamed bytes and retain the request deadline until consumption or cancellation.
+ * Until then the connection stays open and the request counts as under way. The body
+ * of a refusal is taken in by itself, so that one nobody looks at keeps neither.
+ */
 function capBody(
   res: Response,
   maxBytes: number,
   url: string,
   signal: AbortSignal,
-  finish: (failed?: boolean) => void,
+  finish: (failed?: boolean, receivedBytes?: number) => void,
 ): Response {
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
@@ -236,12 +258,14 @@ function capBody(
   let seen = 0;
   let done = false;
   let abort: () => void;
+  // The body is seen decoded; only its declared length says what an encoded one took.
+  const encoded = res.headers.has("content-encoding") && declared > 0;
   const end = (failed = false) => {
     done = true;
     signal.removeEventListener("abort", abort);
-    finish(failed);
+    finish(failed, encoded && !failed ? declared : seen);
   };
-  const body = new ReadableStream<Uint8Array>({
+  const source: UnderlyingDefaultSource<Uint8Array> = {
     start(controller) {
       abort = () => {
         if (done) return;
@@ -276,8 +300,11 @@ function capBody(
       end(true);
       void reader.cancel(reason).catch(() => {});
     },
-  });
-  return new Response(body, {
+  };
+  const ahead = res.ok
+    ? undefined
+    : new ByteLengthQueuingStrategy({ highWaterMark: REFUSAL_BYTES });
+  return new Response(new ReadableStream(source, ahead), {
     status: res.status,
     statusText: res.statusText,
     headers: res.headers,
@@ -290,21 +317,140 @@ function urlOf(input: string | URL | Request): string {
   return input.url;
 }
 
-/** Optional mTLS material folded into the pinned dispatcher's `connect`. */
+/** What the connection of a request needs besides its address. */
 export interface GuardedConnectOptions {
+  /** The client certificate, shown only to the host the request was made to. */
   cert?: string;
   key?: string;
   ca?: string;
+  /**
+   * Sends the request in place of the base fetch: one exchange, no redirect
+   * followed. It resolves the name again, since nobody can pin its connection, so
+   * it is given `https` addresses only, where a host has to prove its name.
+   */
+  client?: typeof fetch;
+  /**
+   * Awaited for each request once its connection stands, before anything is
+   * written to it, and not at all for one that never comes that far. Rejecting
+   * keeps the request from being sent, and the fetch rejects with the same error.
+   * What it returns is called as the request is handed to the connection: one it
+   * is not called for was certainly not sent, whatever the fetch rejects with. Once it was
+   * called, the signal the request was made with ends it no more, nor does `metered`: what
+   * it was answered with arrives, for as long as the guard's own time allows.
+   * `signal` ends with the request. A client that does not connect through this
+   * guard may connect at any time, so it is asked before that one is given the request.
+   */
+  connected?: (signal: AbortSignal) => Promise<() => void>;
 }
 
 // `dispatcher` is an undici extension to the standard RequestInit — undici's
 // fetch reads it, a test's fake baseFetch ignores it.
 type PinnedInit = RequestInit & { dispatcher?: unknown };
 
+/** `connect` is this guard's own extension: it reads it and sends it to nobody. */
+type GuardedInit = RequestInit & { connect?: GuardedConnectOptions };
+
+/**
+ * `guarded` with what the connection of its requests needs. That travels on the
+ * request, as its headers do, so every layer between here and {@link guardedFetch}
+ * treats the request like any other.
+ */
+export function withConnection(
+  guarded: typeof fetch,
+  connect: GuardedConnectOptions,
+): typeof fetch {
+  return (input, init) => {
+    const own = (init as GuardedInit | undefined)?.connect;
+    return guarded(input, { ...init, connect: { ...own, ...connect } } as GuardedInit);
+  };
+}
+
+type Connected = NonNullable<GuardedConnectOptions["connected"]>;
+
+/**
+ * Asks `connected` of a request that is still wanted. What it returns lets the request go,
+ * unless it is not wanted any more by then, and from there on `letGo` keeps its caller from
+ * ending it.
+ */
+async function askConnected(
+  connected: Connected,
+  signal: AbortSignal,
+  letGo: () => void,
+): Promise<() => void> {
+  signal.throwIfAborted();
+  const sent = await connected(signal);
+  return () => {
+    signal.throwIfAborted();
+    letGo();
+    sent();
+  };
+}
+
+/** Follows `of` until it is let go: whoever gave that one ends nothing after that. */
+function untilLetGo(of: AbortSignal): { signal: AbortSignal; letGo: () => void } {
+  const followed = new AbortController();
+  const abort = () => followed.abort(of.reason);
+  of.addEventListener("abort", abort, { once: true });
+  if (of.aborted) abort();
+  return { signal: followed.signal, letGo: () => of.removeEventListener("abort", abort) };
+}
+
+/** undici's own connector, which hands a connection over only once `connected` has agreed. */
+function connectorAsking(
+  ask: () => Promise<() => void>,
+  options: buildConnector.BuildOptions,
+): buildConnector.connector {
+  const connect = buildConnector(options);
+  return (to, callback) =>
+    // Returned, as undici's own returns it: an attempt is ended by its socket.
+    connect(to, (error, socket) => {
+      if (error) {
+        callback(error, null);
+        return;
+      }
+      ask()
+        .then((sent) => {
+          if (socket.destroyed) {
+            throw new Error("the connection closed before the request was sent");
+          }
+          sent();
+        })
+        .then(
+          () => callback(null, socket),
+          (cause: unknown) => {
+            socket.destroy();
+            callback(cause instanceof Error ? cause : new Error("not sent", { cause }), null);
+          },
+        );
+    });
+}
+
+/**
+ * Passes one request through `dispatch` outside its own time. A reservation
+ * that comes once the request was given up is of one never sent: it ends at once.
+ */
+async function reserve(
+  dispatch: DispatchGate | undefined,
+  host: string,
+  time: ReturnType<typeof spentTime>,
+  signal: AbortSignal,
+): Promise<DispatchSettled | undefined> {
+  if (dispatch === undefined) return undefined;
+  const reserving = dispatch({ host, timeoutMs: time.pause() });
+  reserving.then(
+    (end) => signal.aborted && end(),
+    () => {},
+  );
+  const settled = await withinDeadline(reserving, signal);
+  time.resume();
+  return settled;
+}
+
 /**
  * Wraps `baseFetch` with the egress guard: validates the URL (scheme +
  * private-range + DNS), follows redirects manually so every `Location` is
- * re-validated (feeds rely on 302s, so this is the real SSRF bypass), applies a
+ * re-validated (feeds rely on 302s, so this is the real SSRF bypass) and none
+ * leads from HTTPS to HTTP, applies a
  * single end-to-end timeout AbortSignal, and caps the streamed body size.
  *
  * The guard PINS the connection: it resolves+validates the hostname ONCE, then
@@ -313,8 +459,9 @@ type PinnedInit = RequestInit & { dispatcher?: unknown };
  * hostname). This closes the DNS-rebinding TOCTOU — a short-TTL name cannot pass
  * the check and then re-resolve to a private IP for the actual socket. Because
  * the dispatcher is honored by undici's fetch, `baseFetch` MUST default to
- * undici's fetch. `connect` carries optional mTLS material so the mTLS path pins
- * on the SAME dispatcher. `lookup` is injectable for tests.
+ * undici's fetch. `connect` is what the connection of every request needs, and a
+ * request can bring more ({@link withConnection}): a client certificate pins on
+ * the SAME dispatcher. `lookup` is injectable for tests.
  */
 export function guardedFetch(
   baseFetch: typeof fetch = undiciFetch as unknown as typeof fetch,
@@ -325,21 +472,35 @@ export function guardedFetch(
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const startUrl = urlOf(input);
     let currentUrl = startUrl;
-    let currentInit: RequestInit = { ...(init ?? {}) };
+    const { connect: own, ...sent } = (init ?? {}) as GuardedInit;
+    let needs: GuardedConnectOptions = { ...connect, ...own };
+    let currentInit: RequestInit = sent;
+    let redirectedBy: string | undefined;
 
     const controller = new AbortController();
     const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const signal = callerSignal
-      ? AbortSignal.any([controller.signal, callerSignal])
-      : controller.signal;
-    const timer = setTimeout(
-      () => controller.abort(new Error(`fetch timed out after ${opts.timeoutMs}ms`)),
-      opts.timeoutMs,
+    const followed = callerSignal && needs.connected ? untilLetGo(callerSignal) : undefined;
+    const letGo = () => followed?.letGo();
+    const ends = followed?.signal ?? callerSignal;
+    const signal = ends ? AbortSignal.any([controller.signal, ends]) : controller.signal;
+    const time = spentTime(opts.timeoutMs, (what) =>
+      controller.abort(new Error(`${what} timed out after ${opts.timeoutMs}ms`)),
     );
-    timer.unref();
     let agent: Agent | undefined;
-    const finish = (failed = false) => {
-      clearTimeout(timer);
+    let settled: DispatchSettled | undefined;
+    let answer: Response | undefined;
+    /** Why `connected` kept the request back, which the client wraps in an error of its own. */
+    let refusal: { error: unknown } | undefined;
+    // Cut off without an answer, a request may still be at work where it went.
+    const settle = (receivedBytes = 0) => {
+      if (answer !== undefined || !signal.aborted) settled?.(answer, receivedBytes);
+      settled = undefined;
+      answer = undefined;
+    };
+    const finish = (failed = false, receivedBytes = 0) => {
+      settle(receivedBytes);
+      time.stop();
+      letGo();
       if (agent) {
         void (failed ? agent.destroy() : agent.close()).catch(() => {});
         agent = undefined;
@@ -348,28 +509,38 @@ export function guardedFetch(
     try {
       signal.throwIfAborted();
       for (let hop = 0; hop <= opts.maxRedirects; hop++) {
-        assertPublicUrl(currentUrl, opts.allowedHosts);
+        const allowedHosts = allowedHostsFrom(redirectedBy, opts.allowedHosts);
+        assertPublicUrl(currentUrl, allowedHosts);
         assertProviderMethod(currentUrl, currentInit);
         const destination = new URL(currentUrl);
-        const rawHost = destination.hostname;
-        // `URL.hostname` keeps the brackets on an IPv6 literal (e.g. "[::1]"),
-        // which dns.lookup cannot parse; strip them for the DNS check, mirroring
-        // the bracket-strip assertPublicUrl already does.
-        const host =
-          rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+        const { client, connected, ...tls } = needs;
+        if (client && destination.protocol !== "https:") {
+          throw new Error("Impersonated requests must use https");
+        }
+        const host = hostOfUrl(destination);
         // A grant admits direct queries only. Never extend it to an entire
         // hostname or a redirect target.
         const grantedQuery =
           hop === 0 &&
           currentInit.method === "POST" &&
           opts.osmQueryInterpreters?.has(destination.href) === true;
-        const allowPrivate = grantedQuery || (opts.allowedHosts?.has(host.toLowerCase()) ?? false);
+        const allowPrivate = grantedQuery || (allowedHosts?.has(host) ?? false);
         const addrs = await withinDeadline(
           resolvePublicIps(host, lookup, { allowPrivate }),
           signal,
         );
         signal.throwIfAborted();
         const pinned = addrs.map(({ address, family }) => ({ address, family }));
+
+        const ask =
+          connected &&
+          (() =>
+            askConnected(connected, signal, letGo).catch((error: unknown) => {
+              refusal = { error };
+              throw error;
+            }));
+        // Only undici's own fetch goes by the agent below. Any other may connect when it likes.
+        const dials = !client && baseFetch === (undiciFetch as unknown as typeof fetch);
 
         // Per-hop dispatcher that dials only the validated IPs. `connect.lookup`
         // receives the ORIGINAL hostname (so Host/SNI stay correct) but resolves
@@ -379,43 +550,53 @@ export function guardedFetch(
         // HTTP/1.1 only: an HTTP/2 publisher resets a stream whose window stays
         // full while a long parse blocks the event loop (DGT, FIRMS and Bison
         // Futé did, mid-body), where HTTP/1.1 leaves the bytes waiting in TCP.
-        agent = new Agent({
-          allowH2: false,
-          connect: {
+        if (!client) {
+          const connect = {
             autoSelectFamily: true,
             lookup: (
               _h: string,
               _o: unknown,
               cb: (e: Error | null, addrs: LookupAddress[]) => void,
             ) => cb(null, pinned),
-            ...(connect.cert ? { cert: connect.cert, key: connect.key, ca: connect.ca } : {}),
-          },
-        });
+            ...(tls.cert ? tls : {}),
+          };
+          agent = new Agent({
+            allowH2: false,
+            connect: ask && dials ? connectorAsking(ask, { allowH2: false, ...connect }) : connect,
+          });
+        }
 
+        settled = await reserve(opts.dispatch, destination.host, time, signal);
+        signal.throwIfAborted();
+        if (ask && !dials) (await withinDeadline(ask(), signal))();
+        const send = client ?? baseFetch;
         const res = await withinDeadline(
-          baseFetch(currentUrl, {
+          (opts.metered?.(send, connected !== undefined) ?? send)(currentUrl, {
             ...currentInit,
             redirect: "manual",
             signal,
-            dispatcher: agent,
+            ...(agent ? { dispatcher: agent } : {}),
           } as PinnedInit),
           signal,
         );
 
+        answer = res;
         if (REDIRECT_STATUSES.has(res.status)) {
           const location = res.headers.get("location");
           void res.body?.cancel().catch(() => {});
-          void agent.destroy().catch(() => {});
+          void agent?.destroy().catch(() => {});
           agent = undefined;
+          settle();
           if (grantedQuery || currentInit.redirect === "error")
             throw new Error(`redirect refused fetching ${redact(currentUrl)}`);
           if (!location) {
             throw new Error(`redirect ${res.status} without Location from ${redact(currentUrl)}`);
           }
-          const next = new URL(location, currentUrl).toString();
-          // Re-validate the hop before the next iteration checks DNS. The allowlist
-          // is passed too, so a redirect to a NON-allowed private host is still rejected.
-          assertPublicUrl(next, opts.allowedHosts);
+          const target = new URL(location, currentUrl);
+          const next = target.toString();
+          if (destination.protocol === "https:" && target.protocol === "http:") {
+            throw new Error(`redirect ${res.status} would go on unencrypted: ${redact(next)}`);
+          }
           // As fetch does: a 303 becomes a GET without the body, and so does a
           // 301 or 302 after a POST; 307/308 preserve method + body.
           const method = (currentInit.method ?? "GET").toUpperCase();
@@ -430,21 +611,27 @@ export function guardedFetch(
           }
           // A cross-origin hop must not replay credentials the outer caller
           // (e.g. makeAuthorizedFetch) injected for the ORIGINAL host onto a
-          // DIFFERENT host, nor in the clear. A key travels in any header a publisher names
-          // (`X-Api-Key`, `AccountKey`), so only content-neutral ones go on.
-          if (leavesHost(new URL(currentUrl), new URL(next))) {
+          // DIFFERENT host. A key travels in any header a publisher names
+          // (`X-Api-Key`, `AccountKey`), so only content-neutral ones go on. Nor is
+          // the client certificate shown there.
+          if (target.host !== destination.host) {
             // A body may be a credential itself (an OAuth client secret).
             if (currentInit.body !== undefined && currentInit.body !== null) {
               throw new Error(
-                `redirect ${res.status} would send the request body to another host or unencrypted: ${redact(next)}`,
+                `redirect ${res.status} would send the request body to another host: ${redact(next)}`,
               );
             }
             const kept = [...new Headers(currentInit.headers)].filter(([k]) =>
               CROSS_HOST_HEADERS.has(k),
             );
             currentInit = { ...currentInit, headers: new Headers(kept) };
+            needs = {
+              ...(client ? { client } : {}),
+              ...(connected ? { connected } : {}),
+            };
           }
           currentUrl = next;
+          redirectedBy = host;
           continue;
         }
 
@@ -453,17 +640,10 @@ export function guardedFetch(
       throw new Error(`too many redirects (>${opts.maxRedirects}) fetching ${redact(startUrl)}`);
     } catch (error) {
       finish(true);
-      throw error;
+      throw refusal ? refusal.error : error;
     }
   }) as typeof fetch;
 }
-
-/**
- * Whether a redirect leads where the request's credentials must not follow:
- * to another host, or from HTTPS to the same host unencrypted.
- */
-const leavesHost = (from: URL, to: URL): boolean =>
-  to.host !== from.host || (from.protocol === "https:" && to.protocol !== "https:");
 
 /**
  * Parses a comma-separated hostname list into a lowercased Set, or undefined
@@ -498,21 +678,24 @@ export function maxFeedBytes(env: NodeJS.ProcessEnv = process.env): number {
   return envInt(env, "OPENCONDITIONS_MAX_FEED_BYTES", DEFAULT_MAX_FEED_BYTES);
 }
 
-/** Reads the guard caps from the environment (defaults ~512 MB / 60 s / 5 hops). */
-export function guardOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): FetchGuardOptions {
+/** Undefined on standalone installs. An empty grant must never select a public default. */
+export function managedInterpreters(env: NodeJS.ProcessEnv): string[] | undefined {
   // Only the two built-in aliases can receive the direct POST exception.
   const engine = env["OPENMAPX_OSM_QUERY_ENGINE"];
+  if (engine === undefined) return undefined;
   const overpass = "http://openmapx-overpass:80";
   const regol = "http://openmapx-regol-server:8080";
   const primary = engine === "overpass" ? overpass : engine === "regol-server" ? regol : undefined;
-  const list = env["OVERPASS_URLS"]?.trim();
-  const bases = list ? list.split(",").map((base) => base.trim()) : [env["OVERPASS_URL"] ?? ""];
-  const interpreters = new Set<string>();
-  if (primary && bases[0] === primary) {
-    for (const base of bases)
-      if (base === overpass || base === regol)
-        interpreters.add(new URL("/api/interpreter", base).href);
-  }
+  const bases = env["OVERPASS_URLS"]?.split(",").map((base) => base.trim()) ?? [];
+  if (!primary || bases[0] !== primary || new Set(bases).size !== bases.length) return [];
+  return bases.every((base) => base === overpass || base === regol) ? bases : [];
+}
+
+/** Reads the guard caps from the environment (defaults ~512 MB / 60 s / 5 hops). */
+export function guardOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): FetchGuardOptions {
+  const interpreters = new Set(
+    managedInterpreters(env)?.map((base) => new URL("/api/interpreter", base).href),
+  );
   return {
     ...(interpreters.size ? { osmQueryInterpreters: interpreters } : {}),
     maxBytes: maxFeedBytes(env),

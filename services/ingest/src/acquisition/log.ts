@@ -1,4 +1,13 @@
+import type { FeedBlock } from "@openconditions/core/server";
 import type { AcquisitionPlan, FeedState } from "./plan.js";
+
+const STANDING_STILL: Readonly<Record<FeedBlock, string>> = {
+  paused: "paused",
+  withdrawn: "their importer was withdrawn by its publisher",
+  recovering: "the instance was restored and is held until it is resumed",
+  unused: "what is selected of them serves nothing they are collected for",
+  received: "a peer speaks for them here",
+};
 
 const names = (ids: readonly string[]) => ids.join(", ");
 
@@ -13,7 +22,7 @@ export function logAcquisition(
   };
   say("polling", ids(plan.bulk));
   say("reading on demand from", ids(plan.onDemand));
-  if (plan.role === "primary") say("leaving to the feeds process", ids(plan.delegated));
+  if (plan.role === "primary") say("leaving to the heavy process", ids(plan.delegated));
   const selected = (state: FeedState) =>
     [...plan.decisions.values()]
       .filter((d) => d.state === state && d.requested && (plan.role === "primary" || d.delegated))
@@ -21,11 +30,21 @@ export function logAcquisition(
   if (plan.bulk.length === 0 && plan.onDemand.length === 0) {
     log.warn("[ingest] no feed is approved for this process: it asks no publisher for data");
   }
-  const pending = selected("review_required");
+  const held = selected("review_required").filter((id) => plan.decisions.get(id)?.held);
+  if (held.length > 0) {
+    log.warn(
+      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with instance preview --retained <feed id>`,
+    );
+  }
+  const pending = selected("review_required").filter((id) => !held.includes(id));
   if (pending.length > 0) {
     log.warn(
-      `[ingest] ${names(pending)}: selected but not approved. Run feed-review for the current terms and the value to configure`,
+      `[ingest] ${names(pending)}: selected but not approved. Read the current terms with instance preview --approve <feed id>`,
     );
+  }
+  for (const [state, why] of Object.entries(STANDING_STILL)) {
+    const still = selected(state as FeedBlock);
+    if (still.length > 0) log.warn(`[ingest] ${names(still)}: approved, and not polled: ${why}`);
   }
   const disabled = selected("disabled");
   if (disabled.length > 0) {

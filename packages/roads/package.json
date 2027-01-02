@@ -13,6 +13,21 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./descriptor": {
+      "types": "./dist/descriptor.d.ts",
+      "import": "./dist/descriptor.js",
+      "require": "./dist/descriptor.cjs"
+    },
+    "./resolvers": {
+      "types": "./dist/resolvers.d.ts",
+      "import": "./dist/resolvers.js",
+      "require": "./dist/resolvers.cjs"
+    },
+    "./test/readers": {
+      "types": "./dist/readers.d.ts",
+      "import": "./dist/readers.js",
+      "require": "./dist/readers.cjs"
     }
   },
   "main": "./dist/index.cjs",
@@ -25,7 +40,6 @@
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "bind:inspect": "tsx scripts/bind-inspect.ts",
     "bind:spine": "tsx scripts/bind-corpus-spine.ts"
   },
   "dependencies": {
@@ -35,6 +49,7 @@
     "@openconditions/model": "workspace:*",
     "@openconditions/model-roads": "workspace:*",
     "@openconditions/openlr": "workspace:*",
+    "@openconditions/road-network": "workspace:*",
     "saxes": "^6.0.0",
     "zod": "^4.6.7"
   },

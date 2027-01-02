@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testFeed } from "../../__tests__/helpers/catalog.js";
+import { readCompiled } from "../../__tests__/helpers/importers.js";
 import { resolveMobilithekReference } from "../mobilithek-reference.js";
 import { clearReferenceCaches, loadReference } from "../reference.js";
 
 const SITES = readFileSync(
   new URL(
-    "../../../../../packages/roads/src/__tests__/fixtures/ndw-flow/measurement_site_table.xml",
+    "../../../../../packages/roads/src/__tests__/fixtures/autobahn-bab/verortung.xml",
     import.meta.url,
   ),
 );
@@ -104,15 +105,15 @@ describe("loadReference — a Mobilithek reference endpoint", () => {
     const feed = testFeed({
       id: "de-by-autobahn-flow",
       product: "flow",
-      format: "datex2-measured",
+      format: "datex2-elaborated",
       endpoints: {
         main: { url: "https://example.test/measured.xml", cadenceSec: 60 },
-        sites: { reference: REFERENCE, decoder: "datex2-sites", cadenceSec: 21600 },
+        sites: { reference: REFERENCE, decoder: "datex2-locations", cadenceSec: 21600 },
       },
     });
 
     const sites = await loadReference(feed, "sites", fetchFn as never, Date.now);
-    expect((sites as Map<string, unknown>).size).toBeGreaterThan(0);
+    expect(readCompiled<Map<string, unknown>>(sites!).size).toBeGreaterThan(0);
     expect(fetchFn.mock.calls.map(([url]) => String(url))).toEqual([METADATA_URL, latest]);
     // Fetched without explicit headers: the endpoint declares none.
     expect(fetchFn.mock.calls[1]?.[1]).toBeUndefined();

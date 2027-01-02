@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { isRecord, normaliseTariff, OcpiDecodeError, type OcpiTariff } from "@openconditions/ocpi";
 import { instantIn } from "../site.js";
 import { tariffUnreadValues, unreadableTariff } from "../tariff.js";
@@ -67,19 +67,6 @@ function windowOf(
   };
 }
 
-/** Whether a body is the export: its first line names every column. */
-const isExport = (body: Buffer) => {
-  const line = body.indexOf("\n");
-  const names = body.toString("utf8", 0, line < 0 ? body.length : line).split(",");
-  const header = names.map((name) =>
-    name
-      .replace(/^\uFEFF/, "")
-      .replaceAll('"', "")
-      .trim(),
-  );
-  return TARIFF_COLUMNS.every((column) => header.includes(column));
-};
-
 function json(value: string | undefined): unknown {
   try {
     return JSON.parse(value ?? "");
@@ -116,19 +103,18 @@ function versionsInForce(
   const versions = new Map<string, TariffVersion>();
   const undecided = new Set<string>();
   for (const body of bodies) {
-    // An error page read as an empty export would withdraw every price.
-    if (!isExport(body)) throw new Error("the tariffs are not QualiCharge's export");
-    readDelimited(body, { delimiter: ",", columns: TARIFF_COLUMNS }, (row) => {
+    const table = { delimiter: ",", columns: TARIFF_COLUMNS, requiredColumns: TARIFF_COLUMNS };
+    readDelimited(body, table, (row) => {
       const raw = json(row["raw"]);
       const id = isRecord(raw) ? text(raw["id"]) : undefined;
       if (!isRecord(raw) || id === undefined) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         return;
       }
       const key = tariffKey(raw, id);
       const { start, end } = windowOf(row, raw);
       if (start === null) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         undecided.add(key);
         return;
       }
@@ -184,7 +170,7 @@ export function irveTariffs(
   const byPdc = new Map<string, OcpiTariff[]>();
   for (const [key, version] of versionsInForce(feedId, bodies, now)) {
     if (version.end === null) {
-      recordSkipped(feedId, "malformed");
+      countSkipped(feedId, "malformed");
       continue;
     }
     if (version.end !== undefined && ms(version.end) <= now) continue;
@@ -201,11 +187,11 @@ export function irveTariffs(
       });
     } catch (error) {
       if (!(error instanceof OcpiDecodeError)) throw error;
-      recordSkipped(feedId, error.reason);
+      countSkipped(feedId, error.reason);
       continue;
     }
     if (!Array.isArray(pdcs) || unreadableTariff(tariff)) {
-      recordSkipped(feedId, "malformed");
+      countSkipped(feedId, "malformed");
       continue;
     }
     recordSkipped(feedId, "unknown_value", tariffUnreadValues(tariff));

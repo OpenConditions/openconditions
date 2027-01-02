@@ -11,15 +11,14 @@
  *
  * What the instance can do is advertised from the running build, never
  * configured, so a peer acting on it is never misled: the schema versions of
- * its registry, the wire format it serves, the delivery modes and filter keys
- * its subscriptions accept. The operator configures only the convergence bound it promises.
+ * its registry, the wire format it serves and the filter keys its outbox
+ * accepts.
  */
 import { isInstanceId } from "@openconditions/model";
 import { FEDERATION_PROTOCOL_VERSION } from "./capabilities.js";
 import { isHttpUrl } from "./http-url.js";
 import type { KeyEndorsement, PublicInstanceKey } from "./keys.js";
 import { RECORD_FILTER_KEYS } from "./record-filter.js";
-import { DELIVERY_MODES } from "./subscriptions.js";
 
 export interface ActorCoverage {
   iso3166?: string[];
@@ -40,15 +39,9 @@ export interface ActorCapabilities {
   schemaVersions: string[];
   /** The media types its documents are served in: {@link FEDERATION_JSON}. */
   wireFormats: string[];
-  /** The delivery modes its subscriptions accept. */
-  deliveryModes: string[];
-  /** The filter keys its subscriptions and journal reads accept. */
-  subscriptionFilters: string[];
-  convergenceBound: number;
+  /** The filter keys its outbox accepts. */
+  outboxFilters: string[];
 }
-
-/** The capabilities an operator configures; the rest come from the build. */
-export type ConfiguredCapabilities = Pick<ActorCapabilities, "convergenceBound">;
 
 export interface ActorConfig {
   instanceId: string;
@@ -60,7 +53,6 @@ export interface ActorConfig {
   license: string;
   policyDocument?: string;
   trustTier: 0 | 1 | 2;
-  capabilities: ConfiguredCapabilities;
   /** publicKeyMultibase values of Tier-2 governance anchor keys. */
   trustAnchors?: string[];
 }
@@ -76,8 +68,8 @@ export interface ActorPublicKey {
 }
 
 export interface ActorDocument {
-  /** Older 0.3 documents omit the instance id. It never replaces a pin. */
-  instanceId?: string;
+  /** A name only: it never replaces a pin. */
+  instanceId: string;
   id: string;
   type: ["Service", "MobilityCommonsInstance"];
   operator: string;
@@ -85,10 +77,8 @@ export interface ActorDocument {
   transparencyReportUrl?: string;
   publicKey: ActorPublicKey[];
   outbox: string;
-  inbox: string;
-  subscriptions: string;
-  backfill: string;
-  stream: string;
+  /** Under it: products, grants, checks, controls, current and events. */
+  pull: string;
   coverage: ActorCoverage;
   capabilities: ActorCapabilities;
   license: string;
@@ -99,29 +89,21 @@ export interface ActorDocument {
 
 /**
  * Media type of every federation document: the actor and peers documents and
- * the outbox, backfill and pushed pages. They are plain JSON, not
- * ActivityStreams, although some field names are borrowed from it.
+ * the pages of the outbox. They are plain JSON, not ActivityStreams, although
+ * some field names are borrowed from it.
  */
 export const FEDERATION_JSON = "application/json";
 
 export const ACTOR_WELL_KNOWN_PATH = "/.well-known/openconditions/actor.json";
 export const PEERS_WELL_KNOWN_PATH = "/.well-known/openconditions/peers.json";
 
-/**
- * The capabilities an instance advertises: the configured ones, and what the
- * running build does, with the schema versions its registry runs.
- */
-export function actorCapabilities(
-  configured: ConfiguredCapabilities,
-  schemaVersions: readonly string[],
-): ActorCapabilities {
+/** What the running build does, with the schema versions its registry runs. */
+export function actorCapabilities(schemaVersions: readonly string[]): ActorCapabilities {
   return {
-    convergenceBound: configured.convergenceBound,
     protocolVersion: FEDERATION_PROTOCOL_VERSION,
     schemaVersions: [...schemaVersions],
     wireFormats: [FEDERATION_JSON],
-    deliveryModes: [...DELIVERY_MODES],
-    subscriptionFilters: [...RECORD_FILTER_KEYS],
+    outboxFilters: [...RECORD_FILTER_KEYS],
   };
 }
 
@@ -155,12 +137,9 @@ export function buildActorDocument(
       ...(key.endorsement === undefined ? {} : { endorsement: key.endorsement }),
     })),
     outbox: `${base}/peer/outbox`,
-    inbox: `${base}/peer/inbox`,
-    subscriptions: `${base}/peer/subscriptions`,
-    backfill: `${base}/peer/backfill`,
-    stream: `${base}/peer/stream`,
+    pull: `${base}/peer`,
     coverage: cfg.coverage,
-    capabilities: actorCapabilities(cfg.capabilities, schemaVersions),
+    capabilities: actorCapabilities(schemaVersions),
     license: cfg.license,
     trustTier: cfg.trustTier,
     trustAnchor: cfg.trustAnchors ?? [],
@@ -241,50 +220,8 @@ export function parseActorConfig(source: string | unknown): ActorConfig {
     fail("coverage.bbox", "must be [west, south, east, north] finite numbers");
   }
 
-  const capabilities = cfg["capabilities"];
-  if (capabilities === null || typeof capabilities !== "object" || Array.isArray(capabilities)) {
-    fail("capabilities", "must be an object");
-  }
-  const caps = capabilities as Record<string, unknown>;
-  // Accept an existing matching declaration, but never let it expand the build's offer.
-  if (
-    caps["protocolVersion"] !== undefined &&
-    caps["protocolVersion"] !== FEDERATION_PROTOCOL_VERSION
-  ) {
-    fail("capabilities.protocolVersion", `this build supports only ${FEDERATION_PROTOCOL_VERSION}`);
-  }
-  const versions = caps["protocolVersions"];
-  if (
-    versions !== undefined &&
-    (!isStringArray(versions) || versions.some((v) => v !== FEDERATION_PROTOCOL_VERSION))
-  ) {
-    fail(
-      "capabilities.protocolVersions",
-      `this build supports only ${FEDERATION_PROTOCOL_VERSION}`,
-    );
-  }
-  if (caps["schemaVersions"] !== undefined) {
-    fail("capabilities.schemaVersions", "is advertised from the registry, not configured");
-  }
-  for (const field of ["wireFormats", "deliveryModes", "subscriptionFilters"] as const) {
-    if (caps[field] !== undefined) {
-      fail(`capabilities.${field}`, "is advertised from the build, not configured");
-    }
-  }
-  if (caps["maxEventRate"] !== undefined) {
-    fail(
-      "capabilities.maxEventRate",
-      "is gone: a peer's rate is the budget of the tier its receiver pinned it at",
-    );
-  }
-  if (caps["mtlsRequired"] !== undefined) {
-    fail(
-      "capabilities.mtlsRequired",
-      "is gone: whether a peer must use mutual TLS is the receiving operator's per-peer setting",
-    );
-  }
-  if (typeof caps["convergenceBound"] !== "number" || !Number.isFinite(caps["convergenceBound"])) {
-    fail("capabilities.convergenceBound", "must be a finite number");
+  if (cfg["capabilities"] !== undefined) {
+    fail("capabilities", "are what the build does, not configured");
   }
 
   for (const field of ["transparencyReportUrl", "policyDocument"] as const) {
@@ -299,6 +236,5 @@ export function parseActorConfig(source: string | unknown): ActorConfig {
   return {
     ...(cfg as unknown as ActorConfig),
     baseUrl: base.href.replace(/\/+$/, ""),
-    capabilities: { convergenceBound: caps["convergenceBound"] },
   };
 }

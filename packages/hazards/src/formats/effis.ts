@@ -3,10 +3,11 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-  recordSkipped,
-} from "@openconditions/ingest-framework";
+  readList,
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 
@@ -63,10 +64,7 @@ function featuresOf(body: Buffer): unknown[] {
     const reason = end < 0 ? undefined : raw.slice(start + 1, end).trim();
     throw new Error(`EFFIS answered an OGC exception${reason ? `: ${reason}` : ""}`);
   }
-  const root: unknown = JSON.parse(raw);
-  const features = isRecord(root) ? root["features"] : undefined;
-  if (!Array.isArray(features)) throw new Error("EFFIS answered no feature collection");
-  return features;
+  return readList(body, "the EFFIS answer", "features");
 }
 
 /**
@@ -81,7 +79,7 @@ function featuresOf(body: Buffer): unknown[] {
  * or readable polygon as `malformed`. An OGC ExceptionReport fails the parse.
  */
 export function parseEffis(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -96,12 +94,13 @@ export function parseEffis(
       const id = isRecord(p) ? given(p["id"]) : undefined;
       const geometry = isRecord(feature) ? polygonalGeometry(feature["geometry"]) : null;
       const firedAt = isRecord(p) ? utcTime(p["FIREDATE"]) : undefined;
+      const stored = id === undefined ? undefined : situationId(feed, id);
       if (isRecord(feature) && feature["geometry"] == null) {
-        recordSkipped(feed.id, "no_geometry");
+        recordUnread(feed.id, "no_geometry", stored);
         continue;
       }
       if (!isRecord(p) || id === undefined || geometry === null || firedAt === undefined) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", stored);
         continue;
       }
       if (seen.has(id)) {

@@ -6,8 +6,9 @@ import {
   regionFileSchema,
 } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { PARKING_PRODUCTS, parkingDomain } from "../domain.js";
+import { PARKING_PRODUCTS, parkingDomain } from "../descriptor.js";
 import { parkingFeedShape } from "../feed-schema.js";
+import { parkingReaders } from "./helpers/readers.js";
 
 const NOW = new Date("2026-10-05T12:00:00Z");
 
@@ -46,8 +47,7 @@ test("parkingDomain registers every format with produces", () => {
   expect(parkingDomain.products).toEqual(["parking"]);
   expect(PARKING_PRODUCTS).toEqual(["parking"]);
   expect(parkingDomain.feedShape).toBe(parkingFeedShape);
-  expect(parkingDomain.resolvers).toEqual([]);
-  expect(Object.keys(parkingDomain.formats).sort()).toEqual([
+  expect(Object.keys(parkingDomain.slots).sort()).toEqual([
     "csv",
     "datex2",
     "datex2-light",
@@ -75,16 +75,16 @@ test("parkingDomain registers every format with produces", () => {
     "parkapi-v3": {
       main: { required: true },
       sources: { required: true },
-      spots: { required: false },
+      spots: { required: false, live: true },
     },
     "vegvesen-parkreg": { main: { required: true }, inventory: { required: true } },
     rdw: { specs: { required: true }, areas: { required: true } },
   };
-  for (const [code, format] of Object.entries(parkingDomain.formats)) {
+  for (const [code, format] of Object.entries(parkingDomain.slots)) {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");
     expect(format.products).toEqual(["parking"]);
-    expect(format.endpoints).toEqual(roles[code] ?? { main: { required: true } });
+    expect(format.roles).toEqual(roles[code] ?? { main: { required: true } });
     expect(format.produces).toEqual({
       kinds: ["parking_site", "parking_rate"],
       properties: [
@@ -131,12 +131,12 @@ test("a layout feed without a parking mapping is a lint issue", () => {
 
 test("a format without a payload parses to nothing", () => {
   const ctx = { fetchedAt: "2026-10-05T06:00:00Z", cadenceSec: 300, reference: {} };
-  for (const format of Object.values(parkingDomain.formats)) {
-    if (format.id === "vegvesen-parkreg") {
-      expect(() => format.parse({} as never, {}, ctx)).toThrow(/qualified/);
+  for (const [id, format] of Object.entries(parkingReaders)) {
+    if (id === "vegvesen-parkreg") {
+      expect(() => format.parse({} as never, {}, ctx)).toThrow(/main collection/);
       continue;
     }
-    if (format.id === "taipei") {
+    if (id === "taipei") {
       expect(() => format.parse({} as never, {}, ctx)).toThrow(/requires one sites/);
       continue;
     }

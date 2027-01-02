@@ -21,10 +21,10 @@
     "environment": {
       "PORT": "4300",
       "HOST": "0.0.0.0",
-      "OPENCONDITIONS_FEDERATION_REGISTRY_CACHE": "/data/registry",
-      "TMPDIR": "/data"
+      "OPENCONDITIONS_FEDERATION_REGISTRY_CACHE": "/data/registry"
     },
     "memory": "512m",
+    "capDrop": ["ALL"],
     "restart": "unless-stopped",
     "dependsOn": [
       {
@@ -112,21 +112,21 @@
       "OPENCONDITIONS_DB_WRITE_BATCH_SIZE": {
         "type": "string",
         "title": "Database write batch",
-        "description": "Rows one bulk statement storing records sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement. Any other value stops the start. Empty: 1000.",
+        "description": "Rows one bulk statement of an erasure sends at most, from 1 to 1000. A smaller batch lowers the memory PostgreSQL needs for one statement. Any other value stops the start. Empty: 1000.",
         "default": "",
         "x-openmapx-secret": false
       },
       "OPENCONDITIONS_FEDERATION_ACTOR": {
         "type": "string",
         "title": "Actor config",
-        "description": "Required when enabled. This instance's actor config as inline JSON or a path to a JSON file: instanceId, baseUrl (the public origin peers reach the service at), operator, jurisdiction, coverage, licence, trust tier and capabilities.",
+        "description": "Required when enabled. This instance's actor config as inline JSON or a path to a JSON file: instanceId, baseUrl (the public origin peers reach the service at), operator, jurisdiction, coverage, licence and trust tier.",
         "default": "",
         "x-openmapx-secret": false
       },
       "OPENCONDITIONS_FEDERATION_PEERS": {
         "type": "string",
         "title": "Peers config",
-        "description": "The pinned peers as an inline JSON array or a path to a JSON file: each with instanceId, actorUrl, trustTier and pinnedKeys, and optionally subscribe (what to receive by push) and pull (what to read of its outbox with this instance's own cursor). Empty: no peers.",
+        "description": "The pinned peers as an inline JSON array or a path to a JSON file: each with instanceId, actorUrl, trustTier and pinnedKeys, and optionally receive (what this instance reads of it) and offer (what it may have of this instance). Empty: no peers.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -154,7 +154,7 @@
       "OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER": {
         "type": "string",
         "title": "Client certificate header",
-        "description": "For peers that require mutual TLS behind a TLS-terminating proxy: the request header the proxy puts a verified client certificate's SHA-256 fingerprint in. The proxy must set it itself and be the only way to the service. Empty: the service reads client certificates off its own TLS connections.",
+        "description": "For peers that require mutual TLS behind a TLS-terminating proxy: the request header the proxy puts a verified client certificate's SHA-256 fingerprint in. The proxy must set it itself, and the service starts only with its address among the trusted proxies. Empty: the service reads client certificates off its own TLS connections.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -174,14 +174,14 @@
       "OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES": {
         "type": "string",
         "title": "Trusted proxies",
-        "description": "The comma-separated addresses or subnets (10.0.0.2, 172.18.0.0/16) of the reverse proxies in front of the service. The client certificate header is taken only from them, and so is X-Forwarded-For, the client address anonymous outbox reads are rate limited by. Empty: the client certificate header from any connection, so the proxy must be the only way to the service, and every anonymous reader behind a proxy metered as the proxy's address.",
+        "description": "The comma-separated addresses or subnets (10.0.0.2, 172.18.0.0/16) of the reverse proxies in front of the service. The client certificate header is taken only from them, and so is X-Forwarded-For, the client address anonymous outbox reads are rate limited by. Required with the client certificate header. A list that covers every address is refused. Empty: no proxy is believed, and every anonymous reader behind one is metered as the proxy's address.",
         "default": "",
         "x-openmapx-secret": false
       },
       "OPENCONDITIONS_FETCH_TIMEOUT_MS": {
         "type": "string",
         "title": "Peer request timeout (ms)",
-        "description": "How long a request to a peer (its actor document, outbox, subscriptions or inbox) may take before it is abandoned. Empty: 60000.",
+        "description": "How long a request to a peer may take before it is abandoned. Empty: 60000.",
         "default": "",
         "x-openmapx-secret": false
       },

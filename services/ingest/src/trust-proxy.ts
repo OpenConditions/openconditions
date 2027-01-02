@@ -1,25 +1,22 @@
 import proxyaddr from "@fastify/proxy-addr";
 import { isTrustedProxy, parseProxyList } from "@openconditions/core/server";
 
-const DEFAULT_TRUSTED_PROXY_RANGES = ["loopback", "linklocal", "uniquelocal"];
-
 /**
- * Trust one reverse proxy only, and only when its peer address belongs to an
- * explicitly configured range. This keeps client-supplied X-Forwarded-For
- * entries beyond the OpenMapX proxy from influencing Fastify's `request.ip`.
+ * Whose `X-Forwarded-For` Fastify takes for `request.ip`: nobody's unless
+ * `ranges` names the reverse proxy that connects, since any client can send the
+ * header and would choose the address it is limited by.
  *
  * `chain` names the proxies in front of that one, and nothing else is ever
- * trusted beyond the first hop: neither `ranges` nor its private defaults,
- * which would let a client on a private network choose its own address.
+ * trusted beyond the first hop, `ranges` included.
  */
 export function createTrustProxy(ranges: string | undefined, chain?: string) {
-  const configuredRanges = (ranges ?? DEFAULT_TRUSTED_PROXY_RANGES.join(","))
+  const configuredRanges = (ranges ?? "")
     .split(",")
     .map((range) => range.trim())
     .filter(Boolean);
   const isTrustedAddress = proxyaddr.compile(configuredRanges);
 
-  const chainProxies = parseProxyList("TRUST_PROXY_CHAIN_CIDRS", chain, { refuseEverything: true });
+  const chainProxies = parseProxyList("TRUST_PROXY_CHAIN_CIDRS", chain);
 
   return (address: string, hop: number): boolean =>
     hop === 0

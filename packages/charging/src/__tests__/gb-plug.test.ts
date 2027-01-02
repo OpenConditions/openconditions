@@ -2,13 +2,13 @@ import {
   __resetSkips,
   drainSkipped,
   fetchEndpoint,
-  hasCredentials,
+  missingCredentials,
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { connectorsOf, evsesOf, siteFor } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FEED = "gb-plug-charging";
@@ -22,7 +22,7 @@ const siteOf = siteFor(FEED);
 const siteId = (id: string) => `oc:feature:${FEED}:${id}`;
 
 function parse(): ParseOutput {
-  const out = chargingDomain.formats["ocpi"]!.parse(
+  const out = chargingReaders["ocpi"]!.parse(
     catalogFeed(FEED),
     { main: [fixture("gb-plug-locations.json")], tariffs: [fixture("gb-plug-tariffs.json")] },
     parseContext("2026-12-30T14:21:36Z"),
@@ -91,9 +91,9 @@ describe("gb-plug-charging", () => {
 
   test("the key goes with every page, and only the next page's link is followed", async () => {
     const feed = catalogFeed(FEED);
-    const env = { GB_PLUG_CHARGING_API_KEY: "test-key" };
-    expect(hasCredentials(feed, {})).toBe(false);
-    expect(hasCredentials(feed, env)).toBe(true);
+    const credentials = { "gb-plug-charging.api_key": "test-key" };
+    expect(missingCredentials(feed, {})).toEqual(["gb-plug-charging.api_key"]);
+    expect(missingCredentials(feed, credentials)).toEqual([]);
 
     const { data, ...envelope } = JSON.parse(
       fixture("gb-plug-locations.json").toString("utf8"),
@@ -115,7 +115,7 @@ describe("gb-plug-charging", () => {
           },
         });
       },
-      { env },
+      { credentials },
     );
     expect(asked).toEqual([
       [url, "Token test-key"],

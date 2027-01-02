@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
-import { parseEvents } from "../parse.js";
 import { durationBetween } from "../schedule.js";
 import { localAccessExceptionOf } from "../situation/local-access.js";
 import { resolveAlertC, tmcTables } from "../tmc/index.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 describe("German closure windows", () => {
   const warning = (description: string, startTimestamp?: string) =>
     parseAutobahn(
-      {
+      JSON.stringify({
         warning: [
           { identifier: "1", coordinate: { lat: 52, long: 7 }, description, startTimestamp },
         ],
-      },
+      }),
       { id: "de-test-events", country: "DE", attribution: "test", license: "CC0-1.0" },
     )[0]!;
 
@@ -83,7 +83,5 @@ describe("Alert-C edition checks", () => {
 });
 
 it.each(["autobahn", "open511"])("refuses a null %s poll explicitly", (format) => {
-  expect(() => parseEvents(roadFeed({ format }), [Buffer.from("null")])).toThrow(
-    "null JSON document",
-  );
+  expect(() => parseEvents(roadFeed({ format }), [Buffer.from("null")])).toThrow(/answer/);
 });

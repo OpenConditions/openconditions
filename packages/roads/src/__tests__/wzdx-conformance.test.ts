@@ -91,7 +91,8 @@ beforeEach(() => __resetSkips());
 /** An error as `<path> <message>`, without Ajv's parameters. */
 const brief = (error: string) => error.replace(/ \{.*\}$/, "");
 
-const parse = (feed: unknown) => parseWzdx(feed as object, SRC);
+const parse = (feed: unknown) =>
+  parseWzdx(typeof feed === "string" ? feed : JSON.stringify(feed), SRC);
 const draftsOf = (events: readonly RoadEvent[]) => situationDrafts(events, { source: SRC });
 
 describe("WZDx fixtures against the schema of the version they declare", () => {
@@ -690,15 +691,16 @@ const COVERAGE: Record<string, Coverage> = {
           // put on one carriageway without knowing the ring.
           "inner-loop": { value: "unknown", basis: "text", loop: "inner" },
           "outer-loop": { value: "unknown", basis: "text", loop: "outer" },
-          unknown: { value: "unknown" },
+          unknown: null,
           // No signed direction: the geometry's order is the direction of travel.
           undefined: { value: "positive", basis: "geometry" },
-        } as Record<string, Json>,
+        } as Record<string, Json | null>,
         (value, meant) => {
           const read_ = readWorkZone(_version, { core: { direction: value } });
           const direction = (read_?.draft["location"] as Json | undefined)?.["direction"] as
             | Json
             | undefined;
+          if (meant === null) return read_ !== undefined && direction === undefined;
           return (
             matches(direction, meant) &&
             (meant["compass"] ?? null) === (direction?.["compass"] ?? null)
@@ -1035,7 +1037,7 @@ const COVERAGE: Record<string, Coverage> = {
       const info = (feed["feed_info"] ?? feed["road_event_feed_info"]) as Json;
       info["license"] = license;
       expect(feedValidators[version](feed)).toEqual([]);
-      const events = parseWzdx(feed, source);
+      const events = parseWzdx(JSON.stringify(feed), source);
       const attribution = { provider: source.attribution, license: source.license };
       expect(events).toMatchObject([
         { origin: { attribution: { ...attribution, url: source.licenseUrl } } },
@@ -1193,15 +1195,16 @@ describe("parseWzdx — skipped records and unread values, by reason", () => {
     });
   });
 
-  it("counts every feature of a feed in a version it does not read", () => {
+  it("refuses a feed in a version it does not read", () => {
     const features = [feature(core()), feature(core(), LINE, "g")];
     for (const header of [
       { road_event_feed_info: { version: "2.0" } },
       { road_event_feed_info: { version: "1.0" } },
       { feed_info: { version: "5.0" } },
     ]) {
-      expect(parse({ type: "FeatureCollection", ...header, features })).toEqual([]);
-      expect(drainSkipped(SRC.id)).toEqual({ unsupported_version: 2 });
+      expect(() => parse({ type: "FeatureCollection", ...header, features })).toThrow(
+        /WZDx version \d\.0 is not read/,
+      );
     }
   });
 

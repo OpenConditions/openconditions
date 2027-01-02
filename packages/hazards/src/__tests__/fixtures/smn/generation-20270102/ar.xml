@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="https://ssl.smn.gob.ar/CAP/estilo_ar.xsl"?>
+
+<rss xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">
+
+<channel>
+
+<title>Ultimos Avisos publicados por el Servicio Meteorologico Nacional (SMN) de Argentina</title>
+
+<link>https://ssl.smn.gob.ar/CAP/AR.php</link>
+
+<description>Ultimos Avisos publicados por el Servicio Meteorologico Nacional (SMN) de Argentina</description>
+
+<dc:publisher>Servicio Meteorologico Nacional (SMN) de Argentina</dc:publisher>
+
+<language>es</language>
+
+<copyright>Copyright 2025 SMN | Derechos de autor, Servicio Meteorologico Nacional (SMN). Licencia CC BY 4.0.</copyright>
+
+<atom:link href="https://ssl.smn.gob.ar/CAP/AR.php" rel="self" type="application/rss+xml"/>
+
+<pubDate>Sat, 02 Jan 2027 02:00:24 GMT</pubDate>
+
+<lastBuildDate>Sat, 02 Jan 2027 02:00:24 GMT</lastBuildDate>
+
+
+<item>
+
+
+<title>TORMENTAS FUERTES CON LLUVIAS INTENSAS Y OCASIONAL CAIDA DE GRANIZO</title>
+
+<link>https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2027_01_02_0127_cap_es.xml</link>
+
+
+<description>Afectando parcialmente los siguientes Partidos y Departamentos: MENDOZA: San Rafael.</description>
+
+<guid>https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2027_01_02_0127_cap_es.xml</guid>
+
+<pubDate></pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>TORMENTAS FUERTES CON LLUVIAS INTENSAS Y OCASIONAL CAIDA DE GRANIZO</title>
+
+<link>https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2027_01_02_0044_cap_es.xml</link>
+
+
+<description>Afectando parcialmente los siguientes Partidos y Departamentos: MENDOZA: Malargue.LA PAMPA: Chical Co - Puelen.</description>
+
+<guid>https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2027_01_02_0044_cap_es.xml</guid>
+
+<pubDate></pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>Tormentas</title>
+
+<link>https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_20270101205102_Tormenta_Patagonia_alertas_alertas_22.xml</link>
+
+
+<description>El área será afectada por tormentas de variada intensidad, algunas fuertes. Estas podrían estar acompañadas por abundantes precipitaciones en cortos períodos, ocasional caída de granizo, ráfagas intensas que pueden superar los 70 km/h y actividad eléctrica frecuente. Se esperan valores de precipitación acumulada entre 30 y 60 mm, que pueden ser superados en forma puntual.</description>
+
+<guid>https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_20270101205102_Tormenta_Patagonia_alertas_alertas_22.xml</guid>
+
+<pubDate>Sat, 02 Jan 2027 02:00:02 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>Tormentas</title>
+
+<link>https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_20270101205102_Tormenta_Patagonia_alertas_alertas_21.xml</link>
+
+
+<description>El área será afectada por tormentas de variada intensidad, algunas fuertes. Estas podrían estar acompañadas por abundantes precipitaciones en cortos períodos, ocasional caída de granizo, ráfagas intensas que pueden superar los 70 km/h y actividad eléctrica frecuente. Se esperan valores de precipitación acumulada entre 30 y 60 mm, que pueden ser superados en forma puntual.</description>
+
+<guid>https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_20270101205102_Tormenta_Patagonia_alertas_alertas_21.xml</guid>
+
+<pubDate>Sat, 02 Jan 2027 02:00:02 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>Tormentas</title>
+
+<link>https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_20270101205102_Tormenta_Patagonia_alertas_alertas_19.xml</link>
+
+
+<description>El área será afectada por tormentas de variada intensidad, algunas fuertes. Estas podrían estar acompañadas por abundantes precipitaciones en cortos períodos, ocasional caída de granizo, ráfagas intensas que pueden superar los 70 km/h y actividad eléctrica frecuente. Se esperan valores de precipitación acumulada entre 30 y 60 mm, que pueden ser superados en forma puntual.</description>
+
+<guid>https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_20270101205102_Tormenta_Patagonia_alertas_alertas_19.xml</guid>
+
+<pubDate>Sat, 02 Jan 2027 02:00:02 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>ALERTA AMARILLA por Temperaturas Extremas Calor</title>
+
+<link>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87774_cap_es.xml</link>
+
+
+<description>El Servicio Meteorologico Nacional ha emitido una ALERTA AMARILLA para la Ciudad de Maquinchao y alrededores&gt;</description>
+
+<guid>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87774_cap_es.xml</guid>
+
+<pubDate>Fri, 01 Jan 2027 21:38:11 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>ALERTA AMARILLA por Temperaturas Extremas Calor</title>
+
+<link>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87803_cap_es.xml</link>
+
+
+<description>El Servicio Meteorologico Nacional ha emitido una ALERTA AMARILLA para la Ciudad de Esquel y alrededores&gt;</description>
+
+<guid>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87803_cap_es.xml</guid>
+
+<pubDate>Fri, 01 Jan 2027 21:38:11 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>ALERTA AMARILLA por Temperaturas Extremas Calor</title>
+
+<link>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87765_cap_es.xml</link>
+
+
+<description>El Servicio Meteorologico Nacional ha emitido una ALERTA AMARILLA para la Ciudad de Bariloche y alrededores&gt;</description>
+
+<guid>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87765_cap_es.xml</guid>
+
+<pubDate>Fri, 01 Jan 2027 21:38:11 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>ALERTA AMARILLA por Temperaturas Extremas Calor</title>
+
+<link>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87637_cap_es.xml</link>
+
+
+<description>El Servicio Meteorologico Nacional ha emitido una ALERTA AMARILLA para la Ciudad de Coronel Suarez y alrededores&gt;</description>
+
+<guid>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87637_cap_es.xml</guid>
+
+<pubDate>Fri, 01 Jan 2027 21:38:11 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>ALERTA AMARILLA por Temperaturas Extremas Calor</title>
+
+<link>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87163_cap_es.xml</link>
+
+
+<description>El Servicio Meteorologico Nacional ha emitido una ALERTA AMARILLA para la Ciudad de Bernardo de Irigoyen y alrededores&gt;</description>
+
+<guid>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87163_cap_es.xml</guid>
+
+<pubDate>Fri, 01 Jan 2027 21:38:11 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>ALERTA AMARILLA por Temperaturas Extremas Calor</title>
+
+<link>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87679_cap_es.xml</link>
+
+
+<description>El Servicio Meteorologico Nacional ha emitido una ALERTA AMARILLA para la Ciudad de Pigue y alrededores&gt;</description>
+
+<guid>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87679_cap_es.xml</guid>
+
+<pubDate>Fri, 01 Jan 2027 21:38:11 GMT</pubDate>
+
+</item>
+
+
+<item>
+
+
+<title>ALERTA AMARILLA por Temperaturas Extremas Calor</title>
+
+<link>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87715_cap_es.xml</link>
+
+
+<description>El Servicio Meteorologico Nacional ha emitido una ALERTA AMARILLA para la Ciudad de Neuquen y alrededores&gt;</description>
+
+<guid>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87715_cap_es.xml</guid>
+
+<pubDate>Fri, 01 Jan 2027 21:38:11 GMT</pubDate>
+
+</item>
+
+
+</channel>
+
+</rss>

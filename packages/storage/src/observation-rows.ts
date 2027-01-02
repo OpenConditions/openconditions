@@ -8,11 +8,27 @@ import {
 } from "@openconditions/core";
 import { jcs, type PropertyEntry, type ValidationResult } from "@openconditions/model";
 import type { ColumnSpec } from "./bulk.js";
+import type { Population } from "./observation-turnover.js";
+import type { ShrinkState } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
 
 export type Rec = Record<string, unknown>;
 
+export interface SeriesTurnover {
+  births: number;
+  overlap: number;
+  products: Record<string, Population>;
+  descriptors: number;
+  receipts: number;
+  /** A sample of what is new: series there were not, and descriptions of those there were. */
+  news: string[];
+  /** PostgreSQL row bytes for new and revised series, immutable descriptors and receipts, excluding indexes and WAL. */
+  bytes: number;
+}
+
 export interface ObservationCounts {
+  /** Growth of retained metadata on a flow publication. */
+  turnover?: SeriesTurnover;
   /** Readings that moved a series' latest row. */
   latest: number;
   /** Readings written to the history partitions. */
@@ -29,22 +45,28 @@ export interface ObservationCounts {
   unchanged: number;
   /** Readings not kept as history because their retention window or the look-ahead does not reach them. */
   outsideRetention: number;
-  /**
-   * Readings kept as history in a period their property's rollup has already
-   * closed: they arrived after its lateness allowance and never reach it.
-   */
+  /** Measurements not kept as history because their rollup period has already closed. */
   pastRollup: number;
+  /** Readings left out because the operator erased what they are about. */
+  erased: number;
   /**
    * Polled series a poll stating all of its source's readings did not state,
    * change-only ones and, from a source restating them, transient ones: ended now.
    */
   ended: number;
-  /**
-   * Polled change-only series such a poll did not state that stay in effect,
-   * because the shrink it states is not yet confirmed ({@link noteShrink}).
-   * Absent when none.
-   */
-  withheld?: number;
+  /** What such a poll did not state and stays in effect all the same. Absent when nothing does. */
+  withheld?: WithheldSeries;
+}
+
+/**
+ * Polled change-only series that a complete poll did not state and that stay in effect,
+ * because it would end more than half of them and is not believed yet (`noteShrink`).
+ */
+export interface WithheldSeries {
+  /** How many it did not state, of how many in effect. */
+  series: number;
+  held: number;
+  shrink: ShrinkState;
 }
 
 /** The poll an observation came from, for its raw-payload reference. */
@@ -98,6 +120,7 @@ export interface Latest {
   credit_provenance: unknown;
   baseline: unknown;
   contributor_receipt_id: string | null;
+  descriptor_id: string | null;
   expires_at: Date | null;
   /** The reading states a `validUntil`: for a polled series, a complete poll ended it. */
   ended: boolean;
@@ -161,6 +184,7 @@ export const READING_COLUMNS_OF_LATEST = SERIES_COLUMNS.filter(
 );
 
 export const HISTORY_COLUMNS: ColumnSpec[] = [
+  { name: "descriptor_id", type: "bigint" },
   { name: "series_id", type: "bigint" },
   { name: "retention_days", type: "smallint" },
   { name: "phenomenon_start", type: "timestamptz" },
@@ -191,6 +215,7 @@ export const HISTORY_KEY = ["series_id", "phenomenon_start", "issued_at", "reten
  * a reading a feed re-sends unchanged is left as it is.
  */
 const READING_COLUMNS = [
+  "descriptor_id",
   "phenomenon_end",
   "result_time",
   "valid_until",

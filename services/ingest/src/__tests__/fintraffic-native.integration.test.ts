@@ -1,8 +1,10 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createImporterRunner } from "../importers/runner.js";
 import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.js";
-import { testFeed } from "./helpers/catalog.js";
+import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
+import { decider } from "./helpers/decisions.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -54,6 +56,10 @@ const fetchFn = (async (url: string) =>
     status: 200,
   })) as unknown as typeof fetch;
 
+/** Commits as a job does whose authority holds. */
+const commit = <T>(write: (tx: postgres.TransactionSql) => Promise<T>) =>
+  sql.begin(write) as Promise<T>;
+
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 3 } });
   sql = db.sql;
@@ -66,6 +72,7 @@ afterAll(async () => {
 describe("updateFintrafficNativeBaselines", () => {
   it("upserts a native VVAPAAS baseline by direction and updates it in place on re-run", async () => {
     const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: fetchFn,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -95,6 +102,7 @@ describe("updateFintrafficNativeBaselines", () => {
       })) as unknown as typeof fetch;
 
     await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: bumpedFetch,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -131,6 +139,7 @@ describe("updateFintrafficNativeBaselines", () => {
     }) as unknown as typeof fetch;
 
     const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: flaky,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -147,6 +156,7 @@ describe("updateFintrafficNativeBaselines", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const result = await updateFintrafficNativeBaselines(sql, feed, {
+        commit,
         fetch: async () => response,
         now: () => new Date(),
         batchCap: 50,
@@ -179,6 +189,7 @@ describe("updateFintrafficNativeBaselines", () => {
       }),
     );
     const result = await updateFintrafficNativeBaselines(sql, mixed, {
+      commit,
       fetch: async (url) => {
         if (String(url).includes("/23004/")) return dropped;
         if (String(url).includes("/23001/")) return new Response(constants);
@@ -206,6 +217,7 @@ describe("updateFintrafficNativeBaselines", () => {
       throw new Error("down");
     }) as unknown as typeof fetch;
     const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: bad,
       now: () => new Date(),
       batchCap: 50,
@@ -217,6 +229,7 @@ describe("updateFintrafficNativeBaselines", () => {
     const noRegistry = testFeed({ id: "fi-fintraffic-flow" });
     const transport = vi.fn(fetchFn);
     const { updated } = await updateFintrafficNativeBaselines(sql, noRegistry, {
+      commit,
       fetch: transport,
       now: () => new Date(),
       batchCap: 50,
@@ -229,6 +242,7 @@ describe("updateFintrafficNativeBaselines", () => {
     const ids = Array.from({ length: 5 }, (_, i) => 30000 + i);
     const seen: string[] = [];
     await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: trackingFetch(ids, seen),
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 2,
@@ -256,6 +270,7 @@ describe("updateFintrafficNativeBaselines", () => {
     };
 
     await updateFintrafficNativeBaselines(sql, feedWithHeaders, {
+      commit,
       fetch: headerFetch,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -286,6 +301,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       await updateFintrafficNativeBaselines(sql, priorityFeed, {
+        commit,
         fetch: trackingFetch(REGISTRY_IDS, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
@@ -309,6 +325,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       const { updated } = await updateFintrafficNativeBaselines(throwingSql, priorityFeed, {
+        commit,
         fetch: trackingFetch(REGISTRY_IDS, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
@@ -337,6 +354,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       await updateFintrafficNativeBaselines(sql, coveredFeed, {
+        commit,
         fetch: trackingFetch(ids, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
@@ -344,5 +362,57 @@ describe("updateFintrafficNativeBaselines", () => {
 
       expect(seen).toEqual(["50003", "50002", "50001"]);
     }, 30_000);
+  });
+
+  it("refreshes a feed a worker polls as one the primary polls itself", async () => {
+    const selected = { "fi-fintraffic-flow": { role: "heavy" as const } };
+    const { plan } = await decider(sql).preview(REPO_CATALOG, selected);
+    expect(plan.bulk).toEqual([]);
+    const [delegated] = plan.baseline;
+    await sql`DELETE FROM conditions.sensor_baseline`;
+    const { updated } = await updateFintrafficNativeBaselines(sql, delegated!, {
+      commit,
+      fetch: fetchFn,
+      now: () => new Date("2026-07-15T00:00:00Z"),
+      batchCap: 50,
+    });
+    expect(updated).toBe(1);
+    expect(await sql`SELECT source, free_flow_kph FROM conditions.sensor_baseline`).toEqual([
+      { source: "fi-fintraffic-flow", free_flow_kph: 118 },
+    ]);
+  }, 60_000);
+
+  it("asks no station and keeps its baselines when its importer is missing", async () => {
+    const stored = () => sql`SELECT * FROM conditions.sensor_baseline ORDER BY subject_key`;
+    const before = await stored();
+    expect(before).not.toEqual([]);
+    const importers = createImporterRunner({
+      artifacts: {
+        current: async (family) => {
+          throw new Error(`no importer is installed for ${family}`);
+        },
+      },
+    });
+    const transport = vi.fn(fetchFn);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+        commit,
+        fetch: transport,
+        now: () => new Date("2026-07-15T00:00:00Z"),
+        batchCap: 50,
+        importers,
+      });
+      expect(updated).toBe(0);
+      expect(transport).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("station list"),
+        new Error("no importer is installed for roads/sensors"),
+      );
+    } finally {
+      warn.mockRestore();
+      await importers.close();
+    }
+    expect(await stored()).toEqual(before);
   });
 });

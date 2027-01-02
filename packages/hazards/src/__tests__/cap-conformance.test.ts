@@ -23,7 +23,6 @@ import {
 } from "@openconditions/ingest-framework";
 import { CAP_1_2 } from "@openconditions/model-hazards";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import {
   type CapSchema,
@@ -40,6 +39,7 @@ import {
   nwsFeed,
   parseContext,
 } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 
 /**
  * The CAP parsers held to OASIS CAP 1.2 itself: the captured messages
@@ -183,7 +183,7 @@ describe("NWS alerts against the weather.gov OpenAPI document", () => {
     expect(alert(p)).toEqual([]);
     const feed = nwsFeed();
     drainSkipped(feed.id);
-    const out = hazardsDomain.formats["nws"]!.parse(
+    const out = hazardsReaders["nws"]!.parse(
       feed,
       { alerts: [json({ type: "FeatureCollection", features: [{ ...f, properties: p }] })] },
       parseContext(FETCHED, 120),
@@ -408,7 +408,7 @@ function run(
 ): { out: ParseOutput; skips: SkipCounts } {
   const feed = format.feed();
   drainSkipped(feed.id);
-  const out = hazardsDomain.formats[format.name]!.parse(
+  const out = hazardsReaders[format.name]!.parse(
     feed,
     format.payloads(messages),
     parseContext(FETCHED, 120),
@@ -759,7 +759,6 @@ const ELEMENT_CHECKS: Readonly<Record<string, Readonly<Record<string, Check>>>> 
     description: (s) => first(s["description"])?.text === "Strong wind.",
     instruction: (s) => first(s["instruction"])?.text === "Stay inside.",
     web: (_, c) => c["web"] === "https://example.org/warning",
-    contact: (_, c) => first(c["contact"])?.text === "Duty officer",
     parameter: (_, c) => same(c["parameters"], [{ valueName: "gusts", value: "90 km/h" }]),
     resource: (_, c) => (c["resources"] as unknown[] | undefined)?.length === 1,
     area: (s) => locationOf(s).geometry !== null,
@@ -794,6 +793,9 @@ const ELEMENTS_UNSUPPORTED: Readonly<Record<string, Readonly<Record<string, stri
     addresses:
       "for restricted and private messages only (CAP 1.2, 3.2.1), which are not republished",
   },
+  info: {
+    contact: "names a person to call, as CAP's own examples do; `senderName` names the issuer",
+  },
   resource: {
     derefUri:
       "embedded content: the model keeps what a resource is and where it lives, not the file",
@@ -818,7 +820,7 @@ describe("every element CAP 1.2 declares", () => {
         if (unavailable) skip(unavailable);
         const feed = format.feed();
         drainSkipped(feed.id);
-        const out = hazardsDomain.formats[format.name]!.parse(
+        const out = hazardsReaders[format.name]!.parse(
           feed,
           PAYLOADS[format.name]!(),
           parseContext(FETCHED, 120),
@@ -862,7 +864,7 @@ describe("the CAP gdacs areas follow CAP's status, scope and message type", () =
   };
   const cyclone = (areas: Buffer) => {
     const feed = gdacsFeed();
-    const out = hazardsDomain.formats["gdacs"]!.parse(
+    const out = hazardsReaders["gdacs"]!.parse(
       feed,
       { events: [fixture("gdacs-rss.xml")], areas: [areas] },
       parseContext("2026-10-09T01:15:00Z", 600),

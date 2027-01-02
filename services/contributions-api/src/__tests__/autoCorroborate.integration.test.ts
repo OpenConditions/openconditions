@@ -1,16 +1,17 @@
 import type { ReporterKey } from "@openconditions/contrib-core";
-import { tombstoneRecords } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { autoCorroborateOnLanding } from "../evidence/autoCorroborate.js";
 import {
+  endReport,
   enrolledKey,
   evidenceOf,
   landAs,
   readPosterior,
   registry,
   seedFeedSituation,
+  seedKeylessReport,
   seedPeerCrowdReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
@@ -156,22 +157,6 @@ describe("autoCorroborateOnLanding — direct matches", () => {
     expect(await evidenceOf(sql, lander.id)).toMatchObject({ tombstone_reason: null });
   }, 60_000);
 
-  it("never merges a peer's keyless crowd report that lands after a local one", async () => {
-    const local = await witness({ at: "2026-07-12T08:00:00.000Z" });
-    const peerId = await seedPeerCrowdReport(
-      sql,
-      "peer-late",
-      [LON, LAT],
-      "2026-07-12T07:59:00.000Z",
-    );
-
-    expect(
-      await autoCorroborateOnLanding(sql, registry, peerId, "2026-07-12T08:01:30.000Z"),
-    ).toEqual([]);
-    expect(await evidenceOf(sql, local.id)).toMatchObject({ tombstone_reason: null });
-    expect(await evidenceOf(sql, peerId)).toMatchObject({ tombstone_reason: null });
-  }, 60_000);
-
   it("keeps a FLAGGED landing a distinct report for review", async () => {
     const a = await witness({ at: "2026-07-12T08:00:00.000Z" });
     const b = await witness({ at: "2026-07-12T08:02:00.000Z" });
@@ -186,10 +171,7 @@ describe("autoCorroborateOnLanding — direct matches", () => {
 
   it("never corroborates onto a report tombstoned for another reason", async () => {
     const rejected = await witness({ at: "2026-07-12T08:00:00.000Z" });
-    await tombstoneRecords(sql, "situation", [rejected.id], "rejected", {
-      registry,
-      now: "2026-07-12T08:01:00.000Z",
-    });
+    await endReport(sql, rejected.id, "rejected", "2026-07-12T08:01:00.000Z");
     const lander = await witness({ at: "2026-07-12T08:02:00.000Z", lon: LON + 0.0001 });
 
     expect(
@@ -347,9 +329,9 @@ describe("batched neighbourhood reads", () => {
   ] as const)(
     "bounds reads for %i neighbours (superseded=%s)",
     async (size, superseded) => {
-      const head = await seedPeerCrowdReport(sql, "batch-head");
+      const head = await seedKeylessReport(sql, "batch-head");
       for (let i = 0; i < size; i++) {
-        const id = await seedPeerCrowdReport(sql, `batch-${i}`);
+        const id = await seedKeylessReport(sql, `batch-${i}`);
         if (superseded) {
           await sql`
           UPDATE conditions.situation

@@ -24,6 +24,7 @@ import type { SourceDescriptor } from "../types.js";
 import { classificationOf } from "./classes.js";
 import { effectsOf } from "./effects.js";
 import { entryOf, locationOf, text } from "./location.js";
+import { EFFECT_ONLY_KINDS } from "./natures.js";
 
 /**
  * A situation draft: the parser-side record the write seam (`sealRecord`)
@@ -40,9 +41,6 @@ export interface AssembleOptions {
   /** The instant the poll fetched the payloads; default each event's own parse time. */
   fetchedAt?: string;
 }
-
-/** Kinds that name what a record does rather than what it is; they fold into the group's nature. */
-const EFFECT_ONLY_KINDS = new Set(["closure", "restriction", "winter_operation", "other"]);
 
 const SEVERITY = {
   unknown: undefined,
@@ -80,7 +78,6 @@ const LOS: Record<string, string> = {
 
 const EXTERNAL_ID_SCHEME: Record<string, string> = {
   datex2: "datex:record",
-  "datex2-measured": "datex:record",
   wzdx: "wzdx:road_event",
   open511: "open511",
   cifs: "cifs:incident",
@@ -169,7 +166,11 @@ function kernelSchedule(s: Schedule): Schedule | undefined {
   return out;
 }
 
-function validityOf(event: SnapshotEvent, timeZone: string | undefined): Validity {
+function validityOf(
+  event: SnapshotEvent,
+  timeZone: string | undefined,
+  polledAt: string | undefined,
+): Validity {
   const start = boundInstant(event.validFrom, "start", timeZone);
   let end = boundInstant(event.validTo, "end", timeZone);
   // An inverted window cannot be evaluated; the declared start is kept, the
@@ -185,7 +186,9 @@ function validityOf(event: SnapshotEvent, timeZone: string | undefined): Validit
   const periods = schedules(event.schedule);
   const exceptions = schedules(event.scheduleExceptions);
   const hints = event.situation;
-  const estimatedEnd = boundInstant(hints?.estimatedEnd, "end", timeZone);
+  const outlasted = hints?.endPlanned && end && polledAt && Date.parse(end) <= Date.parse(polledAt);
+  const estimatedEnd = outlasted ? end : boundInstant(hints?.estimatedEnd, "end", timeZone);
+  if (outlasted) end = undefined;
   return {
     status: hints?.validityStatus ?? STATUS[event.status],
     ...(start !== undefined ? { start } : {}),
@@ -200,14 +203,6 @@ function validityOf(event: SnapshotEvent, timeZone: string | undefined): Validit
     ...(periods.length > 0 ? { periods: periods as Validity["periods"] } : {}),
     ...(exceptions.length > 0 ? { exceptions: exceptions as Validity["exceptions"] } : {}),
   };
-}
-
-/** The measurement site a derived situation was computed from, as a record ref. */
-function derivedFromSiteOf(event: RoadEvent) {
-  const site = event.situation?.derivedFromSite;
-  return site === undefined
-    ? undefined
-    : { class: "feature" as const, id: sourceRecordId("feature", event.source, site) };
 }
 
 function detailsOf(c: RoadClassification, event: RoadEvent): Record<string, unknown> {
@@ -244,15 +239,8 @@ function detailsOf(c: RoadClassification, event: RoadEvent): Record<string, unkn
       return { ...base, basis: "temporary" };
     case "road_condition":
       return { ...base, surface: [entryOf(SURFACE, c.subtype) ?? "unknown"] };
-    case "congestion": {
-      const site = derivedFromSiteOf(event);
-      return {
-        ...base,
-        los: entryOf(LOS, c.subtype) ?? "unknown",
-        ...(site !== undefined ? { derivedFrom: site } : {}),
-        ...(event.freeFlowSource !== undefined ? { freeFlowSource: event.freeFlowSource } : {}),
-      };
-    }
+    case "congestion":
+      return { ...base, los: entryOf(LOS, c.subtype) ?? "unknown" };
     default:
       return base;
   }
@@ -496,31 +484,40 @@ export function situationDrafts(
   for (const group of groupsOf(events)) {
     const parts = partsOf(group.events);
     const split = parts.length > 1;
-    for (const { primary, members, nature } of parts) {
+    // One part keeps the situation's id, under which it was published while it was
+    // the only one: the part that holds a record of that name, so that no other
+    // part has the same id, or else the first. Records stand in the order of their
+    // ids, so the order the publisher lists them in does not move the id, and the
+    // first part keeps it until a record of another nature with a lower id joins.
+    const named = parts.findIndex(({ members }) =>
+      members.some((m) => localIdOf(m) === group.situationId),
+    );
+    for (const [index, { primary, members, nature }] of parts.entries()) {
       const localId =
-        group.situationId !== undefined && !split ? group.situationId : localIdOf(primary);
+        group.situationId !== undefined && index === Math.max(0, named)
+          ? group.situationId
+          : localIdOf(primary);
       const id = situationIdOf(source, localId);
       const c = nature ?? classificationOf(primary);
       const location = locationOf(primary, source);
-      const validity = validityOf(primary, source.timeZone);
+      const validity = validityOf(primary, source.timeZone, opts.fetchedAt);
       const grouped = group.situationId !== undefined;
       opts.members?.set(id, [...(opts.members.get(id) ?? []), ...members.map((m) => m.id)]);
 
+      /**
+       * A record of the group, as `<id>/<version>`. The slash stands also where there is no
+       * version, or an id that ends like one could not be told from it.
+       */
+      const refOf = (member: RoadEvent) =>
+        `${localIdOf(member)}/${versions.get(member.id)?.version ?? ""}`;
+
       const placed: PlacedEffect[] = members.flatMap((member) => {
         const own = member === primary;
-        const memberValidity = validityOf(member, source.timeZone);
+        const memberValidity = validityOf(member, source.timeZone, opts.fetchedAt);
         const memberLocation = locationOf(member, source);
-        const version = versions.get(member.id)?.version;
         return effectsOf(member, {
           recordId: localIdOf(member),
-          ...(grouped
-            ? {
-                sourceRecordRef:
-                  version !== null && version !== undefined
-                    ? `${localIdOf(member)}/${version}`
-                    : localIdOf(member),
-              }
-            : {}),
+          ...(grouped ? { sourceRecordRef: refOf(member) } : {}),
           ...(!own && !sameJson(memberValidity, validity) ? { validity: memberValidity } : {}),
           ...(!own && !sameJson(memberLocation, location)
             ? {
@@ -584,8 +581,8 @@ export function situationDrafts(
           : scheme !== undefined
             ? [{ scheme, id: localIdOf(primary) }]
             : [];
-      const version = versions.get(primary.id)?.version;
-      const derivedFrom = derivedFromSiteOf(primary as RoadEvent);
+      // What a group says as a whole is of its first record, so that gives the version.
+      const version = grouped ? refOf(primary) : versions.get(primary.id)?.version;
       const sourceUpdatedAt = instant(primary.situation?.sourceUpdatedAt, source.timeZone);
       const fetchedAt = opts.fetchedAt ?? primary.fetchedAt;
       const expiresAt = instant(primary.expiresAt, source.timeZone);
@@ -624,14 +621,11 @@ export function situationDrafts(
         location,
         ...(relations.length > 0 ? { relations } : {}),
         provenance: {
-          origin: detourOnly || derivedFrom !== undefined ? "derived" : "feed",
+          origin: detourOnly ? "derived" : "feed",
           sourceId: source.id,
           sourceFormat: primary.sourceFormat,
           accessMode: source.accessMode ?? "bulk",
           recordId: localId,
-          ...(derivedFrom !== undefined
-            ? { derivedFrom: { records: [derivedFrom], method: "los_threshold", version: "1" } }
-            : {}),
           ...(version !== null && version !== undefined ? { recordVersion: String(version) } : {}),
           ...(sourceUpdatedAt !== undefined ? { sourceUpdatedAt } : {}),
           ...(hints?.informationSource !== undefined

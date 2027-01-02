@@ -1,0 +1,431 @@
+{
+  "$comment": "Every source of the atlas is listed in docs/source-directory.md by name here, or withheld with a reason. See docs/adding-feeds.md.",
+  "include": {
+    "ca-cbsa-waits": {
+      "publisher": "Canada Border Services Agency"
+    },
+    "pl-granica-waits": {
+      "publisher": "Ministerstwo Finansów / Krajowa Administracja Skarbowa"
+    },
+    "us-cbp-waits": {},
+    "au-nsw-livetraffic-cameras": {},
+    "ca-bc-drivebc-cameras": {
+      "publisher": "Province of British Columbia"
+    },
+    "ca-on-511-cameras": {
+      "publisher": "Ontario Ministry of Transportation"
+    },
+    "ca-qc-mtmd-cameras": {
+      "publisher": "Ministère des Transports et de la Mobilité durable du Québec"
+    },
+    "es-dgt-cameras": {},
+    "fi-digitraffic-cameras": {
+      "publisher": "Fintraffic / Digitraffic"
+    },
+    "gb-eng-tfl-cameras": {
+      "publisher": "Transport for London"
+    },
+    "windy-cameras": {
+      "publisher": "Windy"
+    },
+    "osm-cameras": {
+      "publisher": "OpenStreetMap contributors"
+    },
+    "hk-td-cameras": {
+      "publisher": "Transport Department, Hong Kong"
+    },
+    "is-vegagerdin-cameras": {
+      "publisher": "Vegagerðin (Icelandic Road and Coastal Administration)"
+    },
+    "no-vegvesen-cameras": {},
+    "se-trafikverket-cameras": {},
+    "tw-tdx-cameras": {
+      "publisher": "Ministry of Transportation and Communications, Taiwan (TDX)"
+    },
+    "us-ca-caltrans-cameras": {},
+    "us-nps-cameras": {},
+    "us-ny-511-cameras": {},
+    "us-ga-511-cameras": {},
+    "us-az-511-cameras": {},
+    "us-id-511-cameras": {},
+    "us-ut-511-cameras": {},
+    "us-la-511-cameras": {},
+    "us-or-tripcheck-cameras": {
+      "publisher": "Oregon Department of Transportation (TripCheck)"
+    },
+    "au-nsw-tfnsw-charging": {},
+    "au-vic-deeca-charging": {
+      "publisher": "Department of Energy, Environment and Climate Action, Victoria"
+    },
+    "be-vlg-mow-charging": {},
+    "be-wal-spw-charging": {
+      "note": "The publisher's server leaves out an intermediate certificate, so requests to it fail until that is corrected (seen on 2 January 2027)."
+    },
+    "ca-circuitelectrique-charging": {
+      "publisher": "Circuit électrique (Hydro-Québec)"
+    },
+    "ch-bfe-charging": {
+      "publisher": "Bundesamt für Energie (ich-tanke-strom.ch)"
+    },
+    "cy-cynap-charging": {},
+    "de-bnetza-charging": {
+      "publisher": "Bundesnetzagentur"
+    },
+    "de-bw-mobidata-charging": {},
+    "dk-geofa-charging": {
+      "publisher": "Geodanmark"
+    },
+    "es-dgt-charging": {
+      "publisher": "Dirección General de Tráfico / MITERD"
+    },
+    "fi-digitraffic-charging": {
+      "publisher": "Fintraffic / Digitraffic"
+    },
+    "fr-irve-charging": {
+      "publisher": "transport.data.gouv.fr and QualiCharge"
+    },
+    "gb-plug-charging": {
+      "publisher": "PLUG Charging"
+    },
+    "ocm-charging": {
+      "publisher": "Open Charge Map contributors and data providers"
+    },
+    "osm-charging": {
+      "publisher": "OpenStreetMap contributors"
+    },
+    "gr-myfah-charging": {},
+    "hk-epd-charging": {
+      "publisher": "Environmental Protection Department, Hong Kong"
+    },
+    "ie-tii-charging": {},
+    "it-agid-pun-charging": {
+      "publisher": "GSE / MASE, through Cruscotto Italia (AgID)"
+    },
+    "kr-keco-charging": {
+      "publisher": "Korea Environment Corporation"
+    },
+    "lt-vialietuva-charging": {},
+    "lu-chargy-charging": {
+      "publisher": "Chargy, through data.public.lu"
+    },
+    "nc-dimenc-charging": {
+      "publisher": "Gouvernement de la Nouvelle-Calédonie (DIMENC)"
+    },
+    "nl-ndw-charging": {},
+    "no-nobil-charging": {},
+    "nz-nzta-charging": {},
+    "pl-eipa-charging": {
+      "publisher": "Urząd Dozoru Technicznego (EIPA)"
+    },
+    "pt-mobie-charging": {
+      "publisher": "Mobi.e / IMT"
+    },
+    "sg-lta-charging": {
+      "publisher": "Land Transport Authority, Singapore"
+    },
+    "si-nap-charging": {},
+    "tw-tdx-charging": {
+      "publisher": "Ministry of Transportation and Communications, Taiwan (TDX)"
+    },
+    "us-afdc-charging": {
+      "publisher": "U.S. Department of Energy, Alternative Fuels Data Center"
+    },
+    "at-econtrol-fuel": {},
+    "de-tankerkoenig-fuel": {},
+    "fr-prixcarburants-fuel": {
+      "publisher": "Ministère de l'Économie"
+    },
+    "osm-fuel": {
+      "publisher": "OpenStreetMap contributors"
+    },
+    "ar-smn-alerts": {
+      "publisher": "Servicio Meteorológico Nacional, Argentina"
+    },
+    "ar-smn-acp-alerts": {
+      "publisher": "Servicio Meteorológico Nacional, Argentina",
+      "note": "Its messages state times that are three hours late."
+    },
+    "au-nsw-rfs-alerts": {
+      "publisher": "NSW Rural Fire Service"
+    },
+    "ca-eccc-alerts": {
+      "publisher": "Environment and Climate Change Canada",
+      "note": "The publisher asks for a subscription that OpenConditions does not support yet."
+    },
+    "de-dwd-alerts": {
+      "publisher": "Deutscher Wetterdienst"
+    },
+    "eu-meteoalarm-alerts": {},
+    "eu-effis-fires": {
+      "publisher": "European Union, EFFIS (Copernicus)"
+    },
+    "nasa-firms-viirs-fires": {},
+    "nasa-firms-modis-fires": {},
+    "eumetsat-slstr-fires": {
+      "publisher": "EUMETSAT"
+    },
+    "usgs-quakes": {},
+    "nasa-eonet-events": {},
+    "gdacs-events": {
+      "publisher": "GDACS, European Union"
+    },
+    "jp-jma-quakes": {
+      "publisher": "Japan Meteorological Agency"
+    },
+    "jp-jma-alerts": {
+      "publisher": "Japan Meteorological Agency"
+    },
+    "nz-geonet-quakes": {
+      "publisher": "GeoNet, New Zealand"
+    },
+    "us-nws-alerts": {},
+    "us-nifc-fires": {
+      "publisher": "National Interagency Fire Center"
+    },
+    "us-noaa-hms-smoke": {},
+    "at-9-vienna-parking": {
+      "publisher": "Stadt Wien"
+    },
+    "at-5-salzburg-parking": {
+      "publisher": "Stadt Salzburg"
+    },
+    "au-nsw-tfnsw-parking": {},
+    "be-vlg-gent-parking": {},
+    "be-bru-brussels-parking": {},
+    "ch-bs-basel-parking": {
+      "publisher": "Kanton Basel-Stadt"
+    },
+    "ch-sbb-parking": {},
+    "de-bw-mobidata-parking": {},
+    "de-nw-mobidrom-parking": {},
+    "de-nw-mobidrom-parkride-parking": {},
+    "de-db-bahnpark-parking": {
+      "publisher": "DB BahnPark"
+    },
+    "dk-84-copenhagen-parking": {},
+    "es-ct-barcelona-parking": {},
+    "es-md-madrid-parking": {
+      "publisher": "Ayuntamiento de Madrid"
+    },
+    "fr-bnls-parking": {
+      "publisher": "transport.data.gouv.fr"
+    },
+    "gb-eng-netraveldata-parking": {
+      "publisher": "North East UTMC / Newcastle City Council"
+    },
+    "osm-parking": {
+      "publisher": "OpenStreetMap contributors"
+    },
+    "it-52-florence-parking": {},
+    "it-32-opendatahub-parking": {},
+    "lu-cita-parking": {},
+    "nl-rdw-parking": {},
+    "no-vegvesen-parking": {
+      "publisher": "Statens vegvesen"
+    },
+    "sg-hdb-parking": {
+      "publisher": "Housing and Development Board, Singapore"
+    },
+    "tw-tpe-pma-parking": {
+      "publisher": "Taipei City Parking Management and Development Office"
+    },
+    "ar-ba-cortes-events": {},
+    "at-asfinag-events": {},
+    "au-wa-mainroads-closures-events": {
+      "publisher": "Main Roads Western Australia"
+    },
+    "au-nsw-livetraffic-events": {},
+    "au-sa-trafficsa-events": {
+      "note": "The publisher's server refuses requests from some countries. It refused checks from Germany and from GitHub's servers, so make sure it answers yours before you approve it."
+    },
+    "au-sa-trafficsa-closures-events": {
+      "note": "The publisher's server refuses requests from some countries. It refused checks from Germany and from GitHub's servers, so make sure it answers yours before you approve it."
+    },
+    "au-qld-traffic-events": {},
+    "au-vic-vicroads-flow": {},
+    "au-vic-transportvic-planned-events": {},
+    "au-vic-transportvic-unplanned-events": {},
+    "be-flanders-events": {},
+    "be-brussels-events": {},
+    "be-miv-flow": {},
+    "ca-bc-drivebc-events": {
+      "publisher": "Province of British Columbia"
+    },
+    "ca-on-511-events": {
+      "publisher": "Ontario Ministry of Transportation"
+    },
+    "ca-on-511-construction-events": {
+      "publisher": "Ontario Ministry of Transportation"
+    },
+    "ca-on-511-conditions": {
+      "publisher": "Ontario Ministry of Transportation"
+    },
+    "ca-qc-mtq-events": {},
+    "ca-qc-mtq-warnings-events": {},
+    "de-nw-sevas-conditions": {},
+    "de-autobahn-events": {},
+    "de-bw-svzbw-events": {},
+    "de-be-berlin-events": {},
+    "de-nw-verkehr-events": {},
+    "de-nw-koeln-events": {},
+    "de-nw-unna-events": {},
+    "de-nw-aachen-events": {},
+    "de-bb-cottbus-events": {},
+    "de-bw-freiburg-events": {
+      "publisher": "Stadt Freiburg"
+    },
+    "de-bw-stuttgart-events": {},
+    "de-bw-trk-events": {
+      "publisher": "TechnologieRegion Karlsruhe"
+    },
+    "de-by-ingolstadt-events": {},
+    "de-by-muenchen-events": {
+      "publisher": "Landeshauptstadt München"
+    },
+    "de-he-frankfurt-events": {
+      "publisher": "Stadt Frankfurt am Main"
+    },
+    "de-he-ivm-events": {
+      "publisher": "ivm Region Frankfurt RheinMain"
+    },
+    "de-he-kassel-events": {},
+    "de-mv-rostock-events": {},
+    "de-nw-bochum-events": {},
+    "de-nw-dortmund-events": {},
+    "de-nw-duisburg-events": {},
+    "de-nw-herne-events": {},
+    "de-rp-lbm-events": {},
+    "de-sh-kiel-events": {},
+    "de-sh-norderstedt-events": {},
+    "de-sn-chemnitz-events": {},
+    "de-sn-dresden-events": {},
+    "de-sn-leipzig-events": {},
+    "de-sn-list-events": {},
+    "de-nw-mobidrom-events": {},
+    "de-by-mobilithek-events": {},
+    "de-bw-mobilithek-events": {},
+    "de-be-mobilithek-events": {},
+    "de-hb-mobilithek-events": {},
+    "de-hh-mobilithek-events": {},
+    "de-hh-polizei-events": {},
+    "de-he-mobilithek-events": {},
+    "de-mv-mobilithek-events": {},
+    "de-ni-nlstbv-events": {},
+    "de-sn-mobilithek-events": {},
+    "de-th-mobilithek-events": {},
+    "de-hh-autobahn-flow": {},
+    "de-nw-autobahn-flow": {},
+    "de-he-autobahn-flow": {},
+    "de-by-autobahn-flow": {},
+    "de-nw-autobahn-los-flow": {},
+    "dk-vejdirektoratet-events": {},
+    "es-dgt-events": {},
+    "es-madrid-flow": {},
+    "es-bcn-ajuntament-flow": {},
+    "fi-digitraffic-events": {},
+    "fi-fintraffic-flow": {},
+    "fr-dir-events": {},
+    "fr-dir-flow": {},
+    "fr-rennesmetropole-flow": {},
+    "fr-bordeauxmetropole-flow": {},
+    "gb-nationalhighways-events": {
+      "publisher": "National Highways"
+    },
+    "hk-td-flow": {
+      "publisher": "Transport Department, Hong Kong"
+    },
+    "hr-hc-roadworks-events": {},
+    "hr-hc-events": {},
+    "is-vegagerdin-conditions": {},
+    "is-vegagerdin-lines-conditions": {},
+    "it-turin-flow": {},
+    "lu-cita-events": {},
+    "nl-ndw-events": {},
+    "nl-ndw-flow": {},
+    "nl-ndw-traveltimes": {},
+    "no-vegvesen-events": {},
+    "no-vegvesen-flow": {},
+    "nz-nzta-events": {},
+    "pl-gddkia-events": {
+      "note": "The publisher's server has answered no check from Germany or from GitHub's servers since November 2026. It may admit Polish addresses only, so make sure it answers yours before you approve it."
+    },
+    "se-trafikverket-events": {},
+    "se-trafikverket-situations-events": {},
+    "se-trafikverket-flow": {},
+    "sg-lta-events": {},
+    "sg-lta-flow": {},
+    "si-nap-events": {},
+    "us-ca-caltrans-d01-signs": {},
+    "us-ca-caltrans-d02-signs": {},
+    "us-ca-caltrans-d03-signs": {},
+    "us-ca-caltrans-d04-signs": {},
+    "us-ca-caltrans-d05-signs": {},
+    "us-ca-caltrans-d06-signs": {},
+    "us-ca-caltrans-d07-signs": {},
+    "us-ca-caltrans-d08-signs": {},
+    "us-ca-caltrans-d09-signs": {},
+    "us-ca-caltrans-d10-signs": {},
+    "us-ca-caltrans-d11-signs": {},
+    "us-ca-caltrans-d12-signs": {},
+    "us-ny-511-events": {},
+    "us-ny-511-conditions": {},
+    "us-ny-511-signs": {},
+    "us-nyc-dot-flow": {},
+    "us-oh-ohgo-flow": {},
+    "us-oh-ohgo-construction-events": {},
+    "us-oh-ohgo-events": {},
+    "us-ca-caltrans-d01-events": {},
+    "us-ca-caltrans-d02-events": {},
+    "us-ca-caltrans-d03-events": {},
+    "us-ca-caltrans-d04-events": {},
+    "us-ca-caltrans-d05-events": {},
+    "us-ca-caltrans-d06-events": {},
+    "us-ca-caltrans-d07-events": {},
+    "us-ca-caltrans-d08-events": {},
+    "us-ca-caltrans-d09-events": {},
+    "us-ca-caltrans-d10-events": {},
+    "us-ca-caltrans-d11-events": {},
+    "us-ca-caltrans-d12-events": {},
+    "fi-digitraffic-maintenance": {
+      "publisher": "Fintraffic / Digitraffic"
+    },
+    "us-ia-iowadot-maintenance": {},
+    "ca-eccc-weather": {
+      "publisher": "Environment and Climate Change Canada"
+    },
+    "de-dwd-cdc-weather": {
+      "publisher": "Deutscher Wetterdienst"
+    },
+    "fi-digitraffic-weather": {
+      "publisher": "Fintraffic / Digitraffic"
+    },
+    "fi-fmi-weather": {
+      "publisher": "Finnish Meteorological Institute"
+    },
+    "se-smhi-weather": {
+      "publisher": "SMHI"
+    }
+  },
+  "withhold": {
+    "es-minetur-fuel": "the atlas names no terms page with the day it was read",
+    "de-ni-braunschweig-parking": "its publisher has not agreed to any use yet",
+    "de-hb-bremen-parking": "its publisher has not agreed to any use yet",
+    "de-nw-apag-parking": "its publisher has not agreed to any use yet",
+    "de-bb-potsdam-parking": "its publisher has not agreed to any use yet",
+    "nl-ndw-truck-parking": "the atlas names no terms page with the day it was read",
+    "de-nw-duesseldorf-events": "the atlas names no terms page with the day it was read",
+    "de-bb-mobilithek-events": "the atlas names no terms page with the day it was read",
+    "de-ni-hannover-events": "the atlas names no terms page with the day it was read",
+    "de-st-mobilithek-events": "the atlas names no terms page with the day it was read",
+    "de-sh-mobilithek-events": "the atlas names no terms page with the day it was read",
+    "de-nw-bonn-flow": "the atlas names no terms page with the day it was read",
+    "de-bw-autobahn-flow": "the atlas names no terms page with the day it was read",
+    "de-bw-autobahn-los-flow": "the atlas names no terms page with the day it was read",
+    "ee-tarktee-events": "the atlas names no terms page with the day it was read",
+    "th-longdo-events": "the atlas names no terms page with the day it was read",
+    "us-wzdx-events": "the atlas names no terms page with the day it was read"
+  },
+  "leads": {},
+  "unavailable": {},
+  "removed": {}
+}

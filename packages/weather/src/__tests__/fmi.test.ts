@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { weatherDomain } from "../domain.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -9,7 +9,7 @@ const payloads = () => ({
 });
 const context = parseContext("2026-11-07T01:05:00Z", 600);
 const parse = (p = payloads()) =>
-  weatherDomain.formats["fmi-weather"]!.parse(catalogFeed("fi-fmi-weather"), p, context);
+  weatherReaders["fmi-weather"]!.parse(catalogFeed("fi-fmi-weather"), p, context);
 
 test("FMI captured coverage joins two meteorological stations by FMISID and representative point", () => {
   const out = parse();
@@ -58,7 +58,7 @@ test.each(["truncation", "namespace", "cardinality", "exception"])(
 );
 
 test("FMI rolling observations cannot authorize station withdrawal or refresh expired samples", () => {
-  const out = weatherDomain.formats["fmi-weather"]!.parse(
+  const out = weatherReaders["fmi-weather"]!.parse(
     catalogFeed("fi-fmi-weather"),
     payloads(),
     parseContext("2026-11-07T00:55:00Z"),
@@ -69,7 +69,7 @@ test("FMI rolling observations cannot authorize station withdrawal or refresh ex
       (o) => (o.phenomenonTime as { end: string }).end === "2026-11-07T00:50:00Z",
     ),
   ).toBe(true);
-  const expired = weatherDomain.formats["fmi-weather"]!.parse(
+  const expired = weatherReaders["fmi-weather"]!.parse(
     catalogFeed("fi-fmi-weather"),
     payloads(),
     parseContext("2026-11-07T05:00:00Z"),
@@ -187,7 +187,7 @@ test("FMI excludes Antarctic metadata even when upstream country is Finland", ()
 });
 
 test("FMI accepts millisecond worker clocks while retaining strict source UTC and withholding unknown QC", () => {
-  const out = weatherDomain.formats["fmi-weather"]!.parse(
+  const out = weatherReaders["fmi-weather"]!.parse(
     catalogFeed("fi-fmi-weather"),
     payloads(),
     parseContext("2026-11-07T01:05:00.123Z"),

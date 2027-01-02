@@ -75,8 +75,9 @@ it("takes the refresh snapshot and clock only after the new bindings commit", as
   });
   expect((await refresh).measured).toBe(1);
   expect(
-    await sql`SELECT segment_id,updated_at FROM conditions.segment_speed WHERE NOT is_estimated`,
-  ).toEqual([{ segment_id: "2:f", updated_at: new Date(after) }]);
+    await sql`SELECT segment_id,published_at FROM conditions.segment_speed,conditions.segment_speed_publication
+      WHERE NOT is_estimated`,
+  ).toEqual([{ segment_id: "2:f", published_at: new Date(after) }]);
 });
 
 it("lets the graph swap wait out a slow refresh without extending other maintenance waits", async () => {

@@ -226,8 +226,8 @@ describe("keco", () => {
     const last = delta([]);
     const decode = vi.spyOn(last, "toString");
     drainSkipped(feed.id);
-    expect(() => poll(unknown, Buffer.from("{"))).toThrow(SyntaxError);
-    expect(() => poll(unknown, Buffer.from('{"items":}'), last)).toThrow(SyntaxError);
+    expect(() => poll(unknown, Buffer.from("{"))).toThrow("is not JSON");
+    expect(() => poll(unknown, Buffer.from('{"items":}'), last)).toThrow("is not JSON");
     expect(decode).not.toHaveBeenCalled();
     expect(lookup).not.toHaveBeenCalled();
     expect(drainSkipped(feed.id)).toEqual({});
@@ -253,7 +253,7 @@ describe("keco", () => {
         parseContext(FETCHED),
         index,
       );
-    expect(() => poll(Buffer.from("{"))).toThrow(SyntaxError);
+    expect(() => poll(Buffer.from("{"))).toThrow("is not JSON");
     expect(() => poll(delta([]))).toThrow(failure);
   });
 

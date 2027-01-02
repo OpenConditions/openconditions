@@ -1,6 +1,6 @@
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import { isXmlObject } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { accountFor } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef, Issue, Schedule } from "@openconditions/model";
 import { cifsClassification, isCifsType, isValidCifsPair } from "@openconditions/model-roads";
 import {
@@ -18,6 +18,7 @@ import {
 import { closureLineIssue, parsePolyline } from "./cifs-geometry.js";
 import { parseLanesField } from "./cifs-lanes.js";
 import { parseSchedule } from "./cifs-schedule.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
 import { coarseOf } from "./situation/classes.js";
@@ -25,11 +26,10 @@ import { text } from "./situation/location.js";
 import {
   canonicalSnapshotValue,
   type RoadSnapshotReport,
+  readableOf,
   reconcileRoadSnapshots,
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
-
-export { fmtHhMm, scheduleWindowCrossesDst } from "./cifs-schedule.js";
 
 /**
  * Parser for Waze / Google CIFS (Closure and Incident Feed Specification v2)
@@ -48,6 +48,7 @@ export function parseCifsSnapshot(
   src: SourceDescriptor,
 ): RoadSnapshotReport {
   const { format, incidents } = extractRawIncidents(input);
+  accountFor(input);
   const report: RoadSnapshotReport = { inputCount: incidents.length, records: [], errors: [] };
   const now = new Date().toISOString();
 
@@ -257,7 +258,7 @@ export function parseCifsSnapshot(
 
     const poly = parsePolyline(polylineMerged.value);
     if (poly.kind === "empty") {
-      recordSkipped(src.id, "no_geometry", 1);
+      skipEvent(src.id, "no_geometry", id);
       report.records.push({ ...base, disposition: "unlocatable" });
       continue;
     }
@@ -439,8 +440,9 @@ export function parseCifsSnapshot(
 
 /**
  * Convenience parser returning reconciled CIFS {@link RoadEvent} records.
- * Unknown identities, malformed records, and conflicting duplicates throw.
+ * Malformed records are left out and counted; conflicting duplicates throw.
  */
 export function parseCifs(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  return reconcileRoadSnapshots([parseCifsSnapshot(input, src)]).observations as RoadEvent[];
+  const report = readableOf(parseCifsSnapshot(input, src), src.id);
+  return reconcileRoadSnapshots([report]).observations as RoadEvent[];
 }

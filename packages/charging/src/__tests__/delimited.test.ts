@@ -58,4 +58,29 @@ describe("readDelimited", () => {
     expect(rows(text, ["id", "name"], { chunkBytes: 7 })).toEqual(whole);
     expect(whole[0]).toEqual({ id: "1", name: 'Ä "ö" ü' });
   });
+
+  test("a file without its header, or cut inside a cell or a record, is none", () => {
+    const whole = 'id,name,note\n1,One,"a, b"\n2,Two,c\n';
+    const columns = ["id", "name"];
+    expect(rows(whole, columns)).toHaveLength(2);
+    expect(rows(whole.trimEnd(), columns)).toHaveLength(2);
+    expect(rows("id,name,note\n", columns)).toEqual([]);
+    expect(() => rows("", columns)).toThrow("missing CSV header");
+    expect(() => rows(whole.slice(0, 22), columns)).toThrow("unterminated CSV field");
+    expect(() => rows(whole.slice(0, -4), columns)).toThrow("the last CSV record is cut");
+    // Rows may all be shorter than a header that ends in a delimiter.
+    expect(rows("id,name,\n1,One\n2,Two", columns)).toHaveLength(2);
+  });
+
+  test("a header without a column the format lives by is another file's", () => {
+    const read = (text: string) =>
+      readDelimited(
+        Buffer.from(text),
+        { delimiter: ",", columns: ["id", "name"], requiredColumns: ["id"] },
+        () => {},
+      );
+    expect(read("id,name\n1,One\n")).toBe(1);
+    expect(() => read("<html>,name\n1,One\n")).toThrow("one id column");
+    expect(() => read("id,id\n1,1\n")).toThrow("one id column");
+  });
 });

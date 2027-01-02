@@ -5,15 +5,17 @@ import {
   parseXmlDocument,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   emi3Of,
@@ -22,7 +24,7 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
-import { placeFromText, unplacedReason } from "./raw.js";
+import { placeFromText, positiveInteger, unplacedReason } from "./raw.js";
 
 type Current = "ac" | "dc";
 
@@ -35,6 +37,23 @@ const PLUGS: Readonly<Record<string, { standard: string; current: Current }>> = 
   combotype2: { standard: "IEC_62196_T2_COMBO", current: "dc" },
   chademo: { standard: "CHADEMO", current: "dc" },
 };
+
+/** More plugs on one charge point than this is no count of them. */
+const MAX_PLUGS = 8;
+
+/**
+ * The connector types of a point, one per plug. Where the table lists one type
+ * for several connectors (`numberOfConnectors`), and the point's maximum power
+ * is that of so many plugs, each of them is of that type.
+ */
+function plugTypes(row: unknown, kw: number | undefined): unknown[] {
+  const types = getXmlChild(row, "connectorTypes");
+  const listed = types === undefined ? [] : [types["connectorType"]].flat();
+  const count = positiveInteger(getXmlChildText(row, "numberOfConnectors"));
+  const total = parsePowerKw(getXmlChildText(row, "maximumPower"));
+  if (listed.length !== 1 || count === undefined || count > MAX_PLUGS) return listed;
+  return kw !== undefined && total === count * kw ? Array(count).fill(listed[0]) : listed;
+}
 
 /** The register's status: whether the point is in service, not what it is doing. */
 const LIFECYCLES: Readonly<Record<string, Lifecycle>> = {
@@ -97,7 +116,7 @@ const valueText = (node: unknown, key: string) => getXmlChildText(getXmlChild(no
 /**
  * The Cyprus access point's charging-point table: DATEX II namespaces around
  * a table of its own, one `chargingPoint` per row. A row is one site with one
- * charge point, identified by its name; it lists one connector per plug type.
+ * charge point, identified by its name; it lists the types of its connectors.
  * The connector power is each plug's own, never the point's total, and goes
  * to the plugs of the point's declared power type: a Type 2 socket on a DC
  * point is AC of unstated power. The register's status is the site's
@@ -107,7 +126,7 @@ const valueText = (node: unknown, key: string) => getXmlChildText(getXmlChild(no
  * does not list is left unread and counted.
  */
 export function parseCynap(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -122,6 +141,8 @@ export function parseCynap(
       ),
       "energyInfrastructureTablePublication",
     );
+    if (table === undefined) throw new Error("no table of the CYNAP charging points");
+    accountFor(body);
     for (const row of getXmlChildren(getXmlChild(table, "chargingPoints"), "chargingPoint")) {
       const id = getXmlChildText(row, "chargingPointIdentification")?.trim();
       const coordinates = getXmlChild(
@@ -133,12 +154,13 @@ export function parseCynap(
         getXmlChildText(coordinates, "longitude"),
       ];
       const point = placeFromText(lat, lon);
+      const site = id === undefined || id === "" ? undefined : siteId(feed, id);
       if (id === undefined || id === "" || seen.has(id)) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", site);
         continue;
       }
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(lat, lon));
+        recordUnread(feed.id, unplacedReason(lat, lon), site);
         continue;
       }
       seen.add(id);
@@ -150,9 +172,7 @@ export function parseCynap(
         recordSkipped(feed.id, "unknown_value");
       }
       const kw = parsePowerKw(getXmlChildText(row, "connectorPower"));
-      const types = getXmlChild(row, "connectorTypes");
-      const listed = types === undefined ? [] : [types["connectorType"]].flat();
-      const connectors: ConnectorInput[] = listed.flatMap((value, i) => {
+      const connectors: ConnectorInput[] = plugTypes(row, kw).flatMap((value, i) => {
         const type = typeof value === "string" ? value.trim().toLowerCase() : "";
         if (type === "") return [];
         const known = own(PLUGS, type);
@@ -177,10 +197,9 @@ export function parseCynap(
       if (status !== undefined && status !== "" && lifecycle === undefined) {
         recordSkipped(feed.id, "unknown_value");
       }
-      // The operator's contacts: a support line, and an e-mail address.
+      // The operator's support line. Its e-mail addresses are left unread: some are a person's.
       const contacts = getXmlChildren(getXmlChild(row, "contactInformation"), "contact");
       const phone = contacts.map((c) => getXmlChildText(c, "phoneNumber")?.trim()).find((p) => p);
-      const email = contacts.map((c) => getXmlChildText(c, "emailAddress")?.trim()).find((e) => e);
       const access = getXmlChild(row, "accessInformation");
       const accessText = getXmlChildText(access, "value")?.trim();
       const accessLang = getXmlChildText(access, "lang")?.trim();
@@ -204,9 +223,7 @@ export function parseCynap(
             stationId: id,
             point,
             name: id,
-            ...(operator === undefined
-              ? {}
-              : { operator: { name: operator, ...(email === undefined ? {} : { email }) } }),
+            ...(operator === undefined ? {} : { operator: { name: operator } }),
             ...(owner === undefined ? {} : { owner: { name: owner } }),
             address: { text: valueText(row, "chargingPointAddress") },
             ...hoursOf(valueText(row, "operatingTime")?.trim()),

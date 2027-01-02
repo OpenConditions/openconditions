@@ -1,21 +1,25 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readList,
+  readRecord,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingLayout, ParkingUserGroup } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   instantIn,
   lonLat,
   occupancyDrafts,
-  readRecord,
   type SiteInput,
   siteDraft,
+  siteId,
 } from "../site.js";
 import { finite, text } from "./values.js";
 
@@ -91,11 +95,8 @@ const GROUPS: Readonly<Record<string, ParkingUserGroup>> = {
 };
 
 /** The `data` array of a flat-view body. */
-function dataOf<T>(body: Buffer, role: string): T[] {
-  const data = (JSON.parse(body.toString("utf8")) as { data?: unknown } | null)?.data;
-  if (!Array.isArray(data)) throw new Error(`opendatahub: ${role} body has no data array`);
-  return data as T[];
-}
+const dataOf = <T>(body: Buffer, role: string): T[] =>
+  readList(body, `the opendatahub ${role} body`, "data") as T[];
 
 /**
  * South Tyrol's time, for a timestamp written without an offset; the API
@@ -123,7 +124,7 @@ const count = (v: unknown): number | undefined =>
   finite(v) && Number.isInteger(v) && v > 0 ? v : undefined;
 
 function siteInput(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   station: OdhStation,
   stationId: string,
   point: [number, number],
@@ -220,7 +221,7 @@ const MEASUREMENT = /^(free|occupied)(_short_stay|_short_term|_subscribers)?$/;
  * or a number is counted as skipped.
  */
 function countsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   bodies: readonly Buffer[],
   fetchedAt: string,
 ): Map<string, Counts> {
@@ -230,7 +231,7 @@ function countsOf(
   for (const body of bodies) {
     for (const m of dataOf<OdhMeasurement>(body, "status")) {
       if (typeof m !== "object" || m === null) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       readRecord(feed.id, () => {
@@ -239,7 +240,7 @@ function countsOf(
         const scode = text(m.scode);
         const at = instantIn(TIME_ZONE, m.mvalidtime);
         if (scode === undefined || at === undefined || !finite(m.mvalue)) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           return;
         }
         const measuredAt = Date.parse(at);
@@ -266,7 +267,7 @@ function countsOf(
  * by the group's own capacity; a group without an area has none.
  */
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   stationId: string,
   point: [number, number],
   input: SiteInput,
@@ -328,7 +329,7 @@ function pointOf(station: OdhStation): [number, number] | "no_geometry" | "malfo
  * have no site to place them.
  */
 export function parseOpendatahub(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -352,7 +353,7 @@ export function parseOpendatahub(
         () => {
           const point = pointOf(station);
           if (!Array.isArray(point)) {
-            recordSkipped(feed.id, point);
+            recordUnread(feed.id, point, siteId(feed, stationId));
             return;
           }
           if (seen.has(stationId)) return;
@@ -369,11 +370,12 @@ export function parseOpendatahub(
           }
         },
         out,
+        siteId(feed, stationId),
       );
     }
   }
   for (const [scode, c] of counts) {
-    if (!named.has(scode)) recordSkipped(feed.id, "no_geometry", c.measured);
+    if (!named.has(scode)) countSkipped(feed.id, "no_geometry", c.measured);
   }
   return out;
 }

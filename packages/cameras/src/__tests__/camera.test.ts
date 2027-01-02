@@ -1,5 +1,5 @@
-import { emptyParseOutput } from "@openconditions/ingest-framework";
-import { describe, expect, test } from "vitest";
+import { drainSkipped, emptyParseOutput } from "@openconditions/ingest-framework";
+import { describe, expect, test, vi } from "vitest";
 import { cameraDraft, imageReading, matchesImageHost } from "../camera.js";
 import { cameraFeed } from "./helpers/cameras-feed.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -328,6 +328,25 @@ describe("imageReading", () => {
     expect(undated["phenomenonTime"]).toEqual({ instant: FETCHED });
     expect((undated["result"] as { value: object }).value).toEqual({ v: 1, status: "unknown" });
     expect(undated["location"]).toMatchObject({ geometry: null, extent: "none" });
+  });
+
+  test("an image time without a zone dates nothing, whatever the host's zone, and is counted", () => {
+    const feed = caltransLike(["cwwp2.dot.ca.gov"]);
+    drainSkipped(feed.id);
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    try {
+      const reading = imageReading(feed, context(), {
+        cameraId: "1",
+        viewKey: "0",
+        status: "unknown",
+        imageAt: "2026-10-08T06:58:00",
+      });
+      expect(reading["phenomenonTime"]).toEqual({ instant: FETCHED });
+      expect((reading["result"] as { value: object }).value).not.toHaveProperty("imageAt");
+      expect(drainSkipped(feed.id)).toEqual({ unknown_value: 1 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   test("an image URL off the feed's declared hosts is dropped", () => {

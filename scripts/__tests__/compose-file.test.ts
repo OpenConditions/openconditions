@@ -26,7 +26,7 @@ describe("the standalone Compose files", () => {
     for (const [path, bytes] of Object.entries(render())) expect(read(path)).toBe(bytes);
   });
 
-  it("starts neither ingest process with an image that lacks feed approval", () => {
+  it("starts neither ingest process with an image that decides no feed in the database", () => {
     const { services } = parse(read(COMPOSE_FILE));
     for (const name of ["ingest", "ingest-heavy"]) {
       const cwd = testDirectory("oc-compose-command-");
@@ -37,8 +37,8 @@ describe("the standalone Compose files", () => {
       const refused = run();
       expect(refused.status).toBe(1);
       expect(refused.stdout).toBe("");
-      expect(refused.stderr).toMatch(/feed approval/);
-      writeFileSync(join(cwd, "dist/feed-review.js"), "");
+      expect(refused.stderr).toMatch(/with the instance command/);
+      writeFileSync(join(cwd, "dist/instance.js"), "");
       expect(run()).toMatchObject({ status: 0, stdout: "started\n" });
     }
   });
@@ -66,6 +66,32 @@ describe("the standalone Compose files", () => {
       healthcheck: { retries: 9 },
     });
     expect(ingest.healthcheck.test).toContain("http://localhost:4999/ready");
+  });
+
+  it("leaves no container a capability, a way to gain one or processes without end", () => {
+    const { postgis, ...own } = {
+      ...parse(read(COMPOSE_FILE)).services,
+      bootstrap: parse(read(BUNDLED_FILE)).services.bootstrap,
+      postgis: parse(read(BUNDLED_FILE)).services.postgis,
+    };
+    expect(Object.keys(own)).toHaveLength(COMPOSE_SERVICES.length + 2);
+    for (const [name, service] of Object.entries(own)) {
+      expect(service, name).toMatchObject({
+        cap_drop: ["ALL"],
+        security_opt: ["no-new-privileges:true"],
+        pids_limit: 512,
+      });
+      expect(service, name).not.toHaveProperty("cap_add");
+      // Compose puts no secret of the environment into a service whose root is read-only.
+      expect(service, name).not.toHaveProperty("read_only");
+    }
+    // It starts as root to hand its volume over, and keeps nothing that reaches beyond that.
+    expect(postgis.cap_drop).toEqual(["ALL"]);
+    expect(postgis.cap_add).toEqual(["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]);
+    expect(postgis.security_opt).toEqual(["no-new-privileges:true"]);
+    const changed = manifests();
+    delete changed["ingest"].container.capDrop;
+    expect(() => render(changed)).toThrow("ingest: drop every capability");
   });
 
   it("refuses a newly required setting it does not know", () => {

@@ -1,11 +1,16 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import {
+  listAt,
+  type RecordSkipReason,
+  readAnswer,
+  recordSkipped,
+} from "@openconditions/ingest-framework/importer";
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { recordEventSkips } from "./event-skips.js";
+import { endEntry, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { jsonValue } from "./reader-fields.js";
 import { coarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -76,6 +81,31 @@ function restrictionType(limit: string | undefined): RoadEventType {
     return "dimension_restriction";
   }
   return "other";
+}
+
+/** What a `TemporaryLimit` limits, by the Swedish word it opens with. */
+const LIMITS: readonly [word: RegExp, type: string, unit: RegExp, symbol: string][] = [
+  [/^bruttovikt/i, "weight", /^ton$/i, "t"],
+  [/^axeltryck/i, "axle_load", /^ton$/i, "t"],
+  [/^bredd/i, "width", /^m(?:eter)?$/i, "m"],
+  [/^höjd/i, "height", /^m(?:eter)?$/i, "m"],
+  [/^längd/i, "length", /^m(?:eter)?$/i, "m"],
+];
+
+/**
+ * A `TemporaryLimit`, one line of text: a speed in km/h, or a weight or
+ * dimension in its unit. Anything else is carried as the publisher wrote it,
+ * which says there is a limit and lets nobody apply one it is not.
+ */
+function limitOf(limit: string | undefined): Pick<RoadEvent, "speedLimitKph" | "restrictions"> {
+  if (limit === undefined) return {};
+  const m = /^(\D*)(\d+(?:[.,]\d+)?)\s*([a-zåäö/]+)$/i.exec(limit);
+  const value = Number(m?.[2]?.replace(",", "."));
+  const unit = m?.[3] ?? "";
+  if (value > 0 && /^km\/h$/i.test(unit)) return { speedLimitKph: value };
+  const known = LIMITS.find(([word, , inUnit]) => word.test(m?.[1] ?? "") && inUnit.test(unit));
+  if (value > 0 && known) return { restrictions: [{ type: known[1], value, unit: known[3] }] };
+  return { restrictions: [{ type: "temporary_limit", raw: { TemporaryLimit: limit } }] };
 }
 
 function typeOf(rawType: string, dev: Deviation): RoadEventType {
@@ -210,47 +240,64 @@ function severityOf(code: number | undefined): RoadEvent["severity"] {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
 
-export function parseTrafikverket(
-  input: string | Buffer | unknown,
-  src: SourceDescriptor,
-): RoadEvent[] {
-  const data = jsonValue(input);
-  const results = (data as { RESPONSE?: { RESULT?: unknown[] } })?.RESPONSE?.RESULT;
-  if (!Array.isArray(results)) return [];
+export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const what = "the object API answer";
+  // A query the API refuses has an ERROR where its Situation list would be.
+  const results = readAnswer(input, what, (doc) =>
+    listAt(doc, what, "RESPONSE.RESULT").map((result) => listAt(result, what, "Situation")),
+  ) as Situation[][];
 
   const excluded = new Set((src.excludeMessageTypes ?? []).map((t) => t.trim().toLowerCase()));
   const fetchedAt = new Date().toISOString();
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
-  for (const result of results) {
-    const situations = (result as { Situation?: unknown[] })?.Situation;
-    if (!Array.isArray(situations)) continue;
-    for (const sit of situations as Situation[]) {
+  for (const situations of results) {
+    for (const sit of situations) {
+      const sitId = text(sit?.Id);
       // Only a query with includedeletedobjects returns these; a withdrawn situation is no event.
-      if (sit?.Deleted === true) continue;
+      if (sit?.Deleted === true) {
+        if (sitId) endEntry(src.id, undefined, sitId);
+        continue;
+      }
       const deviations = sit?.Deviation;
-      if (!Array.isArray(deviations)) continue;
-      const sitId = text(sit.Id);
+      if (!Array.isArray(deviations)) {
+        // Events it has, and does not say which.
+        if (deviations != null) skipEvent(src.id, "malformed", undefined, sitId);
+        continue;
+      }
+      const leftOut = (raw: unknown) =>
+        excluded.has((text((raw as Deviation | null)?.MessageType) ?? "").toLowerCase());
+      // While one of the deviations it is read for is not suspended, a situation is not.
+      const listed = new Set(
+        deviations.every((raw) => leftOut(raw) || (raw as Deviation | null)?.Suspended === true)
+          ? []
+          : [sitId],
+      );
       deviations.forEach((raw: unknown, index) => {
+        const skip = (reason: RecordSkipReason, id?: string) => {
+          if (id !== undefined && (raw as Deviation).Suspended === true)
+            endEntry(src.id, reason, id, sitId, listed);
+          else skipEvent(src.id, reason, id, sitId);
+        };
         if (raw === null || typeof raw !== "object") {
-          malformed++;
+          skip("malformed");
           return;
         }
         const dev = raw as Deviation;
         const rawType = text(dev.MessageType) ?? "";
-        if (excluded.has(rawType.toLowerCase())) return;
+        if (leftOut(raw)) return;
         const localId = text(dev.Id) ?? (sitId ? `${sitId}:${index}` : undefined);
         if (!localId) {
-          malformed++;
+          skip("malformed");
           return;
         }
         const wkts = [dev.Geometry?.Line?.WGS84, dev.Geometry?.WGS84, dev.Geometry?.Point?.WGS84];
         const geometry = wkts.reduce<Geometry | null>((g, wkt) => g ?? wktToGeometry(wkt), null);
         if (!geometry) {
-          if (wkts.some((wkt) => text(wkt) !== undefined)) malformed++;
-          else skippedNoGeometry++;
+          const placed = wkts.some((wkt) => text(wkt) !== undefined);
+          // Its place in the list stands for an id it lacks, not for one nobody can read.
+          const stated = dev.Id == null ? localId : text(dev.Id);
+          skip(placed ? "malformed" : "no_geometry", stated);
           return;
         }
         if (rawType !== "" && !Object.hasOwn(TRAFIKVERKET_SITUATIONS, rawType.toLowerCase())) {
@@ -297,6 +344,7 @@ export function parseTrafikverket(
           geometry,
           roads: roadLabel ? [{ name: roadLabel, ...(roadNumber ? { ref: roadNumber } : {}) }] : [],
           ...(dev.AffectedDirectionValue === "BothDirections" ? { direction: "both" } : {}),
+          ...limitOf(text(dev.TemporaryLimit)),
           headline: header ?? message ?? text(dev.MessageCode) ?? (rawType || type),
           description: message,
           validFrom: validityBound(dev.StartTime, "start", { timeZone: src.timeZone }) ?? null,
@@ -311,7 +359,7 @@ export function parseTrafikverket(
     }
   }
 
-  recordEventSkips("trafikverket", src.id, skippedNoGeometry, malformed, unknownValues);
+  recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);
 }

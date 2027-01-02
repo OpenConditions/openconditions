@@ -39,6 +39,7 @@ describe("message-signs-openconditions", () => {
     const { signs, partial } = await provider.searchSigns(BBOX);
 
     expect(http.calls[0]?.options?.params).toMatchObject({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "vms",
       canonical: 1,

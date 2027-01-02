@@ -1,4 +1,5 @@
 import {
+  accountFor,
   countryAlpha2,
   emptyParseOutput,
   type FeedPayloads,
@@ -6,13 +7,15 @@ import {
   type ParseOutput,
   type RecordDraft,
   type RecordSkipReason,
+  recordEnded,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { capPolygon } from "@openconditions/model-hazards";
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 
@@ -49,10 +52,14 @@ const parser = new XMLParser({
 function channelOf(body: Buffer, role: string): Record<string, unknown> {
   const raw = body.toString("utf8");
   if (/<!ENTITY/i.test(raw)) throw new Error("GDACS: XML entity declarations are not allowed");
+  // The parser closes whatever a cut document left open.
+  if (XMLValidator.validate(raw) !== true)
+    throw new Error(`GDACS answered no well-formed XML for ${role}`);
   const doc: unknown = parser.parse(raw);
   const rss = isRecord(doc) ? doc["rss"] : undefined;
   const channel = isRecord(rss) ? rss["channel"] : undefined;
   if (!isRecord(channel)) throw new Error(`GDACS answered no RSS channel for ${role}`);
+  accountFor(body);
   return channel;
 }
 
@@ -233,12 +240,16 @@ function placeOf(item: Record<string, unknown>): {
   };
 }
 
+/** Whether GDACS says that an event is over. */
+const isOver = (item: Record<string, unknown>): boolean =>
+  str(item["iscurrent"])?.toLowerCase() === "false";
+
 function toDraft(
   item: Record<string, unknown>,
   eventType: string,
   localId: string,
   geometry: Geometry,
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft | null {
   const start = gdacsTime(item["fromdate"]);
@@ -248,7 +259,7 @@ function toDraft(
   if (currency !== undefined && currency !== "true" && currency !== "false") {
     recordSkipped(feed.id, "unknown_value");
   }
-  const current = currency !== "false";
+  const current = !isOver(item);
   const end = gdacsTime(item["todate"]);
   const alert = str(item["alertlevel"]);
   const label = alertLabel(alert);
@@ -361,7 +372,7 @@ function toDraft(
  * with no RSS channel fails the parse.
  */
 export function parseGdacs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -371,7 +382,11 @@ export function parseGdacs(
   let inputCount = 0;
   let duplicates = 0;
   let terminal = 0;
-  const skip = (reason: RecordSkipReason) => recordSkipped(feed.id, reason);
+  const skip = (reason: RecordSkipReason, localId?: string, over = false) => {
+    const stored = localId === undefined ? undefined : situationId(feed, localId);
+    recordUnread(feed.id, reason, stored);
+    if (stored !== undefined && over) recordEnded(feed.id, stored);
+  };
   for (const body of payloads["events"] ?? []) {
     for (const item of itemsOf(channelOf(body, "events"))) {
       inputCount++;
@@ -391,12 +406,13 @@ export function parseGdacs(
         continue;
       }
       seen.add(localId);
+      const over = isOver(item);
       if (LEFT_TO_OTHERS.has(eventType)) {
         terminal++;
         continue;
       }
       if (!Object.hasOwn(TYPES, eventType)) {
-        skip("unknown_type");
+        skip("unknown_type", localId, over);
         continue;
       }
       const rings =
@@ -404,11 +420,11 @@ export function parseGdacs(
       const geometry: Geometry | null =
         rings.length > 0 ? { type: "MultiPolygon", coordinates: rings } : rssPoint(item);
       if (geometry === null) {
-        skip("no_geometry");
+        skip("no_geometry", localId, over);
         continue;
       }
       const draft = toDraft(item, eventType, localId, geometry, feed, ctx.fetchedAt);
-      if (draft === null) skip("malformed");
+      if (draft === null) skip("malformed", localId, over);
       else out.situations.push(draft);
     }
   }

@@ -3,9 +3,10 @@ import path from "node:path";
 import { type ChildFeed, materializeCatalogChildren } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
 import { roadFeed } from "../../__tests__/helpers/road-feed.js";
-import { roadsDomain } from "../../domain.js";
+import { roadsDomain } from "../../descriptor.js";
 import { wzdxRegistryResolver } from "../wzdx.js";
 import { jsonResponder } from "./json-responder.js";
+import { readRegistry } from "./read-registry.js";
 
 const REGISTRY = path.resolve(import.meta.dirname, "../../__tests__/fixtures/wzdx/registry.json");
 
@@ -27,15 +28,15 @@ describe("wzdxRegistryResolver", () => {
       requested.push(String(url));
       return new Response(JSON.stringify(registry));
     }) as typeof fetch;
-    expect(await wzdxRegistryResolver.resolve(PARENT, fetchFn)).not.toEqual([]);
+    expect(await wzdxRegistryResolver.resolve(PARENT, fetchFn, readRegistry)).not.toEqual([]);
     expect(requested).toEqual([REGISTRY_URL]);
   });
 
   it("refuses a parent without a main endpoint URL", async () => {
     const bare = { endpoints: { main: { urls: [REGISTRY_URL], cadenceSec: 300 } } };
-    await expect(wzdxRegistryResolver.resolve(bare, jsonResponder(registry))).rejects.toThrow(
-      /wzdx-registry.*endpoints\.main\.url/,
-    );
+    await expect(
+      wzdxRegistryResolver.resolve(bare, jsonResponder(registry), readRegistry),
+    ).rejects.toThrow(/wzdx-registry.*endpoints\.main\.url/);
   });
 
   it("has the expected id and a vendored snapshot path", () => {
@@ -44,7 +45,11 @@ describe("wzdxRegistryResolver", () => {
   });
 
   it("maps active v4.x/v3.1 rows labeled geojson OR json to WZDx children", async () => {
-    const children = await wzdxRegistryResolver.resolve(PARENT, jsonResponder(registry));
+    const children = await wzdxRegistryResolver.resolve(
+      PARENT,
+      jsonResponder(registry),
+      readRegistry,
+    );
     // Discovery excludes inactive Echo, Bravo's blank API key and Foxtrot's CWZ 1.0.
     // The parser separately accepts the captured CWZ feed.
     expect(children.map(urlOf).sort()).toEqual(
@@ -96,6 +101,7 @@ describe("wzdxRegistryResolver", () => {
           url: "https://example.test/washington",
         },
       ]),
+      readRegistry,
     );
 
     expect(kansas).toMatchObject({
@@ -115,7 +121,10 @@ describe("wzdxRegistryResolver", () => {
       terms: { note: "WZDx feed registry" },
       catalog: { resolver: "wzdx-registry", approvedChildren: ["us-wzdx-fe9b3423ea03546f-events"] },
     });
-    const { scheduled } = materializeCatalogChildren([parent], [roadsDomain]);
+    const { scheduled } = materializeCatalogChildren(
+      [parent],
+      [{ ...roadsDomain, resolvers: [wzdxRegistryResolver] }],
+    );
     expect(scheduled.map((f) => f.id)).toEqual(["us-wzdx-fe9b3423ea03546f-events"]);
     expect(scheduled[0]!.rights).toMatchObject({
       display: true,
@@ -149,6 +158,7 @@ describe("wzdxRegistryResolver", () => {
           url: "https://example.test/washington",
         },
       ]),
+      readRegistry,
     );
     expect(quebec).toMatchObject({ speedUnit: "km/h" });
     expect(other).not.toHaveProperty("speedUnit");
@@ -169,12 +179,13 @@ describe("wzdxRegistryResolver", () => {
       },
       { active: true, format: "geojson", version: "4.2", state: "Kansas", url: KANSAS },
     ];
-    const first = await wzdxRegistryResolver.resolve(PARENT, jsonResponder(rows));
+    const first = await wzdxRegistryResolver.resolve(PARENT, jsonResponder(rows), readRegistry);
     const second = await wzdxRegistryResolver.resolve(
       PARENT,
       jsonResponder(
         [...rows].reverse().map((row) => ({ ...row, state: "KS", feedname: "Renamed" })),
       ),
+      readRegistry,
     );
     expect(Object.fromEntries(first.map((c) => [urlOf(c), c.qualifier]))).toEqual(
       Object.fromEntries(second.map((c) => [urlOf(c), c.qualifier])),
@@ -197,6 +208,7 @@ describe("wzdxRegistryResolver", () => {
           url: { url: "https://xml.example/api/wzdx" },
         },
       ]),
+      readRegistry,
     );
     expect(children).toEqual([]);
   });
@@ -217,6 +229,7 @@ describe("wzdxRegistryResolver", () => {
           url: "https://keyed.example/wzdx?api_key=abc123",
         },
       ]),
+      readRegistry,
     );
     expect(urlOf(child!)).toBe("https://keyed.example/wzdx?api_key=abc123");
     expect(child).not.toHaveProperty("credentials");
@@ -224,21 +237,56 @@ describe("wzdxRegistryResolver", () => {
   });
 
   it("throws when the registry responds non-ok", async () => {
-    await expect(wzdxRegistryResolver.resolve(PARENT, jsonResponder("", 500))).rejects.toThrow(
-      /500/,
-    );
+    await expect(
+      wzdxRegistryResolver.resolve(PARENT, jsonResponder("", 500), readRegistry),
+    ).rejects.toThrow(/500/);
   });
 
   it("preserves the registry error if body cancellation fails", async () => {
     const cancel = vi.fn(() => Promise.reject(new Error("connection dropped")));
     const response = new Response(new ReadableStream({ cancel }), { status: 503 });
-    await expect(wzdxRegistryResolver.resolve(PARENT, async () => response)).rejects.toThrow(
-      new Error("HTTP 503 fetching the WZDx feed registry"),
-    );
+    await expect(
+      wzdxRegistryResolver.resolve(PARENT, async () => response, readRegistry),
+    ).rejects.toThrow(new Error("HTTP 503 fetching the registry of wzdx-registry"));
     expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("returns no children when the payload is not an array", async () => {
-    expect(await wzdxRegistryResolver.resolve(PARENT, jsonResponder({}))).toEqual([]);
+    expect(await wzdxRegistryResolver.resolve(PARENT, jsonResponder({}), readRegistry)).toEqual([]);
+  });
+
+  it("lists no feed at a URL outside the web, nor one whose key is not filled in", async () => {
+    const row = { active: true, format: "geojson", version: "4.2" };
+    const urls = [
+      "file:///etc/passwd",
+      "ftp://dot.example/wzdx",
+      "javascript:alert(1)",
+      "not a url",
+      "https://me:hunter22@dot.example/wzdx",
+      "https://dot.example\\wzdx",
+      "https://dot.example/wzdx?api_key=INSERT-API-KEY-HERE",
+      "https://dot.example/%3ckey%3e/wzdx",
+      "https://dot.example/wzdx",
+    ];
+    const children = await wzdxRegistryResolver.resolve(
+      PARENT,
+      jsonResponder(urls.map((url) => ({ ...row, url }))),
+      readRegistry,
+    );
+    expect(children.map(urlOf)).toEqual(["https://dot.example/wzdx"]);
+  });
+
+  it("approves no feed because an answer says so", async () => {
+    const listing = { url: "https://dot.example/wzdx", name: "", state: "", organization: "DOT" };
+    const answers = (entry: object) =>
+      wzdxRegistryResolver.resolve(PARENT, jsonResponder([]), async (operation) => [
+        operation.item.parse(entry),
+      ]);
+    expect(await answers(listing)).toMatchObject([
+      { selectionState: "discovered", license: "NOASSERTION" },
+    ]);
+    for (const more of [{ selectionState: "approved" }, { license: "CC0-1.0" }, { terms: {} }]) {
+      await expect(answers({ ...listing, ...more })).rejects.toThrow();
+    }
   });
 });

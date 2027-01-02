@@ -38,36 +38,30 @@ export function sseFrame(msg: SseMessage): string {
 
 /**
  * What a client would see change in a record: its content hash, which covers
- * everything a source said, and its evidence summary, which corroboration
- * changes without a new revision.
+ * everything a source said, and whatever the hash leaves out of what is served:
+ * until when the record holds, which a poll, a peer's confirmation or a grant
+ * moves without a new revision, who it came from and through whom, what was
+ * merged into it, and its evidence.
  */
 export function recordSignature(record: Rec): string {
-  const evidence = record["evidence"] as Rec | undefined;
-  return `${String(record["contentHash"])}|${JSON.stringify(evidence ?? null)}`;
-}
-
-export interface RecordDelta {
-  /** New or changed records since the previous snapshot. */
-  changed: Rec[];
-  /** Ids present last time but gone now. */
-  removed: string[];
-  /** The new id→signature map to carry into the next diff. */
-  next: Map<string, string>;
+  const { contentHash, revision, freshness, evidence, tombstone } = record;
+  const { instanceId, originChain, mergedSources } = (record["provenance"] ?? {}) as Rec;
+  return JSON.stringify([
+    contentHash,
+    revision,
+    freshness,
+    evidence,
+    tombstone,
+    instanceId,
+    originChain,
+    mergedSources,
+  ]);
 }
 
 /**
- * Diffs a fresh record set against the previous snapshot's id→signature map.
- * Pure: never mutates `prev`. First call (empty `prev`) reports everything as
- * changed.
+ * What changed since `prev`, and what is gone. Compares in the consumer's identity space: a
+ * record can project to several independent messages. Never mutates `prev`.
  */
-export function diffRecords(
-  prev: ReadonlyMap<string, string>,
-  records: readonly Rec[],
-): RecordDelta {
-  return diffById(prev, records, (record) => String(record["id"]), recordSignature);
-}
-
-/** Compare in the consumer's identity space. A record can project to several independent messages. */
 export function diffById<T, S>(
   prev: ReadonlyMap<string, S>,
   records: Iterable<T>,

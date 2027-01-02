@@ -1,10 +1,14 @@
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import type { Cell } from "./catalog/cells.js";
-import type { Env } from "./catalog/credentials.js";
-import type { CatalogResolver } from "./catalog/resolvers.js";
+import type { CredentialValues } from "./catalog/credentials.js";
+import type { CatalogResolver, InterpretRegistry } from "./catalog/resolvers.js";
+import type { PayloadDigest } from "./digest.js";
+import type { ReadIndex } from "./fetch-generation.js";
+import type { PlannedContext } from "./fetch-planned.js";
 import type { HeldPayload } from "./held.js";
-import type { ImpersonationOptions } from "./impersonate.js";
+import type { ImpersonationClient } from "./impersonate.js";
 import type { OAuthGrants } from "./oauth-grant.js";
-import type { PayloadDigest } from "./payload.js";
+import type { ProviderAccounts } from "./provider-account.js";
 
 /** When a feed's recent requests started, and the turn the next one waits for. */
 export interface Pacer {
@@ -21,12 +25,19 @@ export interface Pacer {
  * Ordinary conditional fetches keep bodies only for multi-URL endpoints,
  * where a 304 may need to be combined with a changed sibling. A singleton
  * skips parsing on 304, saving tens of MB per large feed. SMN indexes and
- * linked alerts, and PUN shards, use separate caches with their own keys.
+ * linked alerts, and the files of a generation, use separate caches with their own keys.
  */
 export interface FetchState {
   conditional: Map<
     string,
-    { etag?: string; lastModified?: string; body?: HeldPayload; payload?: PayloadDigest }
+    {
+      etag?: string;
+      lastModified?: string;
+      body?: HeldPayload;
+      payload?: PayloadDigest;
+      /** What decoded the answer when it was accepted: an unchanged one says nothing of another's. */
+      reader?: string;
+    }
   >;
   sourceConfig: Map<string, string>;
   /** Per feed id, the pacing of a feed that declares `requestLimits.perMinute`. */
@@ -37,14 +48,12 @@ export interface FetchState {
    * holds off until then.
    */
   refusedUntil: Map<string, number>;
-  /** One failed reviewed GeoFA generation per source; process-local daily backoff. */
-  geofaRetry?: Map<string, { sha256: string; at: number }>;
   /**
-   * The PUN shards passes that failed had verified, by URL, with the digest
-   * their manifest listed. Kept apart from `conditional`, which holds only
+   * The files that failed passes of a generation had verified, by URL, with the
+   * digest their index listed. Kept apart from `conditional`, which holds only
    * published generations; emptied once a generation is published.
    */
-  punProgress?: Map<
+  verifiedFiles?: Map<
     string,
     { md5: string; held: { etag?: string; lastModified?: string; body: HeldPayload } }
   >;
@@ -81,16 +90,42 @@ export interface KeptItem {
  */
 export type KeptItems = ReadonlyMap<string, KeptItem>;
 
+/** One message of a rolling bulletin as it was retrieved, with what its reader said of it. */
+export interface BulletinMessage {
+  retrieval: PayloadDigest & { headers: Record<string, string>; changed: boolean };
+  body: Buffer;
+  /** The publisher's id of it. */
+  id: string;
+  publishedAt: string;
+  /** The latest instant anything in it stays in force, where it names one. */
+  expiresAt?: string;
+}
+
+/** Acquires a role by its reader's plan, with the fetch and state of the feed it belongs to. */
+export type PlannedRole = (
+  context: PlannedContext & {
+    onHeldOver?: ((responses: readonly ReceivedResponse[]) => Promise<void>) | undefined;
+  },
+) => Promise<FetchResult>;
+
 /** What a fetch that answered carries besides its status. */
 interface FetchedPayloads {
-  /** SMN original response provenance, committed only with its variant window. */
-  smnRetrieval?: (PayloadDigest & { headers: Record<string, string>; changed: boolean })[];
+  /** Each of `buffers` as a message of a rolling bulletin, for a role whose messages the host keeps. */
+  messages?: BulletinMessage[];
+  /**
+   * What the publisher lists beside those messages and nobody reads. Unlike
+   * `incomplete` it casts no doubt on the answers: every message asked for came.
+   */
+  lacks?: string;
   /** Transport-derived upper bound for Caltrans publication, never source revision authority. */
   publicationExpiresAt?: string;
-  /** Every parsed body (including walk dependencies) was acquired in this call; held/304 copies are not acquisition evidence. */
-  bodyFreshness: "acquired" | "held";
   /** The payloads to parse. */
   buffers: Buffer[];
+  /**
+   * Why the answers may not hold every record there is, where something says so
+   * or nothing proves that they do: what they lack may still exist.
+   */
+  incomplete?: string;
   /** The URL each buffer came from, same order. Never logged: it may carry a credential. */
   urls: string[];
   /** One digest per response this call received: the raw-payload identity of each. */
@@ -109,6 +144,8 @@ interface FetchedPayloads {
    * credential.
    */
   failedUrls?: string[];
+  /** Those of `failedUrls` the publisher says do not exist, such as the folder of a day without a message yet. */
+  absentUrls?: string[];
 }
 
 /** What a tolerant set of requests yields: the answers, and how many of how many failed. */
@@ -120,8 +157,11 @@ export interface ItemsFetch extends FetchedPayloads {
 export type FetchResult =
   | ({
       status: "fetched";
-      /** Commit conditional validators only after the complete snapshot is published. */
-      accept: () => void;
+      /**
+       * Commits the conditional validators, only after the complete snapshot is
+       * published, as an answer `reader` decoded.
+       */
+      accept: (reader?: string) => void;
       validatedAtNetwork: true;
       partitions: { succeeded: number; failed: 0; total: number };
     } & FetchedPayloads)
@@ -130,7 +170,15 @@ export type FetchResult =
       validatedAtNetwork: false;
       partitions: { succeeded: number; failed: number; total: number };
     } & FetchedPayloads)
-  | { status: "not-modified"; validatedAtNetwork: true }
+  | {
+      status: "not-modified";
+      validatedAtNetwork: true;
+      /**
+       * Set when another reader than the asking one decoded the answer, which the
+       * caller holds: it stands once the asking one has decoded and accepted it too.
+       */
+      unread?: { accept: (reader?: string) => void };
+    }
   | {
       status: "no-endpoint";
       reason: "missing-configuration";
@@ -145,24 +193,47 @@ export interface ReceivedResponse {
 
 export interface FetchOptions {
   state?: FetchState;
+  /** The scheduler's representation digest for this role, including its provider account. */
+  requestKey?: string;
+  /** Measure this endpoint unconditionally, preserving accepted validators until publication. */
+  forceBody?: boolean;
+  /** What will decode the answer. Validators of an answer another one decoded serve only where the body is held. */
+  reader?: string;
+  /** Whether the caller holds the payloads the role was last accepted with, so that an unchanged answer can be decoded again. */
+  holdsAnswer?: boolean;
+  /**
+   * Whether the caller decodes the role from what it holds whenever the answer is
+   * unchanged: where it holds nothing, the role is asked for as a whole.
+   */
+  decodesHeld?: boolean;
+  /** Acquires a role whose requests its reader plans; without it such a role is refused. */
+  planned?: PlannedRole;
   /** Cancels acquisition, including queue and body waits. */
   signal?: AbortSignal;
   /**
-   * Awaited before a PUN acquisition fails, with the responses it received and
-   * keeps for a later poll. That poll reports none of them as its own, so this
-   * is where the poll that received them records and archives them.
+   * Awaited before the pass over a generation or a planned acquisition fails,
+   * with the responses it received. A later poll reports none of them as its
+   * own, so this is where the poll that received them records and archives them.
    */
   onHeldOver?: (responses: readonly ReceivedResponse[]) => Promise<void>;
+  /** The slot of the feed's format, whose facts decide how it is fetched. */
+  slot?: SlotDescriptor;
+  /** Has the installed importer read the index of a generation. */
+  readIndex?: ReadIndex;
+  /** The publishers' accounts that outlive the process; without them, a fetch counts for itself. */
+  accounts?: ProviderAccounts;
   /** The resolvers a catalogue parent may name: its domain's. */
   resolvers?: readonly CatalogResolver[];
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** Has the installed importer read the registry of a catalogue parent. */
+  interpret?: InterpretRegistry;
+  /** What the work goes by; without any, a feed that needs one cannot be fetched. */
+  credentials?: CredentialValues;
   /** Where a feed reading an OAuth2 grant takes its access token. */
   grants?: OAuthGrants;
   /** Fill the endpoint's cell placeholders for this cell. A cell read keeps no conditional-GET state. */
   cell?: Cell;
-  /** Replaces the impersonating client and DNS lookup (tests). */
-  impersonation?: ImpersonationOptions;
+  /** Replaces the impersonating client (tests). */
+  impersonation?: ImpersonationClient;
   /** The payloads of the role a per-item (`each`) endpoint reads its ids from. */
   eachSource?: readonly Buffer[];
   /** The URL of each `eachSource` payload, same order: where a walk resolves its links. */
@@ -176,6 +247,8 @@ export interface FetchOptions {
    * Without it, the role asks for every record, as its snapshot would.
    */
   since?: number;
+  /** The role's answers hold changes over a snapshot, so its pages may repeat a record. */
+  changes?: boolean;
 }
 
 /** A tolerant set of requests as a result: "partial" when any of them failed. */

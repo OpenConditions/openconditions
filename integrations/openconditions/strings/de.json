@@ -4,28 +4,28 @@
   "dataSources": {
     "domain:road-conditions": {
       "purpose": "Verkehrsereignisse, Baustellen, Sperrungen und Verkehrsfluss, gelesen über OpenConditions",
-      "dataSent": "OpenMapX übermittelt dem gewählten OpenConditions-Server (lokal oder extern) Karten- und Routenausschnitte (Begrenzungsrahmen), Filter und Ereignis-IDs, und OpenConditions liest die Straßendaten nach Gebiet aus seinem eigenen Bestand, den es durch Abruf seiner Quellen nach eigenem Zeitplan füllt. Eine Quelle, die es bei Bedarf abfragte (derzeit keine), erhielte die Rasterzellen, die das Gebiet abdecken",
+      "dataSent": "OpenMapX sendet Karten- und Routenausschnitte, Filter und Ereignis-IDs an den gewählten lokalen oder externen OpenConditions-Server. Er liest gespeicherte Daten. Beim Öffnen der Karte erhalten die Anbieter den Suchbereich nicht.",
       "dataReceived": "Verkehrslagen mit Ort, Gültigkeit, Schwere und ihren Auswirkungen auf den Verkehr"
     },
     "domain:fuel-stations": {
       "purpose": "Tankstellen und ihre Kraftstoffpreise, gelesen über OpenConditions",
-      "dataSent": "Der gewählte OpenConditions-Server (lokal oder extern) erhält den Kartenausschnitt und gegebenenfalls die Standort-ID. OpenConditions fragt manche Quellen bei Bedarf ab: Eine solche Quelle erhält die Rasterzellen oder deren Mittelpunkte, die den gesuchten Kartenausschnitt abdecken (bzw. beim Öffnen einer Tankstelle einen Ausschnitt von etwa 200 m um sie), und eine Quelle mit Schlüssel zusätzlich den API-Schlüssel des Betreibers. Quellen, die OpenConditions im Gesamtabruf liest, erhalten nichts",
+      "dataSent": "Der gewählte lokale oder externe OpenConditions-Server erhält den Suchbereich und gegebenenfalls die Standort-ID oder einen etwa 200 m breiten Ausschnitt um den Standort. OpenMapX fragt nur gespeicherte Daten ab. Bei dieser Abfrage erhält der Anbieter weder den Suchbereich noch einen API-Schlüssel des Betreibers.",
       "dataReceived": "Tankstellen mit Adresse, Marke, Öffnungszeiten, den angebotenen Kraftstoffen und ihren Preisen"
     },
     "domain:parking-sites": {
       "purpose": "Parkhäuser und andere Parkplätze mit ihren freien Stellplätzen und Tarifen, gelesen über OpenConditions",
-      "dataSent": "Der gewählte OpenConditions-Server (lokal oder extern) erhält den Kartenausschnitt und gegebenenfalls die Standort-ID. OpenConditions fragt manche Quellen bei Bedarf ab: Eine solche Quelle erhält die Rasterzellen, die den gesuchten Kartenausschnitt abdecken (bzw. beim Öffnen eines Parkplatzes einen Ausschnitt von etwa 200 m um ihn). Quellen, die OpenConditions im Gesamtabruf liest, erhalten nichts",
+      "dataSent": "Der gewählte lokale oder externe OpenConditions-Server erhält den Suchbereich und gegebenenfalls die Standort-ID oder einen etwa 200 m breiten Ausschnitt um den Standort. OpenMapX fragt nur gespeicherte Daten ab. Bei dieser Abfrage erhält der Anbieter weder den Suchbereich noch einen API-Schlüssel des Betreibers.",
       "dataReceived": "Parkplätze mit Adresse, Betreiber, Öffnungszeiten, Kapazität, freien Stellplätzen, Stellplätzen für bestimmte Fahrzeuge und Nutzergruppen sowie Tarifen"
     },
     "domain:charging-sites": {
       "purpose": "Ladestationen mit ihren Ladepunkten, Steckern, aktuellem Status und Tarifen, gelesen über OpenConditions",
-      "dataSent": "Der gewählte OpenConditions-Server (lokal oder extern) erhält den Kartenausschnitt und gegebenenfalls die Standort-ID. OpenConditions fragt manche Quellen bei Bedarf ab: Eine solche Quelle erhält die Rasterzellen, die den gesuchten Kartenausschnitt abdecken (bzw. beim Öffnen einer Ladestation einen Ausschnitt von etwa 200 m um sie), und eine Quelle mit Schlüssel zusätzlich den API-Schlüssel des Betreibers. Quellen, die OpenConditions im Gesamtabruf liest, erhalten nichts",
+      "dataSent": "Der gewählte lokale oder externe OpenConditions-Server erhält den Suchbereich und gegebenenfalls die Standort-ID oder einen etwa 200 m breiten Ausschnitt um den Standort. OpenMapX fragt nur gespeicherte Daten ab. Bei dieser Abfrage erhält der Anbieter weder den Suchbereich noch einen API-Schlüssel des Betreibers.",
       "dataReceived": "Ladestationen mit Adresse, Betreiber, Öffnungszeiten, Ladepunkten, Steckertypen und Ladeleistung, aktuellem Status der Ladepunkte sowie Tarifen"
     },
     "domain:cameras": {
       "purpose": "Verkehrs-, Wetter- und Panoramakameras mit ihren Ansichten und aktuellen Bildern, gelesen über OpenConditions",
-      "dataSent": "Der gewählte OpenConditions-Server (lokal oder extern) erhält den Kartenausschnitt und gegebenenfalls die Kamera-ID. Eine Quelle, die OpenConditions bei Bedarf abfragt, erhält die Rasterzellen, die den gesuchten Kartenausschnitt abdecken (bzw. beim Öffnen einer Kamera einen Ausschnitt von etwa 200 m um sie), und eine Quelle mit Schlüssel zusätzlich den API-Schlüssel des Betreibers; Quellen, die es im Gesamtabruf liest, erhalten nichts. Kamerabilder ruft der OpenMapX-Server ab und zeigt sie über seinen Bild-Proxy. Videostreams und Player von Drittanbietern lädt der Browser direkt, und erst nachdem die Nutzer \"Medien laden\" anklicken; deren Anbieter erhält dabei die IP-Adresse und Browserangaben der Nutzer",
-      "dataReceived": "Kameras mit Standort, Art, Betreiber, ihren Ansichten mit Blickrichtung, Status und Aktualisierungsintervall, dem aktuellen Bild oder Stream jeder Ansicht sowie einem Link zur Seite des Anbieters"
+      "dataSent": "Der gewählte lokale oder externe OpenConditions-Server erhält den Kartenausschnitt und gegebenenfalls eine Kamera-ID oder einen etwa 200 m breiten Ausschnitt um eine Kamera. OpenMapX liest gespeicherte Daten und prüft die Quelle und den Kameraeintrag, bevor der Bildproxy von OpenMapX ein freigegebenes Standbild beim Anbieter abruft. Der Browser lädt keine Streams oder externen Player.",
+      "dataReceived": "Standort, Art und Betreiber der Kamera, Blickrichtungen, Status, Aktualisierungsintervalle, freigegebene Standbilder und Links zum Anbieter"
     },
     "domain:message-signs": {
       "purpose": "Wechselverkehrszeichen und Anzeigetafeln an Straßen mit den Meldungen, die sie anzeigen, gelesen über OpenConditions",

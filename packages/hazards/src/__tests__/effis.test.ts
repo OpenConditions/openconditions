@@ -6,14 +6,14 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { runBoundedScript } from "./helpers/bounded-script.js";
 import { buffer, type Collection, collection } from "./helpers/geojson.js";
 import { effisFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T21:10:00Z";
-const effis = hazardsDomain.formats["effis"]!;
+const effis = hazardsReaders["effis"]!;
 const feed = effisFeed();
 const parse = (payloads: FeedPayloads): ParseOutput =>
   effis.parse(feed, payloads, parseContext(FETCHED, 3600));
@@ -243,7 +243,7 @@ describe("the effis format over an answer that is no layer", () => {
 
   test("a body without features fails the parse", () => {
     expect(() => parse({ main: [Buffer.from('{"message":"Forbidden"}')] })).toThrow(
-      /no feature collection/,
+      /no list at features/,
     );
   });
 });

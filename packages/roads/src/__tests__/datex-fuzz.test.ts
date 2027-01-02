@@ -86,7 +86,7 @@ describe("DATEX II parser over random situation publications", () => {
             enumerations,
           });
           const payload = Buffer.from(mutated);
-          // Read as a partial feed: a complete snapshot refuses a bad record whole.
+          // Read as a partial feed: a complete snapshot accounts for its records itself.
           const feed = testFeed(feedId, { snapshot: undefined });
           let problems: string[];
           try {
@@ -106,7 +106,7 @@ describe("DATEX II parser over random situation publications", () => {
   );
 
   it(
-    "accounts for every record of a complete snapshot, or refuses it",
+    "accounts for every record of a complete snapshot",
     async ({ skip }) => {
       if (unavailable) skip(unavailable);
       await fc.assert(
@@ -125,11 +125,8 @@ describe("DATEX II parser over random situation publications", () => {
               problems.push(`${recordCount(mutated)} records, ${out.records?.inputCount} counted`);
             }
           } catch (error) {
-            // A snapshot holding a record it cannot account for (no id, an
-            // unreadable version or time) is refused whole, by design.
-            const refused = /^snapshot (parse error|version conflict)/.test(
-              (error as Error).message,
-            );
+            // Two versions of one record that contradict each other are refused, by design.
+            const refused = /^snapshot version conflict/.test((error as Error).message);
             problems = refused ? [] : [`threw ${(error as Error).stack}`];
           }
           expect(problems, `${path}\n${report(applied, problems)}`).toEqual([]);

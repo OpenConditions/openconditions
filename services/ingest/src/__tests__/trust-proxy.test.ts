@@ -8,23 +8,16 @@ import { RateLimiter, registerRateLimit } from "../rate-limit.js";
 import { createTrustProxy } from "../trust-proxy.js";
 
 describe("createTrustProxy", () => {
-  it("trusts a single private or loopback proxy by default", () => {
-    const trustProxy = createTrustProxy(undefined);
-
-    expect(trustProxy("127.0.0.1", 0)).toBe(true);
-    expect(trustProxy("172.18.0.2", 0)).toBe(true);
-    expect(trustProxy("fd00::2", 0)).toBe(true);
-  });
-
-  it("does not trust public peers", () => {
-    const trustProxy = createTrustProxy(undefined);
-
-    expect(trustProxy("203.0.113.10", 0)).toBe(false);
+  it.each([undefined, "", "  , "])("trusts nobody by default (%j)", (ranges) => {
+    const trustProxy = createTrustProxy(ranges);
+    for (const peer of ["127.0.0.1", "::1", "172.18.0.2", "fd00::2", "203.0.113.10"]) {
+      expect(trustProxy(peer, 0)).toBe(false);
+    }
   });
 
   it("never trusts forwarded addresses beyond the immediate proxy", () => {
-    const trustProxy = createTrustProxy(undefined);
-
+    const trustProxy = createTrustProxy("uniquelocal");
+    expect(trustProxy("172.18.0.2", 0)).toBe(true);
     expect(trustProxy("172.18.0.2", 1)).toBe(false);
   });
 
@@ -34,12 +27,6 @@ describe("createTrustProxy", () => {
     expect(trustProxy("192.0.2.10", 0)).toBe(true);
     expect(trustProxy("2001:db8::10", 0)).toBe(true);
     expect(trustProxy("172.18.0.2", 0)).toBe(false);
-  });
-
-  it("fails closed when configured with an empty allowlist", () => {
-    const trustProxy = createTrustProxy("  , ");
-
-    expect(trustProxy("127.0.0.1", 0)).toBe(false);
   });
 
   it("rejects invalid proxy ranges at startup", () => {
@@ -54,7 +41,7 @@ describe("createTrustProxy with a proxy chain", () => {
 
   /** The client address the service sees for a connection from `peer`. */
   async function clientOf(peer: string, forwarded: string, chain: string | undefined = CDN) {
-    const app = Fastify({ trustProxy: createTrustProxy(undefined, chain) });
+    const app = Fastify({ trustProxy: createTrustProxy(PROXY, chain) });
     app.get("/", async (req) => req.ip);
     try {
       const res = await app.inject({
@@ -93,7 +80,7 @@ describe("createTrustProxy with a proxy chain", () => {
     expect(await clientOf("198.51.100.7", "192.0.2.9")).toBe("198.51.100.7");
   });
 
-  it("does not apply the private default ranges beyond the first hop", async () => {
+  it("does not take a private address for a proxy beyond the first hop", async () => {
     expect(await clientOf(PROXY, "192.0.2.9, 10.0.0.5")).toBe("10.0.0.5");
     expect(await clientOf(PROXY, "192.0.2.9, 10.0.0.5, 198.51.100.7")).toBe("10.0.0.5");
   });
@@ -109,7 +96,7 @@ describe("createTrustProxy with a proxy chain", () => {
     },
   );
 
-  it.each(["primary", "feeds"])(
+  it.each(["primary", "heavy"])(
     "refuses a universal chain before %s takes database locks",
     (role) => {
       const result = spawnSync(
@@ -123,8 +110,6 @@ describe("createTrustProxy with a proxy chain", () => {
             OPENCONDITIONS_INSTANCE_ID: "proxy.example.org",
             OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
             OPENCONDITIONS_INGEST_ROLE: role,
-            OPENCONDITIONS_INGEST_FEEDS: "de-bw-mobidata-parking",
-            OPENCONDITIONS_INGEST_WORKER_FEEDS: "de-bw-mobidata-parking",
             TRUST_PROXY_CHAIN_CIDRS: "0.0.0.0/1,128.0.0.0/1",
           },
         },
@@ -136,7 +121,7 @@ describe("createTrustProxy with a proxy chain", () => {
   );
 
   it("limits clients behind one chain separately, whatever else they send", async () => {
-    const app = Fastify({ trustProxy: createTrustProxy(undefined, CDN) });
+    const app = Fastify({ trustProxy: createTrustProxy(PROXY, CDN) });
     registerScope(app, undefined);
     registerRateLimit(app, new RateLimiter({ max: 1, windowMs: 60_000, now: () => 0 }));
     app.get("/situations", async () => ({ records: [] }));

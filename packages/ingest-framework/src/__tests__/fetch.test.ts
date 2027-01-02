@@ -1,11 +1,12 @@
 import { setImmediate } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import { describe, expect, it, vi } from "vitest";
-import type { CatalogResolver, ChildFeed } from "../catalog/resolvers.js";
+import type { CatalogResolver, ChildFeed, InterpretRegistry } from "../catalog/resolvers.js";
 import type { CatalogFeed, FeedEndpoint } from "../catalog/types.js";
+import { digestPayload } from "../digest.js";
 import { createFetchState, type FetchOptions, fetchEndpoint } from "../fetch.js";
 import { heldBuffer, holdPayload } from "../held.js";
-import { digestPayload } from "../payload.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
 /** A feed `id` whose `main` endpoint is `endpoint` (cadence 300 s unless given). */
@@ -22,6 +23,9 @@ function makeFeed(
   });
 }
 
+/** The resolvers here list their children themselves. */
+const interpret: InterpretRegistry = async () => [];
+
 /**
  * Builds a feed backed by a one-off catalog resolver that resolves the given
  * URLs into children, so the catalog fan-out (bounded concurrency + per-URL
@@ -34,6 +38,7 @@ function cataloguedFeed(
 ): { feed: CatalogFeed; opts: FetchOptions } {
   const resolver: CatalogResolver = {
     id: `res-${id}`,
+    family: "registries",
     snapshotPath: "/nonexistent.json",
     snapshot: [],
     resolve: async () =>
@@ -42,19 +47,19 @@ function cataloguedFeed(
           qualifier: `c${i}`,
           name: `${id}-${i}`,
           endpoints: { main: { url, cadenceSec: 300 } },
-          selectionState: "discovered",
+          selectionState: "approved",
         }),
       ),
   };
   const feed = makeFeed(
     id,
-    { url: "https://registry.test/index" },
+    { url: new URL("/index", urls[0] ?? "https://registry.test").href },
     {
       catalog: { resolver: resolver.id },
       ...extra,
     },
   );
-  return { feed, opts: { resolvers: [resolver] } };
+  return { feed, opts: { resolvers: [resolver], interpret } };
 }
 
 const okFor = (
@@ -270,20 +275,26 @@ describe("fetchEndpoint — catalog fan-out", () => {
 
   it("hands the resolver the parent, whose main endpoint names the registry", async () => {
     const resolve = vi.fn(async (): Promise<ChildFeed[]> => []);
-    const resolver: CatalogResolver = { id: "parented", snapshotPath: "/x", snapshot: [], resolve };
+    const resolver: CatalogResolver = {
+      id: "parented",
+      family: "registries",
+      snapshotPath: "/x",
+      snapshot: [],
+      resolve,
+    };
     const feed = makeFeed(
       "parented",
       { url: "https://registry.test/index" },
       { catalog: { resolver: "parented" } },
     );
     const fetchFn = okFor(() => "{}");
-    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver] });
-    expect(resolve).toHaveBeenCalledWith(feed, expect.any(Function));
+    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver], interpret });
+    expect(resolve).toHaveBeenCalledWith(feed, expect.any(Function), interpret);
   });
 
   it("prefers the catalog over the parent's own url", async () => {
     const { feed, opts } = cataloguedFeed("both", ["https://x.test/a"], {
-      endpoints: { main: { url: "https://static.test/should-not-be-used", cadenceSec: 300 } },
+      endpoints: { main: { url: "https://x.test/should-not-be-used", cadenceSec: 300 } },
     });
     const bufs = await fetchBuffers(
       feed,
@@ -297,6 +308,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
   it("fans out the children's urls of the requested role", async () => {
     const resolver: CatalogResolver = {
       id: "roles",
+      family: "registries",
       snapshotPath: "/nonexistent.json",
       snapshot: [],
       resolve: async (): Promise<ChildFeed[]> => [
@@ -307,19 +319,19 @@ describe("fetchEndpoint — catalog fan-out", () => {
             main: { urls: ["https://a.test/1", "https://a.test/2"], cadenceSec: 60 },
             detail: { url: "https://a.test/detail", cadenceSec: 60 },
           },
-          selectionState: "discovered",
+          selectionState: "approved",
         },
         {
           qualifier: "b",
           name: "b",
           endpoints: { detail: { url: "https://b.test/detail", cadenceSec: 60 } },
-          selectionState: "discovered",
+          selectionState: "approved",
         },
       ],
     };
     const feed = makeFeed(
       "roles",
-      { url: "https://registry.test" },
+      { url: "https://a.test" },
       {
         catalog: { resolver: "roles" },
       },
@@ -329,28 +341,29 @@ describe("fetchEndpoint — catalog fan-out", () => {
       seen.push(String(u));
       return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
-    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver] });
+    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver], interpret });
     expect(seen.sort()).toEqual(["https://a.test/1", "https://a.test/2"]);
   });
 
   it("applies catalog.filter to the resolved children, fetching only the matches", async () => {
     const resolver: CatalogResolver = {
       id: "filtered-registry",
+      family: "registries",
       snapshotPath: "/nonexistent.json",
       snapshot: [],
       resolve: async () => [
         {
           qualifier: "us",
           name: "us",
-          endpoints: { main: { url: "https://us.example/f", cadenceSec: 300 } },
-          selectionState: "discovered",
+          endpoints: { main: { url: "https://registry.test/us", cadenceSec: 300 } },
+          selectionState: "approved",
           attribution: "US",
         },
         {
           qualifier: "ca",
           name: "ca",
           endpoints: { main: { url: "https://ca.example/f", cadenceSec: 300 } },
-          selectionState: "discovered",
+          selectionState: "approved",
           attribution: "CA",
         },
       ],
@@ -368,11 +381,49 @@ describe("fetchEndpoint — catalog fan-out", () => {
         catalog: { resolver: "filtered-registry", filter: { attribution: "US" } },
       },
     );
-    const result = await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver] });
+    const result = await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver], interpret });
     expect(result.status).toBe("fetched");
     if (result.status !== "fetched") throw new Error("expected fetched");
     expect(result.buffers).toHaveLength(1);
-    expect(seen).toEqual(["https://us.example/f"]);
+    expect(seen).toEqual(["https://registry.test/us"]);
+  });
+
+  it("fetches no child its resolver has not approved", async () => {
+    const { feed, opts } = cataloguedFeed("listed", ["https://x.test/a", "https://x.test/b"]);
+    const [resolver] = opts.resolvers!;
+    const listed = await resolver!.resolve(feed, fetch, interpret);
+    resolver!.resolve = async () => [
+      listed[0]!,
+      { ...listed[1]!, selectionState: "discovered" as const },
+    ];
+    const bufs = await fetchBuffers(
+      feed,
+      okFor((u) => u),
+      opts,
+    );
+    expect(bufs.map(String)).toEqual(["https://x.test/a"]);
+  });
+
+  it("asks no host but the one its registry was reviewed at", async () => {
+    const { feed, opts } = cataloguedFeed("elsewhere", ["https://x.test/a", "https://y.test/b"], {
+      auth: { kind: "bearer", credential: "key" },
+      credentials: { key: { title: "Key" } },
+    });
+    const fetchFn = vi.fn(okFor((u) => u));
+    const credentials = { "elsewhere.key": "secret" };
+    await expect(fetchEndpoint(feed, "main", fetchFn, { ...opts, credentials })).rejects.toThrow(
+      /names https:\/\/y\.test\/b, which is not on its own host/,
+    );
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("needs an importer to read the registry", async () => {
+    const { feed, opts } = cataloguedFeed("unread", ["https://x.test/a"]);
+    await expect(
+      fetchEndpoint(feed, "main", vi.fn() as unknown as typeof fetch, {
+        resolvers: opts.resolvers!,
+      }),
+    ).rejects.toThrow(/no importer to read the registry/);
   });
 
   it("throws for a feed referencing a resolver it was not given", async () => {
@@ -622,7 +673,7 @@ describe("fetchEndpoint — caller cancellation", () => {
       },
       {
         signal: caller.signal,
-        env: { TOKEN_ID: "id", TOKEN_SECRET: "secret" },
+        credentials: { "token.id": "id", "token.secret": "secret" },
         state: createFetchState(),
       },
     );
@@ -885,7 +936,7 @@ describe("fetchEndpoint — tolerant fan-out of a urls list", () => {
         (u) => u,
         (u) => u.endsWith("/bad"),
       ),
-      { env: { FANOUT_EXPAND_SUB: "ok,bad" } },
+      { credentials: { "fanout-expand.sub": "ok,bad" } },
     );
     expect(res).toMatchObject({ status: "partial", partitions: { succeeded: 1, total: 2 } });
   });
@@ -911,7 +962,7 @@ describe("fetchEndpoint — tolerant fan-out of a urls list", () => {
 });
 
 describe("fetchEndpoint — url templates", () => {
-  it("interpolates a ${field} url from the feed's credential env var", async () => {
+  it("interpolates a ${field} url from the feed's credential", async () => {
     const feed = makeFeed(
       "tpl",
       { url: "https://h.test/f?k=${key}" },
@@ -922,12 +973,7 @@ describe("fetchEndpoint — url templates", () => {
       seen.push(String(input));
       return new Response("ok", { status: 200 });
     }) as unknown as typeof fetch;
-    vi.stubEnv("TPL_KEY", "secret");
-    try {
-      await fetchEndpoint(feed, "main", fetchFn);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await fetchEndpoint(feed, "main", fetchFn, { credentials: { "tpl.key": "secret" } });
     expect(seen).toEqual(["https://h.test/f?k=secret"]);
   });
 
@@ -945,7 +991,7 @@ describe("fetchEndpoint — url templates", () => {
         seen.push(String(input));
         return new Response("ok", { status: 200 });
       }) as unknown as typeof fetch,
-      { env: { MOB_SUB: "a, b" } },
+      { credentials: { "mob.sub": "a, b" } },
     );
     expect(seen.sort()).toEqual([
       "https://m.test/subscription/a/pull?subscriptionID=a",
@@ -971,7 +1017,7 @@ describe("fetchEndpoint — POST body template", () => {
       captured = init;
       return new Response("<ok/>", { status: 200 });
     }) as unknown as typeof fetch;
-    await fetchEndpoint(feed, "main", fetchFn, { env: { POST_MY_KEY: "sekret" } });
+    await fetchEndpoint(feed, "main", fetchFn, { credentials: { "post.my_key": "sekret" } });
     expect(captured?.method).toBe("POST");
     expect(captured?.body).toBe('<REQUEST authenticationkey="sekret"><QUERY/></REQUEST>');
     expect(new Headers(captured?.headers).get("Content-Type")).toBe("application/xml");
@@ -990,7 +1036,7 @@ describe("fetchEndpoint — POST body template", () => {
         feed,
         "main",
         (async () => new Response("<ok/>", { status: 200 })) as unknown as typeof fetch,
-        { env: { DATABASE_URL: "postgres://leak" } },
+        { credentials: { DATABASE_URL: "postgres://leak" } },
       ),
     ).rejects.toThrow(/DATABASE_URL.*not a credential/);
   });
@@ -1006,7 +1052,11 @@ describe("fetchEndpoint — redaction", () => {
         {
           credentials: { subscription_id: { title: "Subscription" } },
           endpoints: {
-            main: { url: "https://mobilithek.test/index/${subscription_id}", cadenceSec: 300 },
+            main: {
+              url: "https://mobilithek.test/index",
+              headers: { "X-Subscription": "${subscription_id}" },
+              cadenceSec: 300,
+            },
           },
         },
       );
@@ -1015,7 +1065,7 @@ describe("fetchEndpoint — redaction", () => {
           feed,
           "main",
           (async () => new Response("err", { status: 500 })) as unknown as typeof fetch,
-          { ...opts, env: { PATH_SECRET_SUBSCRIPTION_ID: "999999secretid" } },
+          { ...opts, credentials: { "path-secret.subscription_id": "999999secretid" } },
         ),
       ).rejects.toThrow();
       const logged = warnSpy.mock.calls.map((c) => c.join(" ")).join("\n");
@@ -1028,8 +1078,44 @@ describe("fetchEndpoint — redaction", () => {
 });
 
 describe("fetchEndpoint — conditional GET", () => {
+  it("measures a due role without discarding the accepted validators before publication", async () => {
+    const feed = makeFeed(
+      "measured",
+      { url: "https://h.test/base" },
+      {
+        endpoints: {
+          main: { url: "https://h.test/base", cadenceSec: 86400 },
+          status: { url: "https://h.test/live", cadenceSec: 600 },
+        },
+      },
+    );
+    const state = createFetchState();
+    const seen: (string | null)[] = [];
+    const send: typeof fetch = async (_, init) => {
+      const prior = new Headers(init?.headers).get("If-None-Match");
+      seen.push(prior);
+      return prior
+        ? new Response(null, { status: 304 })
+        : new Response("payload", { headers: { etag: `"${seen.length}"` } });
+    };
+    for (const role of ["main", "status"]) {
+      const first = await fetchEndpoint(feed, role, send, { state });
+      if (first.status !== "fetched") throw Error(first.status);
+      first.accept();
+    }
+    // Nothing accepts the measurement. Both validators must still be usable.
+    const trial = await fetchEndpoint(feed, "status", send, { state, forceBody: true });
+    expect(trial.status).toBe("fetched");
+    for (const role of ["main", "status"]) await fetchEndpoint(feed, role, send, { state });
+    expect(seen).toEqual([null, null, null, '"1"', '"2"']);
+  });
+
   it.each([
-    { name: "a plain URL", feed: makeFeed("cond", { url: "https://h.test/f.xml" }), env: {} },
+    {
+      name: "a plain URL",
+      feed: makeFeed("cond", { url: "https://h.test/f.xml" }),
+      credentials: {},
+    },
     {
       name: "one expanded tolerant subscription",
       feed: makeFeed(
@@ -1037,9 +1123,9 @@ describe("fetchEndpoint — conditional GET", () => {
         { url: "https://h.test/${sub}", expand: "sub", fanout: "tolerant" },
         { credentials: { sub: { title: "Subscriptions" } } },
       ),
-      env: { FANOUT_TOL_SINGLE_SUB: "f.xml" },
+      credentials: { "fanout-tol-single.sub": "f.xml" },
     },
-  ])("returns unchanged on a validated 304 for $name", async ({ feed, env }) => {
+  ])("returns unchanged on a validated 304 for $name", async ({ feed, credentials }) => {
     const state = createFetchState();
     const validators: (string | null)[] = [];
     const fetchFn: typeof fetch = async (_, init) => {
@@ -1048,11 +1134,11 @@ describe("fetchEndpoint — conditional GET", () => {
         ? new Response("payload-v1", { headers: { ETag: 'W/"v1"' } })
         : new Response(null, { status: 304 });
     };
-    const first = await fetchEndpoint(feed, "main", fetchFn, { state, env });
+    const first = await fetchEndpoint(feed, "main", fetchFn, { state, credentials });
     if (first.status !== "fetched") throw Error(first.status);
     expect(first.buffers.map(String)).toEqual(["payload-v1"]);
     first.accept();
-    const second = await fetchEndpoint(feed, "main", fetchFn, { state, env });
+    const second = await fetchEndpoint(feed, "main", fetchFn, { state, credentials });
     expect(second).toEqual({ status: "not-modified", validatedAtNetwork: true });
     expect(validators).toEqual([null, 'W/"v1"']);
   });
@@ -1098,7 +1184,6 @@ describe("fetchEndpoint — conditional GET", () => {
     const first = await fetchEndpoint(feed, "main", fetchFn, { state });
     if (first.status === "fetched") first.accept();
     expect(first.status).toBe("fetched");
-    if (first.status === "fetched") expect(first.bodyFreshness).toBe("acquired");
     const kept = async (url: string) => {
       const body = state.conditional.get(`${feed.id}#main\0${url}`)?.body;
       return body === undefined ? undefined : (await heldBuffer(body)).toString();
@@ -1111,7 +1196,6 @@ describe("fetchEndpoint — conditional GET", () => {
     // A comes from cache (304), B is fresh — the full source is re-parsed, in order.
     const bodies = second.status === "fetched" ? second.buffers.map((x) => x.toString()) : [];
     expect(bodies).toEqual([`${a}-v1`, `${b}-v2`]);
-    if (second.status === "fetched") expect(second.bodyFreshness).toBe("held");
   });
 
   it("leaves compressed bodies unread when every URL replies 304", async () => {
@@ -1271,7 +1355,7 @@ describe("fetchEndpoint — conditional GET", () => {
           : new Response(new URL(String(input)).pathname, { headers: { etag: '"v1"' } });
       };
       const poll = (items: string) =>
-        fetchEndpoint(feed, "main", upstream, { state, env: { DYNAMIC_SUB: items } });
+        fetchEndpoint(feed, "main", upstream, { state, credentials: { "dynamic.sub": items } });
       const first = await poll(before);
       if (first.status !== "fetched") throw Error(first.status);
       first.accept();
@@ -1321,7 +1405,7 @@ describe("fetchEndpoint — operational outcomes", () => {
       ),
       "main",
       vi.fn() as unknown as typeof fetch,
-      { state: createFetchState(), env: {} },
+      { state: createFetchState(), credentials: {} },
     );
 
     expect(result).toEqual({
@@ -1432,12 +1516,23 @@ describe("payload digests", () => {
   });
 });
 
-describe("Caltrans transport freshness", () => {
+/** A slot whose records may be shown no longer than their answer counts as fresh. */
+const aged: SlotDescriptor = {
+  id: "aged",
+  family: "aged",
+  kind: "features",
+  products: ["signs"],
+  modes: ["full"],
+  roles: { main: { required: true } },
+  shownWhile: "http-fresh",
+};
+
+describe("records shown while their answer is fresh", () => {
   const at = Date.parse("2026-11-07T08:00:00Z");
   const feed = makeFeed(
     "caltrans-age",
     { url: "https://example.test/cms" },
-    { format: "caltrans-cms", freshnessWindowSec: 900 },
+    { freshnessWindowSec: 900 },
   );
   it.each([
     [{ age: "900" }, "stale response"],
@@ -1454,17 +1549,21 @@ describe("Caltrans transport freshness", () => {
     const response = new Response(new ReadableStream({ cancel }), {
       headers: { ...headers, etag: '"old"' },
     });
-    await expect(fetchEndpoint(feed, "main", async () => response, { state, at })).rejects.toThrow(
-      new Error(`Caltrans transport freshness: ${reason}`),
-    );
+    await expect(
+      fetchEndpoint(feed, "main", async () => response, { slot: aged, state, at }),
+    ).rejects.toThrow(new Error(`HTTP freshness: ${reason}`));
     expect(cancel).toHaveBeenCalledOnce();
     expect(state.conditional.size).toBe(0);
   });
   it("preserves the freshness error when there is no body", async () => {
     const response = new Response(null, { headers: { age: "bad" } });
     await expect(
-      fetchEndpoint(feed, "main", async () => response, { state: createFetchState(), at }),
-    ).rejects.toThrow(new Error("Caltrans transport freshness: malformed Age"));
+      fetchEndpoint(feed, "main", async () => response, {
+        slot: aged,
+        state: createFetchState(),
+        at,
+      }),
+    ).rejects.toThrow(new Error("HTTP freshness: malformed Age"));
   });
   it("requests revalidation and caps accepted age without using Last-Modified", async () => {
     let request: RequestInit | undefined;
@@ -1481,7 +1580,7 @@ describe("Caltrans transport freshness", () => {
           },
         });
       }) as typeof fetch,
-      { state: createFetchState(), at },
+      { slot: aged, state: createFetchState(), at },
     );
     expect(new Headers(request?.headers).get("cache-control")).toBe("no-cache");
     expect(result).toMatchObject({
@@ -1496,12 +1595,12 @@ it.each([
   [{ age: "899" }, "2026-11-07T08:00:01.000Z"],
   [{ date: "Sat, 07 Nov 2026 09:00:00 GMT" }, "2026-11-07T08:15:00.000Z"],
   [{ "last-modified": "Wed, 01 Jan 2020 00:00:00 GMT" }, "2026-11-07T08:15:00.000Z"],
-])("bounds Caltrans response %j", async (headers, expiry) => {
+])("bounds an aged response %j", async (headers, expiry) => {
   const result = await fetchEndpoint(
-    makeFeed("age-bound", { url: "https://example.test/cms" }, { format: "caltrans-cms" }),
+    makeFeed("age-bound", { url: "https://example.test/cms" }),
     "main",
     (async () => new Response("ok", { headers })) as typeof fetch,
-    { state: createFetchState(), at: Date.parse("2026-11-07T08:00:00Z") },
+    { slot: aged, state: createFetchState(), at: Date.parse("2026-11-07T08:00:00Z") },
   );
   expect(result.status).toBe("fetched");
   if (result.status === "fetched")
@@ -1509,7 +1608,7 @@ it.each([
       100,
     );
 });
-it("keeps the transport policy scoped to CMS", async () => {
+it("keeps that policy to the slots that ask for it", async () => {
   const result = await fetchEndpoint(
     makeFeed("other-feed", { url: "https://example.test/other" }),
     "main",
@@ -1535,3 +1634,34 @@ it.each(["ordinary", "tolerant"] as const)(
     expect(fetchFn).not.toHaveBeenCalled();
   },
 );
+
+describe("fetchEndpoint: an answer another reader decoded", () => {
+  const state = () => createFetchState();
+  const conditional = (calls: (string | null)[]) =>
+    (async (_url: unknown, init?: RequestInit) => {
+      const held = new Headers(init?.headers).get("if-none-match");
+      calls.push(held);
+      return held
+        ? new Response(null, { status: 304 })
+        : new Response("body", { headers: { etag: '"1"' } });
+    }) as typeof fetch;
+
+  it("is asked for as a whole where nobody holds it, and accepted for the reader that decodes it", async () => {
+    const feed = makeFeed("read-again", { url: "https://example.test/a" });
+    const calls: (string | null)[] = [];
+    const shared = state();
+    const ask = (reader: string, holdsAnswer = false) =>
+      fetchEndpoint(feed, "main", conditional(calls), { state: shared, reader, holdsAnswer });
+    const first = await ask("a");
+    if (first.status !== "fetched") throw new Error("expected a body");
+    first.accept("a");
+    expect(await ask("a")).toEqual({ status: "not-modified", validatedAtNetwork: true });
+    expect(await ask("b")).toMatchObject({ status: "fetched" });
+    // Nothing was accepted for b: a's answer still stands, and b may read a held copy of it.
+    const held = await ask("b", true);
+    if (held.status !== "not-modified") throw new Error("expected no body");
+    held.unread?.accept("b");
+    expect(await ask("b")).toEqual({ status: "not-modified", validatedAtNetwork: true });
+    expect(calls).toEqual([null, '"1"', null, '"1"', '"1"']);
+  });
+});

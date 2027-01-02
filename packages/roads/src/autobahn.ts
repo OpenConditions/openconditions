@@ -1,12 +1,19 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
-import { coreLog, deriveSeverity } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
-import { type Schedule, zonedWallClockToInstant } from "@openconditions/model";
+import { coreLog, deriveSeverity, toIsoTimestamp } from "@openconditions/core";
+import { readAnswer, recordSkipped, statedId } from "@openconditions/ingest-framework/importer";
+import {
+  localDateInZone,
+  localTimeInZone,
+  type Schedule,
+  zonedWallClockToInstant,
+} from "@openconditions/model";
 import { AUTOBAHN_SITUATIONS, autobahnClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
+import { isoDuration } from "./iso-duration.js";
 import type { LaneStatus, Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
-import { buildLocalSchedule, type LocalSchedule, withTimezone } from "./schedule.js";
+import { type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -70,7 +77,9 @@ function roadsFromTitle(title: string | undefined): RoadRef[] {
 }
 
 /** The Autobahn lane diagram (impact.symbols) → lane statuses; CLOSED/ARROW/
- * BREAKDOWN are lanes, BORDER/SEPARATE are dividers (ignored). */
+ * BREAKDOWN are lanes, BORDER/SEPARATE are dividers (ignored). A hard shoulder
+ * counts as one: beside closed lanes alone the diagram does not say whether it
+ * carries their traffic, so they are no closure. */
 function laneSymbolsToLanes(symbols: unknown): {
   lanes: LaneStatus[];
   closed: number;
@@ -113,7 +122,7 @@ function coerceTimestamp(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   if (raw.trim() === "") return null;
 
-  // Date.parse may accept a dotted German date as month first in the host zone.
+  // A year of two digits, which no other source writes.
   const german = raw.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+(\d{1,2}):(\d{2})/);
   if (german) {
     const [, day, month, year, hour, minute] = german;
@@ -123,8 +132,7 @@ function coerceTimestamp(raw: unknown): string | null {
     }
   }
 
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  return toIsoTimestamp(raw, BERLIN_TZ) ?? null;
 }
 
 function joinDescription(raw: unknown): string | undefined {
@@ -227,6 +235,10 @@ function berlinWallClockToISO(
   );
 }
 
+/** The day after a `YYYY-MM-DD` date. */
+const nextDate = (date: string) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
 function pad2(s: string): string {
   return s.padStart(2, "0");
 }
@@ -237,13 +249,10 @@ function localTime(hour: string, minute: string): string {
   return `${pad2(hour)}:${pad2(minute)}`;
 }
 
-interface ParsedWindow {
-  startISO: string;
-  endISO: string;
-  /** Local (Berlin) wall-clock parts, kept to build the recurrence schedule. */
-  startDate: string; // YYYY-MM-DD
-  timeStart: string; // HH:MM
-  timeEnd: string; // HH:MM
+/** One listed window, `[start, end)` in epoch milliseconds. */
+interface ListedWindow {
+  start: number;
+  end: number;
 }
 
 // The "gültig zu folgenden Zeiträumen" list comes in two phrasings:
@@ -260,28 +269,29 @@ const WINDOW_SAME_DAY_RE =
 const BEGIN_RE = /Beginn:\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+um\s+(\d{1,2}):(\d{2})\s*Uhr/i;
 const END_RE = /Ende:\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+um\s+(\d{1,2}):(\d{2})\s*Uhr/i;
 
-function parseWindowList(description: string): ParsedWindow[] {
-  const out: ParsedWindow[] = [];
-  type WallTime = [year: string, month: string, day: string, hour: string, minute: string];
-  const append = (start: WallTime, end: WallTime) => {
-    const startISO = berlinWallClockToISO(...start);
-    const endISO = berlinWallClockToISO(...end);
-    if (!startISO || !endISO) return;
-    const [year, month, day, hour, minute] = start;
-    const [, , , endHour, endMinute] = end;
-    out.push({
-      startISO,
-      endISO,
-      startDate: localDate(year, month, day),
-      timeStart: localTime(hour, minute),
-      timeEnd: localTime(endHour, endMinute),
-    });
+type WallTime = [year: string, month: string, day: string, hour: string, minute: string];
+
+/** The windows a description lists, and how many of its lines name no readable one. */
+function listedWindows(description: string): { windows: ListedWindow[]; unread: number } {
+  const windows: ListedWindow[] = [];
+  let unread = 0;
+  const append = (from: WallTime, to: WallTime, sameDay: boolean) => {
+    const start = Date.parse(berlinWallClockToISO(...from) ?? "");
+    let end = Date.parse(berlinWallClockToISO(...to) ?? "");
+    // "13.08.26 von 22:00 bis 05:00 Uhr" ends on the morning after.
+    if (sameDay && end <= start) {
+      const [year, month, day, hour, minute] = to;
+      const next = nextDate(localDate(year, month, day)).split("-") as [string, string, string];
+      end = Date.parse(berlinWallClockToISO(...next, hour, minute) ?? "");
+    }
+    if (end > start) windows.push({ start, end });
+    else unread++;
   };
   // Cross-date / overnight windows.
   for (const m of description.matchAll(WINDOW_CROSS_DATE_RE)) {
     const [, d1, mo1, y1, h1, mi1, d2, mo2, y2, h2, mi2] = m;
     if (!d1 || !mo1 || !y1 || !h1 || !mi1 || !d2 || !mo2 || !y2 || !h2 || !mi2) continue;
-    append([y1, mo1, d1, h1, mi1], [y2, mo2, d2, h2, mi2]);
+    append([y1, mo1, d1, h1, mi1], [y2, mo2, d2, h2, mi2], false);
   }
   // Same-day windows ("… von HH:MM bis HH:MM Uhr"). The two patterns are
   // structurally disjoint — a cross-date line has "bis zum <date>", never
@@ -289,75 +299,85 @@ function parseWindowList(description: string): ParsedWindow[] {
   for (const m of description.matchAll(WINDOW_SAME_DAY_RE)) {
     const [, d, mo, y, h1, mi1, h2, mi2] = m;
     if (!d || !mo || !y || !h1 || !mi1 || !h2 || !mi2) continue;
-    append([y, mo, d, h1, mi1], [y, mo, d, h2, mi2]);
+    append([y, mo, d, h1, mi1], [y, mo, d, h2, mi2], true);
   }
-  return out;
+  return { windows, unread };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Collapse parsed windows into recurrence windows grouped by daily time-of-day
- * (local), each spanning the earliest→latest start date. The common case (one
- * nightly 20:00–05:00 band over consecutive nights) yields a single window.
- *
- * Windows spanning ≥24h are CONTINUOUS multi-day closures, not daily
- * recurrences (e.g. "00:00 Uhr bis zum 24:00 Uhr" over months) — they bound
- * validFrom/validTo (the caller derives those from every window) but are
- * excluded here so they don't become a misleading single-day schedule.
+ * Schedules that are in effect exactly while a listed window is. Windows that
+ * start at one local time on consecutive days and last equally long are one
+ * daily recurrence, the usual run of nights. Every other window is one
+ * occurrence, for as long as it lasts: a date left out is a day the road is open.
+ * The length is the time that elapses, so the night of a clock change, an hour
+ * shorter or longer by the same times, stands by itself.
  */
-function windowsToSchedule(windows: ParsedWindow[]): LocalSchedule[] {
-  const byTime = new Map<string, ParsedWindow[]>();
-  for (const w of windows) {
-    if (Date.parse(w.endISO) - Date.parse(w.startISO) >= DAY_MS) continue;
-    const key = `${w.timeStart}-${w.timeEnd}`;
-    const group = byTime.get(key);
-    if (group) group.push(w);
-    else byTime.set(key, [w]);
-  }
-  const out: LocalSchedule[] = [];
-  for (const group of byTime.values()) {
-    const first = group[0];
-    if (!first) continue;
-    const dates = group.map((g) => g.startDate).sort();
-    out.push(
-      buildLocalSchedule({
-        startDate: dates[0],
-        endDate: dates[dates.length - 1],
-        startTime: first.timeStart,
-        endTime: first.timeEnd,
-      }),
+function windowsToSchedule(windows: readonly ListedWindow[]): LocalSchedule[] {
+  const runs: { first: string; last: string; startTime: string; window: ListedWindow }[] = [];
+  const length = ({ start, end }: ListedWindow) => end - start;
+  for (const window of [...windows].sort((a, b) => a.start - b.start)) {
+    const day = localDateInZone(new Date(window.start), BERLIN_TZ);
+    const startTime = localTimeInZone(new Date(window.start), BERLIN_TZ).slice(0, 5);
+    const run = runs.find(
+      (r) =>
+        r.startTime === startTime &&
+        length(r.window) === length(window) &&
+        length(window) < DAY_MS &&
+        (nextDate(r.last) === day || r.last === day),
     );
+    if (run) run.last = day;
+    else runs.push({ first: day, last: day, startTime, window });
   }
-  return out;
+  return runs.map(({ first, last, startTime, window }) => ({
+    repeatFrequency: "P1D",
+    startDate: first,
+    endDate: last,
+    startTime,
+    ...(length(window) < DAY_MS
+      ? { endTime: localTimeInZone(new Date(window.end), BERLIN_TZ).slice(0, 5) }
+      : {}),
+    duration: isoDuration(length(window)),
+  }));
 }
 
 interface Temporal {
   validFrom: string | null;
   validTo: string | null;
   schedule?: Schedule[];
+  /** Listed windows that could not be read. */
+  unread?: number;
 }
 
 /**
- * Derive the structured validity from an Autobahn item. `startTimestamp` (ISO)
- * is authoritative for the start. The end and any recurring windows exist only
- * as German prose: a multi-line "… bis zum … Uhr" list → `schedule` (+ outer
- * validFrom/validTo bounds), or a single "Beginn:/Ende:" pair.
+ * Derive the structured validity from an Autobahn item. The end and any
+ * recurring windows exist only as German prose: a multi-line "… bis zum … Uhr"
+ * list → `schedule` and the outer bounds, or a single "Beginn:/Ende:" pair.
+ * `startTimestamp` (ISO) is authoritative for the start, except over a list,
+ * which says itself when it begins. A lone window is its bounds. Of a list with
+ * a window that cannot be read the bounds alone are kept: a schedule without it
+ * would state the road open.
  */
 function extractTemporal(item: AutobahnItem, description: string | undefined): Temporal {
   const structuredStart = coerceTimestamp(item.startTimestamp);
   if (!description) return { validFrom: structuredStart, validTo: null };
 
-  const windows = parseWindowList(description);
+  const { windows, unread } = listedWindows(description);
   if (windows.length > 0) {
-    const starts = windows.map((w) => w.startISO).sort();
-    const ends = windows.map((w) => w.endISO).sort();
-    return {
-      validFrom: structuredStart ?? starts[0] ?? null,
-      validTo: ends[ends.length - 1] ?? null,
-      // Autobahn is the German motorway feed → its local times are Europe/Berlin.
-      schedule: withTimezone(windowsToSchedule(windows), BERLIN_TZ),
+    const first = Math.min(...windows.map(({ start }) => start));
+    const last = Math.max(...windows.map(({ end }) => end));
+    const declared = structuredStart === null ? first : Date.parse(structuredStart);
+    const validFrom = Math.min(first, declared);
+    const spans = new Set(windows.map(({ start, end }) => `${start}/${end}`));
+    const bounds = {
+      validFrom: new Date(validFrom).toISOString(),
+      validTo: new Date(last).toISOString(),
     };
+    if (unread > 0) return { ...bounds, unread };
+    if (spans.size === 1 && validFrom === first) return bounds;
+    // Autobahn is the German motorway feed → its local times are Europe/Berlin.
+    return { ...bounds, schedule: withTimezone(windowsToSchedule(windows), BERLIN_TZ) };
   }
 
   const b = description.match(BEGIN_RE);
@@ -370,7 +390,7 @@ function extractTemporal(item: AutobahnItem, description: string | undefined): T
     e?.[1] && e[2] && e[3] && e[4] && e[5]
       ? berlinWallClockToISO(e[3], e[2], e[1], e[4], e[5])
       : null;
-  return { validFrom: structuredStart ?? beginISO, validTo: endISO };
+  return { validFrom: structuredStart ?? beginISO, validTo: endISO, unread };
 }
 
 /** Dimension restrictions live in the prose, e.g. "Durchfahrtsbreite: 3.25 m"
@@ -425,41 +445,37 @@ function detectService(payload: AutobahnPayload): AutobahnService | undefined {
 }
 
 export function parseAutobahn(
-  json: string | Buffer | object,
+  json: string | Buffer,
   src: SourceDescriptor,
   service?: "warning" | "closure" | "roadworks",
 ): RoadEvent[] {
-  let payload: AutobahnPayload;
-  try {
-    const str = Buffer.isBuffer(json) ? json.toString("utf8") : json;
-    payload = (typeof str === "string" ? JSON.parse(str) : str) as AutobahnPayload;
-  } catch (err) {
-    coreLog.warn("[autobahn] failed to parse JSON input:", err);
-    return [];
-  }
-
-  if (payload === null) throw new Error("[autobahn] null JSON document");
-  const resolvedService = service ?? detectService(payload);
-  if (!resolvedService) return [];
-
-  const items = payload[resolvedService];
-  if (!Array.isArray(items) || items.length === 0) return [];
+  // An answer names its service by the list it holds; one without any is none.
+  const [resolvedService, items] = readAnswer(json, "the Autobahn answer", (doc) => {
+    const payload = (doc ?? {}) as AutobahnPayload;
+    const named = service ?? detectService(payload);
+    const list = named && payload[named];
+    return Array.isArray(list) ? ([named, list] as const) : undefined;
+  }) as readonly [AutobahnService, AutobahnItem[]];
 
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
   let localCounter = 0;
 
   for (const item of items) {
+    const ids = [item?.identifier, item?.id];
+    const ownId = statedId(...ids);
+    if (ownId === undefined && ids.some((id) => id != null && typeof id !== "string")) {
+      skipEvent(src.id, "malformed");
+      continue;
+    }
     try {
       const geometry = parseGeometry(item);
       if (geometry === undefined) {
-        malformed++;
+        skipEvent(src.id, "malformed", ownId);
         continue;
       }
       if (!geometry) {
-        skippedNoGeometry++;
+        skipEvent(src.id, "no_geometry", ownId);
         coreLog.debug(
           `[autobahn] skipped item with no usable geometry: ${String(item.identifier ?? item.id ?? "unknown")}`,
         );
@@ -467,9 +483,7 @@ export function parseAutobahn(
       }
 
       localCounter++;
-      // A blank id names nothing, so the next one is read.
-      const named = (id: unknown) => (typeof id === "string" && id.trim() !== "" ? id : undefined);
-      const rawId = named(item.identifier) ?? named(item.id) ?? `autobahn-${localCounter}`;
+      const rawId = ownId ?? `autobahn-${localCounter}`;
 
       const isFlow = hasFlowFields(item);
 
@@ -534,7 +548,7 @@ export function parseAutobahn(
       const subtitle = typeof item.subtitle === "string" ? item.subtitle.trim() : undefined;
       const headline = title ?? subtitle ?? type;
 
-      const { validFrom, validTo, schedule } = extractTemporal(item, description);
+      const { validFrom, validTo, schedule, unread = 0 } = extractTemporal(item, description);
       const restrictions = restrictionsFromDescription(description);
 
       const roads = roadsFromTitle(title);
@@ -582,20 +596,14 @@ export function parseAutobahn(
         fetchedAt: new Date().toISOString(),
         isStale: false,
       };
-      if (!known) unknownValues++;
+      unknownValues += (known ? 0 : 1) + unread;
       out.push(event);
     } catch (err) {
-      malformed++;
+      skipEvent(src.id, "malformed", ownId);
       coreLog.warn("[autobahn] skipped malformed item:", item?.identifier ?? item?.id, err);
     }
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(`[autobahn] skipped ${skippedNoGeometry} item(s) with no usable geometry`);
-    // Also counted per source so the loss shows up in GET /feeds/status.
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
   recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);

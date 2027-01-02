@@ -60,6 +60,7 @@ const BASE_SOURCE: Json = {
   public_url: "https://web1.karlsruhe.de/service/Parken/",
   created_at: "2024-12-04T06:59:56Z",
   modified_at: "2026-10-05T03:29:44Z",
+  attribution_license: "",
 };
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value));
@@ -212,19 +213,12 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
      * ParkAPI writes an unset optional source field as `null`, which its own
      * document types as a plain string; `public_url` is even required.
      */
-    const SOURCE_DEVIATIONS: Readonly<Record<string, string[]>> = {
-      ladenburg_parkraumcheck: [
-        '/public_url must be string {"type":"string"}',
-        '/attribution_license must be string {"type":"string"}',
-        '/attribution_contributor must be string {"type":"string"}',
-        '/attribution_url must be string {"type":"string"}',
-      ],
-      toll_collect: [
-        '/attribution_license must be string {"type":"string"}',
-        '/attribution_contributor must be string {"type":"string"}',
-        '/attribution_url must be string {"type":"string"}',
-      ],
-    };
+    const UNSET_AS_NULL = [
+      "public_url",
+      "attribution_license",
+      "attribution_contributor",
+      "attribution_url",
+    ];
 
     it("the sources capture deviates only by its null fields, which the parser reads as absent", ({
       skip,
@@ -233,13 +227,12 @@ describe("ParkAPI v3 against its OpenAPI document", () => {
       const body = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8")) as {
         items: Json[];
       };
-      expect(
-        Object.fromEntries(
-          body.items
-            .map((s) => [s["uid"], validSource(s)] as const)
-            .filter(([, errors]) => errors.length > 0),
-        ),
-      ).toEqual(SOURCE_DEVIATIONS);
+      for (const source of body.items)
+        expect(validSource(source), String(source["uid"])).toEqual(
+          UNSET_AS_NULL.filter((field) => source[field] === null).map(
+            (field) => `/${field} must be string {"type":"string"}`,
+          ),
+        );
       // A null licence or contributor credits the source by name, without a licence.
       const site = { ...BASE_SITE, source_id: 70 };
       const ladenburg = body.items.find((s) => s["uid"] === "ladenburg_parkraumcheck")!;
@@ -910,13 +903,13 @@ describe("ParkAPI v3 skips", () => {
     expect(counts({ ...BASE_SITE, supervision_type: "CCTV" })).toEqual({ unknown_value: 1 });
   });
 
-  it("the captured sites lose nothing", () => {
+  it("the captured sites lose nothing but Toll Collect's, whose terms are its own", () => {
     drainSkipped(FEED.id);
     parseParkApiV3(
       FEED,
       { main: [fixture("parkapi-v3-sites.json")], sources: [fixture("parkapi-v3-sources.json")] },
       parseContext(FETCHED),
     );
-    expect(drainSkipped(FEED.id)).toEqual({});
+    expect(drainSkipped(FEED.id)).toEqual({ unlicensed: 1 });
   });
 });

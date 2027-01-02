@@ -5,11 +5,14 @@ import {
   type ParseOutput,
   type RecordDraft,
   type RecordSkipReason,
+  readList,
+  recordEnded,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
 import {
   freshness,
@@ -54,12 +57,7 @@ const epochMs = (value: unknown): number | undefined => {
 };
 
 /** The features of a summary feed; anything but a GeoJSON feature collection fails the parse. */
-function featuresOf(body: Buffer): unknown[] {
-  const root: unknown = JSON.parse(body.toString("utf8"));
-  const features = isRecord(root) ? root["features"] : undefined;
-  if (!Array.isArray(features)) throw new Error("USGS answered no feature collection");
-  return features;
-}
+const featuresOf = (body: Buffer) => readList(body, "the USGS summary", "features");
 
 /**
  * A feature as an event: its own id, a position and an origin time. A
@@ -97,13 +95,26 @@ function quakeOf(feature: unknown, feedId: string): Quake | RecordSkipReason {
   };
 }
 
+/** What a feature may be stored under: any of its ids, if it gives one. */
+function storedAs(feed: HazardsReaderFeed, feature: unknown): string[] | undefined {
+  const id = isRecord(feature) ? text(feature["id"]) : undefined;
+  if (!isRecord(feature) || id === undefined) return undefined;
+  const { properties } = feature;
+  const listed = isRecord(properties) ? (text(properties["ids"]) ?? "").split(",") : [];
+  return [id, ...listed.filter((other) => other !== "")].map((one) => situationId(feed, one));
+}
+
+const endAll = (feedId: string, ids: readonly string[] = []) => {
+  for (const id of ids) recordEnded(feedId, id);
+};
+
 /** Whether a seismologist reviewed the solution, by the feed's `status`; a deleted event leaves the feed. */
 const REVIEW_STATUS: Readonly<Record<string, boolean>> = { reviewed: true, automatic: false };
 
 function toDraft(
   quake: Quake,
   ids: readonly string[],
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft {
   const p = quake.properties;
@@ -195,7 +206,7 @@ function toDraft(
  * fails the parse.
  */
 export function parseUsgs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -209,7 +220,12 @@ export function parseUsgs(
         inputCount++;
         const quake = quakeOf(feature, feed.id);
         if (typeof quake === "string") {
-          recordSkipped(feed.id, quake);
+          const ids = storedAs(feed, feature);
+          recordUnread(feed.id, quake, ids);
+          // What is no earthquake ends one that was taken for it, whatever else cannot be read.
+          const { type } =
+            (feature as { properties?: { type?: unknown } } | null)?.properties ?? {};
+          if ((text(type) ?? "earthquake") !== "earthquake") endAll(feed.id, ids);
           continue;
         }
         const held = byId.get(quake.id);
@@ -226,8 +242,17 @@ export function parseUsgs(
   let terminal = 0;
   const events: Quake[] = [];
   for (const quake of byId.values()) {
-    if (text(quake.properties["type"]) === "earthquake") events.push(quake);
-    else terminal++;
+    const type = text(quake.properties["type"]);
+    if (type === "earthquake") events.push(quake);
+    else if (type === undefined) {
+      recordUnread(feed.id, "unknown_type", situationId(feed, quake.id));
+    } else {
+      terminal++;
+      endAll(
+        feed.id,
+        quake.ids.map((id) => situationId(feed, id)),
+      );
+    }
   }
 
   // Features that share an id are one event: the newest of the group stands for it.

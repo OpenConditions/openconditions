@@ -6,13 +6,13 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { buffer, collection as readCollection } from "./helpers/geojson.js";
 import { fixture, hmsFeed, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T21:10:00Z";
-const hms = hazardsDomain.formats["hms"]!;
+const hms = hazardsReaders["hms"]!;
 const feed = hmsFeed();
 const parse = (payloads: FeedPayloads, at = FETCHED): ParseOutput =>
   hms.parse(feed, payloads, parseContext(at, 600));
@@ -205,7 +205,7 @@ describe("the hms format over polygons that do not read", () => {
       /HMS answered an error: 400/,
     );
     expect(() => parse({ main: [Buffer.from('{"type":"FeatureCollection"}')] })).toThrow(
-      /no feature collection/,
+      /no list at features/,
     );
   });
 });

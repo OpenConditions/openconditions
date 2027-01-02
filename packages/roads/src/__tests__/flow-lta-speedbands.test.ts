@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "sg-lta-flow";
 const feed = flowFeed(FEED);
@@ -38,7 +38,7 @@ describe("LTA traffic speed bands", () => {
   });
 
   it("refuses an unreadable body or one without a value array", () => {
-    expect(() => flows(feed, "nope")).toThrow("hard parse failure");
-    expect(() => flows(feed, JSON.stringify({}))).toThrow("hard parse failure");
+    expect(() => flows(feed, "nope")).toThrow(UNREADABLE);
+    expect(() => flows(feed, JSON.stringify({}))).toThrow(UNREADABLE);
   });
 });

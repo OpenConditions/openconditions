@@ -48,6 +48,7 @@
           "JAM": "congestion",
         },
         "defaultType": "other",
+        "closed": [{ "field": "consequences_fr", "include": ["Les deux directions fermées"] }],
         "headlineField": "consequences_fr",
         "roadField": "location_fr",
         // importance is Brussels Mobility's own 0–4 scale of an event's

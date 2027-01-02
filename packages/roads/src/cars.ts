@@ -1,19 +1,21 @@
-import { coreLog, type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
+import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   CARS_SITUATIONS,
   carsClassification,
   type RoadClassification,
 } from "@openconditions/model-roads";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { LaneStatus, RoadEvent } from "./model.js";
 import { buildLocalSchedule, jsDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseOf } from "./situation/classes.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import {
+  type RoadSnapshotError,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
-  reconcileRoadSnapshots,
+  readSnapshots,
   snapshotFingerprint,
 } from "./snapshot.js";
 import positiveDirections from "./snapshots/nysdot-positive-directions.json" with { type: "json" };
@@ -361,25 +363,45 @@ function namesKnownPhrase(phrases: readonly string[], category: string | undefin
   return keys.length === 0 || keys.some((key) => Object.hasOwn(CARS_SITUATIONS, key));
 }
 
+/** The version an event states, as far as it can be read. */
+function versionOf(ev: CarsEvent): Pick<RoadSnapshotRecord, "version" | "versionTime"> {
+  const update = ev["update-number"];
+  return {
+    version:
+      typeof update === "number" && Number.isSafeInteger(update) && update >= 0 ? update : null,
+    versionTime: instantOf(ev["update-time"]) ?? null,
+  };
+}
+
 /** Account for one event: ended, withheld or nominal events are terminal, the rest accepted. */
 function carsRecord(
   raw: unknown,
   sourcePath: string,
   src: SourceDescriptor,
   fetchedAt: string,
-): { record?: RoadSnapshotRecord; error?: RoadSnapshotReport["errors"][number] } {
+): { record?: RoadSnapshotRecord; error?: RoadSnapshotError } {
   const ev = (raw !== null && typeof raw === "object" ? raw : {}) as CarsEvent;
   const rawEventId = typeof ev["event-id"] === "string" ? ev["event-id"] : "";
   const localId = rawEventId.trim();
   if (localId === "") return { error: { code: "missing_identity", id: null, sourcePath } };
   const id = `${src.id}:${localId}`;
-  const updateNumber = ev["update-number"];
-  const version =
-    typeof updateNumber === "number" && Number.isSafeInteger(updateNumber) && updateNumber >= 0
-      ? updateNumber
-      : null;
-  const versionTime = instantOf(ev["update-time"]) ?? null;
+  const { version, versionTime } = versionOf(ev);
+  const terminal = (why: string): { record: RoadSnapshotRecord } => ({
+    record: {
+      id,
+      version,
+      versionTime,
+      fingerprint: `terminal:${id}:${why}:${version ?? ""}:${versionTime ?? ""}`,
+      disposition: "terminal",
+    },
+  });
+  // Each is looked for before what cannot be read of the rest refuses the event.
+  if (ENDED_STATUSES.has((ev.status ?? "").toUpperCase())) return terminal("ended");
   const detail = ev.details?.[0] ?? {};
+  // Whether it is for the public is for the publisher to say, and nobody can read what it says.
+  if (detail.access !== undefined && typeof detail.access !== "string")
+    return { error: { code: "malformed_record", id, sourcePath, version, versionTime } };
+  if (detail.access !== undefined && detail.access !== PUBLIC_ACCESS) return terminal("withheld");
   const category = ev.headline?.category?.trim().toLowerCase();
   const condition = category === ROAD_CONDITIONS;
   const code = ev.headline?.code?.trim().toLowerCase() ?? "";
@@ -390,24 +412,7 @@ function carsRecord(
   const classification = condition
     ? conditionClassification(code)
     : carsClassification(phrases, category);
-  const terminal = ENDED_STATUSES.has((ev.status ?? "").toUpperCase())
-    ? "ended"
-    : detail.access !== undefined && detail.access !== PUBLIC_ACCESS
-      ? "withheld"
-      : condition && classification === undefined
-        ? "nominal"
-        : undefined;
-  if (terminal !== undefined) {
-    return {
-      record: {
-        id,
-        version,
-        versionTime,
-        fingerprint: `terminal:${id}:${terminal}:${version ?? ""}:${versionTime ?? ""}`,
-        disposition: "terminal",
-      },
-    };
-  }
+  if (condition && classification === undefined) return terminal("nominal");
   const geometry = usableGeometry(ev.geometry);
   if (geometry === undefined) {
     return {
@@ -458,7 +463,7 @@ export function parseCarsSnapshot(
   const fetchedAt = opts.fetchedAt ?? new Date().toISOString();
   let data: unknown;
   try {
-    data = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
+    data = jsonOf(input, "the event list");
   } catch {
     return {
       inputCount: 0,
@@ -473,6 +478,7 @@ export function parseCarsSnapshot(
       errors: [{ code: "invalid_envelope", id: null, sourcePath: "$" }],
     };
   }
+  accountFor(input);
   const records: RoadSnapshotRecord[] = [];
   const errors: RoadSnapshotReport["errors"] = [];
   data.forEach((raw, index) => {
@@ -485,30 +491,27 @@ export function parseCarsSnapshot(
       // A field of another JSON type than CARS gives it (a number for a
       // status, null for a description) makes the event unreadable, not the
       // response.
-      errors.push({ code: "malformed_record", id: null, sourcePath });
+      const id = (raw as CarsEvent | null)?.["event-id"];
+      const named = typeof id === "string" && id.trim() !== "";
+      errors.push({
+        code: "malformed_record",
+        id: named ? `${src.id}:${id.trim()}` : null,
+        sourcePath,
+        ...(named ? versionOf(raw as CarsEvent) : {}),
+      });
     }
   });
-  const unlocatable = records.filter((r) => r.disposition === "unlocatable").length;
-  if (unlocatable > 0) recordSkipped(src.id, "no_geometry", unlocatable);
+  for (const { id, disposition } of records)
+    if (disposition === "unlocatable") skipEvent(src.id, "no_geometry", id);
   return { inputCount: data.length, records, errors };
 }
 
 /**
  * The current events of one CARS response, for a feed that declares no
- * complete snapshot. An event without an id is left out and counted as
- * malformed; a complete snapshot refuses the whole response for it instead.
+ * complete snapshot. An event that cannot be read is left out and counted as
+ * malformed.
  */
 export function parseCars(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const report = parseCarsSnapshot(input, src);
-  for (const error of report.errors) {
-    coreLog.warn(`[cars] ${src.id}: ${error.code} at ${error.sourcePath}`);
-  }
-  recordSkipped(src.id, "malformed", report.inputCount - report.records.length);
-  // The events left out are no longer part of what is reconciled.
-  const kept: RoadSnapshotReport = {
-    inputCount: report.records.length,
-    records: report.records,
-    errors: [],
-  };
-  return reconcileRoadSnapshots([kept]).observations as RoadEvent[];
+  return readSnapshots(src.id, [report], { strict: false }).events as RoadEvent[];
 }

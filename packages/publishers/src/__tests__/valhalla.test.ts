@@ -58,6 +58,7 @@ describe("segmentConditionsToExclusions", () => {
       exclude_locations: [],
       exclude_polygons: [],
       speed_caps: [],
+      omitted_closures: [],
     });
   });
 
@@ -73,6 +74,7 @@ describe("segmentConditionsToExclusions", () => {
       exclude_locations: [],
       exclude_polygons: [],
       speed_caps: [],
+      omitted_closures: [],
     });
     expect(
       exclusions([segmentRow({ segments: [...fullWay, ...other] })]).exclude_locations.length,
@@ -117,10 +119,47 @@ describe("segmentConditionsToExclusions", () => {
         maxPointsPerClosure,
         maxTotalPoints,
       }).exclude_locations.map((p) => p.lon);
-    expect(sample(56)).toEqual([0, 0.0005, 0.001, 0, 0.0005, 0.001]);
-    expect(sample(55)).toHaveLength(8);
-    expect(sample(23, 3)).toEqual([0, 0.0004, 0.001, 0, 0.0004, 0.001]);
-    expect(sample(23, 3, 3)).toEqual([0, 0.001, 0.0004]);
+    // The way once, not once for each direction, and its middle first.
+    expect(sample(56)).toEqual([0.0005, 0, 0.001]);
+    expect(sample(55)).toHaveLength(4);
+    expect(sample(23, 3)).toEqual([0.0004, 0, 0.001]);
+    expect(sample(23, 3, 1)).toEqual([0.0004]);
+  });
+
+  it("gives every closure a point before any gets a second, and names those without", () => {
+    const along = (way: number, lon: number, metres: number) => {
+      const geometry = {
+        type: "LineString" as const,
+        coordinates: [
+          [lon, 51],
+          [lon, 51 + metres / 111_195],
+        ],
+      };
+      return segmentRow({
+        record_id: `oc:situation:s:${way}`,
+        segments: fullWay.map((s) => ({
+          ...s,
+          wayId: way,
+          segmentId: `${way}:${s.dir}`,
+          geometry,
+        })),
+      });
+    };
+    const bridges = (n: number) => Array.from({ length: n }, (_, i) => along(100 + i, 8 + i, 33));
+    const few = exclusions([along(1, 7, 5000), ...bridges(20)]);
+    expect(few.exclude_locations).toHaveLength(45);
+    for (let i = 0; i < 20; i++) {
+      const [point] = few.exclude_locations.filter((p) => p.lon === 8 + i);
+      // Its middle: where it ends, an open road may begin.
+      expect(point?.lat).toBeCloseTo(51 + 16.5 / 111_195, 6);
+    }
+    expect(few.omitted_closures).toEqual([]);
+    const many = exclusions(bridges(47));
+    expect(many.exclude_locations).toHaveLength(45);
+    expect(many.omitted_closures).toEqual([
+      "oc:situation:s:145#a1/closure",
+      "oc:situation:s:146#a1/closure",
+    ]);
   });
 
   it("bounds caller-supplied malformed evidence in the built Valhalla adapter", () => {
@@ -141,7 +180,7 @@ describe("segmentConditionsToExclusions", () => {
        assert.ok(project().exclude_locations.length > 0);
        console.log("control passed");
        conditions[0].routing_evidence.source_checked_at = "T".repeat(100000) + "!";
-       assert.deepEqual(project(), { exclude_locations: [], exclude_polygons: [], speed_caps: [] });
+       assert.deepEqual(project(), { exclude_locations: [], exclude_polygons: [], speed_caps: [], omitted_closures: [] });
        console.log("checked");`,
         new URL("../../dist/index.js", import.meta.url).href,
         JSON.stringify(projected.conditions),
@@ -161,7 +200,12 @@ describe("segmentConditionsToExclusions", () => {
       applicability: { kind: "classes", include: [{ class: "truck" }] },
     };
     const exceptCars = { ...closure, applicability: { kind: "all", except: [{ class: "car" }] } };
-    const none = { exclude_locations: [], exclude_polygons: [], speed_caps: [] };
+    const none = {
+      exclude_locations: [],
+      exclude_polygons: [],
+      speed_caps: [],
+      omitted_closures: [],
+    };
     expect(exclusions([segmentRow({ segments: fullWay, effect: trucks as Effect })])).toEqual(none);
     expect(exclusions([segmentRow({ segments: fullWay, effect: exceptCars as Effect })])).toEqual(
       none,
@@ -180,7 +224,12 @@ describe("segmentConditionsToExclusions", () => {
     ).toBeGreaterThan(0);
     const someLanes = { ...allLanes, vehicleImpact: "some_lanes_closed" } as unknown as Effect;
     const cycleway = { ...closure, scope: "cycleway" } as Effect;
-    const none = { exclude_locations: [], exclude_polygons: [], speed_caps: [] };
+    const none = {
+      exclude_locations: [],
+      exclude_polygons: [],
+      speed_caps: [],
+      omitted_closures: [],
+    };
     expect(exclusions([segmentRow({ segments: fullWay, effect: someLanes })])).toEqual(none);
     expect(exclusions([segmentRow({ segments: fullWay, effect: cycleway })])).toEqual(none);
   });
@@ -218,6 +267,7 @@ describe("segmentConditionsToExclusions", () => {
       exclude_locations: [],
       exclude_polygons: [],
       speed_caps: [],
+      omitted_closures: [],
     });
   });
 
@@ -253,7 +303,7 @@ describe("segmentConditionsToExclusions", () => {
 });
 
 describe("flowToSegmentSpeedCsv", () => {
-  it("drops only station attribution when the annotated CSV would exceed the reader's byte limit", () => {
+  it("refuses an oversized annotated CSV without dropping station attribution", () => {
     const rows = [
       {
         fromFraction: 0,
@@ -273,7 +323,7 @@ describe("flowToSegmentSpeedCsv", () => {
       "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape,speed_sites\n500,f,50,100,heavy,0,1,,nl-ndw-flow:0:1;2";
     const limit = Buffer.byteLength(expected);
     expect(flowToSegmentSpeedCsv(rows, limit)).toBe(expected);
-    expect(flowToSegmentSpeedCsv(rows, limit - 1)).toBe(flowToSegmentSpeedCsv(rows));
+    expect(() => flowToSegmentSpeedCsv(rows, limit - 1)).toThrow(/byte limit/);
   });
 
   it("emits just the header for no rows", () => {

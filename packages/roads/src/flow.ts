@@ -4,12 +4,13 @@
  * {@link FlowReading}s the site assembler drafts features, readings and
  * derived congestion situations from.
  */
-import { recordSkipped } from "@openconditions/ingest-framework";
+
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
+import type { Los } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import type { FlowContext } from "./flow-output.js";
-import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -58,39 +59,35 @@ export function parseDigitrafficFlow(
   _sites: unknown,
   _ctx: FlowContext,
 ): FlowParse {
-  const payload = parseJson(input);
-  // An unreadable body or a non-object is an error page, not an empty feed.
-  if (!payload || typeof payload !== "object") return { readings: [], failed: true };
-  const features = (payload as Record<string, unknown>)["features"];
-  if (!Array.isArray(features)) return { readings: [], failed: true };
+  const features = readList(input, "the GeoJSON answer", "features");
 
   const readings: FlowReading[] = [];
   for (const rawFeature of features) {
     if (!rawFeature || typeof rawFeature !== "object") {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const feature = rawFeature as Record<string, unknown>;
     const geometry = feature["geometry"] as Record<string, unknown> | null | undefined;
     if (!geometry || typeof geometry !== "object") {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     const geomType = geometry["type"];
     // A segment is a line; any other geometry places no segment.
     if (geomType !== "LineString" && geomType !== "MultiLineString") {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     if (!Array.isArray(geometry["coordinates"])) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
 
     const props = (feature["properties"] ?? {}) as Record<string, unknown>;
     const featureId = typeof props["id"] === "string" ? props["id"] : `flow-${readings.length + 1}`;
     const stated = mapDigitrafficCongestionLevel(props["congestionLevel"]);
-    if (stated === undefined) recordSkipped(src.id, "unknown_value");
+    if (stated === undefined) countSkipped(src.id, "unknown_value");
     const los = stated ?? "unknown";
     const speedKph = typeof props["averageSpeed"] === "number" ? props["averageSpeed"] : undefined;
     const freeFlowKph =

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inspectSnapshotCompleteness } from "../importers/child/snapshot-inspection.js";
 import { attributionStamp, stampAttribution } from "../pipeline/publish.js";
 import { createOpenlrClient, guardedFeedFetch } from "../pipeline/run.js";
-import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js";
+import { feedFetch } from "../pipeline/run-types.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { fakeLookup } from "./helpers/on-demand.js";
 
@@ -90,6 +91,7 @@ describe("stampAttribution", () => {
   it("credits each reading with the year it was observed, one attribution per year", () => {
     const feed = testFeed({
       id: "eumetsat-slstr-fires",
+      domain: "hazards",
       format: "slstr-frp",
       attribution: "Contains modified Copernicus Sentinel data {year}, processed by EUMETSAT",
       license: "LicenseRef-Copernicus-Sentinel-Data",
@@ -130,7 +132,6 @@ describe("inspectSnapshotCompleteness", () => {
     expect(inspectSnapshotCompleteness(source, [Buffer.from('{"events":[]}')])).toEqual({
       complete: true,
       inputRecords: 0,
-      completeEmpty: true,
     });
   });
 
@@ -147,6 +148,18 @@ describe("inspectSnapshotCompleteness", () => {
         [Buffer.from('{"events":[{}],"pagination":{"total":2}}')],
       ),
     ).toThrow(/declared 2.*retrieved 1/);
+  });
+
+  it("says that records came twice where the declared total counts them", () => {
+    const counted = { ...source.snapshot!, totalCountPath: "total" };
+    const body = (events: unknown[]) => [Buffer.from(JSON.stringify({ total: 3, events }))];
+    const inspect = (snapshot: SnapshotSource["snapshot"], events: unknown[]) =>
+      inspectSnapshotCompleteness({ ...source, snapshot }, body(events)).repeated;
+    const named = [{ id: 1, at: 1 }, { id: 2 }, { id: 1, at: 2 }];
+    expect(inspect({ ...counted, idPath: "id" }, named)).toBe(1);
+    expect(inspect({ ...counted, idPath: ["party", "id"] }, named)).toBeUndefined();
+    expect(inspect(counted, named)).toBeUndefined();
+    expect(inspect(counted, [{ id: 1 }, { id: 1 }, { id: 1 }])).toBe(2);
   });
 
   const datex = {
@@ -168,7 +181,6 @@ describe("inspectSnapshotCompleteness", () => {
     expect(inspectSnapshotCompleteness(datex, [xml])).toEqual({
       complete: true,
       inputRecords: 0,
-      completeEmpty: true,
     });
   });
 
@@ -198,7 +210,6 @@ describe("inspectSnapshotCompleteness — a DATEX II v3 publication at the root"
     expect(inspectSnapshotCompleteness(cita, [xml])).toEqual({
       complete: true,
       inputRecords: 7,
-      completeEmpty: false,
     });
   });
 
@@ -223,7 +234,6 @@ describe("inspectSnapshotCompleteness — the real NDW descriptor", () => {
     expect(inspectSnapshotCompleteness(ndw, [xml])).toEqual({
       complete: true,
       inputRecords: 6,
-      completeEmpty: false,
     });
   });
 
@@ -236,7 +246,6 @@ describe("inspectSnapshotCompleteness — the real NDW descriptor", () => {
     expect(inspectSnapshotCompleteness(ndw, [empty])).toEqual({
       complete: true,
       inputRecords: 0,
-      completeEmpty: true,
     });
   });
 
@@ -253,6 +262,36 @@ describe("inspectSnapshotCompleteness — the real NDW descriptor", () => {
     ],
   ])("rejects %s rather than clearing the source", (_label, body) => {
     expect(() => inspectSnapshotCompleteness(ndw, [Buffer.from(body)])).toThrow();
+  });
+});
+
+describe("feedFetch", () => {
+  it("asks for the public files beside an offer without the feed's credentials", async () => {
+    const feed = testFeed({
+      id: "xx-offer-flow",
+      auth: { kind: "header-key", header: "X-Key", credential: "key" },
+      credentials: { key: { title: "Key" } },
+      endpoints: {
+        main: { url: "https://api.example.com/", cadenceSec: 60 },
+        sites: {
+          reference: { kind: "mobilithek", offerId: "1", fileNamePrefix: "a" },
+          decoder: "datex2-sites",
+          cadenceSec: 60,
+        },
+      },
+    });
+    const sent: (string | null)[] = [];
+    const deps = {
+      fetch: (async (_input, init) => {
+        sent.push(new Headers(init?.headers).get("x-key"));
+        return new Response("ok");
+      }) as typeof fetch,
+      lookup: fakeLookup,
+      credentials: { "xx-offer-flow.key": "hunter22" },
+    };
+    await feedFetch(feed, deps, "main")("https://api.example.com/");
+    await feedFetch(feed, deps, "sites")("https://mobilithek.info/file");
+    expect(sent).toEqual(["hunter22", null]);
   });
 });
 
@@ -280,7 +319,7 @@ describe("guardedFeedFetch — an endpoint's own time limit", () => {
   it("waits for a slow publisher as long as its endpoint allows", async () => {
     const res = await guardedFeedFetch(
       { fetch: slow, lookup: fakeLookup },
-      2,
+      { timeoutSec: 2 },
     )("https://slow.example.com/");
     expect(await res.text()).toBe("late");
   });
@@ -292,7 +331,7 @@ describe("guardedFeedFetch — an endpoint's own time limit", () => {
     process.env["OPENCONDITIONS_FETCH_TIMEOUT_MS"] = "2000";
     const res = await guardedFeedFetch(
       { fetch: slow, lookup: fakeLookup },
-      0.01,
+      { timeoutSec: 0.01 },
     )("https://slow.example.com/");
     expect(await res.text()).toBe("late");
   });

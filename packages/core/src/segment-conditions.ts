@@ -1,5 +1,6 @@
 import type { Attribution, Effect, RoutingRights, Validity } from "@openconditions/model";
 import type { LineString } from "geojson";
+import { selectionSettled, standingClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 
 /** Effect kinds that constrain where or how a vehicle may drive. */
@@ -100,6 +101,11 @@ export interface SegmentConditionQuery {
  * situation's runs on into the carriageway the ramp joins, which stays open.
  * An effect whose own location has no geometry (only a description) applies somewhere
  * the situation's binding does not establish, so it is not read at all.
+ * What peers sent is bound to no graph here and never routed on, nor are this
+ * instance's own situations of a source it reads from a peer. Nor is an effect
+ * read whose situation is over at `at` by its own word, whatever window the
+ * effect states for itself (`validityClauses`). Its evidence is fresh for no
+ * longer than the situation itself is served (`standingClauses`).
  * Ordered by situation, then effect.
  */
 export async function readSegmentConditionRows(
@@ -123,7 +129,9 @@ export async function readSegmentConditionRows(
             s.record #> '{provenance,attribution}' AS provenance_attribution,
             s.record #>> '{provenance,sourceUri}' AS source_uri,
             ss.last_network_success_at AS source_checked_at,
-            ss.freshness_deadline AS fresh_until,
+            CASE WHEN ss.freshness_deadline IS NOT NULL
+                 THEN LEAST(ss.freshness_deadline, carried.records_until, s.expires_at)
+            END AS fresh_until,
             b.status AS binding_status, b.confidence AS binding_confidence,
             b.resolver_version AS binding_resolver_version,
             b.direction_mode AS binding_direction_mode,
@@ -146,6 +154,7 @@ export async function readSegmentConditionRows(
        JOIN conditions.road_graph_state graph ON graph.singleton AND graph.status = 'ready'
         AND graph.generation = b.graph_generation
        LEFT JOIN conditions.source_status ss ON ss.source = s.source_id
+       LEFT JOIN conditions.source_evidence carried ON carried.source = s.source_id
        LEFT JOIN LATERAL (
          SELECT jsonb_agg(jsonb_build_object('segmentId', r.segment_id,
                   'wayId', r.way_id, 'dir', r.dir,
@@ -166,14 +175,15 @@ export async function readSegmentConditionRows(
            LEFT JOIN conditions.road_segment rs ON rs.segment_id = r.segment_id
           WHERE r.record_class = 'situation' AND r.record_id = b.record_id
             AND r.effect_id = b.effect_id) seg ON true
-      WHERE s.tombstoned_at IS NULL AND s.domain = 'roads'
+      WHERE ${standingClauses("situation", "s", "now()").join(" AND ")}
+        AND ${validityClauses("situation", "s", "$1").join(" AND ")} AND s.domain = 'roads'
+        AND ${selectionSettled("s")}
         AND (e.kind = ANY($3::text[]) OR e.applicability_kind = 'unknown'
              OR e.normalization <> 'complete')
         AND b.status IN ('exact', 'likely') AND b.resolver_version = $2
         AND COALESCE(e.value #>> '{location,fuzziness}',
                      s.record #>> '{location,fuzziness}', 'exact') = 'exact'
         AND (e.valid_to IS NULL OR e.valid_to > $1::timestamptz)
-        AND (s.expires_at IS NULL OR s.expires_at > now())
         ${q.bbox ? "AND ST_Intersects(e.geom, ST_MakeEnvelope($4, $5, $6, $7, 4326))" : ""}
       ORDER BY e.situation_id, e.effect_id`,
     params,

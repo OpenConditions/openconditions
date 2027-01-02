@@ -5,12 +5,23 @@ import {
   qualifierKey,
   type Registry,
 } from "@openconditions/model";
+import { boundedPage } from "./bounded-page.js";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "./contributor-receipts.js";
-import { withEvidence } from "./db/records.js";
-import { CROWD_SOURCE_ID, currentReadingClauses, readingColumns } from "./live-rows.js";
+import { HISTORY_JOINS, withEvidence } from "./db/records.js";
+import { currentReadingClauses, readingColumns } from "./live-rows.js";
 import { recordFromHistory } from "./observation-codec.js";
 import type { QueryRunner } from "./query-runner.js";
-import { binder, inBox, type Scope, scopeClauses } from "./record-filters.js";
+import { pageOverBoth, receivedRelation } from "./received.js";
+import {
+  binder,
+  derivedExit,
+  inBox,
+  readExit,
+  type Scope,
+  scopeClauses,
+} from "./record-filters.js";
+import { CROWD_SOURCE_ID } from "./record-namespace.js";
+import { noneWithheld, receivedMayDerive } from "./source-exits.js";
 import { validWhilePolled, withPolledValidity } from "./validity.js";
 
 type Rec = Record<string, unknown>;
@@ -91,18 +102,20 @@ const CONFIDENCE_FLOOR: Record<Exclude<ConfidenceLevel, "low">, number> = {
  * nothing is below it. A `quality.confidence` fraction is classed as FIRMS
  * classes MODIS percentages: below 0.3 low, below 0.8 nominal, else high. A
  * `quality.supplierCode` of low, nominal or high (VIIRS's words, or their
- * initials) is its own class. A reading that states neither is kept.
+ * initials) is its own class. A reading that states neither is kept. `json`
+ * is the column its quality is read from.
  */
 export function minConfidenceClause(
   t: string,
   min: ConfidenceLevel,
   p: (value: unknown) => string,
+  json: "reading" | "record" = "reading",
 ): string | undefined {
   if (min === "low") return undefined;
   const below = CONFIDENCE_LEVELS.slice(0, CONFIDENCE_LEVELS.indexOf(min));
   const codes = below.flatMap((level) => [level, level.charAt(0)]);
-  return `((${t}.reading #>> '{quality,confidence}')::float8 < ${p(CONFIDENCE_FLOOR[min])}) IS NOT TRUE
-     AND (lower(${t}.reading #>> '{quality,supplierCode}') = ANY(${p(codes)}::text[])) IS NOT TRUE`;
+  return `((${t}.${json} #>> '{quality,confidence}')::float8 < ${p(CONFIDENCE_FLOOR[min])}) IS NOT TRUE
+     AND (lower(${t}.${json} #>> '{quality,supplierCode}') = ANY(${p(codes)}::text[])) IS NOT TRUE`;
 }
 
 export interface LatestObservationQuery {
@@ -129,24 +142,25 @@ export interface LatestObservationQuery {
   since?: Date;
   /** Leave out readings whose stated confidence is below this class ({@link minConfidenceClause}). */
   minConfidence?: ConfidenceLevel;
-  /** The series id the previous page ended at. */
-  cursor?: number;
+  /** The `next` of the previous page. */
+  cursor?: string;
   limit: number;
 }
 
 export interface LatestObservationPage {
   records: Rec[];
-  /** The cursor of the next page, a series id; null when this page is the last. */
+  /** The cursor of the next page; null when this page is the last. */
   next: string | null;
 }
 
 /**
- * The reading in effect of every series matching `q`, one keyset page
- * ordered by series id. The series id is the cursor because a series keeps
+ * The reading in effect of every series matching `q`, one keyset page: this
+ * instance's own ordered by series id, then those received from peers. The
+ * series id is the cursor because a series keeps
  * it for life while its reading (and so the record id) moves on with every
- * poll: a walk never returns a series twice and never skips one that exists
- * throughout it, and a series that moved mid-walk may appear in either
- * state. A crowd reading carries its evidence summary; one whose evidence
+ * poll. A page can be short, or empty, and still have a `next`: one read looks
+ * through a bounded number of series ({@link boundedPage}). Use one snapshot for both origins on a page. A new request can
+ * see a different origin. A crowd reading carries its evidence summary; one whose evidence
  * expired or was negated is no longer current. A polled feed's reading of a
  * change-only property, and a fusion of such readings, carries the validity
  * its sources' polling gives it (`withPolledValidity`): their polling now,
@@ -157,10 +171,97 @@ export async function listLatestObservations(
   registry: Registry,
   q: LatestObservationQuery,
 ): Promise<LatestObservationPage> {
-  const at = (q.at ?? new Date()).toISOString();
-  const params: unknown[] = [at];
+  const page = await pageOverBoth(
+    q.cursor,
+    q.limit,
+    (cursor, limit) => ownReadingPage(db, registry, { ...q, cursor, limit }),
+    (cursor, limit) => receivedReadingPage(db, registry, { ...q, cursor, limit }),
+  );
+  return { records: page.rows, next: page.next };
+}
+
+type PagedQuery = Omit<LatestObservationQuery, "cursor"> & { cursor: string | undefined };
+
+/** The properties a query asks for, by name and by domain; undefined for every one. */
+function propertiesOf(
+  registry: Registry,
+  q: Pick<LatestObservationQuery, "properties" | "domain">,
+): string[] | undefined {
+  const named = q.properties?.length ? [...q.properties] : undefined;
+  if (q.domain === undefined) return named;
+  const inDomain = registry
+    .properties()
+    .filter((e) => e.domain === q.domain)
+    .map((e) => e.code);
+  return named ? named.filter((c) => inDomain.includes(c)) : inDomain;
+}
+
+/** One page of the readings received from peers that match `q`. Nothing here is fused with them. */
+async function receivedReadingPage(
+  db: QueryRunner,
+  registry: Registry,
+  q: PagedQuery,
+): Promise<{ rows: Rec[]; next: string | null }> {
+  const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
-  const clauses = currentReadingClauses("l", "$1", q.scope);
+  const clauses = scopeClauses("observation", "l", q.scope);
+  if (q.bbox) clauses.push(inBox("l.geom", q.bbox, p));
+  const properties = propertiesOf(registry, q);
+  if (properties) clauses.push(`l.property = ANY(${p(properties)}::text[])`);
+  if (q.sources?.length) clauses.push(`l.source_id = ANY(${p([...q.sources])}::text[])`);
+  if (q.origins?.length) clauses.push(`l.origin = ANY(${p([...q.origins])}::text[])`);
+  if (q.since !== undefined) {
+    clauses.push(`l.effective_from >= ${p(q.since.toISOString())}::timestamptz`);
+  }
+  const confident = q.minConfidence && minConfidenceClause("l", q.minConfidence, p, "record");
+  if (confident) clauses.push(confident);
+  if (q.cursor !== undefined) clauses.push(`l.ref > ${p(q.cursor)}::bigint`);
+  const rows = await db.execute<{ ref: string; record: Rec }[]>(
+    `SELECT l.ref::text AS ref, l.record FROM ${receivedRelation.observation("$1", readExit(q.scope))} l
+      WHERE ${clauses.join(" AND ")}
+      ORDER BY l.ref LIMIT ${p(q.limit + 1)}`,
+    params,
+  );
+  const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
+  return {
+    rows: page.map((r) => r.record),
+    next: rows.length > q.limit && last !== undefined ? last.ref : null,
+  };
+}
+
+async function ownReadingPage(
+  db: QueryRunner,
+  registry: Registry,
+  q: PagedQuery,
+): Promise<{ rows: Rec[]; next: string | null }> {
+  const params: unknown[] = [];
+  const p = binder(params);
+  // What an index serves chooses the series to look at.
+  const walked: string[] = [];
+  if (q.bbox) walked.push(inBox("l.geom", q.bbox, p));
+  const properties = propertiesOf(registry, q);
+  if (properties) walked.push(`l.property = ANY(${p(properties)}::text[])`);
+  // Crowd readings all have the one source, which an index finds.
+  const crowdOnly = q.origins?.length && q.origins.every((origin) => origin === "crowd");
+  if (crowdOnly && q.sources?.length && !q.sources.includes(CROWD_SOURCE_ID)) {
+    return { rows: [], next: null };
+  }
+  const sources = crowdOnly ? [CROWD_SOURCE_ID] : q.sources;
+  if (sources?.length) walked.push(`l.source_id = ANY(${p([...sources])}::text[])`);
+  if (q.cursor !== undefined) walked.push(`l.series_id > ${p(q.cursor)}::bigint`);
+  // For one source, its constant id preserves series order and lets the
+  // (source_id, series_id) index start at that feed. Keep the original order
+  // when PostgreSQL can intersect the source index with another filter's index.
+  const order =
+    sources?.length === 1 && !q.bbox && !properties && q.since === undefined
+      ? "l.source_id, l.series_id"
+      : "l.series_id";
+  const series = (columns: string) =>
+    `SELECT ${columns} FROM conditions.observation_latest l
+      ${walked.length > 0 ? `WHERE ${walked.join(" AND ")}` : ""} ORDER BY ${order}`;
+  const walkParams = [...params];
+  const clauses = currentReadingClauses("l", p((q.at ?? new Date()).toISOString()), q.scope);
   if (q.canonical) {
     // Fusion covers features only: a place's readings, crowd ones among
     // them, have no fused row to stand for them and are served as they are.
@@ -173,18 +274,7 @@ export async function listLatestObservations(
   } else {
     clauses.push(`l.source_id <> ALL(${p([...FUSED_SOURCE_IDS])}::text[])`);
   }
-  if (q.bbox) clauses.push(inBox("l.geom", q.bbox, p));
-  let properties = q.properties?.length ? [...q.properties] : undefined;
-  if (q.domain !== undefined) {
-    const inDomain = registry
-      .properties()
-      .filter((e) => e.domain === q.domain)
-      .map((e) => e.code);
-    properties = properties ? properties.filter((c) => inDomain.includes(c)) : inDomain;
-  }
-  if (properties) clauses.push(`l.property = ANY(${p(properties)}::text[])`);
-  if (q.sources?.length) clauses.push(`l.source_id = ANY(${p([...q.sources])}::text[])`);
-  if (q.origins?.length) {
+  if (q.origins?.length && !crowdOnly) {
     clauses.push(`l.template #>> '{provenance,origin}' = ANY(${p([...q.origins])}::text[])`);
   }
   if (q.since !== undefined) {
@@ -192,27 +282,27 @@ export async function listLatestObservations(
   }
   const confident = q.minConfidence && minConfidenceClause("l", q.minConfidence, p);
   if (confident) clauses.push(confident);
-  if (q.cursor !== undefined) clauses.push(`l.series_id > ${p(q.cursor)}`);
-  // For one source, its constant id preserves series order and lets the
-  // (source_id, series_id) index start at that feed. Keep the original order
-  // when PostgreSQL can intersect the source index with another filter's index.
-  const order =
-    q.sources?.length === 1 && !q.bbox && !properties && q.since === undefined
-      ? "l.source_id, l.series_id"
-      : "l.series_id";
-  const rows = await db.execute<Rec[]>(
-    `SELECT l.series_id::text AS series_id, ${readingColumns("l")}
-       FROM conditions.observation_latest l
-      WHERE ${clauses.join(" AND ")}
-      ORDER BY ${order}
-      LIMIT ${p(q.limit + 1)}`,
-    params,
-  );
-  const page = rows.slice(0, q.limit);
-  const last = page.at(-1);
+  const page = await boundedPage<Rec>(q.limit, {
+    matches: (most) =>
+      db.execute<Rec[]>(
+        `SELECT l.series_id::text AS series_id, ${readingColumns("l")}
+           FROM (${series("l.*")} LIMIT ${most}) l
+          WHERE ${clauses.join(" AND ")}
+          ORDER BY ${order} LIMIT ${q.limit + 1}`,
+        params,
+      ),
+    lastOf: async (most) => {
+      const [last] = await db.execute<{ series_id: string }[]>(
+        `${series("l.series_id::text AS series_id")} OFFSET ${most - 1} LIMIT 1`,
+        walkParams,
+      );
+      return last?.series_id;
+    },
+    keyOf: (row) => String(row["series_id"]),
+  });
   return {
-    records: await withPolledValidity(db, registry, page.map(withEvidence)),
-    next: rows.length > q.limit && last !== undefined ? String(last["series_id"]) : null,
+    rows: await withPolledValidity(db, registry, page.rows.map(withEvidence)),
+    next: page.next,
   };
 }
 
@@ -284,15 +374,21 @@ const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
  * The current numeric readings of one property in `bbox`, counted, summed
  * and maximised per cell of `cellDeg` degrees: a world of fire pixels as a
  * few thousand cells instead of hundreds of thousands of readings. A reading
- * falls in the cell of its geometry's point on surface. The scope's sources
- * and `admits` decide what is counted, as they would decide what is served.
+ * falls in the cell of its geometry's point on surface. A cell is a product of
+ * the readings in it: a source that may not be worked into what the scope reads
+ * has none counted, and a reading a peer sent is held to what it states of its
+ * own rights besides. `admits` decides on top, as it would on what is served.
+ * What a peer sent is credited by the provenance it came with.
  */
 export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
   const cell = `${p(q.cellDeg)}::float8`;
+  const product = derivedExit(q.scope);
+  const derivable = noneWithheld("l.source_id", product);
   const clauses = [
     ...currentReadingClauses("l", "$1", q.scope),
+    derivable,
     `l.source_id <> ALL(${p([...FUSED_SOURCE_IDS])}::text[])`,
     `l.property = ${p(q.property)}`,
     "l.value_num IS NOT NULL",
@@ -302,6 +398,17 @@ export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
   if (q.sources?.length) clauses.push(`l.source_id = ANY(${p([...q.sources])}::text[])`);
   const confident = q.minConfidence && minConfidenceClause("l", q.minConfidence, p);
   if (confident) clauses.push(confident);
+  const received = [
+    ...scopeClauses("observation", "l", q.scope),
+    derivable,
+    receivedMayDerive("(l.template -> 'provenance')", product),
+    `l.property = ${p(q.property)}`,
+    "l.value_num IS NOT NULL",
+    `l.effective_from >= ${p(q.since.toISOString())}::timestamptz`,
+    inBox("l.geom", q.bbox, p),
+    ...(q.sources?.length ? [`l.source_id = ANY(${p([...q.sources])}::text[])`] : []),
+    ...[(q.minConfidence && minConfidenceClause("l", q.minConfidence, p, "record")) || "true"],
+  ];
   const rows = await db.execute<
     {
       x: number;
@@ -320,12 +427,20 @@ export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
               'attribution', l.template #> '{provenance,attribution}',
               'upstream', COALESCE(l.template #> '{provenance,upstream}', '[]'::jsonb)
             ) AS provenance,
-            count(*)::int AS n, sum(l.value_num)::float8 AS sum, max(l.value_num)::float8 AS max
-       FROM conditions.observation_latest l
+            l.received, count(*)::int AS n, sum(l.value_num)::float8 AS sum,
+            max(l.value_num)::float8 AS max
+       FROM (SELECT l.geom, l.source_id, l.contributor_receipt_id, l.template, l.value_num,
+                    false AS received
+               FROM conditions.observation_latest l WHERE ${clauses.join(" AND ")}
+             UNION ALL
+             SELECT l.geom, l.source_id, NULL, l.template, l.value_num, true
+               FROM ${receivedRelation.observation("$1", product)} l WHERE ${received.join(" AND ")}) l
        CROSS JOIN LATERAL (SELECT ST_PointOnSurface(l.geom) AS g) pt
-      WHERE ${clauses.join(" AND ")}
-      GROUP BY 1, 2, 3, 4, 5)
-      SELECT grouped.*, receipts.contributors FROM grouped
+      GROUP BY 1, 2, 3, 4, 5, 6)
+      SELECT grouped.*, CASE WHEN grouped.received THEN NULLIF(conditions.flow_credit(
+               grouped.source_id, grouped.provenance -> 'attribution', grouped.provenance -> 'upstream'),
+               '[]'::jsonb) ELSE receipts.contributors END AS contributors
+        FROM grouped
         LEFT JOIN conditions.contributor_receipt receipts
           ON receipts.id = grouped.contributor_receipt_id AND receipts.version = ${CONTRIBUTOR_RECEIPT_VERSION}`,
     params,
@@ -461,6 +576,11 @@ export interface SeriesFound {
   /** Raw readings, oldest first, rebuilt as the records they were written from. */
   records?: Rec[];
   rollups?: SeriesRollup[];
+  /**
+   * With rollups, the instant up to which periods are summarised: a later one is
+   * not there yet, rather than without readings. Absent before the first is.
+   */
+  through?: string;
   next: string | null;
 }
 
@@ -469,7 +589,9 @@ export type SeriesRead =
   | { status: "none" }
   | { status: "ambiguous"; sources: string[] }
   | { status: "no_rollup"; property: string }
-  /** A series kept as its reading in effect only (a lane's, say): it has no range to read. */
+  /** The cursor is not one a page of this series at this resolution was given out with. */
+  | { status: "no_such_page" }
+  /** A series kept as its reading in effect only (a lane's, or one a peer sends): it has no range to read. */
   | { status: "no_history"; property: string };
 
 const iso = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOString();
@@ -477,11 +599,12 @@ const iso = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOS
 /**
  * One series over [from, to): its raw readings, oldest first, or its hourly
  * or daily rollups (see {@link seriesResolution}), a page at a time. A raw
- * page's cursor is the last reading's phenomenon start and issue time, a
+ * page's cursor includes start, issue time and retention class, a
  * rollup page's the last period's start. A fused row keeps no history, so it
  * is never a series here. A polled feed's raw reading of a change-only
  * property is valid until the next change of its series, the one in effect
- * as long as its source's polling gives it (`withPolledValidity`).
+ * as long as its source's polling gives it (`withPolledValidity`). A source
+ * whose data may not be kept has no history to read.
  */
 export async function readSeries(
   db: QueryRunner,
@@ -493,15 +616,13 @@ export async function readSeries(
   if (entry === undefined) return { status: "none" };
   const qualifiers = qualifierKey(selector.qualifiers);
   const candidates = await db.execute<
-    { series_id: string; source_id: string; template: Rec; retention_days: number | null }[]
+    { series_id: string; source_id: string; retention_days: number | null }[]
   >(
-    `SELECT l.series_id::text AS series_id, l.source_id, l.template, l.retention_days
+    `SELECT l.series_id::text AS series_id, l.source_id, l.retention_days
        FROM conditions.observation_latest l
       WHERE l.subject_key = $1 AND l.property = $2 AND l.qualifier_key = $3
         AND l.source_id <> ALL($4::text[]) AND ($5::text IS NULL OR l.source_id = $5)
-        ${scopeClauses("l", selector.scope)
-          .map((c) => `AND ${c}`)
-          .join(" ")}
+        AND ${[...scopeClauses("observation", "l", selector.scope), noneWithheld("l.source_id", "keep")].join(" AND ")}
       ORDER BY l.source_id`,
     [
       selector.subjectKey,
@@ -511,7 +632,25 @@ export async function readSeries(
       selector.sourceId ?? null,
     ],
   );
-  if (candidates.length === 0) return { status: "none" };
+  if (candidates.length === 0) {
+    // A peer's reading is kept as the one in effect only: it is no history to read here.
+    const [received] = await db.execute<{ one: number }[]>(
+      `SELECT 1 AS one FROM ${receivedRelation.observation("$1", readExit(selector.scope))} l
+        WHERE l.subject_key = $2 AND l.property = $3 AND l.qualifier_key = $4
+          AND ($5::text IS NULL OR l.source_id = $5)
+          AND ${scopeClauses("observation", "l", selector.scope).join(" AND ")} LIMIT 1`,
+      [
+        (q.now ?? new Date()).toISOString(),
+        selector.subjectKey,
+        selector.property,
+        qualifiers,
+        selector.sourceId ?? null,
+      ],
+    );
+    return received === undefined
+      ? { status: "none" }
+      : { status: "no_history", property: entry.code };
+  }
   if (candidates.length > 1) {
     return { status: "ambiguous", sources: candidates.map((c) => c.source_id) };
   }
@@ -523,10 +662,15 @@ export async function readSeries(
     return { status: "no_history", property: entry.code };
   }
   const now = q.now ?? new Date();
+  const cursor = q.cursor === undefined ? undefined : seriesCursor(q.cursor);
+  if (q.cursor !== undefined && (!cursor || (q.resolution && q.resolution !== cursor.resolution))) {
+    return { status: "no_such_page" };
+  }
+  // Pin the representation across pages, but re-evaluate retention at the current clock.
   const resolution = seriesResolution(entry, {
     from: q.from,
     now,
-    ...(q.resolution !== undefined ? { requested: q.resolution } : {}),
+    requested: cursor?.resolution ?? q.resolution,
   });
   if (resolution === undefined) return { status: "no_rollup", property: entry.code };
   const found: SeriesFound = {
@@ -543,7 +687,6 @@ export async function readSeries(
   const from = q.from.toISOString();
   const to = q.to.toISOString();
   if (resolution === "raw") {
-    const [start, issued] = q.cursor === undefined ? [] : q.cursor.split("|");
     // A reading is served while it is inside the property's current raw
     // retention. Each reading stays in the partition of the class it was
     // written under, which drops it when that class's days are over, so after
@@ -552,30 +695,42 @@ export async function readSeries(
     const rawDays = entry.retention?.rawDays ?? 0;
     const retainedFrom = rawDays > 0 ? now.getTime() - rawDays * DAY_MS : -Infinity;
     const rawFrom = retainedFrom > q.from.getTime() ? new Date(retainedFrom).toISOString() : from;
-    // validWhilePolled uses the property from the stored template. Skip the
-    // per-reading lookup only when that property matches the registry entry.
     const supersededAt =
-      entry.retention?.changeOnly !== true && series.template["property"] === entry.code
+      entry.retention?.changeOnly !== true
         ? "NULL::timestamptz"
         : `(SELECT min(n.phenomenon_start) FROM conditions.observation n
              WHERE n.series_id = o.series_id AND n.phenomenon_start > o.phenomenon_start)`;
     // The cursor binds as text: a client serialising a timestamptz parameter
     // through a Date cannot carry the `-infinity` of a reading that is no forecast.
     const rows = await db.execute<
-      (Rec & { payload_hashes: string[] | null; superseded_at: Date | string | null })[]
+      (Rec & {
+        template: Rec;
+        payload_hashes: string[] | null;
+        superseded_at: Date | string | null;
+      })[]
     >(
-      `SELECT o.*, a.payload_hashes, receipt.provenance AS captured_provenance,
+      `SELECT o.*, d.template, a.payload_hashes, receipt.provenance AS captured_provenance,
+              to_char(o.phenomenon_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_start,
+              CASE WHEN o.issued_at = '-infinity' THEN '-infinity'
+                ELSE to_char(o.issued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END AS cursor_issue,
               ${supersededAt} AS superseded_at
          FROM conditions.observation o
-         LEFT JOIN conditions.source_poll_attempt a ON a.id = o.fetch_id
-         LEFT JOIN conditions.contributor_receipt receipt
-           ON receipt.id = o.extra #>> '{provenance,creditReceiptId}' AND receipt.version = ${CONTRIBUTOR_RECEIPT_VERSION}
+         ${HISTORY_JOINS}
         WHERE o.series_id = $1 AND o.phenomenon_start >= $2 AND o.phenomenon_start < $3
           AND ($4::text IS NULL
-            OR (o.phenomenon_start, o.issued_at) > ($4::text::timestamptz, $5::text::timestamptz))
-        ORDER BY o.phenomenon_start, o.issued_at
-        LIMIT $6`,
-      [series.series_id, rawFrom, to, start ?? null, issued ?? null, q.limit + 1],
+            OR (o.phenomenon_start, o.issued_at, o.retention_days)
+              > ($4::text::timestamptz, $5::text::timestamptz, $6::smallint))
+        ORDER BY o.phenomenon_start, o.issued_at, o.retention_days
+        LIMIT $7`,
+      [
+        series.series_id,
+        rawFrom,
+        to,
+        cursor?.start ?? null,
+        cursor?.issue ?? null,
+        cursor?.days ?? null,
+        q.limit + 1,
+      ],
     );
     const page = rows.slice(0, q.limit);
     // A polled feed's change-only reading held until the next change; the
@@ -584,7 +739,7 @@ export async function readSeries(
       db,
       registry,
       page.map(({ superseded_at, ...row }) => {
-        const record = recordFromHistory(registry, series.template, row, row.payload_hashes ?? []);
+        const record = recordFromHistory(registry, row.template, row, row.payload_hashes ?? []);
         return superseded_at !== null &&
           record["validUntil"] === undefined &&
           validWhilePolled(registry, record)
@@ -594,11 +749,18 @@ export async function readSeries(
     );
     const last = page.at(-1);
     if (rows.length > q.limit && last !== undefined) {
-      found.next = `${iso(last["phenomenon_start"])}|${issuedOf(last["issued_at"])}`;
+      found.next = `raw|${last["cursor_start"]}|${last["cursor_issue"]}|${last["retention_days"]}`;
     }
     return found;
   }
   const hourly = resolution === "hourly";
+  // Read first: a period that closes in between is then there without being named, never the reverse.
+  const [closed] = await db.execute<{ through: Date | string | null }[]>(
+    `SELECT finalized_before AS through FROM conditions.observation_rollup_progress
+      WHERE period = $1`,
+    [resolution],
+  );
+  if (closed?.through != null) found.through = iso(closed.through);
   const rows = await db.execute<Rec[]>(
     hourly
       ? `SELECT hour_utc AS start, sample_count, bins, counts, min, max, mean, contributor_receipt_ids, lineage_complete
@@ -613,7 +775,7 @@ export async function readSeries(
             AND day_utc < ($3::timestamptz AT TIME ZONE 'UTC')
             AND ($4::timestamptz IS NULL OR day_utc > ($4::timestamptz AT TIME ZONE 'UTC'))
           ORDER BY day_utc LIMIT $5`,
-    [series.series_id, from, to, q.cursor ?? null, q.limit + 1],
+    [series.series_id, from, to, cursor?.start ?? null, q.limit + 1],
   );
   const page = rows.slice(0, q.limit);
   const ids = [
@@ -662,12 +824,44 @@ export async function readSeries(
     };
   });
   const lastRollup = found.rollups.at(-1);
-  if (rows.length > q.limit && lastRollup !== undefined) found.next = lastRollup.start;
+  if (rows.length > q.limit && lastRollup !== undefined)
+    found.next = `${resolution}|${lastRollup.start}`;
   return found;
 }
 
-/** An issue time as a cursor part: `-infinity` for a reading that is not a forecast. */
-function issuedOf(v: unknown): string {
-  if (v instanceof Date) return Number.isFinite(v.getTime()) ? v.toISOString() : "-infinity";
-  return String(v);
+/** Keep database microseconds out of JS Date conversions when comparing raw page keys. */
+function seriesCursor(cursor: string):
+  | {
+      resolution: SeriesResolution;
+      start: string;
+      issue?: string;
+      days?: number;
+    }
+  | undefined {
+  const [resolution, start, issue, days, ...rest] = cursor.split("|");
+  const instant = (s: string | undefined, precision: number): s is string => {
+    if (
+      !s ||
+      s.length !== 21 + precision ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z$/.test(s) ||
+      s.startsWith("0000")
+    )
+      return false;
+    const millis = `${s.slice(0, 23)}Z`;
+    return Number.isFinite(Date.parse(millis)) && new Date(millis).toISOString() === millis;
+  };
+  if (resolution === "hourly" || resolution === "daily") {
+    return instant(start, 3) && issue === undefined ? { resolution, start } : undefined;
+  }
+  if (
+    resolution !== "raw" ||
+    !instant(start, 6) ||
+    !(issue === "-infinity" || instant(issue, 6)) ||
+    !days ||
+    !/^(0|[1-9]\d{0,4})$/.test(days) ||
+    Number(days) > 32767 ||
+    rest.length
+  )
+    return;
+  return { resolution, start, issue, days: Number(days) };
 }

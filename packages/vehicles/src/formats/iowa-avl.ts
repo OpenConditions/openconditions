@@ -1,12 +1,13 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
-import type { VehiclesCatalogFeed } from "../feed-schema.js";
+import type { VehiclesReaderFeed } from "../feed-schema.js";
 import {
   isRecord,
   jsonOf,
@@ -27,7 +28,7 @@ const isWgs84 = (sr: unknown): boolean =>
 
 /** Selected moving trucks, not a fleet snapshot. Only the UTC ping dates a position. */
 export function parseIowaAvl(
-  feed: VehiclesCatalogFeed,
+  feed: VehiclesReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -40,8 +41,10 @@ export function parseIowaAvl(
     if (!isRecord(doc) || doc["error"] !== undefined || !Array.isArray(doc["features"]))
       throw new Error("Iowa AVL: invalid feature set");
     const sr = doc["spatialReference"];
-    if (doc["features"].length === 0 && sr === undefined) continue;
-    if (!isWgs84(sr)) throw new Error("Iowa AVL: expected WGS84");
+    // An answer without a vehicle may name no reference system.
+    if ((sr !== undefined || doc["features"].length > 0) && !isWgs84(sr))
+      throw new Error("Iowa AVL: expected WGS84");
+    accountFor(body);
     for (const feature of doc["features"]) {
       if (!isRecord(feature) || !isRecord(feature["attributes"]) || !isRecord(feature["geometry"]))
         throw new Error("Iowa AVL: malformed row");

@@ -1,8 +1,13 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, normaliseSeverity, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import {
+  type RecordSkipReason,
+  readList,
+  recordSkipped,
+} from "@openconditions/ingest-framework/importer";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { endEntry, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadRef } from "./model.js";
 import { buildLocalSchedule, isoDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
@@ -136,10 +141,8 @@ function geonamesExternalFromAreas(
   return undefined;
 }
 
-/** Open511 `+linear_reference_km` → km milepost; -1/0 are no-reference sentinels. */
-function milepostFromLinearReference(
-  extensionFields: Record<string, unknown> | undefined,
-): number | undefined {
+/** The kilometre of DriveBC's `+linear_reference_km`; -1 and 0 are no-reference sentinels. */
+function kilometreOf(extensionFields: Record<string, unknown> | undefined): number | undefined {
   const raw = extensionFields?.["+linear_reference_km"];
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return undefined;
   return raw;
@@ -149,11 +152,6 @@ function groupedRelatedIds(grouped: unknown): string[] | undefined {
   if (!Array.isArray(grouped)) return undefined;
   const ids = grouped.filter((g): g is string => typeof g === "string");
   return ids.length > 0 ? ids : undefined;
-}
-
-interface Open511Payload {
-  events?: Open511Event[];
-  [key: string]: unknown;
 }
 
 function localId(rawId: string): string {
@@ -258,8 +256,8 @@ const STATUSES = {
 } as const;
 
 /** An event's status; one the vocabulary does not hold reads as active. */
-function open511Status(raw: string | undefined): (typeof STATUSES)[keyof typeof STATUSES] {
-  const key = raw?.toUpperCase() ?? "";
+function open511Status(raw: unknown): (typeof STATUSES)[keyof typeof STATUSES] {
+  const key = typeof raw === "string" ? raw.toUpperCase() : "";
   return Object.hasOwn(STATUSES, key) ? STATUSES[key as keyof typeof STATUSES] : "active";
 }
 
@@ -289,36 +287,28 @@ function unknownValuesOf(ev: Open511Event): number {
  * (prefixed with "+") are collected into externalRefs. The result is deduped
  * before return.
  */
-export function parseOpen511(json: string | Buffer | object, src: SourceDescriptor): RoadEvent[] {
-  let payload: Open511Payload | null;
-  try {
-    const str = Buffer.isBuffer(json) ? json.toString("utf8") : json;
-    payload = (typeof str === "string" ? JSON.parse(str) : str) as Open511Payload | null;
-  } catch (err) {
-    coreLog.warn("[open511] failed to parse JSON input:", err);
-    return [];
-  }
-
-  if (payload === null) throw new Error("[open511] null JSON document");
-  const events = payload.events;
-  if (!Array.isArray(events) || events.length === 0) return [];
+export function parseOpen511(json: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const events = readList(json, "the Open511 answer", "events") as Open511Event[];
 
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
 
   for (const ev of events) {
+    const skip = (reason: RecordSkipReason) => {
+      const id = typeof ev?.id === "string" && ev.id.trim() !== "" ? localId(ev.id) : undefined;
+      if (id !== undefined && open511Status(ev.status) !== "active") endEntry(src.id, reason, id);
+      else skipEvent(src.id, reason, id);
+    };
     try {
       const geometry = usableGeometry(ev.geography);
       if (geometry === undefined) {
-        skippedNoGeometry++;
+        skip("no_geometry");
         continue;
       }
       // The id is what every later poll names the event by; one made up per
       // poll would publish the same event anew each time.
       if (typeof ev.id !== "string" || ev.id.trim() === "") {
-        malformed++;
+        skip("malformed");
         continue;
       }
 
@@ -347,9 +337,9 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
           : undefined;
 
       const roads = parseRoads(ev.roads);
-      const milepostFrom = milepostFromLinearReference(extensionFields);
-      if (milepostFrom != null && roads[0]) {
-        roads[0].milepostFrom = milepostFrom;
+      const kmFrom = kilometreOf(extensionFields);
+      if (kmFrom != null && roads[0]) {
+        roads[0].kmFrom = kmFrom;
       }
 
       const hasHeadline = typeof ev.headline === "string" && !!ev.headline;
@@ -396,17 +386,11 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
       unknownValues += unknownValuesOf(ev);
       out.push(event);
     } catch (err) {
-      malformed++;
-      coreLog.warn("[open511] skipped malformed event:", ev?.["id"], err);
+      skip("malformed");
+      coreLog.warn("[open511] skipped malformed event:", ev?.id, err);
     }
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(`[open511] skipped ${skippedNoGeometry} event(s) with no usable geometry`);
-    // Also counted per source so the loss shows up in GET /feeds/status.
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
   recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);

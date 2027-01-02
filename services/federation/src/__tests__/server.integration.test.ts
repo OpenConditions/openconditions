@@ -129,18 +129,9 @@ describe("federation enabled", () => {
       expect(doc.type).toEqual(["Service", "MobilityCommonsInstance"]);
       expect(doc.publicKey).toHaveLength(1);
       expect(doc.publicKey[0]!.publicKeyMultibase).toMatch(/^z6Mk/);
-      expect({
-        outbox: doc.outbox,
-        inbox: doc.inbox,
-        subscriptions: doc.subscriptions,
-        backfill: doc.backfill,
-        stream: doc.stream,
-      }).toEqual({
+      expect({ outbox: doc.outbox, pull: doc.pull }).toEqual({
         outbox: "https://conditions.example.org/peer/outbox",
-        inbox: "https://conditions.example.org/peer/inbox",
-        subscriptions: "https://conditions.example.org/peer/subscriptions",
-        backfill: "https://conditions.example.org/peer/backfill",
-        stream: "https://conditions.example.org/peer/stream",
+        pull: "https://conditions.example.org/peer",
       });
       expect(doc).not.toHaveProperty("supportedTypes");
       expect(doc.capabilities.schemaVersions).toContain("kernel@2.0");

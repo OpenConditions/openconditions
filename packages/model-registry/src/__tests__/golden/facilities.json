@@ -1437,7 +1437,8 @@
               "amount": "1.00",
               "currency": "EUR"
             },
-            "stepSize": 3600
+            "stepSize": 3600,
+            "unit": "h"
           }
         ]
       }
@@ -1456,7 +1457,7 @@
     "domain": "parking",
     "revision": 1,
     "recordedAt": "2026-09-22T11:10:00Z",
-    "contentHash": "eccbe41f0f6b185082f962cb4763704cd46de5d8b1177582d499d8091c581670"
+    "contentHash": "43f6cdbe8378d80a605c9e7d0b0482e39ed9814b1630b2762a682b7f4962e6d8"
   },
   {
     "id": "oc:feature:de-autobahn-events:DE-SL-000009",

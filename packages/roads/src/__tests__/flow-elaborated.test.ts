@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { parsePredefinedLocations } from "../predefined-locations.js";
-import { fixture, flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import {
+  fixture,
+  flowFeed,
+  flows,
+  readings,
+  site,
+  siteIds,
+  UNREADABLE,
+  value,
+} from "./flow-fixtures.js";
+import { parsePredefinedLocations } from "./reference-documents.js";
 
 const FEED = "de-nw-autobahn-los-flow";
 const feed = flowFeed(FEED);
@@ -39,7 +48,7 @@ describe("DATEX elaborated data", () => {
   });
 
   it("refuses a document that is no ElaboratedDataPublication", () => {
-    expect(() => flows(feed, "<foo/>", sites)).toThrow("hard parse failure");
+    expect(() => flows(feed, "<foo/>", sites)).toThrow(UNREADABLE);
   });
 
   it("maps a 'congested' status, nested or a plain-text leaf, to queuing with a situation", () => {

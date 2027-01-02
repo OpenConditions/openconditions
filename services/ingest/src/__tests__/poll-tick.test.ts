@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { scheduleFeed } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
-import { scheduleFeed } from "../scheduler.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -15,7 +16,12 @@ describe("a feed slower than an hour", () => {
     const job = scheduleFeed(vienna, {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: vi.fn(), now: () => "2026-10-05T00:00:00.000Z" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: vi.fn(),
+        now: () => "2026-10-05T00:00:00.000Z",
+      },
       env: {},
     });
     try {
@@ -36,6 +42,7 @@ describe("a feed slower than an hour", () => {
     roles.lastFetchedAt["main"] = now - 4 * DAY_MS;
     const fetch = vi.fn();
     const result = await runSource(vienna, {
+      authority: stubAuthority(),
       sql: {} as never,
       fetch,
       now: () => new Date(now).toISOString(),
@@ -45,22 +52,25 @@ describe("a feed slower than an hour", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("is polled on the tick its cadence ends", async () => {
+  it("allows timer jitter at the weekly boundary but never polls a minute early", async () => {
     const vienna = repoFeed("at-9-vienna-parking");
     const now = Date.parse("2026-10-05T12:00:00.000Z");
     const roles = createRoleState();
     roles.lastFetchedAt["main"] = now - 7 * DAY_MS + 60_000;
-    const sql = vi.fn(() => {
+    const begin = vi.fn(() => {
       throw new Error("polled");
     });
-    await expect(
+    const poll = (elapsed: number) =>
       runSource(vienna, {
-        sql: sql as never,
+        authority: { ...stubAuthority(), store: { begin } as never },
+        sql: {} as never,
         fetch: vi.fn(),
-        now: () => new Date(now).toISOString(),
+        now: () => new Date(now + elapsed).toISOString(),
         roles,
-      }),
-    ).rejects.toThrow(/^polled$/);
-    expect(sql).toHaveBeenCalledOnce();
+      });
+    expect(await poll(0)).toMatchObject({ notDue: true });
+    expect(begin).not.toHaveBeenCalled();
+    await expect(poll(55_000)).rejects.toThrow(/^polled$/);
+    expect(begin).toHaveBeenCalledOnce();
   });
 });

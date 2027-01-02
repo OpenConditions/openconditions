@@ -1,6 +1,7 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped } from "@openconditions/ingest-framework/importer";
+import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
 import {
@@ -9,17 +10,14 @@ import {
   type FlowParse,
   type FlowReading,
   mean,
-  OCCUPANCY,
   plausibleSpeed,
-  SPEED,
-  VOLUME,
 } from "./flow-reading.js";
 import { readFlowXml } from "./flow-xml.js";
 import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
- * Build the detector sites (point and road name) from the HK TD detector-locations CSV
+ * Build the detector sites (point, road name and the direction measured) from the HK TD detector-locations CSV
  * (`traffic_speed_volume_occ_info.csv`). The id column is `AID_ID_Number` and
  * geometry is the WGS84 `Latitude`/`Longitude` columns. The file carries a UTF-8
  * BOM and unquoted road-name fields; coordinates are validated to Hong Kong's
@@ -38,6 +36,7 @@ export function parseHkDetectors(input: string | Buffer): FlowSites {
   const iLat = header.indexOf("Latitude");
   const iLon = header.indexOf("Longitude");
   const iRoad = header.indexOf("Road_EN");
+  const iDirection = header.indexOf("Direction");
   if (iId < 0 || iLat < 0 || iLon < 0) return map;
 
   for (let i = 1; i < lines.length; i++) {
@@ -51,9 +50,11 @@ export function parseHkDetectors(input: string | Buffer): FlowSites {
     // Hong Kong bounds — guards against a comma-shifted row.
     if (lat == null || lon == null || lat < 22 || lat > 23 || lon < 113 || lon > 115) continue;
     const road = iRoad >= 0 ? cells[iRoad]?.trim() : undefined;
+    const direction = iDirection >= 0 ? cells[iDirection]?.trim() : undefined;
     map.set(id, {
       geometry: { type: "Point", coordinates: [lon, lat] },
       ...(road ? { name: road, nameLang: "en" } : {}),
+      ...(direction ? { direction } : {}),
     });
   }
   return map;
@@ -93,7 +94,6 @@ export function parseHkRawFlow(
     nestedArrays: ["detector", "lane"],
     ignoreAttributes: true,
   });
-  if (!root) return { readings: [], failed: true };
 
   const periods = getXmlChildren(getXmlChild(root, "periods") ?? root, "period");
   const period = periods[periods.length - 1];
@@ -115,12 +115,12 @@ export function parseHkRawFlow(
     try {
       const id = xmlText(det["detector_id"]);
       if (!id) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const site = sites?.get(id);
       if (!site) {
-        recordSkipped(src.id, "no_geometry");
+        countSkipped(src.id, "no_geometry");
         continue;
       }
 
@@ -180,12 +180,13 @@ export function parseHkRawFlow(
         ...(occupancy !== undefined ? { occupancy } : {}),
         channels,
         declaredChannels,
+        ...(site.direction !== undefined ? { direction: site.direction } : {}),
         ...(site.name !== undefined ? { name: site.name } : {}),
         ...(site.nameLang !== undefined ? { nameLang: site.nameLang } : {}),
       });
     } catch (err) {
       coreLog.warn("[hk-flow] skipped malformed detector:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

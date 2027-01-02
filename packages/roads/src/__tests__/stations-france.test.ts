@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseFranceComptageStations } from "../stations-france.js";
+import { parseFranceComptageStations } from "./oracle/stations-france.js";
 
 // Mirrors the real feed's quirk: the header has 20 columns but every data row
 // has 19 (a middle column is dropped), so coordinates must be read relative to

@@ -351,7 +351,7 @@ describe("GET /observations/grid", () => {
   it("sums the readings of each cell since an instant, public sources only in public scope", async () => {
     const { res, body } = await get(url);
     expect(res.statusCode).toBe(200);
-    expect(res.headers["cache-control"]).toBe("public, max-age=60");
+    expect(res.headers["cache-control"]).toBe("public, no-cache");
     expect(body).toMatchObject({
       cells: [
         [10.5, 45.5, 3, 60, 30],

@@ -1,17 +1,16 @@
 /**
  * Fastify app for the federation service — the HTTP face of the instance's
  * federated identity: the discovery surface (Actor document + declared peers
- * under /.well-known/openconditions/), the pull side of the peer exchange
- * (GET /peer/outbox — the RFC-9421-signed, monotonic-cursor read over the
- * append-only federation outbox journal), the subscription surface, the
- * INBOX (POST /peer/inbox — the signed webhook target where verified peer
- * events cross the federation trust boundary), and the record state a
- * subscriber compares its copies with (GET /peer/state, POST /peer/records).
+ * under /.well-known/openconditions/), the public events (GET /peer/outbox —
+ * the RFC-9421-signed, monotonic-cursor read over the append-only federation
+ * outbox journal), and what peers pull under their grants (pull-routes.ts).
  * Exported as build() so tests can fastify.inject; only main.ts listens.
  */
 
 import {
+  answerNotFound,
   isTrustedProxy,
+  requestLog,
   verifyInstanceId,
   verifySecretsKeyCheck,
 } from "@openconditions/core/server";
@@ -21,9 +20,9 @@ import {
   assertInstanceKeysOpen,
   buildActorDocument,
   createInMemoryRateLimiter,
+  databaseNonceStore,
   FEDERATION_JSON,
   FEDERATION_REASON_HEADER,
-  InMemoryNonceStore,
   type InstanceKey,
   loadActiveKeys,
   loadActivePublicKeys,
@@ -33,14 +32,14 @@ import {
   outboxEtag,
   PEERS_WELL_KNOWN_PATH,
   type PublicInstanceKey,
+  publicationPermit,
   type RateLimiter,
   readJournalLag,
-  recordPeerFailure,
+  reserveDelivery,
   signingKeyOf,
   signMessage,
   wirePage,
 } from "@openconditions/federation";
-import { parseAllowedHosts } from "@openconditions/ingest-framework";
 import { schemaVersions } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import Fastify, {
@@ -50,34 +49,24 @@ import Fastify, {
 } from "fastify";
 import type postgres from "postgres";
 import { loadArchive } from "./archive.js";
-import { readBackfill } from "./backfill.js";
-import { registerBackfillRoutes } from "./backfill-routes.js";
 import { type FederationSettings, resolveFederationSettings } from "./config.js";
-import { registerInboxRoutes } from "./inbox-routes.js";
 import { OutboxQueryError, parseOutboxQuery } from "./outbox-query.js";
+import { readOutboxWindow } from "./outbox-window.js";
+import { ANONYMOUS, PageLane } from "./page-lane.js";
 import { PeerBook } from "./peer-book.js";
-import { headerStrings, optionalPeer, proxyMtlsContext, respondIfBlocked } from "./peer-request.js";
-import { RECORDS_PATH, registerStateRoutes, STATE_PATH } from "./state-routes.js";
-import { registerSubscriptionRoutes } from "./subscription-routes.js";
+import { headerStrings, proxyMtlsContext } from "./peer-request.js";
+import { offerOf, PULL_ROUTES, registerPullRoutes } from "./pull-routes.js";
 import { warnWithheld } from "./withheld.js";
 
 /** The pull-side peer exchange path the Actor document advertises as `outbox`. */
 const OUTBOX_PATH = "/peer/outbox";
 
-/** The authenticated subscription CRUD surface. */
-const SUBSCRIPTIONS_PATH = "/peer/subscriptions";
-
-/** The authenticated SSE live channel. */
-const STREAM_PATH = "/peer/stream";
-
-/** The signed webhook delivery target (the federation trust boundary). */
-const INBOX_PATH = "/peer/inbox";
-
-/** The authenticated, tier-bounded history read (pull outbox with a time floor). */
-const BACKFILL_PATH = "/peer/backfill";
-
 /** The journal's epoch and fence lag. */
 const JOURNAL_STATUS_PATH = "/status/journal";
+
+/** Whether an `If-None-Match` names `etag`. A proxy that compresses the page makes its tag a weak one. */
+const namesTag = (header: string | undefined, etag: string): boolean =>
+  (header ?? "").split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
 
 export interface BuildOptions {
   sql: postgres.Sql;
@@ -97,8 +86,8 @@ export interface BuildOptions {
    * fronting TLS at a proxy inject one that reads the proxy's cert headers.
    */
   mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
-  /** Called once a peer created or changed a subscription (main seeds the journal). */
-  onSubscribed?: () => void;
+  /** How many pages peers may have made at once; more wait. Default 1. */
+  pagesAtOnce?: number;
   /** The peers as main's upkeep keeps them; defaults to the configured ones and their learned keys. */
   peers?: PeerBook;
 }
@@ -114,7 +103,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // TLS-terminating proxy's header, or else this process's own socket.
   const mtlsContextFor =
     options.mtlsContextFor ??
-    (settings.clientCertHeader !== undefined
+    (settings.clientCertHeader !== undefined && settings.trustedProxies !== undefined
       ? proxyMtlsContext(settings.clientCertHeader, settings.trustedProxies)
       : undefined);
 
@@ -124,11 +113,15 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // from the configured base URL.
   const proxies = settings.trustedProxies;
   const app = Fastify({
-    logger: options.logger ?? true,
+    logger: options.logger ?? requestLog,
+    // A message is 1 MiB at most; a connection is not kept for one that never comes whole.
+    requestTimeout: 30_000,
     ...(proxies !== undefined
       ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }
       : {}),
   });
+
+  app.setNotFoundHandler(answerNotFound);
 
   app.get("/status", async (_req, reply) => {
     return reply.send({
@@ -144,16 +137,12 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       ACTOR_WELL_KNOWN_PATH,
       PEERS_WELL_KNOWN_PATH,
       OUTBOX_PATH,
-      BACKFILL_PATH,
-      SUBSCRIPTIONS_PATH,
-      STREAM_PATH,
-      STATE_PATH,
     ]) {
       app.get(path, async (_req, reply) => {
         return reply.status(404).send({ error: "federation is disabled on this instance" });
       });
     }
-    for (const path of [INBOX_PATH, RECORDS_PATH]) {
+    for (const path of Object.values(PULL_ROUTES)) {
       app.post(path, async (_req, reply) => {
         return reply.status(404).send({ error: "federation is disabled on this instance" });
       });
@@ -165,8 +154,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const secretsKey = settings.secretsKey;
   const archiveUrl = settings.archiveUrl;
   // The running registry, not the operator, says which schemas this instance accepts.
-  const registry = productionRegistry();
-  const advertisedSchemaVersions = schemaVersions(registry);
+  const advertisedSchemaVersions = schemaVersions(productionRegistry());
   const peers = options.peers ?? (await PeerBook.load(sql, settings.peers));
   // A key other than the one the ingest service sealed the check row with
   // stops the boot, and so does one that cannot open the stored instance
@@ -220,47 +208,39 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     return reply.type(FEDERATION_JSON).send(JSON.stringify(doc));
   });
 
-  // What this instance subscribes to or pulls at a peer is its own business.
+  // What this instance reads of a peer, and lets it have, is their business.
   app.get(PEERS_WELL_KNOWN_PATH, async (_req, reply) => {
-    const listed = peers.all().map(({ subscribe: _subscribe, pull: _pull, ...peer }) => peer);
+    const listed = peers.all().map(({ receive: _receive, offer: _offer, ...peer }) => peer);
     return reply.send({ peers: listed });
   });
 
-  // One NonceStore guards replay across every signed peer request (the
-  // optionally-authenticated outbox, subscriptions, SSE stream, inbox, backfill).
+  // One NonceStore guards replay across every signed peer request, before a
+  // restart and after it, and in every process of this instance.
   const peerAuth = {
+    sql,
+    now,
     peers,
     baseUrl: actorConfig.baseUrl,
-    nonceStore: new InMemoryNonceStore(),
+    nonceStore: databaseNonceStore(sql),
     ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
   };
 
-  // One rate limiter shared by inbox, backfill and outbox so a peer's
-  // sustained-overrun tier downgrade is consistent across the transport
-  // surfaces. In-memory = single-instance; a multi-replica deployment would
-  // back it with Redis.
+  // One rate limiter for what peers pull and for anonymous readers of the
+  // outbox. In-memory = single-instance; a multi-replica deployment would back
+  // it with Redis.
   const rateLimiter = options.rateLimiter ?? createInMemoryRateLimiter();
+
+  // One lane for every page anyone reads, whichever route it is for.
+  const lane = new PageLane(options.pagesAtOnce ?? 1);
 
   let warnedUntrustedProxy = false;
   app.get(OUTBOX_PATH, async (req, reply) => {
-    // The public outbox is OPTIONALLY authenticated: an unsigned request is the
-    // public Tier-0 snapshot (last 24h); a signed pinned peer gets its own tier's
-    // window. The tier is the PINNED record's, never a client field — an unsigned
-    // caller cannot widen its window, so paging the outbox from 0.0 cannot
-    // exfiltrate history past the floor (that is /peer/backfill + the archive).
-    const auth = await optionalPeer(peerAuth, req, reply);
-    if (auth.rejected) return reply;
-    // A blocked authenticated peer is refused the outbox too (transport control).
-    if (auth.peerId !== null && (await respondIfBlocked(sql, auth.peerId, reply))) {
-      return reply;
-    }
-    const tier: 0 | 1 | 2 = auth.peerId !== null ? (peers.find(auth.peerId)?.trustTier ?? 0) : 0;
-
+    // The public outbox is one page for everyone, whoever signs the request:
+    // the last day, and nobody's name or key makes it more or less.
     // Behind a reverse proxy that is not named as trusted, every anonymous
     // reader arrives from the proxy's address and shares one budget, which a
     // single reader can use up. Said once, since the operator has to fix it.
     if (
-      auth.peerId === null &&
       proxies === undefined &&
       !warnedUntrustedProxy &&
       req.headers["x-forwarded-for"] !== undefined
@@ -273,18 +253,10 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       );
     }
 
-    // Metered before any journal read, the 304 included. A peer's outbox and
-    // backfill reads are the two halves of one journal read and draw on one
-    // budget; an anonymous reader gets the tier-0 budget per client address.
-    const rate = rateLimiter.check(
-      auth.peerId ?? anonymousRateKey(req.ip),
-      "backfill",
-      tier,
-      1,
-      Date.parse(now()),
-    );
+    // Metered before any journal read, the 304 included, at the tier-0 budget
+    // per client address.
+    const rate = rateLimiter.check(anonymousRateKey(req.ip), "read", 0, Date.parse(now()));
     if (!rate.ok) {
-      if (auth.peerId !== null) await recordPeerFailure(sql, auth.peerId, "rate", now());
       return reply
         .status(429)
         .header("Retry-After", String(rate.retryAfterSec ?? 60))
@@ -317,20 +289,29 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // frontier (highWaterMark) — one consistent snapshot, so the ETag height can
     // never lag the body it labels. Hash the exact bytes signed below because
     // age filters can change the page without moving its frontier.
-    // `limit` and the requester's tier are folded
-    // into the ETag: a different page size or window is a different
-    // representation, not a false 304. The page is the tier-bounded live tail —
-    // the SAME composite-cursor primitive as /peer/backfill (shared tier floor);
-    // an after-cursor before the floor redirects to the static archive.
+    // `limit` is folded into the ETag: a different page size is a different
+    // representation, not a false 304. An after-cursor before the floor is
+    // pointed to the static archive.
+    const { valid, observeSource } = await publicationPermit(sql);
+    const retry = () =>
+      reply.status(503).header("Retry-After", "1").send({ error: "publication changed, retry" });
     const archive = await loadArchive(sql, archiveUrl);
-    const read = await readBackfill(sql, {
-      ...parsed,
-      tier,
-      limit,
-      partOf,
-      archive,
-      now: now(),
-    });
+    const read = await lane.run(ANONYMOUS, () =>
+      readOutboxWindow(sql, {
+        ...parsed,
+        observeSource,
+        limit,
+        partOf,
+        ...(archive === undefined ? {} : { archive }),
+        now: now(),
+      }),
+    );
+    if (read === undefined) {
+      return reply
+        .status(503)
+        .header("Retry-After", "5")
+        .send({ error: "too many pages are waiting; retry later" });
+    }
     warnWithheld(read.withheld);
     const page = wirePage(read);
     const body = Buffer.from(JSON.stringify(page));
@@ -340,12 +321,11 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       parsed.after,
       limit,
       parsed.filter,
-      tier,
       archive?.builtAt,
       body,
     );
 
-    if (req.headers["if-none-match"] === etag) {
+    if (namesTag(req.headers["if-none-match"], etag)) {
       // A 304 has no body (no content-digest), so the ETag is the only thing to
       // authenticate — cover it explicitly so a MITM cannot tamper it.
       const signed = await signMessage({
@@ -358,6 +338,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         status: 304,
         request: answered,
       });
+      if (!(await valid())) return retry();
       return reply.status(304).headers(signed.headers).send();
     }
 
@@ -373,30 +354,42 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       status: 200,
       request: answered,
     });
+    if (!(await reserveDelivery(sql, body.byteLength))) {
+      return reply
+        .status(429)
+        .header("Retry-After", "300")
+        .send({ error: "peer delivery budget reached" });
+    }
+    if (!(await valid())) return retry();
     return reply.status(200).headers(signed.headers).send(body);
   });
 
   // The signature must verify against the RECEIVED bytes, so every
-  // authenticated POST/PATCH body is kept raw (the handlers parse the JSON
+  // authenticated POST body is kept raw (the handlers parse the JSON
   // themselves after authenticating). Registered once for all peer routes.
   app.addContentTypeParser(FEDERATION_JSON, { parseAs: "buffer" }, (_req, body, done) =>
     done(null, body),
   );
 
-  const allowedHosts = parseAllowedHosts(env["OPENCONDITIONS_EGRESS_ALLOWED_HOSTS"]);
-  const route = { ...peerAuth, sql, now };
-  registerSubscriptionRoutes(app, {
-    ...route,
-    ...(options.onSubscribed !== undefined ? { onSubscribed: options.onSubscribed } : {}),
-    ...(allowedHosts !== undefined ? { allowedHosts } : {}),
+  registerPullRoutes(app, {
+    ...peerAuth,
+    rateLimiter,
+    signingKey,
+    lane,
+    publisher: {
+      sql,
+      key: secretsKey,
+      origin: actorConfig.instanceId,
+      now,
+      offerTo: (audience) => {
+        const peer = peers.find(audience);
+        return offerOf(
+          peer,
+          peer && rateLimiter.policyOf(peer.instanceId, peer.trustTier, Date.parse(now())),
+        );
+      },
+    },
   });
-
-  const metered = { ...route, rateLimiter };
-  registerInboxRoutes(app, { ...metered, registry, localInstanceId: actorConfig.instanceId });
-
-  const signedRead = { ...metered, signingKey };
-  registerBackfillRoutes(app, { ...signedRead, archiveUrl });
-  registerStateRoutes(app, signedRead);
 
   return app;
 }

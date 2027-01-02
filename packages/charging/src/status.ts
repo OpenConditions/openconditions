@@ -3,7 +3,7 @@ import type {
   StatusIndex,
   StatusOutput,
   StatusSubject,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { movedReading } from "./colocate.js";
 import type { ChargingFeed } from "./records.js";
 import {
@@ -34,7 +34,7 @@ export interface StatusReader {
    * source gives the status; as of the fetch where it gives none.
    */
   read(subject: StatusSubject, status: EvseStatus, at: string | undefined): void;
-  /** A status record the index does not name. */
+  /** A status record of a place the index does not name. */
   reject(): void;
   output(): StatusOutput;
 }
@@ -75,6 +75,6 @@ export function statusReader(feed: ChargingFeed, ctx: ReadingContext): StatusRea
     reject() {
       rejected++;
     },
-    output: () => ({ observations, rejected }),
+    output: () => ({ observations, rejected, ...(rejected > 0 ? { unplaced: rejected } : {}) }),
   };
 }

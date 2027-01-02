@@ -7,9 +7,10 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { fakeLookup } from "./helpers/on-demand.js";
 
 const captured = JSON.parse(
@@ -39,7 +40,7 @@ let conditionalMode = "off";
 let unexpected304 = false;
 const roles = createRoleState();
 const now = () => new Date(Date.parse("2026-11-07T12:00:00Z") + day * 86400000);
-const child = createParseProcess({ minBytes: 0 });
+const child = testImporters();
 const upstream = (async (url: string | URL | Request, init?: RequestInit) => {
   const kart = String(url).includes("datafelter=kart");
   const conditional = new Headers(init?.headers).has("if-none-match");
@@ -65,7 +66,7 @@ const tick = () =>
     lookup: fakeLookup,
     now: () => now().toISOString(),
     model: { registry: productionRegistry(), instanceId: "test.local" },
-    parseProcess: child,
+    importers: child,
     roles,
   });
 const live = async () =>

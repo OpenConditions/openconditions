@@ -1,4 +1,4 @@
-import type { RecordDraft } from "@openconditions/ingest-framework";
+import type { RecordDraft } from "@openconditions/ingest-framework/importer";
 import { sha256Hex } from "@openconditions/model";
 import {
   freshness,
@@ -28,7 +28,7 @@ function details(r: JmaReport, w?: JmaWarning): Record<string, unknown> {
     infoKindVersion: r.infoKindVersion,
     publishingOffice: r.publishingOffice,
     editorialOffice: r.editorialOffice,
-    nativeXml: r.nativeXml,
+    ...(r.nativeXml ? { nativeXml: r.nativeXml } : {}),
     ...(r.earthquake?.shakingAreas ? { shakingAreas: r.earthquake.shakingAreas } : {}),
     ...(r.earthquake?.intensity ? { intensity: r.earthquake.intensity } : {}),
     ...(r.earthquake?.coordinateRaw ? { coordinateRaw: r.earthquake.coordinateRaw } : {}),
@@ -49,6 +49,16 @@ function details(r: JmaReport, w?: JmaWarning): Record<string, unknown> {
       : {}),
   };
 }
+/**
+ * An earthquake is over when it is reported: it starts and ends at its origin
+ * time, as every other catalogue's does, or ended by the time of the report
+ * where JMA states no origin time.
+ */
+function quakeValidity(r: JmaReport): RecordDraft {
+  const at = r.earthquake?.originAt;
+  return at ? { status: "ended", start: at, end: at } : { status: "ended", end: r.reportAt };
+}
+
 /** Materializes retained native units; absence in a rolling index is never an all-clear. */
 export function jmaSituations(
   feed: HazardsFeed,
@@ -97,11 +107,9 @@ export function jmaSituations(
       ...(r.headline || w?.name
         ? { description: [{ lang: "ja", text: [w?.name, r.headline].filter(Boolean).join("\n") }] }
         : {}),
-      validity: {
-        status: "active",
-        ...(r.earthquake?.originAt ? { start: r.earthquake.originAt } : {}),
-        ...(r.validAt ? { end: r.validAt } : {}),
-      },
+      validity: quake
+        ? quakeValidity(r)
+        : { status: "active", ...(r.validAt ? { end: r.validAt } : {}) },
       effects: [],
       details: {
         kind,
@@ -152,7 +160,7 @@ export function jmaSituations(
       family: r.family,
       messageUrl: r.messageUrl,
       controlAt: r.controlAt,
-      nativeXml: r.nativeXml,
+      ...(r.nativeXml ? { nativeXml: r.nativeXml } : {}),
     }));
     drafts.push(d);
   }

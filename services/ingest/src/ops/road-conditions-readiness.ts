@@ -123,10 +123,11 @@ async function main(): Promise<void> {
         freshness_window_sec: number;
       }[]
     >`
-      SELECT a.source, a.outcome, a.attempted_at, s.freshness_window_sec
+      SELECT a.source, a.outcome, a.attempted_at,
+             COALESCE(a.freshness_window_sec, 0) AS freshness_window_sec
       FROM conditions.source_poll_attempt a
       JOIN conditions.source_status s ON s.source = a.source
-      WHERE a.attempted_at >= now() - interval '7 days'
+      WHERE a.attempted_at >= now() - interval '7 days' AND a.purpose = 'poll'
       ORDER BY a.source, a.attempted_at`;
     const attempts = rows.map((row) => ({
       source: row.source,

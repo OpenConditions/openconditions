@@ -12,11 +12,11 @@ export type FederationReconcile = (
 
 /**
  * Runs the boot's reconcile of the federation outbox (`reconcileFederation`)
- * in the background and logs it: the sources whose `restricted` flag the
+ * in the background and logs it: the sources whose withholding from copies the
  * outbox does not reflect (the first ten), progress at most every 30 s, then
  * the outcome; nothing when every source is in sync. A failure is logged,
  * not thrown: the service keeps serving, the outbox keeps withholding a
- * now-restricted source's earlier changes, and the next boot resumes where
+ * now withheld source's earlier changes, and the next boot resumes where
  * this one left off.
  */
 export function startFederationReconcile(

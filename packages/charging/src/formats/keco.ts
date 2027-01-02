@@ -1,14 +1,18 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+} from "@openconditions/ingest-framework/importer";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -157,13 +161,15 @@ const KINDS: Readonly<Record<string, { parking?: ParkingType; amenities?: string
   ),
 };
 
-/** The items of one answer page: `items.item`, a list or a single item. */
+/** The items of one answer page: `items.item`, a list or a single item; a page of none has `items` too. */
 function itemsOf(body: Buffer): Raw[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  const root = isRecord(doc) && isRecord(doc["response"]) ? doc["response"] : doc;
-  const holder = isRecord(root) && isRecord(root["body"]) ? root["body"] : root;
-  const items = isRecord(holder) && isRecord(holder["items"]) ? holder["items"]["item"] : undefined;
-  return (Array.isArray(items) ? items : [items]).filter(isRecord);
+  return readAnswer(body, "the charger page", (doc) => {
+    const root = isRecord(doc) && isRecord(doc["response"]) ? doc["response"] : doc;
+    const holder = isRecord(root) && isRecord(root["body"]) ? root["body"] : root;
+    if (!isRecord(holder) || !Object.hasOwn(holder, "items")) return undefined;
+    const items = isRecord(holder["items"]) ? holder["items"]["item"] : undefined;
+    return [items].flat().filter(isRecord);
+  });
 }
 
 /** `20190829121020`, wall-clock time in Seoul, as a UTC instant. */
@@ -226,7 +232,7 @@ function hoursOf(
  * nothing is counted once, as such.
  */
 export function parseKeco(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -249,14 +255,14 @@ export function parseKeco(
     if (first === undefined) continue;
     const point = placeFromText(first["lat"], first["lng"]);
     if (point === undefined) {
-      recordSkipped(feed.id, unplacedReason(first["lat"], first["lng"]));
+      recordUnread(feed.id, unplacedReason(first["lat"], first["lng"]), siteId(feed, statId));
       continue;
     }
     const evses: EvseInput[] = [];
     for (const charger of chargers) {
       const chgerId = text(charger["chgerId"]);
       if (chgerId === undefined) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       const key = chargerKey(statId, chgerId);
@@ -356,7 +362,7 @@ const msOf = (instant: string | undefined) => Date.parse(instant ?? "") || 0;
  * state the API does not list is no reading and counted.
  */
 export function parseKecoStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,
@@ -367,7 +373,7 @@ export function parseKecoStatus(
   // accumulated answers, parse the JSON again to avoid retaining every row.
   if (pages.length > 1) {
     pages.forEach((body) => {
-      JSON.parse(body.toString("utf8"));
+      jsonOf(body, "the status page");
     });
   }
 

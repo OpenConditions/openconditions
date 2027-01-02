@@ -6,14 +6,16 @@ import {
   xmlText,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { own, siteId } from "../records.js";
 import { connectorStatusDraft, type EvseInput, type EvseStatus, siteDraft } from "../site.js";
 import { isRecord, placeFromText, positiveNumber, type Raw, text, unplacedReason } from "./raw.js";
 
@@ -47,18 +49,17 @@ function lowestId(ids: readonly string[]): string | undefined {
   return [...ids].sort()[0];
 }
 
-/** The `chargingdevice` entries of a placemark: JSON in the `value` of each. */
-function devicesOf(placemark: unknown): Raw[] {
+/** The `chargingdevice` entries of a placemark: JSON in the `value` of each, none where that is unreadable. */
+function devicesOf(placemark: unknown): (Raw | undefined)[] {
   const data = getXmlChildren(getXmlChild(placemark, "ExtendedData"), "Data");
   return data.flatMap((entry) => {
     if (entry["@_name"] !== "chargingdevice") return [];
     const value = xmlText(entry["value"]);
-    if (value === undefined) return [];
     try {
-      const device = JSON.parse(value) as unknown;
-      return isRecord(device) ? [device] : [];
+      const device = JSON.parse(value ?? "") as unknown;
+      return [isRecord(device) ? device : undefined];
     } catch {
-      return [];
+      return [undefined];
     }
   });
 }
@@ -76,7 +77,7 @@ function devicesOf(placemark: unknown): Raw[] {
  * connector state outside the OCPP states is no reading and counted.
  */
 export function parseChargy(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -86,25 +87,31 @@ export function parseChargy(
     const doc = parseXmlDocument(body, {
       isArray: (name) => name === "Placemark" || name === "Data",
     });
-    for (const placemark of getXmlChildren(
-      getXmlChild(getXmlChild(doc, "kml"), "Document"),
-      "Placemark",
-    )) {
+    const document = getXmlChild(getXmlChild(doc, "kml"), "Document");
+    if (document === undefined) throw new Error("no KML document of the Chargy stations");
+    accountFor(body);
+    for (const placemark of getXmlChildren(document, "Placemark")) {
       const [lon, lat] = (
         getXmlChildText(getXmlChild(placemark, "Point"), "coordinates") ?? ""
       ).split(",");
       const point = placeFromText(lat, lon);
-      const devices = devicesOf(placemark).flatMap((device) => {
-        const id = text(device["id"]);
-        return id === undefined ? [] : [{ id, device }];
+      const listed = devicesOf(placemark);
+      const devices = listed.flatMap((device) => {
+        const id = text(device?.["id"]);
+        return device === undefined || id === undefined ? [] : [{ id, device }];
       });
       const stationId = lowestId(devices.map((d) => d.id));
+      // The lowest id is known only among all of them.
+      const site =
+        stationId === undefined || devices.length < listed.length
+          ? undefined
+          : siteId(feed, stationId);
       if (stationId === undefined || seen.has(stationId)) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", site);
         continue;
       }
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(lat, lon));
+        recordUnread(feed.id, unplacedReason(lat, lon), site);
         continue;
       }
       seen.add(stationId);

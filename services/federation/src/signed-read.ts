@@ -1,18 +1,15 @@
 import {
+  type ContractMessage,
   FEDERATION_JSON,
   FEDERATION_REASON_HEADER,
+  type GrantsAnswer,
   type InstanceKey,
-  type PeerRecord,
-  recordPeerFailure,
+  MESSAGE_MAX_BYTES,
+  reserveDeliveryWithStatus,
   signMessage,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import {
-  headerStrings,
-  type MeteredPeerRouteContext,
-  requirePeer,
-  respondIfBlocked,
-} from "./peer-request.js";
+import { headerStrings, type MeteredPeerRouteContext } from "./peer-request.js";
 
 export interface SignedReadContext extends MeteredPeerRouteContext {
   /** Loads the newest active signing key, rotating when needed. */
@@ -20,46 +17,23 @@ export interface SignedReadContext extends MeteredPeerRouteContext {
 }
 
 /**
- * The peer a request is from, once it passed the gates and its journal-read
- * budget; null when an answer was sent.
+ * Sends `message` signed and bound to the request it answers. One larger than
+ * its kind may be is never sent: its receiver would read no further and count
+ * it as a fault.
  */
-export async function admitRead(
-  ctx: MeteredPeerRouteContext,
+export async function sendSigned(
+  ctx: Pick<SignedReadContext, "sql" | "signingKey" | "baseUrl">,
   req: FastifyRequest,
   reply: FastifyReply,
-  operation: "backfill" | "journal read",
-  body?: Buffer,
-): Promise<PeerRecord | null> {
-  const peerId = await requirePeer(ctx, req, reply, body);
-  if (peerId === null) return null;
-  if (await respondIfBlocked(ctx.sql, peerId, reply)) return null;
-  const peer = ctx.peers.find(peerId);
-  if (peer === undefined) {
-    await reply.status(401).send({ error: "authenticated peer is not in the registry" });
-    return null;
-  }
-  const rate = ctx.rateLimiter.check(peerId, "backfill", peer.trustTier, 1, Date.parse(ctx.now()));
-  if (!rate.ok) {
-    await recordPeerFailure(ctx.sql, peerId, "rate", ctx.now());
-    await reply
-      .status(429)
-      .header("Retry-After", String(rate.retryAfterSec ?? 60))
-      .header(FEDERATION_REASON_HEADER, "rate-limited")
-      .send({ error: `${operation} rate limit exceeded`, retryAfterSec: rate.retryAfterSec });
-    return null;
-  }
-  return peer;
-}
-
-/** Sends `page` signed and bound to the request it answers. */
-export async function sendSignedRead(
-  ctx: SignedReadContext,
-  req: FastifyRequest,
-  reply: FastifyReply,
-  page: unknown,
+  status: number,
+  message: GrantsAnswer | { type: Exclude<ContractMessage, "GrantsAnswer"> },
+  valid: () => Promise<boolean>,
 ) {
+  const body = Buffer.from(JSON.stringify(message));
+  if (body.byteLength > MESSAGE_MAX_BYTES[message.type]) {
+    throw new Error(`a ${message.type} of ${body.byteLength} bytes is larger than one may be`);
+  }
   const key = await ctx.signingKey();
-  const body = Buffer.from(JSON.stringify(page));
   const answered = {
     method: req.method,
     url: `${ctx.baseUrl}${req.url}`,
@@ -72,8 +46,36 @@ export async function sendSignedRead(
     keyId: key.keyId,
     privateKey: key.privateKey,
     isResponse: true,
-    status: 200,
+    status,
     request: answered,
   });
-  return reply.status(200).headers(signed.headers).send(body);
+  // A refusal can withdraw earlier generations. A batch that also grants
+  // anything is still an ordinary data response.
+  const control =
+    ["ChecksAnswer", "GrantRefusal", "ControlsPage"].includes(message.type) ||
+    (message.type === "GrantsAnswer" &&
+      message.results.length > 0 &&
+      message.results.every((result) => "refused" in result));
+  const delivery = await reserveDeliveryWithStatus(
+    ctx.sql,
+    body.byteLength,
+    control ? "control" : "data",
+  );
+  if (!(await valid()))
+    return reply
+      .status(503)
+      .header("Retry-After", "1")
+      .send({ error: "publication changed, retry" });
+  if (!delivery.ok) {
+    reply.status(429).header(FEDERATION_REASON_HEADER, delivery.reason);
+    if (delivery.reason === "delivery-too-large")
+      return reply.send({
+        error: `This response needs ${body.byteLength} bytes, more than the full daily limit. Narrow the request or ask the publisher to raise peer-egress.`,
+      });
+    return reply.header("Retry-After", String(delivery.retryAfterSec)).send({
+      error: "This response exceeds today's remaining delivery budget. It resets at midnight UTC.",
+      retryAfterSec: delivery.retryAfterSec,
+    });
+  }
+  return reply.status(status).headers(signed.headers).send(body);
 }

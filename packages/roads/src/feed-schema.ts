@@ -1,4 +1,9 @@
-import { type CatalogFeed, feedBaseShape } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  feedBaseShape,
+  fieldRef,
+  type ReaderFeed,
+} from "@openconditions/ingest-framework/importer";
 import { isKnownTimeZone } from "@openconditions/model";
 import { ROADS_SITUATION_KINDS } from "@openconditions/model-roads";
 import { z } from "zod";
@@ -47,6 +52,17 @@ const pattern = z.string().refine(
   { error: "not a valid regular expression" },
 );
 
+/** One clause over a record's fields, as GeoJsonRecordFilter in model.ts has it. */
+const recordFilterSchema = z
+  .object({
+    field: z.string(),
+    include: z.array(z.string()).optional(),
+    exclude: z.array(z.string()).optional(),
+    includeMatching: z.array(pattern).nonempty().optional(),
+    excludeMatching: z.array(pattern).nonempty().optional(),
+  })
+  .strict();
+
 /** Declarative GeoJSON field mapping — mirrors GeoJsonMapping in model.ts. */
 const geoJsonMappingSchema = z
   .object({
@@ -58,7 +74,9 @@ const geoJsonMappingSchema = z
     // "roadwroks" or "roadworks.works.knitting" fails the lint instead of
     // silently defaulting.
     typeMap: z.record(z.string(), z.union([roadEventType, situationCode])).optional(),
+    typeFallbackField: z.string().optional(),
     defaultType: roadEventType.optional(),
+    closed: z.array(recordFilterSchema).nonempty().optional(),
     headlineField: z.string().optional(),
     descriptionField: z.string().optional(),
     severityField: z.string().optional(),
@@ -68,8 +86,9 @@ const geoJsonMappingSchema = z
       .array(z.object({ match: pattern, severity }).strict())
       .nonempty()
       .optional(),
-    roadField: z.string().optional(),
-    directionField: z.string().optional(),
+    roadField: fieldRef.optional(),
+    directionField: fieldRef.optional(),
+    rampField: fieldRef.optional(),
     lanesTotalField: z.string().optional(),
     lanesClosedField: z.string().optional(),
     updatedField: z.string().optional(),
@@ -80,19 +99,7 @@ const geoJsonMappingSchema = z
     validToField: z.string().optional(),
     validityDaysAtMidnight: z.literal(true).optional(),
     validityRangeField: z.string().optional(),
-    filter: z
-      .array(
-        z
-          .object({
-            field: z.string(),
-            include: z.array(z.string()).optional(),
-            exclude: z.array(z.string()).optional(),
-            includeMatching: z.array(pattern).nonempty().optional(),
-            excludeMatching: z.array(pattern).nonempty().optional(),
-          })
-          .strict(),
-      )
-      .optional(),
+    filter: z.array(recordFilterSchema).optional(),
     followUp: z
       .object({ field: z.string(), prefixes: z.array(z.string().min(1)).nonempty() })
       .strict()
@@ -193,3 +200,6 @@ export const roadsFeedShape = { ...feedBaseShape, ...roadsFeedExtension } as con
 
 /** A loaded roads feed: the catalogue feed plus the roads fields. */
 export type RoadFeed = CatalogFeed & z.infer<z.ZodObject<typeof roadsFeedExtension>>;
+
+/** The same feed as its reader sees it. */
+export type RoadReaderFeed = ReaderFeed & z.infer<z.ZodObject<typeof roadsFeedExtension>>;

@@ -220,9 +220,10 @@ describe("parseGeoJson", () => {
     expect(out[0]!.geometry).toEqual({ type: "Point", coordinates: [-22.49, 65.04] });
   });
 
-  it("returns [] for malformed JSON or a non-FeatureCollection", () => {
-    expect(parseGeoJson("not json", SRC)).toEqual([]);
-    expect(parseGeoJson(JSON.stringify({ type: "Feature" }), SRC)).toEqual([]);
+  it("refuses malformed JSON and a non-FeatureCollection, and reads an empty one", () => {
+    expect(() => parseGeoJson("not json", SRC)).toThrow("is not JSON");
+    expect(() => parseGeoJson('{"type":"Feature"}', SRC)).toThrow("no list at features");
+    expect(parseGeoJson('{"type":"FeatureCollection","features":[]}', SRC)).toEqual([]);
   });
 
   it("accepts a Buffer and reads a dotted properties path", () => {

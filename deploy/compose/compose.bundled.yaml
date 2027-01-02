@@ -11,6 +11,26 @@ services:
     image: ghcr.io/baosystems/postgis:19-3.7@sha256:3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731
     restart: unless-stopped
     shm_size: 256m
+    # Its entry point starts as root, hands the volume to the database's user and becomes that.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    # How often and how large pages are logged. Commits stay as durable as by default.
+    command:
+      - postgres
+      - -c
+      - wal_compression=${OPENCONDITIONS_POSTGRES_WAL_COMPRESSION:-zstd}
+      - -c
+      - checkpoint_timeout=${OPENCONDITIONS_POSTGRES_CHECKPOINT_TIMEOUT:-15min}
+      - -c
+      - max_wal_size=${OPENCONDITIONS_POSTGRES_MAX_WAL_SIZE:-4GB}
     environment:
       POSTGRES_DB: openconditions
       POSTGRES_PASSWORD_FILE: "${POSTGRES_PASSWORD:+/run/secrets/postgres-password}"
@@ -30,6 +50,11 @@ services:
     image: ghcr.io/openconditions/ingest:0.12.0@sha256:dd166ab30fd5871d65cd1c780a3d75173fd8b85398028d3af38e3954421e8f58
     restart: "no"
     command: [node, dist/bootstrap.js]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     environment:
       OPENCONDITIONS_ADMIN_DATABASE_URL_FILE: "${OPENCONDITIONS_ADMIN_DATABASE_URL:+/run/secrets/openconditions-admin-database-url}"
       DATABASE_URL_FILE: "${OPENCONDITIONS_INGEST_DATABASE_URL:+/run/secrets/openconditions-ingest-database-url}"

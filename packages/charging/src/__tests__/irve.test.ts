@@ -61,7 +61,11 @@ describe("irve", () => {
     expect(plugs.map((c) => c.key)).toEqual(["FRBFCEVDIUF2/2", "FRBFCEVDIUF2/ef"]);
     expect(station).toMatchObject({
       name: [{ lang: "fr", text: "SICECO - SEMUR-EN-AUXOIS - Park. Rue Jean Jacques Collenot" }],
-      operator: { name: [{ lang: "fr", text: "Citeos Mobilité Electrique Paris - Cogelum IDF" }] },
+      operator: {
+        name: [{ lang: "fr", text: "Citeos Mobilité Electrique Paris - Cogelum IDF" }],
+        // "tel:+33-9-72-76-22-10"
+        phone: "+33-9-72-76-22-10",
+      },
       location: { geometry: { type: "Point", coordinates: [4.33545, 47.49023] } },
       openingHours: { osm: "24/7" },
       access: { audience: "public" },
@@ -328,7 +332,7 @@ describe("irve", () => {
     };
   };
   /** The parse of the rows, the same whatever their order. */
-  const inAnyOrder = (changes: Record<string, string>[], status = "") => {
+  const inAnyOrder = (changes: Record<string, string>[], status = STATUS_HEADER) => {
     const [header, ...rows] = semurRows(...changes);
     const [first, ...others] = [rows, rows.toReversed(), [...rows.slice(1), rows[0]]].map(
       (order) => {
@@ -548,6 +552,7 @@ describe("irve", () => {
       "FRBFCEVDIUF1,en_service,libre,2026-10-05T10:00:00Z",
       "FRBFCEVDIUF2,en_service,occupe,2026-10-05T10:00:00Z",
       "UNLISTED,en_service,libre,2026-10-05T10:00:00Z",
+      "FRBFCEVDIUF2,en_service,libre,2026-10-05T10:00:00Z",
     ].join("\n");
     const { full, status } = fullAndStatus(
       "irve",
@@ -697,11 +702,50 @@ describe("irve", () => {
     ]);
   });
 
+  test.each([
+    "",
+    "<!doctype html><body>Sign in</body>",
+    "Unavailable, try again later",
+    "station;bogus\nxxx;bbb\n",
+    "id_pdc_itinerance,horodatage",
+    `${STATUS_HEADER},etat_pdc`,
+    `${STATUS_HEADER}\n"unterminated`,
+    `${STATUS_HEADER}\ntruncated,record`,
+    `ignored,${STATUS_HEADER}\nunavailable`,
+    `${STATUS_HEADER}\n"bad"id,en_service,libre,${FETCHED},,,,`,
+    `${STATUS_HEADER}\nba"d,en_service,libre,${FETCHED},,,,`,
+  ])("IRVE: an invalid dynamic export cannot state absence (%s)", (body) => {
+    const main = [fixture("irve-static.csv")];
+    const status = [Buffer.from(body)];
+    expect(() => parse({ main, status })).toThrow();
+    expect(() =>
+      fullAndStatus("irve", catalogFeed(FEED_ID), { main }, parseContext(FETCHED), { status }),
+    ).toThrow();
+  });
+
+  test("IRVE: only a recognized header with no records states an empty list", () => {
+    const main = [fixture("irve-static.csv")];
+    const from = (status: Buffer[]) =>
+      fullAndStatus("irve", catalogFeed(FEED_ID), { main }, parseContext(FETCHED), { status });
+    const header = Buffer.from(`\ufeff${STATUS_HEADER}\r\n`);
+    expect(from([header]).status.observations).toEqual([]);
+    for (const status of [
+      [],
+      [Buffer.from(`${STATUS_HEADER}\n,,,,,,,`)],
+      [Buffer.from(`${STATUS_HEADER}\nUNKNOWN,en_service,libre,${FETCHED},,,,`)],
+      [Buffer.from(`${STATUS_HEADER}\nFRBFCEVDIUF1,en_service,libre,invalid,,,,`)],
+    ]) {
+      expect(parse({ main, status }).publication?.statesComplete).toBe(false);
+      expect(() => from(status)).toThrow(/usable/);
+    }
+  });
+
   test("IRVE: status alone counts a row without a PDC id as malformed and rejects an unknown one", () => {
     const rows = [
       "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage",
       ",en_service,libre,2026-10-05T10:00:00Z",
       "UNLISTED,en_service,libre,2026-10-05T10:00:00Z",
+      "FRBFCEVDIUF2,en_service,libre,2026-10-05T10:00:00Z",
     ].join("\n");
     const { status } = fullAndStatus(
       "irve",

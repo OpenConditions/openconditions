@@ -5,7 +5,6 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import {
   dwdFeed,
@@ -14,7 +13,9 @@ import {
   meteoalarmFeed,
   nwsFeed,
   parseContext,
+  yellowIreland,
 } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -32,7 +33,7 @@ function parse(
   at: string,
   cadenceSec = 120,
 ): ParseOutput {
-  return hazardsDomain.formats[format]!.parse(feed, payloads, parseContext(at, cadenceSec));
+  return hazardsReaders[format]!.parse(feed, payloads, parseContext(at, cadenceSec));
 }
 
 describe("the cap format", () => {
@@ -324,7 +325,7 @@ describe("the meteoalarm format", () => {
 
   test("each record dropped or value left unread is counted by its reason", () => {
     const feed = meteoalarmFeed();
-    const ireland = JSON.parse(fixture("meteoalarm-ireland.json").toString("utf8")) as {
+    const ireland = yellowIreland() as unknown as {
       warnings: { alert: { identifier: string; info: Record<string, unknown>[] } }[];
     };
     const warning = ireland.warnings[0]!;
@@ -363,7 +364,7 @@ describe("the meteoalarm format", () => {
 
   test("a null info block or area is a hazard that does not read, not a failed parse", () => {
     const feed = meteoalarmFeed();
-    const ireland = JSON.parse(fixture("meteoalarm-ireland.json").toString("utf8")) as {
+    const ireland = yellowIreland() as unknown as {
       warnings: { alert: { identifier: string; info: Record<string, unknown>[] } }[];
     };
     const warning = ireland.warnings[0]!;

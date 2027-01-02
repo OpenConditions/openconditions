@@ -60,6 +60,15 @@ describe("catalogue schema", () => {
         cadenceSec: 60,
       }).success,
     ).toBe(true);
+    // Its host stands in no address of the definition, so nothing is sent there but the request.
+    expect(
+      endpointSchema.safeParse({
+        reference: { kind: "mobilithek", offerId: "1", fileNamePrefix: "x" },
+        decoder: "d",
+        headers: { "X-Key": "k" },
+        cadenceSec: 60,
+      }).success,
+    ).toBe(false);
     expect(endpointSchema.safeParse({ urls: [], cadenceSec: 60 }).success).toBe(false);
   });
 

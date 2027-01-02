@@ -6,9 +6,9 @@ import {
   type StatusOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { connectorsOf, evsesOf, siteFor } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-12-29T10:40:00Z";
@@ -56,7 +56,7 @@ const payloads = (over: FeedPayloads = {}): FeedPayloads => ({
   ...over,
 });
 
-const format = () => chargingDomain.formats["ich-tanke-strom"]!;
+const format = () => chargingReaders["ich-tanke-strom"]!;
 const siteOf = siteFor(FEED);
 
 function parse(over: FeedPayloads = {}, at = FETCHED): ParseOutput {
@@ -118,6 +118,23 @@ describe("ich-tanke-strom", () => {
     expect(states(parse(), FONTAINES)).toEqual({
       "170787": ["available", "2026-12-26T13:24:17Z"],
     });
+  });
+
+  test("a location whose EVSEs are gone stands for another copy of it that nobody can read", () => {
+    const out = parse({
+      main: [
+        role<Location>("locations", (locations) => {
+          const gone = evse(locations, "53543", "170787");
+          const at = locations.findIndex(({ evses }) => evses.includes(gone));
+          const unread = { ...structuredClone(locations[at]!), coordinates: { form: null } };
+          gone.status = "REMOVED";
+          locations.push(unread as unknown as Location);
+        }),
+      ],
+    });
+    const { ids = [], settled } = out.unread ?? {};
+    expect(ids).toHaveLength(1);
+    expect(settled).not.toContain(ids[0]);
   });
 
   test.each([

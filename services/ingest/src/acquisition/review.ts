@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import {
   type Catalog,
   type CatalogFeed,
-  type FeedEndpoint,
+  endpointAddresses,
   feedCredentialNames,
-  listingRoles,
 } from "@openconditions/ingest-framework";
-import { formatOf } from "../domains.js";
+import { urlHost } from "../feed-host.js";
+import type { AccountChanges } from "./execution.js";
+import { type FeedRequests, requestsOf } from "./requests.js";
 
 /**
  * What an operator reviews before a feed may contact its publisher, and the
@@ -23,77 +24,8 @@ export const REVIEW_VERSION = "r1";
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json | undefined };
 export type ReviewDescription = { [key: string]: Json | undefined };
 
-/** Headers that negotiate the answer or name this software, not what is asked for. */
-const COSMETIC_HEADERS = new Set([
-  "accept",
-  "accept-encoding",
-  "accept-language",
-  "content-type",
-  "digitraffic-user",
-  "user-agent",
-]);
-
-/** A request template without what only pages through the same resource, its query in name order. */
-function resourceUrl(template: string, endpoint: FeedEndpoint): string {
-  const cut = template.indexOf("?");
-  if (cut < 0) return template;
-  const { pagination } = endpoint;
-  const paging = new Set(
-    pagination === undefined
-      ? []
-      : "skipParam" in pagination
-        ? [pagination.skipParam]
-        : "param" in pagination
-          ? [pagination.param]
-          : [],
-  );
-  const query = template
-    .slice(cut + 1)
-    .split("&")
-    .filter((pair) => !paging.has(pair.split("=")[0] ?? ""))
-    .sort();
-  return query.length > 0 ? `${template.slice(0, cut)}?${query.join("&")}` : template.slice(0, cut);
-}
-
 const present = (value: Json | undefined): value is Json => value !== undefined;
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
-
-function resourceOf(endpoint: FeedEndpoint, searched: boolean): Json {
-  const headers = Object.fromEntries(
-    Object.entries(endpoint.headers ?? {})
-      .map(([name, value]) => [name.toLowerCase(), value] as const)
-      .filter(([name]) => !COSMETIC_HEADERS.has(name)),
-  );
-  const { each, follow, reference } = endpoint;
-  return {
-    use: endpoint.decoder === undefined ? "data" : "reference data",
-    method: endpoint.method ?? "GET",
-    from: reference
-      ? [`${reference.kind} offer ${reference.offerId} file ${reference.fileNamePrefix}`]
-      : sorted(
-          (endpoint.urls ?? (endpoint.url ? [endpoint.url] : [])).map((url) =>
-            resourceUrl(url, endpoint),
-          ),
-        ),
-    body: endpoint.body,
-    headers: Object.keys(headers).length > 0 ? headers : undefined,
-    perValueOf: endpoint.expand,
-    // Where the address of a further request is read from an answer.
-    searchedForLinks: searched || undefined,
-    follows: follow ? (follow.path ?? follow.pattern) : undefined,
-    perItemOf: each
-      ? {
-          role: each.role,
-          links: each.links ? [...each.links] : undefined,
-          records: each.records,
-          field: each.field,
-          pattern: each.pattern,
-        }
-      : undefined,
-    impersonatesBrowser: endpoint.impersonate || undefined,
-    maxAgeSec: endpoint.maxPayloadAgeSec,
-  };
-}
 
 /** A setting names the destinations in fallback order. Never expand an account credential. */
 function addresses(feed: CatalogFeed, ref: string): string[] {
@@ -103,32 +35,34 @@ function addresses(feed: CatalogFeed, ref: string): string[] {
     .filter(Boolean);
 }
 
+const NO_ADDRESS = "(invalid address)";
+
 /** Only public parts of base URL settings belong in logs, the API and saved reviews. */
 function shownAddress(value: string): string {
-  const url = URL.parse(value);
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return "(invalid address)";
-  return url.origin + url.pathname;
+  const url = urlHost(value) === undefined ? null : URL.parse(value);
+  return url ? url.origin + url.pathname : NO_ADDRESS;
 }
 
 /** The hosts the feed contacts, including any override for a shared service. */
-function destinationsOf(feed: CatalogFeed): string[] {
-  const urls = Object.values(feed.endpoints).flatMap((endpoint) => {
-    if (endpoint.reference) return [endpoint.reference.kind];
-    // A per-item address is the listing's, filled in at fetch time.
-    const written = endpoint.urls ?? (endpoint.url ? [endpoint.url] : []);
-    if (endpoint.expand && feed.settingRefs?.includes(endpoint.expand))
-      return addresses(feed, endpoint.expand).map(shownAddress);
-    return written.filter((url) => url !== "{item}");
-  });
+export function contactedHosts(
+  feed: CatalogFeed,
+  { plan, beside = [] }: FeedRequests = requestsOf(feed),
+): string[] {
+  const urls = Object.keys(feed.endpoints).flatMap((role) => endpointAddresses(feed, role));
   const auth = feed.auth;
   if (auth && "tokenUrl" in auth) urls.push(auth.tokenUrl);
-  return sorted(
-    [...urls, ...(formatOf(feed).alsoRequests ?? [])].map(
-      (url) =>
-        /^[a-z]+:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? url.trim(),
-    ),
-  );
+  // Whoever logs in to the account enters its password there.
+  if (auth && "authorizeUrl" in auth) urls.push(auth.authorizeUrl);
+  const planned = Object.values(plan?.operations ?? {}).map(({ url }) => url);
+  return sorted([...urls, ...planned, ...beside].map((url) => urlHost(url) ?? NO_ADDRESS));
 }
+
+/** What the feed asks: the hosts, and the reference data this service keeps of its own. */
+const destinationsOf = (feed: CatalogFeed, requests: FeedRequests): string[] =>
+  sorted([
+    ...contactedHosts(feed, requests),
+    ...Object.values(feed.endpoints).flatMap(({ reference }) => reference?.kind ?? []),
+  ]);
 
 function termsOf(feed: CatalogFeed): { [key: string]: Json | undefined } {
   return {
@@ -150,12 +84,13 @@ function termsOf(feed: CatalogFeed): { [key: string]: Json | undefined } {
 export function reviewDescription(
   feed: CatalogFeed,
   catalog: Pick<Catalog, "sources">,
+  accountChanges: AccountChanges = {},
 ): ReviewDescription {
   const parent = feed.parentSourceId
     ? catalog.sources.find((source) => source.id === feed.parentSourceId)
     : undefined;
-  const searched = listingRoles(feed);
   const { auth } = feed;
+  const requests = requestsOf(feed);
   return {
     source: {
       domain: feed.domain,
@@ -171,26 +106,25 @@ export function reviewDescription(
         ? { cellDegrees: feed.onDemand.cellDeg, within: feed.coverage.bbox }
         : undefined,
       requestLimits: feed.requestLimits ? { ...feed.requestLimits } : undefined,
+      // What one poll may take altogether.
+      pollLimits: feed.acquisitionLimits ? { ...feed.acquisitionLimits } : undefined,
+      ...(requests.manner as ReviewDescription | undefined),
     },
-    destinations: destinationsOf(feed),
-    resources: Object.fromEntries(
-      Object.entries(feed.endpoints).map(([role, endpoint]) => [
-        role,
-        resourceOf(endpoint, searched.has(role)),
-      ]),
-    ),
-    alsoRequests: formatOf(feed).alsoRequests
-      ? [...(formatOf(feed).alsoRequests ?? [])]
-      : undefined,
+    destinations: destinationsOf(feed, requests),
+    resources: requests.endpoints as ReviewDescription,
+    plan: requests.plan as unknown as ReviewDescription | undefined,
+    alsoRequests: requests.beside ? [...requests.beside] : undefined,
     credentials: {
       auth: auth && auth.kind !== "none" ? ({ ...auth } as Json) : undefined,
       names: feedCredentialNames(feed)
-        .map(({ ref, env, optional, setting }) => ({
-          name: env,
+        .map(({ ref, name, optional, setting }) => ({
+          name,
           optional: optional || undefined,
           addresses: setting ? addresses(feed, ref) : undefined,
         }))
         .sort((a, b) => (a.name < b.name ? -1 : 1)),
+      // Another account at the provider may come with other terms than the one reviewed.
+      accountChanges: Object.keys(accountChanges).length > 0 ? { ...accountChanges } : undefined,
     },
     catalogue: feed.catalog
       ? { resolver: feed.catalog.resolver, filter: feed.catalog.filter as Json | undefined }
@@ -242,23 +176,17 @@ export function reviewOf(epoch: number, fingerprint: string): string {
   return `${version}.${epoch}.${hash}`;
 }
 
-/** The fingerprint a configured review names, whatever its epoch. */
-export function reviewedFingerprint(review: string): string {
-  const [version, , hash] = review.split(".");
-  return `${version}.${hash}`;
-}
-
 /** Names whose literal value in an address an operator's own catalogue may mean as a secret. */
 const SECRET_NAME = /key|token|secret|pass|auth|sig|credential|account|user/i;
 
 /** A written address with literal secrets masked; a `${field}` placeholder says nothing secret. */
 function shownText(text: string): string {
   if (!/^https?:\/\//i.test(text)) return text;
-  return text
-    .replace(/^(https?:\/\/)[^/?#@]*@/i, "$1***@")
-    .replace(/([?&])([^=&#]+)=([^&#]*)/g, (match, sep: string, name: string, value: string) =>
+  return text.replace(
+    /([?&])([^=&#]+)=([^&#]*)/g,
+    (match, sep: string, name: string, value: string) =>
       SECRET_NAME.test(name) && value !== "" && !value.includes("{") ? `${sep}${name}=***` : match,
-    );
+  );
 }
 
 /** A description as it may be stored and shown: literal secrets in addresses and headers masked. */

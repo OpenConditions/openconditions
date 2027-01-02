@@ -1,5 +1,6 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { boundRestrictionIssue, registeredClassification } from "@openconditions/model-roads";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
 import { coarseOf } from "./situation/classes.js";
@@ -26,14 +27,39 @@ const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim() : undefined;
 const numberId = (v: unknown): string | undefined =>
   Number.isSafeInteger(v) && (v as number) >= 0 ? String(v) : undefined;
+/** A feature's id: the first it states, and none where that one cannot be read. */
 function identity(p: Record<string, unknown>): string | undefined {
   const guid = str(p["GlobalID"])?.replace(/^\{(.*)\}$/, "$1");
   if (guid && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(guid))
     return guid.toLowerCase();
+  if (p["GlobalID"] != null && p["GlobalID"] !== "") return undefined;
   const id = numberId(p["Id"]);
   if (id) return `id-${id}`;
+  if (p["Id"] != null) return undefined;
   const fid = numberId(p["FID"]);
   return fid ? `fid-${fid}` : undefined;
+}
+
+interface Properties {
+  [field: string]: unknown;
+  publishExt?: unknown;
+  IncidentTy?: unknown;
+  ClosureTyp?: unknown;
+  Location?: unknown;
+  Road?: unknown;
+  LocalRoadName?: unknown;
+  Suburb?: unknown;
+  Region?: unknown;
+  TrafficImp?: unknown;
+}
+
+interface Answer {
+  type?: unknown;
+  features?: ({ type?: unknown; geometry?: unknown; properties?: Properties | null } | null)[];
+  error?: unknown;
+  exceededTransferLimit?: unknown;
+  properties?: { exceededTransferLimit?: unknown };
+  crs?: { type?: unknown; properties?: { name?: unknown } } | null;
 }
 
 /** Pure WebEOC reader. No inference from access prose or timezone-free string dates. */
@@ -41,7 +67,7 @@ export function parseWaWebeocSnapshot(
   input: string | Buffer,
   src: SourceDescriptor,
 ): RoadSnapshotReport {
-  const doc = JSON.parse(input.toString());
+  const doc = jsonOf(input, "wa-webeoc: the answer") as Answer | null;
   if (
     doc?.type !== "FeatureCollection" ||
     !Array.isArray(doc.features) ||
@@ -59,19 +85,20 @@ export function parseWaWebeocSnapshot(
     !(
       doc.crs.type === "name" &&
       ["EPSG:4326", "urn:ogc:def:crs:EPSG::4326", "urn:ogc:def:crs:OGC:1.3:CRS84"].includes(
-        doc.crs.properties?.name,
+        String(doc.crs.properties?.name),
       )
     )
   ) {
     throw new Error("wa-webeoc: incompatible response CRS");
   }
+  accountFor(input);
   const report: RoadSnapshotReport = { inputCount: doc.features.length, records: [], errors: [] };
   // This is retrieval time only; never a source publication/occurrence instant.
   const now = new Date().toISOString();
   for (const [index, feature] of doc.features.entries()) {
     const p = feature?.properties;
     const localId = p && typeof p === "object" ? identity(p) : undefined;
-    if (!localId || feature.type !== "Feature") {
+    if (!p || !localId) {
       report.errors.push({ code: "invalid_identity", id: null, sourcePath: `features[${index}]` });
       continue;
     }
@@ -82,20 +109,26 @@ export function parseWaWebeocSnapshot(
       versionTime: null,
       fingerprint: canonicalSnapshotValue(feature),
     };
-    if (p.publishExt !== "Yes") {
-      // Only an explicit publisher exclusion is terminal; absent/unknown flags fail closed.
-      if (p.publishExt !== "No")
-        report.errors.push({
-          code: "unknown_publication_state",
-          id,
-          sourcePath: `features[${index}].properties.publishExt`,
-        });
+    // Only an explicit publisher exclusion is terminal; an absent or unknown flag is not read.
+    if (p.publishExt === "No") {
       report.records.push({ ...base, disposition: "terminal" });
+      continue;
+    }
+    if (feature.type !== "Feature") {
+      report.errors.push({ code: "invalid_type", id, sourcePath: `features[${index}]` });
+      continue;
+    }
+    if (p.publishExt !== "Yes") {
+      report.errors.push({
+        code: "unknown_publication_state",
+        id,
+        sourcePath: `features[${index}].properties.publishExt`,
+      });
       continue;
     }
     const geometry = usableGeometry(feature.geometry);
     if (!geometry || (geometry.type !== "LineString" && geometry.type !== "MultiLineString")) {
-      recordSkipped(src.id, "no_geometry", 1);
+      skipEvent(src.id, "no_geometry", id);
       report.records.push({ ...base, disposition: "unlocatable" });
       continue;
     }

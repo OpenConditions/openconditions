@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "us-nyc-dot-flow";
 const feed = flowFeed(FEED);
@@ -38,8 +38,8 @@ describe("NYC DOT traffic speeds", () => {
   });
 
   it("refuses unreadable JSON or a payload that is not an array", () => {
-    expect(() => flows(feed, "x")).toThrow("hard parse failure");
-    expect(() => flows(feed, JSON.stringify({ foo: "bar" }))).toThrow("hard parse failure");
+    expect(() => flows(feed, "x")).toThrow(UNREADABLE);
+    expect(() => flows(feed, JSON.stringify({ foo: "bar" }))).toThrow(UNREADABLE);
   });
 
   it("skips records with empty or missing speed", () => {

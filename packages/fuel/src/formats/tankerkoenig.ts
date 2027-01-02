@@ -1,10 +1,12 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { FuelGrade } from "../grades.js";
 import {
   availabilityDraft,
@@ -54,7 +56,7 @@ export function parseTankerkoenig(
 ): ParseOutput {
   const out = emptyParseOutput();
   for (const payload of payloads["main"] ?? []) {
-    const answer = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as {
+    const answer = jsonOf(payload, "the station list") as {
       ok?: unknown;
       message?: unknown;
       stations?: unknown;
@@ -65,6 +67,7 @@ export function parseTankerkoenig(
     if (!Array.isArray(answer.stations)) {
       throw new Error("tankerkoenig: the answer has no stations");
     }
+    accountFor(payload);
     for (const station of answer.stations as Station[]) {
       const stationId = isObject(station) ? text(station["id"]) : undefined;
       if (stationId === undefined) {

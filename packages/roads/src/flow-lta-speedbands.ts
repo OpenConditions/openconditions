@@ -1,9 +1,9 @@
 import { coreLog } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import type { FlowParse, FlowReading } from "./flow-reading.js";
-import { num, parseJson } from "./reader-fields.js";
+import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
+import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 interface SpeedBandRow {
@@ -22,7 +22,8 @@ interface SpeedBandRow {
  * Parse the LTA DataMall Traffic Speed Bands (v2/v3) JSON — records under a
  * top-level `value` array — one reading per link. Each link carries a
  * `SpeedBand` (1–8) and a `MinimumSpeed`/`MaximumSpeed` band in km/h; the
- * representative speed is the band midpoint. Geometry is the Start→End
+ * representative speed is the band midpoint, and the lower bound of the
+ * open-ended top band. Geometry is the Start→End
  * coordinate pair as a two-point LineString. los is left "unknown" (absolute
  * speed is road-class–dependent) so the baseline enrichment classifies it. The
  * feed dates nothing, so readings are dated by the poll.
@@ -41,17 +42,15 @@ export function parseLtaSpeedBands(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const doc = parseJson(input);
-  const rows = (doc as { value?: unknown })?.value;
-  if (!Array.isArray(rows)) return { readings: [], failed: true };
+  const rows = readList(input, "the speed band list", "value") as SpeedBandRow[];
 
   const readings: FlowReading[] = [];
 
-  for (const raw of rows as SpeedBandRow[]) {
+  for (const raw of rows) {
     try {
       const linkId = raw?.LinkID != null ? String(raw.LinkID) : null;
       if (!linkId) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
 
@@ -63,7 +62,7 @@ export function parseLtaSpeedBands(
         const absent = [raw.StartLon, raw.StartLat, raw.EndLon, raw.EndLat].every(
           (v) => v == null || v === "",
         );
-        recordSkipped(src.id, absent ? "no_geometry" : "malformed");
+        countSkipped(src.id, absent ? "no_geometry" : "malformed");
         continue;
       }
       const geometry: LineString = {
@@ -74,13 +73,15 @@ export function parseLtaSpeedBands(
         ],
       };
 
-      const min = num(raw.MinimumSpeed);
-      const max = num(raw.MaximumSpeed);
-      // Band midpoint; the top band (e.g. "70"/"") is open-ended, so fall back
-      // to whichever bound is present.
-      const speedKph = min != null && max != null ? (min + max) / 2 : (max ?? min ?? undefined);
+      const [min, max] = [raw.MinimumSpeed, raw.MaximumSpeed].map((bound) => {
+        const speed = num(bound);
+        return plausibleSpeed(speed) ? speed : undefined;
+      });
+      // The middle of the band. The top one is open, its upper bound left out or a
+      // number no vehicle drives, and is at least its lower bound.
+      const speedKph = min != null && max != null ? (min + max) / 2 : (min ?? max);
       if (speedKph == null) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
 
@@ -94,7 +95,7 @@ export function parseLtaSpeedBands(
       });
     } catch (err) {
       coreLog.warn("[lta-speedbands] skipped malformed row:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

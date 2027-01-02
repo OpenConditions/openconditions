@@ -1,6 +1,7 @@
 import { ACCESS_MODES, enumCheckSql, SOURCE_TIERS } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, jsonb, text } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, jsonb, text, uuid } from "drizzle-orm/pg-core";
+import { type SourceExit, withheldExitsSql } from "../source-exits.js";
 import { bytea, conditionsSchema, sealedSecretCheck, tstz } from "./columns.js";
 
 /**
@@ -31,46 +32,75 @@ export const source = conditionsSchema.table(
     creditName: text("credit_name"),
     creditUrl: text("credit_url"),
     creditNotice: text("credit_notice"),
+    /** What the source's current definition declares; never the authority for a use. */
     rights: jsonb("rights"),
     /**
-     * Withheld from the public scope: share-alike, or redistribution not
-     * affirmatively granted by the source's effective rights. Its records
-     * are stored and fused like any other, but only operator reads see them,
-     * and they never reach federation or the archive.
+     * What the source's data may be used for now: the permission of each use,
+     * the duties that go with it, the uses the operator denied and what the
+     * definition would allow again but may not (`StandingPolicy`). It outlives
+     * the definition: one that disappears, is disabled or rolled back leaves it
+     * alone, and only a review that covers the retained material widens it. A
+     * row written without one has nothing established.
      */
-    restricted: boolean("restricted").notNull().default(false),
+    effectivePolicy: jsonb("effective_policy")
+      .notNull()
+      .default({
+        permissions: {
+          display: "unknown",
+          redistribute: "unknown",
+          derive: "unknown",
+          retain: "unknown",
+          commercial: "unknown",
+        },
+        duties: { attributionRequired: null, changeNotice: null, shareAlike: false, notices: [] },
+        denied: [],
+        hold: null,
+      }),
+    /** Why the policy is what it is: `declared`, `terms`, `evidence`, `operator` or `restored`. */
+    effectiveReason: text("effective_reason").notNull().default("declared"),
+    /** Fence for grants, including a denial followed immediately by a restoration. */
+    policyGeneration: bigint("policy_generation", { mode: "number" }).notNull().default(0),
+    /** When what the policy allows last changed. */
+    effectiveSince: tstz("effective_since").notNull().defaultNow(),
     /**
-     * When `restricted` last turned true: the catalogue sync sets it on the
-     * flip, or at the source's creation when it is added restricted, and
-     * clears it when the source turns public. A record stored before it may
-     * have reached a federation peer while the source was public; one stored
-     * since never did (`federation_was_shared`). Null while public.
+     * The exits the effective policy closes to the source's data
+     * (`SOURCE_EXITS`): what every statement that lets data out tests. The
+     * database works it out from the policy, so no writer can leave it behind.
      */
-    restrictedSince: tstz("restricted_since"),
+    withheld: text("withheld")
+      .array()
+      .$type<SourceExit[]>()
+      .notNull()
+      .generatedAlwaysAs(sql.raw(withheldExitsSql('"effective_policy"'))),
     /**
-     * The `restricted` flag, tier and licence registry classification
+     * When the `copy` exit last closed: the policy change that withholds the
+     * source sets it, as does the source's creation when it is added withheld,
+     * and the exit opening clears it. A record stored before it may have
+     * reached a federation peer or an archive; one stored since never did
+     * (`federation_was_shared`). Null while the exit is open.
+     */
+    copyWithheldSince: tstz("copy_withheld_since"),
+    /** Outputs still owed removal. A wider selection cannot cancel an earlier deletion. */
+    pendingRemoval: jsonb("pending_removal"),
+    /**
+     * The withheld exits, tier and licence registry classification
      * (`publicLicenseClassification`) this source's fused rows were last
      * refreshed under, set once every canonical feature it has readings on
      * has been refreshed; null until then. Where they differ from the
-     * current ones, the ingest service's boot refreshes those fusions.
+     * current ones, the ingest service refreshes those fusions.
      */
-    fusionRestricted: boolean("fusion_restricted"),
+    fusionWithheld: text("fusion_withheld").array().$type<SourceExit[]>(),
     fusionTier: text("fusion_tier"),
     fusionLicenses: text("fusion_licenses"),
     /**
-     * The `restricted` flag the federation outbox last reflected for this
-     * source's records: set once a flip's deletes (turned restricted) or
-     * creates (turned public) are all journalled. Null for a source added
-     * since, which is taken as in sync with its flag. Where it differs, the
-     * ingest service's boot reconciles the outbox (`reconcileFederation`).
+     * Whether this source was stale when its fusions were last brought in step
+     * with that, the return (`source_status.fresh_since`) they took in, and whether
+     * a peer's readings of it were shown then (`conditions.source_is_received`). Null
+     * until it first lapsed or changed hands: what it writes is fused as fresh.
      */
-    federationRestricted: boolean("federation_restricted"),
-    /**
-     * A reconcile has journalled part of this source's records and not yet
-     * settled: the next boot reconciles it toward its flag then, even when
-     * a flip back made the basis match it again.
-     */
-    federationPending: boolean("federation_pending").notNull().default(false),
+    fusionStale: boolean("fusion_stale"),
+    fusionFreshSince: tstz("fusion_fresh_since"),
+    fusionReceived: boolean("fusion_received"),
     cadenceSec: integer("cadence_sec").notNull(),
     freshnessWindowSec: integer("freshness_window_sec").notNull(),
     rawRetention: text("raw_retention"),
@@ -83,7 +113,8 @@ export const source = conditionsSchema.table(
     active: boolean("active").notNull().default(true),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
-  () => [
+  (t) => [
+    index("source_withheld_idx").using("gin", t.withheld),
     check("source_access_mode_check", sql.raw(enumCheckSql("access_mode", ACCESS_MODES))),
     check("source_tier_check", sql.raw(enumCheckSql("tier", SOURCE_TIERS))),
   ],
@@ -94,9 +125,10 @@ export const source = conditionsSchema.table(
  * its feeds share: the operator's login creates it, and every refresh
  * replaces the refresh token the provider rotated. It is state, not
  * configuration, so it lives here rather than in the environment, and the
- * ingest processes that poll its feeds refresh it under this row's lock.
- * `rejected_at` is set when the provider refused the refresh token; until a
- * new login no request is sent with it. Both tokens are stored sealed with
+ * first process to reserve a version is the only one that may refresh it.
+ * A reservation never expires into permission to reuse a possibly spent token.
+ * `rejected_at` marks a refused or inconclusive exchange. Only a new
+ * login can resume it. Both tokens are stored sealed with
  * the instance's secrets key (AES-256-GCM, bound to the grant key and the
  * token's column), never in clear.
  */
@@ -104,6 +136,8 @@ export const oauthGrant = conditionsSchema.table(
   "oauth_grant",
   {
     grantKey: text("grant_key").primaryKey(),
+    version: uuid("version").notNull().defaultRandom(),
+    refreshStartedAt: tstz("refresh_started_at"),
     refreshTokenCiphertext: bytea("refresh_token_ciphertext").notNull(),
     refreshTokenIv: bytea("refresh_token_iv").notNull(),
     refreshTokenTag: bytea("refresh_token_tag").notNull(),
@@ -123,15 +157,30 @@ export const oauthGrant = conditionsSchema.table(
   ],
 );
 
+/** Why an approved source's work stands still. */
+export const FEED_BLOCKS = ["paused", "withdrawn", "recovering", "unused", "received"] as const;
+export type FeedBlock = (typeof FEED_BLOCKS)[number];
+
 /**
- * The primary ingest process's record of what the operator approved for each
+ * What the operator approved for each
  * source it was once allowed to contact, apart from the catalogue's own
  * `active` flag. `review` is the accepted fingerprint of the source's terms
  * and resources, null once the approval ended. Ending one advances `epoch`,
  * which is part of every reviewed value, so going back to an earlier
  * catalogue or configuration cannot revive it. `reviewed` keeps the last
- * accepted description, to show what changed since. `delegated` says another
- * ingest process polls the source, which that process checks before it starts.
+ * accepted description, to show what changed since. `delegated` says the heavy
+ * process polls the source, which that process checks before it starts.
+ * `execution` identifies how the approved source is read, apart from its
+ * schedule, and `generation` advances whenever that changes, back to an earlier
+ * one included: work admitted under another generation ends without effect.
+ * `schedule` is the timing new work is admitted under; work under way finishes
+ * at its own. `blocked` says why the source's work stands still although it is
+ * approved: its operator paused it, its publisher withdrew the importer that
+ * reads it, the instance was restored and is still held, what is selected of
+ * it serves nothing it is collected for, or a peer speaks for it here
+ * (`source_authority`, whose every change moves this along). `accounts` names the provider accounts
+ * whose credentials its work goes by, so that revoking one ends that work without
+ * the catalogue being read.
  * It holds no credential, and a source never approved has no row.
  */
 export const sourceApproval = conditionsSchema.table(
@@ -142,10 +191,20 @@ export const sourceApproval = conditionsSchema.table(
     review: text("review"),
     reviewed: jsonb("reviewed").notNull(),
     delegated: boolean("delegated").notNull().default(false),
+    execution: text("execution"),
+    generation: integer("generation").notNull().default(0),
+    schedule: text("schedule"),
+    blocked: text("blocked"),
+    accounts: text("accounts").array().notNull().default(sql`'{}'::text[]`),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
   () => [
+    check("source_approval_blocked_check", sql.raw(enumCheckSql("blocked", FEED_BLOCKS))),
     check("source_approval_epoch_check", sql`epoch >= 0`),
     check("source_approval_delegated_check", sql`review IS NOT NULL OR NOT delegated`),
+    check(
+      "source_approval_execution_check",
+      sql`review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL)`,
+    ),
   ],
 );

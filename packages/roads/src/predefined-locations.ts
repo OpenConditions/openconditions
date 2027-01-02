@@ -1,9 +1,8 @@
 /**
  * Streaming parser for a DATEX II PredefinedLocationsPublication — the static
  * geometry registry the Autobahn GmbH BAB ElaboratedData feeds join against by
- * `predefinedLocationReference` id. Distinct from the NDW MeasurementSiteTable
- * parser in siteTable.ts: the record element is `predefinedLocation` (id attr),
- * and coordinates live in `pointCoordinates` (latitude/longitude children),
+ * `predefinedLocationReference` id. Unlike in a MeasurementSiteTable, the record
+ * element is `predefinedLocation` (id attr), and coordinates live in `pointCoordinates` (latitude/longitude children),
  * either directly (Point) or inside `linearByCoordinates` start/intermediate/end
  * points (LineString). Coordinates are WGS84 lat/lon (VRZ doc §4.3.1.2), emitted
  * as GeoJSON [lon, lat]. A location that stands for one lane (the NRW
@@ -11,9 +10,9 @@
  */
 import { flattenString, stripXmlNamespace } from "@openconditions/datex2";
 import type { LineString, Point } from "geojson";
-import type { FlowSites } from "./flow-output.js";
+import type { XmlAttributes } from "./datex-document.js";
 import { datexLaneNumber } from "./flow-reading.js";
-import { createSiteXmlReader, readSites, type SiteTableParser } from "./site-xml.js";
+import { createSiteXmlReader, type SiteTableParser } from "./site-xml.js";
 
 type SiteGeometry = Point | LineString;
 
@@ -45,7 +44,10 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
 }
 
 export function createPredefinedLocationsParser(): SiteTableParser {
-  const { parser, map, reader } = createSiteXmlReader();
+  const { parser, map, guard, reader } = createSiteXmlReader({
+    type: "PredefinedLocationsPublication",
+    records: new Set(["predefinedLocation"]),
+  });
   const stack: string[] = [];
   let record: RecordState | null = null;
   let textTarget: "latitude" | "longitude" | "lane" | "name" | null = null;
@@ -62,6 +64,7 @@ export function createPredefinedLocationsParser(): SiteTableParser {
   };
 
   parser.on("opentag", (tag) => {
+    guard.open(tag.name, tag.attributes as XmlAttributes);
     const local = stripXmlNamespace(tag.name);
     stack.push(local);
 
@@ -96,6 +99,7 @@ export function createPredefinedLocationsParser(): SiteTableParser {
   });
 
   parser.on("closetag", (tag) => {
+    guard.close();
     const local = stripXmlNamespace(tag.name);
     stack.pop();
     if (local === "lane" && textTarget === "lane" && record != null) {
@@ -140,8 +144,4 @@ export function createPredefinedLocationsParser(): SiteTableParser {
   });
 
   return reader;
-}
-
-export function parsePredefinedLocations(input: string | Buffer): FlowSites {
-  return readSites(input, createPredefinedLocationsParser());
 }

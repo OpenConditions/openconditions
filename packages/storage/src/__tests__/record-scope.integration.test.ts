@@ -21,6 +21,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { refreshFused } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { syncSources } from "../sources.js";
 import { tombstoneRecords, type WriteContext, writeSnapshot } from "../write-records.js";
 import { observationDraft, offerDraft, situationDraft } from "./drafts.js";
@@ -401,11 +402,16 @@ describe("reader scope", () => {
       );
     expect(await listed("public")).not.toContain(twin["id"]);
     expect(await listed("operator")).toContain(twin["id"]);
-    await sql.begin((tx) =>
-      tombstoneRecords(tx, "feature", [twin["id"] as string], "rights_revoked", {
-        ...ctx,
-        now: LATER,
-      }),
+    const twinSource = (twin["provenance"] as Rec)["sourceId"] as string;
+    await publishSources(sql, [twinSource], (publication) =>
+      tombstoneRecords(
+        publication,
+        twinSource,
+        "feature",
+        [twin["id"] as string],
+        "rights_revoked",
+        { ...ctx, now: LATER },
+      ),
     );
     expect(
       await sql`SELECT key, details, external_ids FROM conditions.feature_component
@@ -460,13 +466,13 @@ describe("a series' history", () => {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
-    const classes = retentionClasses(registry);
+    const classes = retentionClasses(registry).map((cls) => cls.days);
     const other = classes.find((days) => days !== own)!;
     const longest = classes.includes(0) ? 0 : Math.max(...classes);
     const reading = (days: number, start: string, price: number) => sql`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_money)
-      VALUES (${id}::bigint, ${days}, ${start}, ${NOW}, ${NOW}, 'live', 'none', ${price})`;
+      VALUES ((SELECT id FROM conditions.observation_descriptor WHERE series_id = ${id} LIMIT 1), ${id}::bigint, ${days}, ${start}, ${NOW}, ${NOW}, 'live', 'none', ${price})`;
     // Inside the day, though written under a class the series no longer has.
     await reading(other, "2026-09-22T11:05:00.000Z", 1.5);
     // Two days old: still stored in a longer class's partition, past the day.

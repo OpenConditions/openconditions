@@ -1,6 +1,6 @@
 import { isXmlObject, parseXmlDocument, type XmlObject } from "@openconditions/datex2";
 
-/** Validated publication or bare record. Empty wrappers are valid empty cycles. */
+/** The publication or the bare record a document holds, throwing where it has neither. An empty wrapper is an empty cycle. */
 export function readFlowXml(
   input: string | Buffer,
   {
@@ -16,20 +16,15 @@ export function readFlowXml(
     container?: string;
     ignoreAttributes: boolean;
   },
-): XmlObject | undefined {
-  let doc: XmlObject;
-  try {
-    doc = parseXmlDocument(input, {
-      removeNSPrefix: true,
-      ignoreAttributes,
-      isArray: (name) => name === record || nestedArrays?.includes(name) === true,
-    });
-  } catch {
-    return undefined;
-  }
+): XmlObject {
+  const doc = parseXmlDocument(input, {
+    removeNSPrefix: true,
+    ignoreAttributes,
+    isArray: (name) => name === record || nestedArrays?.includes(name) === true,
+  });
   const root = doc[wrapper];
   if (root === "") return {};
   if (isXmlObject(root)) return root;
   if (Object.hasOwn(doc, record) || (container && Object.hasOwn(doc, container))) return doc;
-  return undefined;
+  throw new Error(`the document has neither ${wrapper} nor ${record}`);
 }

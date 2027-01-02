@@ -21,15 +21,17 @@ export async function pruneRevisions(
   for (const cls of CLASSES) {
     let deleted: number;
     do {
-      const result = await sql.unsafe(
-        `DELETE FROM conditions.${cls}_revision
+      const result = await sql.begin((tx) =>
+        tx.unsafe(
+          `DELETE FROM conditions.${cls}_revision
           WHERE (${cls}_id, revision) IN (
             SELECT v.${cls}_id, v.revision FROM conditions.${cls}_revision v
               JOIN conditions.${cls} r ON r.id = v.${cls}_id
              WHERE v.recorded_at < $1::timestamptz - make_interval(days => $2)
                AND v.revision < r.revision
              LIMIT ${REVISION_BATCH})`,
-        [opts.now, opts.historyDays],
+          [opts.now, opts.historyDays],
+        ),
       );
       deleted = result.count;
       pruned += deleted;

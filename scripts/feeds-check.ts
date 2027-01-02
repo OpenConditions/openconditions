@@ -2,14 +2,16 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { parseXmlDocument } from "@openconditions/datex2";
+import { type Facts, plannedBy, sessionOf } from "@openconditions/importer-contract";
 import {
+  AcquisitionPort,
   type CatalogFeed,
+  type CredentialValues,
   cellsCovering,
   createFetchState,
-  drainSkipped,
-  type Env,
+  type DecodedRecords,
   type FeedPayloads,
   type FetchFn,
   feedCredentialNames,
@@ -18,21 +20,28 @@ import {
   guardedFetch,
   guardOptionsFromEnv,
   loadCatalog,
+  looksLikeHtml,
   makeAuthorizedFetch,
   missingCredentials,
-  type ParseOutput,
   redactSecrets,
   redactUrl,
   type SkipCounts,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import { domainOf, formatOf, INGEST_DOMAINS } from "../services/ingest/src/domains.js";
+import { deploymentValues } from "../services/ingest/src/credentials/deployment.js";
+import { domainOf, factsOf, INGEST_DOMAINS, slotOf } from "../services/ingest/src/domains.js";
+import { interpretWith } from "../services/ingest/src/importers/auxiliary.js";
+import { ImporterError } from "../services/ingest/src/importers/child-process.js";
+import { type Compiled, decode } from "../services/ingest/src/importers/decode.js";
+import { importers } from "../services/ingest/src/importers/installed.js";
+import { acquire } from "../services/ingest/src/importers/plan.js";
 import {
   type BodyStreamFactory,
   bodyStreamFrom,
 } from "../services/ingest/src/pipeline/body-stream.js";
-import { acquireGeonet } from "../services/ingest/src/pipeline/geonet.js";
+import { endpointUrls, plainPayloads } from "../services/ingest/src/pipeline/facts.js";
 import { fetchStreamedBody, streamFeed } from "../services/ingest/src/pipeline/measured-data.js";
+import { plannedRole } from "../services/ingest/src/pipeline/planned-role.js";
 import { loadReference } from "../services/ingest/src/pipeline/reference.js";
 import { digestOnlyTee } from "../services/ingest/src/raw/stream-tee.js";
 import { FEEDS_DIR } from "./lib/catalog-paths.js";
@@ -41,12 +50,13 @@ import { type FeedFailure, renderReport } from "./lib/liveness-report.js";
 /**
  * The live catalogue check: each feed of the given region files fetched and
  * parsed the way the ingest service polls it, reference data included. A
- * payload that does not parse, or does not decode as JSON or XML and yields no
- * records, is an `error` (the definition is wrong: URL, format, mapping); a
- * fetch that fails on the network or with an HTTP status, a reference table
- * that cannot be loaded, or a well-formed payload with no records (nothing to
- * report right now) is a `warning`. A feed whose credentials are not set
- * is skipped, so a runner without secrets checks the keyless feeds only. An
+ * payload its reader refuses is an `error` (the definition is wrong: URL,
+ * format, mapping), an index that plans the requests included; a fetch that fails
+ * on the network or with an HTTP status, a web page where the format reads none
+ * (the publisher's error or maintenance notice), a reference table that cannot be
+ * loaded, or a well-formed payload with no records (nothing to report right now) is
+ * a `warning`, and so is what a reader leaves out of its publisher's list. A feed whose credentials
+ * are not set is skipped, so a runner without secrets checks the keyless feeds only. An
  * on-demand feed is fetched for one cell, the one holding its `onDemand.probe`.
  */
 
@@ -73,18 +83,29 @@ export interface FeedCheck {
 /** What one parse kept and left, for the report line. */
 type ParseStats = Pick<FeedCheck, "rejected" | "skipped" | "terminal" | "bytes" | "parseMs">;
 
+/** How many publishers are asked at once; the feeds of one always follow each other. */
+const PUBLISHERS_AT_ONCE = 4;
+/** A whole first fetch can take a paced feed longer than a check should last. */
+const FEED_TIMEOUT_MS = 8 * 60_000;
+
 export interface FeedsCheckOptions {
+  /** How long one feed may take before it is left as unfinished; overridden by tests. */
+  feedTimeoutMs?: number;
   feedsDir: string;
   /** Region files whose feeds are checked; every file when absent. */
   files?: readonly string[];
   /** Replaces the egress-guarded fetch (tests). */
   fetch?: FetchFn;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** The environment of the run; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** What a feed's requests go by; as a deployment with this environment provisions it by default. */
+  credentialsFor?: (feed: CatalogFeed) => CredentialValues;
   /** Monitoring excludes every configured credential/auth feed, even if an env value exists. */
   keylessOnly?: boolean;
   onProgress?: (
-    event: { kind: "plan"; feeds: CatalogFeed[] } | { kind: "result"; result: FeedCheck },
+    event:
+      | { kind: "plan"; feeds: CatalogFeed[] }
+      | { kind: "result"; feed: CatalogFeed; result: FeedCheck },
   ) => void;
 }
 
@@ -92,32 +113,13 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function recordCount(output: ParseOutput): number {
+function recordCount(output: DecodedRecords): number {
   return (
     output.situations.length +
     output.features.length +
     output.observations.length +
     output.offers.length
   );
-}
-
-/**
- * Why a payload is not a well-formed JSON or XML document; undefined when it
- * is one, or is empty. A payload that is neither (an error text, a CSV that
- * yielded nothing) counts as undecodable.
- */
-function undecodable(buffer: Buffer): string | undefined {
-  const text = buffer.toString("utf8").replace(/^﻿/, "").trimStart();
-  if (text === "") return undefined;
-  const head = text[0];
-  try {
-    if (head === "{" || head === "[") JSON.parse(text);
-    else if (head === "<") parseXmlDocument(text, { isArray: () => false });
-    else return `payload is neither JSON nor XML (starts ${JSON.stringify(text.slice(0, 20))})`;
-    return undefined;
-  } catch (err) {
-    return `payload does not decode: ${errorText(err)}`;
-  }
 }
 
 /**
@@ -137,10 +139,35 @@ function dataRoles(feed: CatalogFeed): string[] {
   return [...roles.filter((r) => sources.has(r)), ...roles.filter((r) => !sources.has(r))];
 }
 
+/** The roles of a feed whose answers are web pages: what its format reads, and the listings another role walks. */
+function pageRoles(feed: CatalogFeed): ReadonlySet<string> {
+  const read = Object.entries(slotOf(feed).roles).flatMap(([role, { html }]) =>
+    html ? [role] : [],
+  );
+  const walked = Object.values(feed.endpoints).flatMap(({ each }) =>
+    each?.links === undefined ? [] : [each.role],
+  );
+  return new Set([...read, ...walked]);
+}
+
+const WEB_PAGE = "answered with a web page, not feed data";
+
+/** A document as it came, and whether it began as a web page does. */
+function peeked(source: Readable): { body: Readable; isPage: () => boolean } {
+  let head = Buffer.alloc(0);
+  async function* chunks() {
+    for await (const chunk of source) {
+      if (head.length < 256) head = Buffer.concat([head, Buffer.from(chunk).subarray(0, 256)]);
+      yield chunk;
+    }
+  }
+  return { body: Readable.from(chunks()), isPage: () => looksLikeHtml(head) };
+}
+
 async function checkFeed(
   feed: CatalogFeed,
   fetchFor: (timeoutSec?: number) => FetchFn,
-  env: Env,
+  credentialsFor: (feed: CatalogFeed) => CredentialValues,
   keylessOnly = false,
 ): Promise<FeedCheck> {
   const result = (
@@ -159,7 +186,7 @@ async function checkFeed(
 
   if (feed.disabled)
     return { ...result("skipped", `disabled: ${feed.disabled.reason}`), skipReason: "disabled" };
-  if (feed.format === "pun")
+  if (factsOf(feed).delivery === "generation")
     return {
       ...result(
         "skipped",
@@ -173,7 +200,8 @@ async function checkFeed(
       skipReason: "keyed",
     };
   }
-  const missing = missingCredentials(feed, env);
+  const credentials = credentialsFor(feed);
+  const missing = missingCredentials(feed, credentials);
   if (missing.length > 0)
     return {
       ...result("skipped", `missing configuration: ${missing.join(", ")}`),
@@ -186,101 +214,153 @@ async function checkFeed(
     };
   }
 
-  let format: ReturnType<typeof formatOf>;
+  let slot: ReturnType<typeof slotOf>;
   try {
-    format = formatOf(feed);
-    if (format.acquisitionBlocked) throw new Error(format.acquisitionBlocked);
+    slot = slotOf(feed);
   } catch (err) {
     return result("error", errorText(err));
   }
+  const acquisition = plannedBy(slot, feed);
   // A stateless probe cannot share JMA's durable deduplication/quota or reconcile
   // rolling reports. Do not download a second copy or misreport index absence.
-  if (feed.format === "jma-xml")
+  if (acquisition?.sharedBudget)
     return result(
       "warning",
       "JMA requires the durable worker with shared egress accounting; observed-report coverage is incomplete. Use the recorded acquisition/worker/API qualification receipt.",
     );
-  const secrets = feedSecretValues(feed, env);
+  const secrets = feedSecretValues(feed, credentials);
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
-  const fetchFn = makeAuthorizedFetch(feed, fetchFor(), env);
+  const fetchFn = makeAuthorizedFetch(feed, fetchFor(), credentials);
   const warnings: string[] = [];
-  if (feed.format === "geonet") {
+  if (acquisition !== undefined && sessionOf(slot, feed) !== undefined) {
+    // The whole plan from a state of none, as the first poll of an installation.
+    let port: AcquisitionPort | undefined;
+    const signal = AbortSignal.timeout(acquisition.timeoutSec * 1000);
+    // Whether the publisher still owes the last request its answer.
+    let unanswered = false;
     try {
+      const planned: Facts = {
+        fetchedAt: new Date().toISOString(),
+        cadenceSec: feed.cadenceSec,
+        endpointUrls: endpointUrls(feed, credentials),
+        retained: [],
+      };
+      port = new AcquisitionPort({
+        limits: acquisition,
+        fetch: async (input, init) => {
+          unanswered = true;
+          const response = await fetchFn(input, init);
+          unanswered = !response.ok;
+          return response;
+        },
+        signal,
+        now: () => Date.parse(planned.fetchedAt),
+      });
+      const acquired = await acquire(importers(), { feed, facts: planned, port, signal });
       const started = performance.now();
-      const acquired = await acquireGeonet(feed, fetchFn, new Date().toISOString(), []);
-      return result("ok", undefined, acquired.drafts.length, {
-        rejected: 0,
-        terminal: acquired.terminal.length,
-        bytes: Object.values(acquired.payloads)
-          .flat()
-          .reduce((sum, b) => sum + b.length, 0),
+      const { output, skipped } = await decode(importers(), {
+        feed,
+        mode: "full",
+        facts: planned,
+        acquired,
+        signal,
+      });
+      return result(acquired.lacks ? "warning" : "ok", acquired.lacks, recordCount(output), {
+        rejected: skippedRecords(skipped),
+        ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
+        terminal: output.ended?.length ?? 0,
+        bytes: acquired.answers.reduce((sum, { body }) => sum + (body?.length ?? 0), 0),
         parseMs: Math.round(performance.now() - started),
       });
     } catch (err) {
-      return result("error", redact(errorText(err)));
+      if (port?.answers.some(({ body }) => body !== undefined && looksLikeHtml(body)))
+        return result("warning", WEB_PAGE);
+      // As below: a reader's refusal is a fault, and so is a limit of ours that does not suffice.
+      if (err instanceof ImporterError) return result("error", redact(errorText(err)));
+      if (signal.aborted) {
+        const limit = `not finished after ${acquisition.timeoutSec} s`;
+        return result("warning", `${limit}: what it answered so far was not assessed`);
+      }
+      return result(
+        unanswered || err instanceof TypeError ? "warning" : "error",
+        redact(errorText(err)),
+      );
     }
   }
 
-  const reference: Record<string, unknown> = {};
+  const reference: Record<string, { decoder: string; table: Compiled }> = {};
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
     if (endpoint.decoder === undefined) continue;
-    const data = await loadReference(feed, role, fetchFn, Date.now, digestOnlyTee, env);
-    if (data !== undefined) reference[role] = data;
-    else if (format.endpoints[role]?.required) {
+    // As the service asks: the public files beside an offer without the feed's credentials.
+    const send = endpoint.reference ? fetchFor() : fetchFn;
+    const data = await loadReference(feed, role, send, Date.now, digestOnlyTee, credentials);
+    if (data !== undefined) reference[role] = { decoder: endpoint.decoder, table: data };
+    else if (slot.roles[role]?.required) {
       return result("warning", `${role} (${endpoint.decoder}) could not be loaded`);
     } else warnings.push(`${role} (${endpoint.decoder}) could not be loaded`);
   }
-  const ctx = {
+  const facts: Facts = {
     fetchedAt: new Date().toISOString(),
     cadenceSec: feed.cadenceSec,
-    reference,
-    payloadEvidence: {} as Record<
-      string,
-      readonly import("@openconditions/ingest-framework").PayloadDigest[]
-    >,
+    endpointUrls: endpointUrls(feed, credentials),
   };
 
   // A format too large to buffer is read as the service reads it, streamed.
   // A failure before the body opens is the network's; one while reading it,
   // the payload's.
-  if (format.stream) {
+  if (slot.modes.includes("stream")) {
     const open = bodyStreamFrom(fetchFn, redact);
     let opened = false;
+    let isPage = () => false;
     const tracked: BodyStreamFactory = async (url, init) => {
       opened = false;
       const body = await open(url, init);
       opened = true;
-      return body;
+      const document = peeked(body);
+      isPage = document.isPage;
+      return document.body;
     };
     try {
-      const body = await fetchStreamedBody(feed, tracked, undefined, env);
-      const { output } = await streamFeed(feed, format.stream, body, ctx);
-      const records = recordCount(output);
+      const body = await fetchStreamedBody(feed, tracked, undefined, credentials);
+      const { decoded } = await streamFeed(importers(), feed, body, { facts, reference });
+      const records = recordCount(decoded.output);
       if (records === 0) warnings.push("parsed 0 records");
       return warnings.length > 0
         ? result("warning", warnings.join("; "), records)
         : result("ok", undefined, records);
     } catch (err) {
+      if (isPage()) return result("warning", WEB_PAGE);
       return result(opened ? "error" : "warning", redact(errorText(err)));
     }
   }
 
   // An on-demand feed answers for a cell: the one holding its probe.
-  const cell = feed.onDemand
-    ? cellsCovering([...feed.onDemand.probe, ...feed.onDemand.probe], feed.onDemand.cellDeg)[0]
-    : undefined;
+  const { onDemand, coverage } = feed;
+  const cell =
+    onDemand && coverage.bbox
+      ? cellsCovering([...onDemand.probe, ...onDemand.probe], onDemand.cellDeg, coverage.bbox)[0]
+      : undefined;
   const payloads: Record<string, readonly Buffer[]> = {};
   // Where each payload came from: a walk resolves its listings' links against it.
   const payloadUrls: Record<string, readonly string[]> = {};
+  const pages = pageRoles(feed);
   for (const role of dataRoles(feed)) {
+    // What came of a plan that did not end, by which its failure is judged.
+    const received: Buffer[] = [];
     const eachRole = feed.endpoints[role]?.each?.role;
     const eachSource = eachRole === undefined ? undefined : payloads[eachRole];
     const eachSourceUrls = eachRole === undefined ? undefined : payloadUrls[eachRole];
     try {
       const fetched = await fetchEndpoint(feed, role, fetchFor(feed.endpoints[role]?.timeoutSec), {
         state: createFetchState(),
+        slot: slotOf(feed),
         resolvers: domainOf(feed).resolvers,
-        env,
+        interpret: interpretWith(importers()),
+        planned: plannedRole(importers(), facts),
+        credentials,
+        onHeldOver: async (responses) => {
+          received.push(...responses.map(({ body }) => body));
+        },
         ...(cell ? { cell } : {}),
         ...(eachSource ? { eachSource } : {}),
         ...(eachSourceUrls ? { eachSourceUrls } : {}),
@@ -296,11 +376,16 @@ async function checkFeed(
         const { failed, total } = fetched.partitions;
         warnings.push(`endpoint ${role}: ${failed} of ${total} URLs failed`);
       }
+      if (fetched.status === "fetched" && fetched.lacks !== undefined)
+        warnings.push(`endpoint ${role}: ${fetched.lacks}`);
       payloads[role] = fetched.buffers;
       payloadUrls[role] = fetched.urls;
-      if (feed.format === "geofa") ctx.payloadEvidence[role] = fetched.payloads;
+      facts.payloadEvidence = { ...facts.payloadEvidence, [role]: fetched.payloads };
     } catch (err) {
-      return result("warning", redact(errorText(err)));
+      if (!pages.has(role) && received.some(looksLikeHtml))
+        return result("warning", `endpoint ${role}: ${WEB_PAGE}`);
+      // The publisher answered, and the reader that plans the requests refused it.
+      return result(err instanceof ImporterError ? "error" : "warning", redact(errorText(err)));
     }
   }
 
@@ -308,12 +393,15 @@ async function checkFeed(
   let stats: ParseStats;
   try {
     // A cell's answer is read for that cell, as the service reads it.
-    const read = cell ? { ...ctx, cell } : ctx;
     const started = performance.now();
-    drainSkipped(feed.id);
-    const output = format.parse(feed, payloads as FeedPayloads, read);
+    const { output, skipped } = await decode(importers(), {
+      feed,
+      mode: cell ? "cell" : "full",
+      facts: cell ? { ...facts, cell } : facts,
+      payloads: plainPayloads(payloads as FeedPayloads),
+      reference,
+    });
     const parseMs = Math.round(performance.now() - started);
-    const skipped = drainSkipped(feed.id);
     records = recordCount(output);
     const bytes = Object.values(payloads)
       .flat()
@@ -326,21 +414,14 @@ async function checkFeed(
       parseMs,
     };
   } catch (err) {
+    const page = Object.entries(payloads).find(
+      ([role, bodies]) => !pages.has(role) && bodies.some(looksLikeHtml),
+    );
+    if (page !== undefined) return result("warning", `endpoint ${page[0]}: ${WEB_PAGE}`);
     return result("error", redact(errorText(err)));
   }
-  // The parsers drop a payload they cannot read rather than throw, so a feed
-  // with no records is checked for whether its payloads decode at all: an
-  // undecodable one is a broken definition, a well-formed empty one is a feed
-  // with nothing to report right now.
-  if (records === 0) {
-    for (const buffers of Object.values(payloads)) {
-      for (const buffer of buffers) {
-        const why = undecodable(buffer);
-        if (why) return result("error", `parsed 0 records: ${redact(why)}`, 0, stats);
-      }
-    }
-    warnings.push("parsed 0 records from a well-formed payload");
-  }
+  // A reader refuses what it cannot read, so this is a feed with nothing to report right now.
+  if (records === 0) warnings.push("parsed 0 records from a well-formed payload");
   return warnings.length > 0
     ? result("warning", warnings.join("; "), records, stats)
     : result("ok", undefined, records, stats);
@@ -368,6 +449,7 @@ function regionFiles(feedsDir: string): Set<string> {
  */
 export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> {
   const env = opts.env ?? process.env;
+  const credentialsFor = opts.credentialsFor ?? ((feed) => deploymentValues(env, feed));
   const known = regionFiles(opts.feedsDir);
   // A domain directory (`feeds/hazards`) stands for every region file in it.
   const domainDirs = new Set(INGEST_DOMAINS.map((d) => path.resolve(opts.feedsDir, d.id)));
@@ -380,7 +462,7 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
   if (stray.length > 0) {
     throw new Error(`not a region file of ${opts.feedsDir}: ${stray.join(", ")}`);
   }
-  const catalog = await loadCatalog(INGEST_DOMAINS, { baked: opts.feedsDir });
+  const catalog = loadCatalog(INGEST_DOMAINS, opts.feedsDir);
   const wanted = files ? new Set(files.map((f) => path.resolve(f))) : undefined;
   const feeds = [...catalog.feeds, ...catalog.disabled].filter(
     (feed) => !wanted || wanted.has(path.resolve(feed.file)),
@@ -393,14 +475,60 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
       ...guard,
       timeoutMs: Math.max(guard.timeoutMs, timeoutSec * 1000),
     });
-  const results: FeedCheck[] = [];
+  const timeoutMs = opts.feedTimeoutMs ?? FEED_TIMEOUT_MS;
+  const results = new Map<CatalogFeed, FeedCheck>();
   opts.onProgress?.({ kind: "plan", feeds });
+  const byPublisher = new Map<string, CatalogFeed[]>();
   for (const feed of feeds) {
-    const result = await checkFeed(feed, fetchFor, env, opts.keylessOnly);
-    results.push(result);
-    opts.onProgress?.({ kind: "result", result });
+    const own = byPublisher.get(feed.operator);
+    if (own) own.push(feed);
+    else byPublisher.set(feed.operator, [feed]);
   }
-  return results;
+  const queues = [...byPublisher.values()];
+  const next = async (): Promise<void> => {
+    for (let queue = queues.shift(); queue !== undefined; queue = queues.shift()) {
+      for (const feed of queue) {
+        const result = await withinTime(feed, timeoutMs, fetchFor, (limited) =>
+          checkFeed(feed, limited, credentialsFor, opts.keylessOnly),
+        );
+        results.set(feed, result);
+        opts.onProgress?.({ kind: "result", feed, result });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: PUBLISHERS_AT_ONCE }, next));
+  return feeds.flatMap((feed) => results.get(feed) ?? []);
+}
+
+/** A feed's check, or after `timeoutMs` a warning that it did not finish; it sends nothing more then. */
+async function withinTime(
+  feed: CatalogFeed,
+  timeoutMs: number,
+  fetchFor: (timeoutSec?: number) => FetchFn,
+  check: (fetchFor: (timeoutSec?: number) => FetchFn) => Promise<FeedCheck>,
+): Promise<FeedCheck> {
+  const over = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<FeedCheck>((resolve) => {
+    timer = setTimeout(() => {
+      const message = `not finished after ${timeoutMs / 1000} s: what it answered so far was not assessed`;
+      over.abort(new Error(message));
+      resolve({ feed, feedId: feed.id, level: "warning", message });
+    }, timeoutMs);
+  });
+  const limited = (timeoutSec?: number): FetchFn => {
+    const send = fetchFor(timeoutSec);
+    return (input, init) => {
+      over.signal.throwIfAborted();
+      const signal = init?.signal ? AbortSignal.any([init.signal, over.signal]) : over.signal;
+      return send(input, { ...init, signal });
+    };
+  };
+  try {
+    return await Promise.race([check(limited), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** One result as a line, or as a GitHub annotation on the region file. */
@@ -466,6 +594,7 @@ export async function runFeedsCheck(
   }
 
   const startedAt = new Date().toISOString();
+  const annotate = env["GITHUB_ACTIONS"] === "true";
   const results: FeedCheck[] = [];
   let planned: CatalogFeed[] | undefined;
   let checksComplete = false;
@@ -476,10 +605,19 @@ export async function runFeedsCheck(
       ...(files.length > 0 ? { files } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
       env,
+      ...(deps.credentialsFor ? { credentialsFor: deps.credentialsFor } : {}),
+      ...(deps.feedTimeoutMs ? { feedTimeoutMs: deps.feedTimeoutMs } : {}),
       keylessOnly,
       onProgress: (event) => {
         if (event.kind === "plan") planned = event.feeds;
-        else results.push(event.result);
+        else {
+          results.push(event.result);
+          // Of a run that is cut short, this is what is left to see.
+          const sinceSec = Math.round((Date.now() - Date.parse(startedAt)) / 1000);
+          console.log(
+            `[${results.length}/${planned?.length}] ${event.feed.id} done, ${sinceSec} s in`,
+          );
+        }
       },
     });
     checksComplete = true;
@@ -488,8 +626,9 @@ export async function runFeedsCheck(
     failureStage = planned ? "checker" : "catalogue";
   }
 
-  const annotate = env["GITHUB_ACTIONS"] === "true";
-  for (const r of results) console.log(formatResult(r, annotate));
+  const order = new Map(planned?.map((feed, i) => [feed.id, i]));
+  results.sort((a, b) => (order.get(a.feedId) ?? 0) - (order.get(b.feedId) ?? 0));
+  for (const result of results) console.log(formatResult(result, annotate));
   const count = (level: FeedCheck["level"]) => results.filter((r) => r.level === level).length;
   console.log(
     `feeds:check: ${count("ok")} ok, ${count("warning")} warning(s), ${count("error")} error(s), ${count("skipped")} skipped`,

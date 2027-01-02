@@ -1,0 +1,133 @@
+[
+  {
+    "about": "a whole v2 table",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": ["a", "b"]
+  },
+  {
+    "about": "a whole v3 table in prefixed names",
+    "document": "<mc:messageContainer xmlns:mc=\"http://datex2.eu/schema/3/messageContainer\" xmlns:roa=\"http://datex2.eu/schema/3/roadTrafficData\" xmlns:loc=\"http://datex2.eu/schema/3/locationReferencing\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><mc:payload xsi:type=\"roa:MeasurementSiteTablePublication\"><roa:measurementSiteTable><roa:measurementSite id=\"a\" version=\"1\"><roa:measurementSiteLocation><loc:pointByCoordinates><loc:pointCoordinates><loc:latitude>52.1</loc:latitude><loc:longitude>5.1</loc:longitude></loc:pointCoordinates></loc:pointByCoordinates></roa:measurementSiteLocation></roa:measurementSite></roa:measurementSiteTable></mc:payload></mc:messageContainer>",
+    "sites": ["a"]
+  },
+  {
+    "about": "a v1 namespace",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/1_0/1_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": ["a"]
+  },
+  {
+    "about": "a SOAP envelope around it",
+    "document": "<S:Envelope xmlns:S=\"http://schemas.xmlsoap.org/soap/envelope/\"><S:Body><d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel></S:Body></S:Envelope>",
+    "sites": ["a", "b"]
+  },
+  {
+    "about": "comments and instructions after the root",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel><!-- end --><?end?>\n",
+    "sites": ["a", "b"]
+  },
+  {
+    "about": "one that breaks off after its first site",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord>",
+    "sites": null
+  },
+  {
+    "about": "one that breaks off within its last tag",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalMod",
+    "sites": null
+  },
+  {
+    "about": "one followed by another root",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel><more/>",
+    "sites": null
+  },
+  {
+    "about": "a tag closed by another name",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTables></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a document type",
+    "document": "<!DOCTYPE a><d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "another vocabulary",
+    "document": "<d2LogicalModel xmlns=\"urn:wrong\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a later DATEX II",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/4/common\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "no namespace",
+    "document": "<d2LogicalModel  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a prefix nobody declared",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><m:measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></m:measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "one site of another vocabulary",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord xmlns=\"urn:wrong\" id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a declaration that ends with its element",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><x xmlns=\"urn:wrong\"/><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": ["a"]
+  },
+  {
+    "about": "v3 records of another vocabulary",
+    "document": "<mc:messageContainer xmlns:mc=\"http://datex2.eu/schema/3/messageContainer\" xmlns:roa=\"urn:wrong\" xmlns:loc=\"http://datex2.eu/schema/3/locationReferencing\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><mc:payload xsi:type=\"roa:MeasurementSiteTablePublication\"><roa:measurementSiteTable><roa:measurementSite id=\"a\" version=\"1\"><roa:measurementSiteLocation><loc:pointByCoordinates><loc:pointCoordinates><loc:latitude>52.1</loc:latitude><loc:longitude>5.1</loc:longitude></loc:pointCoordinates></loc:pointByCoordinates></roa:measurementSiteLocation></roa:measurementSite></roa:measurementSiteTable></mc:payload></mc:messageContainer>",
+    "sites": null
+  },
+  {
+    "about": "another publication",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"PredefinedLocationsPublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a v3 payload of readings",
+    "document": "<mc:messageContainer xmlns:mc=\"http://datex2.eu/schema/3/messageContainer\" xmlns:roa=\"http://datex2.eu/schema/3/roadTrafficData\" xmlns:loc=\"http://datex2.eu/schema/3/locationReferencing\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><mc:payload xsi:type=\"roa:MeasuredDataPublication\"><roa:measurementSiteTable><roa:measurementSite id=\"a\" version=\"1\"><roa:measurementSiteLocation><loc:pointByCoordinates><loc:pointCoordinates><loc:latitude>52.1</loc:latitude><loc:longitude>5.1</loc:longitude></loc:pointCoordinates></loc:pointByCoordinates></roa:measurementSiteLocation></roa:measurementSite></roa:measurementSiteTable></mc:payload></mc:messageContainer>",
+    "sites": null
+  },
+  {
+    "about": "a publication without a type",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication ><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "sites without a publication",
+    "document": "<measurementSiteTable xmlns=\"http://datex2.eu/schema/2/2_0\"><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable>",
+    "sites": null
+  },
+  {
+    "about": "sites after the publication",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication><measurementSiteRecord id=\"c\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a second publication that is another one",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord><measurementSiteRecord id=\"b\"><measurementSiteLocation><pointByCoordinates><pointCoordinates><latitude>52.1</latitude><longitude>5.1</longitude></pointCoordinates></pointByCoordinates></measurementSiteLocation></measurementSiteRecord></measurementSiteTable></payloadPublication><payloadPublication xsi:type=\"SituationPublication\"/></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a sign-in page",
+    "document": "<html><body>Please sign in</body></html>",
+    "sites": null
+  },
+  { "about": "nothing", "document": "", "sites": null },
+  {
+    "about": "a table without a site",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  },
+  {
+    "about": "a table whose sites have no place",
+    "document": "<d2LogicalModel xmlns=\"http://datex2.eu/schema/2/2_0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><payloadPublication xsi:type=\"MeasurementSiteTablePublication\"><measurementSiteTable><measurementSiteRecord id=\"a\"/></measurementSiteTable></payloadPublication></d2LogicalModel>",
+    "sites": null
+  }
+]

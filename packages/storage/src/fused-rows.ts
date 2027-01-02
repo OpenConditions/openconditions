@@ -1,7 +1,8 @@
 import {
   canonicalKeyOf,
   fusableProperties,
-  lastSuccessEnd,
+  noneWithheld,
+  type SourceExit,
   seriesKeyOf,
 } from "@openconditions/core";
 import {
@@ -28,34 +29,35 @@ import {
   sealRecord,
 } from "@openconditions/model";
 import type postgres from "postgres";
-import { type ColumnSpec, insertRows, type Sql, upsertClause } from "./bulk.js";
+import { type ColumnSpec, type Sql, upsertClause } from "./bulk.js";
 import { clustersHolding, inHeld } from "./canonical-holding.js";
 import { maintenanceBatchSize } from "./maintenance-batch.js";
 import { effectiveFrom } from "./observation-rows.js";
+import { CROWD_SOURCE_ID } from "./publication.js";
+import { writeFusedRows } from "./published-rows.js";
 import { SERIES_COLUMNS, SERIES_KEY, seriesRowOf } from "./write-observations.js";
 
 type Rec = Record<string, unknown>;
 
-/** The source id of every crowd row, local or a peer's. */
-const CROWD_SOURCE_ID = "crowd";
-
 /**
  * Whether a fusion candidate may feed the fusion the public scope reads: its
- * source is one this catalogue holds and does not restrict
- * (`conditions.source.restricted`, the catalogue's effective rights; a source
- * the catalogue does not hold has no row, `restricted` null, and is not
+ * source is one this catalogue holds and whose products may be passed on
+ * (the `share_derived` exit of `conditions.source.withheld`; a source
+ * the catalogue does not hold has no row, `withheld` null, and is not
  * public), and its record passes the public licence gate every egress
  * applies (`isPublicRecord`: its own licence and every upstream licence
  * public). A crowd row has no catalogue source and is judged by its record's
  * licence alone.
  */
 export function isPublicCandidate(row: {
-  restricted: boolean | null;
+  withheld: readonly SourceExit[] | null;
   record: Rec;
   sourceId: string;
 }): boolean {
   const licensed = isPublicRecord(row.record as unknown as EgressRecord);
-  return row.sourceId === CROWD_SOURCE_ID ? licensed : row.restricted === false && licensed;
+  return row.sourceId === CROWD_SOURCE_ID
+    ? licensed
+    : row.withheld?.includes("share_derived") === false && licensed;
 }
 
 /** One row of `feature_canonical`, as fusion and landing read it. */
@@ -136,7 +138,7 @@ interface CandidateRow {
   record: Rec;
   evidence_state: EvidenceState | null;
   tier: SourceTier | null;
-  restricted: boolean | null;
+  withheld: SourceExit[] | null;
   stale: boolean;
 }
 
@@ -187,10 +189,14 @@ const comparable = (record: Rec) => {
  * components) and each fusable property, the per-source rows of every member,
  * mapped through the stored canonical components, and the crowd rows on the
  * canonical subject compete in `fuse`. A feed row's tier is its source's
- * (`conditions.source.tier`; a source the catalogue does not hold, a peer's,
- * does not fuse here), a crowd row's its evidence; a source is stale when its
- * last successful poll finished at least one freshness window ago (`lastSuccessEnd`; a source with no
- * status row yet has never failed one, and counts as fresh). The winner is
+ * (`conditions.source.tier`; a source the catalogue does not hold,
+ * or whose data may not be worked into products, does not fuse here nor lend
+ * its place), a crowd row's its evidence; a source is stale when its
+ * last successful poll finished at least the freshness window it was admitted with ago (a source with no
+ * status row yet has never failed one, and counts as fresh, and so does what a
+ * read asked for, until it expires), or when a peer was chosen
+ * for it, since nobody asks its publisher here any more. Once what the peer sent is shown,
+ * this instance's own rows of the source neither fuse nor lend a place. The winner is
  * written as the subject's `@fused` row (latest only: it never enters history
  * or the federation), with its contributing readings' ids in `fused_from`
  * and their rows' sources in `fused_sources` (`crowd` for a crowd row); a
@@ -199,9 +205,10 @@ const comparable = (record: Rec) => {
  * other candidates would not change the fusion. Otherwise the fusion of the
  * public candidates alone is written beside it as the `@fused-public` row,
  * flagged `fused_public`, when any of them qualifies. A public row takes its
- * location only from a public member (its source held unrestricted, its
+ * location only from a public member (its source held and passing products on, its
  * record's licences public): the winner's feature, else the survivor, else
- * the first public member in member order. With none, the public row is not
+ * the first public member in member order. Any other row takes it from any
+ * member in the same order. With none, the public row is not
  * written, and an all-public fusion is written unflagged. A fused row whose
  * value, contributors, lifetime and flag are unchanged is left alone.
  */
@@ -281,6 +288,21 @@ async function lockCanonical(
   }
 }
 
+/** Whether the readings of the source whose status row is `ss` were last confirmed too long before `now`. */
+const staleAt = (sql: Sql, now: string) => sql`
+  COALESCE((SELECT min(fresh_until) FROM conditions.source_endpoint
+             WHERE source_id = ss.source) <= ${now}::timestamptz, true)`;
+
+/** The sources of which what a peer sent is shown, looked up once a statement. */
+const receivedSources = (sql: Sql) => sql`
+  ARRAY(SELECT a.source_id FROM conditions.source_authority a
+         WHERE conditions.source_is_received(a.source_id))`;
+
+/** The sources a peer was chosen for, whoever is still shown. */
+const givenAwaySources = (sql: Sql) => sql`
+  ARRAY(SELECT a.source_id FROM conditions.source_authority a
+         WHERE NOT conditions.source_is_own(a.source_id))`;
+
 /** Canonical features {@link refreshFused} reads and writes at a time. */
 const FUSED_SLICE = 500;
 
@@ -356,16 +378,17 @@ async function refreshCanonical(
   const rows = await tx<CandidateRow[]>`
     SELECT l.feature_id, l.component_key, l.source_id, l.property,
            l.qualifier_key, conditions.observation_record(l.template, l.reading) AS record,
-           l.evidence_state, s.tier, s.restricted,
+           l.evidence_state, s.tier, s.withheld,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
-             AND (ss.last_success_at IS NULL
-               OR ${tx.unsafe(lastSuccessEnd("ss"))} <= ${ctx.now}::timestamptz
-                    - make_interval(secs => ss.freshness_window_sec)), false) AS stale
+             AND l.access_mode = 'bulk' AND ${staleAt(tx, ctx.now)}, false)
+             OR l.source_id = ANY(${givenAwaySources(tx)}) AS stale
       FROM conditions.observation_latest l
       LEFT JOIN conditions.source s ON s.id = l.source_id
       LEFT JOIN conditions.source_status ss ON ss.source = l.source_id
      WHERE l.property = ANY(${[...fusable]}::text[])
        AND l.source_id <> ALL(${[...FUSED_SOURCE_IDS]}::text[])
+       AND l.source_id <> ALL(${receivedSources(tx)})
+       AND ${tx.unsafe(noneWithheld("l.source_id", "derive"))}
        AND ((l.source_id <> ${CROWD_SOURCE_ID} AND l.feature_id = ANY(${[...memberOf.keys()]}::text[]))
          OR (l.source_id = ${CROWD_SOURCE_ID}
              AND l.feature_id = ANY(${[...byCanonical.keys()]}::text[])))
@@ -416,7 +439,7 @@ async function refreshCanonical(
       row,
       candidate,
       public: isPublicCandidate({
-        restricted: row.restricted,
+        withheld: row.withheld,
         record: row.record,
         sourceId: row.source_id,
       }),
@@ -426,9 +449,10 @@ async function refreshCanonical(
 
   // A fused row sits where the record whose value it shows puts the feature,
   // under that record's credit: another member's geometry may be licensed
-  // otherwise. A crowd value sits at the survivor's. A public row sits only
-  // where a public member puts it: the winner's feature, else the survivor,
-  // else the first public member in member order.
+  // otherwise. A crowd value sits at the survivor's, or at the first other member's
+  // where the survivor lends none. A public row sits only where a public member
+  // puts it: the winner's feature, else the survivor, else the first public
+  // member in member order.
   const members = new Map(
     (
       await tx<
@@ -436,22 +460,24 @@ async function refreshCanonical(
           id: string;
           location: LocationRef | null;
           source_id: string;
-          restricted: boolean | null;
+          withheld: SourceExit[] | null;
           record: Rec;
         }[]
       >`
-        SELECT f.id, f.record->'location' AS location, f.source_id, s.restricted,
+        SELECT f.id, f.record->'location' AS location, f.source_id, s.withheld,
                jsonb_build_object('provenance', f.record->'provenance') AS record
           FROM conditions.feature f
           LEFT JOIN conditions.source s ON s.id = f.source_id
-         WHERE f.id = ANY(${canonical.flatMap((c) => c.memberIds)}::text[])`
+         WHERE f.id = ANY(${canonical.flatMap((c) => c.memberIds)}::text[])
+           AND f.source_id <> ALL(${receivedSources(tx)})
+           AND ${tx.unsafe(noneWithheld("f.source_id", "derive"))}`
     ).map((r) => [
       r.id,
       {
         sourceId: r.source_id,
         location: r.location ?? undefined,
         public: isPublicCandidate({
-          restricted: r.restricted,
+          withheld: r.withheld,
           record: r.record,
           sourceId: r.source_id,
         }),
@@ -466,7 +492,7 @@ async function refreshCanonical(
     const order = [
       ...(winner === undefined || winner.source_id === CROWD_SOURCE_ID ? [] : [winner.feature_id]),
       group.canonical.survivorId,
-      ...(onlyPublic ? group.canonical.memberIds : []),
+      ...group.canonical.memberIds,
     ];
     for (const id of order) {
       const member = members.get(id);
@@ -580,7 +606,7 @@ async function refreshCanonical(
     );
     if (publicFusion !== undefined) write(group, publicFusion, FUSED_PUBLIC_SOURCE_ID, true);
   }
-  await insertRows(tx, "observation_latest", FUSED_COLUMNS, writes, FUSED_CONFLICT);
+  await writeFusedRows(tx, FUSED_COLUMNS, writes, FUSED_CONFLICT);
   counts.written += writes.length;
 
   const gone = existing
@@ -625,12 +651,12 @@ export interface OutdatedRefreshCounts extends FusedCounts {
 }
 
 /**
- * Brings every source's fusions up to its current `restricted` flag and tier
+ * Brings every source's fusions up to its current withheld exits and tier
  * and the licence registry's public classification
  * ({@link publicLicenseClassification}). A source's fusions are outdated when
- * the basis they were last refreshed under (`fusion_restricted`,
+ * the basis they were last refreshed under (`fusion_withheld`,
  * `fusion_tier`, `fusion_licenses`; a null licence basis marks a partial or missing refresh)
- * differs from its current one: a catalogue sync flipped it, a release
+ * differs from its current one: a policy changed them, a release
  * reclassified a licence (every source then), or an earlier refresh did not
  * finish. The fused rows of every canonical feature an outdated source has a
  * member feature or a fusable reading in are refreshed (a member that only
@@ -662,10 +688,10 @@ export async function refreshOutdatedFusions(
   // The basis each source is refreshed under, as read now: a sync in between
   // leaves its source outdated again.
   const licenses = opts.licenses ?? publicLicenseClassification();
-  const outdated = await sql<{ id: string; restricted: boolean; tier: string }[]>`
-    SELECT id, restricted, tier FROM conditions.source
-     WHERE (restricted, tier, ${licenses}::text)
-           IS DISTINCT FROM (fusion_restricted, fusion_tier, fusion_licenses)
+  const outdated = await sql<{ id: string; withheld: SourceExit[]; tier: string }[]>`
+    SELECT id, withheld, tier FROM conditions.source
+     WHERE (withheld, tier, ${licenses}::text)
+           IS DISTINCT FROM (fusion_withheld, fusion_tier, fusion_licenses)
      ORDER BY id`;
   counts.sources = outdated.map((s) => s.id);
   const fusable = [...fusableProperties(opts.registry)];
@@ -710,10 +736,11 @@ export async function refreshOutdatedFusions(
        ORDER BY id FOR NO KEY UPDATE`;
     await tx`
       UPDATE conditions.source s
-         SET fusion_restricted = CASE WHEN b.settled THEN b.restricted ELSE s.fusion_restricted END,
+         SET fusion_withheld = CASE WHEN b.settled
+               THEN ARRAY(SELECT jsonb_array_elements_text(b.withheld)) ELSE s.fusion_withheld END,
              fusion_tier = CASE WHEN b.settled THEN b.tier ELSE s.fusion_tier END,
              fusion_licenses = CASE WHEN b.settled THEN ${licenses}::text END
-        FROM jsonb_to_recordset(${tx.json(basis)}) AS b(id text, restricted boolean, tier text, settled boolean)
+        FROM jsonb_to_recordset(${tx.json(basis)}) AS b(id text, withheld jsonb, tier text, settled boolean)
        WHERE s.id = b.id`;
     counts.settled.push(...basis.filter((b) => b.settled).map((b) => b.id));
   };
@@ -745,70 +772,78 @@ export async function refreshOutdatedFusions(
 }
 
 /**
- * Refreshes the fusions of the sources whose freshness flipped in
- * (`from`, `to`]: a source whose last success passed its freshness window
- * then went stale, and a source whose success then followed none within its
- * window before it came back fresh. A polled feed restating its readings
- * writes nothing, so nothing else would refuse a stale winner, or give a
- * returning source its fusions back. Every canonical feature with a member
- * reading of a flipped source is refreshed as of `to`, 500 a transaction.
- * Returns the number of flipped sources.
+ * Brings fusions in step with the sources that lapsed or came back, and with those
+ * whose readings are shown from a peer now, or from here again. A source is
+ * stale once its last accepted poll is older than the freshness window it was
+ * admitted with ({@link staleAt}), and as soon as a peer is chosen for it, so that its
+ * siblings take over before the peer's readings are shown. A polled feed
+ * restating its readings writes nothing, so nothing else would refuse a stale
+ * winner, or give a returning source its fusions back. Each source keeps what its fusions were last brought in step
+ * with (`fusion_stale`, `fusion_fresh_since`, `fusion_received`), and is due while that is not how it
+ * stands at `now`. So it makes no difference how long nobody looked, or what the
+ * clock did meanwhile, and a run cut short leaves the rest due. Every canonical
+ * feature with a member reading of a due source is refreshed, and where its origin
+ * changed every one it may lend its place to, 500 a transaction.
+ * Returns the number of sources that were due.
  */
 export async function refreshFlippedFusions(
   sql: postgres.Sql,
   registry: Registry,
-  opts: { from: string; to: string; instanceId: string },
+  opts: { now: string; instanceId: string },
 ): Promise<number> {
-  // Each source dated by when its last successful poll finished, as fusion
-  // and read validity date it (`lastSuccessEnd`).
-  const flipped = await sql<{ source: string }[]>`
-    WITH last AS (
-      SELECT ss.source, ss.last_success_at, ss.freshness_window_sec,
-             ${sql.unsafe(lastSuccessEnd("ss"))} AS ended_at
-        FROM conditions.source_status ss WHERE ss.last_success_at IS NOT NULL
-    )
-    SELECT source FROM last
-     WHERE ended_at + make_interval(secs => freshness_window_sec) > ${opts.from}::timestamptz
-       AND ended_at + make_interval(secs => freshness_window_sec) <= ${opts.to}::timestamptz
-    UNION
-    SELECT last.source FROM last
-     WHERE ended_at > ${opts.from}::timestamptz AND ended_at <= ${opts.to}::timestamptz
-       AND EXISTS (SELECT 1 FROM conditions.source_poll_attempt pa
-                    WHERE pa.source = last.source AND pa.network_validated
-                      AND pa.attempted_at < last.last_success_at)
-       -- Search newest first so a fresh source usually needs one index hit.
-       -- Filter before limiting since an older attempt can finish later.
-       AND (SELECT 1 FROM conditions.source_poll_attempt pa
-             WHERE pa.source = last.source AND pa.network_validated
-               AND pa.attempted_at < last.last_success_at
-               AND COALESCE(pa.finished_at, pa.attempted_at)
-                     >= last.ended_at - make_interval(secs => last.freshness_window_sec)
-             ORDER BY pa.attempted_at DESC LIMIT 1) IS NULL`;
-  if (flipped.length === 0) return 0;
+  const due = await sql<
+    {
+      source: string;
+      stale: boolean;
+      fresh_since: string | null;
+      received: boolean;
+      moved: boolean;
+    }[]
+  >`
+    SELECT s.id AS source, t.stale, t.fresh_since::text AS fresh_since, t.received,
+           t.received <> COALESCE(s.fusion_received, false) AS moved
+      FROM conditions.source s
+      LEFT JOIN conditions.source_status ss ON ss.source = s.id
+     CROSS JOIN LATERAL (
+       SELECT ss.source IS NOT NULL AND ${staleAt(sql, opts.now)}
+                OR NOT conditions.source_is_own(s.id) AS stale,
+              ss.fresh_since, conditions.source_is_received(s.id) AS received) t
+     WHERE (t.stale, t.fresh_since, t.received) IS DISTINCT FROM
+           (COALESCE(s.fusion_stale, false), s.fusion_fresh_since, COALESCE(s.fusion_received, false))
+     ORDER BY s.id`;
   const fusable = [...fusableProperties(registry)];
-  const features = await sql<{ feature_id: string }[]>`
-    SELECT DISTINCT l.feature_id FROM conditions.observation_latest l
-     WHERE l.source_id = ANY(${flipped.map((f) => f.source)}::text[])
-       AND l.feature_id IS NOT NULL AND l.property = ANY(${fusable}::text[])`;
-  const members = await sql<{ canonical_feature_id: string }[]>`
-    WITH held AS MATERIALIZED (${clustersHolding(
-      sql,
-      features.map((f) => f.feature_id),
-    )})
-    SELECT canonical_feature_id FROM held ORDER BY canonical_feature_id`;
-  const ids = members.map((m) => m.canonical_feature_id);
-  for (let i = 0; i < ids.length; i += 500) {
-    const batch = ids.slice(i, i + 500);
-    await sql.begin((tx) =>
-      refreshFused(
-        tx,
-        registry,
-        batch.map((featureId) => ({ featureId })),
-        { instanceId: opts.instanceId, now: opts.to },
-      ),
+  for (const { source, stale, fresh_since, received, moved } of due) {
+    const features = await sql<{ feature_id: string }[]>`
+      SELECT DISTINCT l.feature_id FROM conditions.observation_latest l
+       WHERE l.source_id = ${source}
+         AND l.feature_id IS NOT NULL AND l.property = ANY(${fusable}::text[])
+       ${moved ? sql`UNION SELECT id FROM conditions.feature WHERE source_id = ${source}` : sql``}`;
+    const members = await sql<{ canonical_feature_id: string }[]>`
+      WITH held AS MATERIALIZED (${clustersHolding(
+        sql,
+        features.map((f) => f.feature_id),
+      )})
+      SELECT canonical_feature_id FROM held ORDER BY canonical_feature_id`;
+    const ids = members.map((m) => m.canonical_feature_id);
+    for (let i = 0; i < ids.length; i += FUSED_SLICE) {
+      await sql.begin((tx) =>
+        refreshFused(
+          tx,
+          registry,
+          ids.slice(i, i + FUSED_SLICE).map((featureId) => ({ featureId })),
+          { instanceId: opts.instanceId, now: opts.now },
+        ),
+      );
+    }
+    // As it was listed: what changed since is another step to take.
+    await sql.begin(
+      (tx) => tx`
+        UPDATE conditions.source SET fusion_stale = ${stale},
+               fusion_fresh_since = ${fresh_since}::timestamptz, fusion_received = ${received}
+         WHERE id = ${source}`,
     );
   }
-  return flipped.length;
+  return due.length;
 }
 
 /** Deletes the fused rows, full and public, of canonical features that no longer exist. */

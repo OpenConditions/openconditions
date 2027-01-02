@@ -9,7 +9,7 @@ import {
 import type { Issue, Schedule } from "@openconditions/model";
 import { DATEX2_V2, DATEX2_V3 } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
-import { zonedPeriods } from "./datex-periods.js";
+import { instantOf, zonedPeriods } from "./datex-periods.js";
 import { standardValues, text } from "./datex-xml.js";
 import { buildLocalSchedule, type LocalSchedule } from "./schedule.js";
 import { entryOf } from "./situation/location.js";
@@ -43,12 +43,13 @@ function overrunEndOf(
   validity: XmlObject,
   end: string | undefined,
   asOf: string | null,
+  timeZone: string | null,
 ): string | undefined {
   if (getXmlChildText(validity, "overrunning") !== "true" || end === undefined || asOf === null) {
     return undefined;
   }
-  const endMs = Date.parse(end);
-  return Number.isFinite(endMs) && endMs <= Date.parse(asOf) ? end : undefined;
+  const endMs = instantOf(end, timeZone ?? "UTC");
+  return typeof endMs === "number" && endMs <= Date.parse(asOf) ? end : undefined;
 }
 
 /**
@@ -217,7 +218,7 @@ export function resolveDatexSchedules(
   ];
   const recurring = calendar.recurring && !!timeZone;
   if (recurring && periods.inexact) droppedScheduleFields.push("validPeriod");
-  const overrunEnd = overrunEndOf(validity, rawEnd, asOf);
+  const overrunEnd = overrunEndOf(validity, rawEnd, asOf, timeZone);
   return {
     ...(periods.schedules !== undefined ? { periods: periods.schedules } : {}),
     ...(exceptions.schedules !== undefined ? { exceptions: exceptions.schedules } : {}),

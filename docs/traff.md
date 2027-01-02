@@ -26,6 +26,8 @@ Use the [situation filters](api.md#get-road-events) to narrow the feed by area, 
 
 One request reads a consistent snapshot. A database error fails the request. Keep the last successful file separate from failed downloads, and respect its expiry times. An empty successful feed means no messages qualified. Check [the original situations](api.md#get-road-events) with the same filters if you expected a report.
 
+The feed, the CoMaps download and the subscriptions carry only what this instance collected itself. Records [received from a peer](api.md#records-from-peers) are never in them, because no instance vouches for using its data in live routing at another. Use the feed of the instance that collects the source instead. `/situations` lists both.
+
 A crowd report must pass the public licence checks and have `evidence.routingEligible: true`. OpenConditions checks this before combining reports. If a report loses eligibility, subscribers who received it get a cancellation on their next matching poll.
 
 ## Download traffic for CoMaps
@@ -43,7 +45,7 @@ Expect a complete `<feed>` with the same messages as a new subscription to that 
 
 On `/traff/comaps.xml`, downloads and subscriptions omit single points and messages with no event the [pinned reader](#independent-reader-checks) recognises. A construction site with a closure still qualifies. If the closure ends and only the construction notice remains, the subscriber gets a cancellation. Use `/traff.xml` for readers that understand more event types.
 
-Both download URLs give an open-ended message without a source expiry a one-hour checkpoint. Refresh the file to get later changes. A snapshot contains no cancellations.
+Both download URLs give an open-ended message without a source expiry a checkpoint at least an hour ahead. On `/traff.xml` it moves on every quarter of an hour, so an [unchanged answer](api.md#reuse-an-answer) can be HTTP 304 in between. Refresh the file before the checkpoint passes. A snapshot contains no cancellations.
 
 ## Subscribe to changes
 
@@ -86,7 +88,7 @@ Check the XML status even on HTTP 200.
 - On `SUBSCRIPTION_REJECTED`, try a smaller area or retry later. The same 20,000 candidate and 32 MiB response limits apply. A rejected change leaves the previous filters in place.
 - On `INTERNAL_ERROR`, wait before retrying. Keep the last successful data until it expires.
 
-Each API process keeps filters and message history in memory. Route a client's requests to the same process. Restarts and failover discard subscriptions. A process accepts up to 1,024 sessions with a shared 64 MiB history budget. CoMaps downloads and subscriptions share four concurrent feed slots and up to 32 MiB for recent versions. The process can drop the shared entry once the clock passes its update time. Each subscription keeps the timestamps of cancelled messages until they expire.
+Each API process keeps filters and message history in memory. Route a client's requests to the same process. Restarts and failover discard subscriptions. A process accepts up to 1,024 sessions with a shared 64 MiB history budget. One client can have 32 sessions and, beyond its first, a quarter of that budget. CoMaps downloads and subscriptions share four places for preparing a feed, of which a client has one at a time, and up to 32 MiB for recent versions. The process can drop the shared entry once the clock passes its update time. Each subscription keeps the timestamps of cancelled messages until they expire.
 
 ## Direction and wire precision
 

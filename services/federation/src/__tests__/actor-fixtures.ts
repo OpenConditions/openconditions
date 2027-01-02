@@ -1,9 +1,9 @@
-import type { InstanceKey, PeerRecord } from "@openconditions/federation";
+import type { InstanceKey } from "@openconditions/federation";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 
 export const BASE_URL = "https://conditions.example.org";
 
-export const routeActor = (protocolVersion?: string) => ({
+export const routeActor = () => ({
   instanceId: "oc-test",
   baseUrl: BASE_URL,
   operator: "Test Operator",
@@ -11,13 +11,9 @@ export const routeActor = (protocolVersion?: string) => ({
   coverage: { iso3166: ["NL"] },
   license: "ODbL-1.0",
   trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-    ...(protocolVersion ? { protocolVersion } : {}),
-  },
 });
 
-export function routeEnv(peerA: InstanceKey, peerB: InstanceKey, third: PeerRecord) {
+export function routeEnv(peerA: InstanceKey, peerB: InstanceKey) {
   const config = routeActor();
   return {
     OPENCONDITIONS_FEDERATION_ENABLED: "true",
@@ -37,7 +33,6 @@ export function routeEnv(peerA: InstanceKey, peerB: InstanceKey, third: PeerReco
         trustTier: 1,
         pinnedKeys: [peerB.keyId],
       },
-      third,
     ]),
   };
 }
@@ -54,6 +49,5 @@ export const peerSettingsEnv = () => ({
     coverage: {},
     license: "ODbL-1.0",
     trustTier: 1,
-    capabilities: { convergenceBound: 300 },
   }),
 });

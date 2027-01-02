@@ -1,4 +1,8 @@
-import { recordSkipped, type SkipCounts } from "@openconditions/ingest-framework";
+import {
+  accountForTable,
+  countSkipped,
+  type SkipCounts,
+} from "@openconditions/ingest-framework/importer";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, measuredReading } from "./flow-reading.js";
@@ -17,6 +21,9 @@ const STATUS_TO_DATEX: Record<string, string> = {
   "5": "stationary", // congestió
   "6": "blocked", // tallat
 };
+
+/** The cells of a row: the segment, its time, its state and the forecast one. */
+const COLUMNS = 4;
 
 /** "YYYYMMDDHHMMSS" Barcelona wall-clock time → ISO instant, or undefined when malformed. */
 function parseBcnTimestamp(raw: string): string | undefined {
@@ -42,7 +49,6 @@ export function parseBcnTramsFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const text = Buffer.isBuffer(input) ? input.toString("utf8") : input;
-  if (typeof text !== "string" || text.trim() === "") return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   // Recorded once the body proves to be a feed: an error page skips nothing.
@@ -51,9 +57,11 @@ export function parseBcnTramsFlow(
     skipped[reason] = (skipped[reason] ?? 0) + 1;
   };
   let sawRow = false;
-  for (const line of text.split(/\r?\n/)) {
-    if (line.trim() === "") continue;
-    const parts = line.split("#");
+  const rows = text
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== "")
+    .map((line) => line.split("#"));
+  for (const parts of rows) {
     if (parts.length < 3) {
       skip("malformed");
       continue;
@@ -88,8 +96,9 @@ export function parseBcnTramsFlow(
 
   // A body that parsed to zero recognizable rows is a hard failure (error page),
   // not a legitimately empty cycle — every real fetch carries ~530 segments.
-  if (!sawRow) return { readings: [], failed: true };
-  recordSkipped(src.id, "malformed", skipped.malformed ?? 0);
-  recordSkipped(src.id, "no_geometry", skipped.no_geometry ?? 0);
+  if (!sawRow) throw new Error("the segment list has no row of a segment");
+  accountForTable(input, text, COLUMNS, rows);
+  countSkipped(src.id, "malformed", skipped.malformed ?? 0);
+  countSkipped(src.id, "no_geometry", skipped.no_geometry ?? 0);
   return { readings };
 }

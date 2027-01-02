@@ -311,8 +311,11 @@ describe("hazards formats over mutated captures", () => {
       );
       const csv = (rows: unknown[][]) =>
         rows
-          .map((row) => row.map((c) => (typeof c === "string" ? c : JSON.stringify(c))).join(","))
-          .join("\n");
+          .map(
+            (row) =>
+              `${row.map((c) => (typeof c === "string" ? c : JSON.stringify(c))).join(",")}\n`,
+          )
+          .join("");
       await fc.assert(
         fc.property(fc.nat(), mutations({ keepTypes: true, max: 5 }), (pick, list) => {
           const which = pick % tables.length;

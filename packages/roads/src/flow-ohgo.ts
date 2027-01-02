@@ -1,7 +1,6 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, measuredReading } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 const MPH_TO_KPH = 1.609344;
@@ -33,14 +32,13 @@ export function parseOhgoFlow(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const payload = parseJson(input) as { Results?: unknown } | undefined;
-  if (!Array.isArray(payload?.Results)) return { readings: [], failed: true };
+  const results = readList(input, "the OHGO answer", "Results") as Result[];
 
   const readings: FlowReading[] = [];
-  for (const r of payload.Results as Result[]) {
+  for (const r of results) {
     const id = r?.Id != null ? String(r.Id) : null;
     if (!id) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const lon = num(r.Longitude);
@@ -48,13 +46,13 @@ export function parseOhgoFlow(
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
       const absent =
         (r.Longitude == null || r.Longitude === "") && (r.Latitude == null || r.Latitude === "");
-      recordSkipped(src.id, absent ? "no_geometry" : "malformed");
+      countSkipped(src.id, absent ? "no_geometry" : "malformed");
       continue;
     }
     const current = num(r.CurrentAvgSpeed);
     const normal = num(r.NormalAvgSpeed);
     if (!Number.isFinite(current)) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const reading = measuredReading({

@@ -261,22 +261,15 @@ export function observationSchema(
         )
       )
         return;
+      const path = precisionIssue(o);
+      if (path) {
+        ctx.addIssue({ code: "custom", path, message: precisionMessage });
+        return;
+      }
       const parts = parseRecordId(o.id);
-      // A stored or federated record may still carry an ID issued before the
-      // delimiter was disambiguated. Never seal a new draft with that ID.
       if (
         parts !== null &&
-        parts.localId !== observationLocalId(o as Keyable) &&
-        !(
-          stage === "stored" &&
-          o.subject.kind === "feature" &&
-          o.subject.featureId.includes("#") &&
-          parts.localId ===
-            localIdForSubject(
-              o as Keyable,
-              legacyFeatureKey(o.subject.featureId, o.subject.componentKey),
-            )
-        )
+        parts.localId !== localIdForSubject(o as Keyable, subjectKey(o as Keyable))
       ) {
         ctx.addIssue({
           code: "custom",
@@ -303,20 +296,15 @@ function locationKeyOf(location: KeyableLocation): string | null {
   return null;
 }
 
-function legacyFeatureKey(featureId: string, componentKey?: string): string {
-  return componentKey === undefined
-    ? `feature:${featureId}`
-    : `feature:${featureId}#${componentKey}`;
-}
-
 /**
- * The first # separates a component in the original encoding. When the
- * feature ID itself contains #, prefix its UTF-8 length in a distinct key
- * space so even a component containing more delimiters stays unambiguous.
+ * The first # separates a component. A feature ID that contains one itself is
+ * prefixed with its UTF-8 length, in a key space of its own, so even a component
+ * containing more delimiters stays unambiguous.
  */
 export function featureSubjectKey(featureId: string, componentKey?: string): string {
-  if (!featureId.includes("#")) return legacyFeatureKey(featureId, componentKey);
-  const key = `feature-v2:${Buffer.byteLength(featureId)}:${featureId}`;
+  const key = featureId.includes("#")
+    ? `feature-v2:${Buffer.byteLength(featureId)}:${featureId}`
+    : `feature:${featureId}`;
   return componentKey === undefined ? key : `${key}#${componentKey}`;
 }
 
@@ -361,6 +349,28 @@ type Keyable = Parameters<typeof subjectKey>[0] & {
   forecast?: { issuedAt: string };
 };
 
+// IDs, validity comparisons and the PostgreSQL reader use JS Date. Extra
+// zeroes are harmless, but truncating a nonzero digit would alias two keys.
+const submillisecond = /\.\d{3}\d*[1-9]/;
+const precisionMessage = "Observation times must be representable in whole milliseconds";
+
+function precisionIssue(record: Record<string, unknown>) {
+  const time = record["phenomenonTime"] as Record<string, unknown> | undefined;
+  const forecast = record["forecast"] as Record<string, unknown> | undefined;
+  for (const key of ["instant", "start", "end"]) {
+    const value = time?.[key];
+    if (typeof value === "string" && submillisecond.test(value)) return ["phenomenonTime", key];
+  }
+  const issued = forecast?.["issuedAt"];
+  if (typeof issued === "string" && submillisecond.test(issued)) return ["forecast", "issuedAt"];
+  return undefined;
+}
+
+/** Check even drafts that a cache or a restated result might skip before sealing. */
+export function assertObservationPrecision(record: Record<string, unknown>): void {
+  if (precisionIssue(record)) throw new RangeError(precisionMessage);
+}
+
 /**
  * The local id of an observation: one point of one series. The series is
  * (subject key, property, qualifier key); the point is the phenomenon start,
@@ -368,6 +378,7 @@ type Keyable = Parameters<typeof subjectKey>[0] & {
  * issue time for a forecast (several forecasts target the same time).
  */
 export function observationLocalId(o: Keyable): string {
+  assertObservationPrecision(o);
   return localIdForSubject(o, subjectKey(o));
 }
 

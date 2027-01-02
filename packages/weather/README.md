@@ -1,6 +1,6 @@
 # @openconditions/weather
 
-The [weather domain](src/domain.ts) maps current observations to `weather_station` features, individual `sensor_channel` components where available and `weather.*` or `road.*` readings. [Station helpers](src/station.ts) preserve measurement times and the interval a mean, sum or maximum covers. Check [the feed definitions](../../feeds/weather/) for the actual refresh schedule.
+The [weather domain](src/descriptor.ts) maps current observations to `weather_station` features, individual `sensor_channel` components where available and `weather.*` or `road.*` readings. [Station helpers](src/station.ts) preserve measurement times and the interval a mean, sum or maximum covers. Check [the feed definitions](../../feeds/weather/) for the actual refresh schedule.
 
 ## Station lists and readings
 

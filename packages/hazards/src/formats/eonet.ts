@@ -5,11 +5,14 @@ import {
   type ParseOutput,
   type RecordDraft,
   type RecordSkipReason,
+  readList,
+  recordEnded,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry, polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 import { ACRE_HA, finite, round2, text } from "./values.js";
@@ -85,12 +88,7 @@ function datedGeometries(event: Record<string, unknown>): Dated[] {
 }
 
 /** The events of a `/events` answer; anything without an event list fails the parse. */
-function eventsOf(body: Buffer): unknown[] {
-  const root: unknown = JSON.parse(body.toString("utf8"));
-  const events = isRecord(root) ? root["events"] : undefined;
-  if (!Array.isArray(events)) throw new Error("EONET answered no event list");
-  return events;
-}
+const eventsOf = (body: Buffer) => readList(body, "the EONET answer", "events");
 
 const sourcesOf = (event: Record<string, unknown>): Record<string, unknown>[] =>
   Array.isArray(event["sources"]) ? event["sources"].filter(isRecord) : [];
@@ -150,7 +148,7 @@ function toDraft(
   type: string,
   dated: Dated[],
   geometry: Geometry,
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft {
   const first = dated.reduce((a, b) => (b.at < a.at ? b : a));
@@ -239,7 +237,7 @@ function toDraft(
  * after 14). A body without an event list fails the parse.
  */
 export function parseEonet(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -272,18 +270,24 @@ export function parseEonet(
 
   let terminal = 0;
   for (const [id, event] of byId) {
+    const unread = (reason: RecordSkipReason) => {
+      recordUnread(feed.id, reason, situationId(feed, id));
+      // EONET says when an event closed, whatever else of it cannot be read.
+      if (instantMs(event["closed"]) !== undefined) recordEnded(feed.id, situationId(feed, id));
+    };
     const kind = typeOf(event);
     if (kind === "terminal") {
       terminal++;
+      recordEnded(feed.id, situationId(feed, id));
       continue;
     }
     if (typeof kind === "string") {
-      recordSkipped(feed.id, kind);
+      unread(kind);
       continue;
     }
     const listed = Array.isArray(event["geometry"]) ? event["geometry"] : [];
     if (!listed.some(isRecord)) {
-      recordSkipped(feed.id, "no_geometry");
+      unread("no_geometry");
       continue;
     }
     const dated = datedGeometries(event);
@@ -293,7 +297,7 @@ export function parseEonet(
         ? null
         : (pointGeometry(last.geometry) ?? polygonalGeometry(last.geometry));
     if (last === undefined || geometry === null) {
-      recordSkipped(feed.id, "malformed");
+      unread("malformed");
       continue;
     }
     out.situations.push(toDraft(event, id, kind.type, dated, geometry, feed, ctx.fetchedAt));

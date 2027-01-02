@@ -7,7 +7,7 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeAll, describe, test } from "vitest";
-import { weatherDomain } from "../domain.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
 /**
@@ -19,7 +19,7 @@ import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
 const FETCHED = "2026-10-14T23:25:19Z";
 const feed = () => catalogFeed("fi-digitraffic-weather");
-const format = weatherDomain.formats["digitraffic-weather"]!;
+const format = weatherReaders["digitraffic-weather"]!;
 const NUPURI = "oc:feature:fi-digitraffic-weather:1001";
 
 interface Schemas {

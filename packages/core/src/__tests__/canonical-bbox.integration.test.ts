@@ -28,10 +28,11 @@ beforeAll(async () => {
     },
   };
   await sql`
-    INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+    INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
       source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
       recorded_at, content_hash, fetched_at, lifecycle, geom)
-    SELECT 'oc:feature:de-register:' || n, jsonb_build_object('id', 'oc:feature:de-register:' || n),
+    SELECT 1, 1, 1, 'oc:feature:de-register:' || n, jsonb_build_object('id', 'oc:feature:de-register:' || n),
            'oc:feature:de-register:' || n, 'charging_site', 'charging', 'static', 'de-register',
            n::text, 'feed', 'bulk', 'authoritative', 'local', 1, now(), 'h', now(), 'operational',
            ST_SetSRID(ST_MakePoint(5 + (n % ${COLUMNS}) * 0.01, 47 + (n / ${COLUMNS}) * 0.01), 4326)
@@ -46,9 +47,9 @@ beforeAll(async () => {
   // the box, one restricted member and two matching members.
   await sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, operator,
-      license, attribution, restricted, cadence_sec, freshness_window_sec)
+      license, attribution, cadence_sec, freshness_window_sec)
     VALUES ('private', 'charging', 'csv', 'sites', 'bulk', 'operator', 'test', 'test', 'test',
-            true, 300, 900)`;
+            300, 900)`;
   await sql`UPDATE conditions.feature SET source_id = 'private'
              WHERE id IN ('oc:feature:de-register:59992', 'oc:feature:de-register:59996')`;
   await sql`UPDATE conditions.feature SET expires_at = '2026-01-01T00:00:00Z'
@@ -79,8 +80,9 @@ function nodesOf(plan: Record<string, unknown>): Record<string, unknown>[] {
   return [plan, ...children.flatMap(nodesOf)];
 }
 
+/** The plan of the last read of this instance's own view; the peers' features are asked for apart. */
 async function lastPlan() {
-  const lastStatement = statements.at(-1);
+  const lastStatement = statements.filter((s) => !s.query.includes("conditions.peer_")).at(-1);
   if (!lastStatement) throw new Error("expected a recorded SQL statement");
   const { query, params } = lastStatement;
   const rows = (await sql.unsafe(`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`, params as never)) as {

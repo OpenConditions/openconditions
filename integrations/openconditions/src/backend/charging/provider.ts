@@ -19,10 +19,9 @@ const EXPAND = "components,latest,offers";
 /**
  * A `charging-sites` provider backed by the OpenConditions feature API:
  * canonical `charging_site` features with their charge points, connectors,
- * live statuses and tariffs. On-demand sources (OpenStreetMap, Open Charge
- * Map) are fetched by OpenConditions as the read asks for them, and their
- * records expire, so a searched site is opened from a fresh read of the box
- * around it.
+ * live statuses and tariffs.
+ * When stored records expire, a site's cluster can change. Reopen
+ * a searched site by reading the stored features around its last position.
  *
  * It fails closed on the live source list (`sources`), as the fuel and
  * parking providers do: until the first list arrives it serves no site, and
@@ -57,12 +56,13 @@ export function createChargingSiteProvider(
     id: PROVIDER_ID,
     async searchSites(bbox, q) {
       if (!sources.ready) return { sites: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
+      const { items, ...rest } = await reader.search(
         bbox,
-        excludedBy(sources, q?.excludedSourceIds),
+        sources,
+        q?.excludedSourceIds,
         capOf(q?.maxSites),
       );
-      return partArea ? { sites: items, partial: "area" } : { sites: items };
+      return { sites: items, ...rest };
     },
     async getSite(id, q) {
       if (!sources.ready) return null;

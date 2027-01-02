@@ -1,9 +1,18 @@
+import type { RecordClass } from "@openconditions/model";
+import { noneWithheld, recordMayTake } from "./source-exits.js";
+
 /**
- * Who a read is for. The public scope withholds every record of a restricted
- * source (see `conditions.source.restricted`); the operator scope, granted
- * to the instance's operator alone, withholds nothing.
+ * Who a read is for: anyone, or the instance's operator alone, whose
+ * application shows the data to its users. Either leaves out the sources
+ * withheld from it (`conditions.source.withheld`).
  */
 export type Scope = "public" | "operator";
+
+/** What a read of a source's own records is to that source. */
+export const readExit = (scope: Scope) => (scope === "operator" ? "read" : "share");
+
+/** What a read of a product sources were worked into is to each of them. */
+export const derivedExit = (scope: Scope) => (scope === "operator" ? "derive" : "share_derived");
 
 /** Filters every record collection takes, on a class table's promoted kernel columns. */
 export interface RecordFilters {
@@ -32,29 +41,31 @@ export function hasOnlySourceFilter(f: RecordFilters): boolean {
 }
 
 /**
- * The WHERE clauses `scope` adds over the table aliased `t`, which has a
- * `source_id`: none for the operator, and for the public no record of a
- * restricted source. A source the catalogue does not know (a peer's, the
- * crowd's) is not restricted.
+ * The WHERE clauses `scope` adds over the rows of `cls` aliased `t`, this
+ * instance's own or received ones: nothing of a source withheld from it. A
+ * source the catalogue does not know (a peer's, the crowd's) is not withheld.
+ * A situation, feature or offer can be worked out of its source's data
+ * (`origin`), and is then a product of it besides. So a reader names the class
+ * it reads, and has no say in which of the two rules applies.
  */
-export function scopeClauses(t: string, scope: Scope): string[] {
-  if (scope === "operator") return [];
+export function scopeClauses(cls: RecordClass, t: string, scope: Scope): string[] {
+  const exit = readExit(scope);
   return [
-    `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                  WHERE scope_source.id = ${t}.source_id AND scope_source.restricted)`,
+    cls === "observation" ? noneWithheld(`${t}.source_id`, exit, true) : recordMayTake(t, exit),
   ];
 }
 
 /**
- * The WHERE clauses of `f` over the table aliased `t`, binding values through
- * `p` (which returns the placeholder of a bound value).
+ * The WHERE clauses of `f` over the records of `cls` aliased `t`, binding
+ * values through `p` (which returns the placeholder of a bound value).
  */
 export function recordFilterClauses(
+  cls: Exclude<RecordClass, "observation">,
   t: string,
   f: RecordFilters,
   p: (value: unknown) => string,
 ): string[] {
-  const clauses = scopeClauses(t, f.scope);
+  const clauses = scopeClauses(cls, t, f.scope);
   if (f.bbox) clauses.push(inBox(`${t}.geom`, f.bbox, p));
   if (f.kinds?.length) clauses.push(`${t}.kind = ANY(${p([...f.kinds])}::text[])`);
   if (f.types?.length) clauses.push(`${t}.type = ANY(${p([...f.types])}::text[])`);

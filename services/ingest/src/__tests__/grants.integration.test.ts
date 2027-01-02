@@ -13,6 +13,7 @@ import {
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONTRIBUTIONS_GRANTS, FEDERATION_GRANTS, privileges } from "../ops/consumer-grants.js";
+import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 /**
  * Every migrate grants OpenMapX's tile, contributions and federation
@@ -22,13 +23,22 @@ import { CONTRIBUTIONS_GRANTS, FEDERATION_GRANTS, privileges } from "../ops/cons
  */
 
 const TILE_GRANTS = [
+  "column road_graph_state.generation SELECT",
+  "column road_graph_state.singleton SELECT",
+  "column road_graph_state.status SELECT",
   "function flow_osm_credit() EXECUTE",
   "function flow_public_licenses(licenses text[]) EXECUTE",
+  "function instance_is_held() EXECUTE",
   "function segment_flow(z integer, x integer, y integer, query_params json) EXECUTE",
+  "function segment_speeds_current() EXECUTE",
+  "function this_database(OUT oid bigint, OUT cluster bigint) EXECUTE",
   "schema conditions USAGE",
+  "table instance_identity SELECT",
+  "table instance_recovery SELECT",
   "table public_license_policy SELECT",
   "table road_segment SELECT",
   "table segment_speed SELECT",
+  "table segment_speed_publication SELECT",
   "table source SELECT",
 ].sort();
 
@@ -119,9 +129,10 @@ describe("roles created before the first migrate", () => {
     await ingest`
       INSERT INTO conditions.segment_speed
         (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier,
-         contributing, is_estimated, observed_at, updated_at, permission_licenses)
+         contributing, is_estimated, observed_at, permission_licenses)
       VALUES (0, 1, '500:f', 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false,
-        now(), now(), ARRAY['CC0-1.0'])`;
+        now(), ARRAY['CC0-1.0'])`;
+    await speedsOfNow(ingest);
     // As OpenMapX serves the tile: Martin's login may call only a function in
     // the schema tiles, which runs as the tile owner and calls segment_flow.
     // PostGIS stays in public here, as in the plain image.

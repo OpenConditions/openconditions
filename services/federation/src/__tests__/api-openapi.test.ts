@@ -4,9 +4,6 @@ import {
   FEDERATION_JSON,
   PEERS_WELL_KNOWN_PATH,
   RECORD_FILTER_KEYS,
-  type RecordFilter,
-  SubscriptionValidationError,
-  validateSubscriptionShape,
 } from "@openconditions/federation";
 import {
   fastifyUrl,
@@ -30,9 +27,6 @@ const ACTOR_CONFIG = {
   coverage: { iso3166: ["NL"] },
   license: "ODbL-1.0",
   trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
 };
 
 const ENABLED_ENV: Record<string, string> = {
@@ -75,7 +69,7 @@ describe("federation OpenAPI document", () => {
         ...new Set(FEDERATION_ROUTES.map((r) => `${r.method} ${fastifyUrl(r.path)}`)),
       ].sort();
       expect(registered).toEqual(documented);
-      expect(registered).toHaveLength(15);
+      expect(registered).toHaveLength(11);
     } finally {
       await app.close();
     }
@@ -93,7 +87,7 @@ describe("federation OpenAPI document", () => {
     expect(new Set(opIds).size).toBe(opIds.length);
   });
 
-  it("separates public discovery, optional-auth outbox and required RFC-9421/mTLS peer routes", () => {
+  it("separates what is public from the RFC-9421/mTLS peer routes", () => {
     const doc = openApiDocument();
 
     for (const path of [
@@ -101,27 +95,18 @@ describe("federation OpenAPI document", () => {
       "/status/journal",
       ACTOR_WELL_KNOWN_PATH,
       PEERS_WELL_KNOWN_PATH,
+      "/peer/outbox",
     ]) {
       expect(getOperation(doc, "GET", path).security, `GET ${path}`).toEqual([{}]);
     }
 
-    expect(getOperation(doc, "GET", "/peer/outbox").security).toEqual([
-      {},
-      { httpSignature: [] },
-      { httpSignature: [], peerMtls: [] },
-    ]);
-
     for (const [method, path] of [
-      ["GET", "/peer/backfill"],
-      ["POST", "/peer/inbox"],
-      ["POST", "/peer/subscriptions"],
-      ["GET", "/peer/subscriptions"],
-      ["GET", "/peer/subscriptions/{id}"],
-      ["PATCH", "/peer/subscriptions/{id}"],
-      ["DELETE", "/peer/subscriptions/{id}"],
-      ["GET", "/peer/stream"],
-      ["GET", "/peer/state"],
-      ["POST", "/peer/records"],
+      ["POST", "/peer/products"],
+      ["POST", "/peer/grants"],
+      ["POST", "/peer/checks"],
+      ["POST", "/peer/controls"],
+      ["POST", "/peer/current"],
+      ["POST", "/peer/events"],
     ] as const) {
       const op = getOperation(doc, method, path);
       expect(op.security, `${method} ${path}`).toEqual([
@@ -144,171 +129,30 @@ describe("federation OpenAPI document", () => {
     expect(outbox.responses["304"]).toBeDefined();
     expect(outbox.responses["429"]).toBeDefined();
 
-    const backfill = getOperation(doc, "GET", "/peer/backfill");
-    expect(backfill.parameters?.map((p) => p.name)).toEqual([
-      "after",
-      "limit",
-      ...RECORD_FILTER_KEYS,
-    ]);
-    expect(Object.keys(backfill.responses["200"]!.content!)).toEqual([FEDERATION_JSON]);
-
-    const stream = getOperation(doc, "GET", "/peer/stream");
-    expect(stream.parameters?.map((p) => `${p.in}:${p.name}`)).toEqual([
-      "query:subscriptionId",
-      "query:after",
-      "header:Last-Event-ID",
-    ]);
-    expect(stream.parameters?.filter((p) => p.required).map((p) => p.name)).toEqual([
-      "subscriptionId",
-    ]);
-    expect(Object.keys(stream.responses["200"]!.content!)).toEqual(["text/event-stream"]);
-
-    const state = getOperation(doc, "GET", "/peer/state");
-    expect(state.parameters?.map((p) => p.name)).toEqual([
-      "class",
-      "after",
-      "limit",
-      ...RECORD_FILTER_KEYS,
-    ]);
-    expect(state.parameters?.filter((p) => p.required).map((p) => p.name)).toEqual(["class"]);
-    expect(Object.keys(state.responses["200"]!.content!)).toEqual([FEDERATION_JSON]);
-
-    const records = getOperation(doc, "POST", "/peer/records");
-    expect(records.requestBody?.required).toBe(true);
-    expect(Object.keys(records.requestBody!.content)).toEqual([FEDERATION_JSON]);
-    expect(Object.keys(records.responses["200"]!.content!)).toEqual([FEDERATION_JSON]);
-
-    const inbox = getOperation(doc, "POST", "/peer/inbox");
-    expect(Object.keys(inbox.requestBody!.content)).toEqual([FEDERATION_JSON]);
-    expect(inbox.responses["503"]).toBeDefined();
-
-    const createSub = getOperation(doc, "POST", "/peer/subscriptions");
-    expect(createSub.responses["201"]).toBeDefined();
-    expect(createSub.responses["404"]).toBeDefined();
-    expect(createSub.responses["409"]).toBeDefined();
-    expect(createSub.responses["422"]).toBeDefined();
-
-    const deleteSub = getOperation(doc, "DELETE", "/peer/subscriptions/{id}");
-    expect(deleteSub.parameters?.map((p) => `${p.in}:${p.name}`)).toEqual(["path:id"]);
-    expect(deleteSub.responses["204"]).toBeDefined();
-    expect(deleteSub.responses["204"]!.content).toBeUndefined();
-  });
-
-  it("matches runtime subscription filter validation rules on maxAgeSec, non-empty arrays, bbox and observations", () => {
-    const doc = openApiDocument();
-    const createSub = getOperation(doc, "POST", "/peer/subscriptions");
-    const bodySchema = createSub.requestBody?.content[FEDERATION_JSON]?.schema as {
-      properties: {
-        filter: {
-          additionalProperties: boolean;
-          properties: Record<string, Record<string, unknown>>;
-          allOf: Array<Record<string, unknown>>;
-        };
-      };
-    };
-    const filterSchema = bodySchema.properties.filter;
-    const validatePull = (filter: RecordFilter) =>
-      validateSubscriptionShape({
-        filter,
-        deliveryMode: "pull",
-        inboxUrl: null,
-        priorityOnly: true,
+    // A page is a signed answer of the contract, and so is the refusal of a grant.
+    for (const [path, request, answer] of [
+      ["/peer/current", "CurrentRequest", "CurrentPage"],
+      ["/peer/events", "EventsRequest", "EventsPage"],
+      ["/peer/controls", "ControlsRequest", "ControlsPage"],
+    ] as const) {
+      const op = getOperation(doc, "POST", path);
+      expect(op.requestBody?.required, path).toBe(true);
+      expect(op.requestBody!.content[FEDERATION_JSON]?.schema, path).toEqual({
+        $ref: `#/components/schemas/${request}`,
       });
-
-    expect(filterSchema.additionalProperties).toBe(false);
-
-    // maxAgeSec: finite number strictly greater than 0 (rejects 0, accepts 0.5).
-    expect(filterSchema.properties["maxAgeSec"]).toMatchObject({
-      type: "number",
-      exclusiveMinimum: 0,
-    });
-    expect(filterSchema.properties["maxAgeSec"]?.["minimum"]).toBeUndefined();
-
-    expect(() => validatePull({ maxAgeSec: 0 })).toThrow(SubscriptionValidationError);
-    expect(() => validatePull({ maxAgeSec: 0.5 })).not.toThrow();
-
-    // All allow-list arrays require at least 1 item (and non-blank strings for open lists).
-    for (const field of ["classes", "kinds", "domains", "properties", "privacyClasses"] as const) {
-      expect(filterSchema.properties[field], `filter.${field}`).toMatchObject({
-        type: "array",
-        minItems: 1,
+      expect(op.responses["200"]!.content![FEDERATION_JSON], path).toEqual({
+        schema: { $ref: `#/components/schemas/${answer}` },
       });
-      expect(() => validatePull({ [field]: [] }), `empty ${field} rejected at runtime`).toThrow(
-        SubscriptionValidationError,
-      );
+      expect(op.responses["409"]!.content![FEDERATION_JSON], path).toEqual({
+        schema: { $ref: "#/components/schemas/GrantRefusal" },
+      });
+      expect(op.responses["429"], path).toBeDefined();
+      expect(doc.components.schemas, path).toHaveProperty(request);
+      expect(doc.components.schemas, path).toHaveProperty(answer);
     }
-
-    // Blank strings are rejected in open allow-lists.
-    expect(() => validatePull({ properties: ["   "] })).toThrow(SubscriptionValidationError);
-
-    // Observations require explicit `properties`.
-    expect(filterSchema.allOf[0]).toEqual({
-      anyOf: [
-        {
-          not: {
-            type: "object",
-            required: ["classes"],
-            properties: {
-              classes: {
-                type: "array",
-                contains: { const: "observation" },
-              },
-            },
-          },
-        },
-        {
-          required: ["properties"],
-        },
-      ],
-    });
-    expect(() => validatePull({ classes: ["observation"] })).toThrow(SubscriptionValidationError);
-    expect(() =>
-      validatePull({ classes: ["observation"], properties: ["traffic.flow"] }),
-    ).not.toThrow();
-
-    // bbox enforces WGS84 longitude [-180, 180] and latitude [-90, 90] bounds.
-    expect(filterSchema.properties["bbox"]).toMatchObject({
-      type: "array",
-      prefixItems: [
-        { type: "number", minimum: -180, maximum: 180 },
-        { type: "number", minimum: -90, maximum: 90 },
-        { type: "number", minimum: -180, maximum: 180 },
-        { type: "number", minimum: -90, maximum: 90 },
-      ],
-      items: false,
-      minItems: 4,
-      maxItems: 4,
-    });
-    expect(() => validatePull({ bbox: [-181, 0, 10, 10] })).toThrow(SubscriptionValidationError);
-    expect(() => validatePull({ bbox: [4, 51, 6, 53] })).not.toThrow();
-
-    // PATCH subscription schema carries conditional constraints matching runtime when
-    // deliveryMode is supplied alongside filter or inboxUrl.
-    const patchSub = getOperation(doc, "PATCH", "/peer/subscriptions/{id}");
-    const patchSchema = patchSub.requestBody?.content[FEDERATION_JSON]?.schema as {
-      allOf?: Array<Record<string, unknown>>;
-    };
-    expect(patchSchema.allOf).toHaveLength(2);
-
-    expect(() =>
-      validateSubscriptionShape({
-        filter: {},
-        deliveryMode: "sse",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
-    expect(() =>
-      validateSubscriptionShape({
-        filter: { maxAgeSec: 1 },
-        deliveryMode: "webhook",
-        inboxUrl: null,
-        priorityOnly: true,
-      }),
-    ).toThrow(SubscriptionValidationError);
   });
 
-  it("registers a strict subset when disabled and serves the documented 404s without SQL", async () => {
+  it("serves the documented 404 on every route when disabled, without SQL", async () => {
     const doc = openApiDocument();
     const rejectSql = vi.fn(() => {
       throw new Error("disabled federation attempted database access");
@@ -325,7 +169,7 @@ describe("federation OpenAPI document", () => {
       await app.ready();
       const disabled = [...new Set(registeredRoutes(app))];
       const documented = new Set(FEDERATION_ROUTES.map((r) => `${r.method} ${fastifyUrl(r.path)}`));
-      expect(disabled.length).toBeLessThan(documented.size);
+      expect(disabled).toHaveLength(documented.size);
       for (const route of disabled) {
         expect(documented.has(route), `disabled route ${route} missing from OpenAPI`).toBe(true);
       }
@@ -353,13 +197,11 @@ describe("federation OpenAPI document", () => {
     expect(rejectSql).not.toHaveBeenCalled();
   });
 
-  it("describes beyondWindow and conditional archive inclusion accurately on outbox and backfill", () => {
+  it("describes beyondWindow and conditional archive inclusion accurately on the outbox", () => {
     const doc = openApiDocument();
-    for (const path of ["/peer/outbox", "/peer/backfill"]) {
-      const op = getOperation(doc, "GET", path);
-      expect(op.summary, path).toContain("beyondWindow: true");
-      expect(op.summary, path).toContain("if a complete archive has been built");
-      expect(op.summary, path).not.toContain("redirect");
-    }
+    const { summary } = getOperation(doc, "GET", "/peer/outbox");
+    expect(summary).toContain("beyondWindow: true");
+    expect(summary).toContain("if a complete archive has been built");
+    expect(summary).not.toContain("redirect");
   });
 });

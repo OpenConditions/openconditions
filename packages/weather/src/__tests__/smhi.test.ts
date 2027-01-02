@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { parseSmhi, parseSmhiStatus, SMHI_PARAMETERS } from "../formats/smhi.js";
+import { parseSmhi, parseSmhiStatus } from "../formats/smhi.js";
+import { SMHI_PARAMETERS } from "../formats/smhi-parameters.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -165,6 +166,17 @@ describe("synthetic edge mutations of captured envelopes", () => {
       expect(parseSmhi(feed(), p, ctx).observations).toHaveLength(7);
     },
   );
+  test("takes an hour's file written shortly after the poll began, and none far ahead", () => {
+    const written = (ms: number) => {
+      const p = synthetic();
+      change(p, "status", (d) => {
+        (d as unknown as { updated: number }).updated = Date.parse(ctx.fetchedAt) + ms;
+      });
+      return () => parseSmhi(feed(), p, ctx).observations;
+    };
+    expect(written(20_000)()).toHaveLength(8);
+    expect(written(3_600_000)).toThrow("SMHI future source clock");
+  });
   test("inactive/additional membership excludes only that channel", () => {
     const p = synthetic();
     change(p, "sites", (d) => {

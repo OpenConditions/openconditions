@@ -1,13 +1,16 @@
 import {
+  accountForTable,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
   type RecordSkipReason,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+  setAside,
+} from "@openconditions/ingest-framework/importer";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointLocation, provenance, utcInstant, withObservationId } from "../records.js";
 import {
   dayNight,
@@ -83,7 +86,7 @@ function acquiredAt(day: string, time: string): Date | undefined {
 function qualityOf(
   classCell: string,
   percentCell: string,
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
 ): Record<string, unknown> | undefined {
   const code = /^[012]$/.test(classCell) ? CONFIDENCE_CLASSES[Number(classCell)] : undefined;
   if (classCell !== "" && code === undefined) recordSkipped(feed.id, "unknown_value");
@@ -109,7 +112,7 @@ function readRow(
   cells: readonly string[],
   index: ReadonlyMap<string, number>,
   version: string | undefined,
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft | RecordSkipReason {
   const cell = (name: string): string => cells[index.get(name) ?? -1]?.trim() ?? "";
@@ -183,30 +186,35 @@ function readRow(
  * never the poll, unless no granule does.
  */
 export function parseSlstrFrp(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
   const collect = pixelCollector(feed.id, out.observations);
   const bodies = payloads["fires"] ?? [];
+  // The host followed the listing to the granules; only that it is one counts here.
+  for (const body of payloads["granules"] ?? []) readList(body, "the granule listing", "features");
   let unreadable = 0;
   for (const body of bodies) {
-    const lines = body.toString("utf8").split(/\r?\n/);
+    const text = body.toString("utf8");
+    const lines = text.split(/\r?\n/);
     const header = readHeader(lines);
     if (header === undefined) {
       unreadable++;
+      setAside(feed.id, body);
       continue;
     }
     const version = metadata(lines.slice(0, header.at), "processing_baseline");
-    for (const line of lines.slice(header.at + 1)) {
-      if (line.trim() === "" || line.startsWith("#")) continue;
-      collect(readRow(line.split(","), header.index, version, feed, ctx.fetchedAt));
-    }
+    const rows = lines
+      .slice(header.at + 1)
+      .filter((line) => line.trim() !== "" && !line.startsWith("#"))
+      .map((line) => line.split(","));
+    accountForTable(body, text, header.index.size, rows);
+    for (const row of rows) collect(readRow(row, header.index, version, feed, ctx.fetchedAt));
   }
   if (bodies.length > 0 && unreadable === bodies.length) {
     throw new Error(`none of the ${bodies.length} granules is an SLSTR FRP file`);
   }
-  recordSkipped(feed.id, "malformed", unreadable);
   return out;
 }

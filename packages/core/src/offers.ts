@@ -1,9 +1,11 @@
-import { liveOfferClauses } from "./live-rows.js";
+import { liveClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
+import { pageOverBoth, receivedBoxPage, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
   type RecordFilters,
+  readExit,
   recordFilterClauses,
 } from "./record-filters.js";
 
@@ -29,24 +31,46 @@ export interface OfferPage {
 }
 
 /**
- * The live offers matching `q`, one keyset page ordered by id. Each page is
- * one statement, so a walk never returns an offer twice and never skips one
- * that exists throughout it.
+ * The live offers matching `q`, one keyset page: this instance's own ordered
+ * by id, then those received from peers. Use one snapshot for both
+ * parts of the page. A new request can see a different origin.
  */
 export async function listOffers(db: QueryRunner, q: OfferQuery): Promise<OfferPage> {
+  const page = await pageOverBoth(
+    q.cursor,
+    q.limit,
+    (cursor, limit) => offerPage(db, { ...q, cursor, limit }, false),
+    (cursor, limit) => offerPage(db, { ...q, cursor, limit }, true),
+  );
+  return { records: page.rows, next: page.next };
+}
+
+async function offerPage(
+  db: QueryRunner,
+  q: Omit<OfferQuery, "cursor"> & { cursor: string | undefined },
+  received: boolean,
+): Promise<{ rows: Rec[]; next: string | null }> {
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
-  const clauses = [...liveOfferClauses("o", "$1"), ...recordFilterClauses("o", q, p)];
+  const live = (received ? validityClauses : liveClauses)("offer", "o", "$1");
+  const { bbox, ...filters } = q;
+  const clauses = [...live, ...recordFilterClauses("offer", "o", received ? filters : q, p)];
   if (q.horizonDays !== undefined) {
     clauses.push(
       `(o.valid_from IS NULL OR o.valid_from <= $1::timestamptz + make_interval(days => ${p(q.horizonDays)}))`,
     );
   }
+  const relation = received ? receivedRelation.offer("$1", readExit(q.scope)) : "conditions.offer";
+  if (received && bbox) {
+    return receivedBoxPage(db, "offer", "o", { ...q, bbox, relation, clauses, params });
+  }
   if (q.cursor !== undefined) clauses.push(`o.id > ${p(q.cursor)}`);
   const order =
-    hasOnlySourceFilter(q) && q.horizonDays === undefined ? "o.source_id, o.id" : "o.id";
+    !received && hasOnlySourceFilter(q) && q.horizonDays === undefined
+      ? "o.source_id, o.id"
+      : "o.id";
   const rows = await db.execute<{ id: string; record: Rec }[]>(
-    `SELECT o.id, o.record FROM conditions.offer o
+    `SELECT o.id, o.record FROM ${relation} o
       WHERE ${clauses.join(" AND ")}
       ORDER BY ${order}
       LIMIT ${p(q.limit + 1)}`,
@@ -55,7 +79,7 @@ export async function listOffers(db: QueryRunner, q: OfferQuery): Promise<OfferP
   const page = rows.slice(0, q.limit);
   const last = page.at(-1);
   return {
-    records: page.map((r) => r.record),
+    rows: page.map((r) => r.record),
     next: rows.length > q.limit && last !== undefined ? last.id : null,
   };
 }

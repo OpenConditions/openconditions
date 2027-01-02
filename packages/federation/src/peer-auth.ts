@@ -45,8 +45,8 @@ export type PeerAuthResult =
       /**
        * The pinned peer whose key the signature named, when one was resolved
        * (e.g. a `replayed` nonce or a `bad-signature` under a pinned keyid). Lets
-       * the caller attribute a transport failure to a peer's HEALTH — never its
-       * event truth. Absent when the keyid matched no pin (`unknown-key`).
+       * the caller say in its log whose key was named, which proves nothing of
+       * the peer. Absent when the keyid matched no pin (`unknown-key`).
        */
       peerId?: string;
     };

@@ -52,7 +52,20 @@ export function parseSchemaVersion(
   return { key, major: Number(major), minor: Number(minor) };
 }
 
-function versionMap(advertised: readonly string[]): Map<string, { major: number; minor: number }> {
+type Versions = ReadonlyMap<string, { major: number; minor: number }>;
+
+/** Every record of a page is held against the same registry and the same list. */
+const read = new WeakMap<object, Versions>();
+const versionsOf = (from: object, advertised: () => readonly string[]): Versions => {
+  let versions = read.get(from);
+  if (versions === undefined) {
+    versions = versionMap(advertised());
+    read.set(from, versions);
+  }
+  return versions;
+};
+
+function versionMap(advertised: readonly string[]): Versions {
   const map = new Map<string, { major: number; minor: number }>();
   for (const value of advertised) {
     const parsed = parseSchemaVersion(value);
@@ -151,8 +164,8 @@ export function admitRecord(
   }
   const code = (cls === "observation" ? rec["property"] : rec["kind"]) as string;
   const key = `${cls}/${code}`;
-  const local = versionMap(schemaVersions(registry));
-  const peer = versionMap(peerVersions);
+  const local = versionsOf(registry, () => schemaVersions(registry));
+  const peer = versionsOf(peerVersions, () => peerVersions);
   if (local.get("kernel")?.major !== peer.get("kernel")?.major) {
     return { admitted: false, skipped: "the peer runs another kernel major" };
   }

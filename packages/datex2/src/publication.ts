@@ -54,6 +54,17 @@ function publication(element: XmlObject, version: 2 | 3, fallbackType = ""): Dat
 }
 
 /**
+ * A document's publications of one class. One that declares no class (the schema
+ * requires it, and some exports omit it) is read by its content, so it counts as
+ * any. Throws where there is none: that is another document, not an empty one.
+ */
+export function publicationsOfType(doc: XmlObject, type: string): DatexPublication[] {
+  const found = datexPublications(doc).filter((p) => p.type === type || p.type === "");
+  if (found.length === 0) throw new Error(`the DATEX II document holds no ${type}`);
+  return found;
+}
+
+/**
  * Every payload publication in a DATEX II document: v2
  * `d2LogicalModel/payloadPublication` (a generic publication resolved to its
  * extension), v3 `messageContainer/payload` and a v3 `payload` document root,

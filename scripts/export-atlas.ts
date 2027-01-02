@@ -19,15 +19,16 @@ import {
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { INGEST_DOMAINS } from "../services/ingest/src/domains.js";
+import { interpretWith } from "../services/ingest/src/importers/auxiliary.js";
+import { importers } from "../services/ingest/src/importers/installed.js";
 import { FEEDS_DIR, REPO_ROOT } from "./lib/catalog-paths.js";
 
 /**
  * The feed atlas: `atlas/<domain>.json`, the public commons snapshot of one
  * domain's catalogue. It is both
  *
- * - a remote bundle (`files`) an instance can pull with
- *   `OPENCONDITIONS_FEEDS_REMOTE_URL`: the domain's region files as written,
- *   `$schema` included, and the shared credential groups they use; and
+ * - the domain's region files as written (`files`), `$schema` included, with the
+ *   shared credential groups they use; and
  * - the resolved index (`feeds`): every feed as the loader hands it out, with
  *   each catalogue parent followed by all of its children (approved or
  *   discovered), named by their child ids.
@@ -70,7 +71,7 @@ export function buildAtlas(
   root: string,
 ): Atlas {
   const files = catalog.files.filter((file) => file.domain === domain.id);
-  const resolvers: CatalogResolver[] = domain.resolvers.map((resolver) => ({
+  const resolvers: CatalogResolver[] = (domain.resolvers ?? []).map((resolver) => ({
     ...resolver,
     snapshot: children.get(resolver.id) ?? resolver.snapshot,
   }));
@@ -137,14 +138,14 @@ export function resolverParent(
   return files.flatMap((file) => file.feeds).find((feed) => feed.catalog?.resolver === resolverId);
 }
 
-/** A resolver's children, live; undefined (with a warning) when the registry cannot be read. */
+/** A resolver's children, live and read by its importer; undefined (with a warning) when the registry cannot be read. */
 async function resolveLive(
   resolver: CatalogResolver,
   parent: FeedDefinition,
   fetchFn: FetchFn,
 ): Promise<ChildFeed[] | undefined> {
   try {
-    return await resolver.resolve(parent, fetchFn);
+    return await resolver.resolve(parent, fetchFn, interpretWith(importers()));
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
     console.warn(`[atlas] ${resolver.id}: live resolve failed (${why}); using vendored snapshot`);
@@ -167,7 +168,7 @@ async function main(): Promise<void> {
   const outputs: { file: string; content: unknown; label: string }[] = [];
   for (const domain of INGEST_DOMAINS) {
     const children = new Map<string, readonly ChildFeed[]>();
-    for (const resolver of domain.resolvers) {
+    for (const resolver of domain.resolvers ?? []) {
       // A resolver no feed names has no registry to read; its snapshot stands.
       const parent = resolverParent(catalog.files, resolver.id);
       const live = offline || !parent ? undefined : await resolveLive(resolver, parent, fetchFn);

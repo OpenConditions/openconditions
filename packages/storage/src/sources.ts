@@ -1,5 +1,16 @@
-import { type EffectiveRights, isPublicLicense, LICENSES } from "@openconditions/ingest-framework";
+import { withheldFrom } from "@openconditions/core";
+import {
+  type EffectiveRights,
+  isPublicLicense,
+  LICENSES,
+  type LicenseEvidence,
+  type PolicyTransition,
+  type RightsDeclaration,
+  transitionPolicy,
+} from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { advanceInstanceRevision, lockInstanceRevision } from "./instance-state.js";
+import { applySourcePolicies, readSourceStandings, sourcesWithMaterial } from "./source-policy.js";
 
 /** The catalogue fields of one loaded source that SQL joins read. */
 export interface SourceEntry {
@@ -24,12 +35,18 @@ export interface SourceEntry {
   licenseUrl?: string;
   attribution: string;
   rights?: EffectiveRights;
-  /** Withheld from the public scope (from the effective rights: see `isRestricted`). */
+  /** The statement the rights rest on; without one no grant of them counts. */
+  evidence?: LicenseEvidence | null;
+  /** Every definition that names the source; without them, the entry's own rights. */
+  declarations?: readonly RightsDeclaration[];
+  /** Withheld from the public scope as declared (see `isRestricted`); the policy decides what is. */
   restricted: boolean;
   /** How often the source is polled: its smallest data-endpoint cadence. */
   cadenceSec: number;
   freshnessWindowSec: number;
   rawRetention?: string;
+  /** False where the operator keeps no raw file of it, whatever its rights allow. */
+  keepsRawFiles?: false;
   extrasAllow?: readonly string[];
   extrasFederate?: boolean;
   laneNumbering?: string;
@@ -38,24 +55,92 @@ export interface SourceEntry {
   selectionState?: string;
 }
 
+/** The rights of an entry that states none: only its `restricted` flag withholds anything. */
+const UNSTATED: EffectiveRights = {
+  display: true,
+  redistribution: true,
+  derivedRedistribution: true,
+  commercialUse: true,
+  retention: true,
+  attributionRequired: null,
+  changeNotice: null,
+  shareAlike: false,
+};
+
+/**
+ * What the catalogue declares of a source. An entry a caller wrote itself may
+ * leave out the evidence or the rights: its `restricted` flag then says whether
+ * redistribution is established, where share-alike does not explain it.
+ */
+export function declarationsOf(entry: SourceEntry): readonly RightsDeclaration[] {
+  if (entry.declarations) return entry.declarations;
+  const stated = entry.rights ?? UNSTATED;
+  const notice = entry.notice ?? entry.terms?.notice;
+  return [
+    {
+      rights:
+        entry.restricted && !stated.shareAlike && stated.redistribution === true
+          ? { ...stated, redistribution: null }
+          : stated,
+      evidence: entry.evidence === undefined ? { url: "", reviewedAt: "" } : entry.evidence,
+      ...(notice === undefined ? {} : { notice }),
+    },
+  ];
+}
+
 /**
  * Makes `conditions.source` mirror the loaded catalogue: every given source is
  * inserted or refreshed and marked active, every other row is marked inactive
  * (kept, because records still name it). One transaction, so a reader never
  * sees a half-synced catalogue. The basis a source's fusions were refreshed
- * under (`fusion_restricted`, `fusion_tier`, `fusion_licenses`) is left alone: where it no
- * longer matches, `refreshOutdatedFusions` refreshes them. So is the flag the federation
- * outbox reflects (`federation_restricted`): `reconcileFederation` catches it up.
- * `restricted_since` is set when a source turns restricted, or is added so, kept
- * while it stays restricted, and cleared when it turns public. It is exact only because
- * this runs at boot before the scheduler starts, so no poll transaction straddles a flip.
+ * under (`fusion_withheld`, `fusion_tier`, `fusion_licenses`) is left alone: where it no
+ * longer matches, `refreshOutdatedFusions` refreshes them. So is the flag a source's
+ * publication reflects (`source_publication.withheld`): `reconcileFederation` catches it up.
+ * What each source's data may be used for follows `transitionPolicy`: a source
+ * with material keeps the stricter policy, whatever its definition says now,
+ * unless `restore` lifts what is held as the review of a retained use would.
  */
-export async function syncSources(sql: postgres.Sql, sources: readonly SourceEntry[]) {
-  await sql.begin((tx) => syncSourcesIn(tx, sources));
+export async function syncSources(
+  sql: postgres.Sql,
+  sources: readonly SourceEntry[],
+  { restore = false }: { restore?: boolean } = {},
+) {
+  await sql.begin(async (tx) => {
+    await lockInstanceRevision(tx);
+    const standings = await readSourceStandings(tx);
+    const material = await sourcesWithMaterial(tx, [...standings.keys()]);
+    const { withdrewExtras } = await syncSourcesIn(
+      tx,
+      sources,
+      new Map(
+        sources.map((entry) => [
+          entry.id,
+          transitionPolicy({
+            standing: standings.get(entry.id)?.policy,
+            declared: declarationsOf(entry),
+            history: material.has(entry.id),
+            restore,
+          }),
+        ]),
+      ),
+    );
+    if (withdrewExtras) await advanceInstanceRevision(tx, { restricts: true });
+  });
 }
 
-/** {@link syncSources} within the caller's transaction, with what it commits beside the catalogue. */
-export async function syncSourcesIn(tx: postgres.TransactionSql, sources: readonly SourceEntry[]) {
+/**
+ * {@link syncSources} within the caller's transaction, with what it commits
+ * beside the catalogue, under the policies the caller came to: one for every
+ * given source. The caller holds the instance revision and must advance its
+ * restrictive revision if this sync withdraws federated extras.
+ */
+export async function syncSourcesIn(
+  tx: postgres.TransactionSql,
+  sources: readonly SourceEntry[],
+  policies: ReadonlyMap<string, PolicyTransition>,
+) {
+  const undecided = sources.find((s) => !policies.has(s.id));
+  if (undecided) throw new Error(`no policy was decided for source ${undecided.id}`);
   const rows = sources.map((s) => ({
     id: s.id,
     active: s.active ?? true,
@@ -74,10 +159,12 @@ export async function syncSourcesIn(tx: postgres.TransactionSql, sources: readon
     credit_url: s.homepage ?? null,
     credit_notice: s.notice ?? s.terms?.notice ?? null,
     rights: s.rights ?? null,
-    restricted: s.restricted,
     cadence_sec: s.cadenceSec,
     freshness_window_sec: s.freshnessWindowSec,
-    raw_retention: s.rawRetention ?? null,
+    raw_retention:
+      s.keepsRawFiles === false && s.rawRetention !== "none"
+        ? "unarchived"
+        : (s.rawRetention ?? null),
     extras_allow: [...(s.extrasAllow ?? [])],
     extras_federate: s.extrasFederate ?? false,
     lane_numbering: s.laneNumbering ?? null,
@@ -93,17 +180,22 @@ export async function syncSourcesIn(tx: postgres.TransactionSql, sources: readon
   await tx`DELETE FROM conditions.public_license_policy WHERE NOT (license = ANY(${publicLicenses}::text[]))`;
   await tx`INSERT INTO conditions.public_license_policy(license)
     SELECT unnest(${publicLicenses}::text[]) ON CONFLICT DO NOTHING`;
+  // Read the old flag before replacing it. An extras-only withdrawal leaves
+  // the source's copy permission intact.
+  const withdrawals = await tx<{ id: string }[]>`
+    SELECT id FROM conditions.source
+     WHERE extras_federate AND id = ANY(${rows.filter((r) => !r.extras_federate).map((r) => r.id)}::text[])`;
   if (rows.length > 0) {
     await tx`
       INSERT INTO conditions.source (
         id, domain, format, product, access_mode, tier, country, subdivision, operator,
-        license, license_url, attribution, rights, restricted, restricted_since, cadence_sec,
+        license, license_url, attribution, rights, cadence_sec,
         freshness_window_sec, raw_retention, extras_allow, extras_federate, lane_numbering,
         parent_source_id, policy_ids, selection_state, credit_name, credit_url, credit_notice, active, updated_at
       )
       SELECT r.id, r.domain, r.format, r.product, r.access_mode, r.tier, r.country,
         r.subdivision, r.operator, r.license, r.license_url, r.attribution, r.rights,
-        r.restricted, CASE WHEN r.restricted THEN now() END, r.cadence_sec, r.freshness_window_sec, r.raw_retention,
+        r.cadence_sec, r.freshness_window_sec, r.raw_retention,
         ARRAY(SELECT jsonb_array_elements_text(r.extras_allow)), r.extras_federate,
         r.lane_numbering, r.parent_source_id,
         CASE WHEN r.policy_ids IS NULL THEN NULL
@@ -112,7 +204,7 @@ export async function syncSourcesIn(tx: postgres.TransactionSql, sources: readon
       FROM jsonb_to_recordset(${tx.json(rows as never)}) AS r(
         id text, domain text, format text, product text, access_mode text, tier text,
         country text, subdivision text, operator text, license text, license_url text,
-        attribution text, rights jsonb, restricted boolean, cadence_sec int, freshness_window_sec int,
+        attribution text, rights jsonb, cadence_sec int, freshness_window_sec int,
         raw_retention text, extras_allow jsonb, extras_federate boolean, lane_numbering text,
         parent_source_id text, policy_ids jsonb, selection_state text, credit_name text, credit_url text, credit_notice text, active boolean
       )
@@ -122,10 +214,6 @@ export async function syncSourcesIn(tx: postgres.TransactionSql, sources: readon
         subdivision = excluded.subdivision, operator = excluded.operator,
         license = excluded.license, license_url = excluded.license_url,
         attribution = excluded.attribution, rights = excluded.rights,
-        restricted = excluded.restricted,
-        restricted_since = CASE WHEN NOT excluded.restricted THEN NULL
-                                WHEN source.restricted THEN source.restricted_since
-                                ELSE now() END,
         cadence_sec = excluded.cadence_sec,
         freshness_window_sec = excluded.freshness_window_sec,
         raw_retention = excluded.raw_retention, extras_allow = excluded.extras_allow,
@@ -137,4 +225,14 @@ export async function syncSourcesIn(tx: postgres.TransactionSql, sources: readon
   await tx`
     UPDATE conditions.source SET active = false, updated_at = now()
     WHERE active AND NOT (id = ANY(${rows.map((r) => r.id)}::text[]))`;
+  // A new row grants nothing yet, so it counts as withheld since now, not since never.
+  await tx`
+    UPDATE conditions.source s SET copy_withheld_since = now()
+     WHERE copy_withheld_since IS NULL AND ${tx.unsafe(withheldFrom("s", "copy"))}`;
+  await applySourcePolicies(
+    tx,
+    policies,
+    withdrawals.map(({ id }) => id),
+  );
+  return { withdrewExtras: withdrawals.length > 0 };
 }

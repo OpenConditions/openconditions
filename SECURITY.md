@@ -71,9 +71,8 @@ If you self-host the OpenConditions ingest service, a few recommendations:
 - The public emitter feeds are rate-limited (`RATE_LIMIT_MAX` /
   `RATE_LIMIT_WINDOW_MS`), and `/stream` refuses connections past
   `STREAM_MAX_CONNECTIONS` (default 100); tune them for your traffic. `TRUST_PROXY_CIDRS`
-  controls which immediate reverse-proxy address ranges may supply the client
-  IP. The default accepts local and container networks and only one proxy hop;
-  use explicit CIDRs if your proxy is elsewhere. Behind a CDN or a second proxy, name
+  names the reverse proxies that may supply the client IP. By default no one may,
+  and all clients behind a proxy share one limit. Behind a CDN or a second proxy, name
   the outer proxies in `TRUST_PROXY_CHAIN_CIDRS`; see
   [running behind reverse proxies](docs/reverse-proxies.md).
 - Terminate TLS at your reverse proxy.

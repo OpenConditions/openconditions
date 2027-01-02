@@ -2,6 +2,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { relinkFeatures } from "../canonical-view.js";
+import { publishSources } from "../publication.js";
 import { writeSnapshot } from "../write-records.js";
 import { FETCHED_AT } from "./drafts.js";
 import { registry } from "./facility-fixtures.js";
@@ -63,8 +64,9 @@ afterAll(async () => {
 
 /** Relinks the sites in one transaction; resolves with its lock_timeout afterwards. */
 const relink = () =>
-  traced.begin(async (tx) => {
-    await relinkFeatures(tx, registry, {
+  publishSources(traced, ["reg"], async (publication) => {
+    const { tx } = publication;
+    await relinkFeatures(publication, registry, {
       featureIds: ids,
       instanceId: "local",
       now: new Date().toISOString(),

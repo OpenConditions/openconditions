@@ -17,14 +17,13 @@ export const jmaBudget = conditionsSchema.table(
   ],
 );
 
-/** Durable bodies avoid repeated file downloads even when later publication rolls back. */
+/**
+ * Durable bodies avoid repeated file downloads even when later publication
+ * rolls back. Every JMA source reads them; `source_id` is the one a body was
+ * last kept for, whose rights decide how long.
+ */
 export const jmaDownload = conditionsSchema.table("jma_download", {
   url: text("url").primaryKey(),
-  value: jsonb("value").notNull(),
-});
-
-/** Lifecycle clocks, area tombstones and poll cursors share the canonical publication transaction. */
-export const jmaState = conditionsSchema.table("jma_state", {
-  source: text("source").primaryKey(),
+  sourceId: text("source_id").notNull(),
   value: jsonb("value").notNull(),
 });

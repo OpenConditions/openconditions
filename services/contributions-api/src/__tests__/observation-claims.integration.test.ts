@@ -15,6 +15,7 @@ import {
   writeSnapshot,
 } from "@openconditions/storage";
 import {
+  acceptSource,
   createTestDatabase,
   TEST_SECRETS_KEY,
   type TestDatabase,
@@ -52,7 +53,7 @@ type Rec = Record<string, unknown>;
  * fuel prices (MINETUR, CC BY 4.0), written as a feed would, then reported on
  * by signed claims through `POST /contrib/reports`.
  */
-const GRANT_SECRET_VALUE = "observation-claims-test-secret";
+const GRANT_SECRET_VALUE = "observation-claims-test-secret-of-32-characters-and-more";
 const GRANT_SECRET = new TextEncoder().encode(GRANT_SECRET_VALUE);
 const ENV = {
   OPENCONDITIONS_GRANT_SECRET: GRANT_SECRET_VALUE,
@@ -334,9 +335,7 @@ describe("a charge point two sources describe", () => {
       (s) => ((s as Rec)["subject"] as Rec)["componentKey"] === charging,
     )! as Rec;
     expect(await fused()).toEqual([feedStatus["id"]]);
-    await sql`
-      INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', '2026-10-01T05:00:00Z', 900)`;
+    await acceptSource(sql, "de-bw-mobidata-charging", "2026-10-01T05:00:00Z");
     const { key, grant } = await reporter();
     const res = await post(
       await signReport(
@@ -616,13 +615,10 @@ describe("a charge point the operator reports out of order", () => {
   }, 60_000);
 
   it("does not resolve a driver against a feed that stopped polling hours ago", async () => {
-    const [status] = await sql<{ last_success_at: Date | null }[]>`
+    const [status] = await sql<{ last_success_at: Date }[]>`
       SELECT last_success_at FROM conditions.source_status
        WHERE source = 'de-bw-mobidata-charging'`;
-    await sql`
-      INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', '2026-09-22T10:00:00Z', 900)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at`;
+    await acceptSource(sql, "de-bw-mobidata-charging", "2026-09-22T10:00:00Z");
     try {
       clock.now = "2026-09-22T12:51:00.000Z";
       const { key, grant } = await reporter();
@@ -641,9 +637,9 @@ describe("a charge point the operator reports out of order", () => {
     } finally {
       if (status === undefined) {
         await sql`DELETE FROM conditions.source_status WHERE source = 'de-bw-mobidata-charging'`;
+        await sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'de-bw-mobidata-charging'`;
       } else {
-        await sql`UPDATE conditions.source_status SET last_success_at = ${status.last_success_at}
-          WHERE source = 'de-bw-mobidata-charging'`;
+        await acceptSource(sql, "de-bw-mobidata-charging", status.last_success_at);
       }
     }
   }, 60_000);
@@ -1034,59 +1030,13 @@ describe("a crowd reading never takes a restricted source's location", () => {
   }, 60_000);
 });
 
-describe("crowd readings and the federation", () => {
-  it("journals a changed feed reading but never a crowd reading of the same property", async () => {
-    clock.now = "2026-10-02T08:30:00.000Z";
-    await sql`
-      INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, filter, created_at, updated_at)
-      VALUES ('sub-status', 'peer-status', 'pull',
-        ${sql.json({ classes: ["observation"], properties: ["charging.evse_status"] })}, now(), now())`;
-    try {
-      const { id: _old, ...status } = live.statuses[0]! as Rec;
-      const result = status["result"] as Rec;
-      const draft = {
-        ...status,
-        result: { ...result, value: result["value"] === "occupied" ? "available" : "occupied" },
-        phenomenonTime: { instant: clock.now },
-        freshness: { fetchedAt: clock.now },
-      };
-      const feedId = observationId("de-bw-mobidata-charging", draft as never);
-      const written = await writeSnapshot(
-        sql,
-        "de-bw-mobidata-charging",
-        { observations: [{ ...draft, id: feedId }] },
-        { registry, instanceId: INSTANCE, now: clock.now, complete: false },
-      );
-      expect(written.rejected).toEqual([]);
-      const journal = () => sql`
-        SELECT record_id, snapshot #>> '{provenance,sourceId}' AS source
-          FROM conditions.federation_outbox
-         WHERE record_class = 'observation' AND property = 'charging.evse_status'`;
-      const expected = [{ record_id: feedId, source: "de-bw-mobidata-charging" }];
-      expect(await journal()).toEqual(expected);
-
-      const { key, grant } = await reporter();
-      const { featureId, componentKey } = status["subject"] as Rec;
-      const report = await signReport(
-        registry,
-        claimOf({ subject: { featureId, componentKey } }),
-        key,
-      );
-      const res = await post(report, grant);
-      expect(res.statusCode, res.body).toBe(200);
-      const id = res.json().record.id as string;
-      expect((await crowdRow(id))?.record).toMatchObject({
-        property: "charging.evse_status",
-        provenance: { sourceId: "crowd", reporter: { keyId: key.keyId } },
-      });
-      expect(await journal()).toEqual(expected);
-    } finally {
-      await sql`DELETE FROM conditions.federation_subscription WHERE id = 'sub-status'`;
-    }
-  }, 60_000);
-});
-
 describe("a deleted reporter's key", () => {
+  /** The feeds count as polling, so the sweep ends none of their records. */
+  const feedsPolled = async () => {
+    for (const feed of ["de-bw-mobidata-charging", "es-minetur-fuel"])
+      await acceptSource(sql, feed, clock.now);
+  };
+
   const liveSubject = { featureId: live.feature["id"] as string, componentKey: "262397002" };
   const registerSubject = {
     featureId: register.feature["id"] as string,
@@ -1096,13 +1046,6 @@ describe("a deleted reporter's key", () => {
 
   beforeAll(async () => {
     clock.now = "2026-10-02T09:00:00.000Z";
-    // A peer subscribed to every class, so crowd situations are journalled.
-    await sql`INSERT INTO conditions.federation_subscription (id, peer_id, created_at, updated_at)
-      VALUES ('strip-sub', 'peer.example.net', now(), now())`;
-  });
-
-  afterAll(async () => {
-    await sql`DELETE FROM conditions.federation_subscription WHERE id = 'strip-sub'`;
   });
 
   /** A crowd reading of `subject` and a crowd situation, both by `key`. */
@@ -1174,7 +1117,8 @@ describe("a deleted reporter's key", () => {
     landed: { reading: string; situation: string },
     erase: () => Promise<void>,
   ) {
-    const everywhere = { readings: 1, situations: 1, revisions: 1, journal: 1 };
+    // The journal was never told who reported.
+    const everywhere = { readings: 1, situations: 1, revisions: 1, journal: 0 };
     for (const [table, n] of Object.entries(await rowsNaming(gone.keyId))) {
       expect(n, table).toBeGreaterThanOrEqual(everywhere[table as keyof typeof everywhere]);
     }
@@ -1220,17 +1164,13 @@ describe("a deleted reporter's key", () => {
     await sql`UPDATE conditions.reporter
       SET last_active_at = '2025-09-01T00:00:00Z', entitlement_expires_at = '2025-09-02T00:00:00Z'
       WHERE key_id = ${gone.key.keyId}`;
-    // The feeds count as polling, so the sweep ends none of their records.
-    await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', ${clock.now}, 900), ('es-minetur-fuel', ${clock.now}, 900)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at`;
+    await feedsPolled();
 
     await expectStripped(gone.key, kept.key, landed, async () => {
       const counts = await sweepRecords(sql, {
         registry,
         instanceId: INSTANCE,
         now: clock.now,
-        maxAgeSec: 3600,
         historyDays: 7,
       });
       expect(counts).toMatchObject({ reporters: 1, busy: 0 });
@@ -1259,11 +1199,11 @@ describe("a deleted reporter's key", () => {
         (id, subject_class, subject_id, claim_type, key_id, reason, signature, created_at)
       VALUES ('legacy-flag', 'observation', ${oldId}, 'flag', ${key.keyId}, 'spam', 'sig', ${clock.now})`;
     const sweep = async () => {
+      await feedsPolled();
       const counts = await sweepRecords(sql, {
         registry,
         instanceId: INSTANCE,
         now: clock.now,
-        maxAgeSec: 365 * 86400,
         historyDays: 7,
       });
       expect(counts.busy).toBe(0);

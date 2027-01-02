@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
+import type { CamerasCatalogFeed } from "@openconditions/cameras";
+import { camerasReaders } from "@openconditions/cameras/test/readers";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -16,6 +17,7 @@ import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { cameraContext, canonicalOf, north } from "./helpers/canonical.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 /**
  * Cameras linked across sources in the canonical view: a Digitraffic weather
@@ -78,7 +80,7 @@ beforeAll(async () => {
   });
   await syncSources(sql, [{ ...digitraffic }, { ...osm }, { ...windy }]);
 
-  const stations = camerasDomain.formats["digitraffic"]!.parse(
+  const stations = camerasReaders["digitraffic"]!.parse(
     digitraffic,
     {
       sites: [fixture("fi-digitraffic-stations.json")],
@@ -102,7 +104,7 @@ beforeAll(async () => {
   const at = (station["location"] as { geometry: { coordinates: number[] } }).geometry.coordinates;
   // Two webcams of one mapper's making 5 m apart, far from any station.
   const elsewhere: [number, number] = [25.5, 62.0];
-  const mapped = camerasDomain.formats["overpass"]!.parse(
+  const mapped = camerasReaders["overpass"]!.parse(
     osm,
     {
       main: [
@@ -135,7 +137,7 @@ beforeAll(async () => {
   const [lon, lat] = north(loviisaAt, 6);
   webcam!["categories"] = [];
   webcam!["location"] = { ...(webcam!["location"] as Rec), longitude: lon, latitude: lat };
-  const webcams = camerasDomain.formats["windy"]!.parse(
+  const webcams = camerasReaders["windy"]!.parse(
     windy,
     { main: [Buffer.from(JSON.stringify({ ...page, webcams: [webcam] }))] },
     ctx(540),
@@ -150,9 +152,7 @@ beforeAll(async () => {
 
   // Every feed polled successfully just now.
   for (const source of [digitraffic.id, osm.id, windy.id]) {
-    await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES (${source}, ${NOW}, 1800)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at`;
+    await succeededAt(sql, source, NOW, { freshnessWindowSec: 1800 });
   }
 
   app = Fastify();

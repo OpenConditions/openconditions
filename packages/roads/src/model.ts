@@ -7,6 +7,7 @@ import type {
   MultiLineStringGeometry,
   Severity,
 } from "@openconditions/core";
+import type { FieldRef } from "@openconditions/ingest-framework/importer";
 import type {
   DirectionRef,
   Effect,
@@ -51,6 +52,11 @@ export interface GeoJsonMapping {
    * matched case-insensitively; an unmapped value takes `defaultType`.
    */
   typeMap?: Record<string, RoadEventType | `${string}.${string}`>;
+  /**
+   * properties key read for the type where `typeMap` does not name the value of
+   * `typeField`: the broader class beside a finer one that may say "Other".
+   */
+  typeFallbackField?: string;
   /** type to use when the feed has no per-feature type (e.g. a closures-only feed). */
   defaultType?: RoadEventType;
   /** properties key for the human headline/title. */
@@ -74,14 +80,28 @@ export interface GeoJsonMapping {
    * its severity, where `severityMap` holds no entry for it.
    */
   severityPatterns?: { match: string; severity: Severity }[];
-  /** properties key for the road name/ref. */
-  roadField?: string;
   /**
-   * properties key for the direction the record applies in, read as text:
-   * `both` (`beidseitig`, `in beiden Richtungen`), a compass point, a
-   * destination.
+   * What a record says when its road is closed to all traffic, in the clauses of
+   * `filter`: one that satisfies every clause closes the road. Only values the
+   * publisher means by a full closure belong here. A closure of a lane, a side or
+   * one direction, one of several stages, or a code that also covers footways
+   * leaves the road open to somebody. A record typed `road_closure` that states
+   * one of the fields and does not satisfy the clauses closes a part of its road.
    */
-  directionField?: string;
+  closed?: GeoJsonRecordFilter[];
+  /** Where the road name/ref is: a key, or the part of a text a pattern finds. */
+  roadField?: FieldRef;
+  /**
+   * Where the direction the record applies in is, read as text: `both`
+   * (`beidseitig`, `in beiden Richtungen`), a compass point, a destination.
+   */
+  directionField?: FieldRef;
+  /**
+   * Where the record names the slip road it is on: a text beginning with `off`
+   * or `exit`, or with `on` or `entry`. What it closes is that slip road, and the
+   * road it leaves or joins stays open.
+   */
+  rampField?: FieldRef;
   /**
    * properties keys for the carriageway's lanes and how many of them are
    * closed. A road closure keeps its closure effect and reads no lanes.
@@ -165,7 +185,7 @@ interface GeoJsonFollowUp {
   prefixes: string[];
 }
 
-/** One clause of {@link GeoJsonMapping.filter}. */
+/** One clause of {@link GeoJsonMapping.filter} or {@link GeoJsonMapping.closed}. */
 export interface GeoJsonRecordFilter {
   field: string;
   include?: string[];
@@ -238,6 +258,8 @@ export interface RoadRef {
   carriageway?: "exit" | "entry" | "connector";
   milepostFrom?: number;
   milepostTo?: number;
+  /** Where on the road it starts, in kilometres of the road's own reference. */
+  kmFrom?: number;
 }
 
 /**
@@ -307,11 +329,6 @@ export interface SituationHints {
   sourceUpdatedAt?: string;
   /** False when the parser synthesised `headline` because the source has none. */
   headlineFromSource?: false;
-  /**
-   * Set on a situation OpenConditions derived from a measurement rather than
-   * read from the source: the local id of the measurement site it came from.
-   */
-  derivedFromSite?: string;
   /** The headline in every language the source wrote it in, its primary first. */
   headline?: Text;
   /** The description in every language the source wrote it in. */
@@ -325,6 +342,12 @@ export interface SituationHints {
    * `planned`, `suspended`, or `unknown` for a status it does not establish).
    */
   validityStatus?: Validity["status"];
+  /**
+   * `validTo` is when the publisher plans to be done. Works outlast their plans,
+   * and one that is over leaves the list: of a record still listed once that time
+   * is past, it is an estimate and ends nothing.
+   */
+  endPlanned?: true;
   /** Whether the source confirmed that the record started (ended) when it says, rather than estimated it. */
   startVerified?: boolean;
   endVerified?: boolean;
@@ -357,7 +380,7 @@ export interface SituationHints {
   /** Who or what supplied the record's information to its publisher (DATEX `source`). */
   informationSource?: InformationSource;
   /** What a closure the record declares closes, when it is narrower than the road. */
-  closureScope?: "carriageway" | "bridge" | "tunnel" | "rest_area" | "facility";
+  closureScope?: "carriageway" | "ramp" | "bridge" | "tunnel" | "rest_area" | "facility";
   /**
    * The end the source planned and the record has overrun (DATEX
    * `overrunning`): an estimate, no longer a bound.
@@ -498,18 +521,6 @@ export interface RoadEvent {
     | "unknown";
   /** WZDx: whether the first and last positions of the geometry were measured by GPS. */
   positionVerified?: { start?: boolean; end?: boolean };
-  /**
-   * Provenance of the freeFlowKph baseline behind a derived congestion event
-   * (copied from the flow by derivedCongestionEvent): "native" for a feed-carried
-   * free-flow reference, "derived" for a history-derived DB baseline, or
-   * "osm_maxspeed" for the coarse speed-limit proxy. Records where the baseline
-   * came from, independent of how the flow's los was resolved (a los read from a
-   * trafficStatus can still rest on a native feed baseline). Unset only when no
-   * baseline (inline or DB-resolved) was applied at all — that absence is
-   * meaningful: "no free-flow reference behind this event", distinct from
-   * severitySource:"derived".
-   */
-  freeFlowSource?: BaselineMethod;
   /** WZDx work-zone kind. */
   workZoneType?: "static" | "moving" | "area";
   /**
@@ -578,9 +589,6 @@ export interface RoadEvent {
     viaRoadMatch?: boolean;
   };
 }
-
-/** Provenance of a free-flow baseline behind a derived congestion situation. */
-export type BaselineMethod = "native" | "derived" | "osm_maxspeed";
 
 /**
  * A RoadEvent that carries an OpenLR reference but whose geometry has not yet

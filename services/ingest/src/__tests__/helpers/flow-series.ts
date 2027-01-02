@@ -9,6 +9,7 @@ import {
   retentionClasses,
   writeSnapshot,
 } from "@openconditions/storage";
+import { storedPolicy } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { historyRegistry } from "./history-registry.js";
 
@@ -32,9 +33,9 @@ export async function seedFlowSource(
 ): Promise<void> {
   await sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
-      operator, license, attribution, cadence_sec, freshness_window_sec)
+      operator, license, attribution, cadence_sec, freshness_window_sec, effective_policy)
     VALUES (${id}, ${domain}, 'datex2-measured', 'flow', 'bulk', 'authoritative', 'NL', 'test',
-      'CC0-1.0', 'Test', 60, 300)
+      'CC0-1.0', 'Test', 60, 300, ${sql.json(storedPolicy())})
     ON CONFLICT (id) DO NOTHING`;
 }
 
@@ -84,7 +85,7 @@ export function draft(source: string, r: SiteReading, property: string, result: 
     provenance: {
       origin: "feed",
       sourceId: source,
-      sourceFormat: "datex2",
+      sourceFormat: "datex2-measured",
       accessMode: "bulk",
       recordId: r.site,
       attribution: r.attribution ?? { provider: "Test", license: "CC0-1.0" },
@@ -144,11 +145,7 @@ export async function writeSiteReadings(
   source: string,
   readings: readonly SiteReading[],
   now: string,
-  {
-    catalogued = true,
-    domain,
-    captureEvidence,
-  }: { catalogued?: boolean; domain?: string; captureEvidence?: "acquired" } = {},
+  { catalogued = true, domain }: { catalogued?: boolean; domain?: string } = {},
 ): Promise<void> {
   if (catalogued) await seedFlowSource(sql, source, domain);
   await ensureObservationPartitions(sql, {
@@ -172,7 +169,6 @@ export async function writeSiteReadings(
       instanceId: "test.local",
       now,
       complete: { situation: true },
-      ...(captureEvidence ? { captureEvidence } : {}),
     },
   );
   if (summary.rejected.length > 0) {
@@ -206,7 +202,7 @@ export async function writeSiteFeature(
     provenance: {
       origin: "feed",
       sourceId: source,
-      sourceFormat: "datex2",
+      sourceFormat: "datex2-measured",
       accessMode: "bulk",
       recordId: site,
       attribution: { provider: "Test", license: "CC0-1.0" },
@@ -246,18 +242,18 @@ export async function seedHourly(
   // Simulated samples are explicitly attributed to the acquisition held when this
   // test fixture writes them; this is not production/history reconstruction.
   const [acquired] =
-    await sql`SELECT contributor_receipt_id FROM conditions.observation_latest WHERE series_id=${seriesId}`;
+    await sql`SELECT contributor_receipt_id,md5((template->'location')::text) AS location_hash FROM conditions.observation_latest WHERE series_id=${seriesId}`;
   const receiptIds = acquired?.contributor_receipt_id ? [acquired.contributor_receipt_id] : null;
   const total = counts.reduce((a, b) => a + b, 0);
   const mean = bins.reduce((a, b, i) => a + (b * 2 + 1) * counts[i]!, 0) / Math.max(1, total);
   await sql`
     INSERT INTO conditions.observation_rollup_hourly
-      (series_id, hour_utc, sample_count, bins, counts, min, max, mean, contributor_receipt_ids, lineage_complete)
+      (series_id, hour_utc, sample_count, bins, counts, min, max, mean, contributor_receipt_ids, lineage_complete,location_hash)
     VALUES (${seriesId}, ${hour instanceof Date ? hour.toISOString() : hour}, ${total},
       ${bins as number[]}::smallint[], ${counts as number[]}::int[],
-      ${Math.min(...bins) * 2}, ${Math.max(...bins) * 2 + 2}, ${mean}, ${receiptIds}::text[], ${receiptIds !== null})
+      ${Math.min(...bins) * 2}, ${Math.max(...bins) * 2 + 2}, ${mean}, ${receiptIds}::text[], ${receiptIds !== null},${acquired?.location_hash ?? null})
     ON CONFLICT (series_id, hour_utc) DO UPDATE SET
-      sample_count = excluded.sample_count, bins = excluded.bins, counts = excluded.counts,
+      location_hash=excluded.location_hash,sample_count = excluded.sample_count, bins = excluded.bins, counts = excluded.counts,
       contributor_receipt_ids=excluded.contributor_receipt_ids,lineage_complete=excluded.lineage_complete`;
 }
 
@@ -311,4 +307,13 @@ export async function bindSite(
       FROM conditions.observation_latest WHERE subject_key=${subject} AND component_key IS NULL LIMIT 1),
       0,${at},${from},${to})
     ON CONFLICT (subject_key,segment_id) DO NOTHING`;
+}
+
+/** A completed spine build for the suite's configured regions. */
+export async function seedProfileGraph(sql: postgres.Sql, generation = "test-graph") {
+  await sql`INSERT INTO conditions.road_graph_state
+    (generation, status, regions, highway_classes, pbf_provenance, imported_at, activated_at)
+    VALUES (${generation},'ready',${process.env["SEGMENT_REGIONS"] ?? "[]"}::text::jsonb,'["motorway"]','[]',now(),now())
+    ON CONFLICT (singleton) DO UPDATE SET generation=excluded.generation, status='ready',
+      regions=excluded.regions, profile_generation=NULL`;
 }

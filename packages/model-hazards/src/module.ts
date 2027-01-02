@@ -25,6 +25,7 @@ import {
   METEOALARM_CLASSES,
   NWS_CLASSES,
   SAME_CLASSES,
+  SMN_CLASSES,
   VTEC_CLASSES,
 } from "./crosswalk/cap-events.js";
 import { GTFS_RT_HAZARD_CAUSES, ROAD511_HAZARD_TYPES } from "./crosswalk/emitters.js";
@@ -89,6 +90,7 @@ export const hazardsModule: RegistryModule = {
         METEOALARM_CLASSES,
         NWS_CLASSES,
         SAME_CLASSES,
+        SMN_CLASSES,
       ].map((table) => ({ target: "cap" as const, table })),
       [
         { target: "road511", table: ROAD511_HAZARD_TYPES },

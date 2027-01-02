@@ -1,10 +1,13 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { type DirectionRef, zonedWallClockToInstant } from "@openconditions/model";
 import type { FuelGrade } from "../grades.js";
 import { type Interval, interval, osmOpeningHours } from "../hours.js";
@@ -14,6 +17,7 @@ import {
   type ProductInput,
   priceDraft,
   stationDraft,
+  stationFeatureId,
   stationPosition,
   utcInstant,
 } from "../station.js";
@@ -355,7 +359,7 @@ export function parseMinetur(
 ): ParseOutput {
   const out = emptyParseOutput();
   for (const payload of payloads["main"] ?? []) {
-    const file = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as {
+    const file = jsonOf(payload, "the price list") as {
       Fecha?: unknown;
       ListaEESSPrecio?: unknown;
       ResultadoConsulta?: unknown;
@@ -365,6 +369,7 @@ export function parseMinetur(
         `MINETUR: no station list (ResultadoConsulta ${String(file.ResultadoConsulta)})`,
       );
     }
+    accountFor(payload);
     const at = publicationTime(file.Fecha);
     for (const station of file.ListaEESSPrecio as Station[]) {
       const stationId = isObject(station) ? text(station["IDEESS"]) : undefined;
@@ -377,7 +382,7 @@ export function parseMinetur(
         coordinate(station["Latitud"]),
       );
       if ("skip" in position) {
-        recordSkipped(feed.id, position.skip);
+        recordUnread(feed.id, position.skip, stationFeatureId(feed, stationId));
         continue;
       }
       const omitted = unknownPricedColumns(station);

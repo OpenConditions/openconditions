@@ -1,10 +1,13 @@
 import Fastify from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { AcquisitionPlan } from "../acquisition/plan.js";
+import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
 import type { BindingMetricsReader } from "../pipeline/binding-metrics.js";
 import type { SourceStatusReader } from "../pipeline/source-status.js";
 import { registerFeedStatusRoute } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
+import { heldFor } from "./helpers/credentials.js";
 
 const app = Fastify();
 const store = new FeedStatusStore();
@@ -36,6 +39,16 @@ const readSourceStatus: SourceStatusReader = async () =>
     ],
   ]);
 
+/** What the instance holds: Croatia's user without its password, and nothing for Ohio. */
+const plan = {
+  unprovided: heldFor(REPO_CATALOG.feeds, { "hr-hc.user": "some-user" }).unprovided,
+  decisions: new Map(),
+  bulk: [],
+  onDemand: [],
+  delegated: [],
+  blocked: new Map(),
+} as unknown as AcquisitionPlan;
+
 beforeAll(async () => {
   registerFeedStatusRoute(
     app,
@@ -44,6 +57,12 @@ beforeAll(async () => {
     () => readBindingMetrics(),
     readSourceStatus,
     async () => ({ generation: "graph-7", status: "ready", regions: ["DE"] }),
+    undefined,
+    undefined,
+    {
+      plan,
+      now: async () => ({ revision: 1, roles: [], approvals: new Map(), purges: [] }),
+    },
   );
   await app.ready();
 });
@@ -65,7 +84,7 @@ describe("GET /feeds/status", () => {
       feeds: {
         id: string;
         hasCredentials: boolean;
-        missingEnv: string[];
+        missingCredentials: string[];
         lastRowCount?: number;
       }[];
     };
@@ -82,27 +101,19 @@ describe("GET /feeds/status", () => {
       publicationRevision: 7,
       lastSuccessAt: "2026-09-11T09:59:00.000Z",
     });
-    // a keyed feed with no creds set is listed but flagged, naming the env var
-    vi.stubEnv("US_OH_OHGO_API_KEY", undefined);
-    const again = (await app.inject({ method: "GET", url: "/feeds/status" })).json() as {
-      feeds: { id: string; hasCredentials: boolean; missingEnv: string[] }[];
-    };
-    expect(again.feeds.find((f) => f.id === "us-oh-ohgo-flow")).toMatchObject({
+    // A keyed feed without its credentials is listed but flagged, and names them.
+    expect(body.feeds.find((f) => f.id === "us-oh-ohgo-flow")).toMatchObject({
       hasCredentials: false,
-      missingEnv: ["US_OH_OHGO_API_KEY"],
+      missingCredentials: ["us-oh-ohgo.api_key"],
     });
   });
 
-  it("reports missingEnv per-key for a multi-var auth feed with only one var set", async () => {
-    // hr-hc-events uses basic auth (HR_HC_USER + HR_HC_PASSWORD, a shared
-    // group). With only the user set, missingEnv must list only the password.
-    vi.stubEnv("HR_HC_PASSWORD", undefined);
-    vi.stubEnv("HR_HC_USER", "some-user");
+  it("names only what an account lacks", async () => {
     const res = await app.inject({ method: "GET", url: "/feeds/status" });
-    const body = res.json() as { feeds: { id: string; missingEnv: string[] }[] };
+    const body = res.json() as { feeds: { id: string; missingCredentials: string[] }[] };
     const hcHr = body.feeds.find((f) => f.id === "hr-hc-events");
-    expect(hcHr).toBeTruthy();
-    expect(hcHr?.missingEnv).toEqual(["HR_HC_PASSWORD"]);
+    expect(hcHr?.missingCredentials).toEqual(["hr-hc.password"]);
+    expect(res.body).not.toContain("some-user");
   });
 
   it("names the instance it serves", async () => {
@@ -114,6 +125,97 @@ describe("GET /feeds/status", () => {
       expect(res.json()).toMatchObject({ instanceId: "conditions.example.org" });
     } finally {
       await named.close();
+    }
+  });
+
+  it("lists each endpoint with what stands by it, and no next request of a feed that stands still", async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 8, 11, 10, minute)).toISOString();
+    const main = { endpoint: "main", acceptedAt: at(0), standsUntil: at(50), nextRequestAt: at(5) };
+    const decided = (state: string) => ({ state, requested: true, delegated: false });
+    const listed = Fastify();
+    registerFeedStatusRoute(
+      listed,
+      store,
+      REPO_CATALOG,
+      async () => new Map(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        plan: {
+          ...plan,
+          decisions: new Map([
+            ["nl-ndw-events", decided("approved")],
+            ["us-oh-ohgo-flow", decided("paused")],
+          ]),
+        } as unknown as AcquisitionPlan,
+        now: async () => ({
+          revision: 1,
+          roles: [],
+          approvals: new Map([["nl-ndw-events", { review: "r1", epoch: 1 }]]) as never,
+          purges: [],
+        }),
+      },
+      async () =>
+        new Map([
+          ["nl-ndw-events", [main]],
+          ["us-oh-ohgo-flow", [main]],
+        ]),
+    );
+    try {
+      const { feeds } = (await listed.inject("/feeds/status")).json() as {
+        feeds: { id: string; endpoints?: object[] }[];
+      };
+      const endpoints = (id: string) => feeds.find((feed) => feed.id === id)!.endpoints;
+      expect(endpoints("nl-ndw-events")).toEqual([main]);
+      const { nextRequestAt: _, ...still } = main;
+      expect(endpoints("us-oh-ohgo-flow")).toEqual([still]);
+      expect(endpoints("hr-hc-events")).toBeUndefined();
+    } finally {
+      await listed.close();
+    }
+  });
+
+  it("tells operators alone why a poll failed", async () => {
+    const token = "x".repeat(32);
+    const failing = Fastify();
+    registerScope(failing, token);
+    const why = "Hostname cache.internal resolves to a private IP";
+    const at = "2026-07-01T00:05:00.000Z";
+    const memory = new FeedStatusStore();
+    memory.recordError("nl-ndw-events", at, why);
+    const failed = { source: "us-oh-ohgo-flow", publicationRevision: 0, consecutiveFailures: 2 };
+    registerFeedStatusRoute(
+      failing,
+      memory,
+      REPO_CATALOG,
+      async () => new Map(),
+      async () =>
+        new Map([
+          [
+            "us-oh-ohgo-flow",
+            { ...failed, lastOutcome: "failed" as const, lastError: why, lastErrorAt: at },
+          ],
+        ]),
+    );
+    try {
+      const ask = async (headers: Record<string, string>) => {
+        const res = await failing.inject({ url: "/feeds/status", headers });
+        const { feeds } = res.json() as { feeds: Record<string, unknown>[] };
+        return ["nl-ndw-events", "us-oh-ohgo-flow"].map((id) =>
+          feeds.find((feed) => feed["id"] === id),
+        );
+      };
+      for (const feed of await ask({})) {
+        expect(feed).toMatchObject({ lastErrorAt: at });
+        expect(feed).not.toHaveProperty("lastError");
+      }
+      for (const feed of await ask({ authorization: `Bearer ${token}` })) {
+        expect(feed).toMatchObject({ lastErrorAt: at, lastError: why });
+      }
+    } finally {
+      await failing.close();
     }
   });
 

@@ -155,7 +155,9 @@ export function observationDraft(
     freshness: { fetchedAt: FETCHED_AT },
     ...rest,
   };
-  draft["id"] = observationId(source, draft as Parameters<typeof observationId>[1]);
+  // A crowd reading is in the namespace of the instance that took it.
+  const namespace = source === "crowd" ? "test.local" : source;
+  draft["id"] = observationId(namespace, draft as Parameters<typeof observationId>[1]);
   return draft;
 }
 

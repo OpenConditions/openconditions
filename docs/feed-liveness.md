@@ -19,16 +19,18 @@ pnpm feeds:check --keyless feeds/roads/lu.jsonc \
 
 The result lists the feeds checked, skipped or unavailable. You can pass several region files or a domain directory. The output files are optional.
 
-`--keyless` skips feeds that declare authentication or reference secret fields, even if credentials are present. Settings with public defaults remain eligible. Drop the flag only if you intend to use configured [credentials](feeds.md#credentials). The checker cannot use an OAuth grant held by the service.
+`--keyless` skips feeds that declare authentication or reference secret fields, even if credentials are present. Settings with public defaults remain eligible. Drop the flag only if you intend to use credentials from the [environment variables](feed-credentials.md). The checker cannot use credentials or a login stored in an instance.
 
 ## Read the result
 
-| Outcome   | Next step                                                                                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ok`      | Check record counts against the expected product and area. An on-demand probe covers one cell. Verify publication separately on the running instance.                                |
-| `warning` | Inspect the endpoint, reference data and parser counts. A connection error or an empty result often produces a warning and a successful exit. Some providers have nothing to report. |
-| `error`   | Check the response format and any rejected records. A parse error or a failed GeoNet acquisition fails the check.                                                                    |
-| `skipped` | Check the reason. Disabled feeds, missing configuration, keyed feeds in keyless mode and deliberately unprobed formats have different remedies.                                      |
+| Outcome   | Next step                                                                                                                                                                                                                                                                                                                                                                           |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ok`      | Check record counts against the expected product and area. An on-demand probe covers one cell. Verify publication separately on the running instance.                                                                                                                                                                                                                               |
+| `warning` | Inspect the endpoint, reference data and parser counts. A connection error, a timeout, an HTTP error or an empty result produces a warning and a successful exit. Some providers have nothing to report. A web page in place of data counts the same, as publishers often show their maintenance notices that way. So does a list of which the parser leaves out a part on purpose. |
+| `error`   | Check the response format and any rejected records. A parse error or an answer the parser refuses fails the check, and so does a feed that needs more requests or bytes than its limits allow.                                                                                                                                                                                      |
+| `skipped` | Check the reason. Disabled feeds, missing configuration, keyed feeds in keyless mode and deliberately unprobed formats have different remedies.                                                                                                                                                                                                                                     |
+
+If the web page or HTTP error is still there in the next report, look for the publisher's notice of a new address. Some publishers refuse other countries or cloud addresses, so compare with a check from another network before you change the feed.
 
 [Italy's PUN](pun-qualification.md) needs a coordinated national download, so the checker skips it. [Japan's JMA](jma-ingestion.md) requires persistent request accounting. The checker warns without downloading its reports. Use the actual worker's status for both.
 
@@ -36,7 +38,7 @@ The result lists the feeds checked, skipped or unavailable. You can pass several
 
 Before changing the parser or an endpoint of [`fr-irve-charging`](provider-coverage.md#french-irve-charging), save a report from the current version. Then compare the changed version with it. The status file changes every few minutes, so run both close together.
 
-**Each run downloads about 165 MB from public servers** and needs about 2 GB of memory. It writes nothing to a database. Rebuild after switching versions because the script uses the built packages.
+**Each run downloads about 165 MB from public servers** and needs about 2 GB of memory. Set `DATABASE_URL` to the instance's database. The run publishes nothing. It reserves its requests there, so it and a poll of the feed never ask at the same time. It stops without asking while a poll runs, or where you denied the feed's display. Rebuild after switching versions because the script uses the built packages.
 
 ```bash
 out=$(mktemp -d)

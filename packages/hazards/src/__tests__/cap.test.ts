@@ -14,15 +14,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { capOutput } from "../cap/accounting.js";
 import type { CapAlert } from "../cap/types.js";
 import { readCapXml } from "../cap/xml.js";
-import { hazardsDomain } from "../domain.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import { dwdFeed, ecccFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
 const FETCHED = "2026-10-08T22:00:00Z";
-const cap = hazardsDomain.formats["cap"]!;
+const cap = hazardsReaders["cap"]!;
 const parse = (feed: HazardsCatalogFeed, payloads: FeedPayloads, at = FETCHED): ParseOutput =>
   cap.parse(feed, payloads, parseContext(at));
 /** Polls while the fit captures were current: DWD's of 2026-09-29, ECCC's of 2026-09-30. */
@@ -195,7 +195,10 @@ describe("the cap format: shapes for areas named only by warn cell", () => {
     expect(sealFailures(out.situations)).toEqual([]);
     const [warning] = out.situations as [RecordDraft];
     // 501000005 and 501000001 are in the trimmed layer; 501000002, Helgoland, is not.
-    expect(locationOf(warning)).toMatchObject({ geometryOrigin: "derived" });
+    expect(locationOf(warning)).toMatchObject({
+      geometryOrigin: "derived",
+      fuzziness: "extent_unknown",
+    });
     expect(locationOf(warning).geometry!.type).toBe("MultiPolygon");
     expect(locationOf(warning).admin!.geocodes).toContainEqual({
       scheme: "warncellid",
@@ -412,6 +415,26 @@ describe("the cap format: what a parse keeps", () => {
     expect(out.records).toMatchObject({ inputCount: 2, accepted: 1, terminal: 0 });
   });
 
+  test("a captured alert cut after its first area warns of nothing, rather than of that area alone", () => {
+    const whole = fixture("eccc-datamart/T_WHCN13_C_CWTO_202610081959_1129882422.cap");
+    const at = "2026-10-08T21:10:00Z";
+    expect(parse(ecccFeed(), { alerts: [whole] }, at).situations).toHaveLength(2);
+    for (const element of ["</area>", "</info>", "</headline>"]) {
+      const cut = whole.subarray(0, whole.indexOf(element) + element.length);
+      expect(() => parse(ecccFeed(), { alerts: [cut] }, at), element).toThrow(/no well-formed XML/);
+    }
+  });
+
+  test("a message that cannot be read leaves the others published and nothing ended", () => {
+    const good = fixture("dwd-thunderstorm.xml");
+    const read = (alerts: Buffer[]) => parse(dwdFeed(), { alerts }, DWD_FIT_AT);
+    expect(read([good]).unread).toBeUndefined();
+    const out = read([good, good.subarray(0, good.length / 2)]);
+    expect(out.situations).toEqual(read([good]).situations);
+    // It may be any warning the others are not.
+    expect(out.unread).toMatchObject({ ids: [], unnamed: 1 });
+  });
+
   test("when every payload fails, the answer is the publisher's error and the parse fails", () => {
     expect(() =>
       parse(dwdFeed(), { alerts: [Buffer.from("<html><body>503</body></html>")] }),
@@ -448,8 +471,6 @@ describe("the cap format: what a parse keeps", () => {
     );
     expect(out.records).toMatchObject({
       unlocatable: 0,
-      unlocatableSituations: [],
-      unlocatableRecords: [],
     });
   });
 });

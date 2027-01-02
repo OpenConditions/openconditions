@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { chargingDomain } from "@openconditions/charging";
+import { chargingReaders } from "@openconditions/charging/test/readers";
 import {
   buildRegistry,
   canonicalClusters,
@@ -297,7 +297,7 @@ interface OcpdbLocation {
  * not eMI3 ids, so nothing pretends they could match a live feed's.
  */
 function chargingSite(loc: OcpdbLocation, fetchedAt = "2026-10-01T06:40:00Z") {
-  const parsed = chargingDomain.formats["ocpi"]!.parse(
+  const parsed = chargingReaders["ocpi"]!.parse(
     ocpdbFeed,
     { main: [Buffer.from(JSON.stringify({ items: [loc] }))] },
     { fetchedAt, cadenceSec: 300, reference: {} },

@@ -1,22 +1,38 @@
 import {
   addSkips,
+  countSkipped,
   emptyParseOutput,
+  keepStored,
   type ParseOutput,
   type RecordSkipReason,
+  recordEnded,
   recordSkipped,
   type SkipCounts,
   type SkipReason,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { CAP_1_2, capReferences } from "@openconditions/model-hazards";
 import { type HazardsFeed, isRecord, situationId } from "../records.js";
-import { capToken, currentMessages } from "./messages.js";
-import { type CapSituationOptions, capDrafts, capEnd, capInstant } from "./situations.js";
-import type { CapAlert } from "./types.js";
+import { capToken, currentMessages, replacedBy } from "./messages.js";
+import {
+  type CapSituationOptions,
+  capDrafts,
+  capEnd,
+  capInstant,
+  hazardLocalId,
+} from "./situations.js";
+import type { CapAlert, CapInfo } from "./types.js";
 
 export type CapOutputOptions = Omit<CapSituationOptions, "groupId"> & {
   /** Validation probes do not report the same records twice. */
   reportSkips?: boolean;
   rejectMalformed?: boolean;
+  /**
+   * Whether an info block warns of anything; each does by default. A message
+   * none of whose blocks does still supersedes what it refers to.
+   */
+  warns?: (info: CapInfo) => boolean;
+  /** When a message was fetched that is not of this poll, for a feed that reads earlier answers again. */
+  answeredAt?: (alert: CapAlert) => string | undefined;
   /**
    * Payloads or entries that did not decode into a message, by the reason
    * each is skipped: input records, each one message.
@@ -78,7 +94,8 @@ function expiredAt(
  *
  * A message ends here when it is superseded by another message of the parse,
  * expired before the poll, a cancel without info blocks (it ends its warning
- * and describes nothing), or not meant as a public warning: a `status` other
+ * and describes nothing), says there is nothing to warn of (`warns`), or is
+ * not meant as a public warning: a `status` other
  * than `Actual` (an exercise, a system message, a test or a draft, which
  * CAP 1.2 says are not real or not actionable), a `scope` other than
  * `Public` (CAP's `Restricted` and `Private` are for named recipients only,
@@ -96,7 +113,14 @@ export function capOutput(
   feed: HazardsFeed,
   opts: CapOutputOptions,
 ): ParseOutput {
-  const { undecoded = {}, reportSkips = true, rejectMalformed = false, ...situationOpts } = opts;
+  const {
+    undecoded = {},
+    reportSkips = true,
+    rejectMalformed = false,
+    warns = () => true,
+    answeredAt = () => undefined,
+    ...situationOpts
+  } = opts;
   const out = emptyParseOutput();
   let skipped: SkipCounts = { ...undecoded };
   const skip = (reason: SkipReason, count = 1) => {
@@ -110,9 +134,46 @@ export function capOutput(
   // quiet one by the skipped records against `uniqueCount - terminal`.
   let unreadableMessages = undecodedCount;
   let duplicates = 0;
+  /**
+   * Says what a message that cannot be read is stored under, when it gives its id: its own
+   * hazards, and as an update of which nothing can be read those of the messages it continues.
+   * It counts as named only where it says how many hazards these are, or has none of its own.
+   */
+  const keep = (alert: CapAlert, lost = true): 0 | 1 => {
+    if (!reportSkips) return 0;
+    const identifier = capToken(alert.identifier);
+    const type = capToken(alert.msgType);
+    // One that only speaks of other messages is none of the hazards that are missing.
+    const ofOthers = type === "Cancel" || NO_HAZARD.has(type);
+    if (identifier === "" && !ofOthers) return 0;
+    const infos = Array.isArray(alert.info) ? alert.info.length : 1;
+    // A cancel may itself be stored, as the cancelled hazards it describes.
+    const describes = !ofOthers || (type === "Cancel" && alert.info != null && infos > 0);
+    const own =
+      identifier === "" || !describes
+        ? []
+        : Array.from({ length: Math.max(1, infos) }, (_, n) => hazardLocalId(identifier, n));
+    const continued = lost && !ofOthers ? replacedBy([alert]) : [];
+    const named = ofOthers || (Array.isArray(alert.info) && continued.length === 0) ? 1 : 0;
+    const ids = [...own, ...continued].map((id) => situationId(feed, id));
+    keepStored(feed.id, ids, named);
+    return named;
+  };
+  /** Whether a message says that what it refers to is over, whatever else of it cannot be read. */
+  const isOver = (alert: CapAlert) =>
+    capToken(alert.status) === "Actual" &&
+    (capToken(alert.msgType) === "Cancel" ||
+      (Array.isArray(alert.info) &&
+        alert.info.length > 0 &&
+        alert.info.every((i) => isRecord(i) && !warns(i))));
+  const ending: CapAlert[] = [];
+  let named = 0;
   for (const alert of alerts) {
     if (!readable(alert)) {
       skip("malformed");
+      const over = isOver(alert);
+      if (over) ending.push(alert);
+      named += keep(alert, !over);
       unreadableMessages++;
     } else if (unique.has(alert.identifier)) {
       duplicates++;
@@ -136,36 +197,66 @@ export function capOutput(
     if (typeof alert.references === "string")
       for (const ref of capReferences(alert.references)) claim(ref.identifier);
   }
+  const cancelled = new Set(replacedBy(ending));
+  /** The messages of which nothing can be read: what they continue is still listed by them. */
+  const lost = new Set<CapAlert>();
   // An update or cancel supersedes what it references whoever it is for.
   const { current, superseded, groupOf } = currentMessages(actual);
   terminal += superseded;
   for (const alert of current) {
-    if (NO_HAZARD.has(capToken(alert.msgType)) || capToken(alert.scope) !== "Public") {
+    if (
+      NO_HAZARD.has(capToken(alert.msgType)) ||
+      capToken(alert.scope) !== "Public" ||
+      cancelled.has(alert.identifier)
+    ) {
       terminal++;
       continue;
     }
     if (!Array.isArray(alert.info) || alert.info.length === 0) {
       // A cancel ends its warning; an alert or update without info names no hazard.
       if (capToken(alert.msgType) === "Cancel") terminal++;
-      else skip("malformed");
+      else {
+        skip("malformed");
+        named += keep(alert);
+        lost.add(alert);
+      }
       continue;
     }
     if (expiredAt(alert, opts.fetchedAt, opts.endOf)) {
       terminal++;
       continue;
     }
+    const info = alert.info.filter((i) => !isRecord(i) || warns(i));
+    if (info.length === 0) {
+      terminal++;
+      continue;
+    }
     const groupId = groupOf(alert.identifier);
-    const drafts = capDrafts(alert, feed, { ...situationOpts, groupId });
+    const drafts = capDrafts({ ...alert, info }, feed, {
+      ...situationOpts,
+      fetchedAt: answeredAt(alert) ?? opts.fetchedAt,
+      groupId,
+    });
     for (const draft of drafts.drafts) {
       claim(alert.identifier, String(draft["id"]));
       out.situations.push(draft);
     }
     skipped = addSkips(skipped, drafts.skipped);
+    // Its other hazards are drafted under the ids they have.
+    const { malformed = 0 } = drafts.skipped;
+    const none = drafts.drafts.length === 0 && !isOver(alert);
+    if (none) lost.add(alert);
+    if (malformed > 0 && keep(alert, none) > 0) named += malformed;
   }
   if (rejectMalformed && (skipped.malformed ?? 0) > 0)
     throw new Error("SMN: unusable CAP hazard refuses the bulletin");
-  for (const [reason, count] of Object.entries(skipped) as [SkipReason, number][]) {
-    if (reportSkips) recordSkipped(feed.id, reason, count);
+  if (reportSkips) {
+    // What a message updates or cancels has ended by its word, and is none of those nobody can read.
+    for (const id of replacedBy([...actual.filter((alert) => !lost.has(alert)), ...ending]))
+      recordEnded(feed.id, situationId(feed, id));
+    countSkipped(feed.id, "malformed", named);
+    for (const [reason, count] of Object.entries(skipped) as [SkipReason, number][])
+      recordSkipped(feed.id, reason, reason === "malformed" ? count - named : count);
   }
   out.records = {
     inputCount: alerts.length + undecodedCount,
@@ -174,8 +265,6 @@ export function capOutput(
     accepted: out.situations.length,
     terminal,
     unlocatable: 0,
-    unlocatableSituations: [],
-    unlocatableRecords: [],
     situationRecords: Object.fromEntries(out.situations.map((s) => [String(s["id"]), 1])),
   };
   return out;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { dedupeRoadEvents, dropSupersededRoadEvents } from "../dedupe.js";
 import type { RoadEvent } from "../model.js";
 
@@ -38,6 +38,17 @@ describe("dedupeRoadEvents", () => {
 
     expect(dedupeRoadEvents([a, b]).map((e) => e.id)).toEqual(["src:a"]);
     expect(dedupeRoadEvents([b, a]).map((e) => e.id)).toEqual(["src:a"]);
+  });
+
+  it("keeps the same one on a host in any zone where a time names none", () => {
+    const older = makeRoadEvent({ lng: 4.9, lat: 52.3, dataUpdatedAt: "2026-01-01T10:00:00" });
+    const newer = makeRoadEvent({ lng: 4.9, lat: 52.3, dataUpdatedAt: "2026-01-01T12:00:00Z" });
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      expect(dedupeRoadEvents([older, newer]).map((e) => e.id)).toEqual([newer.id]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps two RoadEvents at the same coords with different types separate", () => {

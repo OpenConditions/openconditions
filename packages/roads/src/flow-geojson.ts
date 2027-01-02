@@ -1,15 +1,9 @@
 import { coreLog } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
+import type { FlowGeometry } from "@openconditions/road-network";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import {
-  type FlowGeometry,
-  type FlowParse,
-  type FlowReading,
-  measuredReading,
-  plausibleSpeed,
-  unreadStatus,
-} from "./flow-reading.js";
-import { jsonValue, num } from "./reader-fields.js";
+import { type FlowParse, type FlowReading, measuredReading, unreadStatus } from "./flow-reading.js";
+import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** The geometry types {@link toFlowGeometry} reads a position from. */
@@ -72,19 +66,15 @@ export function parseGeojsonFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const mapping = src.flowMap;
-  if (!mapping) return { readings: [], failed: true };
+  if (!mapping) throw new Error(`${src.id}: a flow feed in GeoJSON names its fields`);
 
-  const payload = jsonValue(input);
-  const features = (payload as { features?: unknown })?.features;
-  // A hard failure (error page, wrong shape) has no features array at all; a
-  // well-formed FeatureCollection with zero features is a legitimate empty cycle.
-  if (!Array.isArray(features)) return { readings: [], failed: true };
+  const features = readList(input, "the GeoJSON answer", "features");
 
   const readings: FlowReading[] = [];
   for (const feature of features) {
     try {
       if (!feature || typeof feature !== "object") {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const props = ((feature as { properties?: unknown }).properties ?? {}) as Record<
@@ -95,7 +85,7 @@ export function parseGeojsonFlow(
       const geometry = toFlowGeometry(rawGeometry);
       if (!geometry) {
         const type = (rawGeometry as { type?: unknown } | null | undefined)?.type;
-        recordSkipped(
+        countSkipped(
           src.id,
           typeof type === "string" && READ_GEOMETRY_TYPES.has(type) ? "malformed" : "no_geometry",
         );
@@ -105,8 +95,7 @@ export function parseGeojsonFlow(
       const rawId = props[mapping.idField];
       const siteId = rawId != null && rawId !== "" ? String(rawId) : `feat-${readings.length + 1}`;
 
-      const rawSpeed = mapping.speedField ? num(props[mapping.speedField]) : undefined;
-      const speedKph = plausibleSpeed(rawSpeed) ? rawSpeed : undefined;
+      const speedKph = mapping.speedField ? num(props[mapping.speedField]) : undefined;
       const rawFreeFlow = mapping.freeFlowField ? num(props[mapping.freeFlowField]) : undefined;
       const freeFlowKph = rawFreeFlow != null && rawFreeFlow > 0 ? rawFreeFlow : undefined;
 
@@ -131,14 +120,14 @@ export function parseGeojsonFlow(
       });
       const statusUnread = unreadStatus(trafficStatus);
       if (reading) {
-        if (statusUnread) recordSkipped(src.id, "unknown_value");
+        if (statusUnread) countSkipped(src.id, "unknown_value");
         readings.push(reading);
       } else if (statusUnread) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
       }
     } catch (err) {
       coreLog.warn("[geojson-flow] skipped malformed feature:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

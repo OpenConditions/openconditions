@@ -1,14 +1,20 @@
 import { readFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import type postgres from "postgres";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createParseGate, type ParseGate } from "../pipeline/parse-gate.js";
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { decode } from "../importers/decode.js";
+import { laneLayout } from "../importers/lanes.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
-import { type RunDeps, runSource } from "../pipeline/run.js";
+import type { RunDeps } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -90,7 +96,9 @@ async function route(id: string) {
 afterEach(() => vi.useRealTimers());
 beforeEach(async () => {
   clearReferenceCaches();
-  await sql`TRUNCATE conditions.observation_latest, conditions.feature, conditions.source_status CASCADE`;
+  // A fresh inventory starts with its own rolling series counts.
+  await sql`TRUNCATE conditions.observation_latest, conditions.observation_turnover,
+    conditions.feature, conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 
 describe("the NDW travel time feed", () => {
@@ -126,7 +134,7 @@ describe("the NDW travel time feed", () => {
   });
 
   it("replaces a time with unknown as soon as the publisher has none", async () => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const readings = edit(READINGS, FAST, (s) =>
       s.replace("<roa:duration>23.347067", "<roa:duration>-1.0"),
     );
@@ -139,12 +147,12 @@ describe("the NDW travel time feed", () => {
     });
     expect(await latest(CITY)).toMatchObject({ value_num: 25.521532 });
     // The next good reading is taken up again.
-    await poll(10);
+    expect((await poll(10)).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, result: "quantity" });
   });
 
   it("withdraws a time of a revision it cannot place until the table catches up", async () => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const revised = (xml: string) =>
       edit(xml, FAST, (s) => s.replace('version="61"', 'version="62"'));
     const readings = revised(READINGS);
@@ -152,7 +160,7 @@ describe("the NDW travel time feed", () => {
     expect(await latest(FAST)).toMatchObject({ result: "unknown", revision: "61" });
 
     clearReferenceCaches();
-    await poll(10, { readings, routes: revised(ROUTES) });
+    expect((await poll(10, { readings, routes: revised(ROUTES) })).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, revision: "62" });
     expect(await route(FAST)).toMatchObject({ revision: 2 });
   });
@@ -162,16 +170,16 @@ describe("the NDW travel time feed", () => {
     const revised = (xml: string) =>
       edit(xml, FAST, (s) => s.replace('version="61"', 'version="62"'));
     const later = { routes: revised(ROUTES), readings: revised(READINGS) };
-    await poll(0);
-    await poll(5, later);
+    expect((await poll(0)).error).toBeUndefined();
+    expect((await poll(5, later)).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ result: "unknown" });
     vi.setSystemTime(new Date("2026-12-29T19:44:00Z"));
-    await poll(15, later);
+    expect((await poll(15, later)).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, revision: "62" });
   });
 
   it("withdraws a route the table no longer defines", async () => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const without = (xml: string) =>
       xml
         .split("\n")
@@ -196,7 +204,7 @@ describe("the NDW travel time feed", () => {
       READINGS.replace(/<com:publicationTime>.*?<\/com:publicationTime>/, ""),
     ],
   ])("keeps the last publication when a document %s", async (_what, readings) => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const result = await poll(5, { readings });
     expect(result.error).toBeDefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, result: "quantity" });
@@ -205,7 +213,11 @@ describe("the NDW travel time feed", () => {
   });
 });
 
-describe("a streamed feed at the parse gate", () => {
+/** The readers of the checkout, on any host: the reference stands in for a native one. */
+const readers = testImporters();
+afterAll(() => readers.close());
+
+describe("a streamed feed among large work", () => {
   const flow = repoFeed("nl-ndw-flow");
   const flowFixture = (name: string) =>
     readFileSync(
@@ -228,69 +240,75 @@ describe("a streamed feed at the parse gate", () => {
         )) as unknown as typeof fetch,
       now: () => "2026-10-16T09:56:00.000Z",
       lookup,
+      importers: readers,
       ...deps,
     });
   const written = async (source: string) =>
     (await sql`SELECT FROM conditions.observation_latest WHERE source_id = ${source}`).length;
   const settled = () => new Promise((resolve) => setTimeout(resolve, 300));
+  /** Readers to whom a job of `bytes` is a large one. */
+  const readersOf = (bytes: number) => {
+    const heapMb = (bytes * 16) / (1024 * 1024);
+    const layout = { ...laneLayout(2048), small: { children: 1, active: 1, heapMb } };
+    const own = testImporters({ layout });
+    onTestFinished(() => own.close());
+    return own;
+  };
+  /** Another register, decoded and not written yet: what returns ends its turn. */
+  const register = async (own: ImporterRunner) => {
+    const turn = new WorkTurn("a register");
+    const body = Readable.from([flowFixture("sites.xml")]);
+    await decode(own, {
+      feed: flow,
+      mode: "reference",
+      facts: { fetchedAt: "2026-10-16T09:56:00.000Z" },
+      table: { role: "sites", decoder: flow.endpoints["sites"]!.decoder! },
+      document: { body, bytes: 1e9, gzip: false, url: "https://example.test/sites.xml" },
+      turn,
+    });
+    return () => turn.end();
+  };
 
-  it("parses and writes one large document at a time, and small ones at once", async () => {
+  it("decodes and writes one large document at a time, and small ones at once", async () => {
     await ensureObservationPartitions(sql, {
       classes: retentionClasses(productionRegistry()),
       now: new Date("2026-10-16T09:56:00Z"),
     });
-    // The fixtures decode to 7 and 26 kB: with this threshold both are large.
-    const gate = createParseGate(5000);
-    const waiting: string[] = [];
-    let running = 0;
-    let most = 0;
-    const counted: ParseGate = {
-      run: (bytes, task, label = "") => {
-        waiting.push(`${label} ${bytes >= 5000}`);
-        return gate.run(
-          bytes,
-          async () => {
-            most = Math.max(most, ++running);
-            try {
-              return await task();
-            } finally {
-              running--;
-            }
-          },
-          label,
-        );
+    // The fixtures decode to 7 and 26 kB: to these readers both are large.
+    const own = readersOf(5000);
+    const begun: { slot: string; written: number }[] = [];
+    const watched: ImporterRunner = {
+      ...own,
+      async run(artifact, request) {
+        const answer = await own.run(artifact, request);
+        const { invoke } = request;
+        if (invoke.type === "invoke" && invoke.operation === "decode" && invoke.mode === "stream") {
+          const stored = (await written(feed.id)) + (await written(flow.id));
+          begun.push({ slot: invoke.slot, written: stored });
+        }
+        return answer;
       },
     };
-    let release!: () => void;
-    const buffered = gate.run(5000, () => new Promise<void>((resolve) => (release = resolve)));
-
-    const times = poll(0, { parseGate: counted });
-    const speeds = pollFlow({ parseGate: counted });
-    await vi.waitFor(() => expect(waiting).toHaveLength(2));
-    expect(waiting.sort()).toEqual(["nl-ndw-flow true", "nl-ndw-traveltimes true"]);
+    const release = await register(own);
+    const times = poll(0, { importers: watched });
+    const speeds = pollFlow({ importers: watched });
     await settled();
-    // Both are downloaded. Neither is parsed beside the large poll under way.
-    expect([running, await written(feed.id), await written(flow.id)]).toEqual([0, 0, 0]);
-
-    // A streamed feed whose document is small does not queue behind them.
-    const small: string[] = [];
-    const result = await poll(0, {
-      parseGate: {
-        run: (bytes, task, label) => {
-          small.push(label ?? "");
-          return createParseGate(bytes + 1).run(bytes, task, label);
-        },
-      },
-    });
-    expect(result.error).toBeUndefined();
-    expect(small).toEqual([feed.id]);
+    // Neither is decoded beside the register whose records are still to be written.
+    expect([begun, await written(feed.id), await written(flow.id)]).toEqual([[], 0, 0]);
 
     release();
-    await buffered;
     expect((await times).error).toBeUndefined();
     expect((await speeds).error).toBeUndefined();
-    expect(most).toBe(1);
-    expect(await written(flow.id)).toBeGreaterThan(0);
+    expect(begun).toHaveLength(2);
+    expect(begun[0]?.written).toBe(0);
+    // The second was decoded after the first one's records were committed.
+    expect(begun[1]?.written).toBeGreaterThan(0);
+
+    // A streamed feed whose document is small does not queue behind a large one.
+    const roomy = readersOf(1_000_000);
+    const end = await register(roomy);
+    expect((await poll(1, { importers: roomy })).error).toBeUndefined();
+    end();
   });
 
   it("sizes a document by what it decodes to and dates it by its download", async () => {
@@ -299,12 +317,17 @@ describe("a streamed feed at the parse gate", () => {
     const result = await poll(0, {
       now: () => new Date(clock).toISOString(),
       fetch: serve(ROUTES, READINGS),
-      parseGate: {
-        async run(bytes, task) {
-          seen.push(bytes);
-          // It waits for 20 minutes. The minute it states is no less current for that.
-          clock += 20 * 60_000;
-          return task();
+      importers: {
+        ...readers,
+        run(artifact, request) {
+          const { invoke } = request;
+          if (invoke.operation === "decode" && invoke.mode === "stream") {
+            const table = invoke.inputs.find(({ use }) => use === "reference");
+            seen.push(request.bytes - 8 * (table?.delivery === "held" ? table.bytes : 0));
+            // It waits for 20 minutes. The minute it states is no less current for that.
+            clock += 20 * 60_000;
+          }
+          return readers.run(artifact, request);
         },
       },
     });

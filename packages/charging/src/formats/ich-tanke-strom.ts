@@ -3,17 +3,20 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  recordOver,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { type OcpiLocation, type RawRecord, text } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { siteId } from "../records.js";
 import {
   liveStatesOf,
   locationsOf,
   locationUid,
   mapOcpi,
   ocpiStatusReadings,
+  stationIdOf,
   type TariffSource,
   tariffsLeftOut,
   tariffsOf,
@@ -40,6 +43,7 @@ function statusKey(raw: RawRecord): string | undefined {
  * one.
  */
 function* standing(
+  feed: Pick<ChargingReaderFeed, "id">,
   locations: Iterable<OcpiLocation>,
   listedStates: boolean,
 ): Generator<OcpiLocation, void> {
@@ -51,6 +55,7 @@ function* standing(
       return [listedStates || code === "PLANNED" ? evse : rest];
     });
     if (evses.length > 0) yield { ...location, evses };
+    else recordOver(feed.id, siteId(feed, stationIdOf(location)));
   }
 }
 
@@ -94,7 +99,7 @@ const withoutListedStates = (index: StatusIndex): StatusIndex =>
  * tell an EVSE without a status from one that did not change, leaves it out.
  */
 export function parseIchTankeStrom(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -104,7 +109,7 @@ export function parseIchTankeStrom(
   const out = mapOcpi(
     feed,
     {
-      locations: standing(locationsOf(feed.id, main), statusListed),
+      locations: standing(feed, locationsOf(feed.id, main), statusListed),
       rejected: 0,
       statuses: liveStatesOf(feed.id, payloads, statusKey),
       statusKey: (loc, evse) => locationUid(loc.country_code, loc.party_id, loc.id, evse.uid),
@@ -123,7 +128,7 @@ export function parseIchTankeStrom(
 
 /** The status-only reading of the `status` and `changes` roles: with the whole list, the full parse's. */
 export function parseIchTankeStromStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

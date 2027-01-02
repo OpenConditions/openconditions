@@ -1,5 +1,4 @@
 import { type SeriesKey, validWhilePolled } from "@openconditions/core";
-import type postgres from "postgres";
 import type { Sql } from "./bulk.js";
 import type { LatestCacheWrite, LatestEntry } from "./latest-cache.js";
 import {
@@ -16,15 +15,12 @@ import {
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { expiryOf } from "./record-rows.js";
 
-/** How far each rollup period has finalized, in ms since the epoch. */
-export async function rollupFrontiers(tx: postgres.ISql): Promise<Map<string, number>> {
-  const rows = await tx<{ period: string; finalized_before: Date }[]>`
-    SELECT period, finalized_before FROM conditions.observation_rollup_progress`;
-  return new Map(rows.map((r) => [r.period, r.finalized_before.getTime()]));
-}
-
 const LATEST_COLUMNS = `l.series_id, l.effective_from, l.since_at, l.reading->'result' AS result, l.reading->'baseline' AS baseline,
             l.reading->>'contentHash' AS content_hash, l.template_hash, l.expires_at, l.contributor_receipt_id,
+            CASE WHEN l.retention_days IS NOT NULL AND l.template_hash = r.template_hash THEN
+              (SELECT d.id::text FROM conditions.observation_descriptor d
+                WHERE d.series_id = l.series_id AND d.template_hash = l.template_hash
+                  AND d.receipt_id = l.contributor_receipt_id) END AS descriptor_id,
             l.reading ? 'validUntil' AS ended,
             CASE WHEN l.template_hash = r.template_hash THEN NULL ELSE
             jsonb_build_object('attribution', l.template #> '{provenance,attribution}',
@@ -103,7 +99,7 @@ export interface CacheLookupContext {
  * the comparison reads, and every writer of a row's reading writes its hash
  * anew), its expiry, and for a freshly acquired poll a receipt. A row any
  * other writer changed since (a complete poll ending its series, an expiry
- * moved, a peer's copy of the source, the sweep, an operator), or a write
+ * moved, the sweep, an operator), or a write
  * that rolled back, fails the check, and its series is compared as without
  * the cache. What passes would have been counted unchanged and written
  * nothing, so it is not read back at all.
@@ -137,7 +133,11 @@ export async function cachedUnchanged(
             restates(draft["result"], creditProvenance(draft), draft["baseline"] ?? null) ===
               entry.restates);
         if (!holds) continue;
-      } else if (hash !== entry.contentHash) {
+      } else if (
+        hash !== entry.contentHash ||
+        restates(draft["result"], creditProvenance(draft), draft["baseline"] ?? null) !==
+          entry.restates
+      ) {
         continue;
       }
     } catch {
@@ -154,8 +154,7 @@ export async function cachedUnchanged(
       WHERE l.series_id IS NULL
          OR l.reading->>'contentHash' IS DISTINCT FROM c.content_hash
          OR (c.template_hash IS NOT NULL AND l.template_hash IS DISTINCT FROM c.template_hash)
-         OR floor(extract(epoch FROM l.expires_at) * 1000)::bigint IS DISTINCT FROM c.expires_at
-         OR ($2::boolean AND l.contributor_receipt_id IS NULL)`,
+         OR floor(extract(epoch FROM l.expires_at) * 1000)::bigint IS DISTINCT FROM c.expires_at`,
     [
       JSON.stringify(
         candidates.map(({ entry }, i) => ({
@@ -166,7 +165,6 @@ export async function cachedUnchanged(
           expires_at: entry.expiresAt,
         })),
       ),
-      ctx.captureEvidence === "acquired",
     ],
   );
   const failed = new Set(stale.map((r) => r.i));

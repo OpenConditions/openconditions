@@ -1,3 +1,4 @@
+import { type AddressInfo, connect, type Socket } from "node:net";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -39,15 +40,16 @@ function fixture() {
     read.mockRestore();
     await app.close();
   });
-  const post = (payload: string, url = "/traff.xml") =>
+  const post = (payload: string, url = "/traff.xml", remoteAddress = "192.0.2.1") =>
     app.inject({
       method: "POST",
       url,
+      remoteAddress,
       headers: { "content-type": "application/xml; charset=UTF-8" },
       payload,
     });
-  async function send(operation: string, id?: string, filters?: string) {
-    const res = await post(request(operation, id, filters));
+  async function send(operation: string, id?: string, filters?: string, from?: string) {
+    const res = await post(request(operation, id, filters), undefined, from);
     expect(res.statusCode).toBe(200);
     expect(res.headers["cache-control"]).toContain("no-store");
     expect(res.headers["content-type"]).toContain("application/xml");
@@ -349,7 +351,11 @@ it("accepts UTF-8 XML only and refuses push without ingesting data", async () =>
 it("releases capacity on unsubscribe and expiry without evicting other clients", async () => {
   const { send, advance, read } = fixture();
   const first = subscription(await send("SUBSCRIBE", undefined, local));
-  for (let i = 1; i < 1024; i++) await send("SUBSCRIBE", undefined, local);
+  // A client has 32 of them, and what another asks for is not refused for it.
+  for (let i = 1; i < 1024; i++) {
+    await send("SUBSCRIBE", undefined, local, `198.51.100.${Math.floor(i / 32)}`);
+  }
+  expect(read).toHaveBeenCalledTimes(1024);
   expect(await send("SUBSCRIBE", undefined, local)).toContain("SUBSCRIPTION_REJECTED");
   expect(read).toHaveBeenCalledTimes(1024);
   expect(await send("UNSUBSCRIBE", first)).toContain('status="OK"');
@@ -557,7 +563,9 @@ it("limits in-flight downloads and subscriptions together and releases the slots
     return { records: [] };
   });
   const url = "/traff/comaps.xml?bbox=51,6,52,7";
-  const downloads = Promise.all(Array.from({ length: 4 }, () => app.inject(url)));
+  const downloads = Promise.all(
+    Array.from({ length: 4 }, (_, i) => app.inject({ url, remoteAddress: `198.51.100.${i}` })),
+  );
   try {
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4));
     expect((await app.inject(url)).statusCode).toBe(503);
@@ -567,6 +575,58 @@ it("limits in-flight downloads and subscriptions together and releases the slots
   }
   for (const result of await downloads) expect(result.body).toContain("<feed/>");
   subscription(await send("SUBSCRIBE", undefined, local));
+});
+
+it("gives one client one slot at a time, and no more than 32 sessions", async () => {
+  const { app, read, send } = fixture();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  read.mockImplementation(async () => {
+    await gate;
+    return { records: [] };
+  });
+  const url = "/traff/comaps.xml?bbox=51,6,52,7";
+  const own = Array.from({ length: 6 }, () => app.inject({ url, remoteAddress: "192.0.2.1" }));
+  const other = app.inject({ url, remoteAddress: "192.0.2.2" });
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  release();
+  for (const answer of await Promise.all([...own, other])) expect(answer.statusCode).toBe(200);
+  for (let i = 0; i < 32; i++) subscription(await send("SUBSCRIBE", undefined, local));
+  expect(await send("SUBSCRIBE", undefined, local)).toContain("SUBSCRIPTION_REJECTED");
+  subscription(await send("SUBSCRIBE", undefined, local, "192.0.2.2"));
+});
+
+it("keeps no slot for a client that does not read what it asked for", async () => {
+  const { app, read } = fixture();
+  read.mockResolvedValue({
+    records: Array.from({ length: 8_000 }, (_, i) => closure(`slow-${i}-${"x".repeat(400)}`, 6.5)),
+  });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = app.server.address() as AddressInfo;
+  const path = "/traff/comaps.xml?bbox=51,6,52,7";
+  // Six of them, all from one address, and not one reads past the first bytes.
+  const sockets = await Promise.all(
+    Array.from(
+      { length: 6 },
+      () =>
+        new Promise<Socket>((resolve, reject) => {
+          const socket = connect(port, "127.0.0.1", () => {
+            socket.write(`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`);
+          });
+          socket.on("error", reject);
+          socket.once("readable", () => resolve(socket));
+        }),
+    ),
+  );
+  try {
+    const answer = await fetch(`http://127.0.0.1:${port}${path}`);
+    expect(answer.status).toBe(200);
+    expect((await answer.text()).length).toBeGreaterThan(4_000_000);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+  }
 });
 
 it("orders a return after immediate resubscription or download into the same client cache", async () => {
@@ -599,7 +659,9 @@ it("does not give a slower, older snapshot a newer version than a concurrent wit
     await gate;
     return { records: [a] };
   });
-  const older = app.inject("/traff/comaps.xml?bbox=51,6,52,7").then((res) => res.statusCode);
+  const older = app
+    .inject({ url: "/traff/comaps.xml?bbox=51,6,52,7", remoteAddress: "192.0.2.2" })
+    .then((res) => res.statusCode);
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   try {
     expect(await send("POLL", id)).toContain('cancellation="true"');
@@ -633,4 +695,39 @@ it("cancels a cached closure when only CoMaps-unreadable messages remain", async
   const standard = await send("SUBSCRIBE", undefined, local);
   expect(standard).toContain("CONSTRUCTION_ROADWORKS");
   expect(standard).toContain(":point");
+});
+
+it("says so where comparing its reports took too long, and leaves none of them out", async () => {
+  const { app, read } = fixture();
+  // Lines of 512 vertices that swing across each other, each from another source than the last.
+  const records = Array.from({ length: 1_500 }, (_, i) => {
+    const report = closure(`r${i}`, 6.5);
+    return {
+      ...report,
+      validity: { status: "active", start: "2026-09-01T00:00:00Z", end: "2026-10-01T00:00:00Z" },
+      provenance: {
+        ...(situationDraft("r")["provenance"] as object),
+        sourceId: `source-${i % 50}`,
+      },
+      location: {
+        ...report.location,
+        geometry: {
+          type: "LineString",
+          coordinates: Array.from({ length: 512 }, (_, k) => [
+            6.5 + k * 2e-5,
+            51.25 + (i * 40) / 111_320 + (k % 2) * 3e-3,
+          ]),
+        },
+      },
+    };
+  });
+  read.mockResolvedValue({ records });
+  const folded = await app.inject("/traff.xml?dedupe=1");
+  expect(folded.headers["x-dedupe"]).toBe("partial");
+  const plain = await app.inject("/traff.xml");
+  expect(plain.headers["x-dedupe"]).toBeUndefined();
+  const messages = (xml: string) => xml.match(/<message /g)?.length;
+  expect(messages(folded.body)).toBe(messages(plain.body));
+  read.mockResolvedValue({ records: records.slice(0, 2) });
+  expect((await app.inject("/traff.xml?dedupe=1")).headers["x-dedupe"]).toBe("complete");
 });

@@ -49,11 +49,10 @@ COPY --from=builder /opt/venv /opt/venv
 COPY app ./app
 COPY scripts ./scripts
 
-# Run as a dedicated non-root user. The resolver only reads its own code and
-# talks to PostGIS over the network — it writes nothing to the filesystem.
+# Run as a dedicated non-root user that can change nothing of the image. The resolver
+# only reads its own code and talks to PostGIS over the network.
 RUN addgroup --system --gid 1001 resolver \
-    && adduser --system --uid 1001 --ingroup resolver resolver \
-    && chown -R resolver:resolver /app
+    && adduser --system --uid 1001 --ingroup resolver resolver
 USER resolver:resolver
 
 EXPOSE 4200

@@ -1,16 +1,26 @@
 import { sealInstanceId } from "@openconditions/core/server";
 import { isPeerBlocked } from "@openconditions/federation";
-import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AdminDeps, runAdminCommand, sealedInstanceId } from "../ops/admin.js";
 import { syncNdwSource } from "./ndw-fixtures.js";
-import { OWN_INSTANCE, ownSituation, situationId, storeSituation } from "./record-fixtures.js";
+import {
+  holdGrant,
+  OWN_INSTANCE,
+  ownSituation,
+  peerSituation,
+  receiveSituation,
+  registry,
+  shownSituations,
+  situationId,
+  storeSituation,
+} from "./record-fixtures.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
 
+const PEER = "peer.example.net";
 const NOW = "2026-11-17T12:00:00.000Z";
 
 beforeAll(async () => {
@@ -28,7 +38,7 @@ async function run(...args: string[]): Promise<{ code: number; lines: string[] }
   const lines: string[] = [];
   const deps: AdminDeps = {
     sql,
-    registry: productionRegistry(),
+    registry,
     instanceId: OWN_INSTANCE,
     operator: "ops@example.org",
     now: () => NOW,
@@ -60,7 +70,7 @@ describe("the federation admin command", () => {
     });
   });
 
-  it("erases a record held here once, and says when there is none", async () => {
+  it("erases a record held here once, keeps out one that is not, and lifts either", async () => {
     await storeSituation(sql, ownSituation("admin-erase"));
     const id = situationId("admin-erase");
     expect(await run("erase", "situation", id)).toEqual({ code: 0, lines: ["erased"] });
@@ -69,24 +79,131 @@ describe("the federation admin command", () => {
     expect(row?.tombstone_reason).toBe("rights_revoked");
     expect(await run("erase", "situation", id)).toEqual({ code: 0, lines: ["already erased"] });
     expect(await run("erase", "offer", "oc:offer:none:missing")).toEqual({
+      code: 0,
+      lines: ["nothing is held of it here: kept out from now on"],
+    });
+    expect(await run("lift", "oc:offer:none:missing")).toEqual({
+      code: 0,
+      lines: ["lifted: it may come back"],
+    });
+    expect(await run("lift", "oc:offer:none:missing")).toEqual({
       code: 1,
-      lines: ["not found"],
+      lines: ["no erasure of it stands here"],
     });
   });
 
-  it("makes a comparison with a peer due, or says the peer was never pulled", async () => {
-    expect((await run("reconcile", "never.example.net")).code).toBe(1);
+  it("shows what is read from peers, erases a record of theirs and keeps it out", async () => {
+    expect(await run("received")).toEqual({
+      code: 0,
+      lines: ["no source is read from a peer"],
+    });
+    await holdGrant(sql, PEER, "nl-rws");
+    const receive = () => receiveSituation(sql, PEER, peerSituation(PEER, "theirs", 1, "nl-rws"));
+    expect(await receive()).toMatchObject({ status: "landed", written: 1, erased: 0 });
+    const received = await run("received");
+    expect(received.lines).toEqual([
+      expect.stringMatching(
+        /^nl-rws from peer\.example\.net: current, 1 records, read 20\S+Z, source polled never/,
+      ),
+    ]);
+
+    const id = "oc:situation:nl-rws:theirs";
+    // A deletion that fails leaves nothing readable and is made up for. The erasure stands from its commit.
+    await sql`CREATE FUNCTION conditions.refuse_removal() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'could not delete the peer copy'; END $$`;
+    await sql`CREATE TRIGGER refuse_removal BEFORE DELETE ON conditions.peer_record
+      FOR EACH ROW EXECUTE FUNCTION conditions.refuse_removal()`;
+    try {
+      await expect(run("erase", "situation", id)).rejects.toThrow("could not delete the peer copy");
+      expect((await shownSituations(sql)).has(id)).toBe(false);
+      expect(await sql`SELECT 1 FROM conditions.peer_record WHERE record_id = ${id}`).toHaveLength(
+        1,
+      );
+    } finally {
+      await sql`DROP TRIGGER refuse_removal ON conditions.peer_record`;
+      await sql`DROP FUNCTION conditions.refuse_removal()`;
+    }
+    expect(await run("erase", "situation", id)).toEqual({
+      code: 0,
+      lines: ["erased what was received from peer.example.net"],
+    });
+    expect((await shownSituations(sql)).has(id)).toBe(false);
+    expect(await sql`SELECT 1 FROM conditions.peer_record WHERE record_id = ${id}`).toEqual([]);
+    expect(await receive()).toMatchObject({ status: "landed", written: 0, erased: 1 });
+    expect(await run("lift", id)).toEqual({
+      code: 0,
+      lines: [`lifted: its source is read again from ${PEER} after the next check`],
+    });
+  });
+
+  it("names the approved alias blocking a return to local data until it can poll", async () => {
+    const id = "nl-ndw-events";
+    const alias = "events-mirror";
+    await sql`INSERT INTO conditions.source_approval (source_id,review,reviewed,execution,schedule,blocked)
+      VALUES (${id},'approved','{}','poll','main=60','paused')`;
+    await run("origin", alias, PEER, "--alias", id);
+    const changed = await run("origin", alias, "local");
+    const paused = expect.stringContaining(
+      `${alias} awaits a complete local poll of ${id} (paused)`,
+    );
+    expect(changed.lines).toContainEqual(paused);
+    expect((await run("received")).lines).toContainEqual(paused);
+    expect((await run("origin", alias, "local")).lines).toContainEqual(paused);
+    await sql`UPDATE conditions.source_approval SET blocked='unused' WHERE source_id=${id}`;
+    expect((await run("received")).lines).toContainEqual(expect.stringContaining(`${id} (unused)`));
+    await sql`UPDATE conditions.source_approval SET blocked=NULL WHERE source_id=${id}`;
+    expect((await run("received")).lines).toContain(
+      `${alias} awaits a complete local poll of ${id}`,
+    );
+    await sql`UPDATE conditions.source_approval SET review=NULL WHERE source_id=${id}`;
+    expect((await run("received")).lines.join("\n")).not.toContain(`poll of ${id}`);
+  });
+
+  it("chooses who a source is read from, by every name it has here", async () => {
+    await sql`INSERT INTO conditions.source_authority
+      (source_id, logical_id, origin, chosen_at, chosen_by)
+      VALUES ('nl-rws', 'nl-rws', ${PEER}, now(), 'test') ON CONFLICT DO NOTHING`;
+    expect(await run("origin", "nl-rws", "local", "--alias", "rijkswaterstaat")).toEqual({
+      code: 0,
+      lines: [
+        "nl-rws, rijkswaterstaat: read from this instance's own collection from now on; what was there before is shown until this instance's own collection has been read whole, as long as it stands by itself",
+      ],
+    });
+    // Nothing of its own has been collected yet.
+    const shown = await sql`SELECT source_id FROM conditions.peer_grants_in_force(now())`;
+    expect(shown).toEqual([{ source_id: "nl-rws" }]);
+    expect(await run("origin", "nl-rws", "local")).toEqual({
+      code: 0,
+      lines: [expect.stringMatching(/already read from this instance's own collection$/)],
+    });
+    expect((await run("origin", "nl-rws", PEER)).lines[0]).toMatch(
+      /read from peer\.example\.net from now on/,
+    );
+    const names = await sql`SELECT source_id, origin FROM conditions.source_authority
+      WHERE logical_id = 'nl-rws' ORDER BY source_id`;
+    expect(names).toEqual([
+      { source_id: "nl-rws", origin: PEER },
+      { source_id: "rijkswaterstaat", origin: PEER },
+    ]);
+    await sql`UPDATE conditions.source_authority SET required_selections=ARRAY['one','two'] WHERE source_id='nl-rws'`;
+    expect((await run("received")).lines).toContain(
+      `nl-rws from ${PEER} awaits 2 required grants before handover`,
+    );
+    // This instance is named as local, so a typing slip never reads it as a peer.
+    expect((await run("origin", "nl-rws", OWN_INSTANCE)).code).toBe(2);
+  });
+
+  it("lists what peers were granted", async () => {
+    expect(await run("granted")).toEqual({ code: 0, lines: ["no peer holds a grant"] });
     await sql`
-      INSERT INTO conditions.federation_peer_cursor (peer_instance_id, cursor, updated_at)
-      VALUES ('pulled.example.net', '7.1', now())`;
-    const done = await run("reconcile", "pulled.example.net");
-    expect(done.code).toBe(0);
-    expect(done.lines).toHaveLength(1);
-    const [row] = await sql<{ due: Date | null; cls: string | null }[]>`
-      SELECT reconcile_due_since AS due, reconcile_class AS cls
-        FROM conditions.federation_peer_cursor WHERE peer_instance_id = 'pulled.example.net'`;
-    expect(row?.due?.toISOString()).toBe(NOW);
-    expect(row?.cls).toBeNull();
+      INSERT INTO conditions.federation_grant
+        (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch, issued_at,
+         expires_at)
+      VALUES (${PEER}, 'nl-ndw-events', ${sql.json({ source: "nl-ndw-events" })}, 'x', 0, '',
+              gen_random_uuid(), ${NOW}, '2026-11-24T12:00:00Z')`;
+    expect((await run("granted")).lines).toEqual([
+      'peer.example.net: nl-ndw-events until 2026-11-24T12:00:00.000Z {"source":"nl-ndw-events"}',
+    ]);
   });
 
   it("prints the usage and exits 2 on bad usage", async () => {
@@ -98,7 +215,9 @@ describe("the federation admin command", () => {
       ["block", "peer", "--why", "x"],
       ["erase", "observation", "x"],
       ["erase", "situation"],
-      ["reconcile"],
+      ["origin", "nl-rws"],
+      ["origin", "nl-rws", "local", "--alias"],
+      ["received", "extra"],
       ["blocked", "extra"],
     ]) {
       const { code, lines } = await run(...args);

@@ -87,6 +87,16 @@ function graphOf(raw: RawGraphStatus | undefined): OperationalFeedEvidence["grap
   };
 }
 
+/** What an approved feed that stands still is waiting for, by why it does. */
+const STANDSTILLS: ReadonlyMap<string, string | null> = new Map([
+  ["paused", "resume_feed"],
+  ["withdrawn", "update_importers"],
+  ["recovering", "resume_instance"],
+  ["unused", "change_selection"],
+  // A peer supplies it.
+  ["received", null],
+]);
+
 /**
  * What the feed needs, if anything. A road feed's events route only once the
  * segment graph they bind to is imported; places need no graph.
@@ -98,6 +108,9 @@ function operationalState(
 ): Pick<OperationalFeedEvidence, "status" | "action"> {
   if (feed.selectionState === "discovered" || feed.acquisition === "review_required")
     return { status: "discovered", action: "approve_source" };
+  const standstill = stringOrNull(feed.acquisition);
+  const resolve = standstill === null ? undefined : STANDSTILLS.get(standstill);
+  if (standstill !== null && resolve !== undefined) return { status: standstill, action: resolve };
   // Another process polls a delegated feed: `hasCredentials` is not its view.
   const configured = isRecord(feed.worker)
     ? feed.worker.credentials !== "missing"
@@ -105,6 +118,7 @@ function operationalState(
   if (!configured) return { status: "missing_configuration", action: "configure_credentials" };
   if (graph && graph.status !== "ready")
     return { status: `graph_${graph.status}`, action: "import_graph" };
+  if (feed.lastOutcome === "held") return { status: "held", action: "free_storage" };
   if (feed.lastOutcome === "failed" || (numberOrNull(feed.consecutiveFailures) ?? 0) > 0) {
     return { status: "failed", action: "investigate_poll_failures" };
   }

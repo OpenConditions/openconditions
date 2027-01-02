@@ -23,6 +23,12 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "compass",
+        "compass": "E",
+        "text": "Eastbound"
+      },
       "admin": {
         "country": "AU"
       }
@@ -81,7 +87,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "7934e92773f0d04cf19780380529dd58de0689fdffa8453553bbe7adac6ed5ea"
+    "contentHash": "b15aebf159a7a3ccbfa034dde872433f4a419a702e2c3a221613e95b6bb156f9"
   },
   {
     "id": "oc:situation:au-vic-transportvic-unplanned-events:UNP-5002",

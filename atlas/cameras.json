@@ -683,7 +683,8 @@
           "snapshot": {
             "completeness": "complete",
             "recordsPath": "features",
-            "totalCountPath": "totalFeatures"
+            "totalCountPath": "totalFeatures",
+            "idPath": "properties.cameraId"
           },
           "freshnessWindowSec": 1800,
           "license": "NLOD-2.0",
@@ -1566,13 +1567,8 @@
         "overpass": {
           "urls": {
             "title": "Overpass URLs",
-            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
+            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Standalone installs use overpass-api.de then overpass.kumi.systems by default.",
             "default": "https://overpass-api.de,https://overpass.kumi.systems"
-          },
-          "url": {
-            "title": "Overpass URL (legacy)",
-            "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
-            "default": ""
           }
         },
         "se-trafikverket": {
@@ -1725,9 +1721,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1829,9 +1825,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1907,9 +1903,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1974,9 +1970,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2052,9 +2048,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2146,9 +2142,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2228,9 +2224,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2356,9 +2352,9 @@
         "redistribution": false,
         "derivedRedistribution": false,
         "commercialUse": null,
+        "retention": false,
         "attributionRequired": true,
         "changeNotice": null,
-        "retention": false,
         "shareAlike": false
       },
       "evidence": {
@@ -2437,9 +2433,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": true
       },
       "evidence": {
@@ -2501,9 +2497,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2584,9 +2580,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2624,7 +2620,8 @@
       "snapshot": {
         "completeness": "complete",
         "recordsPath": "features",
-        "totalCountPath": "totalFeatures"
+        "totalCountPath": "totalFeatures",
+        "idPath": "properties.cameraId"
       },
       "freshnessWindowSec": 1800,
       "license": "NLOD-2.0",
@@ -2674,9 +2671,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2745,9 +2742,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2841,9 +2838,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2975,9 +2972,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3069,9 +3066,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3159,9 +3156,9 @@
         "redistribution": false,
         "derivedRedistribution": true,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -3268,9 +3265,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -3377,9 +3374,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -3486,9 +3483,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": false,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -3594,9 +3591,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -3703,9 +3700,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -3798,9 +3795,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": null,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {

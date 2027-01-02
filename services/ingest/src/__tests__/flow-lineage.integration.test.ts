@@ -14,6 +14,7 @@ import {
   siteKey,
   writeSiteReadings,
 } from "./helpers/flow-series.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -50,7 +51,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.segment_speed, conditions.segment_observation, conditions.sensor_segment,
-    conditions.road_segment, conditions.observation_latest, conditions.source, conditions.source_status CASCADE`;
+    conditions.road_segment, conditions.observation_latest, conditions.source, conditions.source_status, conditions.source_endpoint CASCADE`;
   await syncSources(
     sql,
     ["parent-a", "child-a", "sensor-b", "los-c", "los-d"].map((id) => ({
@@ -111,7 +112,7 @@ it("captures only selected field suppliers, parent notices, and all native right
 });
 it("propagates the speed receipt but recomputes ratio with target OSM free flow", async () => {
   await fuseSegmentSpeed(sql, () => NOW);
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [row] = await sql`SELECT * FROM conditions.segment_speed WHERE segment_id='2:f'`;
   expect(row!.field_sources).toEqual({
     speed: ["parent-a"],
@@ -254,7 +255,7 @@ it("preserves legacy speed values while omitting unproven propagated ratio and L
   await sql`INSERT INTO conditions.road_segment
     (segment_id,way_id,dir,geom,highway,ref,length_m,min_zoom,free_flow_kph,computed_at)
     VALUES ('6:f',6,'f',ST_GeomFromText('LINESTRING(5.11 52.1,5.115 52.1)',4326),'motorway','A',1000,5,120,${NOW})`;
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [row] =
     await sql`SELECT current_kph,speed_ratio,field_sources FROM conditions.segment_speed WHERE segment_id='6:f'`;
   expect(row!.current_kph).toBe(20);
@@ -379,7 +380,7 @@ it("declared-only measured confidence credits the worst LOS ties and propagated 
   await sql`INSERT INTO conditions.road_segment
     (segment_id,way_id,dir,geom,highway,ref,length_m,min_zoom,free_flow_kph,computed_at)
     VALUES ('8:f',8,'f',ST_GeomFromText('LINESTRING(5.11 52.1,5.12 52.1)',4326),'motorway','confidence',1000,5,NULL,${NOW})`;
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [estimated] =
     await sql`SELECT confidence,speed_ratio,field_sources FROM conditions.segment_speed WHERE segment_id='8:f'`;
   expect(estimated!.confidence).toBe("estimated");
@@ -402,7 +403,7 @@ it("does not invent precise lineage for a legacy raw non-sensor observation duri
   expect(measured!.speed_ratio).toBe(0.4);
   expect(measured!.contributing).toEqual(["child-a"]);
   expect(measured!.field_sources).toEqual({ geometry: ["openstreetmap"] });
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [estimated] =
     await sql`SELECT current_kph,field_sources FROM conditions.segment_speed WHERE segment_id='10:f'`;
   expect(estimated!.current_kph).toBe(40);
@@ -435,8 +436,7 @@ it("keeps an unchanged speed receipt when a LOS heartbeat or independent LOS val
   const [before] =
     await sql`SELECT field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;
   await sql`UPDATE conditions.source SET attribution='Heartbeat catalog change' WHERE id='parent-a'`;
-  await sql`INSERT INTO conditions.source_status(source,last_success_at,freshness_window_sec) VALUES ('child-a','2026-01-01T00:01:00Z',900)
-    ON CONFLICT(source) DO UPDATE SET last_success_at=EXCLUDED.last_success_at`;
+  await succeededAt(sql, "child-a", "2026-01-01T00:01:00Z");
   await writeSensorObservations(sql, () => "2026-01-01T00:01:00Z");
   const [after] =
     await sql`SELECT observed_at,field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;

@@ -9,10 +9,7 @@
       "iso3166": ["NL"]
     },
     "license": "CC0-1.0",
-    "trustTier": 1,
-    "capabilities": {
-      "convergenceBound": 300
-    }
+    "trustTier": 1
   },
   "pin": {
     "instanceId": "oc-nl",
@@ -35,29 +32,22 @@
       }
     ],
     "outbox": "https://publisher.example/conditions/peer/outbox",
-    "inbox": "https://publisher.example/conditions/peer/inbox",
-    "subscriptions": "https://publisher.example/conditions/peer/subscriptions",
-    "backfill": "https://publisher.example/conditions/peer/backfill",
-    "stream": "https://publisher.example/conditions/peer/stream",
+    "pull": "https://publisher.example/conditions/peer",
     "coverage": {
       "iso3166": ["NL"]
     },
     "capabilities": {
-      "convergenceBound": 300,
-      "protocolVersion": "0.3",
+      "protocolVersion": "0.4",
       "schemaVersions": ["kernel@1.0"],
       "wireFormats": ["application/json"],
-      "deliveryModes": ["pull", "webhook", "sse"],
-      "subscriptionFilters": [
+      "outboxFilters": [
         "bbox",
         "classes",
         "kinds",
         "domains",
-        "properties",
         "privacyClasses",
         "minEvidenceTier",
-        "maxAgeSec",
-        "sourceLiveness"
+        "maxAgeSec"
       ]
     },
     "license": "CC0-1.0",

@@ -1,5 +1,5 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
 import { SaxesParser, type SaxesTagNS } from "saxes";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
 import { sevasDirection } from "./sevas-effects.js";
@@ -28,7 +28,11 @@ const integer = (v: string | undefined) =>
     : undefined;
 const attr = (tag: SaxesTagNS, name: string) => tag.attributes[name]?.value;
 
-/** A complete SEVAS WFS document, including dispositions for excluded or unplaced segments. */
+/**
+ * A complete SEVAS WFS document, including dispositions for excluded or unplaced segments.
+ * What breaks the collection refuses it whole; a member that breaks its form is an error of its
+ * own, under its segment where it gives that.
+ */
 export function parseSevasSnapshot(
   input: string | Buffer,
   src: SourceDescriptor,
@@ -43,6 +47,7 @@ export function parseSevasSnapshot(
   let p: Record<string, string> | undefined;
   let field: string | undefined;
   let value = "";
+  let nested = false;
   let position = "";
   let crs: string | undefined;
   let dimension: string | undefined;
@@ -50,18 +55,32 @@ export function parseSevasSnapshot(
   let posCount = 0;
   let geometryCount = 0;
   const now = new Date().toISOString();
-  const fail = (message: string): never => {
+  /** What is wrong with the member being read, if anything is. */
+  let fault: string | undefined;
+  const refuse = (message: string): never => {
     throw new Error(`sevas: ${message}`);
   };
+  const fail = (message: string): void => {
+    if (!member) refuse(message);
+    fault ??= message;
+  };
 
-  function finishRecord() {
-    const props = p;
-    if (!props) return fail("member has no restriction segment");
+  function finishMember() {
+    const props = p ?? {};
     const local = integer(props["segment_id"]);
-    if (local === undefined) return fail("missing or invalid segment_id");
-    const id = `${src.id}:segment-${local}`;
+    const id = local === undefined ? null : `${src.id}:segment-${local}`;
     const sign = props["typ"];
-    if (!sign || !/^\d{3}(?:[.-]\d{1,2})?$/.test(sign)) return fail(`invalid sign type for ${id}`);
+    if (!p) fail("member has no restriction segment");
+    else if (id === null) fail("missing or invalid segment_id");
+    else if (!sign || !/^\d{3}(?:[.-]\d{1,2})?$/.test(sign)) fail("invalid sign type");
+    if (id === null || !sign || fault !== undefined) {
+      report.errors.push({
+        code: "malformed_record",
+        id,
+        sourcePath: `member[${report.inputCount - 1}]: ${fault}`,
+      });
+      return;
+    }
     const base = {
       id,
       version: null,
@@ -110,7 +129,7 @@ export function parseSevasSnapshot(
       ) ||
       !coordinates.some((c) => c[0] !== firstCoord[0] || c[1] !== firstCoord[1])
     ) {
-      recordSkipped(src.id, "no_geometry", 1);
+      skipEvent(src.id, "no_geometry", id);
       report.records.push({ ...base, disposition: "unlocatable" });
       return;
     }
@@ -178,14 +197,17 @@ export function parseSevasSnapshot(
       member = true;
       recordSeen = false;
       p = undefined;
-      if (++report.inputCount > MAX_MEMBERS) fail("member limit exceeded");
+      fault = undefined;
+      if (++report.inputCount > MAX_MEMBERS) refuse("member limit exceeded");
     } else if (stack.length === 2 && !([GML, WFS].includes(tag.uri) && tag.local === "boundedBy")) {
       fail("unexpected FeatureCollection child");
     } else if (member && stack.length === 3) {
-      if (recordSeen || tag.uri !== MS || tag.local !== "restriktionen_segmente")
-        fail("unexpected WFS member");
+      const segment = tag.uri === MS && tag.local === "restriktionen_segmente";
+      if (recordSeen || !segment) fail("unexpected WFS member");
+      // Of two segments in one member neither is the one it lists.
+      if (!recordSeen) p = {};
+      else if (segment) p = undefined;
       recordSeen = true;
-      p = {};
       position = "";
       crs = undefined;
       dimension = undefined;
@@ -197,7 +219,11 @@ export function parseSevasSnapshot(
       if (Object.hasOwn(p, field) || Object.keys(p).length >= 100)
         fail("duplicate or excessive segment fields");
       value = "";
-    } else if (field) fail("nested scalar field");
+      nested = false;
+    } else if (field) {
+      fail("nested scalar field");
+      nested = true;
+    }
     if (p && stack.length === 4) {
       if (tag.uri === MS && tag.local === "msGeometry") {
         if (++geometryCount > 1) fail("duplicate segment geometry");
@@ -254,27 +280,29 @@ export function parseSevasSnapshot(
   });
   const text = (s: string) => {
     if (field) {
-      value += s;
-      if (value.length > 4096) fail("scalar field limit exceeded");
+      if (value.length + s.length <= 4096) value += s;
+      else fail("scalar field limit exceeded");
     } else if (stack.at(-1)?.uri === GML && stack.at(-1)?.local === "posList" && p) position += s;
   };
   parser.on("text", text);
   parser.on("cdata", text);
   parser.on("closetag", (tag) => {
     if (field && stack.length === 4) {
-      if (p) p[field] = value.trim();
+      // A field in another form, or given twice, says nothing.
+      if (p && Object.keys(p).length < 100)
+        p[field] = nested || Object.hasOwn(p, field) ? "" : value.trim();
       field = undefined;
     }
-    if (member && stack.length === 3) finishRecord();
     if (stack.length === 2 && tag.uri === WFS && tag.local === "member") {
-      if (!recordSeen) fail("empty WFS member");
+      finishMember();
       member = false;
       p = undefined;
     }
     stack.pop();
   });
   parser.write(input.toString()).close();
-  if (!rootSeen || matched !== report.inputCount || returned !== report.records.length)
-    fail("member count mismatch");
+  const read = report.records.length + report.errors.length;
+  if (!rootSeen || matched !== report.inputCount || returned !== read)
+    refuse("member count mismatch");
   return report;
 }

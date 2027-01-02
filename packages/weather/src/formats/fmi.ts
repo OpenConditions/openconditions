@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -6,78 +7,13 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
-import type { WeatherCatalogFeed } from "../feed-schema.js";
+import type { WeatherReaderFeed } from "../feed-schema.js";
 import { isRecord, utcInstant } from "../records.js";
 import { reading, stationDraft } from "../station.js";
+import { FMI_PARAMETERS } from "./fmi-parameters.js";
 
-/** Precipitation channels remain withheld pending channel-specific sentinel qualification. */
-export const FMI_PARAMETERS = [
-  {
-    key: "t2m",
-    property: "weather.air_temperature",
-    unit: "Cel",
-    windowSec: 60,
-    aggregation: "mean",
-    min: -100,
-    max: 65,
-  },
-  {
-    key: "td",
-    property: "weather.dew_point",
-    unit: "Cel",
-    windowSec: 60,
-    aggregation: "mean",
-    min: -100,
-    max: 65,
-  },
-  {
-    key: "rh",
-    property: "weather.humidity",
-    unit: "%",
-    windowSec: 60,
-    aggregation: "mean",
-    min: 0,
-    max: 100,
-  },
-  {
-    key: "vis",
-    property: "weather.visibility",
-    unit: "m",
-    windowSec: 60,
-    aggregation: "mean",
-    min: 0,
-    max: 100000,
-  },
-  {
-    key: "ws_10min",
-    property: "weather.wind_speed",
-    unit: "m/s",
-    windowSec: 600,
-    aggregation: "mean",
-    min: 0,
-    max: 150,
-  },
-  {
-    key: "wd_10min",
-    property: "weather.wind_direction",
-    unit: "deg",
-    windowSec: 600,
-    aggregation: "mean",
-    min: 0,
-    max: 360,
-  },
-  {
-    key: "wg_10min",
-    property: "weather.wind_gust",
-    unit: "m/s",
-    windowSec: 600,
-    aggregation: "max",
-    min: 0,
-    max: 150,
-  },
-] as const;
 const namespaces: Record<string, string> = {
   wfs: "http://www.opengis.net/wfs/2.0",
   gml: "http://www.opengis.net/gml/3.2",
@@ -170,7 +106,7 @@ function normalizeXml(n: Node, inherited: Record<string, string>): Node {
       continue;
     }
     if (key.startsWith("@_")) {
-      const name = "@_" + expanded(key.slice(2), scope, true);
+      const name = `@_${expanded(key.slice(2), scope, true)}`;
       if (name in result) fail("duplicate expanded attribute");
       result[name] = value;
       continue;
@@ -318,6 +254,7 @@ function collection(body: Buffer): Node[] {
     matched = attr(root, "numberMatched");
   if (!/^\d+$/.test(returned) || returned !== matched || Number(returned) !== members.length)
     return fail("incomplete coverage member count");
+  accountFor(body);
   return members;
 }
 function point(n: Node, finnish = true): [number, number] {
@@ -371,7 +308,7 @@ interface Station {
   lifecycle: "operational" | "decommissioned";
 }
 function stations(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
   at: number,
 ): Map<string, Station> {
@@ -428,7 +365,7 @@ function stations(
   return result;
 }
 function observations(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
   ctx: ParseContext,
   index: ReadonlyMap<string, Station>,
@@ -564,7 +501,7 @@ function observations(
   return [...latest.values()].map((x) => x.draft);
 }
 export function parseFmiWeather(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -593,7 +530,7 @@ export function parseFmiWeather(
   return out;
 }
 export function parseFmiWeatherStatus(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

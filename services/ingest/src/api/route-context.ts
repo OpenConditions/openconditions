@@ -1,50 +1,62 @@
+import { randomBytes } from "node:crypto";
 import {
   canonicalFeatureRecord,
   type ExpandedFeature,
   type QueryRunner,
+  readExit,
+  readOwnRecord,
+  readReceivedRecord,
+  recordMayTake,
+  recordWithheld,
   type Scope,
+  type SourceExit,
 } from "@openconditions/core";
-import type { CanonicalFeature } from "@openconditions/core/server";
+import {
+  type CanonicalFeature,
+  type RevisionedClass,
+  SecretsKey,
+} from "@openconditions/core/server";
 import {
   type Catalog,
   type CrowdCredit,
   type EgressRecord,
-  type Env,
-  type ImpersonationOptions,
+  type ImpersonationClient,
   type LookupFn,
   publicRecords,
   withoutReporter,
 } from "@openconditions/ingest-framework";
-import {
-  featureSubjectKey,
-  NEAR_SCHEDULE_MS,
-  parseRecordId,
-  type Registry,
-} from "@openconditions/model";
-import { type FeedInfo, nextEffectTransition } from "@openconditions/publishers";
+import { featureSubjectKey, parseRecordId, type Registry } from "@openconditions/model";
+import type { FeedInfo } from "@openconditions/publishers";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { z } from "zod";
+import type { WorkAuthority } from "../authority/lease.js";
+import { aside } from "../client-bounds.js";
+import type { CredentialGap, CredentialSource } from "../credentials/source.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { isInteractive, type ReadAccess } from "../on-demand/access.js";
+import type { DemandBudget } from "../on-demand/budget.js";
 import {
+  type ExpiredFeature,
   type OnDemandCoverage,
+  type ReadThroughDeps,
   type ReadThroughQuery,
   readThrough,
 } from "../on-demand/read-through.js";
-import { runner } from "../query-runner.js";
+import { ReadAllowance, runner } from "../query-runner.js";
+import { clientKey } from "../rate-limit.js";
 import type { InFlight } from "../shutdown.js";
-import { queryError, type StreamQuery } from "./query.js";
+import { readBytes } from "./bounds.js";
+import {
+  type FeatureListQuery,
+  type LatestObservationQuery,
+  queryError,
+  type StreamQuery,
+} from "./query.js";
 import { scopeOf } from "./scope.js";
+import { sealedCursors } from "./sealed-cursor.js";
 
 export type Rec = Record<string, unknown>;
-
-/** The longest a collection may be cached: a feed refreshes within minutes. */
-export const MAX_CACHE_SECONDS = 90;
-
-/** Readings change every poll: a collection or series is cached this long. */
-export const OBSERVATION_CACHE_SECONDS = 30;
-
-/** A grid of readings changes with polls an hour apart and is costly to build. */
-export const GRID_CACHE_SECONDS = 60;
 
 export const FEED_INFO: FeedInfo = {
   attribution: "OpenConditions",
@@ -74,28 +86,6 @@ export function licensesOf(records: readonly Rec[], incomplete = false): string 
   return licenses.size > 0 ? [...licenses].sort().join(", ") : "none";
 }
 
-/**
- * Caches a response until its first effect changes state, at most
- * `MAX_CACHE_SECONDS`: a closure starting in a minute must not be served as
- * absent for longer than that.
- */
-export function cacheFor(reply: FastifyReply, records: readonly Rec[], at: Date): void {
-  const cutoff = at.getTime() + NEAR_SCHEDULE_MS;
-  const maxAgeMs = MAX_CACHE_SECONDS * 1000;
-  const nearby = Date.now() + maxAgeMs <= cutoff;
-  let next = nextEffectTransition(records, at, nearby ? cutoff : Infinity);
-  // The query instant can be historical, and the wall clock can advance during
-  // the scan. A miss only rules out changes up to the cutoff.
-  if (nearby && next === null && Date.now() + maxAgeMs > cutoff) {
-    next = nextEffectTransition(records, at);
-  }
-  const seconds =
-    next === null
-      ? MAX_CACHE_SECONDS
-      : Math.min(MAX_CACHE_SECONDS, Math.floor((Date.parse(next) - Date.now()) / 1000));
-  reply.header("Cache-Control", seconds > 0 ? `public, max-age=${seconds}` : "no-store");
-}
-
 /** The reader filters a collection or stream query names. */
 export function filtersOf(q: Omit<StreamQuery, "class" | "minSeverity"> & Partial<StreamQuery>) {
   return {
@@ -110,15 +100,10 @@ export function filtersOf(q: Omit<StreamQuery, "class" | "minSeverity"> & Partia
   };
 }
 
-/** Features and offers change with their source's poll. */
-export function cacheRecords(reply: FastifyReply): void {
-  reply.header("Cache-Control", `public, max-age=${MAX_CACHE_SECONDS}`);
-}
-
 /**
  * Records as the egress serves them in `scope`: in the public scope records
  * whose licence is not public are withheld; in every scope a crowd
- * reporter's key is stripped. A restricted source's records are withheld
+ * reporter's key is stripped. A withheld source's records are left out
  * by the reader, or by `servable` for a single record.
  */
 export function egress(records: readonly Rec[], scope: Scope): Rec[] {
@@ -166,22 +151,40 @@ interface OnDemandReads {
   deadlineMs: number;
   /** The instance on-demand records are written as. */
   instanceId: string;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** The role the cells are fetched under: a process that does not hold it answers from storage. */
+  authority: WorkAuthority;
+  /** Where a cell's fetch reads its source's credentials. */
+  credentialSource?: CredentialSource;
+  /** Why sources, by id, have none to go by now; they are not asked. */
+  readonly unprovided?: ReadonlyMap<string, CredentialGap>;
+  /** What decodes the answers; defaults to the process's own runner. */
+  importers?: ImporterRunner;
   /** Overrides the DNS resolver of the egress guard; tests only. */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
-  impersonation?: ImpersonationOptions;
+  impersonation?: ImpersonationClient;
   /** Tracks each cell fetch, so shutdown waits for one a read left running. */
   inFlight?: Pick<InFlight, "track">;
+  /** What all reads together may ask of publishers; absent, each is bounded by itself alone. */
+  demand?: DemandBudget;
+  /** See {@link ReadThroughDeps}. */
+  databaseTurns?: ReadThroughDeps["databaseTurns"];
+  held?: ReadThroughDeps["held"];
+  storage?: ReadThroughDeps["storage"];
 }
 
 export interface ApiRoutesDeps {
   registry: Registry;
+  /** The instance's own, for the places in cursors nobody may read; default one of this process. */
+  secretsKey?: SecretsKey;
   streamPollMs?: number;
   streamMaxConnections?: number;
+  /** The most situations a live stream follows; default 20,000. */
+  streamMaxSituations?: number;
   /** The clock an absent `at` and the series retention read; default the system clock. */
   now?: () => Date;
+  /** How long requests of one scope share the counts of `/coverage`; default half a minute. */
+  coverageMaxAgeMs?: number;
   /** Absent, no read fetches on-demand sources. */
   onDemand?: OnDemandReads;
   /** The catalogue `/sources` lists; absent, the list is empty. */
@@ -191,12 +194,13 @@ export interface ApiRoutesDeps {
 }
 
 /**
- * The response headers and body fields a read-through adds: a partial answer
- * is not cached, since the missing cells may land within seconds.
+ * The response headers and body fields a read-through adds. An answer with
+ * on-demand records is not cached: what it lacks may land within seconds, and what
+ * it has expires with its cell or goes when its source is withdrawn.
  */
 export function withCoverage(reply: FastifyReply, coverage: OnDemandCoverage | undefined) {
   if (coverage === undefined) return {};
-  if (coverage.partial) reply.header("Cache-Control", "no-store");
+  reply.header("Cache-Control", "no-store");
   return { coverage };
 }
 
@@ -263,6 +267,10 @@ export function parse<S extends z.ZodType>(
   return undefined;
 }
 
+/** Pass the parsed query intact so no route drops an acquisition restriction. */
+type OnDemandRequest = Partial<FeatureListQuery & LatestObservationQuery>;
+type Target = ReadThroughQuery["class"] | readonly ExpiredFeature[];
+
 /** Shared database, clock, scope, and on-demand read helpers for all record API route groups. */
 export interface ApiContext {
   sql: postgres.Sql;
@@ -271,103 +279,174 @@ export interface ApiContext {
   now: () => Date;
   readOnDemand: (
     req: FastifyRequest,
-    q: Partial<Omit<ReadThroughQuery, "scope" | "class">> & Pick<ReadThroughQuery, "class">,
+    q: OnDemandRequest,
+    target: Target,
   ) => Promise<OnDemandCoverage | undefined>;
-  restrictedOf: (sourceIds: readonly string[]) => Promise<Set<string>>;
-  servable: (records: readonly Rec[], scope: Scope) => Promise<Rec[]>;
-  restrictedFeatures: (featureIds: readonly string[]) => Promise<Set<string>>;
+  servable: ApiReader["servable"];
+  snapshot<T>(read: (reader: ApiReader) => Promise<T>): Promise<T>;
+  /** What of a cursor a reader may see; each list gives its own out through it. */
+  cursors: ReturnType<typeof sealedCursors>;
+}
+
+/** All parts of one response see the same local and received origins. */
+export interface ApiReader {
+  sql: postgres.Sql | postgres.TransactionSql;
+  db: QueryRunner;
+  servable: (records: readonly Rec[], scope: Scope, opts?: { past?: boolean }) => Promise<Rec[]>;
+  withheldFeatures: (featureIds: readonly string[], scope: Scope) => Promise<Set<string>>;
+  readCurrent: (
+    cls: RevisionedClass,
+    id: string,
+    at: Date,
+    scope: Scope,
+  ) => Promise<Rec | undefined>;
 }
 
 export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiContext {
-  const db = runner(sql);
+  const { db, servable } = recordReader(sql);
   const now = deps.now ?? (() => new Date());
 
-  /**
-   * Fetches the stale cells of the on-demand sources a bbox read touches
-   * before it reads storage; undefined when the read has no bbox or no
-   * on-demand source applies. Never fails the read: a fault of the
-   * read-through itself is logged and the read answers from storage.
-   */
+  /** A failed refresh never blocks the stored read. Report its coverage as incomplete. */
   async function readOnDemand(
     req: FastifyRequest,
-    q: Partial<Omit<ReadThroughQuery, "scope" | "class">> & Pick<ReadThroughQuery, "class">,
+    q: OnDemandRequest,
+    target: Target,
   ): Promise<OnDemandCoverage | undefined> {
     const reads = deps.onDemand;
-    if (reads === undefined || q.bbox === undefined) return undefined;
+    if (!reads || req.method !== "GET") return undefined;
+    const access: ReadAccess = {
+      scope: scopeOf(req),
+      acquisition: q.acquisition,
+      acquireSource: q.acquireSource,
+      sources: q.source,
+      origins: q.origin,
+      at: q.at,
+      since: q.since,
+      cursor: q.cursor,
+    };
+    if (!isInteractive(access)) return undefined;
+    const area =
+      typeof target !== "string"
+        ? { expired: target }
+        : q.bbox && {
+            bbox: q.bbox,
+            class: target,
+            ...(q.kind ? { kinds: q.kind } : {}),
+            ...(q.property ? { properties: q.property } : {}),
+            ...(q.domain ? { domain: q.domain } : {}),
+          };
+    if (!area) return undefined;
     try {
-      return await readThrough(
-        sql,
-        reads.catalog,
-        {
-          bbox: q.bbox,
-          class: q.class,
-          scope: scopeOf(req),
-          ...(q.kinds ? { kinds: q.kinds } : {}),
-          ...(q.properties ? { properties: q.properties } : {}),
-          ...(q.domain ? { domain: q.domain } : {}),
-          ...(q.sources ? { sources: q.sources } : {}),
-          ...(q.at ? { at: q.at } : {}),
-        },
-        {
-          fetch: reads.fetch,
-          now,
-          deadlineMs: reads.deadlineMs,
-          registry: deps.registry,
-          instanceId: reads.instanceId,
-          ...(reads.env ? { env: reads.env } : {}),
-          ...(reads.lookup ? { lookup: reads.lookup } : {}),
-          ...(reads.impersonation ? { impersonation: reads.impersonation } : {}),
-          ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),
-        },
+      return await aside(req, () =>
+        readThrough(
+          sql,
+          reads.catalog,
+          { ...access, ...area },
+          {
+            fetch: reads.fetch,
+            now,
+            deadlineMs: reads.deadlineMs,
+            authority: reads.authority,
+            registry: deps.registry,
+            instanceId: reads.instanceId,
+            ...(reads.credentialSource ? { credentialSource: reads.credentialSource } : {}),
+            ...(reads.unprovided ? { unprovided: reads.unprovided } : {}),
+            ...(reads.importers ? { importers: reads.importers } : {}),
+            ...(reads.lookup ? { lookup: reads.lookup } : {}),
+            ...(reads.impersonation ? { impersonation: reads.impersonation } : {}),
+            ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),
+            ...(reads.databaseTurns ? { databaseTurns: reads.databaseTurns } : {}),
+            ...(reads.held ? { held: reads.held } : {}),
+            ...(reads.storage ? { storage: reads.storage } : {}),
+            ...(reads.demand
+              ? {
+                  demand: {
+                    budget: reads.demand,
+                    caller: clientKey(req),
+                  },
+                }
+              : {}),
+          },
+        ),
       );
     } catch (err) {
       req.log.error(err, "[on-demand] read-through failed");
-      return undefined;
+      return { partial: true, sources: [] };
     }
   }
 
+  // Acquire on demand before opening this transaction. Never hold the
+  // snapshot across a provider request or while writing to a client.
+  async function snapshot<T>(read: (reader: ApiReader) => Promise<T>): Promise<T> {
+    const result = await sql.begin("isolation level repeatable read read only", async (tx) => ({
+      value: await read(recordReader(tx)),
+    }));
+    return result.value;
+  }
+  const cursors = sealedCursors(
+    deps.secretsKey ?? SecretsKey.parse(randomBytes(32).toString("hex")),
+  );
+  return { sql, db, deps, now, readOnDemand, servable, snapshot, cursors };
+}
+
+function recordReader(sql: ApiReader["sql"]): ApiReader {
+  const db = runner(sql, () => new ReadAllowance(readBytes()));
+
   /**
-   * The ids of `sourceIds` the catalogue marks restricted. Read from
-   * `conditions.source`, so an inactive source keeps its mark and a peer's
-   * or the crowd's source, which it does not hold, is not restricted.
+   * The single records `scope` may see, before the licence egress: none of a
+   * source withheld from it, as the list readers leave them out, and with
+   * `past` none of a source whose past states may not be kept. Read from
+   * `conditions.source`, which an inactive source stays in; a peer's or the
+   * crowd's source, which it does not hold, is not withheld.
    */
-  async function restrictedOf(sourceIds: readonly string[]): Promise<Set<string>> {
-    const distinct = [...new Set(sourceIds)];
-    if (distinct.length === 0) return new Set();
-    const rows = await sql<{ id: string }[]>`
-      SELECT id FROM conditions.source WHERE id = ANY(${distinct}::text[]) AND restricted`;
-    return new Set(rows.map((r) => r.id));
+  async function servable(
+    records: readonly Rec[],
+    scope: Scope,
+    { past = false }: { past?: boolean } = {},
+  ): Promise<Rec[]> {
+    if (records.length === 0) return [];
+    const rows = await sql<{ id: string; withheld: SourceExit[] }[]>`
+      SELECT id, withheld FROM conditions.source
+       WHERE id = ANY(${[...new Set(records.map(sourceIdOf))]}::text[])
+         AND cardinality(withheld) > 0`;
+    const withheld = new Map(rows.map((r) => [r.id, r.withheld]));
+    return records.filter((r) => {
+      const exits = withheld.get(sourceIdOf(r)) ?? [];
+      const origin = (r["provenance"] as Rec)["origin"];
+      return !recordWithheld(exits, origin, readExit(scope)) && !(past && exits.includes("keep"));
+    });
   }
 
   /**
-   * The single records `scope` may see, before the licence egress: in the
-   * public scope none of a restricted source, as the list readers withhold
-   * them; in the operator scope all of them.
+   * The ids of `featureIds` that `scope` is not served: those of a source
+   * withheld from it or read from a peer.
    */
-  async function servable(records: readonly Rec[], scope: Scope): Promise<Rec[]> {
-    if (scope === "operator" || records.length === 0) return [...records];
-    const restricted = await restrictedOf(records.map(sourceIdOf));
-    return records.filter((r) => !restricted.has(sourceIdOf(r)));
-  }
-
-  /** The ids of `featureIds` whose source is restricted. */
-  async function restrictedFeatures(featureIds: readonly string[]): Promise<Set<string>> {
+  async function withheldFeatures(
+    featureIds: readonly string[],
+    scope: Scope,
+  ): Promise<Set<string>> {
     if (featureIds.length === 0) return new Set();
     const rows = await sql<{ id: string }[]>`
       SELECT f.id FROM conditions.feature f
-        JOIN conditions.source s ON s.id = f.source_id
-       WHERE f.id = ANY(${[...featureIds]}::text[]) AND s.restricted`;
+       WHERE f.id = ANY(${[...featureIds]}::text[])
+         AND (NOT (${sql.unsafe(recordMayTake("f", readExit(scope)))})
+              OR conditions.source_is_received(f.source_id))`;
     return new Set(rows.map((r) => r.id));
   }
 
-  return {
-    sql,
-    db,
-    deps,
-    now,
-    readOnDemand,
-    restrictedOf,
-    servable,
-    restrictedFeatures,
-  };
+  /**
+   * A record by its id from whoever its source is read from: this instance's
+   * own while its polls carry it, ended or not, or else one a peer sent that
+   * holds at `at`.
+   */
+  async function readCurrent(
+    cls: RevisionedClass,
+    id: string,
+    at: Date,
+    scope: Scope,
+  ): Promise<Rec | undefined> {
+    return (await readOwnRecord(db, cls, id, at)) ?? readReceivedRecord(db, cls, id, at, scope);
+  }
+
+  return { sql, db, servable, withheldFeatures, readCurrent };
 }

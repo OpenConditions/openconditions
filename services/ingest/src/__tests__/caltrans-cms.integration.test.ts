@@ -9,12 +9,16 @@ import {
   retentionClasses,
   syncSources,
 } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 
 const registry = buildRegistry(productionModules);
@@ -124,13 +128,13 @@ it("retains subset/empty/failure last-good independently, clears blank/offline t
   });
   expect(JSON.stringify(shown.json().latest)).toContain("DRIVE SAFELY");
   expect(JSON.stringify(shown.json().latest)).toContain("Caltrans");
-  await db.sql`UPDATE conditions.source SET restricted=true WHERE id=${feed(12).id}`;
+  await setPermissions(db.sql, feed(12).id, { redistribute: "no" });
   const hidden = await app.inject({
     method: "GET",
     url: `/features?source=${feed(12).id}&expand=latest`,
   });
   expect(hidden.json().records).toHaveLength(0);
-  await db.sql`UPDATE conditions.source SET restricted=false WHERE id=${feed(12).id}`;
+  await setPermissions(db.sql, feed(12).id);
   await db.sql`UPDATE conditions.feature SET record=jsonb_set(record,'{provenance,upstream}','[{"publisher":"Unknown upstream","license":"NOASSERTION"}]'::jsonb) WHERE source_id=${feed(12).id}`;
   const upstreamHidden = await app.inject({
     method: "GET",
@@ -175,11 +179,18 @@ it("retains subset/empty/failure last-good independently, clears blank/offline t
     ).toBe(true);
     expect(JSON.stringify(body.latest)).not.toContain("DRIVE SAFELY");
   }
-  expect((await poll(12, [], true)).error).toBeUndefined();
+  // Signs end, and then their readings, once 3 polls over at least 10 minutes say so.
+  const tenMinutesOn = () => {
+    now = new Date(Date.parse(now) + 600000).toISOString();
+  };
+  for (let n = 0; n < 2; n++) {
+    expect((await poll(12, [], true)).error).toMatch(/shrank from 2 to 0/);
+    expect(await live(12)).toBe(2);
+  }
+  tenMinutesOn();
+  for (let n = 0; n < 2; n++) expect((await poll(12, [], true)).error).toBeUndefined();
   expect(await live(12)).toBe(0);
-  // Preserve the existing series shrink confirmation: 3 polls over at least 10 minutes.
-  expect((await poll(12, [], true)).error).toBeUndefined();
-  now = new Date(Date.parse(now) + 600000).toISOString();
+  tenMinutesOn();
   expect((await poll(12, [], true)).error).toBeUndefined();
   const [endedSeries] =
     await db.sql`SELECT count(*)::int AS n FROM conditions.observation_latest WHERE source_id=${feed(12).id} AND NOT (reading ? 'validUntil')`;

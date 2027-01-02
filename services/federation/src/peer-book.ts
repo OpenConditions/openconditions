@@ -5,7 +5,7 @@
  * both pin sets), each trusting beside its pins the keys it was seen to
  * rotate to (`federation_peer_key`) while the pin they lead back to stays.
  * A key two peers would claim is trusted for neither: a discovered peer's
- * key another peer pins is dropped, as is a learned key two peers learned.
+ * key another peer pins or is listed with is dropped, as is a learned key two peers learned.
  * Reloaded after each peer upkeep, so a key a peer rotated to is trusted
  * from then on.
  */
@@ -59,13 +59,21 @@ export class PeerBook {
     for (const peer of this.#configured) {
       for (const pin of peer.pinnedKeys) pinnedBy.set(pin, peer.instanceId);
     }
+    const claims = new Map<string, Set<string>>();
+    for (const peer of discovered) {
+      for (const key of peer.pinnedKeys) {
+        claims.set(key, (claims.get(key) ?? new Set()).add(peer.instanceId));
+      }
+    }
     this.#discovered = discovered
       .filter((peer) => peer.instanceId !== self)
       .map((peer) => ({
         ...peer,
         trustTier: 0 as const,
         pinnedKeys: peer.pinnedKeys.filter(
-          (key) => (pinnedBy.get(key) ?? peer.instanceId) === peer.instanceId,
+          (key) =>
+            pinnedBy.get(key) === peer.instanceId ||
+            (!pinnedBy.has(key) && claims.get(key)?.size === 1),
         ),
       }))
       .filter((peer) => peer.pinnedKeys.length > 0);

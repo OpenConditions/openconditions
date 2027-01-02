@@ -1,9 +1,10 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChildren, xmlText } from "@openconditions/datex2";
-import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework";
+import { countSkipped, reprojectorFor } from "@openconditions/ingest-framework/importer";
+import type { Los } from "@openconditions/road-network";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import { readFlowXml } from "./flow-xml.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -48,7 +49,6 @@ export function parseMadridFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const root = readFlowXml(input, { wrapper: "pms", record: "pm", ignoreAttributes: true });
-  if (!root) return { readings: [], failed: true };
 
   const toWgs = reprojectorFor("EPSG:25830");
   const readings: FlowReading[] = [];
@@ -57,25 +57,25 @@ export function parseMadridFlow(
       if (xmlText(pm["error"]) === "S") continue; // sensor fault this cycle
       const id = xmlText(pm["idelem"]);
       if (!id) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
 
       const rawX = xmlText(pm["st_x"]);
       const rawY = xmlText(pm["st_y"]);
       if (!rawX?.trim() && !rawY?.trim()) {
-        recordSkipped(src.id, "no_geometry");
+        countSkipped(src.id, "no_geometry");
         continue;
       }
       const x = numEs(rawX);
       const y = numEs(rawY);
       if (x == null || y == null || !toWgs) {
-        recordSkipped(src.id, x == null || y == null ? "malformed" : "no_geometry");
+        countSkipped(src.id, x == null || y == null ? "malformed" : "no_geometry");
         continue;
       }
       const [lon, lat] = toWgs([x, y]);
       if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
 
@@ -83,7 +83,7 @@ export function parseMadridFlow(
       if (!nivel) continue; // no level stated this cycle
       const los = losFromNivel(nivel);
       if (los === "unknown") {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const volume = numEs(xmlText(pm["intensidad"]));
@@ -101,7 +101,7 @@ export function parseMadridFlow(
       });
     } catch (err) {
       coreLog.warn("[madrid-flow] skipped malformed pm:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

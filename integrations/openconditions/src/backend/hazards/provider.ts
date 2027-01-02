@@ -6,7 +6,7 @@ import type {
   HazardsProvider,
 } from "@openmapx/integration-sdk/hazards";
 import type { OpenConditionsClient, OpenConditionsParams } from "../client.js";
-import { createCursorGuard, MAX_AREA_PAGES } from "../features/read.js";
+import { createCursorGuard, MAX_AREA_PAGES, partialOf, unlistedOfPeer } from "../features/read.js";
 import { type Rec, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
 import {
@@ -120,22 +120,22 @@ export function createHazardsProvider(
     return { records, partArea: cursor !== null };
   }
 
-  /**
-   * Whether a record may be served under the live source list: a feed record
-   * whose source is listed. Records of other origins (crowd reports,
-   * federated and derived records) are not feeds and are not in the list.
-   */
+  /** Whether a record may be served under the live source list, `crowd` being the source of reports. */
   const listed = (record: Rec): boolean => {
-    const provenance = rec(record["provenance"]);
-    const origin = provenance["origin"];
-    if (origin !== undefined && origin !== "feed") return true;
-    const sourceId = str(provenance["sourceId"]);
+    const sourceId = str(rec(record["provenance"])["sourceId"]);
     return sourceId !== undefined && sources.has(sourceId);
   };
 
   /** A record that may be served and whose source the deployment has not excluded. */
   const admitted = (record: Rec, excluded?: ReadonlySet<string>): boolean =>
     listed(record) && !(excluded?.has(String(rec(record["provenance"])["sourceId"])) ?? false);
+
+  /** Why an answer over `records` misses some, if it does. */
+  const gapIn = (records: readonly Rec[], partArea: boolean, excluded?: readonly string[]) =>
+    partialOf(
+      partArea,
+      records.some((record) => unlistedOfPeer(record, sources, excluded)),
+    );
 
   const unavailable = <T extends object>(empty: T): T & { partial: DataSourcePartialReason } => ({
     ...empty,
@@ -170,7 +170,7 @@ export function createHazardsProvider(
       const alerts = records.flatMap((record) =>
         admitted(record, excluded) ? (situationToAlert(record, sources, q?.lang) ?? []) : [],
       );
-      return partArea ? { alerts, partial: "area" } : { alerts };
+      return { alerts, ...gapIn(records, partArea, q?.excludedSourceIds) };
     },
     async getNaturalHazards(bbox, q) {
       if (!sources.ready) return unavailable({ hazards: [] });
@@ -189,7 +189,7 @@ export function createHazardsProvider(
       const hazards = records.flatMap((record) =>
         admitted(record, excluded) ? (situationToNaturalHazard(record, sources, q.lang) ?? []) : [],
       );
-      return partArea ? { hazards, partial: "area" } : { hazards };
+      return { hazards, ...gapIn(records, partArea, q.excludedSourceIds) };
     },
     async getFirePixels(bbox, q) {
       if (!sources.ready) return unavailable({ pixels: [] });

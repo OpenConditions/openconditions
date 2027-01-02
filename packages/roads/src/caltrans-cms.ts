@@ -2,12 +2,15 @@ import { createHash } from "node:crypto";
 import {
   emptyParseOutput,
   type FeedPayloads,
+  keptUntil,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { observationId } from "@openconditions/model";
-import type { RoadFeed } from "./feed-schema.js";
+import type { RoadReaderFeed } from "./feed-schema.js";
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj =>
@@ -39,7 +42,7 @@ export function cmsTime(date: unknown, time: unknown): string | undefined {
 
 /** Agency CMS only; district is configuration, never the unreliable wire district. */
 export function parseCaltransCms(
-  feed: RoadFeed,
+  feed: RoadReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -50,8 +53,7 @@ export function parseCaltransCms(
   const body = bodies[0];
   if (bodies.length !== 1 || !body)
     throw new Error("caltrans-cms requires exactly one district payload");
-  const doc = obj(JSON.parse(body.toString("utf8")));
-  if (!Array.isArray(doc["data"])) throw new Error("caltrans-cms data must be an array");
+  const signs = readList(body, "the caltrans-cms answer", "data");
   const out = emptyParseOutput();
   out.featuresComplete = feed.caltransSnapshotQualified === true;
   const seen = new Set<string>();
@@ -64,14 +66,14 @@ export function parseCaltransCms(
       ),
     ).toISOString(),
   };
-  for (const row of doc["data"]) {
+  keptUntil(feed.id, freshness.expiresAt);
+  for (const row of signs) {
     const raw = obj(obj(row)["cms"]),
       loc = obj(raw["location"]),
       message = obj(raw["message"]);
     const name = text(loc["locationName"]),
       index = text(raw["index"]);
     if (!name) {
-      out.featuresComplete = false;
       recordSkipped(feed.id, "malformed");
       continue;
     }
@@ -95,9 +97,9 @@ export function parseCaltransCms(
       .digest("hex");
     if (seen.has(key)) throw new Error("ambiguous Caltrans CMS identity");
     seen.add(key);
+    const id = `oc:feature:${feed.id}:${key}`;
     if (!index) {
-      out.featuresComplete = false;
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", id);
       continue;
     }
     const lon = Number(text(loc["longitude"])),
@@ -112,11 +114,9 @@ export function parseCaltransCms(
       lat < 32 ||
       lat > 42.1
     ) {
-      out.featuresComplete = false;
-      recordSkipped(feed.id, "no_geometry");
+      recordUnread(feed.id, "no_geometry", id);
       continue;
     }
-    const id = `oc:feature:${feed.id}:${key}`;
     const location = {
       geometry: { type: "Point", coordinates: [lon, lat] },
       extent: "point",

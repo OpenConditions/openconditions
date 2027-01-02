@@ -15,10 +15,11 @@ import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { bindSite, type SiteReading, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
+import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
-const NOW = "2026-01-01T00:00:00Z";
+const NOW = new Date(Date.now() - 60_000).toISOString();
 const TOKEN = "operator-token-for-flow-permission-tests-0123456789";
 beforeAll(async () => {
   db = await createTestDatabase();
@@ -26,6 +27,7 @@ beforeAll(async () => {
 }, 120000);
 beforeEach(async () => {
   await sql`TRUNCATE conditions.segment_speed,conditions.segment_observation,conditions.sensor_segment,conditions.road_segment,conditions.observation_latest CASCADE`;
+  await speedsOfNow(sql);
   await syncSources(sql, [
     {
       id: "native",
@@ -85,7 +87,7 @@ it("withholds captured restricted upstream speed and its propagated estimate fro
   await seedSpeed("a", [{ publisher: "Restricted authority", license: "ODbL-1.0" }]);
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const app = Fastify();
   registerScope(app, TOKEN);
   registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
@@ -107,6 +109,26 @@ it("withholds captured restricted upstream speed and its propagated estimate fro
   }
 });
 
+it("hides speeds and estimates while an input source has a pending removal", async () => {
+  await seedSpeed("a", [{ publisher: "Authority", license: "CC-BY-4.0" }]);
+  await writeSensorObservations(sql, () => NOW);
+  await fuseSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
+  const app = Fastify();
+  registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
+  try {
+    const [tile] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
+    expect(mvtProperties(tile!.mvt).map((feature) => feature.current_kph)).toEqual([40, 40]);
+    await sql`UPDATE conditions.source SET pending_removal =
+      '{"properties":["traffic.speed"],"components":false,"situations":true,"history":true}'
+      WHERE id='native'`;
+    await expectPublicSpeedWithheld(app);
+  } finally {
+    await sql`UPDATE conditions.source SET pending_removal = NULL WHERE id='native'`;
+    await app.close();
+  }
+});
+
 it("uses exact acquired permission IDs and reevaluates the current classifier without catalogue credit inference", async () => {
   await seedSpeed("a", [
     { publisher: "Authority", license: "CC-BY-4.0" },
@@ -116,7 +138,7 @@ it("uses exact acquired permission IDs and reevaluates the current classifier wi
   await sql`UPDATE conditions.observation_latest SET template=jsonb_set(template,'{provenance,upstream}','[{"publisher":"Later metadata","license":"ODbL-1.0"}]'::jsonb)`;
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const held =
     await sql`SELECT permission_licenses FROM conditions.segment_speed ORDER BY segment_id`;
   expect(held.map((row) => [...row.permission_licenses].sort())).toEqual([

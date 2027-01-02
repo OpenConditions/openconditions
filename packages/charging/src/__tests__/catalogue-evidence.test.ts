@@ -91,7 +91,7 @@ test("NOBIL only advertises payment and authentication from charging entries", (
   expect(drainSkipped(feed.id)).toEqual({ unknown_value: 1 });
 });
 
-test("Overpass excludes zero groups without moving the rating or losing the first real EVSE ID", () => {
+test("Overpass excludes zero groups without moving the rating, and keeps the one EVSE ID of two charge points with the site", () => {
   const tags = {
     amenity: "charging_station",
     "socket:type2": "0;2",
@@ -105,8 +105,12 @@ test("Overpass excludes zero groups without moving the rating or losing the firs
   );
   expect(features[0]).toMatchObject({
     components: [
-      { key: "type2-2", details: { quantity: 2, evseId: "DE*ABC*E1" } },
+      { key: "type2-2", details: { quantity: 2 } },
       { key: "type2-2/1", details: { maxPowerKw: 22 } },
     ],
   });
+  expect(features[0]?.["externalIds"]).toContainEqual(
+    expect.objectContaining({ scheme: "emi3:evse", id: "DEABCE1" }),
+  );
+  expect(JSON.stringify(features[0]?.["components"])).not.toContain("evseId");
 });

@@ -1,11 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { coreLog } from "@openconditions/core";
 import { type ParseError, parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
 import type { z } from "zod";
-import { assertPublicUrl, guardedFetch } from "../egress.js";
-import { credentialRefs } from "./credentials.js";
+import { feedAccounts } from "./credentials.js";
 import type { IngestDomain } from "./domain.js";
 import { type Region, regionOfFile } from "./ids.js";
 import {
@@ -18,7 +16,7 @@ import {
 import { toCatalogFeed } from "./resolve.js";
 import { materializeCatalogChildren } from "./resolvers.js";
 import { credentialsFileSchema, regionFileSchema } from "./schema.js";
-import type { CatalogFeed, CredentialField, FeedDefinition, FetchFn, Maintainer } from "./types.js";
+import type { CatalogFeed, CredentialField, FeedDefinition, Maintainer } from "./types.js";
 
 /** One `feeds/<domain>/<region>.jsonc` file as read. */
 export interface CatalogFile {
@@ -36,18 +34,17 @@ export interface SharedCredentials {
   groups: Readonly<Record<string, Readonly<Record<string, CredentialField>>>>;
 }
 
-export interface CatalogLayers {
-  /** The catalogue shipped with the release. */
-  baked: string;
-  /** An operator's directory; absent or missing is no layer. */
-  mount?: string;
-  /** A bundle of region files fetched at startup, with the last good one kept at `snapshotPath`. */
-  remote?: {
-    url: string;
-    snapshotPath: string;
-    /** Read the last good copy only, for a reader that must not fetch another; throws without one. */
-    snapshotOnly?: boolean;
-  };
+/** A catalogue's files as read, before it is linted or resolved. */
+export interface CatalogFiles {
+  files: CatalogFile[];
+  credentials: SharedCredentials;
+}
+
+/** One feed this instance defines itself, as its region file would hold it. */
+export interface LocalFeed {
+  domain: string;
+  region: string;
+  definition: unknown;
 }
 
 export interface Catalog {
@@ -62,21 +59,24 @@ export interface Catalog {
   discovered: readonly CatalogFeed[];
   /** Feeds kept in the catalogue with a reason, never polled. */
   disabled: readonly CatalogFeed[];
+  /**
+   * The release's own definitions of feeds the instance defines itself: what
+   * they withhold counts as well, so a definition of one's own widens nothing.
+   */
+  overridden: readonly CatalogFeed[];
+  /**
+   * The children of disabled registries. None of them is offered, and what is
+   * kept of one still follows the rights its definition states now.
+   */
+  retired: readonly CatalogFeed[];
   credentials: SharedCredentials;
 }
 
-interface Layer {
-  files: CatalogFile[];
-  credentials: SharedCredentials;
-}
+/** A catalogue that cannot be used as it is written; its message names each thing that is wrong. */
+export class InvalidCatalog extends Error {}
 
 /** Generated JSON Schemas sit beside the domain directories. */
 const SCHEMA_DIR = "schema";
-
-// Caps for the remote bundle: declarative JSON, a few MB is generous.
-const REMOTE_MAX_BYTES = 5_000_000;
-const REMOTE_TIMEOUT_MS = 15_000;
-const REMOTE_MAX_REDIRECTS = 3;
 
 /** `file:line:column` of an offset, both 1-based. */
 function position(file: string, text: string, offset: number): string {
@@ -150,7 +150,41 @@ function regionOf(file: string, errors: string[]): Region | undefined {
 }
 
 function throwIfAny(errors: string[], what: string): void {
-  if (errors.length > 0) throw new Error(`${what}:\n  ${errors.join("\n  ")}`);
+  if (errors.length > 0) throw new InvalidCatalog(`${what}:\n  ${errors.join("\n  ")}`);
+}
+
+/** One file of a catalogue: where it lies below the catalogue, what to call it, and its text. */
+interface CatalogText {
+  path: string;
+  label: string;
+  text: string;
+}
+
+/** Reads a catalogue's texts; every problem is collected and thrown at once. */
+function parseCatalog(
+  what: string,
+  texts: readonly CatalogText[],
+  domains: readonly IngestDomain[],
+  errors: string[] = [],
+): CatalogFiles {
+  const files: CatalogFile[] = [];
+  let credentials: SharedCredentials = { groups: {} };
+  for (const { path: at, label, text } of texts) {
+    const value = parseText(label, text, errors);
+    if (at === CREDENTIALS_FILE) {
+      if (value !== undefined) credentials = sharedCredentials(label, value, errors);
+      continue;
+    }
+    const domain = domains.find((d) => d.id === path.posix.dirname(at));
+    const region = regionOf(label, errors);
+    if (domain === undefined) errors.push(`${label}: of no known domain`);
+    if (domain === undefined || region === undefined || value === undefined) continue;
+    const parsed = regionFile(label, domain, region, value, errors);
+    if (parsed) files.push(parsed);
+  }
+  errors.push(...duplicateIdIssues(files).map(formatCatalogIssue));
+  throwIfAny(errors, `invalid feed catalogue ${what}`);
+  return { files, credentials };
 }
 
 /**
@@ -170,12 +204,15 @@ export function readCatalogDir(
   dir: string,
   domains: readonly IngestDomain[],
   opts: { otherDomains?: "error" | "ignore" } = {},
-): { files: CatalogFile[]; credentials: SharedCredentials } {
+): CatalogFiles {
   const errors: string[] = [];
-  const files: CatalogFile[] = [];
-  const entries = readdirSync(dir, { withFileTypes: true });
+  const texts: CatalogText[] = [];
+  const read = (at: string) => {
+    const label = path.join(dir, at);
+    texts.push({ path: at, label, text: readFileSync(label, "utf8") });
+  };
 
-  for (const entry of entries) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name === SCHEMA_DIR) continue;
     if (opts.otherDomains !== "ignore" && !domains.some((d) => d.id === entry.name)) {
       errors.push(`${path.join(dir, entry.name)}: unknown domain directory ${entry.name}`);
@@ -185,264 +222,105 @@ export function readCatalogDir(
   for (const domain of domains) {
     const domainDir = path.join(dir, domain.id);
     if (!existsSync(domainDir)) continue;
-    const names = readdirSync(domainDir).sort();
-    for (const name of names) {
+    for (const name of readdirSync(domainDir).sort()) {
       // A hidden file (Finder's `.DS_Store`, an editor's swap file) is no one's region file.
       if (name.startsWith(".")) continue;
-      const file = path.join(domainDir, name);
       // Anything else would silently not load: a renamed or misnamed file is an error.
-      if (!name.endsWith(".jsonc")) {
-        errors.push(`${file}: not a region file (<region>.jsonc)`);
-        continue;
-      }
-      const region = regionOf(file, errors);
-      const value = parseText(file, readFileSync(file, "utf8"), errors);
-      if (region === undefined || value === undefined) continue;
-      const parsed = regionFile(file, domain, region, value, errors);
-      if (parsed) files.push(parsed);
+      if (name.endsWith(".jsonc")) read(`${domain.id}/${name}`);
+      else errors.push(`${path.join(domainDir, name)}: not a region file (<region>.jsonc)`);
     }
   }
-
-  let credentials: SharedCredentials = { groups: {} };
-  const credentialsPath = path.join(dir, CREDENTIALS_FILE);
-  if (existsSync(credentialsPath)) {
-    const value = parseText(credentialsPath, readFileSync(credentialsPath, "utf8"), errors);
-    if (value !== undefined) credentials = sharedCredentials(credentialsPath, value, errors);
-  }
-
-  errors.push(...duplicateIdIssues(files).map(formatCatalogIssue));
-  throwIfAny(errors, `invalid feed catalogue ${dir}`);
-  return { files, credentials };
+  if (existsSync(path.join(dir, CREDENTIALS_FILE))) read(CREDENTIALS_FILE);
+  return parseCatalog(dir, texts, domains, errors);
 }
 
-/**
- * A remote bundle, `{ "files": { "<domain>/<region>": <region file>,
- * "credentials": <credentials file> } }`, parsed as strictly as a directory.
- */
-function parseBundle(label: string, text: string, domains: readonly IngestDomain[]): Layer {
-  const errors: string[] = [];
-  const raw: unknown = JSON.parse(text);
-  const entries = raw && typeof raw === "object" ? (raw as { files?: unknown }).files : undefined;
-  if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
-    throw new Error(`${label}: a bundle is { "files": { … } }`);
-  }
-
-  const files: CatalogFile[] = [];
-  let credentials: SharedCredentials = { groups: {} };
-  for (const [key, value] of Object.entries(entries)) {
-    const file = `${label}#${key}`;
-    if (key === "credentials") {
-      credentials = sharedCredentials(file, value, errors);
-      continue;
-    }
-    const [domainId, regionName, ...rest] = key.split("/");
-    const domain = domains.find((d) => d.id === domainId);
-    if (!domain || regionName === undefined || rest.length > 0) {
-      errors.push(`${file}: not a "<domain>/<region>" of a known domain`);
-      continue;
-    }
-    const region = regionOf(`${file}.jsonc`, errors);
-    if (region === undefined) continue;
-    const parsed = regionFile(file, domain, region, value, errors);
-    if (parsed) files.push(parsed);
-  }
-
-  errors.push(...duplicateIdIssues(files).map(formatCatalogIssue));
-  throwIfAny(errors, `invalid remote feed bundle ${label}`);
-  return { files, credentials };
-}
-
-/** The lint errors of the catalogue the layers merge into, as lines. */
-function lintErrors(
-  layers: readonly Layer[],
+/** {@link readCatalogDir} for files a release holds, by their path below its catalogue. */
+export function readCatalogTexts(
+  what: string,
+  texts: ReadonlyMap<string, string>,
   domains: readonly IngestDomain[],
-  now: Date,
-): string[] {
-  const { files, credentials } = mergeLayers(layers);
-  return lintCatalog(files, credentials, domains, now)
-    .filter((issue) => issue.level === "error")
-    .map(formatCatalogIssue);
+): CatalogFiles {
+  return parseCatalog(
+    what,
+    [...texts].map(([at, text]) => ({ path: at, label: `${what}/${at}`, text })),
+    domains,
+  );
 }
 
-/** The host of a request URL; an unparseable one (a templated host) stands as written. */
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
+/** Where the files of the instance's own feeds are said to lie. */
+const LOCAL = "local";
+
+/** The instance's own feeds as region files; throws, naming each, when one is malformed. */
+function localFiles(feeds: readonly LocalFeed[], domains: readonly IngestDomain[]): CatalogFile[] {
+  const errors: string[] = [];
+  const grouped = new Map<string, LocalFeed[]>();
+  for (const feed of feeds) {
+    const key = `${feed.domain}/${feed.region}`;
+    grouped.set(key, [...(grouped.get(key) ?? []), feed]);
   }
+  const files = [...grouped].flatMap(([key, [first, ...rest]]) => {
+    const label = `${LOCAL}/${key}.jsonc`;
+    const domain = domains.find((d) => d.id === first?.domain);
+    if (domain === undefined || first === undefined) {
+      errors.push(`${label}: of no known domain`);
+      return [];
+    }
+    const region = regionOf(label, errors);
+    if (region === undefined) return [];
+    const value = {
+      $schema: `../${SCHEMA_DIR}/${domain.id}.schema.json`,
+      feeds: [first, ...rest].map(({ definition }) => definition),
+    };
+    return regionFile(label, domain, region, value, errors) ?? [];
+  });
+  errors.push(...duplicateIdIssues(files).map(formatCatalogIssue));
+  throwIfAny(errors, "invalid local feed definitions");
+  return files;
 }
 
-/** Every host a feed sends requests to: its endpoints' URLs and its OAuth token URL. */
-function requestHosts(feed: FeedDefinition): Set<string> {
-  const urls = Object.values(feed.endpoints).flatMap((e) => [
-    ...(e.url !== undefined ? [e.url] : []),
-    ...(e.urls ?? []),
-  ]);
-  if (
-    feed.auth?.kind === "oauth2-client-credentials" ||
-    feed.auth?.kind === "oauth2-authorization-code"
-  ) {
-    urls.push(feed.auth.tokenUrl);
-  }
-  return new Set(urls.map(hostOf));
+/** The id a feed the instance defines itself goes by; throws when it is malformed. */
+export function localFeedId(feed: LocalFeed, domains: readonly IngestDomain[]): string {
+  const [file] = localFiles([feed], domains);
+  const [definition] = file?.feeds ?? [];
+  if (file === undefined || definition === undefined)
+    throw new InvalidCatalog("no feed is defined");
+  return feedIdIn(file, definition);
 }
+
+const dataCadence = (feed: FeedDefinition) =>
+  Math.min(
+    ...Object.values(feed.endpoints)
+      .filter(({ decoder }) => decoder === undefined)
+      .map(({ cadenceSec }) => cadenceSec),
+  );
 
 /**
- * Where a remote layer could route the operator's credentials to a host of its
- * choosing: a feed that reads a shared credential group (whose values the
- * operator set for other feeds) that no baked or mounted feed of its id
- * already reads, or an override of a baked or mounted feed that reads
- * credentials, sending them to a host that feed does not use. So a remote
- * layer may update a credentialed feed in place, never take its credentials
- * anywhere new.
+ * What a definition of one's own may not change of the release's: a feed it
+ * keeps disabled stays so, and no publisher is asked more often or faster
+ * than the release established. Rights are held together by the policy.
  */
-function remoteCredentialErrors(remote: Layer, local: readonly Layer[]): string[] {
-  const localFeeds = new Map<string, FeedDefinition>();
-  for (const layer of local) {
-    for (const file of layer.files) {
-      for (const feed of file.feeds) localFeeds.set(feedIdIn(file, feed), feed);
+function overrideErrors(id: string, own: FeedDefinition, release: FeedDefinition): string[] {
+  const errors: string[] = [];
+  if (release.disabled && !own.disabled) {
+    errors.push(`${id}: the release keeps it disabled (${release.disabled.reason})`);
+  }
+  for (const [role, { cadenceSec }] of Object.entries(own.endpoints)) {
+    // One the release does not have is held to the fastest data it does.
+    const least = release.endpoints[role]?.cadenceSec ?? dataCadence(release);
+    if (cadenceSec < least) {
+      errors.push(`${id}: its ${role} polled more often than every ${least} s`);
     }
   }
-  const errors: string[] = [];
-  for (const file of remote.files) {
-    for (const feed of file.feeds) {
-      const id = feedIdIn(file, feed);
-      const local = localFeeds.get(id);
-      const localRefs = new Set(local ? credentialRefs(local).map(({ ref }) => ref) : []);
-      for (const { ref } of credentialRefs(feed)) {
-        if (ref.startsWith("@") && !localRefs.has(ref)) {
-          errors.push(`${file.path} ${id}: a remote feed may not read shared credential ${ref}`);
-        }
-      }
-      if (!local || localRefs.size === 0) continue;
-      const hosts = requestHosts(local);
-      const foreign = [...requestHosts(feed)].filter((host) => !hosts.has(host));
-      if (foreign.length > 0) {
-        errors.push(
-          `${file.path} ${id}: a remote override of a feed with credentials may not send them to ${foreign.join(", ")}`,
-        );
-      }
+  for (const [limit, unit] of [
+    ["perMinute", "minute"],
+    ["perDay", "day"],
+  ] as const) {
+    const most = release.requestLimits?.[limit];
+    if (most !== undefined && (own.requestLimits?.[limit] ?? Number.POSITIVE_INFINITY) > most) {
+      errors.push(`${id}: more than its publisher's ${most} requests a ${unit}`);
     }
   }
   return errors;
-}
-
-/**
- * Whether a remote layer may join the catalogue. The remote is untrusted, and a
- * bad one must fall back rather than stop the service, so it is judged where it
- * lands: merged with the baked and mounted layers. Throws when it could route
- * credentials (see {@link remoteCredentialErrors}), or when that catalogue has
- * errors the one without the remote does not (an unknown licence, a private
- * URL, a shared group it replaces or leaves with one user); errors the baked
- * and mounted layers have on their own are theirs, and `loadCatalog` reports them.
- */
-function admitRemote(remote: Layer, ctx: RemoteContext, label: string): Layer {
-  const { baked, mounted, domains, now } = ctx;
-  const without = new Set(lintErrors([baked, ...mounted], domains, now));
-  const merged = lintErrors([baked, remote, ...mounted], domains, now);
-  throwIfAny(
-    [
-      ...remoteCredentialErrors(remote, [baked, ...mounted]),
-      ...merged.filter((error) => !without.has(error)),
-    ],
-    `remote feed bundle ${label} breaks the catalogue`,
-  );
-  return remote;
-}
-
-interface RemoteContext {
-  domains: readonly IngestDomain[];
-  baked: Layer;
-  /** The mounted layer, when there is one. */
-  mounted: readonly Layer[];
-  now: Date;
-}
-
-async function readSnapshot(snapshotPath: string, ctx: RemoteContext): Promise<Layer | undefined> {
-  if (!existsSync(snapshotPath)) return undefined;
-  try {
-    const text = await readFile(snapshotPath, "utf8");
-    return admitRemote(parseBundle(snapshotPath, text, ctx.domains), ctx, snapshotPath);
-  } catch (err) {
-    coreLog.warn(`[catalog] remote snapshot unusable (${(err as Error).message})`);
-    return undefined;
-  }
-}
-
-/**
- * The remote layer: fetched through the egress guard, admitted (see
- * {@link admitRemote}) and only then written to the snapshot. On any failure
- * the last good snapshot is used, admitted the same way; without a usable one
- * there is no remote layer.
- */
-async function remoteLayer(
-  remote: NonNullable<CatalogLayers["remote"]>,
-  ctx: RemoteContext,
-  remoteFetch: FetchFn | undefined,
-): Promise<Layer | undefined> {
-  if (remote.snapshotOnly) {
-    const snapshot = await readSnapshot(remote.snapshotPath, ctx);
-    if (snapshot) return snapshot;
-    throw new Error(
-      `the remote catalogue has no usable copy at ${remote.snapshotPath}: the service downloads it when it starts`,
-    );
-  }
-  const fetchFn =
-    remoteFetch ??
-    guardedFetch(undefined, {
-      maxBytes: REMOTE_MAX_BYTES,
-      timeoutMs: REMOTE_TIMEOUT_MS,
-      maxRedirects: REMOTE_MAX_REDIRECTS,
-    });
-  try {
-    assertPublicUrl(remote.url);
-    const res = await fetchFn(remote.url);
-    if (!res.ok) {
-      void res.body?.cancel().catch(() => {});
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const text = await res.text();
-    const layer = admitRemote(parseBundle(remote.url, text, ctx.domains), ctx, remote.url);
-    try {
-      await mkdir(path.dirname(remote.snapshotPath), { recursive: true });
-      await writeFile(remote.snapshotPath, text, "utf8");
-    } catch (err) {
-      coreLog.warn(`[catalog] could not write remote snapshot: ${(err as Error).message}`);
-    }
-    return layer;
-  } catch (err) {
-    coreLog.warn(`[catalog] remote catalogue failed (${(err as Error).message}); using snapshot`);
-    const snapshot = await readSnapshot(remote.snapshotPath, ctx);
-    if (!snapshot) coreLog.warn("[catalog] no usable remote snapshot; remote layer skipped");
-    return snapshot;
-  }
-}
-
-/**
- * Layers merged by feed id, later layers winning: each file keeps only the
- * feeds no later layer overrides. Shared groups merge whole, by name.
- */
-function mergeLayers(layers: readonly Layer[]): Layer {
-  const winner = new Map<string, CatalogFile>();
-  for (const layer of layers) {
-    for (const file of layer.files) {
-      for (const feed of file.feeds) {
-        winner.set(feedIdIn(file, feed), file);
-      }
-    }
-  }
-  return {
-    files: layers.flatMap((layer) =>
-      layer.files.map((file) => ({
-        ...file,
-        feeds: file.feeds.filter((feed) => winner.get(feedIdIn(file, feed)) === file),
-      })),
-    ),
-    credentials: {
-      groups: Object.assign({}, ...layers.map((layer) => layer.credentials.groups)),
-    },
-  };
 }
 
 function resolved(
@@ -460,26 +338,63 @@ function resolved(
 }
 
 /**
- * The catalogue the service runs: the baked, remote and mounted layers merged
- * by id (mount > remote > baked), linted as a whole (any `error` throws, each
+ * A provider account can serve several feeds even when only one of them
+ * declares its allowance. Bind the strictest declared limit to every user of
+ * the account, including a sibling selected without the declaring feed.
+ */
+function withSharedLimits(feeds: CatalogFeed[]): CatalogFeed[] {
+  const limits = new Map<string, number>();
+  for (const feed of feeds) {
+    const daily = feed.requestLimits?.perDay;
+    if (daily === undefined) continue;
+    for (const account of feedAccounts(feed)) {
+      limits.set(account, Math.min(daily, limits.get(account) ?? daily));
+    }
+  }
+  return feeds.map((feed) => {
+    const shared = feedAccounts(feed).flatMap((account) => {
+      const limit = limits.get(account);
+      return limit === undefined ? [] : [[account, limit] as const];
+    });
+    return shared.length ? { ...feed, dailyByAccount: Object.fromEntries(shared) } : feed;
+  });
+}
+
+/**
+ * The catalogue the service runs: a release's files with the instance's own
+ * feeds over them by id, linted as a whole (any `error` throws, each
  * `warning` is logged), each feed resolved, disabled feeds set apart and
  * catalogue parents replaced by their approved children.
  */
-export async function loadCatalog(
+export function assembleCatalog(
   domains: readonly IngestDomain[],
-  layers: CatalogLayers,
-  deps: { remoteFetch?: FetchFn; now?: () => Date } = {},
-): Promise<Catalog> {
-  const now = deps.now?.() ?? new Date();
-  const baked = readCatalogDir(layers.baked, domains);
-  const mounted =
-    layers.mount && existsSync(layers.mount) ? [readCatalogDir(layers.mount, domains)] : [];
-  const remote = layers.remote
-    ? await remoteLayer(layers.remote, { domains, baked, mounted, now }, deps.remoteFetch)
-    : undefined;
-  const { files, credentials } = mergeLayers([baked, ...(remote ? [remote] : []), ...mounted]);
+  release: CatalogFiles,
+  opts: { local?: readonly LocalFeed[]; now?: Date } = {},
+): Catalog {
+  const own = localFiles(opts.local ?? [], domains);
+  const ownById = new Map(
+    own.flatMap((file) => file.feeds.map((feed) => [feedIdIn(file, feed), feed] as const)),
+  );
+  const replaced: { file: CatalogFile; feed: FeedDefinition }[] = [];
+  const kept = release.files.map((file) => ({
+    ...file,
+    feeds: file.feeds.filter((feed) => {
+      if (!ownById.has(feedIdIn(file, feed))) return true;
+      replaced.push({ file, feed });
+      return false;
+    }),
+  }));
+  throwIfAny(
+    replaced.flatMap(({ file, feed }) => {
+      const id = feedIdIn(file, feed);
+      return overrideErrors(id, ownById.get(id) as FeedDefinition, feed);
+    }),
+    "local feed definitions go beyond the release",
+  );
+  const files = [...kept, ...own];
+  const { credentials } = release;
 
-  const issues = lintCatalog(files, credentials, domains, now);
+  const issues = lintCatalog(files, credentials, domains, opts.now ?? new Date());
   const errors = issues.filter((i) => i.level === "error");
   throwIfAny(errors.map(formatCatalogIssue), "feed catalogue has errors");
   for (const warning of issues.filter((i) => i.level === "warning")) {
@@ -492,11 +407,33 @@ export async function loadCatalog(
   // Its issues are the lint's, already thrown or logged above.
   const enabled = feeds.filter((feed) => !feed.disabled);
   const { scheduled, discovered } = materializeCatalogChildren(enabled, domains);
+  const disabled = feeds.filter((feed) => feed.disabled);
+  // A disabled registry grants no admission, so its children are resolved without
+  // the approvals, which may be missing or outdated by now.
+  const retired = materializeCatalogChildren(
+    disabled.flatMap((feed) =>
+      feed.catalog?.approvedChildren === undefined
+        ? []
+        : [{ ...feed, catalog: { ...feed.catalog, approvedChildren: [] } }],
+    ),
+    domains,
+  );
   return {
-    feeds: scheduled,
+    feeds: withSharedLimits(scheduled),
     sources: enabled,
     discovered,
-    disabled: feeds.filter((feed) => feed.disabled),
+    disabled,
+    retired: retired.discovered,
+    overridden: replaced.map(({ file, feed }) => resolved(file, feed, credentials)),
     credentials,
   };
+}
+
+/** {@link assembleCatalog} of a catalogue directory. */
+export function loadCatalog(
+  domains: readonly IngestDomain[],
+  dir: string,
+  opts: Parameters<typeof assembleCatalog>[2] = {},
+): Catalog {
+  return assembleCatalog(domains, readCatalogDir(dir, domains), opts);
 }

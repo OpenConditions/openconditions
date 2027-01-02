@@ -10,6 +10,7 @@ import { setup } from "../src/backend/index.js";
 import { createParkingSiteProvider } from "../src/backend/parking/provider.js";
 import { createRoadConditionsProvider } from "../src/backend/road-conditions/provider.js";
 import {
+  createLiveSources,
   createSourceScopes,
   type OcSource,
   type SourceScope,
@@ -293,6 +294,34 @@ describe("site coverage evidence from OpenConditions", () => {
     });
   });
 
+  test("says why an approved feed stands still, and does not call it a failure", () => {
+    const { feeds } = operationalEvidenceOf(
+      {
+        collectedAt: "2026-12-30T12:00:00.000Z",
+        feeds: [
+          ...["paused", "withdrawn", "recovering", "unused", "received"].map((acquisition) => ({
+            id: acquisition,
+            domain: "charging",
+            acquisition,
+            lastOutcome: "changed",
+            freshnessDeadline: "2026-12-29T12:00:00.000Z",
+          })),
+          { id: "full", domain: "charging", acquisition: "approved", lastOutcome: "held" },
+        ],
+      },
+      "charging",
+      { graphBound: false },
+    );
+    expect(feeds.map((feed) => [feed.status, feed.action])).toEqual([
+      ["paused", "resume_feed"],
+      ["withdrawn", "update_importers"],
+      ["recovering", "resume_instance"],
+      ["unused", "change_selection"],
+      ["received", null],
+      ["held", "free_storage"],
+    ]);
+  });
+
   test("tells a feed that waits for approval, and a worker's credentials from the primary's", () => {
     const row = (id: string, over: object) => ({ id, domain: "charging", ...over });
     const { feeds } = operationalEvidenceOf(
@@ -525,11 +554,7 @@ describe("site coverage evidence from OpenConditions", () => {
     expect((await charging.getOperationalEvidence()).feeds).toHaveLength(6);
     expect((await parking.getOperationalEvidence()).feeds).toHaveLength(2);
     expect((await fuel.getOperationalEvidence()).feeds).toHaveLength(3);
-    const cameras = createCameraProvider(
-      client,
-      { ...EVERY_SOURCE, mediaHosts: () => [] },
-      { evidence: reader },
-    );
+    const cameras = createCameraProvider(client, createLiveSources(), { evidence: reader });
     assert.isDefined(cameras.getOperationalEvidence);
     expect((await cameras.getOperationalEvidence()).feeds).toEqual([]);
     const roads = await road.getOperationalEvidence();

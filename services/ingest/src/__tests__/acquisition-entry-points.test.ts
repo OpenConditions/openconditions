@@ -4,20 +4,28 @@ import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcquisitionRefused, permitAcquisition } from "../acquisition/permit.js";
-import { nextApprovals, planAcquisition, requiredReview } from "../acquisition/plan.js";
-import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
-import { loadIngestCatalog } from "../domains.js";
+import { nextState, planAcquisition, requiredReview } from "../acquisition/plan.js";
+import { NO_STATE } from "../acquisition/stored.js";
+import { loadCheckoutCatalog } from "../domains.js";
+import { scheduleFeed } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
-import { fetchCell } from "../on-demand/fetch-cell.js";
+import { SearchBudget } from "../on-demand/budget.js";
+import { wantCell } from "../on-demand/fetch-cell.js";
 import { type ReadThroughQuery, readThrough } from "../on-demand/read-through.js";
 import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.js";
 import { resolveOsmMaxspeed } from "../pipeline/osm-maxspeed.js";
 import { runSource } from "../pipeline/run.js";
-import { scheduleFeed, startScheduler } from "../scheduler.js";
-import { fakeLookup, registry } from "./helpers/on-demand.js";
+import { startScheduler } from "../scheduler.js";
+import { fakeLookup, interactive, registry } from "./helpers/on-demand.js";
+import { reviewables, type Selecting, selecting } from "./helpers/selection.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: vi.fn(async () => ({ rebound: 0 })) }));
+// What a job may do is its permit's business; here only which jobs run counts.
+vi.mock("../authority/auxiliary.js", () => ({
+  runJob: vi.fn((_deps, _job, run: (work: object) => unknown) => run({})),
+}));
 vi.mock("../pipeline/baseline-derive.js", () => ({
   deriveBaselines: vi.fn(async () => ({ upserted: 0 })),
 }));
@@ -37,7 +45,7 @@ const NOW = "2026-10-15T00:00:00.000Z";
 
 let catalog: Catalog;
 beforeAll(async () => {
-  catalog = await loadIngestCatalog({});
+  catalog = loadCheckoutCatalog();
 });
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.useRealTimers());
@@ -49,16 +57,13 @@ const feedOf = (id: string): CatalogFeed => {
 };
 
 /** The plan of an instance that reviewed and selected `ids`. */
-function planOf(ids: string[], env: NodeJS.ProcessEnv = {}) {
-  const reviewable = reviewableFeeds(catalog, INSTANCE);
+function planOf(ids: string[], over: Selecting = {}) {
+  const reviewable = reviewables(catalog, INSTANCE);
   const entries = ids.map(
     (id) => `${id}@${requiredReview(undefined, reviewable.get(id)!.fingerprint)}`,
   );
-  const selection = readSelection(catalog, INSTANCE, {
-    OPENCONDITIONS_INGEST_FEEDS: entries.join(","),
-    ...env,
-  });
-  return planAcquisition(selection, nextApprovals(selection, new Map()));
+  const selection = selecting(catalog, INSTANCE, { feeds: entries.join(","), ...over });
+  return planAcquisition(selection, nextState(selection, NO_STATE).approvals, new Map());
 }
 
 /** Every way out of the process, each recorded: statements, requests and lookups. */
@@ -93,6 +98,7 @@ describe("an unapproved feed", () => {
       const accessToken = vi.fn();
       await expect(
         runSource(feedOf(id), {
+          authority: stubAuthority(),
           sql: out.sql,
           fetch: out.fetch as never,
           lookup: out.lookup,
@@ -108,6 +114,7 @@ describe("an unapproved feed", () => {
   it("gets no job, cell fetch or baseline refresh", async () => {
     const out = outside();
     const deps = {
+      authority: stubAuthority(),
       fetch: out.fetch as never,
       lookup: out.lookup,
       now: () => new Date(NOW),
@@ -123,12 +130,20 @@ describe("an unapproved feed", () => {
       }),
     ).toThrow(AcquisitionRefused);
     const cell = { id: "0.1/23/488", west: 2.3, south: 48.8, east: 2.4, north: 48.9 };
-    await expect(fetchCell(out.sql, feedOf("osm-charging"), cell, deps)).rejects.toThrow(
-      AcquisitionRefused,
-    );
+    expect(() =>
+      wantCell(
+        out.sql,
+        feedOf("osm-charging"),
+        cell,
+        deps,
+        new SearchBudget(),
+        interactive({ id: "osm-charging" }),
+      ),
+    ).toThrow(AcquisitionRefused);
     await expect(
       updateFintrafficNativeBaselines(out.sql, feedOf("fi-fintraffic-flow"), {
         ...deps,
+        commit: vi.fn(),
         batchCap: 1,
       }),
     ).rejects.toThrow(AcquisitionRefused);
@@ -141,18 +156,18 @@ describe("a search of Paris", () => {
     bbox: [2.351, 48.851, 2.352, 48.852],
     class: "feature",
     kinds: ["charging_site"],
-    scope: "operator",
+    ...interactive({ id: "osm-charging" }),
     ...over,
   });
   const read = (feeds: readonly CatalogFeed[], out: ReturnType<typeof outside>, q = search()) =>
     readThrough(out.sql, { feeds }, q, {
+      authority: stubAuthority(),
       fetch: out.fetch as never,
       lookup: out.lookup,
       now: () => new Date(NOW),
       registry,
       instanceId: INSTANCE,
       deadlineMs: 5000,
-      env: {},
     });
 
   it("asks nobody while only the French register is selected, whoever searches", async () => {
@@ -192,7 +207,8 @@ describe("the nightly jobs of the primary", () => {
     const out = outside();
     vi.mocked(updateFintrafficNativeBaselines).mockResolvedValue({ updated: 0 });
     const maxspeed = vi.mocked(resolveOsmMaxspeed).mockResolvedValue({ updated: 0 });
-    const stop = startScheduler(out.sql, out.sql, new FeedStatusStore(), plan, {
+    const scheduler = startScheduler(out.sql, out.sql, new FeedStatusStore(), plan, {
+      authority: stubAuthority(),
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () => new Map(),
       runSource: async () => ({ count: 0, durationMs: 0 }),
@@ -200,7 +216,7 @@ describe("the nightly jobs of the primary", () => {
     try {
       await vi.advanceTimersByTimeAsync(60_000);
     } finally {
-      stop();
+      scheduler.stop();
     }
     expect(deriveBaselines).toHaveBeenCalledOnce();
     return {
@@ -210,7 +226,10 @@ describe("the nightly jobs of the primary", () => {
   }
 
   it("derive baselines offline and ask no one for an instance without Finnish flow", async () => {
-    expect(await overnight(planOf(["fr-irve-charging"]))).toEqual({ refreshed: [], sources: [] });
+    expect(await overnight(planOf(["fr-irve-charging"]))).toEqual({
+      refreshed: [],
+      sources: undefined,
+    });
   });
 
   it("ask Fintraffic for its approved flow feed, also when a worker polls it", async () => {
@@ -218,9 +237,7 @@ describe("the nightly jobs of the primary", () => {
       "fi-fintraffic-flow",
     ]);
     vi.clearAllMocks();
-    const delegated = planOf(["fi-fintraffic-flow"], {
-      OPENCONDITIONS_INGEST_WORKER_FEEDS: "fi-fintraffic-flow",
-    });
+    const delegated = planOf(["fi-fintraffic-flow"], { worker: "fi-fintraffic-flow" });
     expect(delegated.bulk).toEqual([]);
     expect((await overnight(delegated)).refreshed).toEqual(["fi-fintraffic-flow"]);
   });
@@ -237,12 +254,13 @@ it("an approval is a property of the feed object the plan hands out", async () =
     ...feedOf("fr-irve-charging"),
     endpoints: { main: { url: "https://x.invalid/", cadenceSec: 60 } },
   };
-  // Approved, it goes on to open its attempt.
+  // Approved, it goes on to ask the database for its admission.
   await runSource(permitAcquisition(feed), {
+    authority: { ...stubAuthority(), store: out.sql },
     sql: out.sql,
     fetch: out.fetch as never,
     lookup: out.lookup,
     now: () => NOW,
   }).catch(() => {});
-  expect(out.statements[0]).toContain("source_poll_attempt");
+  expect(out.statements[0]).toContain("pg_advisory_xact_lock");
 });

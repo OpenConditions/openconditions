@@ -5,10 +5,15 @@ import {
 } from "@openconditions/contrib-core";
 import { type EvidencePolicyResult, evaluateEvidence } from "@openconditions/core";
 import { crowdRulesFor, type Registry } from "@openconditions/model";
-import { refreshFused } from "@openconditions/storage";
+import {
+  CROWD_SOURCE_ID,
+  loadRecords,
+  refreshFused,
+  type SourcePublication,
+  storeEvidence,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 
-type Sql = postgres.Sql;
 type Tx = postgres.TransactionSql;
 
 interface EvidenceDbRow {
@@ -25,98 +30,70 @@ export type EvidenceResult = EvidencePolicyResult & { corroborations: number };
 
 /**
  * Recompute a crowd situation's evidence summary from its authoritative
- * `report_evidence` ledger and persist it. Reads the situation and all its
- * evidence rows in ONE transaction, projects the rows into core's replayable
- * ledger, builds the policy from the kind's crowd rules, runs the pure
- * `evaluateEvidence`, and writes back `evidence_state`, `routing_eligible`,
- * `confidence_score`, `corroborations` and the expiry, in `expires_at` and
- * the record's `freshness.expiresAt` alike — a peer's report keeps its
- * stated expiry and lives at least that long here. The expiry is derived,
- * not content: it writes no revision.
+ * `report_evidence` ledger and persist it. Projects the rows into core's
+ * replayable ledger, builds the policy from the kind's crowd rules, runs the
+ * pure `evaluateEvidence`, and writes back `evidence_state`,
+ * `routing_eligible`, `confidence_score`, `corroborations` and the expiry, in
+ * `expires_at` and the record's `freshness.expiresAt` alike. The expiry is
+ * derived, not content: it writes no revision. Evidence that comes out as it
+ * was changes nothing; evidence that moved is an event of its own at the
+ * revision the report stands at.
  *
  * `now` is the evaluation instant, threaded through for determinism: the same
  * ledger recomputed at the same `now` always yields byte-identical results.
  *
+ * The publication holds the crowd's lock from before the ledger is read, so
+ * no evidence committed meanwhile is ever masked by an older evaluation.
+ *
  * Returns `null` (and writes nothing) when the situation does not exist, is
  * not a crowd report (a feed record's lifetime is its source's), its kind
  * takes no crowd reports, or it has no evidence rows.
- *
- * Pass an existing transaction handle as `tx` to COMPOSE the recompute inside a
- * larger transaction. Called standalone it opens its own transaction,
- * preserving the FOR UPDATE row-lock and replay behaviour.
  */
 export async function recomputeEvidence(
-  sql: Sql,
-  registry: Registry,
-  situationId: string,
-  now: string,
-  tx?: Tx,
-): Promise<EvidenceResult | null> {
-  if (tx !== undefined) return recomputeWithin(tx, registry, situationId, now);
-  return sql.begin((t) => recomputeWithin(t, registry, situationId, now));
-}
-
-async function recomputeWithin(
-  tx: Tx,
+  publication: SourcePublication,
   registry: Registry,
   situationId: string,
   now: string,
 ): Promise<EvidenceResult | null> {
-  // FOR UPDATE serializes concurrent recomputes for the same situation:
-  // without it, a recompute that read the ledger BEFORE a just-committed
-  // evidence row (e.g. a reviewer_reject) could commit its stale result last
-  // and mask the newer evidence until the next recompute.
-  const [situation] = await tx<
-    { kind: string; type: string; origin: string; peer_copy: boolean }[]
-  >`
-    SELECT kind, type, origin,
-           jsonb_array_length(COALESCE(record #> '{provenance,originChain}', '[]'::jsonb)) > 0
-             AS peer_copy
-    FROM conditions.situation WHERE id = ${situationId} FOR UPDATE
-  `;
-  if (situation === undefined || situation.origin !== "crowd") return null;
+  const { tx } = publication;
+  const before = (await loadRecords(tx, CROWD_SOURCE_ID, "situation", [situationId])).get(
+    situationId,
+  );
+  if (before === undefined || originOf(before) !== "crowd") return null;
   const rules = crowdRulesFor(registry, {
     class: "situation",
-    kind: situation.kind,
-    type: situation.type,
+    kind: before["kind"] as string,
+    type: before["type"] as string,
   });
   if (rules === undefined) return null;
 
   const evaluated = await evaluate(tx, "situation", situationId, rules, now);
   if (evaluated === null) return null;
   const { result, corroborations } = evaluated;
-
-  if (situation.peer_copy) {
-    // A peer's report lives as long as its own instance says (its evidence
-    // there may extend it), longer when the evidence here does, and ends
-    // when the evidence here negates it. Its stated expiry stays the peer's.
-    const [row] = await tx<{ expires_at: Date }[]>`
-      UPDATE conditions.situation SET
-        evidence_state = ${result.state},
-        routing_eligible = ${result.routingEligible},
-        confidence_score = ${result.confidenceScore},
-        corroborations = ${corroborations},
-        expires_at = CASE WHEN ${result.state} = 'negated' THEN ${result.expiresAt}::timestamptz
-          ELSE GREATEST(${result.expiresAt}::timestamptz,
-                        (record #>> '{freshness,expiresAt}')::timestamptz) END
-      WHERE id = ${situationId}
-      RETURNING expires_at
-    `;
-    if (row === undefined) return null;
-    return { ...result, expiresAt: row.expires_at.toISOString(), corroborations };
+  const { expiresAt } = result;
+  const evidence = {
+    state: result.state,
+    confidenceScore: result.confidenceScore,
+    routingEligible: result.routingEligible,
+    corroborations,
+  };
+  const changed = await storeEvidence(
+    publication,
+    CROWD_SOURCE_ID,
+    { situation: situationId, routingEligible: result.routingEligible },
+    { ...evidence, expiresAt },
+  );
+  if (changed) {
+    const freshness = { ...(before["freshness"] as object), expiresAt };
+    await publication.journal(CROWD_SOURCE_ID, "situation", [
+      { before, after: { ...before, freshness, evidence } },
+    ]);
   }
-  await tx`
-    UPDATE conditions.situation SET
-      evidence_state = ${result.state},
-      routing_eligible = ${result.routingEligible},
-      confidence_score = ${result.confidenceScore},
-      corroborations = ${corroborations},
-      expires_at = ${result.expiresAt},
-      record = jsonb_set(record, '{freshness,expiresAt}', to_jsonb(${result.expiresAt}::text))
-    WHERE id = ${situationId}
-  `;
   return { ...result, corroborations };
 }
+
+const originOf = (record: Record<string, unknown>) =>
+  (record["provenance"] as { origin?: string } | undefined)?.origin;
 
 /**
  * Evaluates one crowd record's ledger under its crowd rules: the evidence
@@ -166,17 +143,17 @@ async function evaluate(
  * `corroborations`) and its lifetime (`expires_at` and the record's
  * `freshness.expiresAt`, no revision: observations have none), then
  * recomputes the fused row its subject shows, since a report's evidence is
- * its fusion tier. The caller holds the crowd lock. `now` is the evaluation
- * instant, as for situations. Null when no crowd row
+ * its fusion tier. `now` is the evaluation instant, as for situations. Null when no crowd row
  * holds the observation any more (a later report of its series replaced
  * it) or it has no evidence.
  */
 export async function recomputeObservationEvidence(
-  tx: Tx,
+  publication: SourcePublication,
   registry: Registry,
   observationId: string,
   now: string,
 ): Promise<EvidenceResult | null> {
+  const { tx } = publication;
   const [row] = await tx<
     { series_id: string; property: string; feature_id: string | null; instance_id: string }[]
   >`
@@ -191,15 +168,17 @@ export async function recomputeObservationEvidence(
   const evaluated = await evaluate(tx, "observation", observationId, rules, now);
   if (evaluated === null) return null;
   const { result, corroborations } = evaluated;
-  await tx`
-    UPDATE conditions.observation_latest SET
-      evidence_state = ${result.state},
-      confidence_score = ${result.confidenceScore},
-      corroborations = ${corroborations},
-      expires_at = ${result.expiresAt},
-      reading = jsonb_set(reading, '{freshness,expiresAt}', to_jsonb(${result.expiresAt}::text))
-    WHERE series_id = ${row.series_id}::bigint
-  `;
+  await storeEvidence(
+    publication,
+    CROWD_SOURCE_ID,
+    { seriesId: row.series_id },
+    {
+      state: result.state,
+      confidenceScore: result.confidenceScore,
+      corroborations,
+      expiresAt: result.expiresAt,
+    },
+  );
   if (row.feature_id !== null) {
     // The fused row is this instance's, the one that landed the report.
     await refreshFused(tx, registry, [{ featureId: row.feature_id, properties: [row.property] }], {

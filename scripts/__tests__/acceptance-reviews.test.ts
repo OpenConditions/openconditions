@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { ACCEPTANCE_FEEDS } from "../../integrations/acceptance/src/boxes.js";
-import { reviewedEntry } from "../../integrations/acceptance/src/reviews.js";
-import { nextApprovals, planAcquisition } from "../../services/ingest/src/acquisition/plan.js";
-import { readSelection } from "../../services/ingest/src/acquisition/selection.js";
-import { loadIngestCatalog } from "../../services/ingest/src/domains.js";
+import { reviewedConfiguration } from "../../integrations/acceptance/src/reviews.js";
+import { selecting } from "../../services/ingest/src/__tests__/helpers/selection.js";
+import { nextState, planAcquisition } from "../../services/ingest/src/acquisition/plan.js";
+import { NO_STATE } from "../../services/ingest/src/acquisition/stored.js";
+import { loadCheckoutCatalog } from "../../services/ingest/src/domains.js";
+import { configurationFileSchema } from "../../services/ingest/src/instance/configuration.js";
 import { REVIEWS, renderAcceptanceReviews } from "../gen-acceptance-reviews.js";
 
 it("holds a review of every acceptance feed as the catalogue has it now", async () => {
@@ -12,12 +14,18 @@ it("holds a review of every acceptance feed as the catalogue has it now", async 
   expect(readFileSync(REVIEWS, "utf8")).toBe(await renderAcceptanceReviews());
 });
 
-it("prints entries a new instance's ingest approves, and no other instance's", async () => {
-  const catalog = await loadIngestCatalog({});
-  const value = ACCEPTANCE_FEEDS.map((id) => reviewedEntry("maps.example.org", id)).join(",");
+it("gives a new instance a configuration its ingest approves, and no other instance", () => {
+  const catalog = loadCheckoutCatalog();
+  const file = configurationFileSchema.parse(
+    reviewedConfiguration("maps.example.org", ACCEPTANCE_FEEDS),
+  );
+  const feeds = Object.entries(file.feeds)
+    .map(([id, { review }]) => `${id}@${review}`)
+    .join(",");
   const approved = (instance: string) => {
-    const selection = readSelection(catalog, instance, { OPENCONDITIONS_INGEST_FEEDS: value });
-    return planAcquisition(selection, nextApprovals(selection, new Map())).bulk.map((f) => f.id);
+    const selection = selecting(catalog, instance, { feeds });
+    const { approvals } = nextState(selection, NO_STATE);
+    return planAcquisition(selection, approvals, new Map()).bulk.map((f) => f.id);
   };
   expect(approved("maps.example.org").sort()).toEqual([...ACCEPTANCE_FEEDS].sort());
   expect(approved("other.example.org")).toEqual([]);

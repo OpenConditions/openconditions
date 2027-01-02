@@ -393,6 +393,26 @@ describe("matchSensors", () => {
         to_fraction: 1,
       },
     ]);
+    // Adding a second sensor on the same stretch also changes the
+    // population of the median, even when the old binding survives.
+    await sql`INSERT INTO conditions.segment_profile
+      (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at)
+      SELECT segment_id,from_fraction,to_fraction,1,7,25,30,${NOW}
+      FROM conditions.sensor_segment WHERE segment_id='700:b' AND subject_key=${siteKey(SRC, "link")}`;
+    await matchSensors(sql, () => NOW);
+    expect(
+      await sql`SELECT 1 FROM conditions.segment_profile WHERE segment_id='700:b'`,
+    ).toHaveLength(1);
+    await writeSiteReadings(
+      sql,
+      SRC,
+      [{ site: "another", geometry, direction, at, speed: 45 }],
+      NOW,
+    );
+    await matchSensors(sql, () => NOW);
+    expect(
+      await sql`SELECT 1 FROM conditions.segment_profile WHERE segment_id='700:b'`,
+    ).toHaveLength(0);
     // The disappearing link shares the road with another measured stretch.
     await sql`INSERT INTO conditions.segment_profile
       (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at)

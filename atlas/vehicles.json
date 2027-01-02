@@ -140,9 +140,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -217,9 +217,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {

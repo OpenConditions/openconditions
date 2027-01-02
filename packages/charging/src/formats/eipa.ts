@@ -1,19 +1,22 @@
 import { createHash } from "node:crypto";
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import { CONNECTOR_STANDARDS } from "@openconditions/model-charging";
 import type { OcpiTariff } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ChargingMode,
   type ConnectorInput,
@@ -397,25 +400,35 @@ function meets(to: string, from: string): boolean {
  * connector standards is left unread and counted.
  */
 export function parseEipa(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
   const pools = rowsOf(payloads["pools"]);
-  const stations = rowsOf(payloads["stations"]).filter(
-    (s) => text(s["type"])?.toUpperCase() === "E",
-  );
+  const listed = rowsOf(payloads["stations"]);
+  const stations = listed.filter((s) => text(s["type"])?.toUpperCase() === "E");
   const points = rowsOf(payloads["points"]);
+  // A station or a point that does not say whose it is may leave any pool without one.
+  const lacks = (fields: readonly string[]) => (row: Raw) =>
+    fields.some((field) => text(row[field]) === undefined);
+  recordSkipped(
+    feed.id,
+    "malformed",
+    listed.filter(lacks(["type", "id", "pool_id"])).length +
+      points.filter(lacks(["station_id"])).length,
+  );
   const operators = new Map<string, Raw>();
   for (const o of rowsOf(payloads["operators"])) {
     const id = text(o["id"]);
     if (id !== undefined) operators.set(id, o);
   }
   // The one file without a `data` array: the document is the tables.
-  const dictionary = (payloads["dictionary"] ?? [])
-    .map((body): unknown => JSON.parse(body.toString("utf8")))
-    .filter(isRecord);
+  const dictionary = (payloads["dictionary"] ?? []).map((body) =>
+    readAnswer(body, "the EIPA dictionary", (doc) =>
+      isRecord(doc) && Array.isArray(doc["connector_interface"]) ? doc : undefined,
+    ),
+  );
   const interfaces = dictionaryTable(dictionary, "connector_interface");
   const modes = dictionaryTable(dictionary, "charging_mode");
   const dynamic = dynamicFile(payloads);
@@ -464,7 +477,7 @@ export function parseEipa(
       const written = [pool, ...poolStations].some(
         (row) => unplacedReason(row["latitude"], row["longitude"]) === "malformed",
       );
-      recordSkipped(feed.id, written ? "malformed" : "no_geometry");
+      recordUnread(feed.id, written ? "malformed" : "no_geometry", siteId(feed, poolId));
       continue;
     }
 
@@ -499,7 +512,7 @@ export function parseEipa(
       for (const p of pointsOf.get(text(station["id"]) ?? "") ?? []) {
         const pointId = text(p["id"]);
         if (pointId === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           continue;
         }
         const code = text(p["code"]);
@@ -605,7 +618,6 @@ export function parseEipa(
     const images = imagesOf(pool, "site");
     const website = operatorField("website");
     const phone = operatorField("phone");
-    const email = operatorField("email");
     const input: SiteInput = {
       stationId: poolId,
       point,
@@ -618,7 +630,6 @@ export function parseEipa(
               name: operatorName,
               ...(website === undefined ? {} : { website }),
               ...(phone === undefined ? {} : { phone }),
-              ...(email === undefined ? {} : { email }),
               ...(operatorCode === undefined
                 ? {}
                 : { ids: [{ scheme: "cpo", id: operatorCode, authority: feed.id }] }),
@@ -665,7 +676,7 @@ export function parseEipa(
  * as unknown and counted. Its prices are the full parse's: they change offers.
  */
 function eipaStatusReadings(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   dynamic: ReadonlyMap<string, Dynamic>,
   index: StatusIndex,
   ctx: ParseContext,
@@ -688,7 +699,7 @@ function eipaStatusReadings(
 
 /** The status-only reading of the reader's `dynamic.json`. */
 export function parseEipaStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

@@ -7,9 +7,9 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 const feed = repoFeed("au-wa-mainroads-closures-events");
 const NOW = "2026-11-07T06:00:00.000Z";
@@ -35,7 +35,7 @@ afterAll(async () => {
   await db?.close();
 });
 beforeEach(async () => {
-  await db.sql`TRUNCATE conditions.situation, conditions.source_status, conditions.source_poll_attempt CASCADE`;
+  await db.sql`TRUNCATE conditions.situation, conditions.source_status, conditions.source_endpoint, conditions.source_poll_attempt CASCADE`;
 });
 async function poll(body: unknown, src = feed, at = LATER, fetcher = serve(body)) {
   return runSource(src, { sql: db.sql, fetch: fetcher, lookup, now: () => at });
@@ -73,13 +73,32 @@ it("allows deliberate complete-snapshot qualification to withdraw subset and emp
   subset.features = subset.features.slice(0, 1);
   expect((await poll(subset, qualified)).error).toBeUndefined();
   expect(await rows()).toHaveLength(1);
-  expect(
-    (await poll({ type: "FeatureCollection", features: [] }, qualified)).error,
-  ).toBeUndefined();
+  // A drop to nothing has to be said for ten minutes, in three polls.
+  for (const minutes of [5, 10, 15]) {
+    expect(await rows()).toHaveLength(1);
+    const at = new Date(Date.parse(LATER) + minutes * 60_000).toISOString();
+    const { error } = await poll({ type: "FeatureCollection", features: [] }, qualified, at);
+    if (minutes < 15) expect(error).toMatch(/shrank from 1 to 0/);
+    else expect(error).toBeUndefined();
+  }
   expect(await rows()).toHaveLength(0);
 });
 
-it.each(["later page", "page cap", "duplicate conflict", "invalid geometry"])(
+it("keeps the record of an entry without a usable place, and reads the others", async () => {
+  await seed();
+  const before = await rows();
+  const body = fixture();
+  body.features[0].geometry = null;
+  expect((await poll(body)).error).toBeUndefined();
+  expect((await rows()).map(({ id, content_hash }) => ({ id, content_hash }))).toEqual(
+    before.map(({ id, content_hash }) => ({ id, content_hash })),
+  );
+  const [status] =
+    await db.sql`SELECT last_error FROM conditions.source_status WHERE source = ${feed.id}`;
+  expect(status!.last_error).toMatch(/1 entry of the answer cannot be read; 1 stored situation/);
+});
+
+it.each(["later page", "page cap", "duplicate conflict"])(
   "retains last good publication on %s failure",
   async (failure) => {
     await seed();
@@ -89,7 +108,6 @@ it.each(["later page", "page cap", "duplicate conflict", "invalid geometry"])(
     const body = fixture();
     let src = feed;
     let fetcher = serve(body);
-    if (failure === "invalid geometry") body.features[0].geometry = null;
     if (failure === "duplicate conflict") {
       const other = structuredClone(body.features[0]);
       other.properties.Location = "Conflicting location";
@@ -188,14 +206,14 @@ it("publishes the current real generation through the worker and expires absent 
       "utf8",
     ),
   );
-  const child = createParseProcess({ minBytes: 0 });
+  const child = testImporters();
   try {
     const result = await runSource(feed, {
       sql: db.sql,
       fetch: serve(current),
       lookup,
       now: () => NOW,
-      parseProcess: child,
+      importers: child,
     });
     expect(result.error).toBeUndefined();
     const published = await rows();

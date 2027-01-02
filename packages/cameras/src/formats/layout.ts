@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  countSkipped,
   decodeLayout,
   emptyParseOutput,
   type FeedPayloads,
@@ -10,24 +11,24 @@ import {
   type ParseOutput,
   type RecordSkipReason,
   recordSkipped,
+  recordUnread,
   fieldText as text,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
-  type CameraStatus,
-  type CameraType,
   cameraDraft,
   type DraftContext,
   imageReading,
   type ViewInput,
   viewKey,
 } from "../camera.js";
-import { type CamerasCatalogFeed, type CamerasMapping, readMapping } from "../feed-schema.js";
-import { instantOf } from "../records.js";
-
-/** The generic layouts a camera feed may be written in. */
-export const CAMERAS_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
-
-export type CamerasLayoutFormat = (typeof CAMERAS_LAYOUT_FORMATS)[number];
+import {
+  type CamerasLayoutFormat,
+  type CamerasMapping,
+  type CamerasReaderFeed,
+  readMapping,
+} from "../feed-schema.js";
+import { cameraFeatureId, instantOf } from "../records.js";
+import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** A finite number a field holds, as a number or as plain numeric text. */
 function numberOf(fields: Record<string, unknown>, ref: FieldRef | undefined): number | undefined {
@@ -188,7 +189,7 @@ const byKey = (a: string, b: string) => numericOrder(a, b) || (a < b ? -1 : a > 
  * list.
  */
 export function parseLayout(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -207,15 +208,19 @@ export function parseLayout(
   const absent = new Set(mapping.absent ?? []);
   for (const body of bodies) {
     for (const row of decodeLayout(kind, body, feed.layout ?? {}, skip)) {
-      if (row.point === undefined) {
-        skip(row.unplaced ?? "no_geometry");
-        continue;
-      }
       const fields =
         absent.size === 0
           ? row.fields
           : (withoutAbsent(row.fields, absent) as Record<string, unknown>);
       const cameraId = cameraIdOf(fields, mapping);
+      if (row.point === undefined) {
+        recordUnread(
+          feed.id,
+          row.unplaced ?? "no_geometry",
+          cameraId === undefined ? undefined : cameraFeatureId(feed, cameraId),
+        );
+        continue;
+      }
       if (cameraId === undefined) {
         skip("malformed");
         continue;
@@ -230,7 +235,7 @@ export function parseLayout(
         if (mapping.rejectConflictingViews && !isDeepStrictEqual(previous, view)) {
           throw new Error(`conflicting duplicate camera view ${cameraId}/${key}`);
         }
-        skip("malformed");
+        countSkipped(feed.id, "malformed");
       } else views.set(key, view);
     }
   }

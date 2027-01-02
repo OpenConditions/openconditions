@@ -3,7 +3,8 @@ import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCatalog } from "@openconditions/ingest-framework";
+import { INGEST_DOMAINS, loadCheckoutCatalog } from "../domains.js";
 import { indexFeed, inspectFeed, MAX_INSPECT_BYTES } from "./feed-inspect.js";
 
 const USAGE =
@@ -71,22 +72,27 @@ export async function runFeedInspectCommand(
       error(USAGE);
       return 2;
     }
-    // Deliberately do not inherit process.env: remote catalogue acquisition and
-    // production credentials are irrelevant to a local payload inspection.
+    // The checkout's catalogue or the one named, never an instance's: its settings and
+    // credentials are irrelevant to a local payload inspection.
     if (values["feeds-dir"] !== undefined && !(await stat(values["feeds-dir"])).isDirectory()) {
       throw new Error("--feeds-dir must name an existing local catalogue directory");
     }
-    const catalog = await loadIngestCatalog(
-      values["feeds-dir"] ? { OPENCONDITIONS_FEEDS_DIR: values["feeds-dir"] } : {},
-    );
+    const catalog = values["feeds-dir"]
+      ? loadCatalog(INGEST_DOMAINS, values["feeds-dir"])
+      : loadCheckoutCatalog();
     const feed = [...catalog.feeds, ...catalog.discovered, ...catalog.disabled].find(
       (f) => f.id === positionals[0],
     );
     if (!feed) throw new Error(`no local catalogue feed ${positionals[0]}`);
     const payloads = await readPayloads(values.payload);
     const report = values.list
-      ? indexFeed(feed, payloads, values.at)
-      : inspectFeed(feed, payloads, values.at, values.id === undefined ? {} : { id: values.id });
+      ? await indexFeed(feed, payloads, values.at)
+      : await inspectFeed(
+          feed,
+          payloads,
+          values.at,
+          values.id === undefined ? {} : { id: values.id },
+        );
     out(`${JSON.stringify(report, null, 2)}\n`);
     return 0;
   } catch (cause) {
@@ -96,8 +102,7 @@ export async function runFeedInspectCommand(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  // This executable owns its process. Legacy parsers use console.debug/log;
-  // keep all diagnostics off the machine-readable JSON stream. Library callers
+  // This executable owns its process. Keep all diagnostics off the machine-readable JSON stream. Library callers
   // retain their own console; importing this module never changes global state.
   globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
   process.exitCode = await runFeedInspectCommand(

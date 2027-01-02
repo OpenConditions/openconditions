@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { ROUTING_EFFECT_KINDS, type SegmentConditionRow } from "@openconditions/core";
 import { type Effect, isRestrictionEvidence } from "@openconditions/model";
-import { parseEvents } from "@openconditions/roads";
+import { parseEvents } from "@openconditions/roads/test/readers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { segmentConditionsToJson } from "../segment-conditions.js";
 import { segmentConditionsToExclusions } from "../valhalla.js";
@@ -111,6 +111,7 @@ describe("OpenConditions → OpenMapX road-condition wire contract v2", () => {
       exclude_locations: [],
       exclude_polygons: [],
       speed_caps: [],
+      omitted_closures: [],
     });
   });
 });

@@ -63,13 +63,12 @@ const EPSG_DEFS: Record<string, string> = {
 };
 
 /**
- * German grids whose easting carries the UTM zone as a prefix (`33342865` is
- * zone 33, easting 342865) — EPSG:5650/5652 and their zone-32 counterparts.
- * proj4 has no notion of that prefix, so it is stripped before transforming.
+ * German grids whose easting, first of the two axes, carries the UTM zone as a
+ * prefix (`33342865` is zone 33, easting 342865). proj4 has no notion of that
+ * prefix, so it is stripped before transforming.
  */
 const ZONE_PREFIXED: Record<string, { zone: number; base: string }> = {
   "EPSG:5650": { zone: 33, base: "EPSG:25833" },
-  "EPSG:5652": { zone: 32, base: "EPSG:25832" },
 };
 for (const [code, def] of Object.entries(EPSG_DEFS)) proj4.defs(code, def);
 

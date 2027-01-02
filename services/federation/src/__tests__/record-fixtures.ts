@@ -1,10 +1,22 @@
 /**
- * Peer records and outbox pages for the inbox suites, and this instance's own
+ * A peer's record as this instance receives it, and this instance's own
  * stored situations for the outbox suites. Test-only: no runtime module
  * imports this file.
  */
-import { type RecordClass, sealRecord } from "@openconditions/model";
+import {
+  type Grant,
+  heldGrants,
+  landCurrentPage,
+  nextPageRequest,
+} from "@openconditions/federation";
+import { type RecordClass, schemaVersions, sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import {
+  openSourcePublication,
+  publishSources,
+  tombstoneRecords,
+  writeRecord,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import type { ArchiveFile, ArchiveManifest } from "../archive.js";
 
@@ -12,13 +24,54 @@ type Rec = Record<string, unknown>;
 
 export const registry = productionRegistry();
 
-/** A feed situation a peer sealed, as its outbox serves it. */
-export function peerSituation(instanceId: string, local: string, revision = 1): Rec {
+/** The history of its sources a test peer's entries are of. */
+const PEER_EPOCH = "6f3d2c1b-5a49-4e38-9d27-1c0b9a8f7e6d";
+
+/**
+ * Holds a current grant of `origin`'s situations of `source`, as a finished
+ * walk of nothing leaves it.
+ */
+export async function holdGrant(sql: postgres.Sql, origin: string, source: string): Promise<void> {
+  const selection = { source, coverage: { situation: "current" } };
+  const terms = {
+    projection: "public",
+    rights: { digest: "a".repeat(32), license: "CC0-1.0", attribution: "NDW" },
+  } satisfies Pick<Grant, "projection" | "rights">;
+  await sql`
+    INSERT INTO conditions.source_authority
+      (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+    VALUES (${source}, ${source}, ${origin}, ${origin}, 1, now(), 'test')`;
+  await sql`
+    INSERT INTO conditions.peer_grant
+      (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
+       authority_generation, state, base, base_version, base_at, polled_at, cadence_sec,
+       readings_until, offers_until, records_until, expires_at, shown_until)
+    VALUES (${origin}, ${source}, ${sql.json(selection)}, 'test', gen_random_uuid(), 1, ${PEER_EPOCH},
+            ${sql.json(terms)}, 1, 'current', 'base', 0, now(), now(), 60,
+            now() + interval '30 minutes', now() + interval '1 hour', now() + interval '1 hour',
+            now() + interval '7 days', now() + interval '1 hour')`;
+}
+
+/** The situations shown of what peers sent, by record id. */
+export async function shownSituations(sql: postgres.Sql): Promise<Map<string, string>> {
+  const rows = await sql<{ id: string; instance: string }[]>`
+    SELECT id, record #>> '{provenance,instanceId}' AS instance
+      FROM conditions.peer_situations(now())`;
+  return new Map(rows.map((row) => [row.id, row.instance]));
+}
+
+/** A feed situation a peer sealed. */
+export function peerSituation(
+  instanceId: string,
+  local: string,
+  revision = 1,
+  source = "nl-ndw-events",
+): Rec {
   const recordedAt = new Date(Date.now() - 5 * 60_000).toISOString();
   const sealed = sealRecord(
     registry,
     {
-      id: `oc:situation:nl-ndw-events:${local}`,
+      id: `oc:situation:${source}:${local}`,
       class: "situation",
       kind: "incident",
       type: "obstruction",
@@ -37,7 +90,7 @@ export function peerSituation(instanceId: string, local: string, revision = 1): 
       },
       provenance: {
         origin: "feed",
-        sourceId: "nl-ndw-events",
+        sourceId: source,
         sourceFormat: "datex2",
         accessMode: "bulk",
         recordId: local,
@@ -52,25 +105,53 @@ export function peerSituation(instanceId: string, local: string, revision = 1): 
   return sealed.value as Rec;
 }
 
-/** An outbox page of record changes. */
-export function pageOf(entries: { seq: number; txid: string; record: Rec }[]): Rec {
-  return {
-    type: "OrderedCollectionPage",
-    partOf: "https://a.example.net/peer/outbox",
-    highWaterMark: "0.0",
-    orderedItems: entries.map(({ seq, txid, record }) => ({
-      seq,
-      txid,
-      operation: "update",
-      recordClass: record["class"],
-      recordId: record["id"],
-      canonicalId: record["canonicalId"],
-      kind: record["kind"],
-      domain: record["domain"],
-      createdAt: record["recordedAt"],
-      record,
-    })),
+/** Lands a page of `origin` that states one change since the last, at the next version. */
+export async function receiveSituation(
+  sql: postgres.Sql,
+  origin: string,
+  record: Rec,
+): ReturnType<typeof landCurrentPage> {
+  const now = () => new Date().toISOString();
+  const ctx = {
+    sql,
+    registry,
+    localInstanceId: OWN_INSTANCE,
+    now,
+    peerVersions: schemaVersions(registry),
   };
+  const [held] = await heldGrants(sql, origin);
+  const next = held && (await nextPageRequest(ctx, held));
+  if (!next?.grant.walk) throw new Error(`no walk of ${origin} can go on`);
+  const { request, grant } = next;
+  const version = (grant.base_version ?? 0) + 1;
+  return landCurrentPage(ctx, grant, request, {
+    type: "CurrentPage",
+    protocol: request.protocol,
+    origin,
+    audience: OWN_INSTANCE,
+    history: { epoch: PEER_EPOCH, startedAt: now() },
+    grant: request.grant,
+    generation: request.generation,
+    epoch: request.epoch,
+    source: grant.source_id,
+    walk: request.walk,
+    page: request.page,
+    baseVersion: grant.base_version,
+    startVersion: version,
+    version,
+    at: now(),
+    evidence: null,
+    intervals: [
+      {
+        class: "situation",
+        after: 0,
+        through: 998,
+        mode: "changes",
+        items: [{ at: 998, version, record }],
+      },
+    ],
+    done: { base: `base ${version}`, boundary: null },
+  } as never);
 }
 
 /** The instance the outbox suites run as. */
@@ -88,97 +169,80 @@ export interface OwnSituationOptions {
   /** A carriageway closure effect, which makes any situation a priority entry. */
   closure?: boolean;
   headline?: string;
-  revision?: number;
-  recordedAt?: string;
   fetchedAt?: string;
 }
 
-/** A feed situation this instance sealed, as the write seam stores it. */
+/** A draft of a feed situation of this instance's. */
 export function ownSituation(local: string, opts: OwnSituationOptions = {}): Rec {
-  const recordedAt = opts.recordedAt ?? new Date().toISOString();
   const kind = opts.kind ?? "incident";
-  const sealed = sealRecord(
-    registry,
-    {
-      id: situationId(local),
-      class: "situation",
-      kind,
-      type: kind === "incident" ? "obstruction" : "works",
-      temporality: "live",
-      planned: kind === "roadworks",
-      certainty: "observed",
-      severity: { label: "moderate", source: "derived" },
-      headline: [{ lang: "en", text: opts.headline ?? local }],
-      validity: { status: "active", start: "2026-07-13T09:00:00Z" },
-      effects: opts.closure
-        ? [
-            {
-              id: `${local}/closure`,
-              kind: "closure",
-              v: 1,
-              scope: "carriageway",
-              applicability: { kind: "all" },
-              compliance: "mandatory",
-              normalization: "complete",
-            },
-          ]
-        : [],
-      details: { kind, v: 1 },
-      location: {
-        geometry: { type: "Point", coordinates: [opts.lon ?? 5.1, opts.lat ?? 52.1] },
-        extent: "point",
-        geometryOrigin: "source",
-        fuzziness: "exact",
-      },
-      provenance: {
-        origin: "feed",
-        sourceId: "nl-ndw-events",
-        sourceFormat: "datex2",
-        accessMode: "bulk",
-        recordId: local,
-        attribution: { provider: "NDW", license: opts.license ?? "CC0-1.0" },
-        privacy: { class: "authoritative" },
-      },
-      freshness: { fetchedAt: opts.fetchedAt ?? "2026-07-13T10:00:00.000Z" },
+  return {
+    id: situationId(local),
+    class: "situation",
+    kind,
+    type: kind === "incident" ? "obstruction" : "works",
+    temporality: "live",
+    planned: kind === "roadworks",
+    certainty: "observed",
+    severity: { label: "moderate", source: "derived" },
+    headline: [{ lang: "en", text: opts.headline ?? local }],
+    validity: { status: "active", start: "2026-07-13T09:00:00Z" },
+    effects: opts.closure
+      ? [
+          {
+            id: `${local}/closure`,
+            kind: "closure",
+            v: 1,
+            scope: "carriageway",
+            applicability: { kind: "all" },
+            compliance: "mandatory",
+            normalization: "complete",
+          },
+        ]
+      : [],
+    details: { kind, v: 1 },
+    location: {
+      geometry: { type: "Point", coordinates: [opts.lon ?? 5.1, opts.lat ?? 52.1] },
+      extent: "point",
+      geometryOrigin: "source",
+      fuzziness: "exact",
     },
-    { instanceId: OWN_INSTANCE, revision: opts.revision ?? 1, recordedAt },
-  );
-  if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
-  return sealed.value as Rec;
+    provenance: {
+      origin: "feed",
+      sourceId: "nl-ndw-events",
+      sourceFormat: "datex2",
+      accessMode: "bulk",
+      recordId: local,
+      attribution: { provider: "NDW", license: opts.license ?? "CC0-1.0" },
+      privacy: { class: "authoritative" },
+    },
+    freshness: { fetchedAt: opts.fetchedAt ?? "2026-07-13T10:00:00.000Z" },
+  };
 }
 
-/**
- * Stores a sealed situation (insert, or a newer revision over the stored
- * one), so the outbox capture journals it as the write seam's store would.
- */
-export async function storeSituation(sql: postgres.Sql, record: Rec): Promise<void> {
-  const provenance = record["provenance"] as Rec;
-  const location = record["location"] as Rec;
-  const validity = record["validity"] as Rec;
-  const severity = record["severity"] as Rec;
-  await sql`
-    INSERT INTO conditions.situation
-      (id, record, canonical_id, kind, type, domain, temporality, source_id, source_record_id,
-       origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
-       fetched_at, geom, severity, certainty, planned, validity_status, valid_from)
-    VALUES (
-      ${record["id"] as string}, ${sql.json(record as never)},
-      ${record["canonicalId"] as string}, ${record["kind"] as string},
-      ${record["type"] as string}, ${record["domain"] as string},
-      ${record["temporality"] as string}, ${provenance["sourceId"] as string},
-      ${provenance["recordId"] as string}, ${provenance["origin"] as string},
-      ${provenance["accessMode"] as string}, ${(provenance["privacy"] as Rec)["class"] as string},
-      ${provenance["instanceId"] as string}, ${record["revision"] as number},
-      ${record["recordedAt"] as string}, ${record["contentHash"] as string},
-      ${(record["freshness"] as Rec)["fetchedAt"] as string},
-      ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(location["geometry"])}), 4326),
-      ${severity["label"] as string}, ${record["certainty"] as string},
-      ${record["planned"] as boolean}, ${validity["status"] as string},
-      ${validity["start"] as string})
-    ON CONFLICT (id) DO UPDATE SET
-      record = EXCLUDED.record, revision = EXCLUDED.revision,
-      recorded_at = EXCLUDED.recorded_at, content_hash = EXCLUDED.content_hash,
-      geom = EXCLUDED.geom, tombstone_reason = NULL, tombstoned_at = NULL`;
+/** Stores a situation of this instance's, as a poll writes it. */
+export async function storeSituation(
+  sql: postgres.Sql,
+  draft: Rec,
+  now = new Date().toISOString(),
+): Promise<void> {
+  const written = await writeRecord(sql, { draft }, { registry, instanceId: OWN_INSTANCE, now });
+  if (!["created", "updated", "restored"].includes(written.status)) {
+    throw new Error(JSON.stringify(written));
+  }
+}
+
+/** The cancellation gets the earlier xid but waits until the closure has committed. */
+export async function publishThenCancel(sql: postgres.Sql, local: string, lon: number) {
+  const source = "nl-ndw-events";
+  await sql.begin(async (tx) => {
+    await tx`SELECT pg_current_xact_id()`;
+    await storeSituation(sql, ownSituation(local, { closure: true, lon }));
+    const publication = await openSourcePublication(tx, [source]);
+    await tombstoneRecords(publication, source, "situation", [situationId(local)], "cancelled", {
+      registry,
+      now: new Date().toISOString(),
+    });
+  });
 }
 
 /** Tombstones a stored situation at its next revision, as the write seam does. */
@@ -188,26 +252,10 @@ export async function tombstoneSituation(
   reason: string,
   at = new Date().toISOString(),
 ): Promise<void> {
-  await sql`
-    UPDATE conditions.situation
-    SET record = record || jsonb_build_object(
-          'tombstone', jsonb_build_object('reason', ${reason}::text, 'at', ${at}::text),
-          'revision', revision + 1, 'recordedAt', ${at}::text),
-        revision = revision + 1, recorded_at = ${at}::timestamptz,
-        tombstone_reason = ${reason}, tombstoned_at = ${at}::timestamptz
-    WHERE id = ${id}`;
-}
-
-/**
- * A pull subscription wanting every class: the capture only journals for a
- * subscriber, so a suite that reads the journal registers one first.
- */
-export async function subscribeAll(sql: postgres.Sql, id: string): Promise<void> {
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, delivery_mode, created_at, updated_at)
-    VALUES (${id}, ${`peer-${id}`}, 'pull', now(), now())
-    ON CONFLICT (id) DO NOTHING`;
+  const source = id.split(":")[2]!;
+  await publishSources(sql, [source], (publication) =>
+    tombstoneRecords(publication, source, "situation", [id], reason, { registry, now: at }),
+  );
 }
 
 /**

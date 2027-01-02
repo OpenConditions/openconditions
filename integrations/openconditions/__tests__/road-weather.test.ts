@@ -41,6 +41,7 @@ describe("road-weather-openconditions", () => {
     const { stations, partial } = await provider.searchStations(BBOX);
 
     expect(http.calls[0]?.options?.params).toMatchObject({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "weather_station",
       canonical: 1,

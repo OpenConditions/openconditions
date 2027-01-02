@@ -20,6 +20,7 @@ export function speedWaysSql(scope: Scope, travelTimes: boolean): string {
     JOIN conditions.feature f ON f.id=b.feature_id AND f.content_hash=b.definition_hash
       AND f.kind='travel_time_route' AND f.tombstoned_at IS NULL
     JOIN conditions.source src ON src.id=f.source_id AND src.domain='roads' AND src.product='traveltimes'
+      AND NOT conditions.source_is_received(src.id)
     JOIN conditions.observation_latest l ON l.feature_id=f.id AND l.source_id=f.source_id
       AND l.property='traffic.travel_time' AND l.subject_kind='feature' AND l.component_key IS NULL
       AND md5((l.template->'location')::text)=b.location_hash
@@ -36,6 +37,7 @@ export function speedWaysSql(scope: Scope, travelTimes: boolean): string {
         AND l.subject_kind='feature' AND l.property='traffic.speed' AND l.component_key IS NULL
         AND md5((l.template->'location')::text)=ss.location_hash
       JOIN conditions.source src ON src.id=l.source_id AND src.domain='roads' AND src.product='flow'
+        AND NOT conditions.source_is_received(src.id)
       LEFT JOIN conditions.feature f ON f.id=l.feature_id
       WHERE ss.from_fraction < ss.to_fraction AND f.tombstoned_at IS NULL AND EXISTS (SELECT FROM graph)
       ${routes}

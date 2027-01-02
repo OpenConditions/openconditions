@@ -1,22 +1,29 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  getPath,
+  listAt,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readAnswer,
+  readList,
+  readRecord,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingLayout, ParkingVehicleType } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   entryOf,
   instantIn,
   occupancyDrafts,
   type ReadingInput,
-  readRecord,
   type SiteInput,
   siteDraft,
+  siteId,
 } from "../site.js";
 import { text } from "./values.js";
 
@@ -192,20 +199,22 @@ interface Availability {
  * number is counted as skipped.
  */
 function availabilityOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   bodies: readonly Buffer[],
 ): Map<string, Availability> {
   const out = new Map<string, Availability>();
   for (const body of bodies) {
-    const doc = JSON.parse(body.toString("utf8")) as { items?: { carpark_data?: unknown }[] };
-    if (!Array.isArray(doc?.items)) throw new Error("hdb: availability body has no items array");
-    const data = doc.items[0]?.carpark_data;
-    const snapshot = instantIn(TIME_ZONE, (doc.items[0] as { timestamp?: unknown })?.timestamp);
-    for (const carPark of (Array.isArray(data) ? data : []) as HdbAvailability[]) {
+    const what = "the hdb availability body";
+    const [item, data] = readAnswer(body, what, (doc) => [
+      getPath(doc, "items.0") as { timestamp?: unknown } | undefined,
+      listAt(doc, what, "items.0.carpark_data") as HdbAvailability[],
+    ]);
+    const snapshot = instantIn(TIME_ZONE, item?.timestamp);
+    for (const carPark of data) {
       const id =
         typeof carPark === "object" && carPark !== null ? text(carPark.carpark_number) : undefined;
       if (id === undefined) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       const seen = out.get(id);
@@ -217,7 +226,7 @@ function availabilityOf(
       const lots: Lots[] = [...(seen?.lots ?? [])];
       // A lot list that is no list is a malformed record.
       if (carPark.carpark_info !== undefined && !Array.isArray(carPark.carpark_info)) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       for (const info of carPark.carpark_info ?? []) {
@@ -241,12 +250,8 @@ function availabilityOf(
 }
 
 /** The car parks of the table body: CKAN's `{ result: { records } }`. */
-function carParksOf(body: Buffer): HdbCarPark[] {
-  const doc = JSON.parse(body.toString("utf8")) as { result?: { records?: unknown } };
-  const records = doc?.result?.records;
-  if (!Array.isArray(records)) throw new Error("hdb: table body has no result.records array");
-  return records as HdbCarPark[];
-}
+const carParksOf = (body: Buffer) =>
+  readList(body, "the hdb table body", "result.records") as HdbCarPark[];
 
 /**
  * A car park's point, or why it has none: `no_geometry` without a
@@ -345,7 +350,7 @@ function siteInput(
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   reading: ReadingInput,
   live: Availability,
   ctx: ParseContext,
@@ -384,7 +389,7 @@ function readingsOf(
  * without it.
  */
 export function parseHdb(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -407,7 +412,7 @@ export function parseHdb(
         () => {
           const point = pointOf(carPark);
           if (!Array.isArray(point)) {
-            recordSkipped(feed.id, point);
+            recordUnread(feed.id, point, siteId(feed, stationId));
             return;
           }
           const type = text(carPark.car_park_type);
@@ -430,11 +435,12 @@ export function parseHdb(
           out.observations.push(...readingsOf(feed, reading, live, ctx));
         },
         out,
+        siteId(feed, stationId),
       );
     }
   }
   for (const id of availability.keys()) {
-    if (!named.has(id)) recordSkipped(feed.id, "no_geometry");
+    if (!named.has(id)) countSkipped(feed.id, "no_geometry");
   }
   return out;
 }

@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { publicRecords } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { datexRecordsOf, situationsToGeoJSON, situationsToTraff } from "@openconditions/publishers";
-import { parseEvents, type RoadFeed, WA_WEBEOC_NOTICE } from "@openconditions/roads";
+import { type RoadFeed, WA_WEBEOC_NOTICE } from "@openconditions/roads";
+import { parseEvents } from "@openconditions/roads/test/readers";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { expect, it } from "vitest";
@@ -67,7 +68,7 @@ it("retains WA rights and conditional semantics through canonical, API and publi
   expect(situationsToTraff(registry, [stamped], new Date(at))).not.toContain("<message ");
   const app = Fastify();
   registerScope(app, undefined);
-  registerApiRoutes(app, {} as unknown as postgres.Sql, {
+  registerApiRoutes(app, (async () => []) as unknown as postgres.Sql, {
     registry,
     catalog: { sources: [feed] },
   });

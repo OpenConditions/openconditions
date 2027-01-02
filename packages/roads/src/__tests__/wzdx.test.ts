@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { roadsModule, WZDX } from "@openconditions/model-roads";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { situationDrafts } from "../situation/assemble.js";
 import { parseWzdx } from "../wzdx.js";
 
@@ -39,15 +39,37 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
     expect(events.every((ev) => ev.domain === "roads")).toBe(true);
   });
 
-  it("returns [] without throwing when a feed returns HTML instead of JSON", () => {
-    expect(parseWzdx("<!DOCTYPE html><html><body>Forbidden</body></html>", WZDX_SOURCE)).toEqual(
-      [],
-    );
-    expect(parseWzdx("  \n  <html></html>", WZDX_SOURCE)).toEqual([]);
+  it.each([
+    ["an HTML page", "<!DOCTYPE html><html><body>Forbidden</body></html>"],
+    ["malformed JSON", "{not json"],
+    ["an object without features", '{"message":"Forbidden"}'],
+  ])("refuses %s, which is no feed without work zones", (_, body) => {
+    expect(() => parseWzdx(body, WZDX_SOURCE)).toThrow("the WZDx feed");
   });
 
-  it("returns [] without throwing on malformed JSON", () => {
-    expect(parseWzdx("{not json", WZDX_SOURCE)).toEqual([]);
+  it("reads a feed without work zones", () => {
+    expect(parseWzdx('{"type":"FeatureCollection","features":[]}', WZDX_SOURCE)).toEqual([]);
+  });
+
+  it("keeps the later of two copies of a road event on a host in any zone", () => {
+    const feed = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
+    const copy = (update_date: string, description: string) => {
+      const feature = structuredClone(feed.features[0]);
+      Object.assign(feature.properties.core_details, { update_date, description });
+      return feature;
+    };
+    feed.features = [
+      copy("2026-01-01T12:00:00Z", "later"),
+      copy("2026-01-01T10:00:00", "earlier, in no zone"),
+    ];
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      expect(parseWzdx(JSON.stringify(feed), WZDX_SOURCE).map((e) => e.description)).toEqual([
+        "later",
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("maps work-zone features to type:'roadworks' with isPlanned:true", () => {
@@ -170,12 +192,6 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
     }
   });
 
-  it("accepts a pre-parsed object as well as a JSON string", () => {
-    const obj = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
-    const events = parseWzdx(obj, WZDX_SOURCE);
-    expect(events.length).toBeGreaterThan(0);
-  });
-
   it("skips features with no geometry and does not throw", () => {
     const feed = {
       type: "FeatureCollection",
@@ -217,17 +233,15 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
       ],
     };
 
-    const events = parseWzdx(feed, WZDX_SOURCE);
+    const events = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
     expect(events.length).toBe(1);
     expect(events[0]!.id).toContain("has-geo");
   });
 
   it("never throws on empty features array", () => {
-    expect(parseWzdx({ type: "FeatureCollection", features: [] }, WZDX_SOURCE)).toEqual([]);
-  });
-
-  it("never throws on invalid JSON string", () => {
-    expect(parseWzdx("not-valid-json", WZDX_SOURCE)).toEqual([]);
+    expect(
+      parseWzdx(JSON.stringify({ type: "FeatureCollection", features: [] }), WZDX_SOURCE),
+    ).toEqual([]);
   });
 
   it.each([
@@ -248,14 +262,14 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
         },
       ],
     };
-    expect(parseWzdx(feed, WZDX_SOURCE)[0]?.severity).toBe(severity);
+    expect(parseWzdx(JSON.stringify(feed), WZDX_SOURCE)[0]?.severity).toBe(severity);
   });
 });
 
 describe("parseWzdx — coarse type", () => {
   const parse = (event_type: string) =>
     parseWzdx(
-      {
+      JSON.stringify({
         type: "FeatureCollection",
         features: [
           {
@@ -265,7 +279,7 @@ describe("parseWzdx — coarse type", () => {
             geometry: { type: "Point", coordinates: [-80.0, 25.0] },
           },
         ],
-      },
+      }),
       WZDX_SOURCE,
     )[0]!;
 
@@ -390,13 +404,13 @@ describe("parseWzdx — relatedEvents (relationship type)", () => {
       },
     });
     const events = parseWzdx(
-      {
+      JSON.stringify({
         type: "FeatureCollection",
         features: [
           feature("a", "ds1", { related_road_events: [{ id: "b", type: "related-work-zone" }] }),
           feature("b", "ds2"),
         ],
-      },
+      }),
       WZDX_SOURCE,
     );
     expect(events[0]!.relatedEvents).toEqual([{ id: "ds2:b", type: "related-work-zone" }]);
@@ -443,7 +457,11 @@ describe("parseWzdx — relatedEvents (relationship type)", () => {
     });
     const parse = (...features: unknown[]) =>
       parseWzdx(
-        { type: "FeatureCollection", road_event_feed_info: { version: "4.0" }, features },
+        JSON.stringify({
+          type: "FeatureCollection",
+          road_event_feed_info: { version: "4.0" },
+          features,
+        }),
         WZDX_SOURCE,
       );
 
@@ -653,12 +671,12 @@ describe("parseWzdx — Québec City v3.1 feed (core fields on properties)", () 
         },
       ],
     });
-    const kmh = parseWzdx(body(30), { ...QC_SOURCE, speedUnit: "km/h" })[0]!;
+    const kmh = parseWzdx(JSON.stringify(body(30)), { ...QC_SOURCE, speedUnit: "km/h" })[0]!;
     expect(kmh.speedLimitKph).toBe(30);
-    const mph = parseWzdx(body(45), { ...QC_SOURCE, speedUnit: "mph" })[0]!;
+    const mph = parseWzdx(JSON.stringify(body(45)), { ...QC_SOURCE, speedUnit: "mph" })[0]!;
     expect(mph.speedLimitKph).toBe(72.42);
     __resetSkips();
-    const unstated = parseWzdx(body(30), QC_SOURCE)[0]!;
+    const unstated = parseWzdx(JSON.stringify(body(30)), QC_SOURCE)[0]!;
     expect(unstated.speedLimitKph).toBeUndefined();
     expect(drainSkipped(QC_SOURCE.id)).toEqual({ unknown_value: 1 });
   });
@@ -703,7 +721,7 @@ describe("parseWzdx — every spec LaneStatus and VehicleImpact value", () => {
   });
   const v4 = (properties: Record<string, unknown>) =>
     parseWzdx(
-      {
+      JSON.stringify({
         type: "FeatureCollection",
         feed_info: { version: "4.2" },
         features: [
@@ -712,18 +730,18 @@ describe("parseWzdx — every spec LaneStatus and VehicleImpact value", () => {
             ...properties,
           }),
         ],
-      },
+      }),
       WZDX_SOURCE,
     )[0]!;
   const v31 = (properties: Record<string, unknown>) =>
     parseWzdx(
-      {
+      JSON.stringify({
         type: "FeatureCollection",
         road_event_feed_info: { version: "3.1" },
         features: [
           feature({ data_source_id: "ds", id: "e1", event_type: "work-zone", ...properties }),
         ],
-      },
+      }),
       WZDX_SOURCE,
     )[0]!;
   const twoLanes = (status: string) => ({
@@ -926,7 +944,7 @@ describe("parseWzdx — values of the wrong shape", () => {
   const base = () => JSON.parse(readFileSync(FIXTURE_PATH, "utf8")) as { features: Rec[] };
   const core = (feed: { features: Rec[] }) => feed.features[0]!["properties"]["core_details"];
   const draftsOf = (feed: object) =>
-    situationDrafts(parseWzdx(feed, WZDX_SOURCE), { source: WZDX_SOURCE });
+    situationDrafts(parseWzdx(JSON.stringify(feed), WZDX_SOURCE), { source: WZDX_SOURCE });
   const invalid = (feed: object, count: number) => {
     const drafts = draftsOf(feed);
     expect(drafts).toHaveLength(count);
@@ -944,7 +962,7 @@ describe("parseWzdx — values of the wrong shape", () => {
         [0, 0],
       ],
     };
-    expect(parseWzdx(feed, WZDX_SOURCE)).toHaveLength(1);
+    expect(parseWzdx(JSON.stringify(feed), WZDX_SOURCE)).toHaveLength(1);
     expect(drainSkipped(WZDX_SOURCE.id)).toMatchObject({ no_geometry: 2 });
     expect(invalid(feed, 1)).toEqual([]);
   });
@@ -955,7 +973,7 @@ describe("parseWzdx — values of the wrong shape", () => {
     core(feed)["direction"] = { bound: "north" };
     core(feed)["data_source_id"] = { id: 1 };
     feed.features[0]!["id"] = " ";
-    const [first] = parseWzdx(feed, WZDX_SOURCE);
+    const [first] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
     expect(first!.roads?.map((r) => r.name)).toEqual(["I-80"]);
     expect(first!.id).toMatch(/^test-dot:wzdx-\d+$/);
     expect(invalid(feed, 3)).toEqual([]);
@@ -980,7 +998,7 @@ describe("parseWzdx — values of the wrong shape", () => {
       { order: 2 ** 53, status: "closed", type: "general" },
       { order: 0.5, status: "open", type: "general" },
     ];
-    const [first] = parseWzdx(feed, WZDX_SOURCE);
+    const [first] = parseWzdx(JSON.stringify(feed), WZDX_SOURCE);
     expect(first!.restrictions).toEqual([{ type: "no-trucks" }]);
     expect(first!.lanesAffected?.lanes?.map((l) => l.index)).toEqual([1, 2]);
     expect(drainSkipped(WZDX_SOURCE.id)).toMatchObject({ unknown_value: 2 });

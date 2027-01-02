@@ -1,5 +1,5 @@
-import * as ingest from "@openconditions/ingest-framework";
-import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
+import * as ingest from "@openconditions/ingest-framework/importer";
+import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework/importer";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   parseDatexCameraDevices,

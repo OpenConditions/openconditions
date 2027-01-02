@@ -32,11 +32,33 @@ it("uses the documented default, external mode and per-service secret override",
     condition: "service_completed_successfully",
     required: true,
   });
-  // The example asks no publisher for anything until its operator approves a feed.
-  expect(bundled.services.ingest.environment).toMatchObject({
-    OPENCONDITIONS_INGEST_FEEDS: "",
-    OPENCONDITIONS_INGEST_WORKER_FEEDS: "",
-  });
+  // Which feeds run is decided in the running instance: nothing here selects one.
+  expect(JSON.stringify(bundled.services)).not.toMatch(/OPENCONDITIONS_INGEST_\w*FEEDS/);
+  // The bundled server writes less often, and durability is left to its defaults.
+  const settings = (command: string[]) => {
+    expect(command[0]).toBe("postgres");
+    const pairs = command.slice(1).filter((_, i) => i % 2 === 1);
+    expect(command.slice(1).filter((_, i) => i % 2 === 0)).toEqual(pairs.map(() => "-c"));
+    return Object.fromEntries(pairs.map((pair) => pair.split("=")));
+  };
+  const shipped = {
+    wal_compression: "zstd",
+    checkpoint_timeout: "15min",
+    max_wal_size: "4GB",
+  };
+  expect(settings(bundled.services.postgis.command)).toEqual(shipped);
+  // Each is set alone, through the line the example shows for it.
+  for (const [name, value] of Object.entries({
+    wal_compression: "off",
+    checkpoint_timeout: "5min",
+    max_wal_size: "1GB",
+  })) {
+    const variable = `OPENCONDITIONS_POSTGRES_${name.toUpperCase()}`;
+    const shown = `#${variable}=${shipped[name as keyof typeof shipped]}`;
+    expect(example).toContain(shown);
+    const tuned = config(example.replace(shown, `${variable}=${value}`));
+    expect(settings(tuned.services.postgis.command)).toEqual({ ...shipped, [name]: value });
+  }
   // A second directory still shares the fixed project name. The documented
   // restore setting must select an entirely separate set of volumes.
   const guide = readFileSync(new URL("../../docs/compose.md", import.meta.url), "utf8");
@@ -63,17 +85,8 @@ it("uses the documented default, external mode and per-service secret override",
     external
       .replace(/^COMPOSE_FILE=compose\.yaml$/m, "COMPOSE_FILE=compose.yaml:compose.secrets.yaml")
       .replace("COMPOSE_PROFILES=", "COMPOSE_PROFILES=heavy,federation,openlr,contributions") +
-      "\nOPENCONDITIONS_OPERATOR_TOKEN=synthetic-operator\nAU_NSW_TFNSW_API_KEY=synthetic-feed\n" +
-      "OPENCONDITIONS_INGEST_FEEDS=nl-ndw-flow@r1.0.0123456789abcdef0123\n" +
-      "OPENCONDITIONS_INGEST_WORKER_FEEDS=nl-ndw-flow\n",
+      "\nOPENCONDITIONS_OPERATOR_TOKEN=synthetic-operator\nAU_NSW_TFNSW_API_KEY=synthetic-feed\n",
   );
-  // Both ingest processes take the same approvals and the same assignment.
-  for (const service of ["ingest", "ingest-heavy"]) {
-    expect(optional.services[service].environment).toMatchObject({
-      OPENCONDITIONS_INGEST_FEEDS: "nl-ndw-flow@r1.0.0123456789abcdef0123",
-      OPENCONDITIONS_INGEST_WORKER_FEEDS: "nl-ndw-flow",
-    });
-  }
   expect(optional.services.ingest.environment.OPENCONDITIONS_OPERATOR_TOKEN_FILE).toBe(
     "/run/secrets/operator-token",
   );

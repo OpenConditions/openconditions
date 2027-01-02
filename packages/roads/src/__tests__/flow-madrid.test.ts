@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "es-madrid-flow";
 const feed = flowFeed(FEED);
@@ -53,7 +53,7 @@ describe("Madrid INFORMO", () => {
   });
 
   it("refuses an unreadable body but reads an empty document as an empty cycle", () => {
-    expect(() => flows(feed, "<html>nope")).toThrow("hard parse failure");
+    expect(() => flows(feed, "<html>nope")).toThrow(UNREADABLE);
     expect(flows(feed, "<pms></pms>")).toEqual({ features: [], observations: [], situations: [] });
   });
 });

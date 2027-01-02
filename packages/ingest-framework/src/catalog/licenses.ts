@@ -81,6 +81,13 @@ export const LICENSES: readonly LicenseInfo[] = [
     shareAlike: true,
   }),
   open({
+    id: "CC-BY-SA-3.0-DE",
+    name: "Creative Commons Attribution-ShareAlike 3.0 Germany",
+    url: "https://creativecommons.org/licenses/by-sa/3.0/de/",
+    changeNotice: true,
+    shareAlike: true,
+  }),
+  open({
     id: "LicenseRef-CC-BY-2.5-AR",
     name: "Creative Commons Attribution 2.5 Argentina",
     url: "https://creativecommons.org/licenses/by/2.5/ar/",
@@ -92,6 +99,25 @@ export const LICENSES: readonly LicenseInfo[] = [
     url: "https://opendatacommons.org/licenses/odbl/1-0/",
     changeNotice: false,
     shareAlike: true,
+  }),
+  open({
+    id: "ODC-By-1.0",
+    name: "Open Data Commons Attribution License v1.0",
+    url: "https://opendatacommons.org/licenses/by/1-0/",
+    changeNotice: false,
+  }),
+  open({
+    id: "PDDL-1.0",
+    name: "Open Data Commons Public Domain Dedication & License 1.0",
+    url: "https://opendatacommons.org/licenses/pddl/1-0/",
+    changeNotice: false,
+    attributionRequired: false,
+  }),
+  open({
+    id: "LicenseRef-DL-DE-BY-1.0",
+    name: "Datenlizenz Deutschland – Namensnennung – Version 1.0",
+    url: "https://www.govdata.de/dl-de/by-1-0",
+    changeNotice: true,
   }),
   open({
     id: "DL-DE-ZERO-2.0",
@@ -132,6 +158,12 @@ export const LICENSES: readonly LicenseInfo[] = [
     name: "Norwegian Licence for Open Government Data (NLOD) 2.0",
     url: "https://data.norge.no/nlod/en/2.0",
     changeNotice: true,
+  }),
+  open({
+    id: "OGL-UK-2.0",
+    name: "Open Government Licence v2.0",
+    url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/2/",
+    changeNotice: false,
   }),
   open({
     id: "OGL-UK-3.0",
@@ -190,6 +222,12 @@ export const LICENSES: readonly LicenseInfo[] = [
     retention: null,
     shareAlike: false,
   },
+  open({
+    id: "CC-BY-3.0",
+    name: "Creative Commons Attribution 3.0 Unported",
+    url: "https://creativecommons.org/licenses/by/3.0/",
+    changeNotice: true,
+  }),
   open({
     id: "CC-BY-3.0-AU",
     name: "Creative Commons Attribution 3.0 Australia",

@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SecretsKey } from "@openconditions/core/server";
-import { readOutbox } from "@openconditions/federation";
 import { malformedInfo, revisionCycle } from "@openconditions/hazards/test/nsw-rfs";
 import {
   type CatalogFeed,
@@ -14,6 +13,7 @@ import {
 import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import {
   ensureObservationPartitions,
+  requestRawPurges,
   retentionClasses,
   sweepRecords,
   syncSources,
@@ -24,14 +24,20 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { formatOf } from "../domains.js";
+import { decode } from "../importers/decode.js";
+import { importers } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
-import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
+import { readCheckpoint } from "../pipeline/checkpoint.js";
+import { plainPayloads } from "../pipeline/facts.js";
 import { publishSituations, stampAttribution } from "../pipeline/publish.js";
-import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
+import { createRoleState, type RunResult } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
+import { endAttempts, pollOf, runSource, withdrawAtWrite } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
+import { readWholeOutbox } from "./helpers/read-outbox.js";
 import { registry } from "./helpers/situations.js";
 
 /**
@@ -122,7 +128,7 @@ function harness(
     requested.push(href);
     return serve(href, init);
   }) as typeof globalThis.fetch;
-  const poll = (at: string, parseProcess?: ParseProcess): Promise<RunResult> => {
+  const poll = (at: string, runner?: ImporterRunner): Promise<RunResult> => {
     clock = at;
     return runSource(feed, {
       sql,
@@ -131,7 +137,7 @@ function harness(
       lookup: fakeLookup,
       model: { registry, instanceId: "test.local" },
       roles,
-      parseProcess,
+      ...(runner ? { importers: runner } : {}),
       ...(raw ? { raw } : {}),
       ...(grants ? { grants } : {}),
     });
@@ -151,6 +157,30 @@ const notFound = () =>
     headers: { "content-type": "application/problem+json" },
   });
 
+/** A zone of NWS with some shape. */
+const zone = (url: string) => ({
+  type: "Feature",
+  geometry: {
+    type: "Polygon",
+    coordinates: [
+      [
+        [-87, 30],
+        [-86, 30],
+        [-86, 31],
+        [-87, 30],
+      ],
+    ],
+  },
+  properties: { "@id": url },
+});
+
+/** What the status of a feed says is wrong. */
+async function said(feed: CatalogFeed): Promise<string | null> {
+  const [status] = await sql<{ error: string | null }[]>`
+    SELECT last_error AS error FROM conditions.source_status WHERE source = ${feed.id}`;
+  return status?.error ?? null;
+}
+
 async function get(url: string, headers: Record<string, string> = {}) {
   const res = await app.inject({ method: "GET", url, headers });
   expect(res.statusCode).toBe(200);
@@ -162,18 +192,6 @@ const ids = (body: Rec) => (body["records"] as Rec[]).map((r) => String(r["id"])
 /** A zip of stored entries, as DWD's status zip holds its CAP files. */
 function storedZip(entries: readonly { name: string; data: Buffer }[]): Buffer {
   return buildZip(entries.map((entry) => ({ ...entry, method: 0 })));
-}
-
-/** Every entry of the outbox: a page ends early for its size, so one page is not all of it. */
-async function readWholeOutbox(sql: postgres.Sql, now: string) {
-  const orderedItems: Awaited<ReturnType<typeof readOutbox>>["orderedItems"] = [];
-  let after: string | undefined;
-  for (;;) {
-    const page = await readOutbox(sql, { limit: 500, now, ...(after ? { after } : {}) });
-    orderedItems.push(...page.orderedItems);
-    if (page.next === undefined) return { orderedItems, withheld: page.withheld };
-    after = page.highWaterMark;
-  }
 }
 
 describe("hazards alerts through the pipeline", () => {
@@ -237,6 +255,166 @@ describe("hazards alerts through the pipeline", () => {
     expect(ids(florida)).not.toContain(air!["id"]);
     // The `Test` message the stub let through is no alert.
     expect((await nws.live()).some((id) => id.includes("KEEPALIVE"))).toBe(false);
+  }, 60_000);
+
+  it.each([0, 1])(
+    "us-nws-alerts: a cancelled and a replaced warning end, %i of their zones dead",
+    async (dead) => {
+      const listed = JSON.parse(fixtureText("nws-alerts-active.json"));
+      const of = (event: string) =>
+        listed.features.find((f: Rec) => (f["properties"] as Rec)["event"] === event);
+      const [watch, craft] = [of("Flood Watch"), of("Small Craft Advisory")];
+      const update = structuredClone(craft);
+      const { id, sender, sent } = craft.properties;
+      Object.assign(update.properties, {
+        id: `${id.slice(0, -5)}005.1`,
+        messageType: "Update",
+        sent: "2026-10-08T21:11:00+00:00",
+        references: [{ "@id": craft.id, identifier: id, sender, sent }],
+      });
+      const next = {
+        ...listed,
+        features: [...listed.features.filter((f: Rec) => f !== watch && f !== craft), update],
+      };
+      const zones = listed.features.flatMap((f: Rec) => (f["properties"] as Rec)["affectedZones"]);
+      const gone = new Set(zones.slice(0, dead));
+      let body = listed;
+      const nws = harness("us-nws-alerts", (url) => {
+        if (!url.includes("/zones/")) return Response.json(body);
+        return gone.has(url) ? notFound() : Response.json(zone(url));
+      });
+      await sql`DELETE FROM conditions.situation WHERE source_id = ${nws.feed.id}`;
+      const T = "2026-10-08T21:20:00.000Z";
+      expect((await nws.poll(T)).error).toBeUndefined();
+      expect(await nws.live()).toHaveLength(5);
+
+      body = next;
+      expect(await nws.poll(later(T, 120))).toMatchObject({ outcome: "changed", deleted: 2 });
+      const live = await nws.live();
+      expect(live).toHaveLength(4);
+      expect(live.filter((s) => s.endsWith(id) || s.endsWith(watch.properties.id))).toEqual([]);
+      // What is missing is still said.
+      if (dead === 0) expect(await said(nws.feed)).toBeNull();
+      else expect(await said(nws.feed)).toContain("zones: 1/16 items failed");
+    },
+    60_000,
+  );
+
+  it("de-dwd-alerts: a warning ends although the shapes of its areas never came", async () => {
+    const entries = unzipEntries(fixture("dwd-stat-mul.zip"), {
+      maxEntries: 10,
+      maxBytes: 1 << 20,
+    });
+    let zip = storedZip(entries);
+    const dwd = harness("de-dwd-alerts", (url) =>
+      url.startsWith("https://maps.dwd.de/")
+        ? new Response(null, { status: 503 })
+        : new Response(new Uint8Array(zip)),
+    );
+    const T = "2026-10-08T21:00:00.000Z";
+    expect((await dwd.poll(T)).error).toBeUndefined();
+    expect(await dwd.live()).toHaveLength(2);
+    zip = storedZip(entries.filter((e) => !e.name.includes(".1791478140000.")));
+    expect(await dwd.poll(later(T, 300))).toMatchObject({ outcome: "changed", deleted: 1 });
+    expect(await dwd.live()).toHaveLength(1);
+    expect(await said(dwd.feed)).toMatch(/^areas: .*left out/);
+    await sql`DELETE FROM conditions.situation WHERE source_id = ${dwd.feed.id}`;
+  }, 60_000);
+
+  const nwsWarnings = async (T: string) => {
+    let body = JSON.parse(fixtureText("nws-alerts-active.json"));
+    const nws = harness("us-nws-alerts", (url) =>
+      Response.json(url.includes("/zones/") ? zone(url) : body),
+    );
+    await sql`DELETE FROM conditions.situation WHERE source_id = ${nws.feed.id}`;
+    expect((await nws.poll(T)).error).toBeUndefined();
+    expect(await nws.live()).toHaveLength(5);
+    return {
+      ...nws,
+      lists: (change: (f: Rec, i: number) => Rec[]) => {
+        body = { ...body, features: body.features.flatMap(change) };
+      },
+    };
+  };
+
+  it("us-nws-alerts: warnings stay in force while NWS lists them in a shape nobody can read", async () => {
+    const T = "2026-10-08T21:30:00.000Z";
+    const nws = await nwsWarnings(T);
+    const before = await nws.live();
+    nws.lists((f, i) =>
+      i === 0 ? [f] : [{ ...f, properties: { ...(f["properties"] as Rec), sent: null } }],
+    );
+    for (const minute of [2, 6, 12, 14, 20]) {
+      expect((await nws.poll(later(T, minute * 60))).error, `${minute} min`).toBeUndefined();
+      expect(await nws.live()).toEqual(before);
+      expect(await said(nws.feed)).toMatch(/^5 entries .* 4 stored situation\(s\) they name stand/);
+    }
+    // One that leaves the list is over at once, and one past its own end as ever.
+    nws.lists((f, i) => (i === 1 ? [] : [f]));
+    await nws.poll(later(T, 22 * 60));
+    expect((await nws.live()).length).toBeLessThan(5);
+  }, 60_000);
+
+  it("us-nws-alerts: warnings stay in force until NWS has said for ten minutes that it lists none", async () => {
+    const T = "2026-10-08T21:53:00.000Z";
+    const nws = await nwsWarnings(T);
+    nws.lists(() => []);
+    for (const minute of [2, 4, 6, 8, 10]) {
+      const why = /shrank from 5 to 0 situations/;
+      expect((await nws.poll(later(T, minute * 60))).error, `${minute} min`).toMatch(why);
+      expect(await nws.live()).toHaveLength(5);
+      expect(await said(nws.feed)).toMatch(why);
+    }
+    expect((await nws.poll(later(T, 720))).error).toBeUndefined();
+    expect(await nws.live()).toEqual([]);
+    expect(await said(nws.feed)).toBeNull();
+  }, 60_000);
+
+  it("de-dwd-alerts: the last warning ends ten minutes after it left the list, and at once when cancelled or over", async () => {
+    const entries = unzipEntries(fixture("dwd-stat-mul.zip"), {
+      maxEntries: 10,
+      maxBytes: 1 << 20,
+    });
+    const gusts = entries.find((e) => e.name.includes(".1791478140000."))!;
+    let zip = storedZip([gusts]);
+    const dwd = harness("de-dwd-alerts", () => new Response(new Uint8Array(zip)));
+    const T = "2026-10-08T18:00:00.000Z";
+    const one = async (at: string) => {
+      zip = storedZip([gusts]);
+      expect((await dwd.poll(at)).error).toBeUndefined();
+      expect(await dwd.live()).toHaveLength(1);
+    };
+
+    await one(T);
+    zip = storedZip([]);
+    for (const minute of [5, 10]) {
+      expect((await dwd.poll(later(T, minute * 60))).error).toMatch(/shrank from 1 to 0/);
+      expect(await dwd.live()).toHaveLength(1);
+    }
+    expect(await dwd.poll(later(T, 900))).toMatchObject({ outcome: "complete_empty", deleted: 1 });
+    expect(await dwd.live()).toEqual([]);
+
+    await one(later(T, 1200));
+    const xml = gusts.data.toString("utf8");
+    const [identifier, sender, sent] = ["identifier", "sender", "sent"].map(
+      (tag) => xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))![1]!,
+    );
+    const cancel = xml
+      .replace(identifier!, `${identifier}.cancel`)
+      .replace(/<msgType>[^<]*/, "<msgType>Cancel")
+      .replace(/<references>[^<]*<\/references>/, "")
+      .replace(/<info>[\s\S]*<\/info>/, `<references>${sender},${identifier},${sent}</references>`);
+    zip = storedZip([{ name: "cancel.xml", data: Buffer.from(cancel) }]);
+    expect((await dwd.poll(later(T, 1500))).error).toBeUndefined();
+    expect(await dwd.live()).toEqual([]);
+
+    await one(later(T, 1800));
+    const [{ over }] = await sql<[{ over: Date }]>`
+      SELECT expires_at AS over FROM conditions.situation
+       WHERE source_id = ${dwd.feed.id} AND tombstoned_at IS NULL`;
+    zip = storedZip([]);
+    expect((await dwd.poll(later(over.toISOString(), 60))).error).toBeUndefined();
+    expect(await dwd.live()).toEqual([]);
   }, 60_000);
 
   it("de-dwd-alerts: a warning missing from the next status zip is withdrawn", async () => {
@@ -354,7 +532,7 @@ describe("hazards alerts through the pipeline", () => {
   }
 
   /** The captured Datamart day of 2026-10-08; `today` replaces its day listing. The other days do not exist (404). */
-  function ecccHarness(today: () => string) {
+  function ecccHarness(today: () => string, otherDay = notFound) {
     const root = "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/";
     const listing = (name: string) =>
       new Response(fixture(`eccc-datamart/${name}`), { headers: { "content-type": "text/html" } });
@@ -364,7 +542,7 @@ describe("hazards alerts through the pipeline", () => {
       if (url === `${root}CWTO/18/`) return listing("hour-18.txt");
       if (url === `${root}CWTO/19/`) return listing("hour-19.txt");
       const file = url.slice(url.lastIndexOf("/") + 1);
-      return file.endsWith(".cap") ? new Response(fixture(`eccc-datamart/${file}`)) : notFound();
+      return file.endsWith(".cap") ? new Response(fixture(`eccc-datamart/${file}`)) : otherDay();
     });
   }
 
@@ -380,8 +558,8 @@ describe("hazards alerts through the pipeline", () => {
     // Three messages of one chain: the latest stands for the warning, one
     // situation per hazard it warns of.
     expect(await eccc.live()).toEqual(ECCC_CHAIN);
-    // The days walked: the day before yesterday, yesterday and today.
-    expect(eccc.requested.filter((u) => /\/cap\/\d{8}\/$/.test(u))).toEqual([
+    // The days walked: the day before yesterday, yesterday and today, asked for at once.
+    expect(eccc.requested.filter((u) => /\/cap\/\d{8}\/$/.test(u)).sort()).toEqual([
       "https://dd.example.org/20261006/WXO-DD/alerts/cap/20261006/",
       "https://dd.example.org/20261007/WXO-DD/alerts/cap/20261007/",
       "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/",
@@ -393,6 +571,19 @@ describe("hazards alerts through the pipeline", () => {
     expect(quiet.outcome).toBe("complete_empty");
     expect(quiet.deleted).toBe(2);
     expect(await eccc.live()).toEqual([]);
+  }, 60_000);
+
+  it("a CAP feed walked through listings: a day that never answered is no empty one", async () => {
+    const eccc = ecccHarness(
+      () => fixtureText("eccc-datamart/day.txt"),
+      () => new Response(null, { status: 503 }),
+    );
+    const first = await eccc.poll("2026-10-08T23:00:00.000Z");
+    expect([first.error, first.outcome]).toEqual([undefined, "changed"]);
+    const [attempt] = await sql<{ error: string }[]>`
+      SELECT error FROM conditions.source_poll_attempt WHERE source = 'ca-eccc-alerts'
+       ORDER BY id DESC LIMIT 1`;
+    expect(attempt!.error).toContain("2 of 3 URLs have not answered yet");
   }, 60_000);
 
   it("a CAP feed walked through listings: a day listing answered by a page without links keeps the last publication", async () => {
@@ -454,7 +645,7 @@ describe("hazards alerts through the pipeline", () => {
     });
   }, 60_000);
 
-  it("eu-meteoalarm-alerts: one country down costs that country only, once its held answer outlives two minutes", async () => {
+  it("eu-meteoalarm-alerts: one country down costs that country only, five minutes after its last answer", async () => {
     const meteoalarm = meteoAlarmHarness();
     /** The countries the operator reads at the clock. */
     const served = async () =>
@@ -470,42 +661,75 @@ describe("hazards alerts through the pipeline", () => {
     expect(await served()).toEqual(["CH", "FR"]);
 
     meteoalarm.outage.france = true;
-    // France's answer of T stands in while it is no older than 120 s.
-    const held = await meteoalarm.poll(later(T, 120));
-    expect(held.error).toBeUndefined();
+    // France's answer of T stands in, whether the next poll begins a little early or late.
+    for (const sec of [119.992, 240.008]) {
+      expect(await meteoalarm.poll(later(T, sec))).toMatchObject({ deleted: 0 });
+      expect(await served()).toEqual(["CH", "FR"]);
+    }
+    // Five minutes after it came its warnings are over, and no later poll brings them back.
+    clock = later(T, 299);
     expect(await served()).toEqual(["CH", "FR"]);
-    // Past that France contributes nothing; Switzerland still publishes.
-    const gone = await meteoalarm.poll(later(T, 240));
+    clock = later(T, 300);
+    expect(await served()).toEqual(["CH"]);
+    const gone = await meteoalarm.poll(later(T, 360));
     expect(gone.error).toBeUndefined();
     expect(gone.deleted).toBeGreaterThan(0);
-    expect(await served()).toEqual(["CH"]);
-    expect((await meteoalarm.poll(later(T, 360))).error).toBeUndefined();
-    // France's last warnings, read at T + 120 s, expired at T + 300 s at the latest.
-    clock = later(T, 400);
+    expect(await meteoalarm.poll(later(T, 480))).toMatchObject({ inserted: 0, deleted: 0 });
+    clock = later(T, 500);
     expect(await served()).toEqual(["CH"]);
     expect((await meteoalarm.live()).every((id) => country(id) === "CH")).toBe(true);
   }, 60_000);
 
-  it("eu-meteoalarm-alerts: every country down stands in per country, never with an older country's answer", async () => {
+  it("eu-meteoalarm-alerts: an answer read once more makes no warning last longer, of one country or of all", async () => {
     const meteoalarm = meteoAlarmHarness();
-    const countries = async () => [...new Set((await meteoalarm.live()).map(country))].sort();
     const T = "2026-10-08T15:00:00.000Z";
+    /** Until when the warnings of a country are served, in seconds from T; each runs out long after. */
+    const until = async () => {
+      const rows = await sql<{ id: string; at: Date }[]>`
+        SELECT id, expires_at AS at FROM conditions.situation
+         WHERE source_id = ${meteoalarm.feed.id} AND tombstoned_at IS NULL`;
+      const ends = new Map<string, number>();
+      for (const { id, at } of rows) {
+        const sec = (at.getTime() - Date.parse(T)) / 1000;
+        ends.set(country(id), Math.max(ends.get(country(id)) ?? 0, sec));
+      }
+      return Object.fromEntries(ends);
+    };
+    const deadline = async () =>
+      (
+        await sql<{ records: string }[]>`
+          SELECT records_until::text AS records FROM conditions.source_evidence
+           WHERE source = ${meteoalarm.feed.id}`
+      )[0]!.records;
     expect((await meteoalarm.poll(T)).error).toBeUndefined();
-    expect(await countries()).toEqual(["CH", "FR"]);
+    expect(await until()).toEqual({ CH: 300, FR: 300 });
 
-    // France's answer of T stands in at T + 120 s.
+    // France's answer of T stands in, and goes on from when it was given.
     meteoalarm.outage.france = true;
     expect((await meteoalarm.poll(later(T, 120))).error).toBeUndefined();
-    expect(await countries()).toEqual(["CH", "FR"]);
+    expect(await until()).toEqual({ CH: 420, FR: 300 });
 
-    // Every country fails while the geocode file falls due, so the poll still
-    // publishes: Switzerland's answer of T + 120 s stands in, France's of T is
-    // too old to.
+    // A poll that fetches the shapes of the areas alone reads the warnings again.
+    const stood = await deadline();
+    delete meteoalarm.roles.lastFetchedAt["geocodes"];
+    expect((await meteoalarm.poll(later(T, 180))).outcome).toBe("changed");
+    expect(await until()).toEqual({ CH: 420, FR: 300 });
+    expect(await deadline()).toBe(stood);
+
+    // Every country fails while the shapes are fetched anew: that says nothing of any warning.
     meteoalarm.outage.all = true;
     delete meteoalarm.roles.lastFetchedAt["geocodes"];
     const outage = await meteoalarm.poll(later(T, 240));
-    expect(outage.error).toBeUndefined();
-    expect(await countries()).toEqual(["CH"]);
+    expect(outage).toMatchObject({ outcome: "failed", error: expect.stringMatching(/^alerts: /) });
+    expect(await until()).toEqual({ CH: 420, FR: 300 });
+    expect(await deadline()).toBe(stood);
+    // Nor does the next poll take the old answers for ones that came since.
+    expect(Object.keys(meteoalarm.roles.unaccepted)).toEqual(["geocodes"]);
+
+    meteoalarm.outage.all = false;
+    meteoalarm.outage.france = false;
+    expect((await meteoalarm.poll(later(T, 360))).error).toBeUndefined();
+    expect(await until()).toEqual({ CH: 660, FR: 660 });
   }, 60_000);
 });
 
@@ -546,7 +770,6 @@ describe("hazards fires, quakes and smoke through the pipeline", () => {
       registry,
       instanceId: "test.local",
       now: "2026-10-10T02:01:00.000Z",
-      maxAgeSec: 3600,
       historyDays: 90,
     });
     expect(swept.transient).toBe(7);
@@ -585,12 +808,12 @@ describe("hazards fires, quakes and smoke through the pipeline", () => {
 
     const missing = await slstr.poll(T);
     expect(missing.error).toContain(
-      'OAuth2 grant eumetsat has no stored login: log in with "node dist/feed-auth.js login eumetsat" in the ingest container',
+      'OAuth2 grant eumetsat has no stored login: log in with "node dist/instance.js login eumetsat" in the ingest container',
     );
     expect(slstr.requested).toEqual([]);
     const [status] = await sql<{ last_error: string }[]>`
       SELECT last_error FROM conditions.source_status WHERE source = ${source}`;
-    expect(status?.last_error).toContain("node dist/feed-auth.js login eumetsat");
+    expect(status?.last_error).toContain("node dist/instance.js login eumetsat");
 
     await pgOAuthGrantStore(sql, secretsKey).locked("eumetsat", (_stored, write) =>
       write({
@@ -613,7 +836,7 @@ describe("hazards fires, quakes and smoke through the pipeline", () => {
     expect(bearers).toEqual(new Set(["Bearer access-1"]));
     const downloads = () => slstr.requested.filter((url) => url.includes("/data/download/2.0.0/"));
     expect(downloads()).toHaveLength(3);
-    expect(downloads()[0]).toBe(
+    expect(downloads()).toContain(
       "https://api.eumetsat.int/data/download/2.0.0/collections/EO%3AEUM%3ADAT%3A0417/products/S3B_SL_2_FRP____20261016T191036_20261016T191336_20261016T200123_0179_125_370______MAR_O_NR_003.SEN3/entry?name=S3B_SL_2_FRP____20261016T191036_20261016T191336_20261016T200123_0179_125_370______MAR_O_NR_003.SEN3%2FFRP_MWIR1km_standard.csv",
     );
     expect(await series()).toBe(14);
@@ -740,6 +963,21 @@ describe("hazards feeds in the catalogue", () => {
   });
 });
 
+interface StoredJma {
+  areas: Record<string, { ended: boolean; warning: { area: string } }>;
+  withheld: Record<string, { controlAt: string }>;
+  initialization: { coverage: string; payloadHashes: string[] };
+  [member: string]: unknown;
+}
+
+/** What a JMA source keeps between polls: its reader's state and the coverage the service states. */
+async function jmaState(id: string): Promise<StoredJma> {
+  const held = await readCheckpoint(sql, id);
+  if (held === undefined) throw new Error(`${id} keeps no state`);
+  expect(held.slot).toBe("hazards/jma-xml");
+  return { ...JSON.parse(Buffer.from(held.data).toString("utf8")), ...held.coverage };
+}
+
 describe("JMA durable worker publication", () => {
   it("dispatches native reports, commits status and serves public API projections without CAP", async () => {
     const feed = repoFeed("jp-jma-quakes");
@@ -753,7 +991,6 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: { OPENCONDITIONS_JMA_EGRESS_ID: "jma-api-test" },
       fetch: (async (input) => {
@@ -762,7 +999,11 @@ describe("JMA durable worker publication", () => {
       }) as typeof fetch,
     };
     expect((await runSource(feed, deps)).count).toBe(1);
-    const records = (await get("/situations?domain=hazards&type=earthquake"))["records"] as Rec[];
+    // Over as it is reported: no current read lists it, a read of its day does.
+    const ofItsDay =
+      "domain=hazards&type=earthquake&from=2012-02-14T00:00:00Z&to=2012-02-15T00:00:00Z";
+    expect(ids(await get("/situations?domain=hazards&type=earthquake"))).toEqual([]);
+    const records = (await get(`/situations?${ofItsDay}`))["records"] as Rec[];
     const record = records.find((r) => (r["provenance"] as Rec)["sourceId"] === feed.id)!;
     expect(record).toBeDefined();
     expect(record["details"]).toMatchObject({
@@ -774,7 +1015,7 @@ describe("JMA durable worker publication", () => {
       (await app.inject({ url: `/situations/${encodeURIComponent(String(record["id"]))}` }))
         .statusCode,
     ).toBe(200);
-    const geo = await get("/situations.geojson?domain=hazards&type=earthquake");
+    const geo = await get(`/situations.geojson?${ofItsDay}`);
     expect((geo["features"] as Rec[]).length).toBeGreaterThan(0);
     const sources = (await get("/sources"))["sources"] as Rec[];
     expect(sources.filter((s) => s["id"] === feed.id)).toHaveLength(1);
@@ -793,7 +1034,7 @@ describe("JMA durable worker publication", () => {
     expect(cachedAttempt!.network_validated).toBe(false);
     expect(cachedAttempt!.payload_hashes).toHaveLength(1);
     expect(requested.filter((u) => u === message)).toHaveLength(1);
-    const [before] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [before] = [{ value: await jmaState(feed.id) }];
     clock = "2012-02-14T12:45:00Z";
     const uncleared = message.replace("20120214124253", "20120214124453");
     index = `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated><entry><id>${uncleared}</id><link href="${uncleared}"/></entry></feed>`;
@@ -806,11 +1047,29 @@ describe("JMA durable worker publication", () => {
         )
         .replace("2012-02-14T12:42:53Z", "2012-02-14T12:44:53Z"),
     );
-    await expect(runSource(feed, deps)).rejects.toThrow("office");
-    const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    expect((await runSource(feed, deps)).error).toContain("office");
+    const [after] = [{ value: await jmaState(feed.id) }];
     expect(after!.value).toEqual(before!.value);
-    expect((await get("/situations?domain=hazards&type=earthquake"))["records"]).toHaveLength(1);
-    await expect(runSource(repoFeed("jp-jma-alerts"), deps)).rejects.toThrow("bootstrap");
+    expect((await get(`/situations?${ofItsDay}`))["records"]).toHaveLength(1);
+
+    // Withdrawn as it commits, a poll moves neither its state nor its status.
+    clock = "2012-02-14T12:47:00Z";
+    index = `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated></feed>`;
+    const statusRow = () => sql`SELECT * FROM conditions.source_status WHERE source=${feed.id}`;
+    const statusBefore = await statusRow();
+    const restore = await withdrawAtWrite(sql, feed.id, "importer_checkpoint");
+    try {
+      expect(await runSource(feed, deps)).toMatchObject({ superseded: true, count: 0 });
+    } finally {
+      await restore();
+    }
+    const [kept] = [{ value: await jmaState(feed.id) }];
+    expect(kept!.value).toEqual(before!.value);
+    expect(await statusRow()).toEqual(statusBefore);
+    const [last] =
+      await sql`SELECT outcome FROM conditions.source_poll_attempt WHERE source=${feed.id} ORDER BY id DESC LIMIT 1`;
+    expect(last!.outcome).toBe("superseded");
+    expect((await runSource(repoFeed("jp-jma-alerts"), deps)).error).toContain("bootstrap");
   });
   it("serves complementary earthquake families and independent cancellations through the portable API", async () => {
     const feed = repoFeed("jp-jma-quakes");
@@ -821,7 +1080,6 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: { OPENCONDITIONS_JMA_EGRESS_ID: "jma-api-test" },
       fetch: (async (input) =>
@@ -846,10 +1104,8 @@ describe("JMA durable worker publication", () => {
           .replace("<Status>訓練</Status>", "<Status>通常</Status>"),
       );
       await runSource(feed, deps);
-      const listing = await get("/situations?domain=hazards&type=earthquake");
-      return (listing["records"] as Rec[]).find(
-        (r) => ((r["details"] as Rec)["jma"] as Rec)["eventId"] === event,
-      );
+      const id = encodeURIComponent(`oc:situation:${feed.id}:${event}`);
+      return (await get(`/situations/${id}`))["record"] as Rec;
     };
     await native("32-35_01_02_240613_VXSE52", "VXSE52", 0);
     const folded = await native("32-35_01_01_100806_VXSE51", "VXSE51", 1);
@@ -903,6 +1159,74 @@ describe("JMA durable worker publication", () => {
     );
     expect(omitted?.["validity"]).not.toHaveProperty("start");
   });
+  it("lets go of its documents with the right to keep them, and brings back nothing that had ended", async () => {
+    const feed = repoFeed("jp-jma-quakes");
+    const event = "20120214150000";
+    await syncSources(sql, [feed]);
+    const reports = new Map<string, Buffer>();
+    const deps = {
+      sql,
+      now: () => clock,
+      lookup: fakeLookup,
+      model: { registry, instanceId: "test.local" },
+      env: { OPENCONDITIONS_JMA_EGRESS_ID: "jma-api-test" },
+      fetch: (async (input) => {
+        const report = reports.get(String(input));
+        const entries = [...reports.keys()].map(
+          (u) => `<entry><id>${u}</id><link href="${u}"/></entry>`,
+        );
+        return new Response(
+          report
+            ? new Uint8Array(report)
+            : `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated>${entries.join("")}</feed>`,
+        );
+      }) as typeof fetch,
+    };
+    const sent = (name: string, at: string) => {
+      clock = at;
+      const stamp = at.replace(/[-:TZ]/g, "").slice(0, 14);
+      const url = `https://www.data.jma.go.jp/developer/xml/data/${stamp}_0_VXSE52_010000.xml`;
+      const body = fixture(`jma/${name}.xml`)
+        .toString()
+        .replace(/<DateTime>[^<]+<\/DateTime>/, `<DateTime>${at}</DateTime>`)
+        .replace(/<EventID>[^<]+<\/EventID>/, `<EventID>${event}</EventID>`)
+        .replace("<Status>訓練</Status>", "<Status>通常</Status>");
+      reports.set(url, Buffer.from(body));
+      return url;
+    };
+    const live = () => sql`
+      SELECT 1 FROM conditions.situation WHERE source_id = ${feed.id} AND tombstoned_at IS NULL
+        AND record #>> '{provenance,recordId}' = ${event}`;
+    const poll = async () => (await runSource(feed, deps)).error;
+    sent("32-35_01_02_240613_VXSE52", "2012-02-14T15:00:00Z");
+    expect(await poll()).toBeUndefined();
+    expect(await live()).toHaveLength(1);
+    const cancellation = sent("32-35_06_02_100915_VXSE52", "2012-02-14T15:02:00Z");
+    expect(await poll()).toBeUndefined();
+    expect(await live()).toHaveLength(0);
+
+    const retain = async (grant: "yes" | "no") => {
+      await sql`UPDATE conditions.source SET raw_retention = 'default', effective_policy =
+          jsonb_set(effective_policy, '{permissions,retain}', ${sql.json(grant)})
+        WHERE id = ${feed.id}`;
+      await sql.begin((tx) => requestRawPurges(tx));
+    };
+    const before = await jmaState(feed.id);
+    expect(JSON.stringify(before)).toContain("<Report");
+    await retain("no");
+    const bare = JSON.stringify(await jmaState(feed.id));
+    expect(bare).not.toContain("<Report");
+    expect(bare).toContain("2012-02-14T15:02:00Z");
+    clock = "2012-02-14T15:04:00Z";
+    await expect(poll()).rejects.toThrow("may be kept no longer");
+
+    // Granted again, the index still lists the report the lost one had cancelled.
+    await retain("yes");
+    reports.delete(cancellation);
+    clock = "2012-02-14T15:06:00Z";
+    expect(await poll()).toBeUndefined();
+    expect(await live()).toHaveLength(0);
+  });
   it("publishes each warning family under an explicit incomplete contract and retains empty-index state", async () => {
     const feed = repoFeed("jp-jma-alerts");
     const cases = [
@@ -928,7 +1252,6 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: {
         OPENCONDITIONS_JMA_EGRESS_ID: "warning-test",
@@ -967,7 +1290,7 @@ describe("JMA durable worker publication", () => {
     const [status] =
       await sql`SELECT last_outcome FROM conditions.source_status WHERE source=${feed.id}`;
     expect(status!.last_outcome).toBe("partial");
-    const [initialized] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [initialized] = [{ value: await jmaState(feed.id) }];
     expect(initialized!.value.initialization).toMatchObject({
       source: feed.id,
       coverage: "incomplete",
@@ -1030,14 +1353,14 @@ describe("JMA durable worker publication", () => {
         ),
       );
       if (family === "VPWW56") {
-        const [before] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+        const [before] = [{ value: await jmaState(feed.id) }];
         await runSource(feed, deps);
-        const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+        const [after] = [{ value: await jmaState(feed.id) }];
         expect(Object.entries(after!.value.areas).filter(([k]) => k.includes("VPWW56"))).toEqual(
           Object.entries(before!.value.areas).filter(([k]) => k.includes("VPWW56")),
         );
         const unit = JSON.stringify(["VPWW56", "", "横浜地方気象台"]);
-        expect(after!.value.withheld[unit].controlAt, suffix).toBe(clock);
+        expect(after!.value.withheld[unit]?.controlAt, suffix).toBe(clock);
         const listing = await get("/situations?domain=hazards&limit=1000");
         expect(publicLandslides(listing["records"] as Rec[])).toEqual(landslides);
         // Actual partner fixtures, including release, are withheld. The separate
@@ -1077,8 +1400,7 @@ describe("JMA durable worker publication", () => {
     expect(volcanoes.some((r) => ((r["details"] as Rec)["jma"] as Rec)["eventId"] === "306")).toBe(
       true,
     );
-    const [releaseState] =
-      await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [releaseState] = [{ value: await jmaState(feed.id) }];
     const volcanoTombstones = Object.values(
       releaseState!.value.areas as Record<string, { ended: boolean; warning: { area: string } }>,
     ).filter((a) => a.warning.area === "105");
@@ -1095,7 +1417,6 @@ describe("JMA durable worker publication", () => {
       };
       await syncSources(sql, [feed]);
       await sql`DELETE FROM conditions.jma_download`;
-      await sql`INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, created_at, updated_at) VALUES (${feed.id}, ${feed.id}, 'pull', now(), now())`;
       const api = Fastify();
       registerScope(api, TOKEN);
       registerApiRoutes(api, sql, {
@@ -1121,7 +1442,6 @@ describe("JMA durable worker publication", () => {
         sql,
         now: () => clock,
         lookup: fakeLookup,
-        jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
         model: { registry, instanceId: "test.local" },
         env: {
           OPENCONDITIONS_JMA_EGRESS_ID: "mixed",
@@ -1175,7 +1495,7 @@ describe("JMA durable worker publication", () => {
       expect(
         mixed.filter((r) => ((r["details"] as Rec)["jma"] as Rec)["family"] === "VPWW56"),
       ).toEqual(initial56);
-      const [held] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+      const [held] = [{ value: await jmaState(feed.id) }];
       expect(Object.values(held!.value.withheld)).toEqual([
         expect.objectContaining({ controlAt: "2026-11-09T11:30:00Z" }),
       ]);
@@ -1201,61 +1521,45 @@ describe("JMA durable worker publication", () => {
       const [status] =
         await sql`SELECT last_outcome FROM conditions.source_status WHERE source=${feed.id}`;
       expect(status!.last_outcome).toBe("partial");
-      const { reconcileJmaIn } = await import("../pipeline/jma-state-store.js");
-      const { readJmaReport } = await import("@openconditions/hazards");
-      const [beforeRollback] =
-        await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
-      const cacheBefore = await sql`SELECT * FROM conditions.jma_download ORDER BY url`;
-      const terminal = readJmaReport(
-        Buffer.from(body("2026-11-09T12:01:00Z", "<Text>Copyright Partner</Text>", true)),
-        "VPWW56",
-      );
-      await expect(
-        reconcileJmaIn(
-          sql,
-          feed.id,
-          [terminal],
-          Date.parse("2026-11-09T12:02:00Z"),
-          true,
-          async () => {
-            throw new Error("forced publication rollback");
-          },
-          undefined,
-          true,
-        ),
-      ).rejects.toThrow("forced publication rollback");
-      const controller = new AbortController();
+      // A publication that fails at its very end takes state, status and records back with it.
+      const [beforeRollback] = [{ value: await jmaState(feed.id) }];
       const publicBefore = await records();
       const outboxBefore = JSON.stringify((await readWholeOutbox(sql, clock)).orderedItems);
-      const statusBefore =
-        await sql`SELECT * FROM conditions.source_status WHERE source=${feed.id}`;
-      await expect(
-        reconcileJmaIn(
-          sql,
-          feed.id,
-          [terminal],
-          Date.parse("2026-11-09T12:02:00Z"),
-          true,
-          async (tx) => {
-            await tx`UPDATE conditions.source_status SET last_outcome='failed' WHERE source=${feed.id}`;
-            controller.abort(new Error("controlled transaction cancellation"));
-          },
-          undefined,
-          true,
-          controller.signal,
-        ),
-      ).rejects.toThrow("controlled transaction cancellation");
+      const statusRow = () =>
+        sql`SELECT last_success_at, last_outcome, active_event_count
+              FROM conditions.source_status WHERE source=${feed.id}`;
+      const statusBefore = await statusRow();
+      clock = "2026-11-09T12:02:00Z";
+      selected = new Map([
+        [
+          url("20261109120100"),
+          body("2026-11-09T12:01:00Z", "<Text>Copyright Partner</Text>", true),
+        ],
+      ]);
+      await sql`CREATE FUNCTION conditions.refuse_state() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN RAISE EXCEPTION 'forced publication rollback'; END $$`;
+      await sql`CREATE TRIGGER refuse_state BEFORE UPDATE ON conditions.importer_checkpoint
+        FOR EACH ROW EXECUTE FUNCTION conditions.refuse_state()`;
+      try {
+        expect((await runSource(feed, deps)).error).toContain("forced publication rollback");
+      } finally {
+        await sql`DROP FUNCTION conditions.refuse_state() CASCADE`;
+      }
       expect(await records()).toEqual(publicBefore);
       expect(JSON.stringify((await readWholeOutbox(sql, clock)).orderedItems)).toEqual(
         outboxBefore,
       );
-      expect(await sql`SELECT * FROM conditions.source_status WHERE source=${feed.id}`).toEqual(
-        statusBefore,
-      );
-      const [afterRollback] =
-        await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
-      expect(afterRollback!.value).toEqual(beforeRollback!.value);
-      expect(await sql`SELECT * FROM conditions.jma_download ORDER BY url`).toEqual(cacheBefore);
+      const [statusAfter] = await statusRow();
+      expect(statusAfter).toMatchObject({ last_success_at: statusBefore[0]!.last_success_at });
+      expect(await jmaState(feed.id)).toEqual(beforeRollback!.value);
+      // What it downloaded was paid for and stays; the next poll goes on from the old state.
+      const keptReport = await sql`
+        SELECT 1 FROM conditions.jma_download WHERE url = ${url("20261109120100")}`;
+      expect(keptReport).toHaveLength(1);
+      await runSource(feed, deps);
+      expect(Object.values((await jmaState(feed.id)).withheld)).toEqual([
+        expect.objectContaining({ controlAt: "2026-11-09T12:01:00Z" }),
+      ]);
       expect(await records()).toEqual(mixed);
       await api.close();
       await sql`DELETE FROM conditions.jma_download`;
@@ -1264,9 +1568,6 @@ describe("JMA durable worker publication", () => {
   it("withholds uncleared native material before state, public projections, federation and raw archive", async () => {
     const feed = { ...repoFeed("jp-jma-quakes"), id: "jp-jma-rights", disabled: undefined };
     await syncSources(sql, [feed]);
-    await sql`INSERT INTO conditions.federation_subscription
-      (id, peer_id, delivery_mode, created_at, updated_at)
-      VALUES ('jma-rights', 'jma-rights', 'pull', now(), now())`;
     const api = Fastify();
     registerScope(api, TOKEN);
     registerApiRoutes(api, sql, {
@@ -1298,28 +1599,28 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: { OPENCONDITIONS_JMA_EGRESS_ID: "rights-test" },
       fetch: fetcher as typeof fetch,
     };
+    // Whatever a refused poll journalled would come after what is there now.
+    const { end } = await readWholeOutbox(sql, clock);
     await runSource(feed, deps);
-    const listing = (
-      await api.inject({ url: "/situations?domain=hazards&limit=1000" })
-    ).json() as Rec;
+    const ofItsDay = "domain=hazards&limit=1000&from=2012-02-14T00:00:00Z&to=2012-02-15T00:00:00Z";
+    const listing = (await api.inject({ url: `/situations?${ofItsDay}` })).json() as Rec;
     const record = (listing["records"] as Rec[]).find(
       (r) => (r["provenance"] as Rec)["sourceId"] === feed.id,
     )!;
     expect(record).toBeDefined();
     expect(JSON.stringify(record)).toContain(feed.attribution);
     const urls = [
-      "/situations?domain=hazards&limit=1000",
-      "/situations.geojson?domain=hazards&limit=1000",
+      `/situations?${ofItsDay}`,
+      `/situations.geojson?${ofItsDay}`,
       `/situations/${encodeURIComponent(String(record["id"]))}`,
     ];
     const before = await Promise.all(urls.map(async (url) => (await api.inject({ url })).json()));
-    const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
-    const exported = await readWholeOutbox(sql, clock);
+    const [state] = [{ value: await jmaState(feed.id) }];
+    const exported = await readWholeOutbox(sql, clock, end);
     expect(JSON.stringify(exported.orderedItems)).toContain(feed.id);
     const credit = "unreviewed embedded credit or restriction";
     const xmlForm = "unsupported or invalid XML form";
@@ -1410,9 +1711,9 @@ describe("JMA durable worker publication", () => {
       message = `https://www.data.jma.go.jp/developer/xml/data/${stamp}_0_VXSE52_010000.xml`;
       payload = native.replace("2026-11-07T03:00:00Z", clock);
       fetcher.mockClear();
-      await expect(runSource(feed, deps)).rejects.toThrow(`JMA: ${refusal}`);
+      expect((await runSource(feed, deps)).error).toContain(`JMA: ${refusal}`);
       expect(fetcher.mock.calls.map(([url]) => String(url))).toContain(message);
-      const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+      const [after] = [{ value: await jmaState(feed.id) }];
       expect(after!.value).toEqual(state!.value);
       for (const [n, url] of urls.entries()) {
         const response = await api.inject({ url });
@@ -1424,7 +1725,7 @@ describe("JMA durable worker publication", () => {
           previous["records"] ?? previous["features"] ?? previous,
         );
       }
-      expect(await readWholeOutbox(sql, clock)).toEqual(exported);
+      expect(await readWholeOutbox(sql, clock, end)).toEqual(exported);
       const [attempt] =
         await sql`SELECT outcome FROM conditions.source_poll_attempt WHERE source=${feed.id} ORDER BY id DESC LIMIT 1`;
       expect(attempt!.outcome).toBe("failed");
@@ -1472,7 +1773,6 @@ describe("JMA retained operational byte qualification", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: {
         OPENCONDITIONS_JMA_EGRESS_ID: "retained-operational",
@@ -1494,7 +1794,9 @@ describe("JMA retained operational byte qualification", () => {
     };
     await runSource(quakes, deps);
     await runSource(alerts, deps);
-    const records = (await get("/situations?domain=hazards&limit=1000"))["records"] as Rec[];
+    const records = (await get("/situations?domain=hazards&limit=1000&from=2026-11-09T00:00:00Z"))[
+      "records"
+    ] as Rec[];
     const native = records.filter((r) =>
       [quakes.id, alerts.id].includes((r["provenance"] as Rec)["sourceId"] as string),
     );
@@ -1520,7 +1822,7 @@ describe("JMA retained operational byte qualification", () => {
           .statusCode,
       ).toBe(200);
     }
-    const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${alerts.id}`;
+    const [state] = [{ value: await jmaState(alerts.id) }];
     expect(state!.value.initialization.coverage).toBe("incomplete");
     // Fresh invocation reuses persisted payloads and retains the original fetch clock.
     clock = "2026-11-09T11:20:01Z";
@@ -1590,13 +1892,13 @@ describe("NSW RFS current incidents qualification", () => {
       Object.assign(rfs.feed, { rfsCurrentSnapshotQualified: true });
       // Replay captured provider bytes; this is local qualification, not new HTTP.
       delete rfs.roles.lastFetchedAt["alerts"];
-      const child = createParseProcess({ minBytes: 0 });
-      const dispatched = vi.spyOn(child, "parse");
+      const child = testImporters();
+      const dispatched = vi.spyOn(child, "run");
       try {
         const first = await rfs.poll(later(T, 1), child);
         expect(first.error).toBeUndefined();
         expect(dispatched).toHaveBeenCalledOnce();
-        expect(dispatched.mock.calls[0]![0].feed.id).toBe(rfs.feed.id);
+        expect(dispatched.mock.calls[0]![1].invoke).toMatchObject({ feed: { id: rfs.feed.id } });
       } finally {
         dispatched.mockRestore();
         await child.close();
@@ -1748,7 +2050,6 @@ describe("NSW RFS current incidents qualification", () => {
         now: clock,
         registry,
         instanceId: "test.local",
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       const after = await get("/situations?domain=hazards&bbox=140,-38,154,-28&limit=100");
@@ -1800,12 +2101,12 @@ it("retains newer instructions against fresh-window source clock rollback throug
   etag = '"ordering-refused"';
   delete h.roles.lastFetchedAt["alerts"];
   const b = await h.poll(later(T, 61));
-  expect(b.error).toMatch(/RFS.*ordering/);
+  expect(b.error).toMatch(/an answer of .* after one of/);
   const after = await read();
 
   expect(after).toEqual(before);
   const durable = async () =>
-    sql`SELECT * FROM conditions.nsw_rfs_clock WHERE source_id = ${h.feed.id} ORDER BY incident_id`;
+    sql`SELECT * FROM conditions.report_clock WHERE source_id = ${h.feed.id} ORDER BY item_id`;
   const rows = async () =>
     sql`SELECT record, revision, expires_at, tombstoned_at FROM conditions.situation WHERE source_id = ${h.feed.id} ORDER BY id`;
   const receipt = await durable();
@@ -1825,7 +2126,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   ]) {
     body = candidate;
     delete h.roles.lastFetchedAt["alerts"];
-    expect((await h.poll(later(T, 62))).error).toMatch(/RFS ordering/);
+    expect((await h.poll(later(T, 62))).error).toMatch(/an answer of|conflicting item/);
     expect(await rows()).toEqual(records);
     expect(await durable()).toEqual(receipt);
     expect(await read()).toEqual(before);
@@ -1851,7 +2152,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   const stable = await durable();
   body = body.replace(/<expires>[^<]+/, "<expires>2026-11-11T20:10:30+11:00");
   delete restarted.roles.lastFetchedAt["alerts"];
-  expect((await restarted.poll(later(T, 65))).error).toMatch(/RFS ordering/);
+  expect((await restarted.poll(later(T, 65))).error).toMatch(/an answer of|conflicting item/);
   expect(await durable()).toEqual(stable);
   body = advanced(body, "2026-11-09T20:10:45+11:00");
   delete restarted.roles.lastFetchedAt["alerts"];
@@ -1859,14 +2160,17 @@ it("retains newer instructions against fresh-window source clock rollback throug
   expect((await read()).freshness.expiresAt).toBe("2026-11-09T10:10:45.000Z");
   // Two already-parsed generations commit under the same publication lock.
   const at = later(T, 67);
-  const parsed = (xml: string) =>
-    formatOf(h.feed).parse(
-      h.feed,
-      { alerts: [Buffer.from(xml)] },
-      { fetchedAt: at, cadenceSec: 60, reference: {} },
-    );
-  const olderParsed = parsed(body);
-  const newerParsed = parsed(
+  const parsed = async (xml: string) => {
+    const { output } = await decode(importers(), {
+      feed: h.feed,
+      mode: "full",
+      facts: { fetchedAt: at },
+      payloads: plainPayloads({ alerts: [Buffer.from(xml)] }),
+    });
+    return output;
+  };
+  const olderParsed = await parsed(body);
+  const newerParsed = await parsed(
     advanced(
       body
         .replaceAll("20:10:00+11:00", "20:11:00+11:00")
@@ -1874,16 +2178,13 @@ it("retains newer instructions against fresh-window source clock rollback throug
       "2026-11-09T20:11:15+11:00",
     ),
   );
-  const [attempt] = await sql<
-    { id: number }[]
-  >`SELECT id FROM conditions.source_poll_attempt WHERE source = ${h.feed.id} ORDER BY id DESC LIMIT 1`;
-  const commit = (output: typeof olderParsed) =>
+  const commit = async (output: typeof olderParsed) =>
     publishSituations(sql, h.feed, {
       situations: output.situations.map((d) => stampAttribution(d, h.feed, new Date(at))),
-      nswRfsOrdering: output.nswRfsOrdering,
-      situationsComplete: false,
+      clocks: output.clocks,
+      whole: false,
       rejected: 0,
-      poll: { id: attempt!.id, at },
+      poll: await pollOf(sql, h.feed, at),
       now: at,
       durationMs: 1,
       model: { registry, instanceId: "test.local" },
@@ -1902,25 +2203,25 @@ it("retains newer instructions against fresh-window source clock rollback throug
   expect(await rows()).toEqual(newestRows);
   expect(await durable()).toEqual(newestClock);
   // Model refusal rolls back even the candidate clock written earlier in the transaction.
-  const invalid = parsed(
+  const invalid = await parsed(
     advanced(body.replaceAll("20:10:00+11:00", "20:11:30+11:00"), "2026-11-09T20:11:45+11:00"),
   );
   invalid.situations[0]!["kind"] = "invalid-kind";
-  await expect(commit(invalid)).rejects.toThrow(/model rejected/);
+  await expect(commit(invalid)).rejects.toThrow(/rejected record refuses/);
   expect(await durable()).toEqual(newestClock);
   expect(await rows()).toEqual(newestRows);
+  await endAttempts(sql, h.feed.id);
   // Receipt persists after ordinary sweep and physical history/row removal.
   await sweepRecords(sql, {
     now: "2026-11-09T11:00:00Z",
     registry,
     instanceId: "test.local",
-    maxAgeSec: 3600,
     historyDays: 90,
   });
   await sql`DELETE FROM conditions.situation WHERE source_id = ${h.feed.id}`;
   body = advanced(original, "2026-11-09T20:11:00+11:00");
   const afterSweep = harness("au-nsw-rfs-alerts", () => new Response(body));
-  expect((await afterSweep.poll(later(T, 67))).error).toMatch(/RFS ordering/);
+  expect((await afterSweep.poll(later(T, 67))).error).toMatch(/an answer of|conflicting item/);
   expect(await afterSweep.live()).toEqual([]);
   // Fully validated expired dispositions retain their own newer incident clock.
   const expired = newer
@@ -1946,6 +2247,6 @@ it("retains newer instructions against fresh-window source clock rollback throug
   expect(await durable()).toEqual(terminalClock);
   body = advanced(original.replace(first, newer), "2026-11-09T20:12:00+11:00");
   delete afterSweep.roles.lastFetchedAt["alerts"];
-  expect((await afterSweep.poll(later(T, 70))).error).toMatch(/RFS ordering/);
+  expect((await afterSweep.poll(later(T, 70))).error).toMatch(/an answer of|conflicting item/);
   expect(await durable()).toEqual(terminalClock);
 });

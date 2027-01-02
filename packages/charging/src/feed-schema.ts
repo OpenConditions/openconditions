@@ -3,8 +3,9 @@ import {
   feedBaseShape,
   fieldRef,
   layoutBlockSchema,
+  type ReaderFeed,
   regexSource,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { AUDIENCES, LIFECYCLES } from "@openconditions/model";
 import {
   CHARGING_PARKING_TYPES,
@@ -13,6 +14,11 @@ import {
   EVSE_PARKING_RESTRICTIONS,
 } from "@openconditions/model-charging";
 import { z } from "zod";
+
+/** The generic layouts a charging feed may be written in. */
+export const CHARGING_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
+
+export type ChargingLayoutFormat = (typeof CHARGING_LAYOUT_FORMATS)[number];
 
 const CURRENTS = ["ac", "dc"] as const;
 const FORMATS = ["socket", "cable"] as const;
@@ -230,3 +236,6 @@ export const chargingFeedShape = { ...feedBaseShape, ...chargingFeedExtension } 
 
 /** A loaded charging feed: the catalogue feed plus the charging fields. */
 export type ChargingCatalogFeed = CatalogFeed & ChargingFeedExtension;
+
+/** The same feed as its reader sees it. */
+export type ChargingReaderFeed = ReaderFeed & ChargingFeedExtension;

@@ -1,20 +1,24 @@
 import {
+  clusterOfOne,
   type ExpandedFeature,
   latestOfFeatures,
   listCanonicalFeatures,
   listFeatures,
   listOffers,
   offersOfFeatures,
+  readOwnRecord,
+  readReceivedRecord,
   type Scope,
   withoutComponents,
 } from "@openconditions/core";
-import { readCanonical, readRecord } from "@openconditions/core/server";
+import { readCanonical } from "@openconditions/core/server";
 import { featuresToGeoJSON, featuresToJsonLd } from "@openconditions/publishers";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { FeatureListQuery, FeatureQuery, OfferListQuery } from "./query.js";
+import type { FastifyInstance } from "fastify";
+import { FeatureExportQuery, FeatureListQuery, FeatureQuery, OfferListQuery } from "./query.js";
+import { mustRevalidate } from "./revalidation.js";
 import {
   type ApiContext,
-  cacheRecords,
+  type ApiReader,
   canonicalEgress,
   currentAt,
   egress,
@@ -22,7 +26,6 @@ import {
   FEED_INFO,
   filtersOf,
   licensesOf,
-  OBSERVATION_CACHE_SECONDS,
   parse,
   pointOf,
   type Rec,
@@ -37,19 +40,29 @@ import { scopeOf } from "./scope.js";
  * offer collection/single-record routes.
  */
 export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const { sql, db, deps, now, readOnDemand, servable, restrictedFeatures } = ctx;
+  const { deps, now, readOnDemand } = ctx;
 
   /**
    * One page of features as the egress serves them in `scope`: per source,
    * or the canonical view (one feature per cluster, with the members it is
    * built from); components only when asked.
    */
-  async function featurePage(q: FeatureListQuery, scope: Scope, at: Date) {
+  async function featurePage({ db }: ApiReader, q: FeatureExportQuery, scope: Scope, at: Date) {
+    // The kinds of a domain are few and indexed, the domain itself is not. A
+    // shared kind takes its domain from the record, so the domain stays a filter.
+    const kinds =
+      q.domain === undefined || q.kind?.length
+        ? q.kind
+        : deps.registry
+            .kinds("feature")
+            .filter((k) => k.domain === undefined || k.domain === q.domain)
+            .map((k) => k.code);
     const query = {
       scope,
       at,
       limit: q.limit,
       ...filtersOf(q),
+      ...(kinds ? { kinds } : {}),
       ...(q.cursor ? { cursor: q.cursor } : {}),
     };
     let records: Rec[];
@@ -70,7 +83,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     return {
       records: expansionsOf(q.expand).has("components") ? records : records.map(withoutComponents),
       features,
-      next,
+      next: ctx.cursors.after(records, next),
     };
   }
 
@@ -81,6 +94,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
    * fused one stands in for included).
    */
   async function expansions(
+    { db }: ApiReader,
     features: readonly ExpandedFeature[],
     opts: { canonical: boolean; expand: Set<string>; scope: Scope; at: Date },
   ) {
@@ -108,15 +122,6 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     return { latest, offers, served };
   }
 
-  /** Readings change every poll; features and offers with their source's. */
-  function cacheExpanded(reply: FastifyReply, expand: Set<string>): void {
-    if (expand.has("latest")) {
-      reply.header("Cache-Control", `public, max-age=${OBSERVATION_CACHE_SECONDS}`);
-    } else {
-      cacheRecords(reply);
-    }
-  }
-
   /**
    * One feature by id as the egress serves it in `scope` at `at`: the
    * canonical feature built from its served members, or the source feature;
@@ -124,21 +129,27 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
    * not withheld by source or licence), in cluster order; and the on-demand
    * records it would have served had they not expired.
    */
-  async function readFeature(id: string, scope: Scope, at: Date) {
-    const cluster = await readCanonical(sql, id);
-    // In the public scope a restricted source's member is not even read.
-    const withheld =
-      cluster === undefined || scope === "operator"
-        ? new Set<string>()
-        : await restrictedFeatures(cluster.memberIds);
-    const visible = cluster?.memberIds.filter((m) => !withheld.has(m)) ?? [];
-    const stored = (await Promise.all(visible.map((m) => readRecord(sql, "feature", m)))).filter(
-      (m): m is Rec => m !== undefined && m["tombstone"] === undefined,
-    );
+  async function readFeature(reader: ApiReader, id: string, scope: Scope, at: Date) {
+    const { sql, db, servable, withheldFeatures, readCurrent } = reader;
+    const own = await readCanonical(sql, id);
+    // A withheld member is not even read: one of a source withheld from the
+    // scope, or whose source is read from a peer.
+    const withheld = await withheldFeatures(own?.memberIds ?? [], scope);
+    const visible = own?.memberIds.filter((m) => !withheld.has(m)) ?? [];
+    const sent =
+      visible.length > 0 ? undefined : await readReceivedRecord(db, "feature", id, at, scope);
+    const [received] = await servable(sent === undefined ? [] : [sent], scope);
+    const cluster = received === undefined ? own : clusterOfOne(received);
+    const stored =
+      received !== undefined
+        ? [received]
+        : (await Promise.all(visible.map((m) => readOwnRecord(db, "feature", m, at)))).filter(
+            (m): m is Rec => m !== undefined && m["tombstone"] === undefined,
+          );
     const live = stored.filter((m) => currentAt(m, at));
-    const expired = stored.filter((m) => !currentAt(m, at));
     const memberIds = egress(live, scope).map((m) => m["id"] as string);
     const canonical = cluster !== undefined && cluster.canonicalFeatureId === id;
+    const expired = canonical ? stored.filter((m) => !currentAt(m, at)) : [];
     let record: Rec | undefined;
     let feature: ExpandedFeature = { id };
     if (canonical) {
@@ -146,71 +157,37 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       record = shown?.record;
       if (shown) feature = shown.feature;
     } else {
-      const own = await readRecord(sql, "feature", id);
-      if (own !== undefined && !currentAt(own, at)) {
-        if (!expired.some((m) => m["id"] === id)) expired.push(own);
+      const alone = await readCurrent("feature", id, at, scope);
+      const [shown] = egress(await servable(alone === undefined ? [] : [alone], scope), scope);
+      // A member ID asks about that member alone, even if its cluster has other expired records.
+      if (shown !== undefined && !currentAt(shown, at)) {
+        if (!shown["tombstone"]) expired.push(shown);
       } else {
-        [record] = egress(await servable(own === undefined ? [] : [own], scope), scope);
+        record = shown;
       }
     }
     return { cluster, canonical, record, feature, memberIds, expired };
-  }
-
-  /**
-   * Fetches again the cell of each expired on-demand record a single read
-   * would serve, from the record's own source only, before the read is
-   * answered: the sweep has not removed it yet, and its source may still
-   * list it. The read-through's scope, limits and deadline apply, and a read
-   * of a past instant (`at`) fetches nothing. True when any source took
-   * part, so the read is made again.
-   */
-  async function refreshExpired(
-    req: FastifyRequest,
-    expired: readonly Rec[],
-    at: Date | undefined,
-  ): Promise<boolean> {
-    const reads = expired.flatMap((record) => {
-      if ((record["provenance"] as Rec)["accessMode"] !== "on_demand") return [];
-      const point = pointOf(record);
-      if (point === undefined) return [];
-      const [lon, lat] = point;
-      return [
-        readOnDemand(req, {
-          bbox: [lon, lat, lon, lat],
-          class: "feature",
-          kinds: [record["kind"] as string],
-          sources: [sourceIdOf(record)],
-          at,
-        }),
-      ];
-    });
-    if (reads.length === 0) return false;
-    const coverages = await Promise.all(reads);
-    return coverages.some((c) => c !== undefined);
   }
 
   app.get("/features", async (req, reply) => {
     const q = parse(FeatureListQuery, req.query, reply);
     if (!q) return reply;
     const scope = scopeOf(req);
-    const coverage = await readOnDemand(req, {
-      bbox: q.bbox,
-      class: "feature",
-      kinds: q.kind,
-      domain: q.domain,
-      sources: q.source,
-      at: q.at ? new Date(q.at) : undefined,
-    });
+    const coverage = await readOnDemand(req, q, "feature");
+
     const at = q.at ? new Date(q.at) : now();
     const expand = expansionsOf(q.expand);
-    const { records, features, next } = await featurePage(q, scope, at);
-    const { latest, offers, served } = await expansions(features, {
-      canonical: q.canonical === "1",
-      expand,
-      scope,
-      at,
+    const { records, next, latest, offers, served } = await ctx.snapshot(async (reader) => {
+      const { records, features, next } = await featurePage(reader, q, scope, at);
+      const expanded = await expansions(reader, features, {
+        canonical: q.canonical === "1",
+        expand,
+        scope,
+        at,
+      });
+      return { records, next, ...expanded };
     });
-    cacheExpanded(reply, expand);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([...records, ...served]));
     return reply.send({
       records,
@@ -226,13 +203,15 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     ["/features.jsonld", "application/ld+json", featuresToJsonLd],
   ] as const) {
     app.get(path, async (req, reply) => {
-      const q = parse(FeatureListQuery, req.query, reply);
+      const q = parse(FeatureExportQuery, req.query, reply);
       if (!q) return reply;
-      const { records, next } = await featurePage(q, "public", q.at ? new Date(q.at) : now());
-      cacheRecords(reply);
+      const { records, next } = await ctx.snapshot((reader) =>
+        featurePage(reader, q, "public", q.at ? new Date(q.at) : now()),
+      );
+      const info = { ...FEED_INFO, timestamp: now().toISOString() };
+      mustRevalidate(reply, [info.timestamp]);
       reply.header("Content-Type", mediaType);
       reply.header("X-Data-License", licensesOf(records));
-      const info = { ...FEED_INFO, timestamp: now().toISOString() };
       return reply.send(serialize(records, info, { next }));
     });
   }
@@ -243,23 +222,38 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
     const at = q.at ? new Date(q.at) : now();
-    let read = await readFeature(id, scope, at);
-    if (await refreshExpired(req, read.expired, q.at ? at : undefined)) {
-      read = await readFeature(id, scope, at);
-    }
-    const { cluster, canonical, record, feature, memberIds } = read;
-    if (record === undefined) return reply.status(404).send({ error: "no such feature" });
     const expand = expansionsOf(q.expand);
-    const { latest, offers, served } = await expansions([feature], {
-      canonical,
-      expand,
-      scope,
-      at,
+    const lookup = () =>
+      ctx.snapshot(async (reader) => {
+        const found = await readFeature(reader, id, scope, at);
+        const expanded =
+          found.record === undefined
+            ? undefined
+            : await expansions(reader, [found.feature], {
+                canonical: found.canonical,
+                expand,
+                scope,
+                at,
+              });
+        return { ...found, expanded };
+      });
+    let read = await lookup();
+    const expired = read.expired.flatMap((record) => {
+      if ((record["provenance"] as Rec)["accessMode"] !== "on_demand") return [];
+      const point = pointOf(record);
+      return point ? [{ source: sourceIdOf(record), kind: record["kind"] as string, point }] : [];
     });
-    cacheExpanded(reply, expand);
+    const coverage = expired.length ? await readOnDemand(req, q, expired) : undefined;
+    if (coverage) read = await lookup();
+    const { cluster, record, expanded, memberIds } = read;
+    if (record === undefined || expanded === undefined)
+      return reply.status(404).send({ error: "no such feature", ...withCoverage(reply, coverage) });
+    const { latest, offers, served } = expanded;
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([record, ...served]));
     return reply.send({
       record,
+      ...withCoverage(reply, coverage),
       ...(latest ? { latest: latest.get(id) ?? [] } : {}),
       ...(offers ? { offers: offers.get(id) ?? [] } : {}),
       canonical:
@@ -279,36 +273,36 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const q = parse(OfferListQuery, req.query, reply);
     if (!q) return reply;
     const scope = scopeOf(req);
-    const coverage = await readOnDemand(req, {
-      bbox: q.bbox,
-      class: "offer",
-      kinds: q.kind,
-      domain: q.domain,
-      sources: q.source,
-      at: q.at ? new Date(q.at) : undefined,
-    });
-    const read = await listOffers(db, {
-      scope,
-      at: q.at ? new Date(q.at) : now(),
-      limit: q.limit,
-      ...filtersOf(q),
-      ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
-      ...(q.cursor ? { cursor: q.cursor } : {}),
-    });
+    const coverage = await readOnDemand(req, q, "offer");
+
+    const read = await ctx.snapshot(({ db }) =>
+      listOffers(db, {
+        scope,
+        at: q.at ? new Date(q.at) : now(),
+        limit: q.limit,
+        ...filtersOf(q),
+        ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
+        ...(q.cursor ? { cursor: q.cursor } : {}),
+      }),
+    );
     const records = egress(read.records, scope);
-    cacheRecords(reply);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));
-    return reply.send({ records, next: read.next, ...withCoverage(reply, coverage) });
+    const next = ctx.cursors.after(records, read.next);
+    return reply.send({ records, next, ...withCoverage(reply, coverage) });
   });
 
   app.get("/offers/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
-    const stored = await readRecord(sql, "offer", id);
-    const live = stored !== undefined && currentAt(stored, now()) ? [stored] : [];
-    const [record] = egress(await servable(live, scope), scope);
+    const at = now();
+    const [record] = await ctx.snapshot(async ({ readCurrent, servable }) => {
+      const stored = await readCurrent("offer", id, at, scope);
+      const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
+      return egress(await servable(live, scope), scope);
+    });
     if (record === undefined) return reply.status(404).send({ error: "no such offer" });
-    cacheRecords(reply);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([record]));
     return reply.send({ record });
   });

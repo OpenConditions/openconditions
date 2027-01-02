@@ -1,5 +1,7 @@
 # Upgrading federation and record IDs
 
+**This note is about 0.9.0 to 0.12.0.** Later releases need [an empty database](first-beta.md).
+
 Keep the existing database when updating from OpenConditions 0.9.0 through 0.11.0. Ingest runs the pending migrations at startup. No rebuild or manual schema change is required.
 
 Migration `0004_record_erasure` deletes the old 30-day erasure facts in `conditions.federation_tombstone` once. Their canonical hashes omit the record class, so they cannot be converted to the new key. This clears the old protection against late deliveries before the first peering. It leaves the tombstones on the records themselves intact. New facts identify the erasing peer and a digest of the full record ID. Migration `0005_live_federation_leases` updates the capture functions in place. Existing subscriptions and journal entries survive. Expired subscriptions no longer request new captures.

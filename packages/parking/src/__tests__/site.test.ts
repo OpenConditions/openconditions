@@ -1,4 +1,9 @@
-import { __resetSkips, drainSkipped, type RecordDraft } from "@openconditions/ingest-framework";
+import {
+  __resetSkips,
+  drainSkipped,
+  type RecordDraft,
+  readRecord,
+} from "@openconditions/ingest-framework";
 import { type LinkableFeature, proposeLink } from "@openconditions/model";
 import { PARKING_KINDS } from "@openconditions/model-parking";
 import { describe, expect, test } from "vitest";
@@ -11,7 +16,6 @@ import {
   occupiedDraft,
   type ParkingFeed,
   rateDraft,
-  readRecord,
   type SiteInput,
   siteDraft,
   statusDraft,
@@ -271,7 +275,9 @@ describe("readings", () => {
         ctx,
       ),
     ).toEqual([]);
-    // An impossible free count is not replaced by one derived from the same publication.
+    // An impossible free count is not replaced by one derived from the same publication,
+    // and is counted as a value not read.
+    __resetSkips();
     expect(
       occupancyDrafts(
         baselFeed(),
@@ -280,6 +286,7 @@ describe("readings", () => {
         ctx,
       ).map((o) => [o["property"], (o["result"] as { value: number }).value]),
     ).toEqual([["parking.occupied", 0]]);
+    expect(drainSkipped(baselFeed().id)).toEqual({ unknown_value: 1 });
     // A free count of 0 is a reading of 0.
     expect(
       occupancyDrafts(baselFeed(), { stationId: "1", at: AT }, { available: 0 }, ctx).map((o) => [
@@ -387,7 +394,12 @@ describe("rateDraft", () => {
     expect(rate["elements"]).toEqual([
       {
         components: [
-          { type: "parking_time", price: { amount: "0.50", currency: "CHF" }, stepSize: 360 },
+          {
+            type: "parking_time",
+            unit: "h",
+            price: { amount: "0.50", currency: "CHF" },
+            stepSize: 360,
+          },
         ],
         restrictions: {
           minDuration: { value: 0, unit: "min" },
@@ -396,7 +408,12 @@ describe("rateDraft", () => {
       },
       {
         components: [
-          { type: "parking_time", price: { amount: "0.7143", currency: "CHF" }, stepSize: 420 },
+          {
+            type: "parking_time",
+            unit: "h",
+            price: { amount: "0.7143", currency: "CHF" },
+            stepSize: 420,
+          },
         ],
       },
       {
@@ -431,7 +448,11 @@ describe("rateDraft", () => {
       fetchedAt: FETCHED,
     })!;
     expect(rate["elements"]).toEqual([
-      { components: [{ type: "parking_time", price: { amount: "2.00", currency: "EUR" } }] },
+      {
+        components: [
+          { type: "parking_time", unit: "h", price: { amount: "2.00", currency: "EUR" } },
+        ],
+      },
     ]);
     expect(sealFailures([rate])).toEqual([]);
   });

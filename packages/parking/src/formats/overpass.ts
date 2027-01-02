@@ -7,14 +7,14 @@ import {
   type RecordSkipReason,
   recordSkipped,
   osmTag as tag,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES } from "@openconditions/model";
 import type {
   ParkingLayout,
   ParkingSiteType,
   ParkingUserGroup,
 } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import { type AreaInput, entryOf, type SiteInput, siteDraft } from "../site.js";
 
 /** OSM text is in whatever language the mapper wrote it. */
@@ -111,7 +111,7 @@ function typeOf(tags: Record<string, string>): ParkingSiteType {
  * element that is no `amenity=parking` is skipped as an unknown type.
  */
 export function parseOverpassParking(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

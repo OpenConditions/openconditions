@@ -1,33 +1,18 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  latestStated,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
   unzipEntries,
-} from "@openconditions/ingest-framework";
-import type { WeatherCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { WeatherReaderFeed } from "../feed-schema.js";
 import { utcInstant } from "../records.js";
 import { reading, stationDraft } from "../station.js";
+import { DWD_PRODUCTS, DWD_ROLES } from "./dwd-products.js";
 
-export const DWD_PRODUCTS = {
-  tu: {
-    fields: {
-      TT_10: ["air_temperature", "Cel", "mean"],
-      TD_10: ["dew_point", "Cel", "mean"],
-      RF_10: ["humidity", "%", "mean"],
-    },
-  },
-  ff: {
-    fields: { FF_10: ["wind_speed", "m/s", "mean"], DD_10: ["wind_direction", "deg", "mean"] },
-  },
-  fx: { fields: { FX_10: ["wind_gust", "m/s", "max"] } },
-  rr: { fields: { RWS_10: ["precipitation_amount", "mm", "sum"] } },
-} as const;
-export const DWD_ROLES = Object.keys(DWD_PRODUCTS) as (keyof typeof DWD_PRODUCTS)[];
-export const DWD_PROPERTIES = Object.values(DWD_PRODUCTS).flatMap((p) =>
-  Object.values(p.fields).map((f) => `weather.${f[0]}`),
-);
 const identity = (s: string): string => {
   if (!/^\d{1,5}$/.test(s)) throw new Error(`DWD invalid station identity: ${s}`);
   return s.padStart(5, "0");
@@ -41,7 +26,7 @@ export function dwdTime(s: string, fetchedAt: string): string {
   if (
     !Number.isFinite(at) ||
     new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 12) !== s ||
-    at > Date.parse(fetchedAt)
+    at > latestStated(fetchedAt)
   )
     throw new Error(`DWD invalid or future measurement time: ${s}`);
   return iso;
@@ -57,12 +42,13 @@ interface Site {
 }
 /** The body is Latin-1; name and state occupy fixed forty-character columns. */
 export function dwdSites(body: Buffer): Map<string, Site> {
-  const lines = body
-    .toString("latin1")
-    .split(/\r?\n/)
-    .filter((s) => s.trim());
+  const text = body.toString("latin1");
+  const lines = text.split(/\r?\n/).filter((s) => s.trim());
   if (!lines[0]?.startsWith("Stations_id von_datum bis_datum"))
     throw new Error("DWD station header missing");
+  // Every row is as long as the one before, its last column padded with blanks.
+  if (!text.endsWith("\n") && (lines.at(-1)?.length ?? 0) < (lines.at(-2)?.length ?? 0))
+    throw new Error("DWD station table cut inside a row");
   const sites = new Map<string, Site>();
   for (const line of lines.slice(2)) {
     const m =
@@ -106,7 +92,7 @@ export function dwdSites(body: Buffer): Map<string, Site> {
   return sites;
 }
 /** Daily station-table coverage can lag fresh now/ archives by one UTC day. */
-export function dwdMetadataEnd(until: string): string {
+function dwdMetadataEnd(until: string): string {
   return new Date(Date.parse(`${until}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
 }
 interface Sample {
@@ -115,7 +101,7 @@ interface Sample {
   qn: string;
 }
 export function parseDwd(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -133,6 +119,9 @@ export function parseDwd(
     }
   >();
   let rejected = 0;
+  // Every station of every table, current or not: the host holds what is stored to them.
+  const covered: NonNullable<ParseOutput["covered"]> = [];
+  const notFree: string[] = [];
   const archiveStations = new Set<string>();
   for (const role of DWD_ROLES) {
     const meta = payloads[`${role}_stations`];
@@ -140,8 +129,20 @@ export function parseDwd(
     const metaBody = meta?.[0];
     if (meta?.length !== 1 || metaBody === undefined || !archives?.length)
       throw new Error(`DWD missing required ${role} role`);
+    // The host has walked the listings to the archives.
+    for (const listing of payloads[`${role}_listing`] ?? []) accountFor(listing);
     const sites = dwdSites(metaBody);
+    accountFor(metaBody);
     const fields = Object.entries(DWD_PRODUCTS[role].fields);
+    for (const { id, from, until, free } of sites.values()) {
+      if (!free) notFree.push(id);
+      covered.push({
+        recordId: id,
+        components: fields.map(([field]) => field),
+        from,
+        until: dwdMetadataEnd(until),
+      });
+    }
     // Metadata describes supported channels; a directory omission cannot withdraw them.
     for (const [id, site] of sites) {
       const day = ctx.fetchedAt.slice(0, 10);
@@ -168,6 +169,7 @@ export function parseDwd(
       const [entry] = entries;
       if (entries.length !== 1 || entry === undefined)
         throw new Error("DWD expected one measurement member");
+      accountFor(zip);
       const fileId = identity(/_(\d{5})\.txt$/.exec(entry.name)?.[1] ?? "");
       if (seen.has(fileId)) throw new Error("DWD duplicate station archive");
       seen.add(fileId);
@@ -295,6 +297,11 @@ export function parseDwd(
       ];
     }
   }
+  // One table that restricts a station restricts it for all.
+  const restricted = new Set(notFree);
+  out.covered = covered.map((entry) =>
+    restricted.has(entry.recordId) ? { ...entry, credited: true } : entry,
+  );
   out.rejected = rejected;
   return out;
 }

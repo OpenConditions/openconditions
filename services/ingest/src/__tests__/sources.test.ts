@@ -1,6 +1,12 @@
-import { feedCredentialNames } from "@openconditions/ingest-framework";
+import { fileURLToPath } from "node:url";
+import {
+  assembleCatalog,
+  feedCredentialNames,
+  readCatalogDir,
+} from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { sourcesOf } from "../api/sources.js";
+import { INGEST_DOMAINS } from "../domains.js";
 import { catalogueSources } from "../sources.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 
@@ -28,6 +34,8 @@ describe("catalogueSources", () => {
   });
 });
 
+const FEEDS = fileURLToPath(new URL("../../../../feeds", import.meta.url));
+
 describe("the rights of what the catalogue no longer offers", () => {
   const PARENT = "us-wzdx-events";
   const child = REPO_CATALOG.feeds.find((f) => f.parentSourceId === PARENT)!;
@@ -49,20 +57,16 @@ describe("the rights of what the catalogue no longer offers", () => {
 
   it("are those of a child whose approval ended, also when its whole registry is disabled", () => {
     // The parent tightens its terms as it goes: a child without its own follows.
-    const terms = { ...parent.terms, redistribution: false };
-    const disabled = {
-      ...parent,
-      terms,
-      catalog: { ...parent.catalog!, approvedChildren: [child.id, "us-wzdx-removed-events"] },
+    const release = readCatalogDir(FEEDS, INGEST_DOMAINS);
+    const registry = release.files
+      .flatMap((file) => file.feeds)
+      .find((feed) => feed.operator === "wzdx" && feed.catalog !== undefined)!;
+    Object.assign(registry, {
+      terms: { ...registry.terms, redistribution: false },
+      catalog: { ...registry.catalog, approvedChildren: [child.id] },
       disabled: { reason: "withdrawn", since: "2026-12-30" },
-    };
-    const sources = catalogueSources({
-      ...REPO_CATALOG,
-      feeds: REPO_CATALOG.feeds.filter((f) => f.id !== child.id),
-      sources: REPO_CATALOG.sources.filter((f) => f.id !== PARENT),
-      discovered: [],
-      disabled: [disabled],
     });
+    const sources = catalogueSources(assembleCatalog(INGEST_DOMAINS, release));
     const of = (id: string) => sources.find((s) => s.id === id);
     expect(of(child.id)).toMatchObject({ active: false, parentSourceId: PARENT });
     expect(inherited.length).toBeGreaterThan(0);
@@ -97,16 +101,16 @@ describe("the repo catalogue's sources", () => {
     expect(sources.get("nl-ndw-events")).not.toHaveProperty("imageHosts");
   });
 
-  it("reads one account's credentials from one variable for every feed that shares it", () => {
-    const envOf = (id: string) => feedCredentialNames(repoFeed(id)).map((c) => c.env);
-    expect(envOf("tw-tdx-charging")).toEqual(["TW_TDX_CLIENT_ID", "TW_TDX_CLIENT_SECRET"]);
-    expect(envOf("tw-tdx-cameras")).toEqual(["TW_TDX_CLIENT_ID", "TW_TDX_CLIENT_SECRET"]);
+  it("reads one account's credentials for every feed that shares it", () => {
+    const namesOf = (id: string) => feedCredentialNames(repoFeed(id)).map((c) => c.name);
+    expect(namesOf("tw-tdx-charging")).toEqual(["tw-tdx.client_id", "tw-tdx.client_secret"]);
+    expect(namesOf("tw-tdx-cameras")).toEqual(["tw-tdx.client_id", "tw-tdx.client_secret"]);
     for (const id of [
       "au-nsw-livetraffic-events",
       "au-nsw-tfnsw-parking",
       "au-nsw-livetraffic-cameras",
     ]) {
-      expect(envOf(id), id).toEqual(["AU_NSW_TFNSW_API_KEY"]);
+      expect(namesOf(id), id).toEqual(["au-nsw-tfnsw.api_key"]);
     }
     for (const id of [
       "ca-on-511-events",
@@ -114,7 +118,7 @@ describe("the repo catalogue's sources", () => {
       "ca-on-511-conditions",
       "ca-on-511-cameras",
     ]) {
-      expect(envOf(id), id).toEqual(["CA_ON_511_API_KEY"]);
+      expect(namesOf(id), id).toEqual(["ca-on-511.api_key"]);
     }
   });
 });

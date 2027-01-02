@@ -8,13 +8,12 @@ import {
 import { type EgressRecord, isPublicRecord } from "@openconditions/ingest-framework";
 import type { FastifyInstance } from "fastify";
 import { GridQuery, LatestObservationQuery, SeriesQuery } from "./query.js";
+import { mustRevalidate } from "./revalidation.js";
 import {
   type ApiContext,
   addLicenses,
   egress,
-  GRID_CACHE_SECONDS,
   licensesOf,
-  OBSERVATION_CACHE_SECONDS,
   parse,
   subjectKeyOf,
   withCoverage,
@@ -32,30 +31,25 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
     const q = parse(LatestObservationQuery, req.query, reply);
     if (!q) return reply;
     const scope = scopeOf(req);
-    const coverage = await readOnDemand(req, {
-      bbox: q.bbox,
-      class: "observation",
-      properties: q.property,
-      domain: q.domain,
-      sources: q.source,
-      at: q.at ? new Date(q.at) : undefined,
-    });
-    const read = await listLatestObservations(db, deps.registry, {
-      scope,
-      at: q.at ? new Date(q.at) : now(),
-      limit: q.limit,
-      canonical: q.canonical === "1",
-      ...(q.bbox ? { bbox: q.bbox } : {}),
-      ...(q.property ? { properties: q.property } : {}),
-      ...(q.domain ? { domain: q.domain } : {}),
-      ...(q.source ? { sources: q.source } : {}),
-      ...(q.origin ? { origins: q.origin } : {}),
-      ...(q.since ? { since: new Date(q.since) } : {}),
-      ...(q.minConfidence ? { minConfidence: q.minConfidence } : {}),
-      ...(q.cursor ? { cursor: Number(q.cursor) } : {}),
-    });
+    const coverage = await readOnDemand(req, q, "observation");
+    const read = await ctx.snapshot(({ db }) =>
+      listLatestObservations(db, deps.registry, {
+        scope,
+        at: q.at ? new Date(q.at) : now(),
+        limit: q.limit,
+        canonical: q.canonical === "1",
+        ...(q.bbox ? { bbox: q.bbox } : {}),
+        ...(q.property ? { properties: q.property } : {}),
+        ...(q.domain ? { domain: q.domain } : {}),
+        ...(q.source ? { sources: q.source } : {}),
+        ...(q.origin ? { origins: q.origin } : {}),
+        ...(q.since ? { since: new Date(q.since) } : {}),
+        ...(q.minConfidence ? { minConfidence: q.minConfidence } : {}),
+        ...(q.cursor ? { cursor: q.cursor } : {}),
+      }),
+    );
     const records = egress(read.records, scope);
-    reply.header("Cache-Control", `public, max-age=${OBSERVATION_CACHE_SECONDS}`);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));
     return reply.send({ records, next: read.next, ...withCoverage(reply, coverage) });
   });
@@ -83,7 +77,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
         return shown;
       },
     });
-    reply.header("Cache-Control", `public, max-age=${GRID_CACHE_SECONDS}`);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "none");
     return reply.send(grid);
   });
@@ -130,6 +124,12 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
         error: `this ${read.property} series keeps no history; its reading in effect is at /observations/latest`,
       });
     }
+    if (read.status === "no_such_page") {
+      const message = "cursor is not the `next` of a page of this series";
+      return reply
+        .status(400)
+        .send({ error: "invalid query", issues: [{ path: "cursor", message }] });
+    }
     if (read.status === "no_rollup") {
       return reply.status(400).send({ error: `${read.property} keeps no ${q.resolution} rollup` });
     }
@@ -162,7 +162,11 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       ...(records ?? []),
       ...(rollups ?? []).flatMap((r) => r.provenance.map((provenance) => ({ provenance }))),
     ];
-    reply.header("Cache-Control", `public, max-age=${OBSERVATION_CACHE_SECONDS}`);
+    // A range left open ends with the request, whatever is in it.
+    mustRevalidate(reply, [
+      ...(q.from ? [] : [from.toISOString()]),
+      ...(q.to ? [] : [to.toISOString()]),
+    ]);
     reply.header(
       "X-Data-License",
       licensesOf(
@@ -177,6 +181,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       to: to.toISOString(),
       ...(records !== undefined ? { records } : {}),
       ...(rollups !== undefined ? { rollups } : {}),
+      ...(read.through !== undefined ? { through: read.through } : {}),
       next: read.next,
     });
   });

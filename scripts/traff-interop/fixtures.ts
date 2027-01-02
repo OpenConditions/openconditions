@@ -2,9 +2,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { parseDigitraffic, situationDrafts } from "@openconditions/roads";
 import { situationsToTraff } from "../../packages/publishers/src/situation-traff.js";
 import { writeTraffExchange } from "../../services/ingest/src/__tests__/helpers/traff-exchange.js";
+import { loadCheckoutCatalog } from "../../services/ingest/src/domains.js";
+import { decode } from "../../services/ingest/src/importers/decode.js";
+import { closeImporters, importers } from "../../services/ingest/src/importers/installed.js";
+import { plainPayloads } from "../../services/ingest/src/pipeline/facts.js";
 
 const output = process.argv[2];
 if (!output) throw new Error("usage: tsx scripts/traff-interop/fixtures.ts <output-directory>");
@@ -45,15 +48,10 @@ const record = {
 };
 const registry = productionRegistry();
 const at = new Date("2026-09-06T10:00:00Z");
-// Synthetic v2 roadworks go through the Finnish parser, assembly and schema.
+// Synthetic v2 roadworks go through the Finnish importer and the schema.
 // Only the unqualified speed applies across the complete work zone.
-const source = {
-  id: "fi-digitraffic-events",
-  country: "FI",
-  attribution: "Fintraffic / digitraffic.fi",
-  license: "CC-BY-4.0",
-  licenseUrl: "https://www.digitraffic.fi/en/road-traffic/#license",
-};
+const feed = loadCheckoutCatalog().feeds.find(({ id }) => id === "fi-digitraffic-events");
+if (!feed) throw new Error("the catalogue has no fi-digitraffic-events");
 const timeAndDuration = { startTime: record.validity.start, endTime: record.validity.end };
 const locationDetails = {
   roadAddressLocation: {
@@ -109,8 +107,8 @@ function work(situationId: string, length: number, extra: unknown[] = [], westbo
     },
   };
 }
-const finnish = parseDigitraffic(
-  {
+const roadworks = Buffer.from(
+  JSON.stringify({
     type: "FeatureCollection",
     features: [
       work("whole", 600, [
@@ -135,21 +133,25 @@ const finnish = parseDigitraffic(
       ]),
       work("westbound", 600, [], true),
     ],
-  },
-  source,
+  }),
 );
-if (finnish.length !== 4) throw new Error("Missing Finnish input");
-const finland = situationDrafts(finnish, { source, fetchedAt: record.freshness.fetchedAt }).map(
-  (draft) => {
-    const result = sealRecord(registry, draft, {
-      instanceId: "interop.test",
-      revision: 1,
-      recordedAt: at.toISOString(),
-    });
-    if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    return result.value;
-  },
-);
+const { output: decoded } = await decode(importers(), {
+  feed,
+  mode: "full",
+  facts: { fetchedAt: record.freshness.fetchedAt },
+  payloads: plainPayloads({ main: [roadworks] }),
+});
+await closeImporters();
+if (decoded.situations.length !== 4) throw new Error("Missing Finnish input");
+const finland = decoded.situations.map((draft) => {
+  const result = sealRecord(registry, draft, {
+    instanceId: "interop.test",
+    revision: 1,
+    recordedAt: at.toISOString(),
+  });
+  if (!result.ok) throw new Error(JSON.stringify(result.issues));
+  return result.value;
+});
 
 const westboundId = "oc:situation:fi-digitraffic-events:westbound";
 await writeFile(

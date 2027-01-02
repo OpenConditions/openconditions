@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { vehiclesDomain } from "../domain.js";
+import { vehiclesDomain } from "../descriptor.js";
+import { vehiclesReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/vehicles-feed.js";
 
 const at = "2026-09-19T15:46:01.014Z";
 const historical = () => JSON.parse(fixture("iowa-dot-avl.json.txt").toString());
 const parse = (doc = historical(), fetched = at) =>
-  vehiclesDomain.formats["iowa-avl"]!.parse(
+  vehiclesReaders["iowa-avl"]!.parse(
     catalogFeed("us-ia-iowadot-maintenance"),
     { main: [Buffer.from(JSON.stringify(doc))] },
     parseContext(fetched),
@@ -17,11 +18,11 @@ describe("Iowa AVL", () => {
     expect(parse(JSON.parse(fixture("iowa-current.json.txt").toString())).observations).toEqual([]);
   });
   test("registers healthy empty measurements without snapshot withdrawal", () => {
-    expect(vehiclesDomain.formats["iowa-avl"]).toMatchObject({
+    expect(vehiclesDomain.slots["iowa-avl"]).toMatchObject({
       kind: "measurements",
-      mayBeEmpty: true,
+      completeness: { empty: "answer" },
     });
-    expect(vehiclesDomain.formats["iowa-avl"]?.restatesTransient).not.toBe(true);
+    expect(vehiclesDomain.slots["iowa-avl"]?.transient).toBeUndefined();
   });
   test("seals historical positions against production vocabulary with ping expiry and exact MPH conversion", () => {
     const out = parse();

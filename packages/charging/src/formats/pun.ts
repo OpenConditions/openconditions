@@ -1,13 +1,18 @@
 import {
-  checkPunShard,
+  type AnsweredRequest,
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
-  punManifest,
-} from "@openconditions/ingest-framework";
+  type PlanContext,
+  type PlanDecision,
+  readAnswer,
+} from "@openconditions/ingest-framework/importer";
 import { z } from "zod";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { PUN_FILES_PER_ROUND } from "../pun-operations.js";
 import { type Lifecycle, siteDraft } from "../site.js";
+import { checkPunShard, punManifest } from "./pun-manifest.js";
 
 const rowSchema = z.object({
   id_evse: z.string().trim().min(1),
@@ -37,8 +42,42 @@ const shardSchema = z.object({
   punti: z.array(rowSchema),
 });
 
+type PunFile = { municipality: string; size: number; md5: string; generation: string };
+
+/**
+ * Asks for the manifest, then for every file it lists for the PUN, whatever its
+ * other products are doing. The manifest is read once; the files still to be
+ * asked for are carried from round to round.
+ */
+export function planPun(
+  _feed: ChargingReaderFeed,
+  answers: readonly AnsweredRequest[],
+  { progress }: PlanContext,
+): PlanDecision {
+  const [manifest] = answers;
+  if (manifest === undefined) return { operations: [{ operation: "index", arguments: {} }] };
+  let left = progress as PunFile[] | undefined;
+  if (manifest.operation === "index") {
+    if (manifest.body === undefined) throw Error("PUN plan needs the manifest");
+    const { last_run: generation, files } = punManifest(manifest.body);
+    left = files.map(({ key, size, md5 }) => ({
+      municipality: key.slice("pun/".length, -".json".length),
+      size,
+      md5,
+      generation,
+    }));
+  }
+  if (left === undefined || left.length === 0) return { finish: true };
+  return {
+    operations: left
+      .slice(0, PUN_FILES_PER_ROUND)
+      .map((file) => ({ operation: "file", arguments: { ...file } })),
+    progress: left.slice(PUN_FILES_PER_ROUND),
+  };
+}
+
 /** Inventory only. A complete mirror pass establishes no national census or live states. */
-export function parsePun(feed: ChargingCatalogFeed, payloads: FeedPayloads, ctx: ParseContext) {
+export function parsePun(feed: ChargingReaderFeed, payloads: FeedPayloads, ctx: ParseContext) {
   const bodies = payloads["main"] ?? [];
   const firstBody = bodies[0];
   const lastBody = bodies.at(-1);
@@ -56,11 +95,12 @@ export function parsePun(feed: ChargingCatalogFeed, payloads: FeedPayloads, ctx:
   >();
   let generation: string | undefined;
   let snapshot: string | undefined;
+  for (const index of [firstBody, lastBody]) accountFor(index);
   for (const [index, file] of manifest.files.entries()) {
     const body = bodies[index + 1];
     if (body === undefined) throw Error("PUN incomplete/mixed generation");
     checkPunShard(body, file);
-    const shard = shardSchema.parse(JSON.parse(body.toString()));
+    const shard = readAnswer(body, "the PUN shard", (doc) => shardSchema.parse(doc));
     if (
       shard._generated_at.slice(0, 10) !== shard._snapshot_date ||
       Date.parse(shard._generated_at) > Date.parse(manifest.last_run)

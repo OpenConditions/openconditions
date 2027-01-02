@@ -2,6 +2,7 @@ import type { Confidence } from "@openconditions/core";
 import {
   getXmlAttribute,
   getXmlChild,
+  getXmlChildren,
   getXmlChildText,
   isXmlObject,
   type XmlObject,
@@ -473,11 +474,16 @@ export function legacyRestrictionsOf(
   return out.length > 0 ? out : undefined;
 }
 
-/** Dimension/weight restrictions (vehicleHeight/Width/Length, gross weight). */
+/**
+ * Dimension and weight restrictions (vehicleHeight/Width/Length, gross weight)
+ * of the vehicles the measure applies to. A vehicle involved in an accident or
+ * in the way is described by the same elements, and limits nothing.
+ */
 export function dimensionRestrictionsOf(rec: XmlObject): Restriction[] | undefined {
+  const vehicles = getXmlChildren(rec, "forVehiclesWithCharacteristicsOf");
   const out: Restriction[] = [];
   const dim = (name: string, type: string, unit: string) => {
-    for (const context of valueContexts(rec, name)) {
+    for (const context of valueContexts(vehicles, name)) {
       const raw = collectLeaf(context, name)[0];
       const n = raw != null ? Number(raw) : Number.NaN;
       if (!Number.isFinite(n)) continue;

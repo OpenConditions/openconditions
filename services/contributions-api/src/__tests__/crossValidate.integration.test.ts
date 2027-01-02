@@ -3,13 +3,11 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { crossValidateAgainstFeeds } from "../evidence/crossValidate.js";
 import {
-  enrolledKey,
   evidenceOf,
   externalEvidenceCount,
   feedSituationDraft,
   readPosterior,
   registry,
-  reporterSnapshot,
   seedCrowdReport,
   seedFederatedFeed,
   seedFeedSituation,
@@ -202,7 +200,15 @@ describe("crossValidateAgainstFeeds — official cross-validation routing", () =
     expect(await crossValidateAgainstFeeds(sql, registry, id, T_RESOLVE)).toBeNull();
     await expectUnrouted(id);
 
-    const local = await seedFeed("xv-local-both", 15);
+    // What this instance still stores of a source it reads from a peer is no local feed's.
+    await seedFeed("xv-stored-both", 5);
+    expect(await crossValidateAgainstFeeds(sql, registry, id, T_RESOLVE)).toBeNull();
+
+    const sourceId = "de-nw-verkehr-events";
+    const local = await seedFeed("xv-local-both", 15, {
+      id: `oc:situation:${sourceId}:xv-local-both`,
+      provenance: { ...(feedSituationDraft("xv-local-both")["provenance"] as Rec), sourceId },
+    });
 
     expect(await crossValidateAgainstFeeds(sql, registry, id, T_RESOLVE)).toBe(local);
     expect(await evidenceOf(sql, id)).toMatchObject({
@@ -234,91 +240,5 @@ describe("crossValidateAgainstFeeds — official cross-validation routing", () =
     expect(
       await crossValidateAgainstFeeds(sql, registry, "oc:situation:nope", T_RESOLVE),
     ).toBeNull();
-  }, 30_000);
-});
-
-describe("crossValidateAgainstFeeds — allowFederatedTarget (route-without-training)", () => {
-  it("routes a peer's crowd report on a LOCAL feed and trains NOBODY", async () => {
-    const report = await seedPeerCrowdReport(sql, "xvf-crowd", [LON, LAT], T_REPORT);
-    const feed = await seedFeed("xvf-local");
-    // A reporter row makes the "trains nobody" snapshot a real comparison.
-    await enrolledKey(sql, T_REPORT);
-
-    const before = await reporterSnapshot(sql);
-    expect(
-      await crossValidateAgainstFeeds(sql, registry, report, T_RESOLVE, {
-        allowFederatedTarget: true,
-      }),
-    ).toBe(feed);
-
-    expect(await evidenceOf(sql, report)).toMatchObject({
-      evidence_state: "externally_resolved",
-      routing_eligible: true,
-    });
-    expect(await externalEvidenceCount(sql, report)).toBe(1);
-    expect(await externalEvidenceCount(sql, feed)).toBe(0);
-    expect(await reporterSnapshot(sql)).toBe(before);
-  }, 30_000);
-
-  it("does NOT route a peer's crowd report agreeing only with a FEDERATED feed", async () => {
-    const report = await seedPeerCrowdReport(sql, "xvf-vs-fedfeed", [LON, LAT], T_REPORT);
-    await seedFederatedFeed(sql, "xvf-fedfeed", pointNorth(10), T_REPORT);
-
-    expect(
-      await crossValidateAgainstFeeds(sql, registry, report, T_RESOLVE, {
-        allowFederatedTarget: true,
-      }),
-    ).toBeNull();
-    await expectUnrouted(report);
-  }, 30_000);
-
-  it("does NOT route a FEDERATED FEED situation as target, even with allowFederatedTarget", async () => {
-    const target = await seedFederatedFeed(sql, "xvf-fedfeed-target", pointNorth(0), T_REPORT);
-    await seedFeed("xvf-local-for-fedtarget");
-
-    expect(
-      await crossValidateAgainstFeeds(sql, registry, target, T_RESOLVE, {
-        allowFederatedTarget: true,
-      }),
-    ).toBeNull();
-    expect(await externalEvidenceCount(sql, target)).toBe(0);
-  }, 30_000);
-
-  it("does NOT route a keyless crowd report WITHOUT an origin chain, even with allowFederatedTarget", async () => {
-    const report = await seedPeerCrowdReport(sql, "xvf-no-chain", [LON, LAT], T_REPORT);
-    await sql`
-      UPDATE conditions.situation SET record = record #- '{provenance,originChain}'
-      WHERE id = ${report}`;
-    await seedFeed("xvf-feed-for-nochain");
-
-    expect(
-      await crossValidateAgainstFeeds(sql, registry, report, T_RESOLVE, {
-        allowFederatedTarget: true,
-      }),
-    ).toBeNull();
-    await expectUnrouted(report);
-  }, 30_000);
-
-  it("keeps the STRICT guard by default: a peer's crowd report does not route without allowFederatedTarget", async () => {
-    const report = await seedPeerCrowdReport(sql, "xvf-strict", [LON, LAT], T_REPORT);
-    await seedFeed("xvf-feed-strict");
-
-    expect(await crossValidateAgainstFeeds(sql, registry, report, T_RESOLVE)).toBeNull();
-    await expectUnrouted(report);
-  }, 30_000);
-
-  it("is idempotent under allowFederatedTarget: replaying does not double-insert", async () => {
-    const report = await seedPeerCrowdReport(sql, "xvf-idem", [LON, LAT], T_REPORT);
-    await seedFeed("xvf-feed-idem");
-    await enrolledKey(sql, T_REPORT);
-
-    const before = await reporterSnapshot(sql);
-    for (const now of [T_RESOLVE, "2026-07-12T08:12:00.000Z"]) {
-      await crossValidateAgainstFeeds(sql, registry, report, now, { allowFederatedTarget: true });
-    }
-
-    expect(await externalEvidenceCount(sql, report)).toBe(1);
-    expect(await evidenceOf(sql, report)).toMatchObject({ routing_eligible: true });
-    expect(await reporterSnapshot(sql)).toBe(before);
   }, 30_000);
 });

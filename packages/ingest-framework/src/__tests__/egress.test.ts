@@ -12,6 +12,7 @@ import {
   assertResolvesToPublicIp,
   boundedGunzip,
   DEFAULT_MAX_FEED_BYTES,
+  type DispatchGate,
   guardedFetch,
   guardOptionsFromEnv,
   isPublicUrl,
@@ -21,6 +22,7 @@ import {
   parseAllowedHosts,
   resolvePublicIps,
 } from "../egress.js";
+import { impersonatingFetch } from "../impersonate.js";
 
 describe("assertPublicUrl", () => {
   it("accepts ordinary public https/http URLs", () => {
@@ -181,15 +183,19 @@ describe("guardedFetch", () => {
   ])("admits only a direct interpreter request for the matching %s grant", async (engine, base) => {
     const url = `${base}/api/interpreter`;
     const lookup = fakeLookup([{ address: "172.18.0.13", family: 4 }]);
-    const opts = guardOptionsFromEnv({ OPENMAPX_OSM_QUERY_ENGINE: engine, OVERPASS_URL: base });
+    const opts = guardOptionsFromEnv({ OPENMAPX_OSM_QUERY_ENGINE: engine, OVERPASS_URLS: base });
     const fetch = (async () => new Response("osm")) as typeof globalThis.fetch;
     const request = guardedFetch(fetch, opts, {}, lookup);
     expect(await (await request(url, { method: "POST" })).text()).toBe("osm");
+    expect(
+      guardOptionsFromEnv({ OPENMAPX_OSM_QUERY_ENGINE: engine, OVERPASS_URL: base })
+        .osmQueryInterpreters,
+    ).toBeUndefined();
     await expect(request(url)).rejects.toThrow(/private IP/);
     await expect(request(`${base}/other`, { method: "POST" })).rejects.toThrow(/private IP/);
     for (const marker of [undefined, "none", engine === "overpass" ? "regol-server" : "overpass"]) {
       const ungranted = guardOptionsFromEnv({
-        OVERPASS_URL: base,
+        OVERPASS_URLS: base,
         OPENMAPX_OSM_QUERY_ENGINE: marker,
       });
       await expect(
@@ -209,9 +215,7 @@ describe("guardedFetch", () => {
   it("admits only listed local interpreters on a managed install", async () => {
     const env = {
       OPENMAPX_OSM_QUERY_ENGINE: "overpass",
-      OVERPASS_URL: "http://openmapx-overpass:80",
-      OVERPASS_URLS:
-        "http://openmapx-overpass:80,http://openmapx-regol-server:8080,https://overpass-api.de",
+      OVERPASS_URLS: "http://openmapx-overpass:80,http://openmapx-regol-server:8080",
     };
     const lookup = fakeLookup([{ address: "172.18.0.13", family: 4 }]);
     const fetch = (async () => new Response("osm")) as typeof globalThis.fetch;
@@ -224,9 +228,9 @@ describe("guardedFetch", () => {
       )(`${url}/api/interpreter`, { method: "POST" });
     const regol = "http://openmapx-regol-server:8080";
     expect(await (await post(regol)).text()).toBe("osm");
-    await expect(post(regol, { ...env, OVERPASS_URLS: env.OVERPASS_URL })).rejects.toThrow(
-      /private IP/,
-    );
+    await expect(
+      post(regol, { ...env, OVERPASS_URLS: "http://openmapx-overpass:80" }),
+    ).rejects.toThrow(/private IP/);
     await expect(post(regol, { OVERPASS_URLS: env.OVERPASS_URLS })).rejects.toThrow(/private IP/);
     await expect(post("https://overpass-api.de")).rejects.toThrow(/private IP/);
     await expect(
@@ -241,7 +245,7 @@ describe("guardedFetch", () => {
       return calls.length === 1
         ? new Response(null, {
             status: 302,
-            headers: { location: "http://198.51.100.7/resource.png" },
+            headers: { location: "http://93.184.216.99/resource.png" },
           })
         : new Response("third party");
     }) as typeof fetch;
@@ -306,13 +310,13 @@ describe("guardedFetch", () => {
     },
     {
       name: "strips Authorization across hosts",
-      start: "http://198.51.100.7/",
+      start: "http://93.184.216.99/",
       headers: { Authorization: "Bearer SEKRET" },
       expected: {},
     },
     {
       name: "keeps only content-neutral headers across hosts",
-      start: "http://198.51.100.7/",
+      start: "http://93.184.216.99/",
       headers: {
         "X-Api-Key": "SEKRET",
         AccountKey: "SEKRET2",
@@ -326,12 +330,6 @@ describe("guardedFetch", () => {
       start: PUBLIC,
       headers: { Authorization: "Bearer SEKRET" },
       expected: { authorization: "Bearer SEKRET" },
-    },
-    {
-      name: "strips a key on the way from HTTPS to HTTP on the same host",
-      start: "https://93.184.216.34/",
-      headers: { Authorization: "Token SEKRET", "X-Api-Key": "SEKRET", Accept: "text/csv" },
-      expected: { accept: "text/csv" },
     },
   ])("$name", async ({ start, headers, expected }) => {
     const target = "http://93.184.216.34/next";
@@ -362,9 +360,9 @@ describe("guardedFetch", () => {
       }) as unknown as typeof fetch;
     const token = { method: "POST", body: "grant_type=client_credentials&client_secret=SEKRET" };
     await expect(
-      guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)("http://198.51.100.7/", token),
+      guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)("http://93.184.216.99/", token),
     ).rejects.toThrow(/body/);
-    expect(seen).toEqual(["http://198.51.100.7/"]);
+    expect(seen).toEqual(["http://93.184.216.99/"]);
     seen.length = 0;
     await expect(
       guardedFetch(redirecting("http://93.184.216.34/token"), OPTS)(
@@ -375,6 +373,20 @@ describe("guardedFetch", () => {
     seen.length = 0;
     const res = await guardedFetch(redirecting("http://93.184.216.34/next"), OPTS)(PUBLIC, token);
     expect(await res.text()).toBe("ok");
+  });
+
+  it("follows no redirect from https to http, whoever it leads to and whatever goes along", async () => {
+    for (const target of ["http://93.184.216.34/next", "http://93.184.216.99/next"]) {
+      const seen: string[] = [];
+      const base = (async (input: string | URL | Request) => {
+        seen.push(String(input));
+        return new Response(null, { status: 302, headers: { location: target } });
+      }) as unknown as typeof fetch;
+      await expect(guardedFetch(base, OPTS)("https://93.184.216.34/")).rejects.toThrow(
+        `redirect 302 would go on unencrypted: ${target}`,
+      );
+      expect(seen).toEqual(["https://93.184.216.34/"]);
+    }
   });
 
   it("follows a 301 after a POST to another host as a GET without the body, as fetch does", async () => {
@@ -394,7 +406,7 @@ describe("guardedFetch", () => {
       }
       return new Response("ok", { status: 200 });
     }) as unknown as typeof fetch;
-    const res = await guardedFetch(base, OPTS)("http://198.51.100.7/", {
+    const res = await guardedFetch(base, OPTS)("http://93.184.216.99/", {
       method: "POST",
       body: "client_secret=SEKRET",
       headers: {
@@ -670,5 +682,209 @@ describe("guardedFetch lifetime", () => {
     caller.abort(new Error("caller stopped"));
     await expect(res.text()).rejects.toThrow("caller stopped");
     expect(cancel).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the dispatch gate", () => {
+  const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+  const limits = { maxBytes: 1000, timeoutMs: 200, maxRedirects: 3 };
+
+  /** A gate that notes each request it lets through and how it ended. */
+  function recorder(refuseAfter = Number.POSITIVE_INFINITY) {
+    const log: string[] = [];
+    let passed = 0;
+    const dispatch: DispatchGate = async ({ host, timeoutMs }) => {
+      expect(timeoutMs).toBeGreaterThan(0);
+      expect(timeoutMs).toBeLessThanOrEqual(limits.timeoutMs);
+      if (passed >= refuseAfter) throw new Error("superseded");
+      passed += 1;
+      log.push(`pass ${host}`);
+      return (response) => log.push(`end ${host} ${response?.status ?? "without an answer"}`);
+    };
+    return { log, dispatch };
+  }
+
+  it("is passed before every hop, and told of each end by itself", async () => {
+    const { log, dispatch } = recorder();
+    const base = (async (url: string) => {
+      log.push(`send ${new URL(url).host}`);
+      return url.includes("/first")
+        ? new Response(null, { status: 302, headers: { location: "https://b.test/second" } })
+        : new Response("data");
+    }) as unknown as typeof fetch;
+    const res = await guardedFetch(
+      base,
+      { ...limits, dispatch },
+      {},
+      lookup,
+    )("https://a.test/first");
+    expect(log).toEqual([
+      "pass a.test",
+      "send a.test",
+      "end a.test 302",
+      "pass b.test",
+      "send b.test",
+    ]);
+    // It is under way until its body was read.
+    expect(await res.text()).toBe("data");
+    expect(log.at(-1)).toBe("end b.test 200");
+  });
+
+  it("keeps a refused hop from being sent, the first or a later one", async () => {
+    for (const refuseAfter of [0, 1]) {
+      const { dispatch } = recorder(refuseAfter);
+      const base = vi.fn(
+        async () => new Response(null, { status: 307, headers: { location: "https://b.test/" } }),
+      ) as unknown as typeof fetch;
+      await expect(
+        guardedFetch(base, { ...limits, dispatch }, {}, lookup)("https://a.test/"),
+      ).rejects.toThrow("superseded");
+      expect(base).toHaveBeenCalledTimes(refuseAfter);
+    }
+  });
+
+  it("does not count the wait for a reservation as the publisher's time, and bounds it", async () => {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const sent = vi.fn(async () => new Response("data")) as unknown as typeof fetch;
+    const timed = { ...limits, timeoutMs: 60 };
+    const slow: DispatchGate = async ({ timeoutMs }) => {
+      await wait(40);
+      return () => void timeoutMs;
+    };
+    const redirected = vi.fn(async (url: string) =>
+      url.endsWith("/2")
+        ? new Response("data")
+        : new Response(null, { status: 302, headers: { location: "https://a.test/2" } }),
+    ) as unknown as typeof fetch;
+    const res = await guardedFetch(
+      redirected,
+      { ...timed, dispatch: slow },
+      {},
+      lookup,
+    )("https://a.test/1");
+    expect(await res.text()).toBe("data");
+
+    const ended = vi.fn();
+    const stuck: DispatchGate = async () => {
+      await wait(100);
+      return ended;
+    };
+    await expect(
+      guardedFetch(sent, { ...timed, dispatch: stuck }, {}, lookup)("https://a.test/"),
+    ).rejects.toThrow("reservation timed out after 60ms");
+    expect(sent).not.toHaveBeenCalled();
+    // What was reserved too late is given back: nothing was sent under it.
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+
+  it("is not told of an end nobody saw: a deadline or a cancellation before any answer", async () => {
+    const silent = (() => new Promise(() => {})) as unknown as typeof fetch;
+    const timed = recorder();
+    await expect(
+      guardedFetch(
+        silent,
+        { ...limits, timeoutMs: 20, dispatch: timed.dispatch },
+        {},
+        lookup,
+      )("https://a.test/"),
+    ).rejects.toThrow(/timed out/);
+    expect(timed.log).toEqual(["pass a.test"]);
+
+    const stopped = recorder();
+    const caller = new AbortController();
+    const held = guardedFetch(
+      silent,
+      { ...limits, dispatch: stopped.dispatch },
+      {},
+      lookup,
+    )("https://a.test/", { signal: caller.signal });
+    await vi.waitFor(() => expect(stopped.log).toEqual(["pass a.test"]));
+    caller.abort(new Error("stopped"));
+    await expect(held).rejects.toThrow("stopped");
+    expect(stopped.log).toEqual(["pass a.test"]);
+  });
+
+  it("is told of the end of an answer that was cut off: its connection is closed", async () => {
+    const stalled = (async () => new Response(new ReadableStream({}))) as unknown as typeof fetch;
+    const { log, dispatch } = recorder();
+    const late = await guardedFetch(
+      stalled,
+      { ...limits, timeoutMs: 20, dispatch },
+      {},
+      lookup,
+    )("https://a.test/");
+    expect(log).toEqual(["pass a.test"]);
+    await expect(late.text()).rejects.toThrow(/timed out/);
+    expect(log).toEqual(["pass a.test", "end a.test 200"]);
+  });
+
+  it("is told of a connection that failed and of a body its reader gave up", async () => {
+    const refused = recorder();
+    await expect(
+      guardedFetch(
+        (async () => {
+          throw new TypeError("fetch failed");
+        }) as unknown as typeof fetch,
+        { ...limits, dispatch: refused.dispatch },
+        {},
+        lookup,
+      )("https://a.test/"),
+    ).rejects.toThrow("fetch failed");
+    expect(refused.log).toEqual(["pass a.test", "end a.test without an answer"]);
+
+    const dropped = recorder();
+    const res = await guardedFetch(
+      (async () => new Response("no", { status: 500 })) as unknown as typeof fetch,
+      { ...limits, dispatch: dropped.dispatch },
+      {},
+      lookup,
+    )("https://a.test/");
+    await res.body?.cancel();
+    expect(dropped.log).toEqual(["pass a.test", "end a.test 500"]);
+  });
+
+  it("sees the end of a refusal that nobody reads or gives up", async () => {
+    const { log, dispatch } = recorder();
+    const answering = (body: BodyInit) =>
+      guardedFetch(
+        (async () => new Response(body, { status: 500 })) as unknown as typeof fetch,
+        { ...limits, maxBytes: 10_000_000, dispatch },
+        {},
+        lookup,
+      )("https://a.test/");
+    const res = await answering("no");
+    await vi.waitFor(() => expect(log).toEqual(["pass a.test", "end a.test 500"]));
+    expect(await res.text()).toBe("no");
+
+    // One that is no message is not taken in for it.
+    let taken = 0;
+    const endless = await answering(
+      new ReadableStream({
+        pull(stream) {
+          taken += 10_000;
+          stream.enqueue(new Uint8Array(10_000));
+        },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(taken).toBeLessThan(200_000);
+    await endless.body?.cancel();
+  });
+
+  it("stands before a browser-like client as well", async () => {
+    const { log, dispatch } = recorder(1);
+    const client = {
+      fetch: vi.fn(async () => ({
+        status: 302,
+        headers: new Headers({ location: "https://b.test/" }),
+        body: null,
+      })),
+    };
+    const connect = { client: impersonatingFetch(client) };
+    await expect(
+      guardedFetch(undefined, { ...limits, dispatch }, connect, lookup)("https://a.test/"),
+    ).rejects.toThrow("superseded");
+    expect(client.fetch).toHaveBeenCalledOnce();
+    expect(log).toEqual(["pass a.test", "end a.test 302"]);
   });
 });

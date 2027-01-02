@@ -1,3 +1,4 @@
+import { Geometry } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { localTimestamp } from "../flow.js";
 import type { FlowReading } from "../flow-reading.js";
@@ -98,6 +99,36 @@ describe("flowOutput", () => {
       "MultiLineString",
     );
     expect(observations).toHaveLength(1);
+  });
+
+  it("places a site by its lines, or by one of its points, never by a mixture", () => {
+    const at = (...coordinates: [number, number][]) =>
+      reading({
+        speedKph: 70,
+        geometry:
+          coordinates.length === 1
+            ? { type: "Point", coordinates: coordinates[0]! }
+            : { type: "LineString", coordinates },
+      });
+    const placed = (...readings: FlowReading[]) => {
+      const { geometry, extent } = assemble(readings).features[0]!["location"] as {
+        geometry: unknown;
+        extent: string;
+      };
+      expect(Geometry.safeParse(geometry).success).toBe(true);
+      return [geometry, extent];
+    };
+    const [point, other] = [at([24.9, 60.2]), at([24.95, 60.25])];
+    const [line, next] = [at([24.9, 60.2], [24.91, 60.21]), at([24.91, 60.21], [24.92, 60.22])];
+    expect(placed(point, other)).toEqual([point.geometry, "point"]);
+    expect(placed(point, line)).toEqual([line.geometry, "linear"]);
+    expect(placed(line, point, next)).toEqual([
+      {
+        type: "MultiLineString",
+        coordinates: [line, next].map((r) => (r.geometry as { coordinates: unknown }).coordinates),
+      },
+      "linear",
+    ]);
   });
 
   it("gives channels their own components and series", () => {

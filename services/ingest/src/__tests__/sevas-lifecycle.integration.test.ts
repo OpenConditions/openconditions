@@ -10,7 +10,8 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 
 const XML = readFileSync(
@@ -48,7 +49,7 @@ afterAll(async () => {
   await db?.close();
 });
 beforeEach(async () => {
-  await db.sql`TRUNCATE conditions.situation, conditions.source_status, conditions.source_poll_attempt CASCADE`;
+  await db.sql`TRUNCATE conditions.situation, conditions.source_status, conditions.source_endpoint, conditions.source_poll_attempt CASCADE`;
 });
 const serve = (xml: string): typeof fetch =>
   (async () =>
@@ -75,44 +76,56 @@ it("withdraws missing segments only from complete subset and empty snapshots", a
   await seed();
   expect((await poll(document(MEMBERS.slice(0, 1)))).error).toBeUndefined();
   expect(await rows()).toHaveLength(1);
-  expect((await poll(document([]))).error).toBeUndefined();
+  // A drop to nothing has to be said for ten minutes, in three polls.
+  for (const minutes of [5, 10, 15]) {
+    expect(await rows()).toHaveLength(1);
+    const at = new Date(Date.parse(LATER) + minutes * 60_000).toISOString();
+    const { error } = await poll(document([]), feed, at);
+    if (minutes < 15) expect(error).toMatch(/shrank from 1 to 0/);
+    else expect(error).toBeUndefined();
+  }
   expect(await rows()).toHaveLength(0);
 });
-it.each([
-  "counts",
-  "continuation",
-  "malformed",
-  "missing identity",
-  "duplicate conflict",
-  "fetch failure",
-  "byte cap",
-])("retains last-good bytes and success clock on %s failure", async (kind) => {
+it.each(["counts", "continuation", "malformed", "duplicate conflict", "fetch failure", "byte cap"])(
+  "retains last-good bytes and success clock on %s failure",
+  async (kind) => {
+    await seed();
+    const before = await rows();
+    const [status] =
+      await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
+    let xml = XML;
+    let src = feed;
+    let fetcher: typeof fetch | undefined;
+    if (kind === "counts") xml = XML.replace('numberMatched="14"', 'numberMatched="15"');
+    if (kind === "continuation")
+      xml = XML.replace(
+        'numberReturned="14"',
+        'numberReturned="14" next="https://example.test/next"',
+      );
+    if (kind === "malformed") xml = XML.slice(0, -20);
+    if (kind === "duplicate conflict")
+      xml = document([...MEMBERS, MEMBERS[0]!.replace("Im Alten Felde", "Different road")]);
+    if (kind === "fetch failure")
+      fetcher = (async () => new Response("", { status: 503 })) as typeof fetch;
+    if (kind === "byte cap")
+      src = { ...feed, acquisitionLimits: { requests: 1, bytes: 16, deadlineSec: 10 } };
+    expect((await poll(xml, src, LATER, fetcher ?? serve(xml))).error).toBeDefined();
+    expect(await rows()).toEqual(before);
+    const [after] =
+      await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
+    expect(after?.last_success_at).toEqual(status?.last_success_at);
+  },
+);
+it("keeps every segment beside one that does not say which it is", async () => {
   await seed();
-  const before = await rows();
+  const before = (await rows()).map((r) => r.id);
+  const nameless = XML.replace("<ms:segment_id>5855075</ms:segment_id>", "");
+  const { error } = await poll(nameless);
+  expect(error).toBeUndefined();
+  expect((await rows()).map((r) => r.id)).toEqual(before);
   const [status] =
-    await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
-  let xml = XML;
-  let src = feed;
-  let fetcher: typeof fetch | undefined;
-  if (kind === "counts") xml = XML.replace('numberMatched="14"', 'numberMatched="15"');
-  if (kind === "continuation")
-    xml = XML.replace(
-      'numberReturned="14"',
-      'numberReturned="14" next="https://example.test/next"',
-    );
-  if (kind === "malformed") xml = XML.slice(0, -20);
-  if (kind === "missing identity") xml = XML.replace("<ms:segment_id>5855075</ms:segment_id>", "");
-  if (kind === "duplicate conflict")
-    xml = document([...MEMBERS, MEMBERS[0]!.replace("Im Alten Felde", "Different road")]);
-  if (kind === "fetch failure")
-    fetcher = (async () => new Response("", { status: 503 })) as typeof fetch;
-  if (kind === "byte cap")
-    src = { ...feed, acquisitionLimits: { requests: 1, bytes: 16, deadlineSec: 10 } };
-  expect((await poll(xml, src, LATER, fetcher ?? serve(xml))).error).toBeDefined();
-  expect(await rows()).toEqual(before);
-  const [after] =
-    await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
-  expect(after?.last_success_at).toEqual(status?.last_success_at);
+    await db.sql`SELECT last_error FROM conditions.source_status WHERE source=${feed.id}`;
+  expect(status?.last_error).toMatch(/1 entry .* cannot be read; 1 stored situation/);
 });
 it("protects a known segment when a later source geometry cannot be placed", async () => {
   await seed();
@@ -122,7 +135,11 @@ it("protects a known segment when a later source geometry cannot be placed", asy
     '<gml:posList srsDimension="2">999 999 999 999</gml:posList>',
   );
   await poll(changed);
-  expect((await rows()).find((r) => r.id === before.id)).toEqual(before);
+  // It is listed all the same, so it stands for as long as any other after this answer.
+  const after = (await rows()).find((r) => r.id === before.id)!;
+  const until = (await rows()).find((r) => r.id !== before.id)!.expires_at;
+  expect(after).toMatchObject({ content_hash: before.content_hash, expires_at: until });
+  expect(until.getTime()).toBeGreaterThan(before.expires_at.getTime());
 });
 it("replays accepted304 bytes for expiry without retaining a rejected candidate validator", async () => {
   const roles = createRoleState();

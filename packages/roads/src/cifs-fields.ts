@@ -1,5 +1,6 @@
 import { toIsoTimestamp } from "@openconditions/core";
 import { getXmlAttribute, isXmlObject, parseXmlDocument } from "@openconditions/datex2";
+import { jsonOf } from "@openconditions/ingest-framework/importer";
 import { type InformationSource, Iso8601 } from "@openconditions/model";
 
 const XML_ARRAY_TAGS = new Set<string>([
@@ -205,12 +206,7 @@ export function extractRawIncidents(input: string | Buffer): {
     .trimStart();
 
   if (raw.startsWith("{")) {
-    let doc: unknown;
-    try {
-      doc = JSON.parse(raw);
-    } catch (error) {
-      throw new Error(`cifs: invalid JSON document (${(error as Error).message})`);
-    }
+    const doc = jsonOf(raw, "cifs: the document");
     if (!isPlainObject(doc)) {
       throw new Error("cifs: expected JSON object root");
     }
@@ -227,7 +223,6 @@ export function extractRawIncidents(input: string | Buffer): {
     const doc = parseXmlDocument(raw, {
       ignoreAttributes: false,
       removeNSPrefix: true,
-      validate: true,
       isArray: (name) => XML_ARRAY_TAGS.has(name),
     });
     const rootKeys = Object.keys(doc).filter((k) => k !== "?xml");

@@ -5,9 +5,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
@@ -41,14 +41,12 @@ const operator = (answer: Answer, idroId: string) =>
 const json = (doc: unknown) => [Buffer.from(JSON.stringify(doc))];
 
 function parse(payloads: FeedPayloads = dxpPayloads()): ParseOutput {
-  const out = chargingDomain.formats["tii-dxp"]!.parse(
-    catalogFeed(FEED),
-    payloads,
-    parseContext(FETCHED),
-  );
+  const out = chargingReaders["tii-dxp"]!.parse(catalogFeed(FEED), payloads, parseContext(FETCHED));
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return out;
 }
+
+const prefixes = (out: ParseOutput) => out.publication!.stated!.idPrefixes;
 
 const siteOf = (out: ParseOutput, id: string) => out.features.find((f) => f["id"] === SITE + id);
 const statusesOf = (out: ParseOutput, id: string) =>
@@ -166,7 +164,6 @@ describe("tii-dxp", () => {
   ])("the answer does not speak for an operator whose list %s", (_, change) => {
     const out = parse({ ...dxpPayloads(), main: changed("tii-dxp-static.json", change) });
     expect(out.features).toHaveLength(4);
-    const prefixes = (o: ParseOutput) => o.publication!.stated!.idPrefixes;
     const esb = [`${SITE}IE*ESB*`, `oc:offer:${FEED}:IE*ESB*`];
     expect(prefixes(out)).not.toEqual(expect.arrayContaining(esb));
     // An operator's prefix is its OCPI party, not its id in the envelope.
@@ -184,20 +181,23 @@ describe("tii-dxp", () => {
         main: changed("tii-dxp-static.json", (answer) => {
           change(operator(answer, "IE-ESB").locations![1] as unknown as Record<string, unknown>);
         }),
-      }).publication!.stated!;
+      });
     const esb = `${SITE}IE*ESB*`;
     const named = unreadable((location) => {
       delete location["coordinates"];
     });
-    expect(named.unread).toEqual([`${esb}3c502a3a-6802-11e9-b724-42010a840003`]);
-    expect(named.idPrefixes).toContain(esb);
+    expect(named.unread).toMatchObject({
+      ids: [`${esb}3c502a3a-6802-11e9-b724-42010a840003`],
+      unnamed: 0,
+    });
+    expect(prefixes(named)).toContain(esb);
     // Without its id, it may be any of the operator's.
     const unnamed = unreadable((location) => {
       delete location["id"];
     });
-    expect(unnamed.unread).toEqual([]);
-    expect(unnamed.idPrefixes).not.toContain(esb);
-    expect(unnamed.idPrefixes).toContain(`${SITE}IE*EPO*`);
+    expect(unnamed.unread).toBeUndefined();
+    expect(prefixes(unnamed)).not.toContain(esb);
+    expect(prefixes(unnamed)).toContain(`${SITE}IE*EPO*`);
   });
 
   test.each([

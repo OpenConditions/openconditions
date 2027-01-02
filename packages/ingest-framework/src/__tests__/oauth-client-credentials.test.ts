@@ -11,7 +11,7 @@ const auth = {
   clientId: "client_id",
   clientSecret: "client_secret",
 } as const;
-const env = { XX_TEST_EVENTS_CLIENT_ID: "id", XX_TEST_EVENTS_CLIENT_SECRET: "secret" };
+const credentials = { "xx-test-events.client_id": "id", "xx-test-events.client_secret": "secret" };
 const feed = catalogFeed({ auth });
 const urls = Array.from({ length: 6 }, (_, i) => `https://api.test/${i}`);
 
@@ -33,7 +33,7 @@ describe("OAuth client credentials", () => {
   it("shares each acquisition and refreshes 30 seconds before expiry", async () => {
     let now = 0;
     const api = provider((n) => Response.json({ access_token: `t${n}`, expires_in: 60 }));
-    const get = makeAuthorizedFetch(feed, api.fetch, env, () => now);
+    const get = makeAuthorizedFetch(feed, api.fetch, credentials, () => now);
     const signal = new AbortController().signal;
     const pair = () => Promise.all(urls.slice(0, 2).map((url) => get(url, { signal })));
     await pair();
@@ -53,8 +53,8 @@ describe("OAuth client credentials", () => {
     const signal = new AbortController().signal;
     const request = (id: string, scope: string) =>
       makeAuthorizedFetch(catalogFeed({ auth: { ...auth, scope } }), api.fetch, {
-        ...env,
-        XX_TEST_EVENTS_CLIENT_ID: id,
+        ...credentials,
+        "xx-test-events.client_id": id,
       })(urls[0]!, { signal });
     await Promise.all([request("a", "sites"), request("b", "sites"), request("a", "rates")]);
     expect(api.bearers.sort()).toEqual(["Bearer a.rates", "Bearer a.sites", "Bearer b.sites"]);
@@ -66,7 +66,7 @@ describe("OAuth client credentials", () => {
     const api = provider((n) =>
       n === 1 ? new Response(body.readable) : Response.json({ access_token: "live" }),
     );
-    const get = makeAuthorizedFetch(feed, api.fetch, env);
+    const get = makeAuthorizedFetch(feed, api.fetch, credentials);
     const short = new AbortController();
     const timeout = new DOMException("deadline", "TimeoutError");
     const first = get(urls[0]!, { signal: short.signal }).catch((error: unknown) => error);
@@ -90,12 +90,13 @@ describe("OAuth client credentials", () => {
     ["rejected", () => new Response("denied", { status: 401 })],
     ["unreadable", () => new Response("{")],
     ["missing", () => Response.json({})],
+    ["oversized", () => new Response(`${" ".repeat(1024 * 1024)}{"access_token":"padded"}`)],
     ["malformed", () => Response.json({ access_token: {} })],
     ["invalid header", () => Response.json({ access_token: "bad\nvalue" })],
     ["expired", () => Response.json({ access_token: "expired", expires_in: 0 })],
   ] as const)("clears the pending request after token failure (%s)", async (_, fail) => {
     const api = provider((n) => (n === 1 ? fail() : Response.json({ access_token: "fresh" })));
-    const get = makeAuthorizedFetch(feed, api.fetch, env);
+    const get = makeAuthorizedFetch(feed, api.fetch, credentials);
     const signal = new AbortController().signal;
     const results = await Promise.allSettled(urls.slice(0, 2).map((url) => get(url, { signal })));
     expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
@@ -123,7 +124,7 @@ describe("OAuth client credentials", () => {
         {},
         async () => [{ address: "93.184.216.34", family: 4 }],
       );
-      const get = makeAuthorizedFetch(feed, guarded, env);
+      const get = makeAuthorizedFetch(feed, guarded, credentials);
       const signal = new AbortController().signal;
       const pair = Promise.allSettled(urls.slice(0, 2).map((url) => get(url, { signal })));
       await vi.advanceTimersByTimeAsync(100);
@@ -166,7 +167,7 @@ describe("OAuth client credentials", () => {
             if (data.length === 1) throw drop;
             return new Response("ok");
           },
-          { env, state },
+          { credentials, state },
         );
       const first = expect(poll()).rejects.toBe(drop);
       await vi.advanceTimersByTimeAsync(10);
@@ -190,7 +191,7 @@ describe("OAuth client credentials", () => {
     const denied = new Response("busy", { status: 503 });
     const api = provider((n) => (n === 1 ? denied : Response.json({ access_token: "ok" })));
     const result = await fetchEndpoint(src, "main", api.fetch, {
-      env,
+      credentials,
       state: createFetchState(),
       signal: new AbortController().signal,
     });

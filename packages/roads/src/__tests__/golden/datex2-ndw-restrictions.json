@@ -20,9 +20,8 @@
       "geometryOrigin": "source",
       "fuzziness": "exact",
       "direction": {
-        "value": "unknown",
-        "basis": "bearing",
-        "bearingDeg": 0
+        "value": "positive",
+        "basis": "alert_c"
       },
       "tmc": {
         "country": "8",
@@ -53,7 +52,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "NDW08_2e188db4-9bff-492d-bf28-90e17bffac8c_SIT",
-      "recordVersion": "1",
+      "recordVersion": "NDW08_2e188db4-9bff-492d-bf28-90e17bffac8c/1",
       "sourceUpdatedAt": "2026-09-09T11:29:00.000261484Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -105,7 +104,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "91dc654894be2be429ad51ef738ffd42c9887b18f6df38bc98aa93ba70b3c508"
+    "contentHash": "c3024f0eadcbf6e78608a99d34e7cc88bbb7a608d6bd75148793160cdb54c485"
   },
   {
     "id": "oc:situation:nl-ndw-events:RWS01_SM1080891_D2_WWA",
@@ -133,6 +132,10 @@
       "extent": "linear",
       "geometryOrigin": "source",
       "fuzziness": "exact",
+      "direction": {
+        "value": "positive",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "8",
         "table": 6,
@@ -171,7 +174,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "RWS01_SM1080891_D2_WWA",
-      "recordVersion": "133",
+      "recordVersion": "RWS01_M1080891_NARROW_LANES_D2_WWA/133",
       "sourceUpdatedAt": "2026-09-09T15:00:38Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -329,7 +332,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "3932093b37b14d1fd49c630150f1012291322d32793bce15632e95de201d3f4b"
+    "contentHash": "79872e3cf83147ebf3ff474fa061f0b14810e30bb6d8e51f44d58e50754f6632"
   },
   {
     "id": "oc:situation:nl-ndw-events:NLRWS_0005382945",
@@ -389,6 +392,10 @@
       "extent": "linear",
       "geometryOrigin": "source",
       "fuzziness": "exact",
+      "direction": {
+        "value": "positive",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "8",
         "table": 6,
@@ -411,7 +418,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "NLRWS_0005382945",
-      "recordVersion": "536",
+      "recordVersion": "NLRWS_0005382945_1/536",
       "sourceUpdatedAt": "2026-09-12T04:35:25.588336Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -490,6 +497,10 @@
             "lorry"
           ]
         },
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
+        },
         "compliance": "unknown",
         "normalization": "complete",
         "actionStatus": "implemented",
@@ -551,7 +562,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "0f90b7cda28cbf388cf992c3f4956bbdb9a5bade5d5b1eb6b33f81a41a4931ca"
+    "contentHash": "3c385dd28478ef81144bdbe331a7a537f00936db5c091ca0c93462277552c095"
   },
   {
     "id": "oc:situation:nl-ndw-events:NLRWS_0005406494",
@@ -619,6 +630,10 @@
       "extent": "linear",
       "geometryOrigin": "source",
       "fuzziness": "exact",
+      "direction": {
+        "value": "negative",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "8",
         "table": 6,
@@ -641,7 +656,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "NLRWS_0005406494",
-      "recordVersion": "190",
+      "recordVersion": "NLRWS_0005406494_1/190",
       "sourceUpdatedAt": "2026-09-12T04:35:22.300621Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -720,6 +735,10 @@
             "lorry"
           ]
         },
+        "direction": {
+          "value": "negative",
+          "basis": "alert_c"
+        },
         "compliance": "unknown",
         "normalization": "complete",
         "actionStatus": "implemented",
@@ -781,6 +800,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "997e98046bbe5425203f2bfde0424f24e206e2c8f13923d866cc431cd2567f38"
+    "contentHash": "0a5a04414806ec17807f4a72d054b8a4de5f8add9700c8836cd229d6c63676b2"
   }
 ]

@@ -1,6 +1,21 @@
-import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
-import { formatOf } from "../domains.js";
-import type { IngestRole, SourceScope } from "../ingest-role.js";
+import type { FeedBlock, IngestRole } from "@openconditions/core/server";
+import {
+  type Catalog,
+  type CatalogFeed,
+  type PolicyHold,
+  type PolicyReason,
+  type PolicyTransition,
+  policyRights,
+  type StandingPolicy,
+  sameHold,
+  transitionPolicy,
+  withholdsFromPublic,
+} from "@openconditions/ingest-framework";
+import { feedAccounts } from "../credentials/requirements.js";
+import type { CredentialGap } from "../credentials/source.js";
+import { slotOf } from "../domains.js";
+import { catalogueSources } from "../sources.js";
+import { executionDigest, scheduleKey } from "./execution.js";
 import { type PermittedFeed, permitAcquisition } from "./permit.js";
 import {
   type ReviewChange,
@@ -10,60 +25,107 @@ import {
   shownDescription,
 } from "./review.js";
 import type { Selection } from "./selection.js";
+import {
+  type Approval,
+  generationAfter,
+  NEVER_APPROVED,
+  policiesOf,
+  type StoredState,
+} from "./stored.js";
 
-/** What the database holds of one source's approval; see the `source_approval` table. */
-export interface Approval {
-  epoch: number;
-  /** The accepted fingerprint; null once the approval ended. */
-  review: string | null;
-  /** The description last accepted, as shown. */
-  reviewed: ReviewDescription;
-  delegated: boolean;
-}
+/** Ends the review of a held feed: its evidence covers the material already retained. */
+const RETAINED = "+retained";
 
-/** What the operator's configuration offers for a source the catalogue holds. */
+/** What a decision offers for a source the catalogue holds. */
 export interface OfferedReview {
   fingerprint: string;
   review?: string;
+  /** It says that its evidence covers retained material. */
+  retained?: boolean;
 }
+
+/** What the source's policy asks of its review; see `transitionPolicy`. */
+export interface ReviewDemand {
+  /** Outstanding reviews are spent, whether or not the feed was being collected. */
+  advances: boolean;
+  /** The definition asks for a use that is withheld from retained material. */
+  held: boolean;
+}
+
+const NO_DEMAND: ReviewDemand = { advances: false, held: false };
 
 /**
  * The approval that follows `prior` under what is configured now: the one rule
- * the start applies and a preview foretells. An approval that stood and is not
+ * a commit applies and a preview foretells. An approval that stood and is not
  * offered again unchanged (the feed was removed, disabled, deselected, revoked
- * or changed) ends and advances the epoch, once. The offered review then has
- * to name the current content under the current epoch.
+ * or changed), or whose source lost a use, ends and advances the epoch, once.
+ * The offered review then has
+ * to name the current content under the current epoch. While a use is held only
+ * a review that covers the retained material approves the feed, and it restores
+ * the use in the same step.
  */
 export function nextApproval(
   prior: Pick<Approval, "epoch" | "review"> | undefined,
   offered: OfferedReview | undefined,
-): { epoch: number; review: string | null } {
+  demand: ReviewDemand = NO_DEMAND,
+): { epoch: number; review: string | null; restores?: true } {
   let epoch = prior?.epoch ?? 0;
   const accepted = () =>
-    offered !== undefined && offered.review === reviewOf(epoch, offered.fingerprint);
+    offered !== undefined &&
+    offered.review === reviewOf(epoch, offered.fingerprint) &&
+    (!demand.held || offered.retained === true);
   const held = prior?.review ?? null;
-  if (held !== null && !(held === offered?.fingerprint && accepted())) epoch += 1;
-  return { epoch, review: accepted() ? (offered as OfferedReview).fingerprint : null };
+  if (demand.advances || (held !== null && !(held === offered?.fingerprint && accepted()))) {
+    epoch += 1;
+  }
+  if (!accepted()) return { epoch, review: null };
+  const { fingerprint } = offered as OfferedReview;
+  return { epoch, review: fingerprint, ...(demand.held ? { restores: true } : {}) };
 }
 
 /**
- * The review that will approve a source at the next start: the one configured
- * now where it stands, else under the epoch that start advances to.
+ * The review that approves a source with the next decision: the one that stands
+ * now where it does, else under the epoch that decision advances to. It ends in
+ * `+retained` while a use is held.
  */
 export function requiredReview(
   prior: Pick<Approval, "epoch" | "review"> | undefined,
   fingerprint: string,
+  demand: ReviewDemand = NO_DEMAND,
 ): string {
-  const epoch = prior?.epoch ?? 0;
-  const standing = reviewOf(epoch, fingerprint);
-  return nextApproval(prior, { fingerprint, review: standing }).review === null
-    ? reviewOf(epoch + 1, fingerprint)
-    : standing;
+  const standing = reviewOf(prior?.epoch ?? 0, fingerprint);
+  const { epoch } = nextApproval(
+    prior,
+    { fingerprint, review: standing, retained: demand.held },
+    demand,
+  );
+  return `${reviewOf(epoch, fingerprint)}${demand.held ? RETAINED : ""}`;
+}
+
+/** The policies `next` leaves in force, those of sources the catalogue no longer names included. */
+export const standingPolicies = (
+  stored: StoredState,
+  next: NextState,
+): Map<string, StandingPolicy> =>
+  new Map([...stored.policies, ...next.policies].map(([id, { policy }]) => [id, policy] as const));
+
+/** The state one decision leaves behind. */
+export interface NextState {
+  approvals: Map<string, Approval>;
+  /** The policy of every source the catalogue describes; a source it no longer names keeps its own. */
+  policies: Map<string, PolicyTransition>;
+  /** The transition without the one restoration, for review and the restriction-only commit. */
+  restoring?: { id: string; restricted: PolicyTransition; review: string };
 }
 
 /**
  * How a feed stands with this instance:
  * - `approved`: its publisher may be contacted;
+ * - `paused`: approved, and its operator paused it;
+ * - `withdrawn`: approved, and the publisher took the importer back that reads it;
+ * - `recovering`: approved, and the instance was restored and is still held;
+ * - `unused`: approved, and what is selected of it serves nothing it is collected for;
+ * - `received`: approved, and read from a peer instead;
  * - `review_required`: selected, and its review is missing, outdated or spent;
  * - `not_selected`: the catalogue holds it and the operator did not ask for it;
  * - `disabled`: the catalogue keeps it switched off;
@@ -71,20 +133,38 @@ export function requiredReview(
  * - `unknown`: selected, and in no layer of the catalogue.
  */
 export type FeedState =
-  "approved" | "review_required" | "not_selected" | "disabled" | "unavailable" | "unknown";
+  | "approved"
+  | FeedBlock
+  | "review_required"
+  | "not_selected"
+  | "disabled"
+  | "unavailable"
+  | "unknown";
 
-interface FeedDecision {
+export interface FeedDecision {
   id: string;
   state: FeedState;
   /** Whether the operator's selection names it. */
   requested: boolean;
-  /** Whether the worker list names it. */
+  /** Whether the heavy process polls it. */
   delegated: boolean;
-  /** The entry that approves it at the next start; absent where nothing can. */
+  /** The review that approves it; absent where none can, or while a use is held. */
   required?: string;
+  /** Uses withheld from what is retained, though the definition grants them now. */
+  held?: HeldUse;
   description?: ReviewDescription;
   /** What changed since the last accepted review; absent where none was. */
   changes?: ReviewChange[];
+}
+
+/**
+ * Uses the policy withholds and the definition would grant. Only a change
+ * that says so of this one feed (`retained`) restores them.
+ */
+export interface HeldUse extends PolicyHold {
+  reason: PolicyReason;
+  /** When the current restriction took effect, where it is already stored. */
+  since?: string;
 }
 
 /** What one process may ask of publishers, and who answers for the rest. */
@@ -94,6 +174,8 @@ export interface AcquisitionPlan {
   catalog: Catalog;
   /** The bulk feeds this process polls. */
   bulk: PermittedFeed[];
+  /** The approved feeds of this process that stand still. */
+  blocked: ReadonlyMap<string, FeedBlock>;
   /** The on-demand feeds the primary's API may read through. */
   onDemand: PermittedFeed[];
   /** The approved bulk feeds another process polls. */
@@ -102,65 +184,166 @@ export interface AcquisitionPlan {
   baseline: PermittedFeed[];
   /** The sources whose sensors the optional speed limit lookup may name; empty while it is off. */
   maxspeedSources: string[];
-  /** The sources whose unfinished work this process settles. */
-  scope: SourceScope;
   decisions: ReadonlyMap<string, FeedDecision>;
   /** Every stored approval as it stands under this configuration. */
   approvals: ReadonlyMap<string, Approval>;
-  /** Equal for two processes with the same authority, whatever else differs. */
-  authority: string;
+  /** What each source's data may be used for, retired ones included. */
+  policies: ReadonlyMap<string, StandingPolicy>;
+  /** Why feeds, by id, have no credentials to go by here: nothing is asked for them. */
+  unprovided: ReadonlyMap<string, CredentialGap>;
 }
 
-/** The approvals under `selection`, from the stored ones; a source never approved gets no entry. */
-export function nextApprovals(
-  selection: Selection,
-  stored: ReadonlyMap<string, Approval>,
-): Map<string, Approval> {
-  const next = new Map<string, Approval>();
-  const ids = new Set([...stored.keys(), ...selection.requested.keys()]);
+/**
+ * The approvals and policies under `selection`, from the stored ones: one
+ * decision, since a source that loses a use loses its approval with it, and a
+ * use is restored only by the review that approves its source again. A source
+ * never approved and never denied gets no approval entry.
+ */
+export function nextState(selection: Selection, stored: StoredState): NextState {
+  const approvals = new Map<string, Approval>();
+  const policies = new Map<string, PolicyTransition>();
+  const next: NextState = { approvals, policies };
+  const steps = policySteps(selection.catalog, stored);
+  const ids = new Set([...stored.approvals.keys(), ...steps.keys(), ...selection.requested.keys()]);
   for (const id of ids) {
-    const prior = stored.get(id);
+    const prior = stored.approvals.get(id);
     const candidate = selection.reviewable.get(id);
     const requested = selection.requested.get(id);
-    const { epoch, review } = nextApproval(
+    const step = steps.get(id);
+    const { epoch, review, restores } = nextApproval(
       prior,
-      candidate && requested
-        ? {
-            fingerprint: candidate.fingerprint,
-            ...(requested.review !== undefined ? { review: requested.review } : {}),
-          }
-        : undefined,
+      candidate && requested ? { fingerprint: candidate.fingerprint, ...requested } : undefined,
+      step && demandOf(step),
     );
+    if (step && restores && review !== null) {
+      if (next.restoring) throw new Error("only one feed may be restored");
+      next.restoring = { id, restricted: step, review: `${reviewOf(epoch, review)}${RETAINED}` };
+      policies.set(id, step.restored());
+    } else if (step) policies.set(id, step);
+    const before = prior ?? NEVER_APPROVED;
     if (review !== null && candidate) {
-      next.set(id, {
+      const work = {
+        delegated: selection.workerFeeds.has(id),
+        execution: executionDigest(candidate.feed),
+        blocked: selection.blocked.get(id) ?? null,
+        accounts: feedAccounts(candidate.feed),
+      };
+      approvals.set(id, {
         epoch,
         review,
         reviewed: shownDescription(candidate.description),
-        delegated: selection.workerFeeds.has(id),
+        ...work,
+        generation: generationAfter(before, work),
+        schedule: scheduleKey(candidate.feed),
       });
-    } else if (prior) next.set(id, { ...prior, epoch, review: null, delegated: false });
+    } else if (prior || epoch > 0) {
+      approvals.set(id, { ...before, epoch, review: null, delegated: false, blocked: null });
+    }
   }
   return next;
+}
+
+/** The approvals of `next` that `stored` does not hold as they are. */
+export const movedApprovals = (stored: StoredState, next: NextState): [string, Approval][] =>
+  [...next.approvals].filter(([id, approval]) => {
+    const prior = stored.approvals.get(id);
+    return (
+      prior?.epoch !== approval.epoch ||
+      prior.review !== approval.review ||
+      prior.delegated !== approval.delegated ||
+      prior.generation !== approval.generation ||
+      prior.schedule !== approval.schedule ||
+      prior.blocked !== approval.blocked
+    );
+  });
+
+/** The sources whose policy or hold `next` moves, new ones left out. */
+export const movedPolicies = (stored: StoredState, next: NextState): [string, PolicyTransition][] =>
+  [...next.policies].filter(
+    ([id, { changed, policy }]) =>
+      stored.policies.has(id) &&
+      (changed || !sameHold(policy.hold, stored.policies.get(id)?.policy.hold)),
+  );
+
+/** What a source's definition makes of its policy, and what it would be with the held uses restored. */
+export type PolicyStep = PolicyTransition & { restored: () => PolicyTransition };
+
+/** The policy step of every source the catalogue names, over the stored state. */
+export function policySteps(catalog: Catalog, stored: StoredState): Map<string, PolicyStep> {
+  return new Map(
+    catalogueSources(catalog).map(({ id, declarations }) => {
+      const event = {
+        standing: stored.policies.get(id)?.policy,
+        declared: declarations ?? [],
+        history: stored.approvals.has(id) || stored.material.has(id),
+      };
+      const restored = () => transitionPolicy({ ...event, restore: true });
+      return [id, { ...transitionPolicy(event), restored }];
+    }),
+  );
+}
+
+/**
+ * An emergency denial uses no catalogue. Compare it with the installed definitions
+ * before offering any review, without changing the grants in force.
+ */
+export function currentPolicies(
+  catalog: Catalog,
+  stored: StoredState,
+): Map<string, StandingPolicy> {
+  const policies = policiesOf(stored);
+  for (const [id, { policy }] of policySteps(catalog, stored)) {
+    const standing = policies.get(id);
+    if (standing && policy.hold) policies.set(id, { ...standing, hold: policy.hold });
+  }
+  return policies;
+}
+
+/** What a policy change asks of the review of its source. */
+export const demandOf = ({ advances, policy }: PolicyTransition): ReviewDemand => ({
+  advances,
+  held: policy.hold !== null,
+});
+
+/** A feed's approval as an operator is shown it: what is asked, what changed, and how to grant it. */
+function reviewStanding(
+  { description, fingerprint }: { description: ReviewDescription; fingerprint: string },
+  approval: Pick<Approval, "epoch" | "review" | "reviewed"> | undefined,
+  policy: StandingPolicy | undefined,
+  demand: ReviewDemand = { advances: false, held: policy?.hold != null },
+): Pick<FeedDecision, "required" | "held" | "changes"> & { description: ReviewDescription } {
+  const shown = shownDescription(description);
+  const approved = approval?.review === fingerprint && !demand.advances && !demand.held;
+  const accepted = approval && Object.keys(approval.reviewed).length > 0;
+  return {
+    ...(policy?.hold
+      ? { held: { ...policy.hold, reason: policy.reason } }
+      : { required: requiredReview(approval, fingerprint, demand) }),
+    description: shown,
+    ...(accepted && !approved ? { changes: reviewChanges(approval.reviewed, shown) } : {}),
+  };
 }
 
 function decisionsOf(
   selection: Selection,
   approvals: ReadonlyMap<string, Approval>,
+  policies: ReadonlyMap<string, StandingPolicy>,
 ): Map<string, FeedDecision> {
-  const { catalog, requested, workerFeeds, reviewable } = selection;
+  const { catalog, requested, workerFeeds, reviewable, blocked } = selection;
   const decisions = new Map<string, FeedDecision>();
-  for (const [id, { description, fingerprint }] of reviewable) {
+  for (const [id, candidate] of reviewable) {
     const approval = approvals.get(id);
     const approved = approval !== undefined && approval.review !== null;
-    const shown = shownDescription(description);
     decisions.set(id, {
       id,
-      state: approved ? "approved" : requested.has(id) ? "review_required" : "not_selected",
+      state: approved
+        ? (blocked.get(id) ?? "approved")
+        : requested.has(id)
+          ? "review_required"
+          : "not_selected",
       requested: requested.has(id),
       delegated: workerFeeds.has(id),
-      required: `${id}@${requiredReview(approval, fingerprint)}`,
-      description: shown,
-      ...(approval && !approved ? { changes: reviewChanges(approval.reviewed, shown) } : {}),
+      ...reviewStanding(candidate, approval, policies.get(id)),
     });
   }
   const other = (id: string, state: FeedState) => {
@@ -178,48 +361,49 @@ function decisionsOf(
   return decisions;
 }
 
+/** A feed with the rights its data has here, so what a poll records states those. */
+function underPolicy(feed: CatalogFeed, policy: StandingPolicy | undefined): CatalogFeed {
+  if (policy === undefined) return feed;
+  return {
+    ...feed,
+    rights: policyRights(policy),
+    permissions: policy.permissions,
+    restricted: withholdsFromPublic(policy),
+  };
+}
+
 /**
- * The plan of one process from its configuration and the approvals as they
- * stand. Pure: nothing is contacted, stored or logged.
+ * The plan of one process from its configuration and the approvals and
+ * policies as they stand. Pure: nothing is contacted, stored or logged.
  */
 export function planAcquisition(
   selection: Selection,
   approvals: ReadonlyMap<string, Approval>,
+  policies: ReadonlyMap<string, StandingPolicy>,
 ): AcquisitionPlan {
   const { role, catalog, workerFeeds } = selection;
-  const decisions = decisionsOf(selection, approvals);
+  const decisions = decisionsOf(selection, approvals, policies);
   const permitted = [...selection.reviewable.values()].flatMap(({ feed }) =>
-    decisions.get(feed.id)?.state === "approved" ? [permitAcquisition(feed)] : [],
+    decisions.get(feed.id)?.state === "approved"
+      ? [permitAcquisition(underPolicy(feed, policies.get(feed.id)))]
+      : [],
   );
   const bulk = permitted.filter((feed) => feed.accessMode !== "on_demand");
   const delegated = bulk.filter((feed) => workerFeeds.has(feed.id));
   const primary = role === "primary";
   const ids = (feeds: readonly CatalogFeed[]) => feeds.map((feed) => feed.id).sort();
-  const delegatedIds = ids(delegated);
   return {
     role,
     catalog,
+    blocked: selection.blocked,
     bulk: primary ? bulk.filter((feed) => !workerFeeds.has(feed.id)) : delegated,
     onDemand: primary ? permitted.filter((feed) => feed.accessMode === "on_demand") : [],
     delegated,
-    baseline: primary ? bulk.filter((feed) => (formatOf(feed).alsoRequests ?? []).length > 0) : [],
-    maxspeedSources: primary && selection.networkJobs.osmMaxspeed ? ids(bulk) : [],
-    // A delegated feed's leftovers are the worker's. Everything else, a feed
-    // no process polls any longer included, is the primary's to settle.
-    scope: primary ? { except: delegatedIds } : { only: delegatedIds },
+    baseline: primary ? bulk.filter((feed) => (slotOf(feed).alsoRequests ?? []).length > 0) : [],
+    maxspeedSources: primary && selection.osmMaxspeed ? ids(bulk) : [],
     decisions,
     approvals,
-    authority: JSON.stringify({
-      role,
-      permitted: ids(permitted),
-      delegated: delegatedIds,
-      workerFeeds: [...workerFeeds].sort(),
-      requested: [...selection.requested.keys()].sort(),
-      approvals: [...approvals]
-        .filter(([id]) => primary || workerFeeds.has(id))
-        .map(([id, { epoch, review }]) => [id, epoch, review])
-        .sort(([a], [b]) => ((a as string) < (b as string) ? -1 : 1)),
-      networkJobs: primary ? selection.networkJobs : null,
-    }),
+    policies,
+    unprovided: selection.unprovided,
   };
 }

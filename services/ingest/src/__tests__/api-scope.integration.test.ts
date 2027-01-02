@@ -1,7 +1,11 @@
-import type { Catalog } from "@openconditions/ingest-framework";
-import { RESOLVER_VERSION } from "@openconditions/roads";
+import { type Catalog, effectiveRights } from "@openconditions/ingest-framework";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
 import { syncSources } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -10,7 +14,13 @@ import { operatorTokenFromEnv, registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
-import { facilitiesRegistry, STATION, TWIN, writeFacilities } from "./helpers/facilities.js";
+import {
+  facilitiesRegistry,
+  NOW as READ_AT,
+  STATION,
+  TWIN,
+  writeFacilities,
+} from "./helpers/facilities.js";
 import { bindSituation, situationDraft, writeSituations } from "./helpers/situations.js";
 
 /**
@@ -109,6 +119,8 @@ const source = (id: string, restricted: boolean) => ({
   operator: id,
   license: "CC0-1.0",
   attribution: id,
+  // Withheld for its share-alike terms, which leave the operator's own use alone.
+  rights: { ...effectiveRights("CC0-1.0"), shareAlike: restricted },
   restricted,
   cadenceSec: 60,
   freshnessWindowSec: 3600,
@@ -127,7 +139,7 @@ beforeAll(async () => {
     source(SEG_STORED_RESTRICTED, true),
   ]);
   await writeFacilities(sql);
-  await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+  await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
 
   await writeSituations(sql, PUBLIC_SOURCE, [licensed(PUBLIC_SOURCE, "open", "DL-DE-BY-2.0")]);
   await writeSituations(sql, RESTRICTED_SOURCE, [
@@ -147,8 +159,8 @@ beforeAll(async () => {
       'motorway', 'A57', 7000, 5, 100, ${NOW})`;
   for (const feed of [SEG_PUBLIC, SEG_RESTRICTED, SEG_STORED_RESTRICTED]) {
     await sql`INSERT INTO conditions.source_status
-      (source,last_success_at,last_network_success_at,freshness_deadline,freshness_window_sec,updated_at)
-      VALUES (${feed},${NOW},${NOW},'2030-01-01T00:00:00Z',3600,${NOW})`;
+      (source,last_success_at,last_network_success_at,freshness_deadline,updated_at)
+      VALUES (${feed},${NOW},${NOW},'2030-01-01T00:00:00Z',${NOW})`;
     await writeSituations(sql, feed, [closure(feed, "c1")]);
     await bindSituation(sql, situationId(feed, "c1"), {
       status: "exact",
@@ -184,7 +196,8 @@ async function withApp<T>(
 ): Promise<T> {
   const app = Fastify();
   registerScope(app, token);
-  registerApiRoutes(app, sql, { registry: facilitiesRegistry });
+  // While the facilities' sources were last polled: an hour later nothing of theirs is current.
+  registerApiRoutes(app, sql, { registry: facilitiesRegistry, now: () => new Date(READ_AT) });
   registerPublishRoutes(app, sql, new FeedStatusStore(), CATALOG);
   await app.ready();
   try {
@@ -370,7 +383,7 @@ describe("the request scope", () => {
         expect(operator.headers["cache-control"], url).toBe("private, no-store");
         expect(operator.headers["vary"], url).toMatch(/\bAuthorization\b/);
         const anonymous = await get(url);
-        expect(anonymous.headers["cache-control"], url).toMatch(/^public, max-age=\d+$/);
+        expect(anonymous.headers["cache-control"], url).toBe("public, no-cache");
         expect(anonymous.headers["vary"], url).toMatch(/\bAuthorization\b/);
       }
       const rejected = await get(SITUATIONS, { authorization: "Bearer nope" });

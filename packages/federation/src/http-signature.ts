@@ -15,10 +15,11 @@
  * never verifies as the answer to another (a different cursor or filter).
  *
  * The replay policy here is TRANSPORT protection, independent of any event
- * TTL: short created/expires windows, bounded clock skew, and a mandatory
- * per-peer single-use nonce.
+ * TTL: a lifetime no signer can stretch, bounded clock skew, and a mandatory
+ * single-use nonce remembered for as long as its signature could be accepted.
  */
 import { httpbis } from "http-message-signatures";
+import type postgres from "postgres";
 import {
   type InnerList,
   isInnerList,
@@ -32,14 +33,11 @@ export const FEDERATION_TAG = "openconditions-federation";
 /** Response header naming why a federated message was rejected (sent with the 401). */
 export const FEDERATION_REASON_HEADER = "Federation-Reason";
 
-/** Default signature lifetime: `expires` = `created` + this window, in seconds. */
+/** The longest a signature may state to be good for, and what the signer states: `expires` is at most `created` + this, in seconds. */
 export const EXPIRES_WINDOW_SEC = 60;
 
 /** Tolerated clock skew between peers when checking created/expires, in seconds. */
 export const CLOCK_SKEW_SEC = 30;
-
-/** Nonce replay-cache TTL: the expiry window plus the skew tolerance, in seconds. */
-export const NONCE_TTL_SEC = EXPIRES_WINDOW_SEC + CLOCK_SKEW_SEC;
 
 /** Why {@link verifyMessage} rejected a message; doubles as the Federation-Reason value. */
 export type FederationFailureReason =
@@ -58,93 +56,57 @@ export function federationFailureHeaders(reason: FederationFailureReason): Recor
   return { [FEDERATION_REASON_HEADER]: reason };
 }
 
-/** Per-peer single-use nonce cache guarding against replayed signatures. */
+/** Where the signatures taken are remembered, so that none is taken twice. */
 export interface NonceStore {
-  /** Whether `nonce` was already used by `peerId` within the TTL. */
-  seen(peerId: string, nonce: string): Promise<boolean>;
-  /** Records `nonce` for `peerId` for `ttlSec` seconds. */
-  remember(peerId: string, nonce: string, ttlSec: number): Promise<void>;
   /**
-   * Atomic check-and-insert: reserves `nonce` for `peerId`, returning true iff
-   * it was NOT already reserved (i.e. this caller won the nonce). The check and
-   * the insert MUST be a single indivisible operation — two concurrent
-   * reservations of the same nonce must yield exactly one true. A Redis-backed
-   * store implements this as `SET key val NX PX ttl`. Optional for backward
-   * compatibility; {@link verifyMessage} falls back to seen()+remember() (which
-   * is NOT atomic) when absent.
+   * Notes `nonce` of the key `keyId` until `until` (Unix seconds), the last
+   * instant its signature could still be accepted at. True only for the one
+   * caller that noted it first, whichever process it is in: the check and the
+   * note are one step.
    */
-  reserve?(peerId: string, nonce: string, ttlSec: number): Promise<boolean>;
+  reserve(keyId: string, nonce: string, until: number): Promise<boolean>;
 }
 
 /**
- * Atomically claims `nonce`, using the store's atomic {@link NonceStore.reserve}
- * when available and otherwise a best-effort (non-atomic) seen()+remember().
- */
-async function reserveNonce(
-  store: NonceStore,
-  peerId: string,
-  nonce: string,
-  ttlSec: number,
-): Promise<boolean> {
-  if (store.reserve) return store.reserve(peerId, nonce, ttlSec);
-  if (await store.seen(peerId, nonce)) return false;
-  await store.remember(peerId, nonce, ttlSec);
-  return true;
-}
-
-/**
- * Map-backed {@link NonceStore} for tests and single-instance deployments.
- * Entries expire lazily on lookup, plus a size-triggered sweep on write so an
- * idle key set cannot grow without bound. Multi-instance deployments need a
- * shared (Redis-backed) store instead — a later wiring concern.
+ * A {@link NonceStore} that lasts as long as its process. It is enough for
+ * answers, which are signed over the signature of the request they answer and so
+ * are an answer to nothing else, and for tests. What takes peers' requests
+ * keeps them in the database ({@link databaseNonceStore}).
  */
 export class InMemoryNonceStore implements NonceStore {
-  private readonly entries = new Map<string, number>();
+  readonly #until = new Map<string, number>();
 
-  constructor(private readonly sweepAt = 4096) {}
+  constructor(
+    readonly sweepAt = 4096,
+    readonly now = () => Date.now() / 1000,
+  ) {}
 
-  private static key(peerId: string, nonce: string): string {
-    return `${peerId}\u0000${nonce}`;
-  }
-
-  async seen(peerId: string, nonce: string): Promise<boolean> {
-    const key = InMemoryNonceStore.key(peerId, nonce);
-    const expiresAt = this.entries.get(key);
-    if (expiresAt === undefined) return false;
-    if (expiresAt <= Date.now()) {
-      this.entries.delete(key);
-      return false;
+  async reserve(keyId: string, nonce: string, until: number): Promise<boolean> {
+    const key = `${keyId}\u0000${nonce}`;
+    if (this.#until.has(key)) return false;
+    if (this.#until.size >= this.sweepAt) {
+      const now = this.now();
+      for (const [held, end] of this.#until) if (end < now) this.#until.delete(held);
     }
+    this.#until.set(key, until);
     return true;
   }
+}
 
-  async remember(peerId: string, nonce: string, ttlSec: number): Promise<void> {
-    this.sweep();
-    this.entries.set(InMemoryNonceStore.key(peerId, nonce), Date.now() + ttlSec * 1000);
-  }
+/** The {@link NonceStore} every process that takes peers' requests shares, and that a restart finds as it was. */
+export const databaseNonceStore = (sql: postgres.Sql): NonceStore => ({
+  async reserve(keyId, nonce, until) {
+    const noted = await sql`
+      INSERT INTO conditions.federation_nonce (key_id, nonce, expires_at)
+      VALUES (${keyId}, ${nonce}, to_timestamp(${until})) ON CONFLICT DO NOTHING`;
+    return noted.count === 1;
+  },
+});
 
-  /**
-   * Atomic within the single-threaded event loop: there is no `await` between
-   * reading the existing entry and writing the new one, so two concurrent
-   * reservations of the same nonce cannot both observe it absent.
-   */
-  async reserve(peerId: string, nonce: string, ttlSec: number): Promise<boolean> {
-    const key = InMemoryNonceStore.key(peerId, nonce);
-    const now = Date.now();
-    const expiresAt = this.entries.get(key);
-    if (expiresAt !== undefined && expiresAt > now) return false;
-    this.sweep();
-    this.entries.set(key, now + ttlSec * 1000);
-    return true;
-  }
-
-  private sweep(): void {
-    if (this.entries.size < this.sweepAt) return;
-    const now = Date.now();
-    for (const [key, expiresAt] of this.entries) {
-      if (expiresAt <= now) this.entries.delete(key);
-    }
-  }
+/** Forgets the signatures that no clock accepts any more. */
+export async function pruneNonces(sql: postgres.Sql, now: string): Promise<number> {
+  const gone = await sql`DELETE FROM conditions.federation_nonce WHERE expires_at < ${now}`;
+  return gone.count;
 }
 
 /** The request a response answers, as the requester sent it. */
@@ -494,7 +456,8 @@ function restrictToLabel(
 /**
  * Verifies a federated HTTP message: RFC 9421 Ed25519 signature over the
  * reconstructed base, Content-Digest against the RECEIVED body bytes,
- * created/expires within the window (±{@link CLOCK_SKEW_SEC}), a mandatory
+ * created/expires at most {@link EXPIRES_WINDOW_SEC} apart and the clock between
+ * them (±{@link CLOCK_SKEW_SEC}), a mandatory
  * unreplayed nonce, the federation tag, and a resolvable keyid. On failure the
  * caller responds 401 with {@link federationFailureHeaders}(reason).
  */
@@ -535,6 +498,8 @@ export async function verifyMessage(p: VerifyParams): Promise<VerifyResult> {
   if (input === undefined) return fail("tag-mismatch");
 
   if (input.created === undefined || input.expires === undefined) return fail("expired");
+  const lifetime = input.expires - input.created;
+  if (lifetime <= 0 || lifetime > EXPIRES_WINDOW_SEC) return fail("expired");
   if (input.created > now + CLOCK_SKEW_SEC) return fail("expired");
   if (input.expires < now - CLOCK_SKEW_SEC) return fail("expired");
 
@@ -548,8 +513,6 @@ export async function verifyMessage(p: VerifyParams): Promise<VerifyResult> {
 
   const publicKey = await p.resolvePublicKey(keyId);
   if (publicKey === null) return fail("unknown-key");
-
-  if (await p.nonceStore.seen(keyId, nonce)) return fail("replayed");
 
   // Bind verification to the single policy-checked label: restrict the message
   // to that label's signature so the library cannot verify a different one.
@@ -594,9 +557,9 @@ export async function verifyMessage(p: VerifyParams): Promise<VerifyResult> {
   }
   if (verified !== true) return fail("bad-signature");
 
-  // Atomically claim the nonce only AFTER the signature verifies, so invalid
-  // traffic cannot burn a nonce, while closing the check-then-insert race.
-  if (!(await reserveNonce(p.nonceStore, keyId, nonce, NONCE_TTL_SEC))) {
+  // Claimed only once the signature verifies, so invalid traffic cannot burn a nonce. Held
+  // well past the last second the signature is taken: a check that began in it may end later.
+  if (!(await p.nonceStore.reserve(keyId, nonce, input.expires + 2 * CLOCK_SKEW_SEC))) {
     return fail("replayed");
   }
   return { ok: true, keyId };

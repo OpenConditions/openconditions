@@ -119,7 +119,9 @@ try {
             ? id
             : c === "record"
               ? `s.record || jsonb_build_object('id', ${id})`
-              : `s.${quoted[i]}`,
+              : c === "position"
+                ? "s.position + n"
+                : `s.${quoted[i]}`,
         )
         .join(", ");
       await sql.unsafe(

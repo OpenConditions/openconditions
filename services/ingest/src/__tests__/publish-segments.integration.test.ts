@@ -3,11 +3,13 @@ import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify, { type FastifyInstance } from "fastify";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
+import { seedProfileGraph } from "./helpers/flow-series.js";
+import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -71,8 +73,8 @@ beforeAll(async () => {
       'primary', NULL, 1000, 5, 110, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_speed
-      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
+    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW})`;
 
   await syncSources(sql, [
     {
@@ -91,9 +93,16 @@ beforeAll(async () => {
   ]);
   await sql`
     INSERT INTO conditions.segment_speed
-      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
     VALUES (0, 1, ${RESTRICTED_SEGMENT_ID}, 30, 100, 0.3, 'queuing', 'measured', 'sensor',
-      ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW}, ${NOW})`;
+      ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW})`;
+  vi.stubEnv(
+    "SEGMENT_REGIONS",
+    JSON.stringify([{ id: "nl", bbox: [3, 50, 8, 54], tz: "Europe/Amsterdam" }]),
+  );
+  await seedProfileGraph(sql);
+  await sql`UPDATE conditions.road_graph_state SET profile_generation=generation`;
+  await speedsOfNow(sql);
 
   // A profiled segment with both daytime (07-19) and nighttime buckets --
   // proves `hourly` is assembled at the right dow*24+tod_hour indices and
@@ -121,6 +130,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await db?.close();
 }, 30_000);
 
@@ -142,7 +152,7 @@ describe("GET /segments.geojson", () => {
       const res = await app.inject({ method: "GET", url: `/segments.geojson?bbox=${BBOX}` });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("application/geo+json; charset=utf-8");
-      expect(res.headers["cache-control"]).toBe("public, max-age=60");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
 
       const body = res.json() as {
         type: string;
@@ -203,6 +213,44 @@ describe("GET /segments.geojson", () => {
     });
   }, 30_000);
 
+  it("keeps the jam of a box that holds more segments than an answer, and says that it was cut", async () => {
+    const box = "bbox=9.99,49.99,10.3,50.01";
+    const read = async (app: FastifyInstance) => {
+      const body = (
+        await app.inject({ method: "GET", url: `/segments.geojson?${box}` })
+      ).json() as {
+        features: { properties: Record<string, unknown> }[];
+        truncated?: boolean;
+      };
+      const [first] = body.features;
+      return [body.features.length, first?.properties["segment_id"], body.truncated];
+    };
+    const fill = (from: number, to: number) => sql`
+      INSERT INTO conditions.road_segment
+        (segment_id, way_id, dir, geom, highway, length_m, min_zoom, free_flow_kph, computed_at)
+      SELECT n || ':z', 1000000 + n, 'f', ST_SetSRID(ST_MakeLine(
+          ST_Point(10 + n / 100000.0, 50), ST_Point(10.00001 + n / 100000.0, 50)), 4326),
+        'primary', 1, 5, 50, ${NOW} FROM generate_series(${from}::int, ${to}::int) n`;
+    await fill(1, 20_000);
+    await sql`
+      INSERT INTO conditions.segment_speed
+        (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los,
+         confidence, source_tier, contributing, is_estimated, observed_at, permission_licenses)
+      VALUES (0, 1, '20000:z', 5, 50, 0.1, 'stationary', 'measured', 'sensor',
+        ARRAY['test-source'], false, ${NOW}, ARRAY['CC0-1.0'])`;
+    await speedsOfNow(sql);
+    try {
+      await withApp(undefined, async (app) => {
+        expect(await read(app)).toEqual([20_000, "20000:z", undefined]);
+        await fill(20_001, 20_001);
+        expect(await read(app)).toEqual([20_000, "20000:z", true]);
+      });
+    } finally {
+      await sql`DELETE FROM conditions.segment_speed WHERE segment_id LIKE '%:z'`;
+      await sql`DELETE FROM conditions.road_segment WHERE segment_id LIKE '%:z'`;
+    }
+  }, 30_000);
+
   it("rejects a request with no bbox", async () => {
     await withApp(undefined, async (app) => {
       const res = await app.inject({ method: "GET", url: "/segments.geojson" });
@@ -217,7 +265,7 @@ describe("GET /segments/speed.csv", () => {
       const res = await app.inject({ method: "GET", url: "/segments/speed.csv" });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("text/csv");
-      expect(res.headers["cache-control"]).toBe("public, max-age=60");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
 
       const lines = res.body.split("\n");
       expect(lines[0]).toBe(
@@ -229,6 +277,29 @@ describe("GET /segments/speed.csv", () => {
     });
   }, 30_000);
 });
+
+it("shows no speed as current once no refresh has completed for a while", async () => {
+  await withApp(undefined, async (app) => {
+    const read = async () => {
+      const geo = await app.inject({ method: "GET", url: `/segments.geojson?bbox=${BBOX}` });
+      const { features } = geo.json() as { features: { properties: Record<string, unknown> }[] };
+      const csv = await app.inject({ method: "GET", url: "/segments/speed.csv" });
+      return {
+        speed: features.find((f) => f.properties["segment_id"] === SEGMENT_ID)?.properties[
+          "current_kph"
+        ],
+        rows: csv.body.split("\n").length - 1,
+      };
+    };
+    expect(await read()).toEqual({ speed: 50, rows: 1 });
+    try {
+      await sql`UPDATE conditions.segment_speed_publication SET published_at = now() - interval '16 minutes'`;
+      expect(await read()).toEqual({ speed: undefined, rows: 0 });
+    } finally {
+      await speedsOfNow(sql);
+    }
+  });
+}, 30_000);
 
 describe("the speed surface's scope", () => {
   const operator = { authorization: `Bearer ${TOKEN}` };
@@ -361,7 +432,7 @@ describe("GET /segments/profiles.json", () => {
       const res = await app.inject({ method: "GET", url: "/segments/profiles.json" });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("application/json; charset=utf-8");
-      expect(res.headers["cache-control"]).toBe("public, max-age=3600");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
 
       const body = res.json() as {
         way_id: number | string;
@@ -408,12 +479,13 @@ describe("GET /segments/profiles.json", () => {
 
 it("clips public geometry and routes partial links without promoting point counters", async () => {
   await sql`INSERT INTO conditions.segment_speed
-    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses,updated_at)
-    VALUES ('700:f',0.25,0.75,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0'],${NOW}),
-           ('700:f',0.5,0.5,80,'free_flow','measured',ARRAY['test-source'],ARRAY['CC0-1.0'],${NOW})`;
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses)
+    VALUES ('700:f',0.25,0.75,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0']),
+           ('700:f',0.5,0.5,80,'free_flow','measured',ARRAY['test-source'],ARRAY['CC0-1.0'])`;
   await sql`INSERT INTO conditions.segment_speed
-    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,is_estimated,permission_licenses,updated_at)
-    VALUES ('600:f',0,1,25,'queuing','estimated',true,ARRAY['CC0-1.0'],${NOW})`;
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,is_estimated,permission_licenses)
+    VALUES ('600:f',0,1,25,'queuing','estimated',true,ARRAY['CC0-1.0'])`;
+  await speedsOfNow(sql);
   await withApp(TOKEN, async (app) => {
     const scoped = await app.inject({ url: "/segments/speed.csv" });
     expect(scoped.body.split("\n")).toEqual(
@@ -457,4 +529,51 @@ it("clips public geometry and routes partial links without promoting point count
       ]),
     );
   });
+});
+
+it("refuses entire simultaneous exports when a clipped line exceeds the reader limit", async () => {
+  await sql`UPDATE conditions.road_segment SET geom=(
+    SELECT ST_SetSRID(ST_MakeLine(ST_Point(5.14+i/420000.0,52.14) ORDER BY i),4326)
+    FROM generate_series(0,4200) i) WHERE segment_id=${PROFILE_SEGMENT_ID}`;
+  await sql`INSERT INTO conditions.segment_profile
+    (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at,contributing,permission_licenses,contributor_receipt_ids,lineage_complete)
+    VALUES ('600:f',0.25,0.75,1,8,18,30,${NOW},ARRAY['test-source'],ARRAY['CC0-1.0'],ARRAY['test-profile-acquisition'],true)`;
+  await sql`INSERT INTO conditions.segment_speed
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses)
+    VALUES ('600:f',0.25,0.75,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0'])`;
+  // More than one cursor batch. An aborted export must release its connection,
+  // and a later successful export must include even the last batch.
+  await sql`INSERT INTO conditions.segment_speed
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses)
+    SELECT '800:f',i/130.0,(i+1)/130.0,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0']
+    FROM generate_series(0,129) i`;
+  await speedsOfNow(sql);
+  try {
+    await withApp(TOKEN, async (app) => {
+      const [speed, profiles, plain] = await Promise.all([
+        app.inject({
+          url: "/segments/speed.csv?coverage=1",
+          headers: { authorization: `Bearer ${TOKEN}` },
+        }),
+        app.inject("/segments/profiles.json?coverage=1"),
+        app.inject("/segments/profiles.json"),
+      ]);
+      for (const res of [speed, profiles]) {
+        expect(res.statusCode).toBe(503);
+        expect(res.headers["cache-control"]).toContain("no-store");
+        expect(res.json()).toEqual({ error: expect.stringMatching(/limit/) });
+      }
+      expect(plain.statusCode).toBe(200);
+      expect(plain.json().length).toBeGreaterThan(0);
+      await sql`UPDATE conditions.road_segment SET geom=ST_GeomFromText(${PROFILE_WKT},4326) WHERE segment_id=${PROFILE_SEGMENT_ID}`;
+      const retry = await app.inject("/segments/speed.csv");
+      expect(retry.statusCode).toBe(200);
+      expect(retry.body.split("\n").filter((line) => line.startsWith("800,"))).toHaveLength(130);
+      expect(retry.body).toContain("600,f,30,");
+    });
+  } finally {
+    await sql`UPDATE conditions.road_segment SET geom=ST_GeomFromText(${PROFILE_WKT},4326) WHERE segment_id=${PROFILE_SEGMENT_ID}`;
+    await sql`DELETE FROM conditions.segment_profile WHERE segment_id='600:f' AND from_fraction=0.25`;
+    await sql`DELETE FROM conditions.segment_speed WHERE (segment_id='600:f' AND from_fraction=0.25) OR segment_id='800:f'`;
+  }
 });

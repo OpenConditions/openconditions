@@ -1,7 +1,11 @@
 import { listCanonicalFeatures } from "@openconditions/core";
 import { observationId } from "@openconditions/model";
 import { refreshFused, writeSnapshot } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -21,6 +25,7 @@ import {
 } from "./helpers/facilities.js";
 import { seedHourly, siteKey, speedSeriesId, writeSiteReadings } from "./helpers/flow-series.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 /**
  * The feature, offer and observation routes over the facilities golden
@@ -45,7 +50,11 @@ beforeAll(async () => {
   db = await createTestDatabase();
   sql = db.sql;
   app = Fastify();
-  registerApiRoutes(app, sql, { registry: facilitiesRegistry, now: () => new Date(READ_AT) });
+  registerApiRoutes(app, sql, {
+    registry: facilitiesRegistry,
+    now: () => new Date(READ_AT),
+    coverageMaxAgeMs: 0,
+  });
   await app.ready();
 }, 120_000);
 
@@ -57,7 +66,7 @@ afterAll(async () => {
 async function reset(): Promise<void> {
   await sql`TRUNCATE conditions.feature, conditions.feature_canonical, conditions.feature_link,
     conditions.offer, conditions.observation_latest, conditions.observation,
-    conditions.source, conditions.source_status, conditions.report_evidence CASCADE`;
+    conditions.source, conditions.source_status, conditions.source_endpoint, conditions.report_evidence CASCADE`;
   golden = await writeFacilities(sql);
 }
 
@@ -368,7 +377,7 @@ describe("GET /features with expand=latest and offers", () => {
   });
 
   it("expand honours public scope for readings and offers", async () => {
-    await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+    await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
     await sql`UPDATE conditions.offer
                  SET record = jsonb_set(record, '{provenance,attribution,license}', '"ODbL-1.0"')
                WHERE id = 'oc:offer:de-bw-mobidata-charging:72555:138586'`;
@@ -403,7 +412,7 @@ describe("GET /features with expand=latest and offers", () => {
       expect(publicOffers.res.headers["x-data-license"]).not.toContain("ODbL-1.0");
       expect(offersOf((await as(offersUrl, true)).body)).toHaveLength(2);
     } finally {
-      await sql`UPDATE conditions.source SET restricted = false WHERE id = 'es-fuel-test'`;
+      await setPermissions(sql, "es-fuel-test");
       await sql`UPDATE conditions.offer
                    SET record = jsonb_set(record, '{provenance,attribution,license}', '"DL-DE-BY-2.0"')
                  WHERE id = 'oc:offer:de-bw-mobidata-charging:72555:138586'`;
@@ -422,7 +431,7 @@ describe("GET /features with expand=latest and offers", () => {
           now: READ_AT,
         }),
       );
-    await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+    await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
     await refresh();
     try {
       const url = `/features?canonical=1&${STATION_BOX}&expand=latest`;
@@ -451,7 +460,7 @@ describe("GET /features with expand=latest and offers", () => {
       const fullE5 = await fusedE5(true);
       expect(fullE5.map((r) => (r["provenance"] as Rec)["sourceId"])).toEqual(["@fused"]);
     } finally {
-      await sql`UPDATE conditions.source SET restricted = false WHERE id = 'es-fuel-test'`;
+      await setPermissions(sql, "es-fuel-test");
       await refresh();
     }
   });
@@ -480,7 +489,7 @@ describe("GET /features with expand=latest and offers", () => {
       { registry: facilitiesRegistry, instanceId: INSTANCE, now: NOW, complete: false },
     );
     expect(written.rejected).toEqual([]);
-    await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+    await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
     try {
       const url = `/features?canonical=1&${STATION_BOX}&expand=offers,latest`;
       const offersOf = (body: Rec) =>
@@ -493,7 +502,7 @@ describe("GET /features with expand=latest and offers", () => {
       expect(JSON.stringify(shown.body)).not.toContain(TWIN);
       expect(offersOf((await as(url, true)).body)).toEqual(["oc:offer:es-minetur-fuel:twin-card"]);
     } finally {
-      await sql`UPDATE conditions.source SET restricted = false WHERE id = 'es-fuel-test'`;
+      await setPermissions(sql, "es-fuel-test");
       await sql`DELETE FROM conditions.offer WHERE id = 'oc:offer:es-minetur-fuel:twin-card'`;
     }
   });
@@ -720,18 +729,12 @@ describe("GET /observations/latest", () => {
     ] as Rec[];
     expect(speeds.map((r) => (r["result"] as Rec)["value"]).sort()).toEqual([60, 80]);
     expect(speeds.every((r) => r["validUntil"] === undefined)).toBe(true);
-    // Its source's last success two hours back: the price reads stale.
-    await sql`UPDATE conditions.source_status SET last_success_at = ${"2026-09-22T09:20:00.000Z"}
-      WHERE source = 'es-minetur-fuel'`;
+    // Its source's last success two hours back: no price of it is current.
+    await succeededAt(sql, "es-minetur-fuel", "2026-09-22T09:20:00.000Z");
     try {
-      const stale = await prices();
-      expect(stale.map((r) => r["id"])).toEqual(polled.map((r) => r["id"]));
-      expect(stale.every((r) => Date.parse(r["validUntil"] as string) < Date.parse(READ_AT))).toBe(
-        true,
-      );
+      expect(await prices()).toEqual([]);
     } finally {
-      await sql`UPDATE conditions.source_status SET last_success_at = ${NOW}
-        WHERE source = 'es-minetur-fuel'`;
+      await succeededAt(sql, "es-minetur-fuel", NOW);
     }
   });
 
@@ -949,9 +952,7 @@ describe("GET /observations (one series)", () => {
         at,
       );
     }
-    await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('nl-ndw-flow', ${READ_AT}, 300)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at`;
+    await succeededAt(sql, "nl-ndw-flow", READ_AT, { freshnessWindowSec: 300 });
     const { body } = await get(
       `/observations?subject=${enc(los)}&property=traffic.los&from=2026-09-22T00:00:00Z&to=2026-09-22T12:00:00Z`,
     );
@@ -1115,5 +1116,38 @@ describe("GET /coverage", () => {
                WHERE source_id = 'es-minetur-fuel'`;
     expect(await counted("situation", events)).toBe(0);
     expect(await counted("feature", "es-minetur-fuel")).toBe(0);
+  });
+
+  it("counts the situations and offers the lists give, and none that is over", async () => {
+    const events = "de-coverage-validity";
+    const locals = ["running", "planned", "past", "ended", "cancelled"];
+    await writeSituations(
+      sql,
+      events,
+      locals.map((local) => situationDraft(local, {}, events)),
+    );
+    const state = (local: string, status: string, end: string | null) => sql`
+      UPDATE conditions.situation SET validity_status = ${status}, valid_to = ${end}
+       WHERE source_id = ${events} AND id LIKE ${`%:${local}`}`;
+    await state("running", "active", null);
+    await state("planned", "planned", "2999-01-01T00:00:00Z");
+    await state("past", "active", "2026-09-22T11:00:00Z");
+    await state("ended", "ended", null);
+    await state("cancelled", "cancelled", null);
+    const offers = "de-bw-mobidata-charging";
+    const [lapsed] = ids((await get(`/offers?source=${offers}`)).body);
+    await sql`UPDATE conditions.offer SET valid_to = '2026-09-22T11:00:00Z' WHERE id = ${lapsed!}`;
+
+    const coverage = (await get("/coverage")).body["coverage"] as Rec[];
+    for (const [cls, path, source, count] of [
+      ["situation", "/situations", events, 2],
+      ["offer", "/offers", offers, 1],
+    ] as const) {
+      expect(ids((await get(`${path}?source=${source}`)).body), cls).toHaveLength(count);
+      const counted = coverage
+        .filter((c) => c["class"] === cls && (c["sources"] as string[]).includes(source))
+        .reduce((n, c) => n + (c["records"] as number), 0);
+      expect(counted, cls).toBe(count);
+    }
   });
 });

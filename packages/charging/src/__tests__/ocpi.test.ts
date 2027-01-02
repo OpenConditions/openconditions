@@ -7,22 +7,18 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { expectBoundedParse } from "./helpers/bounded-dist.js";
 import { catalogFeed, ocpiFixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
 
 function parse(feed: ChargingCatalogFeed, payloads: FeedPayloads, cadenceSec = 300): ParseOutput {
-  const out = chargingDomain.formats["ocpi"]!.parse(
-    feed,
-    payloads,
-    parseContext(FETCHED, cadenceSec),
-  );
+  const out = chargingReaders["ocpi"]!.parse(feed, payloads, parseContext(FETCHED, cadenceSec));
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return out;
 }
@@ -140,12 +136,13 @@ describe("ocpi", () => {
       const payloads = { ...ocpdbPayloads() };
       const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8"));
       for (const source of sources.items)
-        if (source.uid === "datex2_enbw") source.attribution_license = license;
+        if (source.uid === "datex2_enbw")
+          Object.assign(source, { attribution_license: license, attribution_url: null });
       payloads["sources"] = [Buffer.from(JSON.stringify(sources))];
       const feed = catalogFeed("de-bw-mobidata-charging");
       const full = parse(feed, payloads);
       const feature = byId(full.features, "oc:feature:de-bw-mobidata-charging:308744")!;
-      const statuses = chargingDomain.formats["ocpi"]!.parseStatus!(
+      const statuses = chargingReaders["ocpi"]!.parseStatus!(
         feed,
         {
           status: [
@@ -171,6 +168,174 @@ describe("ocpi", () => {
       }
     },
   );
+
+  test("OCPDB: every source MobiData BW lists is kept, under its own licence where it names one", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8")).items as {
+      uid: string;
+    }[];
+    const page = JSON.parse(ocpiFixture("ocpdb-locations.json").toString("utf8"));
+    // One site of each, apart from each other.
+    const items = sources.map(({ uid }, i) => ({
+      ...page.items[0],
+      id: uid,
+      source: uid,
+      coordinates: { latitude: String(48 + i), longitude: "9.6" },
+    }));
+    drainSkipped(feed.id);
+    const out = parse(feed, {
+      main: [Buffer.from(JSON.stringify({ ...page, items }))],
+      sources: [ocpiFixture("ocpdb-sources.json")],
+    });
+    const licenses = Object.fromEntries(
+      out.features.map((f) => [
+        String(f["id"]).split(":").at(-1),
+        (f["provenance"] as { upstream: { license?: string }[] }).upstream[0]?.license,
+      ]),
+    );
+    const under = (license: string | undefined, uids: string[]) =>
+      Object.fromEntries(uids.map((uid) => [uid, license]));
+    expect(licenses).toEqual({
+      ...under("CC-BY-4.0", ["bnetza_api", "datex2_ecomovement", "datex2_enbw"]),
+      ...under("CC0-1.0", [
+        "datex2_chargecloud",
+        "datex2_e_clearing_net",
+        "datex2_ewe",
+        "datex2_inergia",
+        "datex2_smatrics",
+        "datex2_taubert",
+        "datex2_tesla",
+        "datex2_wirelane",
+      ]),
+      ...under(undefined, [
+        "datex2_eulektro",
+        "datex2_midorion",
+        "eaaze_pbw",
+        "heilbronn_neckarbogen",
+        "ochp_albwerk",
+        // Its records are kept out by the address the feed asks.
+        "opendata_swiss",
+      ]),
+    });
+    expect(out.unlicensed).toEqual({ sources: [], sites: [] });
+    expect(out.publication).toBeUndefined();
+    expect(drainSkipped(feed.id)).not.toHaveProperty("unlicensed");
+  });
+
+  test("OCPDB: a location or tariff that names no source, or one listed without a licence field, is left out", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const edited = (role: string, name: string, edit: (item: Record<string, unknown>) => void) => {
+      const document = JSON.parse(ocpiFixture(name).toString("utf8"));
+      for (const item of document.items) edit(item);
+      return { ...ocpdbPayloads(), [role]: [Buffer.from(JSON.stringify(document))] };
+    };
+    const read = (payloads: ReturnType<typeof ocpdbPayloads>) => {
+      drainSkipped(feed.id);
+      const out = parse(feed, payloads);
+      return { out, unlicensed: drainSkipped(feed.id)?.unlicensed };
+    };
+    const whole = read(ocpdbPayloads());
+    expect(whole.unlicensed).toBeUndefined();
+
+    const nameless = read(edited("main", "ocpdb-locations.json", (loc) => delete loc["source"]));
+    expect(nameless.out.features).toEqual([]);
+    expect(nameless.out.observations).toEqual([]);
+    expect(nameless.unlicensed).toBe(whole.out.features.length);
+    expect(nameless.out.unlicensed?.sources).toMatchObject([{ license: "not in the source list" }]);
+    expect(nameless.out.publication?.stated?.unlicensed).toHaveLength(whole.out.features.length);
+
+    expect(whole.out.offers.length).toBeGreaterThan(0);
+    const unpriced = read(edited("tariffs", "ocpdb-tariffs.json", (t) => delete t["source"]));
+    expect(unpriced.out.features).toHaveLength(whole.out.features.length);
+    expect(unpriced.out.offers).toEqual([]);
+
+    const unstated = read(
+      edited("sources", "ocpdb-sources.json", (source) => {
+        if (source["uid"] === "datex2_enbw") delete source["attribution_license"];
+      }),
+    );
+    expect(unstated.out.features).toHaveLength(1);
+    // Its page alone may be any address the source is to be credited with.
+    expect(unstated.out.unlicensed?.sources).toEqual([
+      { source: "EnBW Datex II", license: "http://dcat-ap.de/def/licenses/cc-by/4.0" },
+    ]);
+    expect(unstated.out.publication?.stated?.unlicensed).toHaveLength(2);
+  });
+
+  test("OCPDB: a source under a licence that does not let its records pass on gives none", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const given = (attribution_license: string) => {
+      const sources = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8"));
+      for (const source of sources.items)
+        if (source.uid === "datex2_enbw")
+          Object.assign(source, { attribution_license, attribution_url: null });
+      drainSkipped(feed.id);
+      return parse(feed, {
+        ...ocpdbPayloads(),
+        sources: [Buffer.from(JSON.stringify(sources))],
+      });
+    };
+    const out = given("cc-by-nc/4.0");
+    // The register's site stands, EnBW's two and their readings and prices do not.
+    expect(out.features.map((f) => f["id"])).toEqual(["oc:feature:de-bw-mobidata-charging:72555"]);
+    expect([...out.observations, ...out.offers]).toEqual([]);
+    expect(drainSkipped(feed.id)).toMatchObject({ unlicensed: 2 });
+    const sites = [308744, 308745].map((id) => `oc:feature:de-bw-mobidata-charging:${id}`);
+    expect(out.unlicensed).toEqual({
+      sources: [{ source: "EnBW Datex II", license: "cc-by-nc/4.0" }],
+      sites,
+    });
+    // Known to keep them from others: what is stored of the sites ends.
+    expect(out.publication).toBeUndefined();
+    // A text nobody knows publishes nothing either, and lets what is stored stay a while.
+    const unread = given("EnBW-Lizenz 5.0");
+    expect(unread.features).toHaveLength(1);
+    expect(unread.publication?.stated).toEqual({
+      idPrefixes: ["oc:feature:de-bw-mobidata-charging:"],
+      unlicensed: sites,
+      graceSec: 14 * 86_400,
+    });
+    drainSkipped(feed.id);
+  });
+
+  test("OCPDB: a record of a source that is not in the list is left out until the list names it", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const { items } = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8")) as {
+      items: { uid: string }[];
+    };
+    const listing = (sources: object[]) => {
+      drainSkipped(feed.id);
+      const payloads = { ...ocpdbPayloads(), sources: [Buffer.from(JSON.stringify(sources))] };
+      return parse(feed, payloads);
+    };
+    const out = listing(items.filter(({ uid }) => uid !== "datex2_enbw"));
+    expect(out.features.map((f) => f["id"])).toEqual(["oc:feature:de-bw-mobidata-charging:72555"]);
+    expect([...out.observations, ...out.offers]).toEqual([]);
+    expect(drainSkipped(feed.id)).toMatchObject({ unlicensed: 2 });
+    const sites = [308744, 308745].map((id) => `oc:feature:de-bw-mobidata-charging:${id}`);
+    expect(out.unlicensed).toEqual({
+      sources: [{ source: "datex2_enbw", license: "not in the source list" }],
+      sites,
+    });
+    // What is stored of it may stay: the next list may name it again.
+    expect(out.publication?.stated?.unlicensed).toEqual(sites);
+    expect(listing(items).features).toHaveLength(3);
+    expect(drainSkipped(feed.id)).not.toHaveProperty("unlicensed");
+  });
+
+  test("OCPDB: without any list of sources nothing is published, for they have licences of their own", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const { sources: _, ...payloads } = ocpdbPayloads();
+    const empty = [Buffer.from(JSON.stringify({ items: [], total_count: 0 }))];
+    for (const given of [payloads, { ...payloads, sources: [] }, { ...payloads, sources: empty }])
+      expect(() => parse(feed, given)).toThrow("without the list of their sources");
+    // A feed that names no such list publishes under its own licence.
+    const ndw = parse(catalogFeed("nl-ndw-charging"), {
+      main: [ocpiFixture("ndw-locations.json")],
+    });
+    expect(ndw.features.length).toBeGreaterThan(0);
+    expect(ndw.unlicensed).toBeUndefined();
+  });
 
   test("OCPDB: tariff associations put the tariff offer ids on the right connectors", () => {
     const out = ocpdb();
@@ -468,7 +633,7 @@ describe("ocpi", () => {
     expectBoundedParse(
       `
         import assert from "node:assert/strict";
-        const { chargingDomain } = await import(process.argv[1]);
+        const { chargingReaders } = await import(process.argv[1]);
         const { base, qwc } = JSON.parse(process.argv[2]);
         const feed = { id: "nl-ndw-charging", format: "ocpi", region: "nl", attribution: "NDW", license: "CC0-1.0" };
         const name = "n".repeat(20_000);
@@ -480,7 +645,7 @@ describe("ocpi", () => {
         const sites = (count, tariffs) => {
           const main = list(count, (i) => ({ ...qwc, id: "l-" + i, publish: i === 0, name }));
           const priced = list(tariffs, (i) => ({ ...base, party_id: "QWC", id: "t-" + i, name }));
-          const out = chargingDomain.formats.ocpi.parse(
+          const out = chargingReaders.ocpi.parse(
             feed, { main: [main], tariffs: [priced] }, { fetchedAt: "2026-10-06T03:00:00Z" },
           );
           assert.equal(out.features.length, 1);
@@ -493,6 +658,7 @@ describe("ocpi", () => {
       `,
       JSON.stringify({ base, qwc }),
       15_000,
+      "readers",
     );
   }, 20_000);
 
@@ -503,7 +669,7 @@ describe("ocpi", () => {
     expectBoundedParse(
       `
         import assert from "node:assert/strict";
-        const { chargingDomain } = await import(process.argv[1]);
+        const { chargingReaders } = await import(process.argv[1]);
         const { base, qwc } = JSON.parse(process.argv[2]);
         const feed = { id: "nl-ndw-charging", format: "ocpi", region: "nl", attribution: "NDW", license: "CC0-1.0" };
         const text = "t".repeat(64_000);
@@ -513,7 +679,7 @@ describe("ocpi", () => {
           const main = Array.from({ length: count }, (_, i) => ({
             ...qwc, id: "l-" + i, coordinates: { latitude: 51 + i / 1000, longitude: 5 },
           }));
-          const out = chargingDomain.formats.ocpi.parse(
+          const out = chargingReaders.ocpi.parse(
             feed, { main: [Buffer.from(JSON.stringify(main))], tariffs }, { fetchedAt: "2026-10-06T03:00:00Z" },
           );
           assert.equal(out.features.length, count);
@@ -527,6 +693,7 @@ describe("ocpi", () => {
       `,
       JSON.stringify({ base, qwc }),
       15_000,
+      "readers",
     );
   }, 20_000);
 

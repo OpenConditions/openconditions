@@ -1,28 +1,28 @@
+import { liveClauses, noneWithheld } from "@openconditions/core";
 import type { AgreeingSituation, Validity } from "@openconditions/model";
+import {
+  CROWD_SOURCE_ID,
+  openSourcePublication,
+  type SourcePublication,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 
 type Db = postgres.Sql | postgres.TransactionSql;
 
-/** The source id every crowd record carries, local or a peer's. */
-const CROWD_SOURCE_ID = "crowd";
-
 /**
- * Takes the crowd source's advisory lock, as every write to a source's
- * records does (the poll, the sweep and the writer alike): crowd landings,
- * votes, merges and resolutions never interleave.
+ * Opens the crowd's publication in `tx`: every crowd landing, vote, merge and
+ * resolution holds its lock from the start, so none of them interleave.
  */
-export async function lockCrowd(tx: postgres.TransactionSql): Promise<void> {
-  await tx`SELECT pg_advisory_xact_lock(hashtext(${CROWD_SOURCE_ID}))`;
+export function publishCrowd(tx: postgres.TransactionSql): Promise<SourcePublication> {
+  return openSourcePublication(tx, [CROWD_SOURCE_ID]);
 }
 
 /** Who stands behind a stored situation, as agreement and reputation read it. */
 export interface Actor {
   origin: string;
   sourceId: string;
-  /** The reporter's key: on a local crowd report only (peers strip it). */
+  /** The reporter's key, on a crowd report until its reporter is deleted. */
   keyId?: string;
-  /** Hops the record took to get here; empty for this instance's own records. */
-  originChain: readonly unknown[];
 }
 
 /** A stored situation as the crowd paths read it. */
@@ -83,16 +83,29 @@ export async function loadSituations(db: Db, ids: readonly string[]): Promise<St
 }
 
 /**
+ * The WHERE clauses of an official situation, aliased `t`, by which a crowd
+ * report may be confirmed at `at`: one the lists give, which has begun, of a
+ * source whose products may be passed on. A report it confirmed would publish
+ * what it holds.
+ */
+export const confirmingClauses = (t: string, at: string): string[] => [
+  ...liveClauses("situation", t, at),
+  `(${t}.valid_from IS NULL OR ${t}.valid_from <= ${at}::timestamptz)`,
+  noneWithheld(`${t}.source_id`, "share_derived"),
+];
+
+/**
  * The live situations of a kind and type within `metres` of a geometry, the
  * candidates agreement then decides on (`situationsAgree`). Superseded
  * reports (merged into a survivor) are included when asked, so a new report
- * near one finds its survivor.
+ * near one finds its survivor. Of a feed there are only those that may confirm
+ * a report at `now` ({@link confirmingClauses}).
  */
 export async function nearbySituations(
   db: Db,
   target: StoredSituation,
   metres: number,
-  opts: { origins: readonly string[]; includeSuperseded?: boolean },
+  opts: { origins: readonly string[]; now: string; includeSuperseded?: boolean },
 ): Promise<StoredSituation[]> {
   const geometry = (target.record["location"] as { geometry: unknown } | undefined)?.geometry;
   if (geometry === null || geometry === undefined) return [];
@@ -104,7 +117,9 @@ export async function nearbySituations(
        FROM conditions.situation s
       WHERE s.kind = $1 AND s.type = $2 AND s.id <> $3
         AND s.origin = ANY($4::text[])
+        AND ${noneWithheld("s.source_id", "share_derived")}
         AND ${live}
+        AND (s.origin <> 'feed' OR (${confirmingClauses("s", "$7").join(" AND ")}))
         AND ST_DWithin(s.geom::geography, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326)::geography, $6)`,
     [
       target.kind,
@@ -113,6 +128,7 @@ export async function nearbySituations(
       opts.origins as string[],
       JSON.stringify(geometry),
       metres,
+      opts.now,
     ],
   );
   return rows.map(toSituation);
@@ -124,13 +140,11 @@ export function actorOf(record: Record<string, unknown>): Actor {
     origin?: string;
     sourceId?: string;
     reporter?: { keyId?: string };
-    originChain?: unknown[];
   };
   return {
     origin: provenance.origin ?? "feed",
     sourceId: provenance.sourceId ?? "",
     ...(provenance.reporter?.keyId === undefined ? {} : { keyId: provenance.reporter.keyId }),
-    originChain: provenance.originChain ?? [],
   };
 }
 

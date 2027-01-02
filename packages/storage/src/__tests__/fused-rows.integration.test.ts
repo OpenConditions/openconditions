@@ -1,11 +1,11 @@
-import { latestOfFeatures } from "@openconditions/core";
+import { latestOfFeatures, listLatestObservations } from "@openconditions/core";
 import {
   FUSED_PUBLIC_SOURCE_ID,
   FUSED_SOURCE_ID,
   landClaim,
   observationId,
 } from "@openconditions/model";
-import { createTestDatabase } from "@openconditions/test-database";
+import { acceptSource, createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { Sql } from "../bulk.js";
@@ -18,7 +18,7 @@ import {
   refreshOutdatedFusions,
 } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
-import { type SourceEntry, syncSources } from "../sources.js";
+import { type SourceEntry, syncSources as syncCatalogue } from "../sources.js";
 import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot } from "../write-records.js";
 import { expectAdvisoryWait } from "./advisory-wait.integration.js";
@@ -113,6 +113,10 @@ const relay = twinOf(RELAY, [0, 0.00002], [componentOf("sp98")], upstream);
 /** The relay's SP98 price, the register's value at the register's time: both contribute. */
 const relaySp98 = priceDraft(RELAY, relay["id"], "sp98", priceOf("sp98"), {}, upstream);
 
+/** The catalogue as given, a source it opens again having been reviewed for that. */
+const syncSources = (client: postgres.Sql, sources: readonly SourceEntry[]) =>
+  syncCatalogue(client, sources, { restore: true });
+
 const source = (id: string, restricted: boolean): SourceEntry => ({
   id,
   domain: "facilities",
@@ -189,8 +193,9 @@ const fusedOf = async (grade: string) =>
 const amountOf = (row: FusedDbRow) => (row.record["result"] as Rec)["amount"];
 
 const fullE5 = async () => (await fusedOf("e5")).find((r) => r.source_id === FUSED_SOURCE_ID)!;
-const flips = (from: string, to: string) =>
-  refreshFlippedFusions(sql, registry, { from, to, instanceId: INSTANCE });
+/** Brings the fusions in step with who is fresh at `now`; how many sources they were not with. */
+const flips = (now: string, client = sql) =>
+  refreshFlippedFusions(client, registry, { now, instanceId: INSTANCE });
 
 const refreshOutdated = (opts: Partial<OutdatedRefreshOptions> = {}) =>
   refreshOutdatedFusions(sql, { registry, instanceId: INSTANCE, now: () => LATER, ...opts });
@@ -207,10 +212,10 @@ describe("a refresh that finds nothing new", () => {
   test("writes no fused row again, however much later it runs", async () => {
     const canonical = await canonicalId();
     const timestamps = () => sql<{ series_id: string; updated_at: Date }[]>`
-      SELECT series_id::text AS series_id, updated_at FROM conditions.observation_latest
-       WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
-         AND feature_id = ${canonical}
-       ORDER BY series_id`;
+      SELECT l.series_id::text AS series_id, l.updated_at FROM conditions.observation_latest l
+       WHERE l.source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
+         AND l.feature_id = ${canonical}
+       ORDER BY l.series_id`;
     const before = await timestamps();
     expect(before.length).toBeGreaterThan(0);
     for (const now of [LATER, "2026-09-22T12:10:00.000Z"]) {
@@ -242,7 +247,18 @@ describe("a refresh that finds nothing new", () => {
 });
 
 describe("a contributor's source going stale, or fresh again", () => {
-  test("checks continuously fresh sources without reading a day of earlier polls", async () => {
+  test("a later catalogue answer cannot carry the stale winning price", async () => {
+    await acceptSource(sql, RESTRICTED, LATER, { readings: "2026-09-22T11:40:00Z" });
+    try {
+      expect(await flips(NOW)).toBe(1);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+    } finally {
+      await acceptSource(sql, RESTRICTED, LATER);
+      await flips(LATER);
+    }
+  });
+
+  test("finds no flip among continuously fresh sources without reading any poll history", async () => {
     const reader = postgres(db.url, { max: 1 });
     try {
       await reader`BEGIN`;
@@ -263,39 +279,23 @@ describe("a contributor's source going stale, or fresh again", () => {
         return stats!.fetched;
       };
       const before = await visits();
-      expect(
-        await refreshFlippedFusions(reader, registry, {
-          from: NOW,
-          to: "2026-09-22T12:06:00Z",
-          instanceId: INSTANCE,
-        }),
-      ).toBe(0);
-      // Each source needs its last finish and a recent previous success.
-      const fetched = (await visits()) - before;
-      expect(fetched).toBeGreaterThanOrEqual(6);
-      expect(fetched).toBeLessThan(30);
+      expect(await flips("2026-09-22T12:06:00Z", reader)).toBe(0);
+      expect((await visits()) - before).toBe(0);
     } finally {
       await reader`ROLLBACK`;
       await reader.end();
     }
   });
 
-  test("an earlier poll finishing exactly at the freshness cutoff prevents a false recovery", async () => {
-    // The mirror's first success alone cannot be a recovery.
-    expect(await flips(NOW, LATER)).toBe(0);
+  test("counts a source's return once, and a first or an unbroken success as none", async () => {
+    expect(await flips(LATER)).toBe(0);
     try {
-      await sql`
-        INSERT INTO conditions.source_poll_attempt
-          (source, attempted_at, finished_at, outcome, network_validated)
-        VALUES (${RESTRICTED}, '2026-09-22T11:10:00Z', '2026-09-22T11:50:00Z', 'changed', true),
-               (${RESTRICTED}, '2026-09-22T11:20:00Z', '2026-09-22T11:21:00Z', 'changed', true),
-               (${RESTRICTED}, '2026-09-22T12:04:00Z', '2026-09-22T12:04:30Z', 'failed', false)`;
-      expect(await flips(NOW, LATER)).toBe(0);
-      await sql`UPDATE conditions.source_poll_attempt SET finished_at = '2026-09-22T11:49:59Z'
-                  WHERE source = ${RESTRICTED} AND attempted_at = '2026-09-22T11:10:00Z'`;
-      expect(await flips(NOW, LATER)).toBe(1);
+      await polled(sql, RESTRICTED, LATER, LATER);
+      expect(await flips(LATER)).toBe(1);
+      expect(await flips("2026-09-22T12:10:00Z")).toBe(0);
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${RESTRICTED}`;
+      await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
     }
   });
 
@@ -304,28 +304,157 @@ describe("a contributor's source going stale, or fresh again", () => {
     expect(amountOf(await fullE5())).toBe("1.999");
     // The mirror's last success, at 11:40, goes stale at 11:55: nothing it
     // writes says so, yet the register's fresh price takes over.
-    await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T11:40:00Z'
-      WHERE source = ${RESTRICTED}`;
+    await polled(sql, RESTRICTED, "2026-09-22T11:40:00Z");
     try {
-      expect(await flips("2026-09-22T11:50:00Z", "2026-09-22T12:00:00Z")).toBe(1);
+      expect(await flips("2026-09-22T12:00:00Z")).toBe(1);
       expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
       // Polled again at 12:20 after its 11:40 success: fresh again, it wins again.
-      await sql`
-        INSERT INTO conditions.source_poll_attempt
-          (source, attempted_at, finished_at, outcome, network_validated, published)
-        VALUES (${RESTRICTED}, '2026-09-22T11:40:00Z', '2026-09-22T11:41:00Z', 'changed', true, true),
-               (${RESTRICTED}, '2026-09-22T12:20:00Z', '2026-09-22T12:21:00Z', 'changed', true, true)`;
-      await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T12:20:00Z'
-        WHERE source = ${RESTRICTED}`;
+      await polled(sql, RESTRICTED, "2026-09-22T12:21:00Z", "2026-09-22T12:21:00Z");
       // The register and the relay, last polled at 12:05, go stale at 12:20 too.
-      expect(await flips("2026-09-22T12:15:00Z", "2026-09-22T12:25:00Z")).toBe(3);
+      expect(await flips("2026-09-22T12:25:00Z")).toBe(3);
       expect(amountOf(await fullE5())).toBe("1.999");
       // Nothing flipped since: nothing is refreshed.
-      expect(await flips("2026-09-22T12:25:00Z", "2026-09-22T12:30:00Z")).toBe(0);
+      expect(await flips("2026-09-22T12:30:00Z")).toBe(0);
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${RESTRICTED}`;
       await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
+    }
+  });
+
+  test("keeps a price a read asked for until it expires, whenever its source last answered", async () => {
+    const mode = (access: string) => sql`
+      UPDATE conditions.observation_latest SET access_mode = ${access}
+       WHERE source_id = ${RESTRICTED} AND component_key = 'e5'`;
+    await mode("on_demand");
+    await polled(sql, RESTRICTED, "2026-09-22T11:40:00Z");
+    try {
+      expect(await flips("2026-09-22T12:00:00Z")).toBe(1);
+      expect(amountOf(await fullE5())).toBe("1.999");
+    } finally {
+      await mode("bulk");
+      await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
+    }
+  });
+
+  test("finds what lapsed however long nobody looked, and heals once a clock is right again", async () => {
+    // Down since before the mirror's last success lapsed, days ago.
+    await polled(sql, RESTRICTED, "2026-09-19T05:00:00Z");
+    try {
+      expect(await flips(LATER)).toBe(1);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+      // A day ahead every source has lapsed, and the stale ones rank among themselves.
+      expect(await flips("2026-09-23T12:05:00Z")).toBe(2);
+      expect(amountOf(await fullE5())).toBe("1.999");
+      expect(await flips(LATER)).toBe(2);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+    } finally {
+      await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
+    }
+    expect(amountOf(await fullE5())).toBe("1.999");
+  });
+
+  test("is due again where a run was cut short", async () => {
+    await polled(sql, RESTRICTED, "2026-09-22T11:40:00Z");
+    try {
+      const cut = new Proxy(sql, {
+        get: (target, key) =>
+          key === "begin" ? () => Promise.reject(new Error("cut short")) : Reflect.get(target, key),
+      });
+      await expect(flips(LATER, cut)).rejects.toThrow("cut short");
+      expect(await flips(LATER)).toBe(1);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+    } finally {
+      await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
+    }
+  });
+});
+
+/** Who speaks for a source: whom it is to be read from, and whose records are shown until that is settled. */
+const readFrom = (id: string, origin: string | null, shown: string | null, settled = true) => sql`
+  INSERT INTO conditions.source_authority
+    (source_id, logical_id, origin, generation, shown_origin, shown_generation, chosen_at, chosen_by)
+  VALUES (${id}, ${id}, ${origin}, 2, ${shown}, ${settled ? 2 : 1}, now(), 'test')
+  ON CONFLICT (source_id) DO UPDATE SET origin = excluded.origin,
+    shown_origin = excluded.shown_origin, shown_generation = excluded.shown_generation`;
+const readHereAgain = async () => {
+  await sql`DELETE FROM conditions.source_authority`;
+  await flips(LATER);
+};
+
+describe("a contributor read from a peer", () => {
+  /** The prices of a grade that the canonical view of the readings gives each scope. */
+  const shown = async (grade: string) => {
+    const canonical = await canonicalId();
+    const of = async (scope: "operator" | "public") => {
+      const { records } = await listLatestObservations(
+        { execute: (q, p) => sql.unsafe(q, p as never[]) as never },
+        registry,
+        { canonical: true, scope, at: new Date(LATER), properties: ["fuel.price"], limit: 1000 },
+      );
+      return records.flatMap((r) => {
+        const { featureId, componentKey } = r["subject"] as Record<string, string>;
+        return featureId === canonical && componentKey!.split("/").at(-1) === grade
+          ? [(r["result"] as Rec)["amount"]]
+          : [];
+      });
+    };
+    return { operator: await of("operator"), public: await of("public") };
+  };
+  const contributors = async (grade: string) =>
+    sql<{ source_id: string; fused_sources: string[]; fused_location_source: string }[]>`
+      SELECT source_id, fused_sources, fused_location_source FROM conditions.observation_latest
+       WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
+         AND feature_id = ${await canonicalId()} AND property = 'fuel.price'
+         AND (component_key = ${grade} OR component_key LIKE ${`%/${grade}`}) ORDER BY source_id`;
+  const registered = (priceOf("e5")["result"] as Rec)["amount"] as string;
+
+  test("leaves the fusion, and its sibling is shown all the way there and back", async () => {
+    expect(await shown("e5")).toEqual({ operator: ["1.999"], public: [registered] });
+    expect(await shown("e10")).toEqual({ operator: ["1.899"], public: [] });
+    try {
+      // Chosen, and not read whole yet. Nobody asks for the mirror's prices any more, so the
+      // register's count before them. What the mirror alone says stands until then.
+      await readFrom(RESTRICTED, "peer.example", null, false);
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await shown("e10")).toEqual({ operator: ["1.899"], public: [] });
+
+      // What the peer sent is shown from here on. Nobody has looked at the fusions yet.
+      await readFrom(RESTRICTED, "peer.example", "peer.example");
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await shown("e10")).toEqual({ operator: [], public: [] });
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await contributors("e5")).toEqual([
+        { source_id: FUSED_SOURCE_ID, fused_sources: [PUBLIC], fused_location_source: PUBLIC },
+      ]);
+      expect(await contributors("e10")).toEqual([]);
+      expect(await flips(LATER)).toBe(0);
+
+      // Collected here again, and the peer's are shown until that was read whole.
+      await readFrom(RESTRICTED, null, "peer.example", false);
       await refresh();
+      expect(await contributors("e10")).toEqual([]);
+      await readFrom(RESTRICTED, null, null);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: ["1.999"], public: [registered] });
+      expect(await shown("e10")).toEqual({ operator: ["1.899"], public: [] });
+    } finally {
+      await readHereAgain();
+    }
+  });
+
+  test("takes no sibling with it where nobody looked between the choice and the change", async () => {
+    try {
+      await readFrom(RESTRICTED, "peer.example", "peer.example");
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+    } finally {
+      await readHereAgain();
     }
   });
 });
@@ -333,25 +462,54 @@ describe("a contributor's source going stale, or fresh again", () => {
 describe("a contributor's poll that ran long", () => {
   test("counts as fresh from when it finished, for fusion and for its flips", async () => {
     // The mirror's success began at 11:30 (stale by 12:05 if dated so) and finished at 12:03.
-    await sql`
-      INSERT INTO conditions.source_poll_attempt
-        (source, attempted_at, finished_at, outcome, network_validated, published)
-      VALUES (${RESTRICTED}, '2026-09-22T11:00:00Z', '2026-09-22T11:01:00Z', 'changed', true, true),
-             (${RESTRICTED}, '2026-09-22T11:30:00Z', '2026-09-22T12:03:00Z', 'changed', true, true)`;
+    await polled(sql, RESTRICTED, "2026-09-22T12:03:00Z", "2026-09-22T12:03:00Z");
     await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T11:30:00Z'
       WHERE source = ${RESTRICTED}`;
     try {
       await refresh();
       expect(amountOf(await fullE5())).toBe("1.999");
-      // Back fresh when the 12:03 finish landed, after the 11:01 one lapsed.
-      expect(await flips("2026-09-22T12:00:00Z", "2026-09-22T12:05:00Z")).toBe(1);
+      // Back fresh when the 12:03 finish landed.
+      expect(await flips("2026-09-22T12:05:00Z")).toBe(1);
       // Stale fifteen minutes after that finish, not after the start.
-      expect(await flips("2026-09-22T11:40:00Z", "2026-09-22T11:50:00Z")).toBe(0);
+      expect(await flips("2026-09-22T12:17:59Z")).toBe(0);
+      expect(await flips("2026-09-22T12:18:00Z")).toBe(1);
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${RESTRICTED}`;
       await polled(sql, RESTRICTED, LATER);
-      await refresh();
+      await flips(LATER);
     }
+  });
+});
+
+describe("a reading restated with another deadline", () => {
+  test("takes the fusion it is in along, to a later one and to an earlier one", async () => {
+    const poll = (now: string, expiresAt?: string) => {
+      const { expiresAt: _was, ...fetched } = twinE5["freshness"] as Rec;
+      const freshness = { ...fetched, ...(expiresAt === undefined ? {} : { expiresAt }) };
+      return writeSnapshot(
+        sql,
+        RESTRICTED,
+        { observations: [{ ...twinE5, freshness }] },
+        { ...ctx, now, complete: false },
+      );
+    };
+    const deadline = async () =>
+      ((await fullE5()).record["freshness"] as { expiresAt?: string }).expiresAt;
+    try {
+      await poll("2026-09-22T12:06:00.000Z", "2026-09-22T13:06:00.000Z");
+      expect(await deadline()).toBe("2026-09-22T13:06:00.000Z");
+      for (const [now, until] of [
+        ["2026-09-22T12:36:00.000Z", "2026-09-22T13:36:00.000Z"],
+        ["2026-09-22T12:37:00.000Z", "2026-09-22T12:50:00.000Z"],
+      ] as const) {
+        const { observations } = await poll(now, until);
+        // The reading itself is the same one, and is not written again.
+        expect(observations).toMatchObject({ unchanged: 1, latest: 0 });
+        expect(await deadline()).toBe(until);
+      }
+    } finally {
+      await poll("2026-09-22T12:38:00.000Z");
+    }
+    expect(await deadline()).toBeUndefined();
   });
 });
 
@@ -573,18 +731,18 @@ describe("a restricted flip at boot", () => {
   ];
   const basisOf = async (id: string) => {
     const [row] = await sql`
-      SELECT fusion_restricted, fusion_tier FROM conditions.source WHERE id = ${id}`;
+      SELECT fusion_withheld, fusion_tier FROM conditions.source WHERE id = ${id}`;
     return row;
   };
 
   test("a source never refreshed is refreshed once, then settled", async () => {
     await syncSources(sql, baseline());
-    expect(await basisOf(RESTRICTED)).toEqual({ fusion_restricted: null, fusion_tier: null });
+    expect(await basisOf(RESTRICTED)).toEqual({ fusion_withheld: null, fusion_tier: null });
     const first = await refreshOutdated();
     expect(first.sources).toEqual([RELAY, RESTRICTED, PUBLIC].sort());
     expect(first.settled).toEqual(first.sources);
     expect(await basisOf(RESTRICTED)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
     expect((await fusedOf("e5")).map((r) => r.source_id)).toEqual([
@@ -664,7 +822,7 @@ describe("a restricted flip at boot", () => {
     expect(counts.sources).toEqual([RESTRICTED]);
     expect(counts).toMatchObject({ settled: [RESTRICTED], features: 1, total: 1 });
     expect(await basisOf(RESTRICTED)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "aggregator",
     });
   });
@@ -672,7 +830,7 @@ describe("a restricted flip at boot", () => {
   test("a refresh stopped part-way resumes on the next boot", async () => {
     await boot(aggregator());
     expect(await basisOf(RESTRICTED)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "aggregator",
     });
     const stop = new AbortController();
@@ -694,7 +852,7 @@ describe("a restricted flip at boot", () => {
     // The register's other station is not yet refreshed: it stays outdated.
     expect(counts.settled).not.toContain(PUBLIC);
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: false,
+      fusion_withheld: [],
       fusion_tier: "authoritative",
     });
 
@@ -703,7 +861,7 @@ describe("a restricted flip at boot", () => {
     expect(resumed.settled).toEqual(resumed.sources);
     expect(resumed).toMatchObject({ features: 2, total: 2 });
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
     const e5 = await fusedOf("e5");
@@ -714,7 +872,7 @@ describe("a restricted flip at boot", () => {
   test("a refresh that fails part-way resumes on the next boot", async () => {
     await boot(restrictedRegister());
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
     const sources = baseline();
@@ -732,7 +890,7 @@ describe("a restricted flip at boot", () => {
     expect(committed).toEqual([1]);
     // The failed batch rolled back with the register's basis.
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
 
@@ -871,6 +1029,19 @@ describe("where a crowd-won public fusion sits", () => {
 
   test("a crowd fusion with no public member to sit at is not public", async () => {
     await refreshCrowd(STALE, { registerRestricted: true });
+    expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(relay)]]);
+  });
+
+  test("no fusion sits where a source puts the station that is read from a peer", async () => {
+    await refreshCrowd(STALE, { registerRestricted: true });
+    try {
+      // The relay states no reading here, only the place.
+      await readFrom(RELAY, "peer.example", "peer.example");
+      expect(await flips(LATER)).toBeGreaterThan(0);
+      expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(twin)]]);
+    } finally {
+      await readHereAgain();
+    }
     expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(relay)]]);
   });
 

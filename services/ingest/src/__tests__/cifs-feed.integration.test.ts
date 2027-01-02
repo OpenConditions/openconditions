@@ -12,7 +12,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedMetrics } from "../feed-metrics.js";
-import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
+import { createRoleState, type RunResult } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import {
   registry,
@@ -210,7 +211,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     };
   }
 
-  it("renews retrieval TTL across HTTP 304s, fails closed on errors/malformed polls, and enforces withdrawal authority", async () => {
+  it("renews retrieval TTL across HTTP 304s, fails closed on errors, reads on beside a malformed incident, and enforces withdrawal authority", async () => {
     const feed = cifsFeed("de-test-cifs-partial");
     let mode: "ok" | "not_modified" | "server_error" | "malformed" | "string_status_503" | "empty" =
       "ok";
@@ -301,18 +302,18 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     expect(rFail.outcome).toBe("failed");
     await expectLive(feed, "2026-09-06T10:11:00.000Z");
 
-    // 4. Malformed mixed poll fails closed and must NOT poison the held payload for later 304s
+    // 4. Beside a malformed incident the other one is read, and renewed like after any answer
     mode = "malformed";
     const rBad = await pollAt("2026-09-06T10:09:00Z");
-    expect(rBad.error).toBeDefined();
-    await expectLive(feed, "2026-09-06T10:11:00.000Z");
+    expect(rBad.error).toBeUndefined();
+    await expectLive(feed, "2026-09-06T10:14:00.000Z");
 
-    // 4b. Subsequent 304 for If-None-Match: "v1" replays the last accepted "v1" body and renews TTL
-    mode = "not_modified";
-    const rRecover = await pollAt("2026-09-06T10:09:30Z");
-    expect(lastIfNoneMatch).toBe('"v1"');
+    // 4b. It came without a validator, so the one of an earlier body is asked with no more
+    mode = "ok";
+    const rRecover = await pollAt("2026-09-06T10:10:00Z");
+    expect(lastIfNoneMatch).toBeNull();
     expect(rRecover.error).toBeUndefined();
-    await expectLive(feed, "2026-09-06T10:14:30.000Z");
+    await expectLive(feed, "2026-09-06T10:15:00.000Z");
 
     // 5. Empty 200 poll on default partial CIFS does NOT withdraw existing closure
     mode = "empty";
@@ -340,7 +341,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
         )
         ?.split(" ")
         .at(-1);
-    const partialEmpty = await meteredPoll(feed, () => pollAt("2026-09-06T10:10:30Z"));
+    const partialEmpty = await meteredPoll(feed, () => pollAt("2026-09-06T10:11:00Z"));
     expect(partialEmpty.error).toBeUndefined();
     expect(partialEmpty).toMatchObject({ outcome: "changed", deleted: 0 });
     expect(await polls(feed, "changed")).toBe("1");
@@ -348,7 +349,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     await expectLive(feed);
 
     // 6. Qualified complete CIFS feed refuses HTTP 200 failure envelopes (including string "503")
-    //    and only withdraws on a recognized empty 200 snapshot
+    //    and only withdraws on a recognized empty 200 snapshot it repeats for ten minutes
     const completeFeed = cifsFeed("de-test-cifs-complete", {
       snapshot: { completeness: "complete" },
     });
@@ -363,8 +364,13 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     const heldId = await expectLive(completeFeed);
 
     mode = "empty";
+    for (const minute of ["02", "07"]) {
+      const held = await pollComplete(`2026-09-06T10:${minute}:00Z`);
+      expect(held.error).toMatch(/shrank from 1 to 0/);
+      await expectLive(completeFeed);
+    }
     const completeEmpty = await meteredPoll(completeFeed, () =>
-      pollComplete("2026-09-06T10:02:00Z"),
+      pollComplete("2026-09-06T10:12:00Z"),
     );
     expect(completeEmpty.error).toBeUndefined();
     expect(completeEmpty).toMatchObject({ outcome: "complete_empty", deleted: 1 });
@@ -374,7 +380,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     expect(rows).toEqual([
       {
         id: heldId,
-        tombstoned_at: new Date("2026-09-06T10:02:00Z"),
+        tombstoned_at: new Date("2026-09-06T10:12:00Z"),
         tombstone_reason: "withdrawn",
       },
     ]);

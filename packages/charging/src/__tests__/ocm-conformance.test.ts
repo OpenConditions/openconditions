@@ -7,8 +7,8 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -40,12 +40,13 @@ const poi = (over: Json = {}, connection: Json = {}, address: Json = {}): Json =
   StatusType: { ID: 50, IsOperational: true },
   UsageType: { ID: 1 },
   SubmissionStatus: { ID: 200, IsLive: true },
+  DataProvider: { ID: 1, Title: "Open Charge Map Contributors", License: "CC-BY-4.0" },
   Connections: [{ ID: 10, ConnectionTypeID: 25, CurrentTypeID: 20, PowerKW: 22, ...connection }],
   ...over,
 });
 
 function parse(pois: Json[]): ParseOutput {
-  const out = chargingDomain.formats["ocm"]!.parse(
+  const out = chargingReaders["ocm"]!.parse(
     catalogFeed(FEED_ID),
     { main: [Buffer.from(JSON.stringify(pois))] },
     parseContext(FETCHED, 86400),
@@ -148,10 +149,7 @@ const ADDRESS_UNREAD: Readonly<Record<string, [unknown, string]>> = {
   CountryID: [21, "the country is read from its ISO code"],
   Distance: [3.2, "the distance from a query point, no property of the site"],
   DistanceUnit: [2, "the unit of that distance"],
-  ContactEmail: [
-    "site@example.org",
-    "the site's contact address; the model holds e-mail addresses of organisations only",
-  ],
+  ContactEmail: ["site@example.org", "an e-mail address, which may be a person's"],
 };
 
 const CONNECTION_READ: Readonly<Record<string, unknown>> = {

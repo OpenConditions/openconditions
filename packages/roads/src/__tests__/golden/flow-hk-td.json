@@ -13,7 +13,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -140,7 +146,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "7239bef47745aa532bc6132e11122fbbefa4486123837d7e6cf16eaf4c2846ce"
+      "contentHash": "5d7e72e95ed9eb493b31695437cfc892d5aa874d049f4ea81416736da25dffe6"
     }
   ],
   "observations": [
@@ -157,7 +163,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -199,7 +211,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "49d0589cf88022ebe08ea5eb5005d68a74f59a3ff3f15b75c7393cac75fdeb32"
+      "contentHash": "e8ba5c9a486749cd594da5ce2fb4e5e21978a18a21cdb67badeaebc8de7c0788"
     },
     {
       "id": "oc:observation:hk-td-flow:4178a64de6501073d8592bc48dcb8a508891563774ff5cc8da899b2ddaf9d4c0",
@@ -214,7 +226,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -256,7 +274,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "3f6ecd24b5d4fc7e3189d80b2a6ca3b3c7051f3bc08fb2a40b2fa8801d522572"
+      "contentHash": "36ddd497a31f40f3a3f8ad066ef5b4fd4a27486ed4ac539c7c94c69e2f4b1bb7"
     },
     {
       "id": "oc:observation:hk-td-flow:2d5c3a42e3f74fe5388274b7020028cf09e1cb3f994a6b967881e6e45f016f4b",
@@ -271,7 +289,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -313,7 +337,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "d764463d67df0d91d87935595602dc81bc4c0b6de9e0ed71f47d40d1df0d6f19"
+      "contentHash": "7272186a618670d55d054b1571aeb37a11b8706af94a60ba2002e279bb4c9364"
     },
     {
       "id": "oc:observation:hk-td-flow:a5051670b626aa5caf3529d1f097ad5b4b5f0e7027ae39f61debb9699d18207c",
@@ -328,7 +352,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -371,7 +401,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "61e4aac02a7491bff8c06b08f2168bd7f65ed209915b5b35694f11a9133b752e"
+      "contentHash": "f37cae12bd196bf017cd35a31db8838e0418ad221c1a6f52bd641093afb4a8b1"
     },
     {
       "id": "oc:observation:hk-td-flow:680fbc657be6976e1310d7f2654c5dd0cb4de583eab6436e77c999963be9a9a0",
@@ -386,7 +416,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -429,7 +465,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "476b88f48711a8dd429f7cb71a47186b6c389a14797be9b3c6a268b7c469a189"
+      "contentHash": "05b153e2b626d2cef82ce0e7f8c4c0b4bb1971070864263feea6d4bfbb3a87f3"
     },
     {
       "id": "oc:observation:hk-td-flow:2fc440e0df6c5076ae912a2f8dd80bd0502fa11d12bb86f50c9a4081b2ec5b4f",
@@ -444,7 +480,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -487,7 +529,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "9c01631cce84916369e63bda750ca3eea1cbcc6c0028db7aebbe6731a82c574a"
+      "contentHash": "ba2ccdb30fc6219c60ee329ad15ec8427a47dfd55abeb9fda926f4b188d7bbe5"
     },
     {
       "id": "oc:observation:hk-td-flow:a63c21ad55ff532b97116137a8863d2df660fdc3c5e4446624b33c451b928098",
@@ -502,7 +544,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -545,7 +593,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "bde5553cf6b9d8b42b8f6de30039b713dcae0f1ad9ddd6dae15113404121a26b"
+      "contentHash": "b5854add52011ad70b828c0c1b59a4ff6f88e88ec2071a1aa2f1d4ab2bf111c3"
     },
     {
       "id": "oc:observation:hk-td-flow:89a799d4a6fbf6452a7f1209c2b49b748de525ca5c710df7858e708d53d12e13",
@@ -560,7 +608,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -603,7 +657,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "bfeaeb76a92b86a4fe9458eae9dc6d13c1fd02325514f73f4ae98a2afb0e1d57"
+      "contentHash": "87fe6c958bef68aca7eb8fe0e2779df9ba0d2e72277883ea2c196128f42c09e1"
     },
     {
       "id": "oc:observation:hk-td-flow:8fc16e998ca06b889d311b6f99cc774b323b50b35916a1da4e10b5fd4f0b6451",
@@ -618,7 +672,13 @@
         },
         "extent": "point",
         "geometryOrigin": "site_table",
-        "fuzziness": "exact"
+        "fuzziness": "exact",
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "SE",
+          "text": "South East"
+        }
       },
       "provenance": {
         "origin": "feed",
@@ -661,7 +721,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "7084e0817987d83927663e9533bcbdb81d87f9cea442ff2cf93d486fb9b90972"
+      "contentHash": "95eb5e09c1304314c7dd8de4884653dff77b5fa035d7988dbdd37ae355e80649"
     }
   ],
   "situations": []

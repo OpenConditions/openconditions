@@ -6,6 +6,8 @@ import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { testFeed } from "./helpers/catalog.js";
 
+/** A database that holds no source yet, so the catalogue speaks for itself. */
+const NO_POLICY = (async () => []) as unknown as postgres.Sql;
 const TOKEN = "t".repeat(32);
 
 const active = testFeed({ operator: "zeta", name: "Zeta events", attribution: "Zeta" });
@@ -75,7 +77,7 @@ const app = Fastify();
 
 beforeAll(async () => {
   registerScope(app, TOKEN);
-  registerApiRoutes(app, {} as postgres.Sql, {
+  registerApiRoutes(app, NO_POLICY, {
     registry: productionRegistry(),
     catalog,
     crowd,
@@ -96,7 +98,7 @@ describe("GET /sources", () => {
   it("lists active and on-demand feeds by id, skipping disabled feeds and catalogue children", async () => {
     const res = await app.inject({ method: "GET", url: "/sources" });
     expect(res.statusCode).toBe(200);
-    expect(res.headers["cache-control"]).toBe("public, max-age=300");
+    expect(res.headers["cache-control"]).toBe("public, no-cache");
     const body = res.json() as Body;
     expect(Date.parse(body.generatedAt)).not.toBeNaN();
     expect(body.sources.map((s) => s["id"])).toEqual(
@@ -197,7 +199,7 @@ describe("GET /sources", () => {
     const anonymous = await app.inject({ method: "GET", url: "/sources" });
     expect((anonymous.json() as Body).scope).toBe("public");
     expect(anonymous.headers["vary"]).toContain("Authorization");
-    expect(anonymous.headers["cache-control"]).toBe("public, max-age=300");
+    expect(anonymous.headers["cache-control"]).toBe("public, no-cache");
     const operator = await app.inject({
       method: "GET",
       url: "/sources",
@@ -220,7 +222,7 @@ describe("GET /sources of a feed whose credit names the year", () => {
 
   beforeAll(async () => {
     registerScope(dated, undefined);
-    registerApiRoutes(dated, {} as postgres.Sql, {
+    registerApiRoutes(dated, NO_POLICY, {
       registry: productionRegistry(),
       catalog: { sources: [copernicus] },
       now: () => new Date("2027-01-01T00:05:00Z"),
@@ -243,7 +245,7 @@ describe("GET /sources without an operator token configured", () => {
 
   beforeAll(async () => {
     registerScope(open, undefined);
-    registerApiRoutes(open, {} as postgres.Sql, { registry: productionRegistry(), catalog });
+    registerApiRoutes(open, NO_POLICY, { registry: productionRegistry(), catalog });
     await open.ready();
   });
 
@@ -257,7 +259,7 @@ describe("GET /sources without an operator token configured", () => {
     });
     expect(res.statusCode).toBe(200);
     expect((res.json() as Body).scope).toBe("public");
-    expect(res.headers["cache-control"]).toBe("public, max-age=300");
+    expect(res.headers["cache-control"]).toBe("public, no-cache");
   });
 
   it("states no crowd credit when none is configured", async () => {

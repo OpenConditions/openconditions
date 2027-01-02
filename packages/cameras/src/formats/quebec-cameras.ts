@@ -1,11 +1,13 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { cameraDraft } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
@@ -15,7 +17,7 @@ function object(value: unknown): Record<string, unknown> {
 
 /** The WFS inventory licenses metadata and link values, not linked player content. */
 export function parseQuebecCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -23,7 +25,7 @@ export function parseQuebecCameras(
   const [body] = bodies;
   if (bodies.length !== 1 || body === undefined)
     throw new Error("Québec cameras require one complete EPSG:4326 export");
-  const collection = object(JSON.parse(body.toString("utf8")));
+  const collection = object(jsonOf(body, "the camera list"));
   const rows = collection["features"];
   if (
     collection["type"] !== "FeatureCollection" ||
@@ -32,6 +34,7 @@ export function parseQuebecCameras(
     collection["numberMatched"] !== rows.length
   )
     throw new Error("Incomplete Québec camera inventory");
+  accountFor(body);
   const out = emptyParseOutput();
   const seen = new Set<string>();
   for (const row of rows) {
@@ -63,7 +66,8 @@ export function parseQuebecCameras(
       const value = text(key);
       return value === undefined ? [] : [{ lang, text: value }];
     });
-    const road = text("NumeroRoute");
+    // Five digits with leading zeros: autoroute 540 is written 00540.
+    const road = text("NumeroRoute")?.replace(/^0+(?=\d)/, "");
     const draft = cameraDraft(
       feed,
       { fetchedAt: ctx.fetchedAt, out },

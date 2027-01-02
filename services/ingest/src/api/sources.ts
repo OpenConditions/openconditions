@@ -8,8 +8,10 @@ import {
   effectiveRights,
   type LicenseEvidence,
   type Permissions,
+  policyRights,
   resolveAttribution,
 } from "@openconditions/ingest-framework";
+import type { SourceStanding } from "@openconditions/storage";
 
 /** One feed the instance serves, as a consumer credits and discloses it. */
 export interface Source {
@@ -39,7 +41,7 @@ export interface Source {
   terms?: { url?: string; reviewedAt?: string; note?: string };
   /** A notice the publisher requires to accompany any display of its data, verbatim. */
   notice?: string;
-  /** What the licence and terms declare. */
+  /** What may be done with the data here: the licence and terms, less what was withdrawn since. */
   rights: EffectiveRights;
   /** The publisher's statement the rights rest on; null while the claim is unchecked. */
   evidence: LicenseEvidence | null;
@@ -75,7 +77,24 @@ function imageHostsOf(feed: CatalogFeed): string[] | undefined {
     : undefined;
 }
 
-function sourceOf(feed: CatalogFeed, at: Date): Source {
+/**
+ * What a source's data may be used for here, over what its definition says:
+ * the definition can grant more than the instance may still do with what it
+ * holds, and an operator can have denied a use since the service started.
+ */
+type Standings = ReadonlyMap<string, Pick<SourceStanding, "policy" | "withheld">>;
+
+function sourceOf(definition: CatalogFeed, at: Date, standings: Standings): Source {
+  const standing = standings.get(definition.id);
+  const feed =
+    standing === undefined
+      ? definition
+      : {
+          ...definition,
+          rights: policyRights(standing.policy),
+          permissions: standing.policy.permissions,
+          restricted: standing.withheld.includes("share"),
+        };
   const imageHosts = imageHostsOf(feed);
   const terms = {
     ...(feed.terms?.url ? { url: feed.terms.url } : {}),
@@ -121,12 +140,16 @@ function sourceOf(feed: CatalogFeed, at: Date): Source {
  * The feeds the instance serves, sorted by id: the enabled feeds of the
  * catalogue, scheduled and on demand. A catalogue's children are credited
  * through their parent and left out. An attribution's `{year}` is the
- * year of `at`.
+ * year of `at`, and each source's rights are those `standings` has in force.
  */
-export function sourcesOf(catalog: Pick<Catalog, "sources">, at: Date = new Date()): Source[] {
+export function sourcesOf(
+  catalog: Pick<Catalog, "sources">,
+  at: Date = new Date(),
+  standings: Standings = new Map(),
+): Source[] {
   return catalog.sources
     .filter((feed) => feed.parentSourceId === undefined && feed.disabled === undefined)
-    .map((feed) => sourceOf(feed, at))
+    .map((feed) => sourceOf(feed, at, standings))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 

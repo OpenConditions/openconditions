@@ -1,6 +1,6 @@
+import { federatedSnapshot } from "@openconditions/ingest-framework";
 import {
   buildRegistry,
-  contentHash,
   type FusableObservation,
   fuse,
   fusedObservation,
@@ -15,17 +15,16 @@ import {
   admitFederatedRecord,
   applyRecordFilter,
   type FederatedRecord,
-  federatedSnapshot,
   OUTBOX_CURSOR_START,
+  type OutboxEntry,
   outboxEtag,
-  type RecordOutboxEntry,
-  readInboundEntry,
 } from "../index.js";
 
 const registry = buildRegistry(productionModules);
 const PEER = "peer.example.net";
 const NOW = "2026-10-01T12:00:00Z";
 const KEY = "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY";
+const EPOCH = "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514";
 
 function sealed(draft: Record<string, unknown>, instanceId = PEER): FederatedRecord {
   const result = sealRecord(registry, draft, { instanceId, revision: 1, recordedAt: NOW });
@@ -123,16 +122,20 @@ function evseReading(instant: string) {
   return sealed({ id: observationId("de-bw-ocpdb", draft as never), ...draft });
 }
 
-const entry = (record: FederatedRecord, seq: number): RecordOutboxEntry => ({
+const entry = (record: FederatedRecord, seq: number): OutboxEntry => ({
   seq,
   txid: "1000",
+  sourceId: record.provenance.sourceId,
+  sourceEpoch: EPOCH,
+  version: seq,
+  ordinal: 0,
+  position: 1000 + seq,
   operation: "create",
   recordClass: record.class,
   recordId: record.id,
   canonicalId: null,
   kind: record.kind,
   domain: record.domain,
-  ...(record.property === undefined ? {} : { property: record.property }),
   createdAt: NOW,
   record,
 });
@@ -193,35 +196,19 @@ describe("the subscriber filter on records", () => {
     expect(ids({ minEvidenceTier: "self_reported" })).toEqual([1, 2, 3]);
   });
 
-  it("passes a crowd update that turns negated or expired, whatever the tier asked for", () => {
+  it("does not identify withdrawn crowd reports without proof of a prior match", () => {
     const turned = ["negated", "expired"].map((state, i) => ({
       ...entry(crowdAccident(state), 10 + i),
       operation: "update" as const,
     }));
-    expect(applyRecordFilter(turned, undefined, NOW).map((e) => e.seq)).toEqual([10, 11]);
-    expect(
-      applyRecordFilter(turned, { minEvidenceTier: "externally_resolved" }, NOW).map((e) => e.seq),
-    ).toEqual([10, 11]);
+    expect(applyRecordFilter(turned, undefined, NOW)).toEqual([]);
+    expect(applyRecordFilter(turned, { minEvidenceTier: "externally_resolved" }, NOW)).toEqual([]);
     expect(applyRecordFilter(turned, { kinds: ["closure"] }, NOW)).toEqual([]);
   });
 
-  it("sends a withdrawn crowd report as a retraction, never with what it said", () => {
-    const turned = ["negated", "expired"].map((state, i) => ({
-      ...entry(crowdAccident(state), 10 + i),
-      operation: "update" as const,
-    }));
-    const out = applyRecordFilter(turned, undefined, NOW);
-    expect(out.map((e) => [e.operation, e.reason, e.record])).toEqual([
-      ["delete", "withdrawn", undefined],
-      ["delete", "expired", undefined],
-    ]);
-    expect(out.every((e) => e.tombstone === true)).toBe(true);
-  });
-
-  it("filters by class, kind, domain and property, from the journal's columns", () => {
+  it("filters by class, kind and domain, from the journal's columns", () => {
     expect(ids({ kinds: ["closure"] })).toEqual([1]);
     expect(ids({ classes: ["observation"] })).toEqual([]);
-    expect(ids({ properties: ["charging.evse_status"] })).toEqual([]);
     expect(ids({ domains: ["roads"] })).toEqual([1, 3]);
     expect(ids({ domains: ["hazards"] })).toEqual([]);
   });
@@ -235,20 +222,11 @@ describe("the subscriber filter on records", () => {
     expect(out!.record!.provenance.reporter).toBeUndefined();
   });
 
-  it("ages a reading by when it was journalled: a state stated days ago, changed now, passes", () => {
-    // Unchanged for two days, first written now.
-    const status = evseReading("2026-09-29T12:00:00Z");
-    const journalled = entry(status, 20);
-    expect(applyRecordFilter([journalled], { maxAgeSec: 3600 }, NOW)).toHaveLength(1);
-    const old = { ...journalled, createdAt: "2026-09-29T12:00:00Z" };
-    expect(applyRecordFilter([old], { maxAgeSec: 3600 }, NOW)).toEqual([]);
-  });
-
   it("keeps ETag filter keys canonical while preserving the order of array values", () => {
     const tag = (kinds: string[]) =>
-      outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, { maxAgeSec: 60, kinds }, 1);
-    expect(tag(["incident", "closure"])).toBe('"1000.1-3011e2ff206467cb"');
-    expect(tag(["closure", "incident"])).toBe('"1000.1-971621e9b8cf767c"');
+      outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, { maxAgeSec: 60, kinds });
+    expect(tag(["incident", "closure"])).toBe('"1000.1-8fcf24ebee17fc2f"');
+    expect(tag(["closure", "incident"])).toBe('"1000.1-e1d9509ac3923e29"');
   });
 
   it("changes the ETag when the only situation ages out at the same scanned cursor", () => {
@@ -257,7 +235,7 @@ describe("the subscriber filter on records", () => {
       const orderedItems = applyRecordFilter([entries[0]!], filter, now);
       expect(orderedItems).toHaveLength(count);
       const body = Buffer.from(JSON.stringify({ highWaterMark: "1000.1", orderedItems }));
-      return outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, filter, 1, undefined, body);
+      return outboxEtag("1000.1", "epoch", OUTBOX_CURSOR_START, 10, filter, undefined, body);
     };
     const before = tag("2026-10-01T11:00:59Z", 1);
     const after = tag("2026-10-01T11:01:01Z", 0);
@@ -265,10 +243,10 @@ describe("the subscriber filter on records", () => {
     expect(tag("2026-10-01T11:01:02Z", 0)).toBe(after);
   });
 
-  it("filters by age and box, and always passes a retraction", () => {
+  it("filters by age and box, and requires prior facts for a retraction", () => {
     expect(ids({ maxAgeSec: 1800 })).toEqual([3]);
     expect(ids({ bbox: [5, 52, 6, 53] })).toEqual([]);
-    const retraction: RecordOutboxEntry = {
+    const retraction: OutboxEntry = {
       ...entries[0]!,
       seq: 9,
       operation: "delete",
@@ -276,64 +254,51 @@ describe("the subscriber filter on records", () => {
       tombstone: true,
       reason: "withdrawn",
     };
-    expect(applyRecordFilter([retraction], { kinds: ["alert"] }, NOW)).toEqual([retraction]);
+    expect(applyRecordFilter([retraction], { kinds: ["alert"] }, NOW)).toEqual([]);
   });
 });
 
 describe("receiving a peer's record", () => {
   const peerVersions = schemaVersions(registry);
-  const receipt = { peerInstanceId: PEER, peerVersions, receivedAt: NOW };
+  const sender = { peerInstanceId: PEER, peerVersions };
 
-  it("keeps the record and adds the receipt to its origin chain", () => {
-    const admitted = admitFederatedRecord(registry, receipt, feedClosure());
-    expect(admitted.admitted).toBe(true);
-    if (!admitted.admitted) return;
-    expect(admitted.record["provenance"]).toMatchObject({
-      instanceId: PEER,
-      originChain: [{ instanceId: PEER, viaPeer: PEER, receivedAt: NOW }],
-    });
+  it("keeps the record as its peer has it, and takes none the peer was given", () => {
+    const closure = feedClosure();
+    const passedOn = (originChain: unknown) =>
+      admitFederatedRecord(registry, sender, {
+        ...closure,
+        provenance: { ...closure.provenance, originChain },
+      });
+    const own = { admitted: true, record: closure, stripped: [] };
+    expect(admitFederatedRecord(registry, sender, closure)).toEqual(own);
+    expect(passedOn([])).toEqual(own);
+    for (const chain of [[{ instanceId: "other.example", receivedAt: NOW }], "other.example"])
+      expect(passedOn(chain)).toMatchObject({
+        admitted: false,
+        issues: [{ path: ["provenance", "originChain"], code: "relayed" }],
+      });
   });
 
   it("never keeps a reporter's key, even when a peer sent one", () => {
     const sent = crowdAccident("corroborated");
     expect(sent.provenance.reporter).toBeDefined();
-    const admitted = admitFederatedRecord(registry, receipt, sent);
+    const admitted = admitFederatedRecord(registry, sender, sent);
     expect(admitted.admitted).toBe(true);
     if (admitted.admitted) expect(admitted.record["provenance"]).not.toHaveProperty("reporter");
   });
 
-  it.each(["create", "update"])(
-    "refuses null provenance on %s and admits the next entry",
-    (operation) => {
-      const record = feedClosure();
-      const page = [
-        { ...entry(record, 1), operation, record: { ...record, provenance: null } },
-        entry(record, 2),
-      ];
-      const outcomes = page.map((item) => {
-        const read = readInboundEntry(item);
-        if (!read.ok || !("record" in read.entry)) throw new Error("expected a change entry");
-        return admitFederatedRecord(registry, receipt, read.entry.record);
-      });
-      expect(outcomes).toMatchObject([
-        {
-          admitted: false,
-          issues: [
-            { path: ["provenance"], code: "invalid_type", message: "provenance is missing" },
-          ],
-        },
-        { admitted: true, record: { id: record.id } },
-      ]);
-    },
-  );
+  it("refuses a record without provenance", () => {
+    expect(
+      admitFederatedRecord(registry, sender, { ...feedClosure(), provenance: null }),
+    ).toMatchObject({
+      admitted: false,
+      issues: [{ path: ["provenance"], code: "invalid_type", message: "provenance is missing" }],
+    });
+  });
 
   it("refuses another instance's record, an on-demand answer, and a non-object", () => {
     expect(
-      admitFederatedRecord(
-        registry,
-        { ...receipt, peerInstanceId: "other.example" },
-        feedClosure(),
-      ),
+      admitFederatedRecord(registry, { ...sender, peerInstanceId: "other.example" }, feedClosure()),
     ).toMatchObject({
       admitted: false,
       issues: [{ code: "relayed" }],
@@ -342,11 +307,11 @@ describe("receiving a peer's record", () => {
       ...feedClosure(),
       provenance: { ...feedClosure().provenance, accessMode: "on_demand" },
     };
-    expect(admitFederatedRecord(registry, receipt, onDemand)).toMatchObject({
+    expect(admitFederatedRecord(registry, sender, onDemand)).toMatchObject({
       admitted: false,
       issues: [{ code: "never_federated" }],
     });
-    expect(admitFederatedRecord(registry, receipt, "x")).toMatchObject({ admitted: false });
+    expect(admitFederatedRecord(registry, sender, "x")).toMatchObject({ admitted: false });
   });
 
   it("skips a kind this instance does not run, and accepts a newer minor's extra fields", () => {
@@ -359,144 +324,12 @@ describe("receiving a peer's record", () => {
     };
     const admitted = admitFederatedRecord(
       registry,
-      { ...receipt, peerVersions: peerAhead },
+      { ...sender, peerVersions: peerAhead },
       extended,
     );
     expect(admitted).toMatchObject({ admitted: true, stripped: ["details.detourSigned"] });
     expect(
-      admitFederatedRecord(registry, receipt, { ...feedClosure(), kind: "volcano_eruption" }),
+      admitFederatedRecord(registry, sender, { ...feedClosure(), kind: "volcano_eruption" }),
     ).toEqual({ admitted: false, skipped: "situation/volcano_eruption is not registered here" });
   });
-});
-
-describe("reading a peer's outbox entry", () => {
-  const head = {
-    seq: 7,
-    txid: "812",
-    recordClass: "situation",
-    recordId: "oc:situation:nl-ndw-events:SIT-1",
-    canonicalId: "c".repeat(64),
-  };
-
-  it("reads a change with its record and a retraction with its reason and revision", () => {
-    const record = feedClosure();
-    expect(readInboundEntry({ ...head, operation: "update", record })).toEqual({
-      ok: true,
-      entry: { ...head, operation: "update", record },
-    });
-    expect(
-      readInboundEntry({
-        ...head,
-        operation: "delete",
-        tombstone: true,
-        reason: "withdrawn",
-        revision: 4,
-      }),
-    ).toEqual({
-      ok: true,
-      entry: { ...head, operation: "delete", reason: "withdrawn", revision: 4 },
-    });
-    expect(
-      readInboundEntry({ ...head, operation: "delete", reason: "erased", revision: 1 }),
-    ).toEqual({
-      ok: true,
-      entry: { ...head, operation: "delete", reason: "withdrawn", revision: 1 },
-    });
-  });
-
-  it("refuses a retraction without the revision it ended at, but never an erasure", () => {
-    for (const revision of [undefined, 0, 1.5, "2"]) {
-      expect(
-        readInboundEntry({ ...head, operation: "delete", reason: "withdrawn", revision }),
-      ).toEqual({
-        ok: false,
-        recordId: head.recordId,
-        reason: "a delete carries the revision the record ended at",
-      });
-      expect(
-        readInboundEntry({ ...head, operation: "delete", reason: "rights_revoked", revision }),
-      ).toEqual({ ok: true, entry: { ...head, operation: "delete", reason: "rights_revoked" } });
-    }
-  });
-
-  it("refuses a retraction that carries a record, a change without one, and a malformed entry", () => {
-    expect(readInboundEntry({ ...head, operation: "delete", record: feedClosure() })).toEqual({
-      ok: false,
-      recordId: head.recordId,
-      reason: "a delete carries no record",
-    });
-    expect(readInboundEntry({ ...head, operation: "create" })).toMatchObject({
-      ok: false,
-      reason: "a create carries its record",
-    });
-    expect(
-      readInboundEntry({
-        ...head,
-        recordClass: "feature",
-        operation: "create",
-        record: { ...feedClosure(), class: "feature" },
-      }),
-    ).toEqual({
-      ok: false,
-      recordId: head.recordId,
-      reason: "malformed entry",
-    });
-    expect(readInboundEntry("x")).toEqual({ ok: false, reason: "malformed entry" });
-  });
-
-  it("reads a source's liveness, and refuses one without a source or a time", () => {
-    const liveness = {
-      seq: 8,
-      txid: "813",
-      operation: "liveness",
-      sourceId: "nl-ndw-flow",
-      domain: "roads",
-      polledAt: "2026-10-01T10:00:00+02:00",
-      createdAt: "2026-10-01T08:00:01.000Z",
-    };
-    expect(readInboundEntry(liveness)).toEqual({
-      ok: true,
-      entry: {
-        seq: 8,
-        txid: "813",
-        operation: "liveness",
-        sourceId: "nl-ndw-flow",
-        polledAt: "2026-10-01T08:00:00.000Z",
-      },
-    });
-    for (const broken of [
-      { ...liveness, sourceId: "" },
-      { ...liveness, polledAt: "yesterday" },
-      { ...liveness, seq: "8" },
-    ]) {
-      expect(readInboundEntry(broken)).toEqual({ ok: false, reason: "malformed liveness entry" });
-    }
-  });
-
-  it("reads the cadence a liveness states, and ignores one it cannot hold", () => {
-    const liveness = {
-      seq: 8,
-      txid: "813",
-      operation: "liveness",
-      sourceId: "nl-ndw-flow",
-      polledAt: "2026-10-01T08:00:00.000Z",
-    };
-    expect(readInboundEntry({ ...liveness, cadenceSec: 3600 })).toMatchObject({
-      ok: true,
-      entry: { cadenceSec: 3600 },
-    });
-    for (const cadenceSec of [0, -60, 1.5, "60", 8 * 86_400, 2 ** 40]) {
-      const read = readInboundEntry({ ...liveness, cadenceSec });
-      expect(read.ok).toBe(true);
-      expect((read as { entry: object }).entry).not.toHaveProperty("cadenceSec");
-    }
-  });
-});
-
-it("federation snapshot hashes the actual extras-disabled record", () => {
-  const original = feedClosure();
-  const snapshot = federatedSnapshot(original, { federateExtras: false })!;
-  expect(snapshot.extras).toBeUndefined();
-  expect(snapshot.contentHash).toBe(contentHash(snapshot as unknown as Record<string, unknown>));
-  expect(original.extras).toEqual({ situationRecordExtension: "x" });
 });

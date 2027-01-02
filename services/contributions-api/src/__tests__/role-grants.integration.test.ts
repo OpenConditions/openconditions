@@ -36,7 +36,7 @@ import { crossValidateObservation } from "../evidence/crossValidateObservation.j
 import {
   sweepCrossValidate,
   sweepCrossValidateObservations,
-  sweepFederatedCrossValidate,
+  withdrawLapsedMatches,
 } from "../evidence/crossValidateSweep.js";
 import { type PublicContext, redemptionContext, reportEpoch } from "../issuer/context.js";
 import { DEFAULT_ISSUER_NAME } from "../issuer/keys.js";
@@ -47,7 +47,6 @@ import {
   registry,
   reportAs,
   seedFeedSituation,
-  seedPeerCrowdReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
 import {
@@ -71,8 +70,8 @@ import {
 type Rec = Record<string, unknown>;
 const { BlindRSAMode, Client, Origin, TokenResponse } = publicVerif;
 
-const GRANT_SECRET_VALUE = "role-grants-test-grant-secret";
-const REVIEWER_TOKEN = "role-grants-test-reviewer-token";
+const GRANT_SECRET_VALUE = "role-grants-test-grant-secret-of-32-characters-and-more";
+const REVIEWER_TOKEN = "role-grants-test-reviewer-token-of-32-characters-and-more";
 const ENV = {
   OPENCONDITIONS_GRANT_SECRET: GRANT_SECRET_VALUE,
   OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
@@ -140,12 +139,7 @@ beforeAll(async () => {
       freshnessWindowSec: 900,
     })),
   );
-  // A peer subscribed to every class, so the capture triggers journal.
-  await owner`
-    INSERT INTO conditions.federation_subscription (id, peer_id, created_at, updated_at)
-    VALUES ('sub-1', 'peer.example.net', now(), now())`;
   await seedFeedSituation(owner, "feed-1");
-  await seedPeerCrowdReport(owner, "peer-1", [8.7, 49.2]);
   await ensureObservationPartitions(owner, {
     classes: retentionClasses(registry),
     now: new Date("2026-09-22T00:00:00.000Z"),
@@ -328,7 +322,13 @@ describe("the contributions service as its own role", () => {
 
   it("lands crowd situations, corroborates them and cross-validates one against a feed", async () => {
     // Where the feed's obstruction is: cross-validated against it.
-    ok(await report(await reporter(), { geometry: point(8.4, 49) }));
+    const matched = ok(await report(await reporter(), { geometry: point(8.4, 49) })).id!;
+    await db.sql`UPDATE conditions.situation SET validity_status = 'ended' WHERE origin = 'feed'`;
+    expect(await withdrawLapsedMatches(contributions, registry, clock.now, sweepLog)).toBe(1);
+    await db.sql`UPDATE conditions.situation SET validity_status = 'active' WHERE origin = 'feed'`;
+    expect(
+      await crossValidateAgainstFeeds(contributions, registry, matched, clock.now),
+    ).not.toBeNull();
     // Two independent reports of one phenomenon corroborate each other.
     ok(await report(await reporter(), { geometry: point(9.0, 44.0) }));
     ok(await report(await reporter(), { geometry: point(9.0, 44.0) }));
@@ -506,12 +506,6 @@ describe("the contributions service as its own role", () => {
   it("runs the cross-validation sweeps", async () => {
     clock.now = "2026-07-12T08:05:00.000Z";
     const local = await sweepCrossValidate(contributions, registry, clock.now, sweepLog);
-    const federated = await sweepFederatedCrossValidate(
-      contributions,
-      registry,
-      clock.now,
-      sweepLog,
-    );
     clock.now = "2026-10-01T07:05:00.000Z";
     const readings = await sweepCrossValidateObservations(
       contributions,
@@ -519,7 +513,7 @@ describe("the contributions service as its own role", () => {
       clock.now,
       sweepLog,
     );
-    expect([local.scanned, federated.scanned, readings.scanned]).not.toContain(0);
+    expect([local.scanned, readings.scanned]).not.toContain(0);
     expect(sweepFailures).toEqual([]);
   }, 60_000);
 });

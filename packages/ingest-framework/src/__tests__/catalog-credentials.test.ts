@@ -1,12 +1,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   credentialEnvName,
+  credentialValue,
   feedCredentialNames,
   requireCredential,
-  resolveCredential,
   strictCredential,
 } from "../catalog/credentials.js";
 import type { CatalogFeed } from "../catalog/types.js";
@@ -34,19 +34,16 @@ describe("credentials", () => {
     }
   });
 
-  test("mTLS CA honours the _FILE variant", () => {
-    const dir = mkdtempSync(join(tmpdir(), "oc-cred-"));
-    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-    const file = join(dir, "ca.pem");
-    writeFileSync(file, "  -----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n\n");
-    const env = { MOBILITHEK_CA_FILE: file };
-    expect(resolveCredential(env, "MOBILITHEK_CA")).toBe(
-      "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
-    );
-    expect(resolveCredential({ MOBILITHEK_CA: "  direct ", ...env }, "MOBILITHEK_CA")).toBe(
-      "direct",
-    );
-    expect(resolveCredential({}, "MOBILITHEK_CA")).toBeUndefined();
+  test("a value is taken as handed out, and never looked for anywhere else", () => {
+    vi.stubEnv("MOBILITHEK_CA", "from the environment");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const name = { name: "mobilithek.ca" };
+    expect(credentialValue({ "mobilithek.ca": "  handed out " }, name)).toBe("handed out");
+    expect(credentialValue({ "mobilithek.ca": "  " }, name)).toBeUndefined();
+    expect(credentialValue({}, name)).toBeUndefined();
+    expect(credentialValue({}, { ...name, default: "declared" })).toBe("declared");
   });
 
   test("a required service secret is read from its _FILE variant and named when missing", () => {
@@ -79,8 +76,6 @@ describe("credentials", () => {
     );
     // Neither set: an optional secret is simply absent.
     expect(strictCredential({}, "DATABASE_URL")).toBeUndefined();
-    // A feed credential keeps the lenient read: the scheduler skips the feed.
-    expect(resolveCredential({ DATABASE_URL_FILE: missing }, "DATABASE_URL")).toBeUndefined();
   });
 
   test("names cover auth, template and expand references", () => {
@@ -104,11 +99,22 @@ describe("credentials", () => {
         },
       }),
     );
+    const own = (field: string) => ({
+      account: "de-hh-autobahn-flow",
+      field,
+      name: `de-hh-autobahn-flow.${field}`,
+    });
     expect(names).toEqual([
-      { ref: "api_key", env: "DE_HH_AUTOBAHN_FLOW_API_KEY", optional: false },
-      { ref: "region", env: "DE_HH_AUTOBAHN_FLOW_REGION", optional: true, default: "eu" },
-      { ref: "@shared.token", env: "SHARED_TOKEN", optional: false },
-      { ref: "subs", env: "DE_HH_AUTOBAHN_FLOW_SUBS", optional: false },
+      { ref: "api_key", ...own("api_key"), optional: false },
+      { ref: "region", ...own("region"), optional: true, default: "eu" },
+      {
+        ref: "@shared.token",
+        account: "shared",
+        field: "token",
+        name: "shared.token",
+        optional: false,
+      },
+      { ref: "subs", ...own("subs"), optional: false },
     ]);
   });
 
@@ -125,10 +131,10 @@ describe("credentials", () => {
         },
       }),
     );
-    expect(names.map((n) => [n.env, n.optional])).toEqual([
-      ["MOBILITHEK_CERT", false],
-      ["MOBILITHEK_KEY", false],
-      ["MOBILITHEK_CA", true],
+    expect(names.map((n) => [n.name, n.optional])).toEqual([
+      ["mobilithek.cert", false],
+      ["mobilithek.key", false],
+      ["mobilithek.ca", true],
     ]);
     const own = feedCredentialNames(
       feed({
@@ -138,7 +144,7 @@ describe("credentials", () => {
         auth: { kind: "bearer", credential: "k" },
       }),
     );
-    expect(own[0]?.env).toBe("DE_PARENT_X_EVENTS_K");
+    expect(own[0]?.name).toBe("de-parent-x-events.k");
   });
 
   test("a ref is optional only when every use of it is", () => {

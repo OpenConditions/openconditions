@@ -1,10 +1,11 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { type DefaultTreeAdapterTypes, parse } from "parse5";
 import { GRANICA_CROSSINGS } from "../granica-crossings.js";
 import {
@@ -85,6 +86,7 @@ export function parseGranica(
   const [table] = tables;
   if (tables.length !== 1 || table === undefined) return fail("missing or duplicate country table");
   if (!table.sourceCodeLocation?.endTag) return fail("truncated table");
+  accountFor(buffer);
   if (!text(table).includes("WYJAZD Z RP") || !text(table).includes("Ukraina"))
     return fail("wrong country/direction");
   const dates = [...text(table).matchAll(/Stan na:\s*(\d{4})-(\d{1,2})-(\d{1,2})(?=\s|$)/g)];

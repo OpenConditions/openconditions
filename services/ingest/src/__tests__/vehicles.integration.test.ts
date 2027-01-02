@@ -13,7 +13,8 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
+import { createRoleState, type RunResult } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { registry } from "./helpers/situations.js";
 
@@ -129,35 +130,39 @@ it("tracks anonymous Digitraffic positions through repeated polls, movement, an 
   moved.properties["time"] = "2026-10-14T23:26:10Z";
   moved.geometry["coordinates"] = [25.508, 65.019, 0];
   body = JSON.stringify(doc);
-  const afterMove = await poll("2026-10-14T23:26:30.000Z");
+  // The new position can only displace the old one at the next minute's poll.
+  const requests = asked.length;
+  expect((await poll("2026-10-14T23:26:30.000Z")).notDue).toBe(true);
+  expect(asked).toHaveLength(requests);
+  const afterMove = await poll("2026-10-14T23:26:56.000Z");
   expect(afterMove.error).toBeUndefined();
+  expect(afterMove.outcome).toBe("changed");
 
   const updated = await series();
   expect(updated).toHaveLength(9);
   expect(
-    updated.filter((s) => s.expires_at.toISOString() === "2026-10-14T23:26:30.000Z"),
+    updated.filter((s) => s.expires_at.toISOString() === "2026-10-14T23:26:56.000Z"),
   ).toHaveLength(1);
-  const current = await positions("2026-10-14T23:26:31.000Z");
+  const current = await positions("2026-10-14T23:26:57.000Z");
   expect(current).toHaveLength(8);
   const ids = current.map((r) => (r["provenance"] as Rec)["recordId"]);
   expect(ids).toContain("202635100");
   expect(ids).not.toContain("202635031");
 
   body = EMPTY;
-  const result = await poll("2026-10-14T23:27:00.000Z");
+  const result = await poll("2026-10-14T23:27:56.000Z");
   expect(result.error).toBeUndefined();
   expect(result.outcome).toBe("complete_empty");
   const [status] = await sql<{ last_error: string | null }[]>`
       SELECT last_error FROM conditions.source_status WHERE source = ${SOURCE}`;
   expect(status!.last_error).toBeNull();
   expect(await series()).toHaveLength(9);
-  expect(await positions("2026-10-14T23:27:01.000Z")).toHaveLength(8);
+  expect(await positions("2026-10-14T23:27:57.000Z")).toHaveLength(8);
 
   const swept = await sweepRecords(sql, {
     registry,
     instanceId: "test.local",
     now: "2026-10-14T23:40:00.000Z",
-    maxAgeSec: 3600,
     historyDays: 90,
   });
   expect(swept.transient).toBe(9);

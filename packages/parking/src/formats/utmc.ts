@@ -1,19 +1,22 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingStatus } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   instantIn,
   lonLat,
   occupancyDrafts,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
 } from "../site.js";
 import { bareArray, finite, text } from "./values.js";
@@ -81,7 +84,7 @@ function staticSite(record: UtmcStatic): SiteInput | "malformed" | "no_geometry"
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: SiteInput,
   record: UtmcDynamic,
   ctx: ParseContext,
@@ -125,7 +128,7 @@ function readingsOf(
  * an unknown value, the readings published without it.
  */
 export function parseUtmc(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -141,7 +144,7 @@ export function parseUtmc(
         const id =
           typeof record === "object" && record !== null ? text(record.systemCodeNumber) : undefined;
         if (id !== undefined) named.add(id);
-        recordSkipped(feed.id, site);
+        recordUnread(feed.id, site, id === undefined ? undefined : siteId(feed, id));
         continue;
       }
       named.add(site.stationId);
@@ -153,19 +156,19 @@ export function parseUtmc(
   for (const body of payloads["status"] ?? []) {
     for (const record of bareArray<UtmcDynamic>(body, "utmc: status")) {
       if (typeof record !== "object" || record === null) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       // A record without dynamics holds nothing to lose.
       if ((record.dynamics?.length ?? 0) === 0) continue;
       const id = text(record.systemCodeNumber);
       if (id === undefined) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       const site = sites.get(id);
       if (site !== undefined) out.observations.push(...readingsOf(feed, site, record, ctx));
-      else if (!named.has(id)) recordSkipped(feed.id, "no_geometry");
+      else if (!named.has(id)) countSkipped(feed.id, "no_geometry");
     }
   }
   return out;

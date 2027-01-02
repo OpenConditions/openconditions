@@ -1,21 +1,23 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
-import type { SpineSubgraph } from "@openconditions/roads";
+import type { SpineSubgraph } from "@openconditions/road-network";
+import { sweepRecords } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { FeedStatusStore } from "../feed-status.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { drainBindingQueue } from "../pipeline/bind-records.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
-import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
-import { runSource } from "../pipeline/run.js";
 import { buildSegments } from "../pipeline/segment-build.js";
 import { registerPublishRoutes } from "../publish-routes.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed, testFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { liveSituationIds, spineToWays, storedSituation } from "./helpers/restrictions.js";
 import { registry, sweepSituations, writeSituations } from "./helpers/situations.js";
 
@@ -69,7 +71,7 @@ const xml = readFileSync(
 const spine = JSON.parse(
   readFileSync(
     new URL(
-      "../../../../packages/roads/src/bind/__tests__/fixtures/ndw-a76/spine.json",
+      "../../../../packages/roads/src/__tests__/fixtures/binding/ndw-a76/spine.json",
       import.meta.url,
     ),
     "utf8",
@@ -165,6 +167,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
     conditions.binding_queue CASCADE`;
   await sql`DELETE FROM conditions.source_status WHERE source = ${SOURCE}`;
+  await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${SOURCE}`;
 });
 
 const ids = () => liveSituationIds(sql, SOURCE);
@@ -203,7 +206,7 @@ async function ownBinding(id: string) {
 
 async function ingest(
   body = xml,
-  init: { status?: number; etag?: string; now?: string; parseProcess?: ParseProcess } = {},
+  init: { status?: number; etag?: string; now?: string; importers?: ImporterRunner } = {},
 ): Promise<Awaited<ReturnType<typeof runSource>>> {
   return runSource(ndwFeed, {
     sql,
@@ -211,7 +214,7 @@ async function ingest(
     lookup: fakeLookup,
     now: () => init.now ?? CHECKED_AT,
     model: MODEL,
-    ...(init.parseProcess ? { parseProcess: init.parseProcess } : {}),
+    ...(init.importers ? { importers: init.importers } : {}),
   });
 }
 
@@ -235,19 +238,20 @@ describe("ndw record lifecycle against a real database", () => {
     expect(await ids()).toEqual(
       [ROADWORKS_ID, LORRY_POSITIVE_ID, LORRY_NEGATIVE_ID, OBSTRUCTION_ID].sort(),
     );
-    const status = await sql<{ freshness_window_sec: number | null }[]>`
-      SELECT freshness_window_sec FROM conditions.source_status WHERE source = ${SOURCE}`;
+    const [window] = await sql<{ sec: number }[]>`
+      SELECT round(extract(epoch FROM fresh_until - accepted_at))::int AS sec
+        FROM conditions.source_endpoint WHERE source_id = ${SOURCE}`;
     // NDW's own 300 seconds, never Finland's inherited 600.
-    expect(status[0]!.freshness_window_sec).toBe(300);
+    expect(window!.sec).toBe(300);
   }, 180_000);
 
   it("publishes the capture parsed in the child process as it does parsed inline", async () => {
     const inline = await ingest(xml, { etag: 'W/"inline"' });
     expect(inline.error).toBeUndefined();
     const before = await stored(ROADWORKS_ID);
-    const child = createParseProcess({ minBytes: 0 });
+    const child = testImporters();
     try {
-      const apart = await ingest(xml, { etag: 'W/"apart"', parseProcess: child });
+      const apart = await ingest(xml, { etag: 'W/"apart"', importers: child });
       expect(apart.error).toBeUndefined();
       // The same drafts: every situation stands as it was, none written again.
       expect(apart).toMatchObject({ count: 0, inserted: 0, updated: 0, deleted: 0 });
@@ -325,20 +329,33 @@ describe("ndw record lifecycle against a real database", () => {
     // Every read's freshness deadline is NDW's own 300 seconds past its last
     // successful check; the orphan sweep still keeps the situations until the
     // source's 3600-second threshold, then ends them as expired.
-    const [status] = await sql<{ last_network_success_at: Date; freshness_deadline: Date }[]>`
-      SELECT last_network_success_at, freshness_deadline FROM conditions.source_status
+    const [status] = await sql<
+      {
+        last_network_success_at: Date;
+        freshness_deadline: Date;
+        poll_started_at: Date;
+        polled_at: Date;
+      }[]
+    >`
+      SELECT last_network_success_at, freshness_deadline, poll_started_at, polled_at
+        FROM conditions.source_status JOIN conditions.source_evidence USING (source)
        WHERE source = ${SOURCE}`;
+    expect(status!.poll_started_at).toEqual(new Date("2026-09-12T07:20:00.000Z"));
     expect(status!.freshness_deadline.getTime() - status!.last_network_success_at.getTime()).toBe(
       300_000,
     );
-    await sql`UPDATE conditions.source_status
-      SET last_success_at = now() - interval '301 seconds' WHERE source = ${SOURCE}`;
-    await sweepSituations(sql);
+    // Sweep relative to PostgreSQL's acceptance of the 304. The fallback for
+    // a source without an accepted schedule would keep its rows for a day.
+    const sweepAfter = (seconds: number) =>
+      sweepRecords(sql, {
+        ...MODEL,
+        now: new Date(status!.polled_at.getTime() + seconds * 1000).toISOString(),
+        historyDays: 7,
+      });
+    await sweepAfter(301);
     expect(await ids()).toHaveLength(4);
 
-    await sql`UPDATE conditions.source_status
-      SET last_success_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
-    await sweepSituations(sql);
+    await sweepAfter(3601);
     expect(await ids()).toEqual([]);
     expect((await stored(ROADWORKS_ID))?.tombstone_reason).toBe("expired");
   }, 240_000);
@@ -355,7 +372,7 @@ describe("ndw record lifecycle against a real database", () => {
     expect(await ids()).toContain(LORRY_POSITIVE_ID);
   }, 180_000);
 
-  it("rejects a candidate where a published record can no longer be located", async () => {
+  it("keeps a restriction whose record can no longer be located", async () => {
     await seed();
     const before = await ids();
     const roadworks = await stored(ROADWORKS_ID);
@@ -364,7 +381,7 @@ describe("ndw record lifecycle against a real database", () => {
       /<sit:locationReference xsi:type="loc:ItineraryByIndexedLocations">[\s\S]*?<\/sit:locationReference>(<sit:operatorActionStatus>implemented<\/sit:operatorActionStatus><sit:complianceOption>mandatory<\/sit:complianceOption><sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic>)/,
       "$1",
     );
-    const failed = await ingest(unlocatable, { now: "2026-09-12T07:16:00.000Z" });
+    const result = await ingest(unlocatable, { now: "2026-09-12T07:16:00.000Z" });
     // The record is still published, so its situation keeps the height
     // restriction rather than silently losing it.
     expect(await effect(HEIGHT)).toBeDefined();
@@ -372,7 +389,7 @@ describe("ndw record lifecycle against a real database", () => {
       content_hash: roadworks!.content_hash,
       revision: roadworks!.revision,
     });
-    expect(failed.error).toBeDefined();
+    expect(result.error).toBeUndefined();
     expect(await ids()).toEqual(before);
   }, 180_000);
 
@@ -399,7 +416,9 @@ describe("ndw record lifecycle against a real database", () => {
     const result = await ingest(revised, { now: "2026-09-12T07:16:00.000Z" });
     expect(result.error).toBeUndefined();
     const lorry = await stored(LORRY_POSITIVE_ID);
-    expect((lorry!.record["provenance"] as Record<string, unknown>)["recordVersion"]).toBe("537");
+    expect((lorry!.record["provenance"] as Record<string, unknown>)["recordVersion"]).toBe(
+      "NLRWS_0005382945_1/537",
+    );
     expect((await effect(LORRY_POSITIVE))?.["sourceRecordRef"]).toBe("NLRWS_0005382945_1/537");
   }, 180_000);
 });
@@ -476,7 +495,7 @@ describe("ndw binding and publication through the real graph and routes", () => 
     });
     expect((await stored(ROADWORKS_ID))!.record["provenance"]).toMatchObject({
       sourceId: SOURCE,
-      recordVersion: "133",
+      recordVersion: "RWS01_M1080891_NARROW_LANES_D2_WWA/133",
       attribution: {
         license: "CC0-1.0",
         licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
@@ -586,6 +605,7 @@ describe("ndw binding and publication through the real graph and routes", () => 
       await instance.close();
       await writeSituations(sql, CONTROL_SOURCE, []);
       await sql`DELETE FROM conditions.source_status WHERE source = ${CONTROL_SOURCE}`;
+      await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${CONTROL_SOURCE}`;
     }
   }, 180_000);
 });

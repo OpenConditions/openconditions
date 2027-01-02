@@ -2,11 +2,14 @@ import {
   captureLicensing,
   emptyParseOutput,
   type FeedPayloads,
+  listedLicense,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+  UnlicensedSources,
+} from "@openconditions/ingest-framework/importer";
 import type { ExternalId, Quantity } from "@openconditions/model";
 import {
   PARKAPI_KERB_POSITIONS,
@@ -24,7 +27,7 @@ import {
   type ParkingVehicleType,
   parkingCrosswalk,
 } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   areaKey,
@@ -34,11 +37,12 @@ import {
   type ReadingInput,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
   validCount,
   zonedInstant,
 } from "../site.js";
-import { text } from "./values.js";
+import { listIn, text } from "./values.js";
 
 /**
  * One entry of a site's `restrictions[]`: an audience (`type`) the site, or
@@ -116,6 +120,7 @@ interface ParkApiSource {
   id?: number;
   uid?: string;
   name?: string;
+  /** `null` or empty where the source names none; the list always has the field. */
   attribution_license?: string | null;
   attribution_contributor?: string | null;
   attribution_url?: string | null;
@@ -147,22 +152,9 @@ const SPOT_STATES: Readonly<Record<string, number | "unknown">> = {
 const PURPOSES: ReadonlySet<string> = new Set(PARKAPI_V3.purposes);
 const PARK_AND_RIDE_TYPES: ReadonlySet<string> = new Set(PARKAPI_V3.parkAndRideTypes);
 
-/**
- * The licence a source names, as its SPDX id where the text is one a
- * source is known to write it as, else as written.
- */
-function licenseId(text: string): string {
-  const t = text.trim();
-  if (/^CC[- ]?0\b/i.test(t)) return "CC0-1.0";
-  if (/dl-de\/zero-2-0|Datenlizenz Deutschland\s*[–-]\s*Zero/i.test(t)) return "DL-DE-ZERO-2.0";
-  if (/dl-de\/by-2-0|Datenlizenz Deutschland\s*[–-]\s*Namensnennung/i.test(t)) {
-    return "DL-DE-BY-2.0";
-  }
-  if (/^(CC[- ]BY[- ]4\.0|Creative Commons Namensnennung\s*-\s*4\.0\b.*)$/i.test(t)) {
-    return "CC-BY-4.0";
-  }
-  return t;
-}
+/** What the licence a source names makes of its records. One that names none is under the bundle's. */
+const licenceOf = (source: ParkApiSource) =>
+  listedLicense(source.attribution_license, webUrl(source.attribution_url));
 
 function coordinate(value: unknown): number | undefined {
   const n = typeof value === "string" ? Number.parseFloat(value) : value;
@@ -170,13 +162,7 @@ function coordinate(value: unknown): number | undefined {
 }
 
 /** A JSON body's items: `{ items: [...] }` or a bare array. */
-function items<T>(body: Buffer): T[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (Array.isArray(doc)) return doc as T[];
-  const list = (doc as { items?: unknown } | null)?.items;
-  if (!Array.isArray(list)) throw new Error("parkapi-v3: body has no items array");
-  return list as T[];
-}
+const items = <T>(body: Buffer): T[] => listIn<T>(body, "parkapi-v3", "items");
 
 /** A site's external identifiers that are objects; a null entry names nothing. */
 function externalIdentifiers(site: ParkApiSite): { type?: string; value?: string }[] {
@@ -390,18 +376,16 @@ function webUrl(value: unknown): string | undefined {
  * licence, with the licence's own page where the source links one.
  */
 function upstreamOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: ParkApiSite,
   source: ParkApiSource | undefined,
 ): SiteInput["upstream"] {
-  const publisher = text(source?.attribution_contributor) ?? text(source?.name);
+  if (source === undefined) return undefined;
+  const publisher = text(source.attribution_contributor) ?? text(source.name);
   if (publisher === undefined) return undefined;
-  const written = text(source?.attribution_license);
-  const id = written === undefined ? undefined : licenseId(written);
-  // A licence the model cannot hold (more than 1000 characters of text) is left out.
-  const license = id !== undefined && id.length <= 1000 ? id : undefined;
-  if (id !== undefined && license === undefined) recordSkipped(feed.id, "unknown_value");
-  const licenseUrl = webUrl(source?.attribution_url);
+  const standing = licenceOf(source);
+  const license = typeof standing === "object" ? standing.id : undefined;
+  const licenseUrl = webUrl(source.attribution_url);
   const recordId = text(site.original_uid);
   const licensing =
     licenseUrl === undefined ? undefined : licensingOf(feed, publisher, license, licenseUrl);
@@ -421,7 +405,7 @@ function upstreamOf(
  * longer than its 1000 characters), so one source cannot fail the poll.
  */
 function licensingOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   publisher: string,
   license: string | undefined,
   licenseUrl: string,
@@ -440,7 +424,7 @@ function licensingOf(
 }
 
 function siteInput(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: ParkApiSite,
   stationId: string,
   point: [number, number],
@@ -537,7 +521,7 @@ function siteInput(
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: ParkApiSite,
   stationId: string,
   point: [number, number],
@@ -613,34 +597,42 @@ interface PlacedSpot extends Placement {
   spot: ParkApiSpot;
 }
 
-/** Sites and spots share the car purpose, identity and geometry checks, in that order. */
-function placement(feed: ParkingCatalogFeed, record: ParkApiSite): Placement | undefined {
+/**
+ * Sites and spots share the car purpose, identity and geometry checks, in that order. One
+ * that fails them is unread under the id `storedAs` makes of its own.
+ */
+function placement(
+  feed: ParkingReaderFeed,
+  record: ParkApiSite,
+  storedAs: (id: string) => string = (id) => id,
+): Placement | undefined {
   if (typeof record !== "object" || record === null || Array.isArray(record)) {
     recordSkipped(feed.id, "malformed");
     return undefined;
   }
+  const id = idOf(record.id);
+  const stored = id === undefined ? undefined : siteId(feed, storedAs(id));
   const purpose = record.purpose ?? "CAR";
   if (purpose !== "CAR") {
-    if (!PURPOSES.has(purpose)) recordSkipped(feed.id, "unknown_type");
+    if (!PURPOSES.has(purpose)) recordUnread(feed.id, "unknown_type", stored);
     return undefined;
   }
-  const id = idOf(record.id);
   if (id === undefined) {
     recordSkipped(feed.id, "malformed");
     return undefined;
   }
   const point = pointOf(record);
   if (point === undefined) {
-    recordSkipped(feed.id, "no_geometry");
+    recordUnread(feed.id, "no_geometry", stored);
     return undefined;
   }
   return { id, point };
 }
 
-function spotsOf(feed: ParkingCatalogFeed, payloads: FeedPayloads): PlacedSpot[] {
+function spotsOf(feed: ParkingReaderFeed, payloads: FeedPayloads): PlacedSpot[] {
   return (payloads["spots"] ?? []).flatMap((body) =>
     items<ParkApiSpot>(body).flatMap((spot) => {
-      const placed = placement(feed, spot);
+      const placed = placement(feed, spot, spotSiteId);
       return placed === undefined ? [] : [{ spot, ...placed }];
     }),
   );
@@ -655,7 +647,7 @@ const unreadState = (spot: ParkApiSpot) =>
 
 /** The live state of a site's bay, as a free count of one or none, or an unknown status. */
 function spaceReadings(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   { spot, id, point }: PlacedSpot,
   stationId: string,
   ctx: ParseContext,
@@ -681,6 +673,9 @@ function spaceReadings(
   return draft === undefined ? [] : [draft];
 }
 
+/** The station id of a bay that stands alone. */
+const spotSiteId = (id: string) => `spot/${id}`;
+
 /**
  * A bay that stands alone, as a site of one space: its restrictions, outline,
  * region and stops are read as a site's, its live state as the site's free
@@ -704,8 +699,12 @@ function spotAsSite({ spot }: PlacedSpot): ParkApiSite {
  * ParkAPI v3 (MobiData BW): the `main` payload lists the parking sites, the
  * `sources` payload the upstream publishers they came from; a poll without
  * the sources is refused. Car sites and sites without a purpose are kept.
- * Each site credits its upstream source, which also qualifies its provider
- * id, so sites of two upstream sources may still link. A site restricted to
+ * A site whose source names a licence that is not known to let it be passed on
+ * and used commercially is left out as unlicensed, as is one whose source
+ * cannot be found in the list, or is listed without saying whether it has a
+ * licence; one whose source names none is under the bundle's. Each site
+ * credits its upstream source, which also qualifies its provider id, so sites
+ * of two upstream sources may still link. A site restricted to
  * lorries as a whole is a lorry park, and one restricted to customers as a
  * whole a customers' car park; a restriction of the site's other audiences
  * is an area of it, with its hours, its maximum stay and the area's own live
@@ -724,19 +723,14 @@ function spotAsSite({ spot }: PlacedSpot): ParkApiSite {
  * that is published without is counted as unknown.
  */
 export function parseParkApiV3(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const sources = payloads["sources"] ?? [];
-  // Without the source list every site goes uncredited under the bare feed authority.
-  if (sources.length === 0 && (payloads["main"] ?? []).length > 0) {
-    throw new Error("parkapi-v3: sites without a sources payload");
-  }
   const byId = new Map<number, ParkApiSource>();
   const byUid = new Map<string, ParkApiSource>();
-  for (const body of sources) {
+  for (const body of payloads["sources"] ?? []) {
     for (const source of items<ParkApiSource | null>(body)) {
       // An entry that is no object names no source to credit.
       if (typeof source !== "object" || source === null) continue;
@@ -744,7 +738,33 @@ export function parseParkApiV3(
       if (typeof source.uid === "string") byUid.set(source.uid, source);
     }
   }
-  const spots = spotsOf(feed, payloads);
+  // Without the list nobody knows whose a site is, nor under which licence.
+  if (byId.size + byUid.size === 0 && (payloads["main"] ?? []).length > 0) {
+    throw new Error("parkapi-v3: sites without the list of their sources");
+  }
+  const sourceOf = (record: { source_id?: number; source_uid?: string }) =>
+    (record.source_id === undefined ? undefined : byId.get(record.source_id)) ??
+    (record.source_uid === undefined ? undefined : byUid.get(record.source_uid));
+  const unlicensed = new UnlicensedSources(feed.id);
+  const licensed = (record: Parameters<typeof sourceOf>[0], stationId: string) => {
+    const source = sourceOf(record);
+    if (source === undefined) {
+      const id = idOf(record.source_id);
+      const named = text(record.source_uid) ?? (id === undefined ? undefined : `source ${id}`);
+      unlicensed.leaveOutUnlisted(named, siteId(feed, stationId));
+      return false;
+    }
+    const standing = licenceOf(source);
+    if (standing === "none" || typeof standing === "object") return true;
+    unlicensed.leaveOut(
+      standing,
+      text(source.name) ?? text(source.uid) ?? "unnamed",
+      text(source.attribution_license) ?? text(source.attribution_url),
+      siteId(feed, stationId),
+    );
+    return false;
+  };
+  const spots = spotsOf(feed, payloads).filter(({ spot, id }) => licensed(spot, spotSiteId(id)));
   const spotsOfSite = new Map<string, PlacedSpot[]>();
   for (const placed of spots) {
     const site = idOf(placed.spot.parking_site_id);
@@ -753,9 +773,6 @@ export function parseParkApiV3(
     if (bays === undefined) spotsOfSite.set(site, [placed]);
     else bays.push(placed);
   }
-  const sourceOf = (record: { source_id?: number; source_uid?: string }) =>
-    (record.source_id === undefined ? undefined : byId.get(record.source_id)) ??
-    (record.source_uid === undefined ? undefined : byUid.get(record.source_uid));
   /** Publishes a site and its readings, with the bays it holds. */
   const publish = (
     site: ParkApiSite,
@@ -808,7 +825,7 @@ export function parseParkApiV3(
   for (const body of payloads["main"] ?? []) {
     for (const site of items<ParkApiSite>(body)) {
       const placed = placement(feed, site);
-      if (placed === undefined) continue;
+      if (placed === undefined || !licensed(site, placed.id)) continue;
       const { id: stationId, point } = placed;
       kept.add(stationId);
       publish(site, stationId, point, spotsOfSite.get(stationId) ?? []);
@@ -818,8 +835,9 @@ export function parseParkApiV3(
   for (const placed of spots) {
     const site = idOf(placed.spot.parking_site_id);
     if (site !== undefined && kept.has(site)) continue;
-    publish(spotAsSite(placed), `spot/${placed.id}`, placed.point, []);
+    publish(spotAsSite(placed), spotSiteId(placed.id), placed.point, []);
     if (unreadState(placed.spot)) recordSkipped(feed.id, "unknown_value");
   }
+  unlicensed.stateIn(out);
   return out;
 }

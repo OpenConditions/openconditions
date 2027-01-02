@@ -10,6 +10,7 @@ import {
 } from "@openconditions/model";
 import { ATTESTER_POLICY } from "./attester/policy.js";
 import { DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE } from "./relay.js";
+import { REVIEWER_GUESSES_PER_MINUTE } from "./reviewer/auth.js";
 import { ADVISORY_CREDIBLE_LEVEL } from "./reviewer/queue.js";
 
 /** HTTP method of a route in the contributions service. */
@@ -53,6 +54,16 @@ const PUBLIC_SECURITY: readonly Record<string, readonly string[]>[] = [{}];
 const REPORTER_BEARER_SECURITY: readonly Record<string, readonly string[]>[] = [
   { reportingGrant: [] },
 ];
+/** What a reviewer route answers whoever is not the reviewer. */
+const REVIEWER_REFUSALS: Readonly<Record<string, ResponseSpec>> = {
+  "401": {
+    description: "Missing or invalid operator reviewer bearer token",
+  },
+  "429": {
+    description: `More than ${REVIEWER_GUESSES_PER_MINUTE} requests a minute without the reviewer token from this client address. The token itself is never refused.`,
+  },
+};
+
 const REVIEWER_SECURITY: readonly Record<string, readonly string[]>[] = [{ reviewerToken: [] }];
 const ENROLL_SECURITY: readonly Record<string, readonly string[]>[] = [{}, { relayToken: [] }];
 
@@ -790,9 +801,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         description:
           "Only one of `before`/`beforeId` was supplied, or `before` is not a valid ISO 8601 timestamp",
       },
-      "401": {
-        description: "Missing or invalid operator reviewer bearer token",
-      },
+      ...REVIEWER_REFUSALS,
     },
   },
   {
@@ -833,9 +842,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         description:
           "Resolution outcome (`{ record, evidenceState, routingEligible, tombstoned }`)",
       },
-      "401": {
-        description: "Missing or invalid operator reviewer bearer token",
-      },
+      ...REVIEWER_REFUSALS,
       "404": {
         description: "Unknown decision or situation not found",
       },
@@ -861,9 +868,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
         description:
           "Blocked reporter keys (`{ items: [{ keyId, reason, createdAt, createdBy }] }`)",
       },
-      "401": {
-        description: "Missing or invalid operator reviewer bearer token",
-      },
+      ...REVIEWER_REFUSALS,
     },
   },
   {
@@ -899,9 +904,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "400": {
         description: "`keyId` is missing or empty",
       },
-      "401": {
-        description: "Missing or invalid operator reviewer bearer token",
-      },
+      ...REVIEWER_REFUSALS,
     },
   },
   {
@@ -924,9 +927,7 @@ export const CONTRIB_ROUTES: readonly ContribRoute[] = [
       "200": {
         description: "Reporter key unblocked (`{ keyId, blocked: false }`)",
       },
-      "401": {
-        description: "Missing or invalid operator reviewer bearer token",
-      },
+      ...REVIEWER_REFUSALS,
     },
   },
   {

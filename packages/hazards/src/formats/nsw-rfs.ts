@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import type { FeedPayloads, ParseContext, ParseOutput } from "@openconditions/ingest-framework";
+import type {
+  FeedPayloads,
+  ParseContext,
+  ParseOutput,
+} from "@openconditions/ingest-framework/importer";
+import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
@@ -9,7 +14,7 @@ import { isRepeatableCap } from "../cap/repeatable.js";
 import { capDrafts, capInstant } from "../cap/situations.js";
 import type { CapAlert } from "../cap/types.js";
 import { CAP_1_2_NAMESPACE, readCapXml } from "../cap/xml.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { isRecord } from "../records.js";
 
 const DE = "urn:oasis:names:tc:emergency:EDXL:DE:1.0";
@@ -166,7 +171,7 @@ function text(nodes: Node[], key: string): string {
 }
 
 export function parseNswRfs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -179,6 +184,7 @@ export function parseNswRfs(
     throw new Error("RFS: malformed XML");
   const roots = normalized(parser.parse(xml) as Node[]);
   if (roots.length !== 1) throw new Error("RFS: single distribution required");
+  accountFor(body);
   const root = children(one(roots, "EDXLDistribution"), "EDXLDistribution");
   only(root, [
     "distributionID",
@@ -213,15 +219,15 @@ export function parseNswRfs(
   const objects = root.filter((n) => "contentObject" in n);
   if (objects.length === 0) throw new Error("RFS: unqualified empty generation");
   if (objects.length > 2000) throw new Error("RFS: incident limit");
-  const ordering: NonNullable<ParseOutput["nswRfsOrdering"]> = { published, incidents: [] };
+  const clocks: NonNullable<ParseOutput["clocks"]> = { published, items: [] };
   const out: ParseOutput = {
     situations: [],
     features: [],
     observations: [],
     offers: [],
     situationsComplete: false,
-    snapshotQualified: feed.rfsCurrentSnapshotQualified === true,
-    nswRfsOrdering: ordering,
+    qualification: feed.rfsCurrentSnapshotQualified === true ? "reviewed" : "unqualified",
+    clocks,
   };
   let duplicates = 0;
   const seen = new Map<string, string>();
@@ -325,9 +331,16 @@ export function parseNswRfs(
           "Truck Fire",
           "MVA/Transport",
           "Assist Other Agency",
+          "Medical",
         ].includes(type)
-      )
-        throw new Error("RFS: unknown IncidentType");
+      ) {
+        // A new word for an incident that is no fire by both other statements of its
+        // message leaves no fire out. Any other could hide one, so nothing is published.
+        const codes = (info.eventCode ?? []).map(({ value }) => value);
+        if (fire !== "No" || codes.length === 0 || codes.some((code) => code !== "other"))
+          throw new Error("RFS: unknown IncidentType");
+        recordSkipped(feed.id, "unknown_value");
+      }
       continue;
     }
     const native = (info.eventCode ?? []).filter(
@@ -423,7 +436,7 @@ export function parseNswRfs(
     for (const info of semantic.info ?? []) delete info.expires;
     const hash = (value: unknown) =>
       createHash("sha256").update(JSON.stringify(value)).digest("hex");
-    ordering.incidents.push({
+    clocks.items.push({
       id: incidentId,
       sent: alert.sent,
       content: hash(semantic),

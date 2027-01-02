@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
 import { digestPayload } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
-import { formatOf } from "../domains.js";
+import { decode } from "../importers/decode.js";
+import { importers } from "../importers/installed.js";
 import { fetchStreamedBody, streamFeed } from "../pipeline/measured-data.js";
 import { clearReferenceCaches, loadReference } from "../pipeline/reference.js";
 import { isTransientSocketError, withStreamRetry } from "../pipeline/stream-retry.js";
@@ -44,23 +46,23 @@ function erroringResponse(): Response {
   );
 }
 
-const NDW_FLOW = repoFeed("nl-ndw-flow");
-const CTX = { fetchedAt: new Date(0).toISOString(), cadenceSec: 60, reference: {} };
+const NDW_TIMES = repoFeed("nl-ndw-traveltimes");
+const FACTS = { fetchedAt: new Date(0).toISOString(), cadenceSec: 60 };
 
 describe("streaming feed error handling", () => {
   it("loadReference catches a mid-stream source error and falls back (no crash)", async () => {
     clearReferenceCaches();
     const feed = testFeed({
       id: "test-flow",
-      product: "flow",
-      format: "datex2-measured",
+      product: "traveltimes",
+      format: "datex2-travel-times",
       homepage: "https://example.test",
       endpoints: {
         main: { url: "http://example.test/measured.xml", cadenceSec: 60 },
         sites: {
           url: "http://example.test/site.xml.gz",
           gzip: true,
-          decoder: "datex2-sites",
+          decoder: "datex2-travel-time-routes",
           cadenceSec: 21600,
         },
       },
@@ -79,7 +81,7 @@ describe("streaming feed error handling", () => {
   it("rejects (does not crash) on a mid-stream source error, after fetching it again", async () => {
     let requests = 0;
     await expect(
-      fetchStreamedBody(NDW_FLOW, async () => {
+      fetchStreamedBody(NDW_TIMES, async () => {
         requests++;
         return erroringStream();
       }),
@@ -90,30 +92,39 @@ describe("streaming feed error handling", () => {
   it("rejects a download that broke off without a socket error", async () => {
     const whole = gzipSync(Buffer.alloc(100_000, "<site/>"));
     await expect(
-      fetchStreamedBody(NDW_FLOW, async () => Readable.from([whole.subarray(0, -20)])),
+      fetchStreamedBody(NDW_TIMES, async () => Readable.from([whole.subarray(0, -20)])),
     ).rejects.toThrow(/unexpected end of file/);
   });
 });
 
 describe("streamed payload digest", () => {
   it("hashes the decoded document on its way to the parser", async () => {
-    // One site with no geometry: the parser accepts the publication and skips the site.
-    const xml = Buffer.from(
-      '<?xml version="1.0"?><d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0">' +
-        '<payloadPublication><siteMeasurements><measurementSiteReference id="S1"/>' +
-        "</siteMeasurements></payloadPublication></d2LogicalModel>",
+    const fixture = (name: string) =>
+      readFileSync(
+        new URL(
+          `../../../../packages/roads/src/__tests__/fixtures/ndw-travel-times/${name}.xml`,
+          import.meta.url,
+        ),
+      );
+    const xml = fixture("readings");
+    const { reference: routes } = await decode(importers(), {
+      feed: NDW_TIMES,
+      mode: "reference",
+      facts: FACTS,
+      table: { role: "sites", decoder: "datex2-travel-time-routes" },
+      document: { body: fixture("routes"), gzip: false, url: "https://example.test/routes.xml" },
+    });
+    const body = NDW_TIMES.endpoints["main"]?.gzip ? gzipSync(xml) : xml;
+    const { decoded, payload } = await streamFeed(
+      importers(),
+      NDW_TIMES,
+      await fetchStreamedBody(NDW_TIMES, async () => Readable.from([body])),
+      {
+        facts: { ...FACTS, fetchedAt: "2026-12-29T19:28:37.000Z" },
+        reference: { sites: { decoder: "datex2-travel-time-routes", table: routes! } },
+      },
     );
-    const body = NDW_FLOW.endpoints["main"]?.gzip ? gzipSync(xml) : xml;
-    const { output, payload } = await streamFeed(
-      NDW_FLOW,
-      formatOf(NDW_FLOW).stream!,
-      await fetchStreamedBody(NDW_FLOW, async () => Readable.from([body])),
-      CTX,
-    );
-    const { features, observations, situations } = output;
-    expect(features).toEqual([]);
-    expect(observations).toEqual([]);
-    expect(situations).toEqual([]);
+    expect(decoded.output.observations.length).toBeGreaterThan(0);
     expect(payload.sha256).toBe(digestPayload("", xml).sha256);
     expect(payload.bytes).toBe(xml.length);
   });
@@ -122,7 +133,7 @@ describe("streamed payload digest", () => {
     "holds a body small and knows its decoded size and fetch time (gzip: %s)",
     async (gzip) => {
       const xml = Buffer.alloc(5_000_000, "<siteMeasurements/>");
-      const feed = { ...NDW_FLOW, endpoints: { main: { ...NDW_FLOW.endpoints["main"]!, gzip } } };
+      const feed = { ...NDW_TIMES, endpoints: { main: { ...NDW_TIMES.endpoints["main"]!, gzip } } };
       const times = ["2026-12-29T19:00:00.000Z", "2026-12-29T19:00:09.000Z"];
       let requests = 0;
       const body = await fetchStreamedBody(

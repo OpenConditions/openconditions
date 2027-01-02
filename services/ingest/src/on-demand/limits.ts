@@ -12,45 +12,55 @@ export function requestsPerCell(feed: CatalogFeed): number {
   );
 }
 
+/** How many days' counts a source keeps: enough that a clock set ahead by mistake pushes none of today's out. */
+const DAYS_KEPT = 14;
+
 /**
  * Takes the requests one cell costs ({@link requestsPerCell}) from an
- * on-demand source's quota at `now`, or answers false when its limits leave
- * fewer: `requestLimits` counts upstream requests. `perMinute` is a token
- * bucket that refills that many tokens per 60 s and holds at most that many;
- * `perDay` caps a counter that resets at the UTC date change. An absent
- * limit does not limit. The quota lives in `conditions.on_demand_quota`, so
- * a restart does not reset it, and the take is one atomic statement: two
- * readers, in one process or several, never spend the same token. A refused
- * take changes nothing; the bucket refills from the last take.
+ * on-demand source's quota, or answers undefined when its limits leave fewer:
+ * `requestLimits` counts upstream requests. `perMinute` is a token bucket that
+ * refills that many tokens per 60 s and holds at most that many; `perDay` caps
+ * what was asked on one UTC day. Both go by the database's clock, whatever the
+ * caller's says: set back, it refills nothing and finds the count of the day it is
+ * again. An absent limit does not limit. The quota lives in
+ * `conditions.on_demand_quota`, so a restart does not reset it, and the take is
+ * one atomic statement: two readers, in one process or several, never spend the
+ * same token. A refused take changes nothing; the bucket refills from the last take.
  */
 export async function takeCellTokens(
   sql: Sql,
   feed: CatalogFeed,
-  now: Date,
   n = requestsPerCell(feed),
-): Promise<boolean> {
+): Promise<{ day: string | null } | undefined> {
   const perMinute = feed.requestLimits?.perMinute ?? null;
   const perDay = feed.requestLimits?.perDay ?? null;
-  if (perMinute === null && perDay === null) return true;
-  // The tokens the bucket holds at `now`, before this take.
+  if (perMinute === null && perDay === null) return { day: null };
+  // Last refilled by a clock that was ahead: it refills from now on, also where this take is refused.
+  await sql`
+    UPDATE conditions.on_demand_quota SET refilled_at = clock_timestamp()
+     WHERE source_id = ${feed.id} AND refilled_at > clock_timestamp()`;
+  const today = sql`to_char(EXCLUDED.refilled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+  // The tokens the bucket holds now, before this take.
   const refilled = sql`LEAST(${perMinute}::float8, q.tokens::float8
     + GREATEST(0, extract(epoch FROM EXCLUDED.refilled_at - q.refilled_at)::float8)
       * ${perMinute}::float8 / 60)`;
-  // Today's count before this take: none yet on a new UTC day.
-  const counted = sql`CASE WHEN q.day = EXCLUDED.day THEN q.day_count ELSE 0 END`;
-  const rows = await sql`
-    INSERT INTO conditions.on_demand_quota AS q (source_id, tokens, refilled_at, day, day_count)
-    SELECT ${feed.id}, COALESCE(${perMinute}::float8 - ${n}, 0), ${now}::timestamptz,
-           (${now}::timestamptz AT TIME ZONE 'UTC')::date, ${n}
+  const counted = sql`COALESCE((q.days ->> ${today})::int, 0)`;
+  const [paid] = await sql<{ day: string }[]>`
+    INSERT INTO conditions.on_demand_quota AS q (source_id, tokens, refilled_at, days)
+    SELECT ${feed.id}, COALESCE(${perMinute}::float8 - ${n}, 0), c.now,
+           jsonb_build_object(to_char(c.now AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ${n}::int)
+      FROM (SELECT clock_timestamp() AS now) c
      WHERE (${perMinute}::float8 IS NULL OR ${perMinute}::float8 >= ${n})
        AND (${perDay}::int IS NULL OR ${perDay}::int >= ${n})
     ON CONFLICT (source_id) DO UPDATE SET
       tokens = COALESCE(${refilled} - ${n}, 0),
-      refilled_at = GREATEST(q.refilled_at, EXCLUDED.refilled_at),
-      day = EXCLUDED.day,
-      day_count = ${counted} + ${n}
+      refilled_at = EXCLUDED.refilled_at,
+      days = (SELECT jsonb_object_agg(d.key, d.value)
+                FROM (SELECT key, value
+                        FROM jsonb_each(q.days || jsonb_build_object(${today}, ${counted} + ${n}))
+                       ORDER BY key DESC LIMIT ${DAYS_KEPT}) d)
     WHERE (${perMinute}::float8 IS NULL OR ${refilled} >= ${n} - 1e-6)
       AND (${perDay}::int IS NULL OR ${counted} + ${n} <= ${perDay}::int)
-    RETURNING 1`;
-  return rows.length === 1;
+    RETURNING to_char(refilled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`;
+  return paid;
 }

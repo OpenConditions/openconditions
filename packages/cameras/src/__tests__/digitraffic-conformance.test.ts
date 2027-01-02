@@ -13,8 +13,8 @@ import {
   type SkipCounts,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FEED = "fi-digitraffic-cameras";
@@ -31,7 +31,7 @@ function parse(
   const details = JSON.parse(fixture("fi-digitraffic-station-C01503.json").toString("utf8"));
   sites.features = sites.features.slice(0, 1);
   edit(sites.features[0].properties, details.properties);
-  const out = camerasDomain.formats["digitraffic"]!.parse(
+  const out = camerasReaders["digitraffic"]!.parse(
     catalogFeed(FEED),
     {
       sites: [Buffer.from(JSON.stringify(sites))],
@@ -145,7 +145,17 @@ describe("Digitraffic weather cameras against the road OpenAPI", () => {
             station["collectionStatus"] = v;
           });
           const expected = v === "GATHERING" ? "online" : "offline";
-          return (skips.unknown_value ?? 0) === 0 && statusOf(out, "C0150301") === expected;
+          const lifecycle = {
+            GATHERING: "operational",
+            REMOVED_TEMPORARILY: "temporarily_closed",
+            REMOVED_PERMANENTLY: "decommissioned",
+          }[v];
+          return (
+            (skips.unknown_value ?? 0) === 0 &&
+            statusOf(out, "C0150301") === expected &&
+            lifecycle !== undefined &&
+            out.features[0]?.["lifecycle"] === lifecycle
+          );
         },
       });
     }

@@ -2,7 +2,7 @@ import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import {
@@ -61,6 +61,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
     conditions.binding_queue CASCADE`;
   await sql`DELETE FROM conditions.source_status WHERE source = 'fi-digitraffic-events'`;
+  await sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'fi-digitraffic-events'`;
 });
 
 const fiId = (local: string) => `oc:situation:fi-digitraffic-events:${local}`;
@@ -79,6 +80,15 @@ async function tombstoned(source: string, reason: string): Promise<string[]> {
     WHERE source_id = ${source} AND tombstone_reason = ${reason} ORDER BY id`;
   return rows.map((r) => r.id);
 }
+
+const lastError = async (source: string) =>
+  (await sql`SELECT last_error FROM conditions.source_status WHERE source = ${source}`)[0]?.[
+    "last_error"
+  ];
+/** What the status says of a poll that read all entries but one, which names its record or does not. */
+const KEPT_ONE = /^1 entry of the answer cannot be read; 1 stored situation\(s\) they name stand/;
+const MAY_BE_ONE =
+  /^1 entry of the answer cannot be read; 1 stored situation\(s\) it does not name/;
 
 async function idsAndHashes(): Promise<Array<{ id: string; content_hash: string }>> {
   return liveRows("fi-digitraffic-events");
@@ -138,12 +148,10 @@ describe("complete road snapshot acceptance", () => {
     expect(limits[0]!.value.value).toEqual({ value: 26000, unit: "kg" });
   }, 120_000);
 
-  it("rejects a candidate in which a still-published record lost its geometry", async () => {
+  it("keeps a still-published record that lost its geometry, and says so", async () => {
     await seed("2026-09-12T07:14:00.000Z");
     const before = await idsAndHashes();
     expect(before).toHaveLength(5);
-    const status = await sql<Array<{ last_success_at: Date | null }>>`
-      SELECT last_success_at FROM conditions.source_status WHERE source = 'fi-digitraffic-events'`;
 
     const lostGeometry = roadworks();
     // Keep the id, remove only its geometry: the publisher still serves it.
@@ -152,19 +160,15 @@ describe("complete road snapshot acceptance", () => {
         ? { ...feature, geometry: null }
         : feature,
     );
-    const failed = await runSource(feed, {
+    const result = await runSource(feed, {
       sql,
       fetch: serve(lostGeometry),
       lookup: fakeLookup,
       now: () => "2026-09-12T07:16:00.000Z",
     });
-    expect(failed.error).toMatch(/unlocatable/);
+    expect(result.error).toBeUndefined();
     expect(await idsAndHashes()).toEqual(before);
-    const after = await sql<Array<{ last_success_at: Date | null }>>`
-      SELECT last_success_at FROM conditions.source_status WHERE source = 'fi-digitraffic-events'`;
-    expect(after[0]!.last_success_at?.toISOString()).toBe(
-      status[0]!.last_success_at?.toISOString(),
-    );
+    expect(await lastError("fi-digitraffic-events")).toMatch(KEPT_ONE);
   }, 120_000);
 
   it("withdraws a record only when it is absent from an accepted snapshot", async () => {
@@ -186,15 +190,20 @@ describe("complete road snapshot acceptance", () => {
     expect(await tombstoned("fi-digitraffic-events", "withdrawn")).toEqual([fiId("GUID50465935")]);
   }, 120_000);
 
-  it("clears the source for a valid complete empty snapshot", async () => {
+  it("clears the source for a complete empty snapshot that stands for ten minutes", async () => {
     await seed("2026-09-12T07:14:00.000Z");
-    const empty = await runSource(feed, {
-      sql,
-      fetch: serve(EMPTY),
-      lookup: fakeLookup,
-      now: () => "2026-09-12T07:16:00.000Z",
-    });
-    expect(empty.error).toBeUndefined();
+    const empty = (minute: number) =>
+      runSource(feed, {
+        sql,
+        fetch: serve(EMPTY),
+        lookup: fakeLookup,
+        now: () => `2026-09-12T07:${minute}:00.000Z`,
+      });
+    for (const minute of [16, 21]) {
+      expect((await empty(minute)).error).toMatch(/shrank from 5 to 0/);
+      expect(await idsAndHashes()).toHaveLength(5);
+    }
+    expect((await empty(26)).error).toBeUndefined();
     expect(await idsAndHashes()).toHaveLength(0);
     expect(await tombstoned("fi-digitraffic-events", "withdrawn")).toHaveLength(5);
   }, 120_000);
@@ -238,7 +247,7 @@ describe("complete road snapshot acceptance", () => {
     expect(await idsAndHashes()).toEqual(before);
   }, 120_000);
 
-  it("preserves the publication for invalid JSON and for a malformed record", async () => {
+  it("preserves the publication for invalid JSON", async () => {
     await seed("2026-09-12T07:14:00.000Z");
     const before = await idsAndHashes();
 
@@ -259,7 +268,11 @@ describe("complete road snapshot acceptance", () => {
       ).error,
     ).toBeDefined();
     expect(await idsAndHashes()).toEqual(before);
+  }, 120_000);
 
+  it("keeps every record beside an entry without an id, and says so", async () => {
+    await seed("2026-09-12T07:14:00.000Z");
+    const before = await idsAndHashes();
     const malformed = roadworks();
     malformed.features = malformed.features.map((feature, index) =>
       index === 0
@@ -275,8 +288,9 @@ describe("complete road snapshot acceptance", () => {
           now: () => "2026-09-12T07:17:00.000Z",
         })
       ).error,
-    ).toMatch(/missing_identity/);
+    ).toBeUndefined();
     expect(await idsAndHashes()).toEqual(before);
+    expect(await lastError("fi-digitraffic-events")).toMatch(MAY_BE_ONE);
   }, 120_000);
 
   it("rejects the same id served with conflicting equal-ranked content", async () => {
@@ -437,6 +451,7 @@ describe("complete road snapshot acceptance — NDW", () => {
 
   beforeEach(async () => {
     await sql`DELETE FROM conditions.source_status WHERE source = ${NDW}`;
+    await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${NDW}`;
   });
 
   it("accepts every record of the reviewed capture and keeps the height condition", async () => {
@@ -480,15 +495,20 @@ describe("complete road snapshot acceptance — NDW", () => {
     });
   }, 120_000);
 
-  it("clears the source for a valid complete empty publication", async () => {
+  it("clears the source for a complete empty publication that stands for ten minutes", async () => {
     await seedNdw("2026-09-12T07:14:00.000Z");
-    const empty = await runSource(ndwFeed, {
-      sql,
-      fetch: serveXml(ndwXml.replace(/<sit:situation\b[\s\S]*<\/sit:situation>/, "")),
-      lookup: fakeLookup,
-      now: () => "2026-09-12T07:16:00.000Z",
-    });
-    expect(empty.error).toBeUndefined();
+    const empty = (minute: number) =>
+      runSource(ndwFeed, {
+        sql,
+        fetch: serveXml(ndwXml.replace(/<sit:situation\b[\s\S]*<\/sit:situation>/, "")),
+        lookup: fakeLookup,
+        now: () => `2026-09-12T07:${minute}:00.000Z`,
+      });
+    for (const minute of [16, 21]) {
+      expect((await empty(minute)).error).toMatch(/to 0 situations/);
+      expect(await ndwRows()).not.toHaveLength(0);
+    }
+    expect((await empty(26)).error).toBeUndefined();
     expect(await ndwRows()).toHaveLength(0);
   }, 120_000);
 
@@ -532,8 +552,8 @@ describe("complete road snapshot acceptance — NDW", () => {
     });
     expect(await ndwRows()).toHaveLength(0);
     await seedNdw("2026-09-12T07:14:00.000Z");
-    const failed = await runSource(ndwFeed, deps);
-    expect(failed.error).toMatch(/unlocatable/);
+    await runSource(ndwFeed, deps);
+    expect(await lastError(NDW)).toMatch(/4 entries of the answer cannot be read; 4 stored/);
     expect(await ndwRows()).toHaveLength(4);
   }, 120_000);
 
@@ -584,17 +604,17 @@ describe("complete road snapshot acceptance — NDW", () => {
     120_000,
   );
 
-  it("preserves last-good data when a record loses its identity", async () => {
+  it("keeps every situation beside a record that loses its identity", async () => {
     await seedNdw("2026-09-12T07:14:00.000Z");
     const before = await ndwRows();
     const anonymous = ndwXml.replace(' id="NLRWS_0005382945_1" version="536"', ' version="536"');
-    const failed = await runSource(ndwFeed, {
+    const result = await runSource(ndwFeed, {
       sql,
       fetch: serveXml(anonymous),
       lookup: fakeLookup,
       now: () => "2026-09-12T07:16:00.000Z",
     });
-    expect(failed.error).toBeDefined();
+    expect(result.error).toBeUndefined();
     expect(await ndwRows()).toEqual(before);
   }, 120_000);
 

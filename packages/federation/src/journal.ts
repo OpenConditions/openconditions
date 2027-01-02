@@ -1,7 +1,7 @@
 /**
  * The journal's epoch and how far its fence lags.
  *
- * A journal cursor is `(txid, seq)` with `txid` a raw Postgres transaction id,
+ * A journal cursor is `(txid, seq)` with `txid` a Postgres transaction fence,
  * so it only means something within one database history. The epoch
  * (`conditions.federation_journal`, one row) names that history, and every
  * page states it.
@@ -19,24 +19,22 @@
  *   changes, and transactions the subscribers saw may be gone.
  * - After rolling the database back in place from a filesystem snapshot or an
  *   older base backup nothing in the database says so (its OID and the
- *   cluster's identifier stay); the operator deletes the row before starting
- *   the service.
+ *   cluster's identifier stay). The ingest service notices it, or its operator
+ *   says so, and holding the instance (`conditions.after_restore`) deletes the row.
  *
- * In each case {@link ensureJournalEpoch} starts a new epoch at boot: the
- * journal is emptied of everything but its delete entries (entries of two
- * histories cannot be ordered against each other, so the deletes are carried
- * over under one new transaction id), every push cursor goes back to the
- * start, and the journal seed that runs next journals the current records
- * again for the subscriptions that exist. A subscriber that sees the new epoch
- * reads the journal again from the start: the retractions it may have missed,
- * then what is live, landing what it already holds as stale.
+ * In each case {@link ensureJournalEpoch} starts a new epoch at boot. Every
+ * source's publication gets a new epoch of its own, since its versions belong
+ * to the same history: a peer's grants are issued again, its events report the
+ * gap, and it walks what holds now from the start. The journal is emptied.
+ * Readers discard every copy from the former history before reading the new
+ * one.
  *
  * The fence (`txid < pg_snapshot_xmin(pg_current_snapshot())`, see
  * outbox.ts) holds back every committed entry while an older write
  * transaction is open anywhere on the server. {@link readJournalLag} says how
- * long it has been holding entries back, so the service can warn when that
- * exceeds the convergence bound it advertises.
+ * long it has been holding entries back, so the service can warn of it.
  */
+import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 
 /** Why a new epoch started. */
@@ -107,20 +105,19 @@ async function readIdentity(sql: postgres.Sql): Promise<JournalIdentity> {
 class EpochLockTimeout extends Error {}
 
 /**
- * Makes sure the journal belongs to the database's current history, starting
- * a new epoch when the row is missing (`requested`), when the database's OID
- * or the cluster's system identifier differs from the stored one
+ * Makes sure the journal belongs to the database's current history, starting a
+ * new epoch when the row is missing (`requested`), when the database's OID or
+ * the cluster's system identifier differs from the stored one
  * (`database-replaced`), when transaction ids went back
  * (`transaction-ids-went-back`) or when the Postgres timeline changed
- * (`timeline-changed`). Otherwise it notes how far the transaction ids got,
- * and the timeline, OID and identifier where they were not yet known. A value
- * that cannot be read now is compared with nothing. `identity` replaces what
- * is read of the database; tests use it to stand for another database. Starting an epoch empties the
- * journal of all but its delete entries and sets every subscription's push
- * cursor back to the start, in one transaction serialized by an advisory
- * lock, so two callers never both start one. Emptying the journal waits for its lock; a wait past the pool's
- * `lock_timeout` is tried again, {@link JOURNAL_EPOCH_ATTEMPTS} times in all,
- * before it throws.
+ * (`timeline-changed`). Otherwise it notes how far the transaction ids got, and
+ * the timeline, OID and identifier where they were not yet known. A value that
+ * cannot be read now is compared with nothing. `identity` replaces what is read
+ * of the database; tests use it to stand for another database. Starting an
+ * epoch empties the journal, of erasures too, in one transaction serialized by
+ * an advisory lock, so two callers never both start one. Emptying the journal
+ * waits for its lock; a wait past the pool's `lock_timeout` is tried again,
+ * {@link JOURNAL_EPOCH_ATTEMPTS} times in all, before it throws.
  */
 export async function ensureJournalEpoch(
   sql: postgres.Sql,
@@ -208,36 +205,17 @@ async function epochTransaction(
     }
   }
 
-  // The seed journals what is live again, but nothing would journal a
-  // retraction again: a delete or an erasure a subscriber has not read yet
-  // would never reach it. The delete entries are carried into the new epoch
-  // under this transaction's id, in their old order, with the time they were
-  // journalled at, so each tier's window still decides who is served them.
-  // Wait for pending writers before the copy takes its READ COMMITTED snapshot.
-  await tx`LOCK TABLE conditions.federation_outbox IN ACCESS EXCLUSIVE MODE`;
+  // A new history says nothing of the one before, and whoever read that one is
+  // to keep nothing of it: no entry, erasure or position of it is carried over.
+  // Wait for pending writers, the versions' first: a writer takes its source's
+  // version, then journals.
+  await lockInstanceRevision(tx);
+  await tx`SELECT conditions.reset_received(${now})`;
+  await advanceInstanceRevision(tx, { restricts: true });
+  await tx`LOCK TABLE conditions.source_publication IN EXCLUSIVE MODE`;
   await tx`
-    CREATE TEMP TABLE federation_journal_carried ON COMMIT DROP AS
-    SELECT * FROM conditions.federation_outbox WHERE operation = 'delete'`;
-  await tx`TRUNCATE conditions.federation_outbox`;
-  // With a single new txid, seq alone must express the old composite order.
-  // Reuse the occupied sequence numbers in ascending order so the identity
-  // sequence remains ahead of every carried row, even across gaps.
-  await tx`
-    WITH entries AS (
-      SELECT seq, row_number() OVER (ORDER BY txid, seq) AS ordinal
-        FROM federation_journal_carried
-    ), slots AS (
-      SELECT seq, row_number() OVER (ORDER BY seq) AS ordinal
-        FROM federation_journal_carried
-    )
-    UPDATE federation_journal_carried AS carried
-       SET txid = pg_current_xact_id(), seq = slots.seq
-      FROM entries JOIN slots USING (ordinal)
-     WHERE carried.seq = entries.seq`;
-  await tx`INSERT INTO conditions.federation_outbox SELECT * FROM federation_journal_carried`;
-  await tx`
-    UPDATE conditions.federation_subscription
-       SET cursor = '0.0', revision = revision + 1, updated_at = ${now}`;
+    UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version, event_floors = '{}'`;
+  await tx`TRUNCATE conditions.federation_outbox, conditions.federation_erasure`;
   await tx`DELETE FROM conditions.federation_journal`;
   const [started] = await tx<{ epoch: string }[]>`
     INSERT INTO conditions.federation_journal
@@ -261,6 +239,13 @@ export async function advanceJournalSeenXid(sql: postgres.Sql): Promise<void> {
        SET seen_xid = s.xmax
       FROM (SELECT pg_snapshot_xmax(pg_current_snapshot()) AS xmax) s
      WHERE seen_xid < s.xmax`;
+}
+
+/** Whether the journal was ended since this process began or confirmed it, as a restore does (`conditions.after_restore`). */
+export async function journalIsGone(sql: postgres.Sql): Promise<boolean> {
+  const [row] = await sql<{ gone: boolean }[]>`
+    SELECT NOT EXISTS (SELECT FROM conditions.federation_journal) AS gone`;
+  return row?.gone === true;
 }
 
 export interface JournalLag {

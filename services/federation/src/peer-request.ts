@@ -1,9 +1,9 @@
 /**
- * Shared request-authentication helper for the authenticated peer surface
- * (subscriptions, SSE stream, inbox): RFC-9421 verification via the pinned
- * peers registry, with the signed `@target-uri` reconstructed from the
- * instance's CONFIGURED baseUrl (not the request Host), so a peer signs the
- * logical actor URL and the check is independent of proxies/loopback sockets.
+ * Shared request-authentication helper for the authenticated peer surface:
+ * RFC-9421 verification via the pinned peers registry, with the signed
+ * `@target-uri` reconstructed from the instance's CONFIGURED baseUrl (not the
+ * request Host), so a peer signs the logical actor URL and the check is
+ * independent of proxies/loopback sockets.
  */
 import type { BlockList } from "node:net";
 import type { TLSSocket } from "node:tls";
@@ -12,13 +12,12 @@ import {
   authenticatePeerRequest,
   checkMtls,
   FEDERATION_REASON_HEADER,
-  type FederationFailureReason,
   federationFailureHeaders,
   isEmptyInputFingerprint,
   isPeerBlocked,
   type MtlsContext,
   type NonceStore,
-  type PeerAuthResult,
+  type RateKind,
   type RateLimiter,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -32,14 +31,9 @@ export interface PeerRequestContext {
   baseUrl: string;
   /** Per-peer replay cache shared across the authenticated routes. */
   nonceStore: NonceStore;
-  /**
-   * Called when authentication fails, BEFORE the 401 is sent. `peerId` is set
-   * only when the signature named a pinned peer's key (a replay or a
-   * bad-signature under a pinned keyid) so the caller can attribute the failure
-   * to that peer's HEALTH — never its event truth. A thrown/rejected hook is
-   * swallowed: health accounting must never turn a 401 into a 500.
-   */
-  onAuthFailure?: (reason: FederationFailureReason, peerId: string | null) => void | Promise<void>;
+  sql: postgres.Sql;
+  /** Injectable clock (ISO 8601). */
+  now: () => string;
   /**
    * Resolves the request's TLS client-certificate context for the optional
    * per-peer mTLS gate. Defaults to reading the verified client cert off the
@@ -49,15 +43,7 @@ export interface PeerRequestContext {
   mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
 }
 
-/** Common route inputs. The inbox alone adds a failure hook when verifying. */
-export interface PeerRouteContext
-  extends Pick<PeerRequestContext, "peers" | "baseUrl" | "nonceStore" | "mtlsContextFor"> {
-  sql: postgres.Sql;
-  /** Injectable clock (ISO 8601). */
-  now: () => string;
-}
-
-export interface MeteredPeerRouteContext extends PeerRouteContext {
+export interface MeteredPeerRouteContext extends PeerRequestContext {
   rateLimiter: RateLimiter;
 }
 
@@ -85,17 +71,13 @@ function socketMtlsContext(req: FastifyRequest): MtlsContext | undefined {
  * fingerprint in `header` is a certificate the proxy verified, its absence
  * none, and a header sent twice none either. So is the SHA-256 of empty
  * input, which Caddy puts in the header for a connection without a client
- * certificate. Sound only where the proxy
- * verifies the certificate, sets the header itself whatever the client sent,
- * and is the only way to reach the service; the peer's signature is required
- * all the same. With `proxies`, the header counts only on a connection from
- * one of their addresses.
+ * certificate. The header counts only on a connection from one of `proxies`.
+ * Sound only where each of them verifies the certificate and sets the header
+ * itself whatever the client sent; the peer's signature is required all the same.
  */
-export function proxyMtlsContext(header: string, proxies?: BlockList) {
+export function proxyMtlsContext(header: string, proxies: BlockList) {
   return (req: FastifyRequest): MtlsContext | undefined => {
-    if (proxies !== undefined && !isTrustedProxy(proxies, req.socket.remoteAddress)) {
-      return undefined;
-    }
+    if (!isTrustedProxy(proxies, req.socket.remoteAddress)) return undefined;
     const value = req.headers[header];
     if (typeof value !== "string" || value.includes(",")) return undefined;
     const fingerprint = value.trim();
@@ -108,7 +90,7 @@ export function proxyMtlsContext(header: string, proxies?: BlockList) {
  * Enforces the operator federation block list. When `peerId` is blocked, sends a
  * 403 and returns true (the route returns immediately). A block is a TRANSPORT
  * control — it stops future requests and never re-judges the peer's already-
- * received events. Never called for an anonymous (null) caller.
+ * received events.
  */
 export async function respondIfBlocked(
   sql: postgres.Sql,
@@ -119,6 +101,25 @@ export async function respondIfBlocked(
     await reply.status(403).send({ error: "peer is blocked", reason: "blocked" });
     return true;
   }
+  return false;
+}
+
+/** Counts a request of a peer against its budget of `kind`; false when it was refused for it. */
+export async function withinRate(
+  ctx: MeteredPeerRouteContext,
+  peerId: string,
+  kind: RateKind,
+  reply: FastifyReply,
+): Promise<boolean> {
+  const tier = ctx.peers.find(peerId)?.trustTier ?? 0;
+  const rate = ctx.rateLimiter.check(peerId, kind, tier, Date.parse(ctx.now()));
+  if (rate.ok) return true;
+  reply.log.warn({ peer: peerId, budget: kind, reason: "rate-limited" }, "refused a request");
+  await reply
+    .status(429)
+    .header("Retry-After", String(rate.retryAfterSec ?? 60))
+    .header(FEDERATION_REASON_HEADER, "rate-limited")
+    .send({ error: `${kind} rate limit exceeded`, retryAfterSec: rate.retryAfterSec });
   return false;
 }
 
@@ -139,18 +140,12 @@ export async function requirePeer(
   reply: FastifyReply,
   body?: Uint8Array,
 ): Promise<string | null> {
-  return (await requirePeerIdentity(ctx, req, reply, body))?.peerId ?? null;
-}
-
-/** Keep the verified key id for long-lived requests that must recheck the pin. */
-export async function requirePeerIdentity(
-  ctx: PeerRequestContext,
-  req: FastifyRequest,
-  reply: FastifyReply,
-  body?: Uint8Array,
-): Promise<Extract<PeerAuthResult, { ok: true }> | null> {
   const auth = await authenticatePeerRequest(
-    { peers: ctx.peers.all(), nonceStore: ctx.nonceStore },
+    {
+      peers: ctx.peers.all(),
+      nonceStore: ctx.nonceStore,
+      now: Math.floor(Date.parse(ctx.now()) / 1000),
+    },
     {
       method: req.method,
       url: `${ctx.baseUrl}${req.url}`,
@@ -162,13 +157,8 @@ export async function requirePeerIdentity(
   const peer = auth.ok ? ctx.peers.find(auth.peerId) : undefined;
   if (!auth.ok || !peer?.pinnedKeys.includes(auth.keyId)) {
     const reason = auth.ok ? "unknown-key" : auth.reason;
-    if (ctx.onAuthFailure !== undefined) {
-      try {
-        await ctx.onAuthFailure(reason, auth.ok ? null : (auth.peerId ?? null));
-      } catch {
-        // Health accounting is best-effort; never let it fail the request.
-      }
-    }
+    // It names a key of this peer, which says nothing of who sent it.
+    if (!auth.ok && auth.peerId) req.log.warn({ peer: auth.peerId, reason }, "refused a request");
     await reply.status(401).headers(federationFailureHeaders(reason)).send({
       error: "federation request authentication failed",
       reason,
@@ -189,26 +179,5 @@ export async function requirePeerIdentity(
       .send({ error: "mutual TLS required for this peer", reason: mtls.reason });
     return null;
   }
-  return auth;
-}
-
-/**
- * Optionally authenticates a request. An UNSIGNED request yields
- * `{ peerId: null }` (anonymous — the caller applies the public/Tier-0 policy);
- * a validly-signed pinned peer yields its `peerId`; a present-but-INVALID
- * signature is a hard 401 (returns `{ rejected: true }` after sending, so a
- * peer that clearly intended to authenticate is never silently downgraded).
- */
-export async function optionalPeer(
-  ctx: PeerRequestContext,
-  req: FastifyRequest,
-  reply: FastifyReply,
-  body?: Uint8Array,
-): Promise<{ peerId: string | null; rejected: boolean }> {
-  const signed =
-    req.headers["signature"] !== undefined || req.headers["signature-input"] !== undefined;
-  if (!signed) return { peerId: null, rejected: false };
-  const peerId = await requirePeer(ctx, req, reply, body);
-  if (peerId === null) return { peerId: null, rejected: true };
-  return { peerId, rejected: false };
+  return auth.peerId;
 }

@@ -16,6 +16,7 @@ import { registry, situationDraft } from "./helpers/situations.js";
 
 const source = {
   id: "example",
+  domain: "roads",
   format: "datex2",
   name: "Named dataset",
   license: "LicenseRef-TfL-Transport-Data-Service",
@@ -236,12 +237,12 @@ it("captures every configured and disabled feed's reviewed metadata without losi
 it("captures the actual national issuer of a MeteoAlarm warning without changing its grant", () => {
   const stamped = stampAttribution(
     {
-      provenance: { sourceFormat: "meteoalarm" },
-      details: {
-        cap: { senderName: [{ lang: "de", text: "Actual NMHS" }], web: "https://warning.test/" },
+      provenance: {
+        sourceFormat: "meteoalarm",
+        attribution: { publisher: { name: "Actual NMHS", url: "https://warning.test/" } },
       },
     },
-    { ...source, format: "meteoalarm" },
+    { ...source, domain: "hazards", format: "meteoalarm" },
   );
   expect(
     Attribution.parse((stamped.provenance as { attribution: unknown }).attribution).publisher?.name,
@@ -253,22 +254,60 @@ it("captures the actual national issuer of a MeteoAlarm warning without changing
   });
 });
 
+it("puts a record taken from a publisher of its own under that publisher's licence", () => {
+  const ocm = repoFeed("ocm-charging") as CatalogFeed;
+  const stamped = (upstream: object[]) =>
+    Attribution.parse(
+      (
+        stampAttribution({ provenance: { sourceFormat: "ocm", upstream } }, ocm).provenance as {
+          attribution: unknown;
+        }
+      ).attribution,
+    );
+  const attribution = stamped([{ publisher: "National registry", license: "OGL-UK-3.0" }]);
+  expect(attribution).toMatchObject({
+    provider: expect.stringContaining("Open Charge Map"),
+    publisher: { name: "National registry" },
+    license: "OGL-UK-3.0",
+    licenseUrl: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    licensing: {
+      bindings: [{ subject: "National registry", license: { expression: "OGL-UK-3.0" } }],
+    },
+    // The terms Open Charge Map sets on its answers still hold.
+    rights: { source_redistribution: "no", commercial_use: "yes", evidence_version: "OGL-UK-3.0" },
+  });
+  // None, one that sells by permission only, and two at once.
+  for (const upstream of [
+    [],
+    [{ publisher: "Importer" }],
+    [{ publisher: "Importer", license: "LicenseRef-opendata-swiss-terms-by-ask" }],
+    [
+      { publisher: "A", license: "CC-BY-4.0" },
+      { publisher: "B", license: "CC-BY-4.0" },
+    ],
+  ])
+    expect(() => stamped(upstream)).toThrow(/no one publisher and licence/);
+});
+
 it("stamps one poll's drafts with one attribution, unless a draft names its own publisher", () => {
-  const stamp = attributionStamp({ ...source, format: "meteoalarm" });
+  const stamp = attributionStamp({ ...source, domain: "hazards", format: "meteoalarm" });
   const attributionOf = (draft: Record<string, unknown>) =>
     (stamp(draft).provenance as { attribution: unknown }).attribution;
   const first = attributionOf({ provenance: { sourceFormat: "meteoalarm", recordId: "a" } });
   const second = attributionOf({ provenance: { sourceFormat: "meteoalarm", recordId: "b" } });
   const issued = attributionOf({
-    provenance: { sourceFormat: "meteoalarm", recordId: "c" },
-    details: { cap: { senderName: "Actual NMHS" } },
+    provenance: {
+      sourceFormat: "meteoalarm",
+      recordId: "c",
+      attribution: { publisher: { name: "Actual NMHS" } },
+    },
   });
   expect(second).toBe(first);
   expect(first).toEqual(
     (
       stampAttribution(
         { provenance: { sourceFormat: "meteoalarm" } },
-        { ...source, format: "meteoalarm" },
+        { ...source, domain: "hazards", format: "meteoalarm" },
       ).provenance as {
         attribution: unknown;
       }
@@ -278,29 +317,21 @@ it("stamps one poll's drafts with one attribution, unless a draft names its own 
   expect(issued).toMatchObject({ publisher: { name: "Actual NMHS" } });
 });
 
-it("does not emit an invalid publisher or truncate the CAP originator when localized names exceed the bound", () => {
-  const draft = {
-    provenance: { sourceFormat: "meteoalarm" },
-    details: {
-      cap: {
-        senderName: [
-          { lang: "en", text: "x".repeat(1001) },
-          { lang: "de", text: "Actual NMHS" },
-        ],
-        web: "https://warning.test/?api_key=secret",
-      },
-    },
-  };
-  const stamped = stampAttribution(draft, { ...source, format: "meteoalarm" });
-  const attr = Attribution.parse((stamped.provenance as { attribution: unknown }).attribution);
-  expect(attr.publisher).toEqual({ name: "Actual NMHS" });
-  const invalidOnly = stampAttribution(
-    { ...draft, details: { cap: { senderName: "x".repeat(1001) } } },
-    { ...source, format: "meteoalarm" },
-  );
-  expect(
-    Attribution.parse((invalidOnly.provenance as { attribution: unknown }).attribution).publisher,
-  ).toBeUndefined();
+it("takes no publisher that is not valid, nor one from a slot whose records name none", () => {
+  const publisherOf = (publisher: unknown, format: string, domain: string) =>
+    Attribution.parse(
+      (
+        stampAttribution(
+          { provenance: { sourceFormat: format, attribution: { publisher } } },
+          { ...source, domain, format },
+        ).provenance as { attribution: unknown }
+      ).attribution,
+    ).publisher;
+  expect(publisherOf({ name: "Actual NMHS" }, "meteoalarm", "hazards")).toEqual({
+    name: "Actual NMHS",
+  });
+  expect(publisherOf({ name: "x".repeat(1001) }, "meteoalarm", "hazards")).toBeUndefined();
+  expect(publisherOf({ name: "Someone else" }, "nws", "hazards")).toBeUndefined();
 });
 
 describe("National Highways acquisition terms", () => {
@@ -387,7 +418,8 @@ describe("National Highways acquisition terms", () => {
         ? new Response(null, { status: 304 })
         : new Response("unchanged NH payload", { headers: { ETag: '"same-payload"' } });
     };
-    const options = { state, env: { GB_NATIONALHIGHWAYS_EVENTS_API_KEY: "test-key" } };
+    const credentials = { "gb-nationalhighways-events.api_key": "test-key" };
+    const options = { state, credentials };
     const first = await fetchEndpoint(old, "main", fetchFn, options);
     expect(first.status).toBe("fetched");
     if (first.status !== "fetched") throw new Error("expected initial payload");
@@ -397,9 +429,11 @@ describe("National Highways acquisition terms", () => {
     expect(refreshed.status).toBe("fetched");
     if (refreshed.status !== "fetched") throw new Error("expected reacquired payload");
     expect(refreshed.buffers).toEqual(first.buffers);
-    expect(refreshed.bodyFreshness).toBe("acquired");
     expect(conditionalHeaders).toEqual([null, '"same-payload"', null]);
-    const retained = stampAttribution(situationDraft("nh-record", {}, feed.id), old);
+    const retained = stampAttribution(
+      situationDraft("nh-record", { provenance: { sourceFormat: feed.format } }, feed.id),
+      old,
+    );
     const updated = stampAttribution(retained, feed);
     const attr = Attribution.parse((updated.provenance as { attribution: unknown }).attribution);
     expect(attr.licensing?.bindings[0]?.notice).toBe(

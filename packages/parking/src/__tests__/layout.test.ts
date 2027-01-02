@@ -236,7 +236,28 @@ describe("csv", () => {
     });
     expect(site(out, "13469")).toMatchObject({
       type: "off_street",
+      lifecycle: "operational",
       details: { capacityTotal: 482 },
+    });
+  });
+
+  test("Madrid CSV: a mixed car park's residents' spaces are theirs, not its capacity", () => {
+    // "Plazas:   146 Residenciales 130 Rotacionales"
+    const mixed = site(parse(madridFeed(), "madrid.csv"), "13465");
+    expect(mixed?.["details"]).not.toHaveProperty("capacityTotal");
+    expect(mixed).toMatchObject({
+      components: [
+        { details: { vehicleType: "car", userGroup: "residents", capacity: 146 } },
+        { details: { vehicleType: "car", userGroup: "any", capacity: 130 } },
+      ],
+    });
+  });
+
+  test("Madrid CSV: 'Actualmente Cerrado' is a car park closed for now", () => {
+    const out = parse(madridFeed(), "madrid.csv");
+    expect(site(out, "11750494")).toMatchObject({
+      lifecycle: "temporarily_closed",
+      details: { capacityTotal: 501 },
     });
   });
 

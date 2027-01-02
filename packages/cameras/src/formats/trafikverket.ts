@@ -3,18 +3,22 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
+import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import {
-  type CameraStatus,
-  type CameraType,
-  cameraDraft,
-  type DraftContext,
-  imageReading,
-  imageRedistributionOf,
-} from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, lonLat, numberOf, positionSkip, textOf } from "../records.js";
+  cameraFeatureId,
+  entryOf,
+  isRecord,
+  lonLat,
+  numberOf,
+  positionSkip,
+  textOf,
+} from "../records.js";
+import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** Trafikverket names and describes its cameras in Swedish. */
 const LANG = "sv";
@@ -78,7 +82,7 @@ const COUNTIES: Readonly<Record<number, string>> = {
  * county where it names one, else none. A number that is no county is an
  * unknown value.
  */
-function countyOf(feed: CamerasCatalogFeed, value: unknown): string | undefined {
+function countyOf(feed: CamerasReaderFeed, value: unknown): string | undefined {
   const numbers = (Array.isArray(value) ? value : [value]).flatMap((n) => {
     const number = numberOf(n);
     return number === undefined ? [] : [number];
@@ -95,11 +99,7 @@ function countyOf(feed: CamerasCatalogFeed, value: unknown): string | undefined 
 
 /** The `Camera` objects of an object-API answer; an error answer fails the parse. */
 function camerasOf(body: Buffer): unknown[] {
-  const doc = jsonOf(body, "the object API answer");
-  const response = isRecord(doc) ? doc["RESPONSE"] : undefined;
-  const results = isRecord(response) ? response["RESULT"] : undefined;
-  if (!Array.isArray(results)) throw new Error("the object API answer carries no RESULT");
-  return results.flatMap((result) => {
+  return readList(body, "the object API answer", "RESPONSE.RESULT").flatMap((result) => {
     if (!isRecord(result)) return [];
     const error = result["ERROR"];
     if (isRecord(error)) {
@@ -124,7 +124,7 @@ function camerasOf(body: Buffer): unknown[] {
  * position as having no geometry.
  */
 export function parseTrafikverketCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -150,7 +150,7 @@ export function parseTrafikverketCameras(
             : wkt === null
               ? "malformed"
               : positionSkip(wkt[1], wkt[2]);
-        recordSkipped(feed.id, reason);
+        recordUnread(feed.id, reason, cameraFeatureId(feed, cameraId));
         continue;
       }
       const name = textOf(camera["Name"]);

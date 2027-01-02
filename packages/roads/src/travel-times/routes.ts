@@ -5,7 +5,7 @@
  */
 import { flattenString, parseLatLonList } from "@openconditions/datex2";
 import type { CARRIAGEWAYS } from "@openconditions/model";
-import { createXmlReader, decimal, requirePublication } from "./xml.js";
+import { createXmlReader, decimal, requireVersion3 } from "./xml.js";
 
 type Carriageway = (typeof CARRIAGEWAYS)[number];
 
@@ -155,10 +155,14 @@ export function createTravelTimeRoutesParser(): TravelTimeRoutesParser {
     else routes.set(done.id, route);
   };
 
-  const reader = createXmlReader({
+  const publication = {
+    type: "MeasurementSiteTablePublication",
+    records: new Set(["measurementSite"]),
+  };
+  const reader = createXmlReader(publication, {
     open(name, attributes, path) {
       if (name === "payload") {
-        requirePublication(attributes, "MeasurementSiteTablePublication");
+        requireVersion3(attributes);
         published = true;
       } else if (name === "measurementSiteTable") {
         if (!published) throw new Error("travel-time site table: a table outside its publication");

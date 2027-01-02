@@ -56,6 +56,7 @@ describe("border-crossings-openconditions", () => {
     const { crossings, partial } = await provider.searchCrossings(BBOX);
 
     expect(http.calls[0]?.options?.params).toMatchObject({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "border_crossing",
       canonical: 1,
@@ -249,6 +250,7 @@ describe("border-crossings-openconditions", () => {
       expect(crossings).toHaveLength(5);
       expect(crossings.find((c) => c.name === "Peace Bridge")?.openingHours).toBe(hours);
       expect(partial).toBeUndefined();
+      expect(http.calls.every((c) => c.options?.params?.acquisition === "stored")).toBe(true);
       expect(http.calls.filter((c) => c.options?.params?.canonical === 0)).toHaveLength(
         cursors.length,
       );

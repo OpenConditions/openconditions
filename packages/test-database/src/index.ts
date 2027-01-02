@@ -18,6 +18,17 @@ export {
   runsProfile,
 } from "./profile.js";
 
+export {
+  type GuardedChange,
+  type GuardedTable,
+  guardPublications,
+  type Omission,
+  type PublicationGuard,
+} from "./publication-guard.js";
+
+export { type StoredPermissions, setPermissions, storedPolicy } from "./source-policy.js";
+export { trustedClock } from "./trusted-clock.js";
+
 /** The shared server, as the global setup provides it to every suite. */
 export interface SharedPostgis {
   profile: PostgisProfile;
@@ -44,6 +55,11 @@ export interface TestDatabaseOptions {
   pool?: postgres.Options<Record<string, postgres.PostgresType>>;
   /** Start from an empty database rather than the migrated template. */
   empty?: boolean;
+  /**
+   * Start from what this one holds now, as a backup of it restored into a new
+   * database does. Every session in it is ended for that.
+   */
+  copyOf?: TestDatabase;
 }
 
 /** A login role on the shared server, as a service's own database role. */
@@ -167,18 +183,45 @@ async function administer<T>(adminUrl: string, run: (admin: postgres.Sql) => Pro
 }
 
 /**
- * A fresh database on the shared server: a clone of the migrated template, or
- * empty with `empty`. Closing ends its pool and drops it.
+ * A fresh database on the shared server: a clone of the migrated template, a
+ * copy with `copyOf`, or empty with `empty`. Closing ends its pool and drops it.
  */
 export async function createTestDatabase(options: TestDatabaseOptions = {}): Promise<TestDatabase> {
   const shared = inject("postgis");
   if (!shared) throw new Error("No shared PostGIS server: run the integration Vitest project");
+  if (options.copyOf) return copyTestDatabase(options.copyOf, options);
+  return cloneDatabase(shared.adminUrl, options.empty ? "template0" : shared.template, options);
+}
+
+/**
+ * A copy of a test database as it is now, as a backup restored elsewhere
+ * is one. Its sessions are ended for it; its pool opens new ones by itself.
+ */
+export async function copyTestDatabase(
+  { url }: TestDatabase,
+  options: Pick<TestDatabaseOptions, "pool"> = {},
+): Promise<TestDatabase> {
+  const shared = inject("postgis");
+  if (!shared) throw new Error("No shared PostGIS server: run the integration Vitest project");
+  const name = new URL(url).pathname.slice(1);
+  await administer(
+    shared.adminUrl,
+    (admin) => admin`
+      SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = ${name}`,
+  );
+  return cloneDatabase(shared.adminUrl, name, options);
+}
+
+async function cloneDatabase(
+  adminUrl: string,
+  template: string,
+  options: TestDatabaseOptions,
+): Promise<TestDatabase> {
   const name = `t_${randomUUID().replaceAll("-", "")}`;
-  const template = options.empty ? "template0" : shared.template;
-  await administer(shared.adminUrl, (admin) =>
+  await administer(adminUrl, (admin) =>
     admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${template}"`),
   );
-  const url = new URL(shared.adminUrl);
+  const url = new URL(adminUrl);
   url.pathname = `/${name}`;
   const sql = postgres(url.toString(), { max: 4, onnotice: () => {}, ...options.pool });
   return {
@@ -188,10 +231,73 @@ export async function createTestDatabase(options: TestDatabaseOptions = {}): Pro
       try {
         await sql.end();
       } finally {
-        await administer(shared.adminUrl, (admin) =>
+        await administer(adminUrl, (admin) =>
           admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`),
         );
       }
     },
   };
+}
+
+/** When the polls of a source were accepted, and by which intervals. What is left out stays as it was. */
+export interface Accepted {
+  /** Of one part, where it differs from the rest: null for one that never was. */
+  readings?: string | Date | null;
+  offers?: string | Date | null;
+  records?: string | Date | null;
+  /** The interval its readings are counted by, and the one everything else is. */
+  cadenceSec?: number;
+  slowestSec?: number;
+  /** For how long its readings are fused with others. */
+  windowSec?: number;
+}
+
+/**
+ * Has the polls of a source that a suite never polls accepted at `at`, as far as readers,
+ * the sweep and peers can tell: an endpoint for each part (`conditions.source_endpoint`),
+ * and its last success.
+ */
+export async function acceptSource(
+  sql: postgres.Sql | postgres.TransactionSql,
+  source: string,
+  at: string | Date,
+  given: Accepted = {},
+): Promise<void> {
+  await sql`
+    INSERT INTO conditions.source_status (source, last_success_at, last_network_success_at)
+    VALUES (${source}, ${at}, ${at})
+    ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at,
+      last_network_success_at = excluded.last_network_success_at`;
+  // What an admission made of its own endpoints goes: the suite speaks for all of the source.
+  await sql`DELETE FROM conditions.source_endpoint
+             WHERE source_id = ${source} AND role NOT IN ('live', 'prices', 'register')`;
+  const { cadenceSec, slowestSec = cadenceSec, windowSec } = given;
+  for (const [role, part, leastSec, intervalSec] of [
+    ["live", "readings", 1800, cadenceSec],
+    ["prices", "offers", 3600, slowestSec],
+    ["register", "records", 3600, slowestSec],
+  ] as const) {
+    const until = sql(`${part}_until`);
+    const when = given[part] === undefined ? at : given[part];
+    const [held] = await sql<{ stands: number; fresh: number | null; cadence: number }[]>`
+      SELECT extract(epoch FROM ${until} - accepted_at)::float8 AS stands,
+             extract(epoch FROM fresh_until - accepted_at)::float8 AS fresh, cadence_sec AS cadence
+        FROM conditions.source_endpoint
+       WHERE source_id = ${source} AND role = ${role} AND accepted_at IS NOT NULL`;
+    const stands =
+      intervalSec === undefined ? (held?.stands ?? leastSec) : Math.max(leastSec, 2 * intervalSec);
+    const after = (sec: number) =>
+      when === null
+        ? sql`'epoch'::timestamptz`
+        : sql`${when}::timestamptz + make_interval(secs => ${sec})`;
+    const fresh = part === "readings" ? after(windowSec ?? held?.fresh ?? 900) : sql`NULL`;
+    await sql`
+      INSERT INTO conditions.source_endpoint AS e
+        (source_id, role, request, confirms, ${until}, fresh_until, accepted_at, accepted_attempt, cadence_sec)
+      VALUES (${source}, ${role}, 'test', ${part === "readings"}, ${after(stands)}, ${fresh}, ${when},
+              ${when === null ? null : 0}, ${cadenceSec ?? held?.cadence ?? 300})
+      ON CONFLICT (source_id, role) DO UPDATE SET ${until} = excluded.${until},
+        fresh_until = excluded.fresh_until, accepted_at = excluded.accepted_at,
+        accepted_attempt = excluded.accepted_attempt, cadence_sec = excluded.cadence_sec`;
+  }
 }

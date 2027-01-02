@@ -1,8 +1,7 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped, listAt, readAnswer } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import type { SourceDescriptor } from "./types.js";
 
 interface Flow {
@@ -39,28 +38,30 @@ export function parseTrafikverketFlow(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const payload = parseJson(input) as { RESPONSE?: { RESULT?: unknown } } | undefined;
-  const results = payload?.RESPONSE?.RESULT;
-  if (!Array.isArray(results)) return { readings: [], failed: true };
+  const what = "the object API answer";
+  // A query the API refuses has an ERROR where its TrafficFlow list would be.
+  const results = readAnswer(input, what, (doc) =>
+    listAt(doc, what, "RESPONSE.RESULT").map((result) => listAt(result, what, "TrafficFlow")),
+  ) as Flow[][];
 
   const readings: FlowReading[] = [];
-  for (const result of results as { TrafficFlow?: unknown }[]) {
-    if (!Array.isArray(result?.TrafficFlow)) return { readings: [], failed: true };
-    for (const item of result.TrafficFlow as Flow[]) {
+  for (const flows of results) {
+    for (const item of flows) {
       const siteId = item?.SiteId != null ? String(item.SiteId) : null;
       if (!siteId) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const wkt = item.Geometry?.WGS84;
       const geometry = parseWktPoint(wkt);
       if (!geometry) {
-        recordSkipped(src.id, wkt == null || wkt === "" ? "no_geometry" : "malformed");
+        countSkipped(src.id, wkt == null || wkt === "" ? "no_geometry" : "malformed");
         continue;
       }
       const speed = item.AverageVehicleSpeed != null ? Number(item.AverageVehicleSpeed) : undefined;
       const rate = item.VehicleFlowRate != null ? Number(item.VehicleFlowRate) : undefined;
-      const speedKph = plausibleSpeed(speed) ? speed : undefined;
+      // A speed of -1 stands for none this cycle.
+      const speedKph = speed !== undefined && speed >= 0 ? speed : undefined;
       const volume = rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : undefined;
       if (speedKph === undefined && volume === undefined) continue;
       readings.push({

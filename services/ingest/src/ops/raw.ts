@@ -1,17 +1,20 @@
 import { coreLog } from "@openconditions/core/server";
-import { requireCredential } from "@openconditions/ingest-framework";
+import { type Catalog, requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
-import { loadIngestCatalog } from "../domains.js";
+import { closeImporters } from "../importers/installed.js";
 import { ingestRoleFromEnv } from "../ingest-role.js";
+import { useInstalledRelease } from "../instance/context.js";
 import { createOpenlrClient } from "../pipeline/run.js";
 import { rawArchiveOptionsFromEnv } from "../raw/archive.js";
 import { evictionPolicyFromEnv, evictRawPayloads, forgetMissingPayloads } from "../raw/evict.js";
+import { confirmVolumeDestroyed, pendingPurges, purgeForbiddenRaw } from "../raw/purge.js";
 import { historyDaysFromEnv } from "../record-jobs.js";
 import { replayRaw } from "./raw-replay.js";
 
 const USAGE = `usage: raw pin <hash> [--fixture <name>] [--source <id>]
        raw unpin <hash> [--source <id>]
        raw gc [--dry-run]
+       raw purge [--volume-destroyed <role>]
        raw forget-missing [<source>...] [--apply]
        raw replay <source> --from <time> [--to <time>]`;
 
@@ -39,8 +42,12 @@ function options(args: readonly string[], allowed: readonly string[]) {
  *    fixture (`--fixture <name>`) or a payload under dispute;
  *  - `unpin <hash>` hands it back to eviction;
  *  - `gc` runs eviction now; `--dry-run` only reports what it would evict;
+ *  - `purge` deletes now, from this process's archive, every file of a source
+ *    whose raw files may be kept no longer, and names the volumes still to be
+ *    cleaned. Run it with a stopped process's volume and role to clean that one.
+ *    `--volume-destroyed <role>` confirms a volume that no longer exists;
  *  - `forget-missing [<source>...]`, in the primary, counts the held payloads
- *    whose blob is not in its archive (a retired feeds process's), and with
+ *    whose blob is not in its archive (a retired heavy process's), and with
  *    `--apply` marks them evicted;
  *  - `replay <source> --from <time>` re-parses the source's archived polls
  *    with the current parser and lists what reads differently from what each
@@ -54,6 +61,7 @@ export async function runRawCommand(
   out: (line: string) => void,
   env: NodeJS.ProcessEnv = process.env,
   now: Date = new Date(),
+  catalogue: () => Promise<Pick<Catalog, "feeds">> = () => useInstalledRelease(sql, env),
 ): Promise<number> {
   const usage = () => {
     out(USAGE);
@@ -112,10 +120,33 @@ export async function runRawCommand(
     if (!dryRun) out(`purged ${result.purged} index row(s) of long-evicted payloads`);
     return 0;
   }
+  if (command === "purge") {
+    const destroyed = args[1] === "--volume-destroyed" ? args[2] : undefined;
+    if (args.length !== (destroyed === undefined ? 1 : 3)) return usage();
+    if (destroyed !== undefined) {
+      if (destroyed !== "primary" && destroyed !== "heavy") return usage();
+      const settled = await confirmVolumeDestroyed(sql, destroyed, now);
+      out(`confirmed the ${destroyed} volume as destroyed for ${settled.length} source(s)`);
+      for (const source of settled) out(`  ${source}`);
+    } else {
+      const { dir } = rawArchiveOptionsFromEnv(env);
+      const { removed } = await purgeForbiddenRaw(sql, { dir, role: ingestRoleFromEnv(env), now });
+      const total = [...removed.values()].reduce((a, b) => a + b, 0);
+      out(`deleted ${total} payload(s) that may not be kept`);
+      for (const [source, n] of removed) out(`  ${source}: ${n}`);
+    }
+    const pending = await pendingPurges(sql);
+    for (const p of pending) {
+      out(
+        `still to be cleaned: ${p.sourceId} on the ${p.role} volume, since ${p.requestedAt.toISOString()}`,
+      );
+    }
+    return pending.length > 0 ? 1 : 0;
+  }
   if (command === "forget-missing") {
     if (ingestRoleFromEnv(env) !== "primary") {
       out(
-        "run forget-missing in the primary: it forgets what is not in its own archive, which a feeds process's is not",
+        "run forget-missing in the primary: it forgets what is not in its own archive, which a heavy process's is not",
       );
       return 2;
     }
@@ -158,7 +189,7 @@ export async function runRawCommand(
     ) {
       return usage();
     }
-    const feed = (await loadIngestCatalog(env)).feeds.find((f) => f.id === hash);
+    const feed = (await catalogue()).feeds.find((f) => f.id === hash);
     if (feed === undefined) {
       out(`no scheduled feed ${hash}`);
       return 1;
@@ -171,8 +202,8 @@ export async function runRawCommand(
       openlrClient: createOpenlrClient(),
     });
     for (const p of report.polls) {
-      if (p.unavailable.length > 0) {
-        out(`poll ${p.attemptId} at ${p.attemptedAt}: ${p.unavailable.length} payload(s) evicted`);
+      if (p.reason) {
+        out(`poll ${p.attemptId} at ${p.attemptedAt}: unavailable (${p.reason})`);
         continue;
       }
       out(
@@ -203,8 +234,10 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((error) => {
-    coreLog.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  });
+  main()
+    .finally(closeImporters)
+    .catch((error) => {
+      coreLog.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    });
 }

@@ -185,6 +185,7 @@ describe("check-dead-files", () => {
     writeFixtureFile(root, "packages/specs/src/cli-entry.ts", "export const cli = true;\n");
     writeFixtureFile(root, "packages/specs/src/standards/alpha.ts", "export const alpha = true;\n");
     writeFixtureFile(root, "packages/specs/src/standards/beta.ts", "export const beta = true;\n");
+    writeFixtureFile(root, "packages/specs/src/importers/waits.ts", "export default {};\n");
 
     // Service with Dockerfile CMD, package script, tsup entry, standard openapi.ts, and script import.
     writeFixtureFile(
@@ -213,6 +214,8 @@ describe("check-dead-files", () => {
     writeFixtureFile(root, "services/svc/src/ops/root-script.ts", "export const rootOp = true;\n");
     writeFixtureFile(root, "services/svc/src/ops/from-repo-script.ts", "export const ok = true;\n");
     writeFixtureFile(root, "services/svc/src/child.ts", "export const child = true;\n");
+    writeFixtureFile(root, "services/svc/src/importers/child/seal.ts", "export {};\n");
+    writeFixtureFile(root, "services/svc/src/importers/child/serve.ts", "export const go = 1;\n");
     writeFixtureFile(
       root,
       "scripts/invoke-svc.ts",

@@ -1,6 +1,8 @@
+import { slotFacts } from "@openconditions/importer-contract";
 import { ATTRIBUTION_YEAR, unknownAttributionPlaceholders } from "../attribution.js";
 import { assertPublicUrl } from "../egress.js";
 import { providerMethodIssues } from "../provider-policy.js";
+import { SETTING_BASE } from "./address.js";
 import { cellRadiusKm, usesCellPlaceholder } from "./cells.js";
 import {
   credentialEnvName,
@@ -19,7 +21,7 @@ import {
   materializeCatalogChildren,
   registryUrl,
 } from "./resolvers.js";
-import { licenseEvidence } from "./terms.js";
+import { type ResourceTerms, resourceDeclaration } from "./terms.js";
 import type { FeedDefinition } from "./types.js";
 
 /** One finding of the catalogue checks; an `error` stops the catalogue from loading. */
@@ -43,8 +45,8 @@ function regionFileSchemaRef(domain: string): string {
   return `../schema/${domain}.schema.json`;
 }
 
-/** The URLs a feed fetches that are written out in full: no `${…}` placeholder. */
-function staticFetchUrls(feed: FeedDefinition): { label: string; url: string }[] {
+/** The URLs a feed fetches whose host its definition has: all but those that begin with a setting. */
+function writtenFetchUrls(feed: FeedDefinition): { label: string; url: string }[] {
   const out: { label: string; url: string }[] = [];
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
     // A walked endpoint's URL is each link found below a listing, never
@@ -63,7 +65,7 @@ function staticFetchUrls(feed: FeedDefinition): { label: string; url: string }[]
   if (feed.auth?.kind === "oauth2-authorization-code") {
     out.push({ label: "auth authorizeUrl", url: feed.auth.authorizeUrl });
   }
-  return out.filter(({ url }) => !url.includes("${"));
+  return out.filter(({ url }) => !SETTING_BASE.test(url));
 }
 
 /** A feed's id from its definition and the region of the file it is written in. */
@@ -101,20 +103,18 @@ function formatIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
     );
   }
   // Own keys only: a name like `toString` must not find an Object member.
-  const format = Object.hasOwn(domain.formats, feed.format)
-    ? domain.formats[feed.format]
-    : undefined;
+  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   if (!format) return [...out, `format ${feed.format} is unknown to domain ${domain.id}`];
   if (!format.products.includes(feed.product)) {
     out.push(`format ${feed.format} does not serve product ${feed.product}`);
   }
-  for (const [role, spec] of Object.entries(format.endpoints)) {
+  for (const [role, spec] of Object.entries(format.roles)) {
     if (spec.required && !feed.endpoints[role]) {
       out.push(`required endpoint ${role} is missing (format ${feed.format})`);
     }
   }
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
-    const spec = Object.hasOwn(format.endpoints, role) ? format.endpoints[role] : undefined;
+    const spec = Object.hasOwn(format.roles, role) ? format.roles[role] : undefined;
     if (!spec) {
       out.push(`format ${feed.format} has no endpoint role ${role}`);
     } else if (spec.decoders === undefined) {
@@ -160,14 +160,12 @@ function catalogEndpointIssues(feed: FeedDefinition): string[] {
  * never yields a URL.
  */
 function ignoredOptionIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
-  const format = Object.hasOwn(domain.formats, feed.format)
-    ? domain.formats[feed.format]
-    : undefined;
+  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   return Object.entries(feed.endpoints).flatMap(([role, endpoint]) => {
     const plain =
       endpoint.decoder !== undefined || endpoint.reference !== undefined
         ? "is reference data"
-        : format?.stream !== undefined && role === "main"
+        : format?.modes.includes("stream") && role === "main"
           ? "is streamed"
           : undefined;
     const ignored =
@@ -215,18 +213,33 @@ function eachIssues(feed: FeedDefinition): string[] {
     if (source.each) {
       return [`endpoint ${role} each reads ${endpoint.each.role}, which is itself per-item`];
     }
+    // A walk carries the feed's credentials to wherever its listing lies.
+    if (endpoint.each.links && source.follow) {
+      return [
+        `endpoint ${role} walks the links of ${endpoint.each.role}, which is followed to an address its publisher names`,
+      ];
+    }
     return [];
   });
 }
 
 function onDemandIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
   const out: string[] = [];
+  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   const onDemand = feed.accessMode === "on_demand";
   const usesCell = (endpoint: FeedDefinition["endpoints"][string]) =>
     requestTexts(endpoint).some(usesCellPlaceholder);
 
   if (!onDemand) {
     if (feed.onDemand) out.push("bulk feed cannot have onDemand");
+    if (
+      format &&
+      !format.modes.includes("full") &&
+      !format.modes.includes("stream") &&
+      format.modes.includes("cell")
+    ) {
+      out.push(`format ${feed.format} requires on_demand access`);
+    }
     for (const [role, endpoint] of Object.entries(feed.endpoints)) {
       if (usesCell(endpoint)) out.push(`bulk feed endpoint ${role} uses a cell placeholder`);
     }
@@ -240,11 +253,10 @@ function onDemandIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
   }
   const bbox = feed.coverage?.bbox;
   if (!bbox) out.push("on_demand feed needs coverage.bbox");
-  const format = Object.hasOwn(domain.formats, feed.format)
-    ? domain.formats[feed.format]
-    : undefined;
   if (format && (format.kind !== "features" || !format.produces)) {
     out.push(`format ${feed.format} must be a features format that declares produces`);
+  } else if (format && slotFacts(format).footprint !== "cell") {
+    out.push(`format ${feed.format} does not read the answer of one cell`);
   }
   const dataEndpoints = Object.values(feed.endpoints).filter((e) => e.decoder === undefined);
   if (!dataEndpoints.some(usesCell)) {
@@ -355,8 +367,18 @@ function envNameIssues(declarations: readonly CredentialDeclaration[]): CatalogI
   return issues;
 }
 
+const isEvidenced = (feed: FeedDefinition, own: ResourceTerms | undefined) =>
+  resourceDeclaration(feed, own).evidence !== null;
+
+/** The licences a feed and its resources name that the registry does not know. */
+function unknownLicenses(feed: FeedDefinition): string[] {
+  const own = Object.values(feed.endpoints).flatMap(({ terms }) => terms?.license ?? []);
+  return [...new Set([feed.license, ...own])].filter((license) => !licenseInfo(license));
+}
+
 function rightsIssues(feed: FeedDefinition): string[] {
-  if (!licenseInfo(feed.license)) return [`unknown licence ${feed.license}`];
+  const unknown = unknownLicenses(feed);
+  if (unknown.length > 0) return unknown.map((license) => `unknown licence ${license}`);
   if (feed.license === "NOASSERTION" && !feed.terms) {
     return ["licence NOASSERTION needs terms saying what is known"];
   }
@@ -370,9 +392,18 @@ function attributionIssues(feed: FeedDefinition): string[] {
   );
 }
 
-function urlIssues(feed: FeedDefinition): string[] {
+function urlIssues(feed: FeedDefinition, shared: SharedCredentials): string[] {
   const out: string[] = [];
-  for (const { label, url } of staticFetchUrls(feed)) {
+  for (const [role, { url, urls = [] }] of Object.entries(feed.endpoints)) {
+    for (const address of url === undefined ? urls : [url, ...urls]) {
+      // A review names the host of a setting. That of an account's field nobody would see.
+      const [, ref = ""] = SETTING_BASE.exec(address) ?? [];
+      if (ref !== "" && !isSettingsGroup(shared.groups[sharedGroup(ref) ?? ""] ?? {})) {
+        out.push(`endpoint ${role} URL begins with ${ref}, which is no setting with a default`);
+      }
+    }
+  }
+  for (const { label, url } of writtenFetchUrls(feed)) {
     try {
       assertPublicUrl(url);
     } catch (err) {
@@ -383,13 +414,46 @@ function urlIssues(feed: FeedDefinition): string[] {
 }
 
 /**
+ * Where a feed would send a credential for anyone on the way to read: every address
+ * it is asked at, in a header or filled in, and those of its login.
+ */
+function confidentialityIssues(
+  feed: FeedDefinition,
+  groups: SharedCredentials["groups"],
+): string[] {
+  const { auth } = feed;
+  // The client of a login can be public, and its tokens are not.
+  const secret =
+    auth?.kind === "oauth2-authorization-code" ||
+    credentialRefs(feed).some(({ ref }) => {
+      const group = sharedGroup(ref);
+      return group === undefined || !isSettingsGroup(groups[group] ?? {});
+    });
+  const login = [
+    ...(auth && "tokenUrl" in auth ? [{ label: "auth tokenUrl", url: auth.tokenUrl }] : []),
+    ...(auth && "authorizeUrl" in auth
+      ? [{ label: "auth authorizeUrl", url: auth.authorizeUrl }]
+      : []),
+  ];
+  const asked = Object.entries(feed.endpoints).flatMap(([role, { url, urls = [] }]) =>
+    (url === undefined ? urls : [url, ...urls]).map((url) => ({
+      label: `endpoint ${role} URL`,
+      url,
+    })),
+  );
+  return [...login, ...(secret ? asked : [])].flatMap(({ label, url }) =>
+    /^http:/i.test(url.trim()) ? [`${label} ${url} would send a credential unencrypted`] : [],
+  );
+}
+
+/**
  * The catalogue as a whole, checked: unique ids across every domain; products,
  * formats, endpoint roles and decoders the domain declares; every credential
  * ref declared and every declared field used, a shared group serving at least
  * two feeds (one when every field has a default: a group of settings), no two
  * declared fields read from one env var (or its `_FILE`);
  * known licences, `NOASSERTION` with terms; no attribution placeholder but
- * `{year}`; public static URLs; no enabled feed asking its publisher in a way
+ * `{year}`; public hosts; HTTPS wherever a credential is sent; no enabled feed asking its publisher in a way
  * the publisher forbids (`providerMethodIssues`); the domain's
  * `$schema` and its own feed checks (`lintFeed`); no future `disabled.since`; the
  * feeds of one OAuth2 grant agreeing on how it is obtained; and catalogue parents with a usable
@@ -456,7 +520,8 @@ export function lintCatalog(
         ...credentialIssues(feed, credentials),
         ...rightsIssues(feed),
         ...attributionIssues(feed),
-        ...urlIssues(feed),
+        ...urlIssues(feed, credentials),
+        ...confidentialityIssues(feed, credentials.groups),
         ...(feed.disabled ? [] : providerMethodIssues(feed, credentials.groups)),
         ...(domain.lintFeed?.(feed) ?? []),
       ];
@@ -464,7 +529,10 @@ export function lintCatalog(
         messages.push(`disabled.since ${feed.disabled.since} is in the future`);
       }
       if (pendingReview && !feed.disabled) {
-        const reviewed = licenseEvidence(feed.terms) !== null;
+        // A resource's own licence needs its own statement: see `resourceDeclaration`.
+        const reviewed = [undefined, ...Object.values(feed.endpoints).map((e) => e.terms)].every(
+          (own) => !licenseInfo(own?.license ?? feed.license) || isEvidenced(feed, own),
+        );
         unreviewedLeft.delete(id);
         if (!reviewed && !pendingReview.has(id)) {
           messages.push(
@@ -486,7 +554,7 @@ export function lintCatalog(
       for (const message of messages) error(message, id);
       declarations.push(...feedDeclarations(id, feed, file.path, id));
 
-      if (!licenseInfo(feed.license)) continue;
+      if (unknownLicenses(feed).length > 0) continue;
       try {
         const resolved = toCatalogFeed(feed, {
           domain: file.domain,
@@ -496,7 +564,7 @@ export function lintCatalog(
           shared: credentials.groups,
         });
         if (resolved.catalog) {
-          const resolver = catalogResolverFor(resolved, domain.resolvers);
+          const resolver = catalogResolverFor(resolved, domain.resolvers ?? []);
           // The snapshot, approved children and atlas entry are the resolver's:
           // a second parent would be handed the first one's registry.
           const parent = resolverParents.get(resolver);

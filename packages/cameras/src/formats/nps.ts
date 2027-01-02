@@ -3,11 +3,13 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { isRecord, jsonOf, lonLat, positionSkip, textOf } from "../records.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
+import { cameraFeatureId, isRecord, lonLat, positionSkip, textOf } from "../records.js";
 
 /** The page the air quality cameras share; their descriptions speak of air quality and weather. */
 const AIR_QUALITY_PAGE = "/subjects/air/webcams.htm";
@@ -48,7 +50,7 @@ function stateOf(parks: unknown): string | undefined {
  * id is skipped as malformed, one without coordinates as having no geometry.
  */
 export function parseNps(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -56,11 +58,7 @@ export function parseNps(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the webcam list");
-    if (!isRecord(doc) || !Array.isArray(doc["data"])) {
-      throw new Error("the webcam list carries no data");
-    }
-    for (const record of doc["data"]) {
+    for (const record of readList(body, "the webcam list", "data")) {
       const webcam = isRecord(record) ? record : {};
       const cameraId = textOf(webcam["id"]);
       if (cameraId === undefined) {
@@ -70,7 +68,11 @@ export function parseNps(
       if (seen.has(cameraId)) continue;
       const point = lonLat(webcam["longitude"], webcam["latitude"]);
       if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(webcam["longitude"], webcam["latitude"]));
+        recordUnread(
+          feed.id,
+          positionSkip(webcam["longitude"], webcam["latitude"]),
+          cameraFeatureId(feed, cameraId),
+        );
         continue;
       }
       seen.add(cameraId);

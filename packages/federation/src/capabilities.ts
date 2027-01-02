@@ -10,29 +10,20 @@
  *    majors share nothing and cannot federate.
  *  - wireFormats — the plain set intersection; two peers with no wire format
  *    in common cannot read each other's documents, so they cannot federate.
- *  - deliveryModes — the plain set intersection (empty is legal: a subscriber
- *    asks a peer only for a mode the peer offers).
- *  - convergenceBound — the MAX of the two: the looser bound BOTH can meet (a
- *    peer promising ≤300s convergence and one promising ≤600s jointly meet 600s).
  *
  * A major protocol transition is expected to run a long dual-support window so
  * peers overlap on a common version across the upgrade; that windowing is an
  * operational policy, not enforced by this pure function.
  */
 import { sharedSchemaMajors } from "@openconditions/model";
+import { PROTOCOL_VERSION } from "./contract/selection.js";
 
 /**
  * The version of the federation protocol this implementation speaks, as
  * docs/federation-protocol.md describes it. An instance advertises it in its
  * actor's `capabilities.protocolVersion` (or `protocolVersions`).
  */
-export const FEDERATION_PROTOCOL_VERSION = "0.3";
-
-/**
- * The first protocol version whose publishers serve the record state routes
- * (`/peer/state` and `/peer/records`) a subscriber compares its copies with.
- */
-export const RECORD_STATE_PROTOCOL_VERSION = "0.3";
+export const FEDERATION_PROTOCOL_VERSION: string = PROTOCOL_VERSION;
 
 /**
  * The negotiation input — the subset of `ActorCapabilities` the intersection
@@ -47,8 +38,6 @@ export interface NegotiableCapabilities {
   protocolVersions?: string[];
   schemaVersions: string[];
   wireFormats: string[];
-  deliveryModes: string[];
-  convergenceBound: number;
 }
 
 export interface NegotiatedCapabilities {
@@ -58,10 +47,6 @@ export interface NegotiatedCapabilities {
   schemaVersions: string[];
   /** Intersection of the two wire-format sets (order follows `local`). */
   wireFormats: string[];
-  /** Intersection of the two delivery-mode sets (order follows `local`). */
-  deliveryModes: string[];
-  /** The MAX of the two convergence bounds — the looser bound both can meet. */
-  convergenceBound: number;
 }
 
 /**
@@ -105,11 +90,10 @@ function intersect(local: string[], peer: string[]): string[] {
 
 /**
  * Intersects two instances' capabilities into the terms both can honour. The
- * negotiated result is what a peer/subscription record stores as the agreed
- * contract for the pair (storage is the caller's; this function is the pure
- * negotiation). Throws {@link CapabilityNegotiationError} when the two share no
- * protocol version, kernel major or wire format — an incompatible pair that
- * must not federate.
+ * negotiated result is what the service stores as the agreed contract for the
+ * pair (storage is the caller's; this function is the pure negotiation). Throws
+ * {@link CapabilityNegotiationError} when the two share no protocol version,
+ * kernel major or wire format — an incompatible pair that must not federate.
  */
 export function negotiateCapabilities(
   local: NegotiableCapabilities,
@@ -138,7 +122,5 @@ export function negotiateCapabilities(
     protocolVersion,
     schemaVersions,
     wireFormats,
-    deliveryModes: intersect(local.deliveryModes, peer.deliveryModes ?? []),
-    convergenceBound: Math.max(local.convergenceBound, peer.convergenceBound),
   };
 }

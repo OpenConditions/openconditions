@@ -5,6 +5,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rekeyCrowdSeries } from "../canonical-view.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { sweepRecords } from "../sweep.js";
 import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot } from "../write-records.js";
@@ -291,7 +292,6 @@ describe("when an on-demand answer lapses", () => {
       registry,
       instanceId: INSTANCE,
       now: later,
-      maxAgeSec: 30 * 86400,
       historyDays: 90,
     });
     expect(counts.dropped).toBeGreaterThan(0);
@@ -351,9 +351,9 @@ describe("moving crowd rows", () => {
     await holder`SELECT pg_advisory_lock(hashtext('crowd'))`;
     let moving: Promise<unknown> | undefined;
     try {
-      moving = sql.begin((tx) =>
+      moving = publishSources(sql, ["es-minetur-fuel"], (publication) =>
         rekeyCrowdSeries(
-          tx,
+          publication,
           registry,
           [
             {

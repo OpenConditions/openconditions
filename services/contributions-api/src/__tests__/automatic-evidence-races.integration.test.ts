@@ -1,10 +1,10 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { autoCorroborateOnLanding } from "../evidence/autoCorroborate.js";
 import { crossValidateAgainstFeeds } from "../evidence/crossValidate.js";
-import { sweepCrossValidate, sweepFederatedCrossValidate } from "../evidence/crossValidateSweep.js";
+import { sweepCrossValidate } from "../evidence/crossValidateSweep.js";
 import { acceptSituation } from "../reviewer/decide.js";
 import {
   enrolledKey,
@@ -12,7 +12,6 @@ import {
   landAs,
   registry,
   seedFeedSituation,
-  seedPeerCrowdReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
 
@@ -47,7 +46,7 @@ async function report(
 async function flagDuringMatch<T>(id: string, match: () => Promise<T>): Promise<T> {
   let pending!: Promise<T>;
   await sql.begin(async (tx) => {
-    await lockCrowd(tx);
+    await publishCrowd(tx);
     await tx`UPDATE conditions.situation SET flagged_at = ${LATER} WHERE id = ${id}`;
     pending = match();
     await expect
@@ -119,15 +118,10 @@ it("reports only the committed merge when the incoming report is superseded on t
   expect(merged).toEqual([confirmations[0]?.["record_id"]]);
 });
 
-it("advances independent local and peer batches past failures and misses, then wraps", async () => {
+it("advances past failures and misses one batch at a time, then wraps", async () => {
   await report(NOW);
   await report(NOW);
-  await seedPeerCrowdReport(sql, "batch-a");
-  await seedPeerCrowdReport(sql, "batch-b");
-  const local = await sql<{ id: string }[]>`SELECT id FROM conditions.situation
-    WHERE record #>> '{provenance,reporter,keyId}' IS NOT NULL ORDER BY id`;
-  const peer = await sql<{ id: string }[]>`SELECT id FROM conditions.situation
-    WHERE record #>> '{provenance,reporter,keyId}' IS NULL ORDER BY id`;
+  const reports = await sql<{ id: string }[]>`SELECT id FROM conditions.situation ORDER BY id`;
   const seen: string[] = [];
   const deps = {
     maxBatch: 1,
@@ -137,21 +131,12 @@ it("advances independent local and peer batches past failures and misses, then w
       id: string,
     ) => {
       seen.push(id);
-      if (id === local[0]!.id) throw new Error("unavailable");
+      if (id === reports[0]!.id) throw new Error("unavailable");
       return null;
     },
   };
   for (let tick = 0; tick < 3; tick++) {
-    for (const sweep of [sweepCrossValidate, sweepFederatedCrossValidate]) {
-      expect(await sweep(sql, registry, LATER, deps)).toEqual({ scanned: 1, routed: 0 });
-    }
+    expect(await sweepCrossValidate(sql, registry, LATER, deps)).toEqual({ scanned: 1, routed: 0 });
   }
-  expect(seen).toEqual([
-    local[0]!.id,
-    peer[0]!.id,
-    local[1]!.id,
-    peer[1]!.id,
-    local[0]!.id,
-    peer[0]!.id,
-  ]);
+  expect(seen).toEqual([reports[0]!.id, reports[1]!.id, reports[0]!.id]);
 });

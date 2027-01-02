@@ -32,9 +32,14 @@ export async function writeTraffExchange(
     },
   };
   let rows: Record<string, unknown>[] = [first, east];
+  // The bounded reader consumes the query through forEach before awaiting completion.
+  // TraFF only reads this instance's own situations.
   const sql = {
     begin: (_mode: string, run: (tx: unknown) => unknown) =>
-      run({ unsafe: async () => rows.map((record) => ({ record })) }),
+      run({
+        unsafe: (query: string) =>
+          query.includes("FROM conditions.situation s") ? rows.map((record) => ({ record })) : [],
+      }),
   } as unknown as postgres.Sql;
   const app = Fastify();
   registerTraffSubscriptions(app, { sql, now: () => at, deps: { registry } });

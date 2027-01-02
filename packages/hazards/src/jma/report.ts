@@ -57,6 +57,7 @@ export interface JmaReport {
     coordinateDescription?: string;
     magnitudeDescription?: string;
   };
+  /** The report as sent; empty in a state whose source may keep no document any more. */
   nativeXml: string;
   warnings: JmaWarning[];
 }

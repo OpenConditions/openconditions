@@ -2,7 +2,6 @@ import {
   CONFIGURED_INSTANCE_ID_PATTERN,
   enumCheckSql,
   MAX_INSTANCE_ID_LENGTH,
-  RECORD_CLASSES,
   TOMBSTONE_REASONS,
 } from "@openconditions/model";
 import { sql } from "drizzle-orm";
@@ -10,7 +9,6 @@ import {
   bigint,
   boolean,
   check,
-  date,
   doublePrecision,
   foreignKey,
   index,
@@ -21,11 +19,19 @@ import {
   smallint,
   text,
   timestamp,
-  uniqueIndex,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
-import { bytea, conditionsSchema, geometry, sealedSecretCheck, xid8 } from "./columns.js";
-import { feature } from "./record-schema.js";
+import { WORK_ROLES } from "./authority-schema.js";
+import {
+  bytea,
+  conditionsSchema,
+  geometry,
+  receiptIndexes,
+  sealedSecretCheck,
+  xid8,
+} from "./columns.js";
+import { feature, REVISIONED_CLASSES } from "./record-schema.js";
 
 /** A segment's level of service, worst last but `unknown`. */
 export const SEGMENT_LOS = [
@@ -46,9 +52,13 @@ export const SEGMENT_SPEED_CONFIDENCES = ["measured", "estimated"] as const;
  * the source last polled/succeeded* rather than from any individual row's
  * `fetched_at`. This is what lets a healthy feed sitting behind a 304 keep
  * its last-good records indefinitely instead of being swept as orphaned
- * after `ORPHAN_MAX_AGE_SEC` — a write leaves unchanged records untouched, so
+ * once its polls carry them no longer — a write leaves unchanged records untouched, so
  * a per-record freshness check would otherwise treat an unchanged-but-healthy
  * source as gone stale.
+ *
+ * What was accepted, and until when it stands, is kept for each of its endpoints
+ * (`conditions.source_endpoint`), and here how the last polls of the whole source went.
+ * `fresh_since` marks a return after the readings' freshness window lapsed.
  */
 export const sourceStatus = conditionsSchema.table("source_status", {
   source: text("source").primaryKey(),
@@ -60,7 +70,9 @@ export const sourceStatus = conditionsSchema.table("source_status", {
   lastPublicationAt: timestamp("last_publication_at", { withTimezone: true }),
   publicationRevision: bigint("publication_revision", { mode: "number" }).notNull().default(0),
   lastOutcome: text("last_outcome"),
-  freshnessWindowSec: integer("freshness_window_sec").notNull(),
+  /** What a poll of the outcome `held` waits for. */
+  heldReason: text("held_reason"),
+  freshSince: timestamp("fresh_since", { withTimezone: true }),
   lastRowCount: integer("last_row_count"),
   activeEventCount: integer("active_event_count"),
   lastInserted: integer("last_inserted"),
@@ -68,6 +80,8 @@ export const sourceStatus = conditionsSchema.table("source_status", {
   lastDeleted: integer("last_deleted"),
   lastRejected: integer("last_rejected"),
   lastSkipped: jsonb("last_skipped").$type<Record<string, number>>(),
+  /** An aggregator's sources left out for their licence, as the last poll that read the licences found them. */
+  unlicensedSources: jsonb("unlicensed_sources").$type<{ source: string; license?: string }[]>(),
   lastDurationMs: integer("last_duration_ms"),
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   lastError: text("last_error"),
@@ -78,28 +92,69 @@ export const sourceStatus = conditionsSchema.table("source_status", {
 });
 
 /**
- * A shrink of a source that its complete polls state and that has not yet
- * taken effect: a poll stating far fewer of what the source had in effect
- * (`series`: fewer than half its polled change-only series; `records`: a
- * record count at or under the shrink tripwire) is more likely an empty or
- * cut-off answer than a real loss, so it ends nothing. The shrink takes
- * effect once consecutive complete polls have kept stating it for long
- * enough; a complete poll that does not shrink, or a publication, clears it.
- * Kept in the database, so a restart does not forget it, and written by the
- * one process that polls the source.
+ * How long what is stored of a polled source stands at most: its readings, its offers and
+ * everything else, each until the first of the endpoints that vouch for it ends
+ * (`conditions.source_endpoint`). The readers and the sweep of this instance go by it, and
+ * peers are told it. `polled_at` is when an endpoint that says how things stand was last
+ * accepted, or any, while none of those ever was, and null before the first. The other two are of
+ * that poll. A crowd report has its own deadline only. A source whose polls were never
+ * admitted has no row, and nothing of it lapses for want of one.
+ */
+export const sourceEvidence = conditionsSchema
+  .view("source_evidence", {
+    source: text("source"),
+    polledAt: timestamp("polled_at", { withTimezone: true }),
+    pollStartedAt: timestamp("poll_started_at", { withTimezone: true }),
+    cadenceSec: integer("cadence_sec"),
+    readingsUntil: timestamp("readings_until", { withTimezone: true }),
+    offersUntil: timestamp("offers_until", { withTimezone: true }),
+    recordsUntil: timestamp("records_until", { withTimezone: true }),
+  })
+  .as(sql`
+    SELECT e.source_id AS source,
+           COALESCE(max(e.accepted_at) FILTER (WHERE e.confirms), max(e.accepted_at)) AS polled_at,
+           (SELECT a.attempted_at FROM conditions.source_poll_attempt a
+             WHERE a.source = e.source_id AND a.id =
+               (array_agg(e.accepted_attempt ORDER BY e.accepted_at DESC)
+                  FILTER (WHERE e.confirms AND e.accepted_at IS NOT NULL))[1]) AS poll_started_at,
+           (array_agg(e.cadence_sec ORDER BY e.accepted_at DESC)
+              FILTER (WHERE e.confirms AND e.accepted_at IS NOT NULL))[1] AS cadence_sec,
+           min(e.readings_until) AS readings_until, min(e.offers_until) AS offers_until,
+           min(e.records_until) AS records_until
+      FROM conditions.source_endpoint e GROUP BY e.source_id`);
+
+/**
+ * An answer that is held back: it is complete, and lacks most of what is stored of its
+ * source (`series`: of its polled change-only series; `records`: of its sites or events). It
+ * may be cut off, empty or of something else, so nothing it lacks has ended until further
+ * answers go on with the same list for long enough (`noteShrink`). Each is measured by the
+ * one before it, which is kept here for that. An answer of the same endpoints that lacks no
+ * more than usual removes the row, and so does a publication of it. Kept in the database, so a restart does not
+ * forget it, and written by the one process that polls the source.
  */
 export const sourceShrink = conditionsSchema.table(
   "source_shrink",
   {
     sourceId: text("source_id").notNull(),
     scope: text("scope").notNull(),
-    /** The first poll of the run that stated the shrink. */
+    /** Of what the answers are, and under which approval they came: others do not count with them. */
+    baseline: text("baseline").notNull(),
+    /** The endpoints it is an answer of: what the others say meanwhile tells nothing of it. */
+    roles: text("roles").array().notNull(),
+    /** What is held back, for the status of the source while that lasts. */
+    reason: text("reason"),
+    /** When the first answer came that was held back. */
     since: timestamp("since", { withTimezone: true }).notNull(),
-    /** Consecutive complete polls that stated it. */
-    polls: integer("polls").notNull(),
-    /** What the latest of them stated, of what was in effect. */
-    stated: integer("stated").notNull(),
-    held: integer("held").notNull(),
+    /** When the first came of those that agree with each other up to the latest. */
+    agreedSince: timestamp("agreed_since", { withTimezone: true }).notNull(),
+    /** When the latest came. */
+    answeredAt: timestamp("answered_at", { withTimezone: true }).notNull(),
+    /** How many agree, one after the other. */
+    answers: integer("answers").notNull(),
+    /** What the latest names: the ids of series, or digests of the ids of records. */
+    entries: bigint("entries", { mode: "bigint" }).array().notNull(),
+    /** How many entries it accounts for. */
+    listed: integer("listed").notNull(),
   },
   (t) => [
     primaryKey({ name: "source_shrink_pkey", columns: [t.sourceId, t.scope] }),
@@ -107,8 +162,32 @@ export const sourceShrink = conditionsSchema.table(
   ],
 );
 
-/** Bounded operational audit trail. A separate scheduled task prunes old rows;
- * source_status remains the current authority used by routing. */
+/**
+ * What of a source stands only because its publisher lists entries that nobody can read, as
+ * of its last whole answer (`keepUnread`). An entry that names its record keeps that. One
+ * that does not may be any record the answer lacks: those that went missing as more such
+ * entries came are kept here, each with the time, until they are named again or that is too
+ * long ago. A source without a row has no such entry.
+ */
+export const sourceUnread = conditionsSchema.table("source_unread", {
+  sourceId: text("source_id").primaryKey(),
+  /** How many entries of that answer do not say which record they are of. */
+  unnamed: integer("unnamed").notNull(),
+  /** Since when a stored record stands for an entry that cannot be read; null where none does. */
+  since: timestamp("since", { withTimezone: true }),
+  /** Digests of the ids of the records that are missing, and since when each is. */
+  missing: bigint("missing", { mode: "bigint" }).array().notNull(),
+  missedAt: timestamp("missed_at", { withTimezone: true }).array().notNull(),
+});
+
+/**
+ * One admitted piece of work of a source, and the audit trail of those that
+ * ended; a scheduled task prunes old rows, and source_status remains the current
+ * authority used by routing. A row is opened under the authority its work was
+ * admitted with (role, incarnation, approval epoch, generation and schedule)
+ * and closes once: as what it came to while that authority still held, else as
+ * `superseded`, having changed nothing.
+ */
 export const sourcePollAttempt = conditionsSchema.table(
   "source_poll_attempt",
   {
@@ -117,6 +196,23 @@ export const sourcePollAttempt = conditionsSchema.table(
     attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
     /** Null while the poll is still running: its id is the fetch id its raw payloads are filed under. */
     finishedAt: timestamp("finished_at", { withTimezone: true }),
+    /** What the work is for: a scheduled `poll`, one `cell` of a read, a `baseline` or `auxiliary` job, or an `operator`'s command. */
+    purpose: text("purpose").notNull().default("poll"),
+    /** Digests used by jobs which can outlive a change of the installed release. */
+    releaseDependencies: text("release_dependencies").array(),
+    /** What no two pieces of work may do at once: `source`, or the one cell. */
+    scope: text("scope").notNull().default("source"),
+    role: text("role").notNull().default("primary"),
+    /** 0 for work no lease covered, which nothing admits. */
+    incarnation: bigint("incarnation", { mode: "number" }).notNull().default(0),
+    /** Null for a job of the service's own, of no reviewed source. */
+    approvalEpoch: integer("approval_epoch"),
+    generation: integer("generation").notNull().default(0),
+    /** The timing it was admitted with: its feed's interval and freshness window. */
+    cadenceSec: integer("cadence_sec"),
+    freshnessWindowSec: integer("freshness_window_sec"),
+    /** The build that did it, for diagnosis. */
+    build: text("build"),
     outcome: text("outcome").notNull(),
     networkValidated: boolean("network_validated").notNull(),
     published: boolean("published").notNull().default(false),
@@ -126,16 +222,37 @@ export const sourcePollAttempt = conditionsSchema.table(
     deleted: integer("deleted"),
     rejected: integer("rejected"),
     durationMs: integer("duration_ms"),
+    /** The requests it sent: pages, redirects, tokens and retries included. */
+    requests: integer("requests"),
+    /** The bytes their answers took on the wire where the publisher said, else once decoded. */
+    receivedBytes: bigint("received_bytes", { mode: "number" }),
+    /**
+     * The write-ahead log written while its publication ran, which includes
+     * whatever others wrote meanwhile: no less than its own.
+     */
+    walBytes: bigint("wal_bytes", { mode: "number" }),
+    /** Ingest role counters and the share of the transfer made at slower endpoint cadences. */
+    pollWork: jsonb("poll_work"),
     partitionsSucceeded: integer("partitions_succeeded"),
     partitionsFailed: integer("partitions_failed"),
     partitionsTotal: integer("partitions_total"),
     error: text("error"),
     /** sha256 of each decoded response this attempt received, in fetch order: the identity a raw-payload archive files each response under. */
     payloadHashes: text("payload_hashes").array(),
+    /** Role order and input digest for a reproducible archived situation poll. */
+    replay: jsonb("replay"),
   },
   (t) => [
     index("source_poll_attempt_source_attempted_at_idx").on(t.source, t.attemptedAt),
     index("source_poll_attempt_attempted_at_id_idx").on(t.attemptedAt, t.id),
+    index("source_poll_attempt_running_idx")
+      .on(t.source, t.scope)
+      .where(sql`${t.outcome} = 'running'`),
+    check(
+      "source_poll_attempt_purpose_check",
+      sql`${t.purpose} IN ('poll','cell','baseline','auxiliary','operator')`,
+    ),
+    check("source_poll_attempt_role_check", sql.raw(enumCheckSql("role", WORK_ROLES))),
   ],
 );
 
@@ -153,6 +270,11 @@ export const sensorBaseline = conditionsSchema.table(
     source: text("source").notNull(),
     dowBucket: smallint("dow_bucket").notNull(),
     todBucket: smallint("tod_bucket").notNull(),
+    /** The site used for training or an OSM lookup, including its last move. */
+    locationHash: text("location_hash"),
+    locationChangedAt: timestamp("location_changed_at", { withTimezone: true }),
+    /** When too few of the training samples remain in the window. */
+    validUntil: timestamp("valid_until", { withTimezone: true }),
     freeFlowKph: doublePrecision("free_flow_kph").notNull(),
     method: text("method").notNull(),
     contributorReceiptIds: text("contributor_receipt_ids").array(),
@@ -163,6 +285,7 @@ export const sensorBaseline = conditionsSchema.table(
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
   (t) => [
+    ...receiptIndexes("sensor_baseline", t.contributorReceiptIds),
     primaryKey({
       name: "sensor_baseline_pkey",
       columns: [t.subjectKey, t.dowBucket, t.todBucket, t.method],
@@ -295,7 +418,6 @@ export const travelTimeSpeed = conditionsSchema.table(
     seriesId: bigint("series_id", { mode: "bigint" }).notNull(),
     /** The definition of the route it was derived for: a row of an earlier one is not served. */
     definitionHash: text("definition_hash").notNull(),
-    graphGeneration: text("graph_generation").notNull(),
     currentKph: doublePrecision("current_kph").notNull(),
     freeFlowKph: doublePrecision("free_flow_kph"),
     los: text("los").notNull(),
@@ -304,7 +426,6 @@ export const travelTimeSpeed = conditionsSchema.table(
     permissionLicenses: text("permission_licenses").array(),
     observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (t) => [
     check(
@@ -354,6 +475,8 @@ export const roadGraphState = conditionsSchema.table(
   "road_graph_state",
   {
     singleton: boolean("singleton").primaryKey().default(true),
+    /** Last generation whose entire weekly profile set committed successfully. */
+    profileGeneration: text("profile_generation"),
     generation: text("generation").notNull(),
     status: text("status").notNull().default("ready"),
     regions: jsonb("regions").notNull(),
@@ -442,6 +565,7 @@ export const segmentProfile = conditionsSchema.table(
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
   (t) => [
+    ...receiptIndexes("segment_profile", t.contributorReceiptIds),
     primaryKey({
       name: "segment_profile_pkey",
       columns: [t.segmentId, t.fromFraction, t.toFraction, t.dow, t.todHour],
@@ -483,7 +607,8 @@ export const segmentSpeed = conditionsSchema.table(
     /** Exact captured permission IDs; null means missing evidence and is never public. */
     permissionLicenses: text("permission_licenses").array(),
     observedAt: timestamp("observed_at", { withTimezone: true }),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+    /** Earliest deadline of the inputs on this interval. No deadline means no publication. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
   (t) => [
     check(
@@ -500,6 +625,25 @@ export const segmentSpeed = conditionsSchema.table(
       sql.raw(enumCheckSql("confidence", SEGMENT_SPEED_CONFIDENCES)),
     ),
   ],
+);
+
+/**
+ * The last completed refresh of `segment_speed` and `travel_time_speed`,
+ * written in the transaction that brought both to it. A refresh leaves the rows
+ * that still hold untouched, so what it says of all of them is kept here: they
+ * were as current as the readings of `published_at`.
+ */
+export const segmentSpeedPublication = conditionsSchema.table(
+  "segment_speed_publication",
+  {
+    singleton: boolean("singleton").primaryKey().default(true),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    /** The road graph the speeds were derived on; null without one in use. */
+    graphGeneration: text("graph_generation"),
+    /** Whether `travel_time_speed` is of this refresh. If not, none of its rows may be served. */
+    travelTimesReady: boolean("travel_times_ready").notNull(),
+  },
+  (t) => [check("segment_speed_publication_singleton_check", sql`${t.singleton} IS TRUE`)],
 );
 
 /**
@@ -593,74 +737,99 @@ export const blockList = conditionsSchema.table("block_list", {
 });
 
 /**
- * The append-only federation outbox journal — the single ordering authority
- * for what this instance federates. Row-level triggers on the situation,
- * feature and offer tables and on `observation_latest` (custom migration
- * `record_outbox_capture`; drizzle-kit cannot model triggers) append one entry
- * per change of one of this instance's own records IN THE CHANGE'S OWN
- * TRANSACTION, so a rollback appends nothing and a committed change is
- * journalled atomically. The columns say what an entry is without reading it
- * (class, id, kind, domain, property, priority); `snapshot` is the stored
- * record with its evidence summary, the reporter stripped at read. A
- * tombstone appends a `delete` entry with its reason, the revision the record
- * ended at (`revision`, so a subscriber orders it against the record's
- * changes), and no snapshot. A
- * successful poll of a public source appends a `liveness` entry (class
- * `observation`, the source's id as `record_id`, `{ sourceId, polledAt }` as
- * snapshot), at most one per source per ten minutes and only while a
- * subscription asks for them, so a peer keeps the source's unchanged readings
- * current (`journalSourceLiveness`). Erasure scrubs the earlier snapshots of the erased record.
+ * The ordered events of the records this instance publishes, each written in
+ * the transaction of its change, so a rollback appends nothing. Which classes
+ * have events is the operator's choice (`event_publication`). A reading never
+ * has one: only what a series says now is published, from its row.
  *
- * `txid` (the row's creating transaction id, `pg_current_xact_id()` captured
- * by the column DEFAULT) is the HIGH-ORDER half of the gap-free peer cursor.
- * `seq` advances per row but `txid` is assigned at a transaction's first write,
- * so an earlier-txid multi-row swap can interleave HIGHER seqs than a
- * later-txid concurrent writer — a bare `seq` cursor would skip the later
- * writer's lower seqs. {@link readOutbox} pages by the composite `(txid, seq)`
- * (ordering in transaction order) under an xmin fence, which is skip-free under
- * arbitrary interleaving; the covering index below serves that WHERE/ORDER BY.
+ * An event is placed by its source, the source's version its transaction took
+ * (`source_publication`) and its ordinal in that transaction. That is the
+ * order the changes of a source were committed in, and the one a peer reads
+ * them in; events of two sources have no order. `(txid, seq)` is the position
+ * the public outbox, which goes over every source at once, continues from. The
+ * writer takes a nondecreasing transaction fence under the source lock and
+ * inserts in ordinal order, so the two orders agree for each source.
+ *
+ * `snapshot` is the record as the public could see it at that change, never
+ * rewritten: no reporter, no merged source whose terms are not public, extras
+ * only of a source that federates them. `before` and `after` say who could
+ * see the record around the change (`{ kind, bbox, evidence? }`, null when
+ * nobody could), so a reader whose area it left can be told so without what
+ * it became. A delete carries its reason and no record. An erasure removes every
+ * event of the record, its end included, and leaves an `erase` entry that says
+ * where the record stood (`position`) and nothing else: whoever has an entry of
+ * it knows the place from there, and nobody else learns a name. What a peer
+ * holds under a grant is erased through `federation_erasure` instead.
  */
 export const federationOutbox = conditionsSchema.table(
   "federation_outbox",
   {
-    // By default, not always: a new journal epoch copies carried entries
-    // back with the seq they had.
     seq: bigint("seq", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+    sourceId: text("source_id").notNull(),
+    version: bigint("version", { mode: "number" }).notNull(),
+    ordinal: integer("ordinal").notNull(),
+    /** Where the record stands among its source's rows of the class. */
+    position: bigint("position", { mode: "number" }).notNull(),
     operation: text("operation").notNull(),
     recordClass: text("record_class").notNull(),
-    recordId: text("record_id").notNull(),
+    recordId: text("record_id"),
     canonicalId: text("canonical_id"),
-    kind: text("kind").notNull(),
-    domain: text("domain").notNull(),
-    property: text("property"),
-    priority: boolean("priority").notNull().default(false),
+    kind: text("kind"),
+    domain: text("domain"),
+    revision: integer("revision"),
     snapshot: jsonb("snapshot"),
     tombstoneReason: text("tombstone_reason"),
-    revision: integer("revision"),
+    before: jsonb("before"),
+    after: jsonb("after"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     txid: xid8("txid").notNull().default(sql`pg_current_xact_id()`),
   },
   (t) => [
+    unique("federation_outbox_source_id_version_ordinal_key").on(t.sourceId, t.version, t.ordinal),
     index("federation_outbox_record_class_record_id_seq_idx").on(t.recordClass, t.recordId, t.seq),
-    // The composite peer cursor's covering index: WHERE/ORDER BY are (txid, seq).
+    index("federation_outbox_class_frontier_idx")
+      .on(t.sourceId, t.recordClass, t.version, t.ordinal)
+      .where(sql`operation <> 'erase'`),
+    // An operator may erase a parent long after its own row has been swept.
+    index("federation_outbox_offer_subject_idx")
+      .on(sql`(${t.snapshot} #>> '{subject,id}')`)
+      .where(sql`record_class='offer'`),
+    index("federation_outbox_inputs_idx")
+      .using("gin", sql`(${t.snapshot} #> '{provenance,derivedFrom,records}') jsonb_path_ops`)
+      .where(sql`snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL`),
     index("federation_outbox_txid_seq_idx").on(t.txid, t.seq),
-    // The daily retention prune deletes on `created_at < floor`; this btree
-    // keeps that a range scan instead of a full seq-scan as the journal grows.
+    // The daily retention prune deletes the oldest entries first.
     index("federation_outbox_created_at_idx").on(t.createdAt),
     check(
       "federation_outbox_operation_check",
-      sql`${t.operation} IN ('create','update','delete','liveness')`,
+      sql`${t.operation} IN ('create','update','delete','erase')`,
     ),
     check(
       "federation_outbox_record_class_check",
-      sql.raw(enumCheckSql("record_class", RECORD_CLASSES)),
+      sql.raw(enumCheckSql("record_class", REVISIONED_CLASSES)),
     ),
-    // A change carries its record, a delete its reason and nothing else.
+    // A change carries its record, a delete its reason, and an erasure nothing but the place.
     check(
-      "federation_outbox_delete_shape_check",
-      sql`(${t.operation} = 'delete' AND ${t.snapshot} IS NULL AND ${t.tombstoneReason} IS NOT NULL)
-        OR (${t.operation} <> 'delete' AND ${t.snapshot} IS NOT NULL
-            AND jsonb_typeof(${t.snapshot}) = 'object' AND ${t.tombstoneReason} IS NULL)`,
+      "federation_outbox_shape_check",
+      sql.raw(
+        `CASE operation
+          WHEN 'erase' THEN num_nonnulls(record_id, canonical_id, kind, domain, revision, snapshot,
+                                         tombstone_reason, before, after) = 0
+          WHEN 'delete' THEN num_nulls(record_id, kind, domain, revision, tombstone_reason) = 0
+                             AND snapshot IS NULL
+          ELSE num_nulls(record_id, kind, domain, revision) = 0 AND tombstone_reason IS NULL
+               AND snapshot IS NOT NULL AND jsonb_typeof(snapshot) = 'object' END`,
+      ),
+    ),
+    // Who could see the record: nobody before a create, somebody after it, nobody after a delete.
+    check(
+      "federation_outbox_selection_check",
+      sql.raw(
+        `CASE operation
+          WHEN 'create' THEN before IS NULL AND after IS NOT NULL
+          WHEN 'update' THEN before IS NOT NULL AND after IS NOT NULL
+          ELSE after IS NULL END`,
+      ),
     ),
   ],
 );
@@ -669,16 +838,16 @@ export const federationOutbox = conditionsSchema.table(
  * Which history the journal's entries belong to: at most one row. `txid` is a
  * raw transaction id, so a cursor only means something within one database
  * history. `epoch` names the current one; the federation service starts a new
- * epoch at boot (emptying the journal and resetting the push cursors) when
- * the row is missing (the operator's request after rolling the database
- * back), when the database is another one than it was (a dump restored into
- * a new database, a database re-created from a template, a move to another
- * cluster), when transaction ids went back (a logical restore) or when the
- * Postgres timeline changed (point-in-time recovery, promotion). `seen_xid`
- * is the highest transaction id the service has seen the database at;
- * `timeline_id` the timeline it last ran on, `database_oid` the database's
- * OID and `system_identifier` the cluster's, each null while it could not be
- * read. Every page states the epoch, so a subscriber knows its cursor is void.
+ * epoch at boot, emptying the journal, when the row is missing (a restore was
+ * noted, or the operator asked for it), when the database is another one
+ * than it was (a dump restored into a new database, a database re-created from
+ * a template, a move to another cluster), when transaction ids went back (a
+ * logical restore) or when the Postgres timeline changed (point-in-time
+ * recovery, promotion). `seen_xid` is the highest transaction id the service
+ * has seen the database at; `timeline_id` the timeline it last ran on,
+ * `database_oid` the database's OID and `system_identifier` the cluster's, each
+ * null while it could not be read. Every page states the epoch, so a subscriber
+ * knows its cursor is void.
  */
 export const federationJournal = conditionsSchema.table(
   "federation_journal",
@@ -687,6 +856,9 @@ export const federationJournal = conditionsSchema.table(
     epoch: uuid("epoch").notNull(),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
     seenXid: xid8("seen_xid").notNull(),
+    /** Last (transaction, entry) pruned from this journal epoch. */
+    prunedXid: xid8("pruned_xid"),
+    prunedSeq: bigint("pruned_seq", { mode: "number" }),
     timelineId: integer("timeline_id"),
     databaseOid: bigint("database_oid", { mode: "number" }),
     systemIdentifier: bigint("system_identifier", { mode: "bigint" }),
@@ -696,22 +868,25 @@ export const federationJournal = conditionsSchema.table(
 
 /**
  * The erasure fact, keyed by `record_id_hash` and the instance that erased it.
- * When a record is erased (tombstoned `rights_revoked`, here or by the peer
- * that owns it) its record id digest is recorded so no later delivery of the same
- * record is admitted while the fact is live. This also closes the
- * erasure-before-delivery race: an erasure that arrives before the record
- * still records the fact. A peer's erasure (`peer_instance_id` that peer)
- * refuses only that peer's deliveries, so no peer can block another's
- * records; this instance's own (`peer_instance_id` empty) refuses every
- * peer's. `expires_at` is the 30-day retention of the deletion fact, and the
- * records sweep deletes the row once it passes. The ROW is the deletion fact —
- * never the erased content.
+ * This instance's own (`peer_instance_id` empty) is a standing decision of its
+ * operator: nothing brings the record back, from wherever, until the operator
+ * lifts it, so its `expires_at` is `infinity`. What may be stored, kept or
+ * published is decided by these rows in one place (`Erasures`).
+ * `statement_hash` tells a situation's same statement under another id, `namespace` is the
+ * source (or, of a crowd report, the instance) the id is of, whose raw files are
+ * then not kept. A peer's erasure (`peer_instance_id` that peer) refuses only that
+ * peer's deliveries, so no peer can block another's records, whatever copy of its
+ * history it came back from. Its `expires_at` moves on while it still keeps
+ * something out, and the records sweep deletes the row once it passes. The ROW
+ * is the deletion fact, never the erased content: only digests of it.
  */
 export const federationTombstone = conditionsSchema.table(
   "federation_tombstone",
   {
     recordIdHash: text("record_id_hash").notNull(),
     peerInstanceId: text("peer_instance_id").notNull().default(""),
+    namespace: text("namespace").notNull(),
+    statementHash: text("statement_hash"),
     reason: text("reason").notNull(),
     tombstonedAt: timestamp("tombstoned_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -720,73 +895,52 @@ export const federationTombstone = conditionsSchema.table(
     primaryKey({ name: "federation_tombstone_pkey", columns: [t.recordIdHash, t.peerInstanceId] }),
     index("federation_tombstone_expires_at_idx").on(t.expiresAt),
     check("federation_tombstone_reason_check", sql.raw(enumCheckSql("reason", TOMBSTONE_REASONS))),
+    check(
+      "federation_tombstone_standing_check",
+      sql`${t.peerInstanceId} <> '' OR ${t.expiresAt} = 'infinity'`,
+    ),
   ],
 );
 
 /**
- * When this instance last received each source from each peer: any record
- * of the source a delivery from that peer carried, landed or no newer than
- * the stored copy, or the peer's liveness entry of the source (when the peer
- * polled it, never later than its delivery). A peer sends a polled
- * change-only reading only when it changes, and states no `validUntil` for
- * it; the reading holds while its source keeps arriving from that peer
- * (`withPolledValidity`). Kept apart
- * from `source_status`, which is this instance's own polling.
+ * The signatures of peers' messages taken already, each until the last
+ * instant it could still be accepted at. Kept in the database so that neither a
+ * restart nor a second process takes one twice.
  */
-export const federationSourceReceipt = conditionsSchema.table(
-  "federation_source_receipt",
+export const federationNonce = conditionsSchema.table(
+  "federation_nonce",
   {
-    peerInstanceId: text("peer_instance_id").notNull(),
-    sourceId: text("source_id").notNull(),
-    lastReceivedAt: timestamp("last_received_at", { withTimezone: true }).notNull(),
-    /**
-     * When the peer last said it polled the source (a liveness entry); null
-     * for a peer that never did. Only such a peer's copies of the source end
-     * once it falls silent (`federation_lapsed_copy`).
-     */
-    livenessAt: timestamp("liveness_at", { withTimezone: true }),
-    /**
-     * How often the peer said it polls the source, in seconds; null until it
-     * said. A reading of the source holds, and a copy stays, as long as the
-     * peer's polling keeps them current, not this instance's own of the
-     * source, which it may poll less often or not at all.
-     */
-    cadenceSec: integer("cadence_sec"),
+    keyId: text("key_id").notNull(),
+    nonce: text("nonce").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (t) => [
-    primaryKey({ name: "federation_source_receipt_pkey", columns: [t.peerInstanceId, t.sourceId] }),
+    primaryKey({ name: "federation_nonce_pkey", columns: [t.keyId, t.nonce] }),
+    index("federation_nonce_expires_at_idx").on(t.expiresAt),
   ],
 );
 
 /**
- * A peer's copy the sweep ended because the peer fell silent about its
- * source: the peer sends liveness, yet nothing of the source arrived from it
- * for the lapse window. The copy kept the peer's revision; when the peer's
- * liveness of the source arrives again, a copy still at that revision and
- * ended so is live again (a quiet record is never re-sent). A copy the peer
- * changed or retracted since is no longer this row's to restore.
+ * Withdrawals that apply to earlier archives, including restored copies.
+ * Decisions serialize on the instance revision. An archive carries only the
+ * last opaque marker visible to its build. A sequence value could recur in
+ * a different history after a restore.
  */
-export const federationLapsedCopy = conditionsSchema.table(
-  "federation_lapsed_copy",
-  {
-    recordClass: text("record_class").notNull(),
-    recordId: text("record_id").notNull(),
-    peerInstanceId: text("peer_instance_id").notNull(),
-    sourceId: text("source_id").notNull(),
-    revision: integer("revision").notNull(),
-    lapsedAt: timestamp("lapsed_at", { withTimezone: true }).notNull(),
-  },
-  (t) => [
-    primaryKey({ name: "federation_lapsed_copy_pkey", columns: [t.recordClass, t.recordId] }),
-    index("federation_lapsed_copy_peer_instance_id_source_id_idx").on(t.peerInstanceId, t.sourceId),
-  ],
-);
+export const archiveWithdrawal = conditionsSchema.table("archive_withdrawal", {
+  generation: bigint("generation", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+  marker: uuid("marker").notNull().defaultRandom(),
+  namespace: text("namespace").notNull(),
+  /** A record digest, `source` for all its records, `derived` for derived records or `extras` for extra fields only. */
+  target: text("target").notNull(),
+});
 
 /**
- * The erasures the kept nightly archive files are already free of, each
- * keyed by the SHA-256 digest of the complete record id, so a night rescans the files
- * only for an erasure it has not applied. Kept in the database, not beside the
- * files, because the archive directory is served as it is.
+ * The archive files that were verified to be free of everything withdrawn, each
+ * keyed by a digest of the file (its name, size and time) and of what had been
+ * withdrawn by then, so a file is read again only once more is, or another took
+ * its place. Noted last, once every name a file is served under was checked. Kept
+ * in the database, not beside the files, because the archive directory is served
+ * as it is.
  */
 export const archiveErasure = conditionsSchema.table("archive_erasure", {
   key: text("key").primaryKey(),
@@ -810,12 +964,12 @@ export const archiveFile = conditionsSchema.table("archive_file", {
 });
 
 /**
- * The cells of on-demand sources this instance has fetched: a `fresh` cell
+ * The cells of on-demand sources whose fetch ended: a `fresh` cell
  * is not fetched again before `expires_at`, a `failed` one not before
  * `retry_at`. A cell is the id of a fixed grid square of the source's cell
- * size, so reads of overlapping boxes share it. A reader fetching a cell
- * claims it until `claimed_until`, so no other reader, in any process,
- * fetches it meanwhile; a claim its claimant never cleared lapses then.
+ * size, so reads of overlapping boxes share it. A cell that is being fetched is
+ * claimed by its running attempt (`source_poll_attempt.scope`), and one that was
+ * refused, for want of permission, quota or a reader, has no row.
  */
 export const onDemandFetch = conditionsSchema.table(
   "on_demand_fetch",
@@ -825,28 +979,41 @@ export const onDemandFetch = conditionsSchema.table(
     /** When the cell was last answered; null until its first answer. */
     fetchedAt: timestamp("fetched_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
-    /** `pending` until the cell's first fetch ends, then `fresh` or `failed`. */
     status: text("status").notNull(),
+    /**
+     * What the last answer was: `complete`, `empty` where the publisher has
+     * nothing there, `capped` where it cut the list, `partial` where records of
+     * it could not be used.
+     */
+    answer: text("answer"),
+    /** The approval and the reading of the source that answer came under: it is reused under no other. */
+    approvalEpoch: integer("approval_epoch"),
+    generation: integer("generation"),
     retryAt: timestamp("retry_at", { withTimezone: true }),
-    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
   },
   (t) => [
     primaryKey({ name: "on_demand_fetch_pkey", columns: [t.sourceId, t.cell] }),
-    check("on_demand_fetch_status_check", sql`${t.status} IN ('pending','fresh','failed')`),
+    check("on_demand_fetch_status_check", sql`${t.status} IN ('fresh','failed')`),
+    check(
+      "on_demand_fetch_answer_check",
+      sql`${t.answer} IN ('complete','empty','capped','partial') AND (${t.status} <> 'fresh' OR ${t.answer} IS NOT NULL)
+        OR ${t.answer} IS NULL AND ${t.status} <> 'fresh'`,
+    ),
   ],
 );
 
 /**
  * The request budget of each on-demand source, kept in the database so a
  * restart does not reset it: a per-minute token bucket (`tokens`, last
- * refilled at `refilled_at`) and the requests made on the UTC day `day`.
+ * refilled at `refilled_at`) and the requests made on each of the last UTC days
+ * (`days`, `{"2027-01-31": 12}`), by the database's clock. Each day keeps its own
+ * count, so a clock that is set back finds what was spent on that day.
  */
 export const onDemandQuota = conditionsSchema.table("on_demand_quota", {
   sourceId: text("source_id").primaryKey(),
   tokens: real("tokens").notNull(),
   refilledAt: timestamp("refilled_at", { withTimezone: true }).notNull(),
-  day: date("day").notNull(),
-  dayCount: integer("day_count").notNull(),
+  days: jsonb("days").notNull().default({}),
 });
 
 /**
@@ -874,6 +1041,9 @@ export const secretsKeyCheck = conditionsSchema.table(
  * One row: the instance id, which the first ingest process to start writes
  * once. Every record id this instance originates, and every crowd signature
  * over one, carries it, so every service refuses to start with another id.
+ * `database_oid` and `system_identifier` name the database it was written in, as
+ * a trigger fills them in: in another one it came from a backup, and
+ * `conditions.instance_is_held()` says so until its operator has it go on.
  */
 export const instanceIdentity = conditionsSchema.table(
   "instance_identity",
@@ -881,6 +1051,8 @@ export const instanceIdentity = conditionsSchema.table(
     id: smallint("id").primaryKey().default(1),
     instanceId: text("instance_id").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    databaseOid: bigint("database_oid", { mode: "number" }),
+    systemIdentifier: bigint("system_identifier", { mode: "bigint" }),
   },
   (t) => [
     check("instance_identity_id_check", sql`${t.id} = 1`),
@@ -966,31 +1138,6 @@ export const federationPeerKey = conditionsSchema.table(
 );
 
 /**
- * Per-peer OPERATIONS (health) counters — a TRANSPORT-plane signal only. It
- * tracks how well a pinned peer behaves as a federation participant
- * (availability, and the rate of signature/replay/schema/rate-limit failures)
- * so an operator, the rate policy, or a reviewer notification can react.
- *
- * BINDING (ADR §8): PEER HEALTH IS SEPARATE FROM EVENT TRUTH. Nothing here ever
- * feeds evidence_state, confidence_score, routing eligibility, or reporter
- * reputation. A low-scoring peer's already-received events are never re-judged;
- * only transport controls (rate, block) may apply. `effective_tier_until` is a
- * transport-only cooldown marker for a temporary rate-tier downgrade — it does
- * not change how the peer's events are trusted.
- */
-export const federationPeerHealth = conditionsSchema.table("federation_peer_health", {
-  peerId: text("peer_id").primaryKey(),
-  availabilityOk: integer("availability_ok").notNull().default(0),
-  availabilityFail: integer("availability_fail").notNull().default(0),
-  signatureFailures: integer("signature_failures").notNull().default(0),
-  replayFailures: integer("replay_failures").notNull().default(0),
-  schemaFailures: integer("schema_failures").notNull().default(0),
-  rateViolations: integer("rate_violations").notNull().default(0),
-  effectiveTierUntil: timestamp("effective_tier_until", { withTimezone: true }),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
-/**
  * The schema versions a pinned peer advertises (`<key>@<major>.<minor>`, as
  * its actor document lists them), refreshed whenever this instance fetches
  * and verifies that document. Admitting the peer's records reads them: a
@@ -1000,57 +1147,11 @@ export const federationPeerCapabilities = conditionsSchema.table("federation_pee
   peerInstanceId: text("peer_instance_id").primaryKey(),
   schemaVersions: text("schema_versions").array().notNull(),
   fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
-  /**
-   * The protocol version the two negotiated from that document, which says
-   * which routes the peer serves; null when not recorded.
-   */
-  protocolVersion: text("protocol_version"),
-});
-
-/**
- * How far this instance has read each peer's journal by pull: the composite
- * `(txid, seq)` cursor (wire form) of the last page it landed, advanced only
- * once that page's entries were landed, so a failed page is read again. Only
- * a peer whose record asks for pulling has a row.
- */
-export const federationPeerCursor = conditionsSchema.table("federation_peer_cursor", {
-  peerInstanceId: text("peer_instance_id").primaryKey(),
-  cursor: text("cursor").notNull().default("0.0"),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-  /**
-   * The night of the peer's archive last landed whole, and when: an archive
-   * no newer is not landed again, nor any within a day of the last, however
-   * often the peer's pages name one.
-   */
-  archiveBuiltAt: timestamp("archive_built_at", { withTimezone: true }),
-  archiveLandedAt: timestamp("archive_landed_at", { withTimezone: true }),
-  /**
-   * The epoch of the peer's journal the cursor belongs to (opaque: whatever
-   * string the peer's pages name), and when the cursor was last reset because
-   * the peer's journal started over (a new epoch, or a cursor ahead of it). A
-   * second reset within the hour is refused rather than followed.
-   */
-  journalEpoch: text("journal_epoch"),
-  cursorResetAt: timestamp("cursor_reset_at", { withTimezone: true }),
-  /**
-   * Since when this instance's copies of the peer's records are to be
-   * compared with the peer's present state (null: no comparison is due): set
-   * when the peer's journal started over and when a page said the cursor was
-   * beyond the peer's window, as neither the journal nor the archive then says
-   * what the peer ended meanwhile. How far the running comparison got (the
-   * class and the last record id compared; null: not begun), and when the
-   * last one finished.
-   */
-  reconcileDueSince: timestamp("reconcile_due_since", { withTimezone: true }),
-  reconcileClass: text("reconcile_class"),
-  reconcileAfter: text("reconcile_after"),
-  reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
 });
 
 /**
  * Operator-controlled federation block list: one row per peer this operator has
- * blocked. A blocked peer's inbox/backfill/outbox/subscribe requests are
- * refused with 403. Blocking is a PER-OPERATOR transport decision — it is NEVER
+ * blocked. Every request of a blocked peer is refused with 403. Blocking is a PER-OPERATOR transport decision — it is NEVER
  * auto-synced or propagated across the federation (a Tier-2 RECOMMENDED list an
  * operator may voluntarily adopt is a separate opt-in, not enforced here). Like
  * the reporter block list, blocking a peer is a transport control, never a
@@ -1062,65 +1163,6 @@ export const federationBlocklist = conditionsSchema.table("federation_blocklist"
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   createdBy: text("created_by").notNull(),
 });
-
-/**
- * A peer's federation subscription: the relationship a subscribing instance
- * establishes so it receives this instance's outbox, plus HOW it wants that
- * delivery. `delivery_mode` layers push (webhook/sse) as a LATENCY optimization
- * over the proven pull contract. `cursor` is the PUSH-CHANNEL cursor: under
- * `priority_only` the push channel carries ONLY the priority classes and this
- * cursor advances ONLY over those priority events (the scan is priority-restricted
- * at SQL), so it can never be advanced past a non-priority but matching event.
- * COMPLETENESS is the peer's OWN independent pull of `/peer/outbox` (never
- * `priority_only`-restricted); push is a latency optimization for priority events,
- * not the completeness channel. A successful push advances `cursor` to the
- * delivered priority page's frontier; a dropped push does NOT advance it, so the
- * same priority events re-push idempotently and the peer's pull covers everything.
- *
- * `push_failures` counts CONSECUTIVE delivery failures; once it reaches the
- * threshold the row flips to `push_disabled` and the publisher stops pushing —
- * the peer keeps every event via pull. A recovered peer re-enables push with a
- * PATCH (which resets the counter and status).
- *
- * `expires_at` is the subscription's lease: every accepted PATCH renews it,
- * and a subscription not renewed in time stops acting, is no longer shown to
- * its peer and is deleted, so a peer that disappeared stops having this
- * instance journal for it. The default only fills rows written before the
- * lease existed; the code always writes it.
- */
-export const federationSubscription = conditionsSchema.table(
-  "federation_subscription",
-  {
-    id: text("id").primaryKey(),
-    peerId: text("peer_id").notNull(),
-    filter: jsonb("filter").notNull().default({}),
-    deliveryMode: text("delivery_mode").notNull().default("pull"),
-    inboxUrl: text("inbox_url"),
-    cursor: text("cursor").notNull().default("0.0"),
-    priorityOnly: boolean("priority_only").notNull().default(true),
-    pushFailures: integer("push_failures").notNull().default(0),
-    revision: integer("revision").notNull().default(0),
-    status: text("status").notNull().default("active"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true })
-      .notNull()
-      .default(sql`now() + interval '30 days'`),
-  },
-  (t) => [
-    index("federation_subscription_peer_id_idx").on(t.peerId),
-    // A peer holds one pull subscription and one webhook per inbox, which it
-    // patches to what it wants; a second would push or journal twice.
-    uniqueIndex("federation_subscription_target_key")
-      .on(t.peerId, t.deliveryMode, sql`coalesce(${t.inboxUrl}, '')`)
-      .where(sql`${t.deliveryMode} <> 'sse'`),
-    check(
-      "federation_subscription_delivery_mode_check",
-      sql`${t.deliveryMode} IN ('pull','webhook','sse')`,
-    ),
-    check("federation_subscription_status_check", sql`${t.status} IN ('active','push_disabled')`),
-  ],
-);
 
 /** Durable latest provider revision, including explicit suppression with no public reading. */
 export const observationRevision = conditionsSchema.table(
@@ -1142,22 +1184,40 @@ export const observationRevision = conditionsSchema.table(
   ],
 );
 
-/** Last wholly accepted GeoNet acquisition; publication shares its transaction. */
-export const geonetCoverage = conditionsSchema.table(
-  "geonet_coverage",
+/**
+ * What the reader of a source remembers between polls: one current state per
+ * source and scope, replaced only by the publication it belongs to and never by
+ * an older one. The bytes are the reader's own, in the representation its slot
+ * and version name. Only a reader of that representation can continue it.
+ */
+export const importerCheckpoint = conditionsSchema.table(
+  "importer_checkpoint",
   {
-    revisions: jsonb("revisions").notNull().default({}),
-    sourceId: text("source_id").primaryKey(),
-    coveredFrom: timestamp("covered_from", { withTimezone: true }).notNull(),
-    coveredUntil: timestamp("covered_until", { withTimezone: true }).notNull(),
+    sourceId: text("source_id").notNull(),
+    scope: text("scope").notNull(),
+    slot: text("slot").notNull(),
+    version: integer("version").notNull(),
+    /** Counts the publications that replaced it; a proposal names the one it was made from. */
+    revision: bigint("revision", { mode: "number" }).notNull(),
+    /** When the poll it is of began. */
+    asOf: timestamp("as_of", { withTimezone: true }).notNull(),
+    /** What the service itself established of the source's coverage by then. */
+    coverage: jsonb("coverage").notNull(),
+    /** The digest of the reader that wrote it. */
+    importer: text("importer").notNull(),
+    data: bytea("data").notNull(),
+    /** The member of its JSON that holds documents, emptied once the source may keep none. */
+    documents: text("documents"),
   },
-  // A coverage window ends after it starts.
-  (t) => [check("geonet_coverage_order_check", sql`${t.coveredFrom} < ${t.coveredUntil}`)],
+  (t) => [
+    primaryKey({ name: "importer_checkpoint_pkey", columns: [t.sourceId, t.scope] }),
+    check("importer_checkpoint_positive_check", sql`${t.version} > 0 AND ${t.revision} > 0`),
+  ],
 );
 
-/** Durable CAP message window for SMN's rolling indexes, committed with publication. */
-export const smnCapMessage = conditionsSchema.table(
-  "smn_cap_message",
+/** The messages of a rolling bulletin that still count, committed with the publication made from them. */
+export const bulletinMessage = conditionsSchema.table(
+  "bulletin_message",
   {
     sourceId: text("source_id").notNull(),
     identifier: text("identifier").notNull(),
@@ -1166,29 +1226,31 @@ export const smnCapMessage = conditionsSchema.table(
     body: bytea("body").notNull(),
     retainUntil: timestamp("retain_until", { withTimezone: true }).notNull(),
   },
-  (t) => [primaryKey({ name: "smn_cap_message_pkey", columns: [t.sourceId, t.variant] })],
+  (t) => [primaryKey({ name: "bulletin_message_pkey", columns: [t.sourceId, t.variant] })],
 );
 
-/** The bounded latest SMN projection decision, committed with originals and public records. */
-export const smnCapDecision = conditionsSchema.table("smn_cap_decision", {
+/** What was last decided on a bulletin's messages, committed with them and the public records. */
+export const bulletinDecision = conditionsSchema.table("bulletin_decision", {
   sourceId: text("source_id").primaryKey(),
   decidedAt: timestamp("decided_at", { withTimezone: true }).notNull(),
   decision: jsonb("decision").notNull(),
 });
 
-/** RFS publisher clocks survive record expiry and bounded revision retention.
- * No automatic pruning: forgetting an incident would permit its stale revival.
- * Empty incident id holds the distribution high-water, not absence authority.
+/**
+ * A publisher's own clocks as last accepted. They survive the expiry of their
+ * records and are never pruned: an item forgotten could come back in an older
+ * state. The empty item id holds the clock of the whole answer, which says
+ * nothing of what an answer leaves out.
  */
-export const nswRfsClock = conditionsSchema.table(
-  "nsw_rfs_clock",
+export const reportClock = conditionsSchema.table(
+  "report_clock",
   {
     sourceId: text("source_id").notNull(),
-    incidentId: text("incident_id").notNull(),
+    itemId: text("item_id").notNull(),
     sent: text("sent").notNull(),
     published: text("published").notNull(),
     content: text("content").notNull(),
     expiry: text("expiry").notNull(),
   },
-  (t) => [primaryKey({ name: "nsw_rfs_clock_pkey", columns: [t.sourceId, t.incidentId] })],
+  (t) => [primaryKey({ name: "report_clock_pkey", columns: [t.sourceId, t.itemId] })],
 );

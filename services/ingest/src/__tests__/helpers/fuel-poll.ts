@@ -1,7 +1,8 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
-import { type RunDeps, runSource } from "../../pipeline/run.js";
+import type { RunDeps } from "../../pipeline/run.js";
+import { runSource } from "./authority.js";
 
 /** One synthetic station. The parser's claimed attribution is deliberately untrusted. */
 export function itemStation(buffer: Buffer, source: string, format: string, fetchedAt: string) {
@@ -40,7 +41,7 @@ export function tickFor(
     registry,
     at,
     ...deps
-  }: Pick<RunDeps, "sql" | "fetch" | "roles"> & {
+  }: Pick<RunDeps, "sql" | "fetch" | "roles" | "room"> & {
     registry: Registry;
     at: (offsetMs: number) => string;
   },
@@ -62,8 +63,8 @@ export async function liveItemIds(sql: postgres.Sql, source: string) {
 }
 
 export async function lastAttempt(sql: postgres.Sql, source: string) {
-  const [row] = await sql<{ outcome: string; error: string | null }[]>`
-   SELECT outcome,error FROM conditions.source_poll_attempt
+  const [row] = await sql<{ id: number; outcome: string; error: string | null }[]>`
+   SELECT id::int, outcome, error FROM conditions.source_poll_attempt
     WHERE source = ${source} ORDER BY id DESC LIMIT 1`;
   return row!;
 }

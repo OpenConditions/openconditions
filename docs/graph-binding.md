@@ -51,7 +51,7 @@ A growing `unattemptedOrObsolete` after a rebuild can indicate a queue that isn'
 
 ## The resolver
 
-The [resolver](https://github.com/OpenConditions/openconditions/tree/main/packages/roads/src/bind) uses a point directly, samples a line at intervals of at most 25 metres and treats a two-point MultiPoint as endpoints. It scores nearby segments by offset, bearing, road identity and highway class. Road numbers take priority over street names. For example, `A 46` and `A-46` match. A conflicting number excludes the candidate.
+The [resolver](https://github.com/OpenConditions/openconditions/tree/main/packages/road-network/src/bind) uses a point directly, samples a line at intervals of at most 25 metres and treats a two-point MultiPoint as endpoints. It scores nearby segments by offset, bearing, road identity and highway class. Road numbers take priority over street names. For example, `A 46` and `A-46` match. A conflicting number excludes the candidate.
 
 The resolver connects samples along directed roads, with a bounded path search between segments. It weighs how well the path fits and how closely a rival competes. `alternative_confidence` is the winning confidence multiplied by ambiguity, or null if there was no rival. A line shorter than 20 metres supplies no usable bearing.
 
@@ -75,7 +75,7 @@ For a point or endpoint pair that names an entry or exit, highway number and com
 
 The importer recognises explicit `oneway=yes`, `true`, `1` and `-1`. `osm_road.geom` keeps OSM node order. A reverse one-way road has `oneway_reversed` and only a `:b` segment, oriented for travel. Ordinary one-way roads have `:f` and bidirectional roads have both. The importer doesn't infer motorway, roundabout or mode-specific rules.
 
-Graph activation checks `way_direction_version: 1` on all retained imports, including regions outside the current selection. Reacquire incompatible data before relying on the graph. See [database compatibility](database-migrations.md) before attempting an upgrade.
+Graph activation checks `way_version: 1` on all retained imports, including regions outside the current selection. Reacquire incompatible data before relying on the graph. See [database compatibility](database-migrations.md) before attempting an upgrade.
 
 ## When binding runs
 
@@ -87,7 +87,7 @@ On boot, ingest checks existing bindings in the background. It reuses results on
 
 ## Routing outputs
 
-`/segments/conditions.json` selects effects on a ready graph at the current resolver version. It checks effect validity and schedules, using situation validity when needed. A span missing its underlying segment prevents publication of the whole condition. Use the [version 2 consumer checks](routing.md#apply-a-condition) even for a strong match.
+`/segments/conditions.json` selects effects on a ready graph at the current resolver version. It checks effect validity and schedules, using situation validity when needed. Nothing of a situation that ended, was cancelled or is past its end is selected, even if an effect states a later end of its own. A span missing its underlying segment prevents publication of the whole condition. Use the [version 2 consumer checks](routing.md#apply-a-condition) even for a strong match.
 
 ### Consumer limitation: whole-way fallback
 
@@ -104,7 +104,7 @@ See [Import a road graph](routing.md#import-a-road-graph) for region selection, 
 To reproduce a decision offline in a [built checkout](development.md), run
 
 ```bash
-pnpm --filter @openconditions/roads bind:inspect a44-ratingen-schwarzbach-north
+pnpm --filter @openconditions/road-network bind:inspect a44-ratingen-schwarzbach-north
 ```
 
-Compare the chosen path and sample candidates with the verified expectation. You can also pass paths to `event.json` and `spine.json`. The [corpus guide](https://github.com/OpenConditions/openconditions/blob/main/packages/roads/src/bind/__tests__/corpus/README.md) explains how to capture a case. Keep the verified expectation for a known failure. Remove its `knownResolverBug` marker when the resolver succeeds, then check status accuracy, segment precision and recall and the wrong-direction rate.
+Compare the chosen path and sample candidates with the verified expectation. You can also pass paths to `event.json` and `spine.json`. The [corpus guide](https://github.com/OpenConditions/openconditions/blob/main/packages/road-network/src/bind/__tests__/corpus/README.md) explains how to capture a case. Keep the verified expectation for a known failure. Remove its `knownResolverBug` marker when the resolver succeeds, then check status accuracy, segment precision and recall and the wrong-direction rate.

@@ -10,7 +10,8 @@
  * a fresh feed, and the feed may be what is wrong.
  */
 
-import { canonicalKeyOf, recordFromHistory, withPolledValidity } from "@openconditions/core";
+import { canonicalKeyOf, noneWithheld, withPolledValidity } from "@openconditions/core";
+import { readObservationNeighbours } from "@openconditions/core/server";
 import {
   type AgreeingObservation,
   observationConfirms,
@@ -38,7 +39,6 @@ interface FeedSeries {
   series_id: string;
   source_id: string;
   record: Rec;
-  template: Rec;
 }
 
 const startOf = (record: Rec) => {
@@ -102,22 +102,20 @@ export async function crossValidateObservation(
 /**
  * The feed series of the subjects a crowd reading's canonical subject stands
  * for: of a feature, every member's (and the member component its canonical
- * component stands for); of a place, the series of that place. Only this
- * instance's own feeds count: a peer's copy is not ours to vouch for. A
- * restricted source's series never does: the public evidence state and the
+ * component stands for); of a place, the series of that place. The
+ * series of a source whose products may not be passed on never does: the public evidence state and the
  * reporter's trust a match earns would publish what it holds.
  */
 async function feedSeries(sql: Sql, crowd: CrowdRow): Promise<FeedSeries[]> {
   const own = sql`
     l.source_id NOT IN ('crowd', '@fused', '@fused-public')
     AND l.template #>> '{provenance,origin}' = 'feed'
-    AND jsonb_array_length(COALESCE(l.template #> '{provenance,originChain}', '[]'::jsonb)) = 0
-    AND NOT EXISTS (SELECT 1 FROM conditions.source s WHERE s.id = l.source_id AND s.restricted)
+    AND ${sql.unsafe(noneWithheld("l.source_id", "share_derived"))}
     AND l.property = ${crowd.property} AND l.qualifier_key = ${crowd.qualifier_key}`;
   if (crowd.feature_id === null) {
     return sql<FeedSeries[]>`
       SELECT series_id::text AS series_id, source_id,
-             conditions.observation_record(template, reading) AS record, template
+             conditions.observation_record(template, reading) AS record
         FROM conditions.observation_latest l WHERE ${own} AND l.subject_key = ${crowd.subject_key}`;
   }
   const [canonical] = await loadCanonical(sql, [crowd.feature_id]);
@@ -131,7 +129,7 @@ async function feedSeries(sql: Sql, crowd: CrowdRow): Promise<FeedSeries[]> {
   if (pairs.length === 0) return [];
   return sql<FeedSeries[]>`
     SELECT l.series_id::text AS series_id, l.source_id,
-           conditions.observation_record(l.template, l.reading) AS record, l.template
+           conditions.observation_record(l.template, l.reading) AS record
       FROM conditions.observation_latest l
       JOIN jsonb_to_recordset(${JSON.stringify(pairs)}::text::jsonb) AS p("featureId" text, key text)
         ON l.feature_id = p."featureId" AND l.component_key IS NOT DISTINCT FROM p.key
@@ -161,17 +159,15 @@ async function readingsAround(
   const latestStart = startOf(latest);
   if (latestStart <= alive) out.push(latest);
   if (latestStart > at) {
-    const rows = await sql<Rec[]>`
-      (SELECT * FROM conditions.observation
-        WHERE series_id = ${series.series_id}::bigint
-          AND phenomenon_start <= ${new Date(at).toISOString()}
-        ORDER BY phenomenon_start DESC LIMIT 1)
-      UNION ALL
-      (SELECT * FROM conditions.observation
-        WHERE series_id = ${series.series_id}::bigint
-          AND phenomenon_start > ${new Date(at).toISOString()}
-          AND phenomenon_start <= ${new Date(alive).toISOString()})`;
-    for (const row of rows) out.push(recordFromHistory(registry, series.template, row));
+    out.push(
+      ...(await readObservationNeighbours(
+        sql,
+        registry,
+        series.series_id,
+        new Date(at),
+        new Date(alive),
+      )),
+    );
   }
   return out;
 }

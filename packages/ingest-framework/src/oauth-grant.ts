@@ -1,5 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
+import { boundedJson } from "./bounded-body.js";
 import type { CatalogFeed } from "./catalog/types.js";
+import { assertConfidential } from "./confidential.js";
+import { withConnection } from "./egress.js";
+import { abortable } from "./fetch-transport.js";
 
 /** The auth of a feed that reads an account's OAuth2 grant. */
 export type AuthorizationCodeAuth = Extract<
@@ -14,24 +18,41 @@ export interface StoredGrant {
   refreshIssuedAt: number;
   accessToken: string | null;
   accessExpiresAt: number | null;
-  /** When the provider refused the refresh token: only a new login revives the grant. */
+  /** When the refresh token was refused or its fate became unknown. Only a new login revives it. */
   rejectedAt: number | null;
   lastError: string | null;
   lastErrorAt: number | null;
   updatedAt: number;
 }
 
+/** The right to send one version of a grant's refresh token, which one holder has at a time. */
+export interface RefreshReservation {
+  /** Takes it durably, before the token goes out. Rejects where another holder was first. */
+  reserve(): Promise<void>;
+  /**
+   * Gives it back: the token was certainly not sent, and may be by the next one.
+   * Also after a {@link reserve} that failed without saying whether it took it. Never rejects.
+   */
+  release(): Promise<void>;
+}
+
 /**
- * Where grants are kept. `locked` runs `fn` holding the grant's lock, so no
- * other holder (in this process or another) reads or refreshes it meanwhile,
- * and makes what `fn` wrote durable before it resolves: a refresh token the
- * provider rotated is stored before the access token it came with is used.
+ * A refresh must reserve the version it read before spending its token.
+ * The store may restart the callback if that reservation lost a race. Once
+ * reserved, only the matching completion may replace it, or the release of a
+ * token that never left. The caller never sees the new access token until the
+ * replacement is durable. `signal` ends the wait for another holder.
  */
 export interface OAuthGrantStore {
-  read(key: string): Promise<StoredGrant | undefined>;
+  read(key: string, signal?: AbortSignal): Promise<StoredGrant | undefined>;
   locked<T>(
     key: string,
-    fn: (grant: StoredGrant | undefined, write: (next: StoredGrant) => Promise<void>) => Promise<T>,
+    fn: (
+      grant: StoredGrant | undefined,
+      write: (next: StoredGrant) => Promise<void>,
+      reservation: RefreshReservation,
+    ) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T>;
 }
 
@@ -40,6 +61,7 @@ export interface GrantRequest {
   key: string;
   auth: AuthorizationCodeAuth;
   clientId: string;
+  /** Has to end at `guardedFetch`, which alone knows when a request is let go. */
   fetch: typeof fetch;
 }
 
@@ -58,12 +80,19 @@ interface TokenAnswer {
   refreshToken?: string;
 }
 
-type TokenOutcome = { ok: TokenAnswer } | { rejected: string } | { failed: string };
+/** A refresh may have rotated the token without delivering its replacement. */
+export const REFRESH_UNKNOWN = "refresh outcome unknown";
+
+type TokenOutcome =
+  { ok: TokenAnswer } | { rejected: string } | { failed: string; uncertain?: true };
+
+/** How one holder's turn at a grant ended. */
+type Renewal = { grant: StoredGrant } | { error: Error };
 
 /** The provider's OAuth error code, when its body is an OAuth error; never more of the body. */
 async function errorCode(res: Response): Promise<string | undefined> {
   try {
-    const body = (await res.json()) as { error?: unknown };
+    const body = (await boundedJson(res)) as { error?: unknown };
     return typeof body.error === "string" && /^[A-Za-z0-9_.-]+$/.test(body.error)
       ? body.error.slice(0, MAX_ERROR_CODE)
       : undefined;
@@ -75,24 +104,56 @@ async function errorCode(res: Response): Promise<string | undefined> {
 /**
  * One token-endpoint request. A 400 or 401 answer refuses the grant (an
  * expired or revoked refresh token, a spent code): asking again cannot help.
- * Any other failure may pass.
+ * Other HTTP errors may pass. A missing or unreadable success can hide a rotation.
+ *
+ * The token counts as spent from the moment the request is handed to a standing
+ * connection, and is reserved immediately before. Whatever keeps the request
+ * back until then, a limit, a lost role, a shutdown or a host that cannot be
+ * reached, is thrown as it is and leaves the grant as it was. `signal` ends the
+ * request only until then ({@link withConnection}): cutting off one that was sent
+ * would lose the token it may have been answered with.
  */
 async function tokenRequest(
   grant: GrantRequest,
   params: Record<string, string>,
+  signal?: AbortSignal,
+  reservation?: RefreshReservation,
 ): Promise<TokenOutcome> {
+  assertConfidential("OAuth grant", grant.auth.tokenUrl);
+  let reserving: Promise<void> | undefined;
+  let sent = false;
+  const connected = async () => {
+    // Once for all its redirects: each of them that carries the token sends the same one.
+    reserving ??= reservation?.reserve() ?? Promise.resolve();
+    await reserving;
+    return () => {
+      sent = true;
+    };
+  };
   let res: Response;
   try {
-    res = await grant.fetch(grant.auth.tokenUrl, {
+    res = await withConnection(grant.fetch, { connected })(grant.auth.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
       },
       body: new URLSearchParams({ ...params, client_id: grant.clientId }),
+      ...(signal ? { signal } : {}),
     });
-  } catch (err) {
-    return { failed: `token request failed: ${err instanceof Error ? err.message : String(err)}` };
+  } catch (error) {
+    if (sent) return { failed: "token request failed without a response", uncertain: true };
+    // A request cut off while its token was being reserved leaves that to settle first.
+    const refusal = await reserving?.then(
+      () => undefined,
+      (reason: unknown) => ({ reason }),
+    );
+    await reservation?.release();
+    throw refusal ? refusal.reason : error;
+  }
+  if (reservation && !sent) {
+    void res.body?.cancel().catch(() => {});
+    throw new Error("a refresh token was sent by a fetch that does not end at the egress guard");
   }
   if (!res.ok) {
     const code = await errorCode(res);
@@ -103,21 +164,23 @@ async function tokenRequest(
   }
   let body: { access_token?: unknown; expires_in?: unknown; refresh_token?: unknown };
   try {
-    body = (await res.json()) as typeof body;
+    body = (await boundedJson(res)) as typeof body;
   } catch {
-    return { failed: "token response is not JSON" };
+    return { failed: "token response is not JSON", uncertain: true };
   }
-  if (typeof body.access_token !== "string" || body.access_token === "") {
-    return { failed: "token response has no access_token" };
+  if (!body || typeof body.access_token !== "string" || body.access_token === "") {
+    return { failed: "token response has no access_token", uncertain: true };
+  }
+  const refresh = body.refresh_token;
+  if (refresh !== undefined && (typeof refresh !== "string" || refresh === "")) {
+    return { failed: "token response has an invalid refresh_token", uncertain: true };
   }
   const expires = Number(body.expires_in);
   return {
     ok: {
       accessToken: body.access_token,
       expiresInSec: Number.isFinite(expires) && expires > 0 ? expires : DEFAULT_ACCESS_SEC,
-      ...(typeof body.refresh_token === "string" && body.refresh_token !== ""
-        ? { refreshToken: body.refresh_token }
-        : {}),
+      ...(refresh === undefined ? {} : { refreshToken: refresh }),
     },
   };
 }
@@ -203,7 +266,7 @@ function granted(
 
 /**
  * The OAuth2 grants of one process: hands out each grant's access token,
- * refreshing it under the store's lock when it is about to expire, and keeps
+ * reserving a refresh when it is about to expire, and keeps
  * the token in memory meanwhile so a poll's requests do not read the store.
  * A grant with no stored token, or one whose refresh token the provider
  * refused, fails every request with what the operator has to run, and sends
@@ -211,15 +274,34 @@ function granted(
  */
 export class OAuthGrants {
   private readonly memo = new Map<string, { token: string; refreshAt: number }>();
+  /** The refreshes under way here, by grant. */
+  private readonly refreshing = new Map<string, Promise<unknown>>();
   private readonly now: () => number;
   private readonly loginHint: (key: string) => string;
 
   constructor(
     private readonly store: OAuthGrantStore,
-    opts: { now?: () => number; loginHint?: (key: string) => string } = {},
+    private readonly opts: { now?: () => number; loginHint?: (key: string) => string } = {},
   ) {
     this.now = opts.now ?? Date.now;
-    this.loginHint = opts.loginHint ?? ((key) => `run "feed-auth login ${key}"`);
+    this.loginHint = opts.loginHint ?? ((key) => `log in to ${key} again`);
+  }
+
+  /**
+   * The same grants for one piece of work, which remembers no token of earlier
+   * ones: a login revoked or replaced since is read as it is now.
+   */
+  session(): OAuthGrants {
+    return new OAuthGrants(this.store, this.opts);
+  }
+
+  /**
+   * Settles once no refresh is under way here. One that was sent goes on when whoever asked
+   * for it has given up, and is over once its answer is stored: work that hands these grants
+   * out waits for this before it counts as ended, so nobody closes the store underneath.
+   */
+  async settled(): Promise<void> {
+    while (this.refreshing.size > 0) await Promise.all(this.refreshing.values());
   }
 
   private missing(key: string): Error {
@@ -227,30 +309,60 @@ export class OAuthGrants {
   }
 
   private refused(key: string, grant: StoredGrant): Error {
+    if (grant.lastError === REFRESH_UNKNOWN) {
+      return new Error(`OAuth2 grant ${key}: ${REFRESH_UNKNOWN}; ${this.loginHint(key)}`);
+    }
     return new Error(
       `OAuth2 grant ${key}: the provider refused its refresh token (${grant.lastError ?? "rejected"}); ${this.loginHint(key)}`,
     );
   }
 
-  /** The grant's access token, refreshed first when it is due. */
-  async accessToken(grant: GrantRequest): Promise<string> {
+  /**
+   * Runs one refresh of a grant at a time. Requests that find the token expired
+   * together would otherwise each ask for a turn at the provider, for one to win.
+   */
+  private inTurn<T>(key: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const before = this.refreshing.get(key);
+    const mine = abortable(before ?? Promise.resolve(), signal).then(run);
+    const turn = Promise.allSettled([before, mine]).then(() => {
+      if (this.refreshing.get(key) === turn) this.refreshing.delete(key);
+    });
+    this.refreshing.set(key, turn);
+    return mine;
+  }
+
+  /**
+   * The grant's access token, refreshed first when it is due. `signal` ends the
+   * wait for it until the token is sent. Throws whatever kept a refresh from being sent as it is, and
+   * the next call asks again.
+   */
+  async accessToken(grant: GrantRequest, signal?: AbortSignal): Promise<string> {
     const now = this.now();
     const memo = this.memo.get(grant.key);
     if (memo && memo.refreshAt > now) return memo.token;
-    const stored = await this.store.read(grant.key);
+    const stored = await this.store.read(grant.key, signal);
     if (stored === undefined) throw this.missing(grant.key);
     if (stored.rejectedAt !== null) throw this.refused(grant.key, stored);
     if (refreshAt(stored, grant.auth) > now) return this.remember(grant, stored);
 
-    const outcome = await this.store.locked(grant.key, async (current, write) => {
+    const refresh: Parameters<typeof this.store.locked<Renewal>>[1] = async (
+      current,
+      write,
+      reservation,
+    ) => {
       if (current === undefined) return { error: this.missing(grant.key) };
       if (current.rejectedAt !== null) return { error: this.refused(grant.key, current) };
-      // Another holder refreshed it while this one waited for the lock.
+      // Another holder refreshed it while this one waited for the reservation.
       if (refreshAt(current, grant.auth) > this.now()) return { grant: current };
-      const answer = await tokenRequest(grant, {
-        grant_type: "refresh_token",
-        refresh_token: current.refreshToken,
-      });
+      const answer = await tokenRequest(
+        grant,
+        {
+          grant_type: "refresh_token",
+          refresh_token: current.refreshToken,
+        },
+        signal,
+        reservation,
+      );
       const at = this.now();
       if ("ok" in answer) {
         const next = granted(answer.ok, current, at);
@@ -258,20 +370,26 @@ export class OAuthGrants {
         return { grant: next };
       }
       const rejected = "rejected" in answer;
+      const unusable = rejected || answer.uncertain;
       const failed: StoredGrant = {
         ...current,
-        ...(rejected ? { accessToken: null, accessExpiresAt: null, rejectedAt: at } : {}),
-        lastError: rejected ? answer.rejected : answer.failed,
+        ...(unusable ? { accessToken: null, accessExpiresAt: null, rejectedAt: at } : {}),
+        lastError: rejected ? answer.rejected : answer.uncertain ? REFRESH_UNKNOWN : answer.failed,
         lastErrorAt: at,
         updatedAt: at,
       };
       await write(failed);
       return {
-        error: rejected
+        error: unusable
           ? this.refused(grant.key, failed)
           : new Error(`OAuth2 grant ${grant.key}: ${answer.failed}`),
       };
-    });
+    };
+    const outcome = await this.inTurn(
+      grant.key,
+      () => this.store.locked(grant.key, refresh, signal),
+      signal,
+    );
     if ("error" in outcome) throw outcome.error;
     return this.remember(grant, outcome.grant);
   }
@@ -286,12 +404,13 @@ export class OAuthGrants {
    * Forgets an access token the provider no longer accepts (a 401), so the
    * next request refreshes. Another token stored meanwhile is left alone.
    */
-  async invalidate(key: string, token: string): Promise<void> {
+  async invalidate(key: string, token: string, signal?: AbortSignal): Promise<void> {
     if (this.memo.get(key)?.token === token) this.memo.delete(key);
-    await this.store.locked(key, async (current, write) => {
+    const forget: Parameters<typeof this.store.locked<void>>[1] = async (current, write) => {
       if (current?.accessToken !== token) return;
       await write({ ...current, accessToken: null, accessExpiresAt: null, updatedAt: this.now() });
-    });
+    };
+    await this.store.locked(key, forget, signal);
   }
 
   /** Exchanges an authorization code (with its PKCE verifier) for a new grant, replacing any stored one. */

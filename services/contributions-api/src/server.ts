@@ -10,7 +10,7 @@
  * enrolled key and a token issuance/redemption stay unlinkable in the logs.
  */
 
-import rateLimit, { normalizeIP } from "@fastify/rate-limit";
+import rateLimit from "@fastify/rate-limit";
 import {
   CLAIM_VERSION,
   checkGeometryPlausibility,
@@ -21,8 +21,11 @@ import {
 } from "@openconditions/contrib-core";
 import { type GeoJsonGeometry, reliabilityLowerBound } from "@openconditions/core";
 import {
+  answerNotFound,
+  bearerOf,
   clientAddressKey,
   isTrustedProxy,
+  requestLog,
   resolveInstanceId,
   secretsKeyFromEnv,
   verifyInstanceId,
@@ -47,7 +50,6 @@ import { enrollReporter } from "./attester/enroll.js";
 import { resolveGrantSecret, verifyReportingGrant } from "./attester/grant.js";
 import { ATTESTER_POLICY, type DeviceProof } from "./attester/policy.js";
 import type { AttestationVerifier, OsmAuthVerifier } from "./attester/verifier.js";
-import { bearerToken } from "./bearer.js";
 import { captureCrowdAttribution } from "./crowd-attribution.js";
 import { autoCorroborateOnLanding } from "./evidence/autoCorroborate.js";
 import { crossValidateAgainstFeeds } from "./evidence/crossValidate.js";
@@ -70,7 +72,11 @@ import {
   relayStatus,
   resolveRelayTrust,
 } from "./relay.js";
-import { makeRequireReviewer, resolveReviewerToken } from "./reviewer/auth.js";
+import {
+  makeRequireReviewer,
+  REVIEWER_GUESSES_PER_MINUTE,
+  resolveReviewerToken,
+} from "./reviewer/auth.js";
 import { blockKey, listBlocked, unblockKey } from "./reviewer/blocklist.js";
 import { acceptSituation, rejectSituation } from "./reviewer/decide.js";
 import {
@@ -187,8 +193,8 @@ function unsupportedClaimVersion(label: string): { error: string; code: string }
   };
 }
 
-/** Minimal keyed token bucket for the enrollment endpoint: per address, or the relay's. */
-class EnrollLimiter {
+/** Minimal keyed token bucket: per client address, or the relay's. */
+class KeyedLimiter {
   private readonly buckets = new Map<string, { tokens: number; lastRefill: number }>();
 
   constructor(
@@ -252,12 +258,17 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const proxies = resolveTrustedProxies(env);
 
   const app = Fastify({
-    logger: options.logger ?? true,
+    logger: options.logger ?? requestLog,
+    // The largest body is a batch of blinded tokens; a report is canonical within 64 KiB.
+    bodyLimit: 256 * 1024,
+    requestTimeout: 30_000,
     routerOptions: { maxParamLength: RECORD_ID_MAX_BYTES },
     ...(proxies !== undefined
       ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }
       : {}),
   });
+
+  app.setNotFoundHandler(answerNotFound);
 
   const attesterLog = app.log.child({ component: "attester" });
   const issuerLog = app.log.child({ component: "issuer" });
@@ -269,7 +280,10 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // The reviewer surface is operator-authenticated; its token fails closed in
   // production exactly like the grant secret.
   const reviewerToken = resolveReviewerToken(env, (msg) => attesterLog.warn(msg));
-  const requireReviewer = makeRequireReviewer(reviewerToken);
+  const guesses = new KeyedLimiter(REVIEWER_GUESSES_PER_MINUTE, 60_000);
+  const requireReviewer = makeRequireReviewer(reviewerToken, (req) =>
+    guesses.allow(clientAddressKey(req.ip), Date.now()),
+  );
   // A set but short relay token, or a malformed relay limit, fails boot.
   const relay = resolveRelayTrust(env);
 
@@ -291,15 +305,14 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
   await app.register(rateLimit, {
     global: false,
-    // Retain the reporter route's IPv6 /64 grouping after handling malformed input.
-    keyGenerator: (req) => normalizeIP(clientAddressKey(req.ip)),
+    keyGenerator: (req) => clientAddressKey(req.ip),
   });
 
   // A relayed enrollment is counted in the relay's
   // bucket, since the relay forwards no client address (see relay.ts).
-  const enrollLimiter = new EnrollLimiter(ATTESTER_POLICY.enrollRateLimitPerMinute, 60_000);
+  const enrollLimiter = new KeyedLimiter(ATTESTER_POLICY.enrollRateLimitPerMinute, 60_000);
   const relayEnrollLimiter =
-    relay === undefined ? undefined : new EnrollLimiter(relay.enrollLimitPerMinute, 60_000);
+    relay === undefined ? undefined : new KeyedLimiter(relay.enrollLimitPerMinute, 60_000);
   // A relay whose token differs from this service's is limited by its own
   // address, for all its users together; say so, at most every ten minutes,
   // naming neither token nor address.
@@ -778,7 +791,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       },
     },
     async (req, reply) => {
-      const grant = bearerToken(req);
+      const grant = bearerOf(req.headers.authorization) ?? "";
       if (grant.length === 0) {
         return reply.status(401).send({ error: "reporting grant required" });
       }

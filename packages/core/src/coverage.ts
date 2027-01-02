@@ -1,6 +1,8 @@
 import { FUSED_SOURCE_IDS } from "@openconditions/model";
+import { currentReadingClauses, liveClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { type Scope, scopeClauses } from "./record-filters.js";
+import { receivedRelation } from "./received.js";
+import { readExit, type Scope, scopeClauses } from "./record-filters.js";
 
 /** What one country, subdivision, class, kind (or property) and access mode holds now. */
 export interface CoverageRow {
@@ -17,7 +19,7 @@ export interface CoverageRow {
   sources: string[];
   /** The latest successful poll among those sources. */
   lastSuccessAt: string | null;
-  /** The earliest freshness deadline among those sources: when the first may go stale. */
+  /** When the first of those sources may go stale, or its polls no longer carry these records. */
   freshUntil: string | null;
 }
 
@@ -28,50 +30,66 @@ const iso = (v: unknown) =>
  * Live record counts per country, subdivision, record class, kind and access
  * mode, and live series per property, with the sources behind them and how
  * fresh those sources are, as of `at` (default now), as `scope` may see
- * them: the public scope counts no record of a restricted source and names
- * none. A record counts while it is not tombstoned and not past its expiry,
- * as a reading does. A reading has no country of its own: it counts
- * under its source's catalogue country (none for crowd readings). Fused rows,
- * `@fused` and `@fused-public`, restate other rows and are not counted.
+ * them: no record of a source withheld from it is counted and no such source
+ * named. What counts is what the lists of each class give at `at`, by the same
+ * clauses: no situation that ended, was cancelled or is past its end, nor an
+ * offer past its own. A reading has no country of its own: it counts
+ * under its source's catalogue country (none for crowd readings, nor for one
+ * a peer sent). What peers sent counts beside this instance's own and says
+ * nothing of when its source was polled. Fused rows, `@fused` and
+ * `@fused-public`, restate other rows and are not counted.
  */
 export async function readCoverage(
   db: QueryRunner,
   opts: { scope: Scope; at?: Date },
 ): Promise<CoverageRow[]> {
-  const live = (t: string) =>
-    [
-      `${t}.tombstoned_at IS NULL`,
-      `(${t}.expires_at IS NULL OR ${t}.expires_at > $1::timestamptz)`,
-      ...scopeClauses(t, opts.scope),
-    ].join(" AND ");
+  const received = receivedRelation.any("$1", readExit(opts.scope));
+  const records = (["situation", "feature", "offer"] as const).flatMap((cls) => {
+    const scoped = scopeClauses(cls, "r", opts.scope);
+    return [
+      `SELECT r.country, r.subdivision, '${cls}' AS class, r.kind, NULL::text AS property,
+            r.access_mode, r.source_id, r.source_id AS polled
+       FROM conditions.${cls} r WHERE ${[...liveClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
+      // What a received record is counted by is read as it came. Building each as
+      // it is shown to read that from would take longer than all the rest.
+      `SELECT r.record #>> '{location,admin,country}', r.record #>> '{location,admin,subdivision}',
+            '${cls}', r.kind, NULL, 'bulk', r.source_id, NULL
+       FROM (SELECT held.kind, held.source_id, held.origin, came.record,
+                    (came.record #>> '{validity,end}')::timestamptz AS valid_to,
+                    came.record #>> '{validity,status}' AS validity_status
+               FROM ${received} held JOIN conditions.peer_record came ON came.ref = held.ref
+              WHERE held.class = '${cls}') r
+      WHERE ${[...validityClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
+    ];
+  });
   const currentReadings = [
     "l.source_id <> ALL($2::text[])",
-    "(l.expires_at IS NULL OR l.expires_at > $1::timestamptz)",
-    "(l.evidence_state IS NULL OR l.evidence_state NOT IN ('expired', 'negated'))",
-    ...scopeClauses("l", opts.scope),
+    ...currentReadingClauses("l", "$1", opts.scope),
   ].join(" AND ");
   const rows = await db.execute<Record<string, unknown>[]>(
     `SELECT c.country, c.subdivision, c.class, c.kind, c.property, c.access_mode,
             count(*)::int AS records,
             array_agg(DISTINCT c.source_id ORDER BY c.source_id) AS sources,
             max(ss.last_success_at) AS last_success_at,
-            min(ss.freshness_deadline) AS fresh_until
-       FROM (SELECT r.country, r.subdivision, 'situation' AS class, r.kind,
-                    NULL::text AS property, r.access_mode, r.source_id
-               FROM conditions.situation r WHERE ${live("r")}
-             UNION ALL
-             SELECT r.country, r.subdivision, 'feature', r.kind, NULL, r.access_mode, r.source_id
-               FROM conditions.feature r WHERE ${live("r")}
-             UNION ALL
-             SELECT r.country, r.subdivision, 'offer', r.kind, NULL, r.access_mode, r.source_id
-               FROM conditions.offer r WHERE ${live("r")}
+            min(CASE WHEN ss.freshness_deadline IS NULL OR c.access_mode <> 'bulk'
+                  THEN ss.freshness_deadline
+                  ELSE LEAST(ss.freshness_deadline,
+                    CASE c.class WHEN 'observation' THEN e.readings_until
+                                 WHEN 'offer' THEN e.offers_until ELSE e.records_until END)
+                END) AS fresh_until
+       FROM (${records.join("\nUNION ALL\n")}
              UNION ALL
              SELECT s.country, s.subdivision, 'observation', 'observation', l.property,
-                    l.access_mode, l.source_id
+                    l.access_mode, l.source_id, l.source_id
                FROM conditions.observation_latest l
                LEFT JOIN conditions.source s ON s.id = l.source_id
-              WHERE ${currentReadings}) c
-       LEFT JOIN conditions.source_status ss ON ss.source = c.source_id
+              WHERE ${currentReadings}
+             UNION ALL
+             SELECT NULL, NULL, 'observation', 'observation', l.property, 'bulk', l.source_id, NULL
+               FROM ${receivedRelation.observation("$1", readExit(opts.scope))} l
+              WHERE ${scopeClauses("observation", "l", opts.scope).join(" AND ")}) c
+       LEFT JOIN conditions.source_status ss ON ss.source = c.polled
+       LEFT JOIN conditions.source_evidence e ON e.source = c.polled
       GROUP BY c.country, c.subdivision, c.class, c.kind, c.property, c.access_mode
       ORDER BY c.country NULLS LAST, c.subdivision NULLS FIRST, c.class, c.kind,
                c.property NULLS FIRST, c.access_mode`,
@@ -89,4 +107,22 @@ export async function readCoverage(
     lastSuccessAt: iso(r["last_success_at"]),
     freshUntil: iso(r["fresh_until"]),
   }));
+}
+
+/**
+ * What may be counted at `at` at all: the instance's revision, which every denial,
+ * erasure, block and change of publisher advances, and the grants of peers in force.
+ * A count made when this was another one may hold what nobody may be shown any more.
+ */
+export async function coverageBasis(
+  db: QueryRunner,
+  { scope, at }: { scope: Scope; at: Date },
+): Promise<string> {
+  const [row] = await db.execute<{ basis: string }[]>(
+    `SELECT concat_ws(' ', (SELECT revision FROM conditions.instance_state),
+              (SELECT string_agg(concat_ws('/', g.ref, g.epoch, g.baseline), ' ' ORDER BY g.ref)
+                 FROM ${receivedRelation.grants("$1", readExit(scope))} g)) AS basis`,
+    [at.toISOString()],
+  );
+  return row?.basis ?? "";
 }

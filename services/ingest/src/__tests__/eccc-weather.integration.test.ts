@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
+import { scanLatestObservations } from "@openconditions/core/server";
 import { readOutbox } from "@openconditions/federation";
 import { type EgressRecord, publicRecords, readCatalogDir } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
@@ -9,18 +10,21 @@ import {
   publishedRecords,
   recordArchiveBuffer,
 } from "@openconditions/publishers";
-import { syncSources } from "@openconditions/storage";
+import { syncEventPublication, syncSources } from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
-import { weatherDomain } from "@openconditions/weather";
+import { weatherDomain } from "@openconditions/weather/descriptor";
 import Fastify from "fastify";
 import { parquetReadObjects } from "hyparquet";
 import { fetch as undiciFetch } from "undici";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedMetrics } from "../feed-metrics.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 
 const root = join(import.meta.dirname, "../../../..");
@@ -60,6 +64,27 @@ const upstream = (async (input: unknown, init?: RequestInit) => {
     { headers: { etag: `"${at}"` } },
   );
 }) as typeof fetch;
+type Records = Awaited<ReturnType<ImporterRunner["run"]>>["records"];
+const child = testImporters();
+/** Spoils what the reader answers, for the polls of one `spoiled`. */
+let spoil: ((records: Records) => void) | undefined;
+const importers: ImporterRunner = {
+  ...child,
+  async run(artifact, request) {
+    const answer = await child.run(artifact, request);
+    spoil?.(answer.records);
+    return answer;
+  },
+};
+async function spoiled<T>(how: (records: Records) => void, job: () => Promise<T>): Promise<T> {
+  spoil = how;
+  try {
+    return await job();
+  } finally {
+    spoil = undefined;
+  }
+}
+const uncleared = [{ publisher: "uncleared", license: "NOASSERTION" }];
 const poll = (source = feed, state = roles) =>
   runSource(source, {
     sql: db.sql,
@@ -67,14 +92,13 @@ const poll = (source = feed, state = roles) =>
     lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
     now: () => at,
     roles: state,
+    importers,
     model: { registry: productionRegistry(), instanceId: "test.local" },
   });
 beforeAll(async () => {
   db = await startOutboxDatabase("eccc-weather.integration.test.ts");
   await syncSources(db.sql, [feed]);
-  await db.sql`INSERT INTO conditions.federation_subscription
-    (id, peer_id, filter, delivery_mode, created_at, updated_at)
-    VALUES ('eccc-test', 'test-peer', ${db.sql.json({ properties: ["weather.air_temperature", "weather.humidity", "weather.wind_speed", "weather.wind_direction", "weather.precipitation_amount"] })}, 'pull', now(), now())`;
+  await syncEventPublication(db.sql, ["feature"]);
 
   app = Fastify();
   registerScope(app, "operator-test-token".repeat(4));
@@ -86,6 +110,7 @@ beforeAll(async () => {
   await app.ready();
 }, 120000);
 afterAll(async () => {
+  await child.close();
   await app?.close();
   await db?.close();
 });
@@ -110,13 +135,13 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
   const storedFeatures =
     await db.sql`SELECT record FROM conditions.feature WHERE source_id=${feed.id} AND tombstoned_at IS NULL`;
   const records = storedFeatures.map((r) => r.record as ArchivableRecord);
-  expect(publishedRecords("feature", records, at)).toHaveLength(2);
+  expect(publishedRecords("feature", records)).toHaveLength(2);
   const denied = records.map((r) => ({
     ...r,
     provenance: { ...r.provenance, upstream: [{ publisher: "uncleared", license: "NOASSERTION" }] },
   }));
-  expect(publishedRecords("feature", denied, at)).toHaveLength(0);
-  const bytes = recordArchiveBuffer("feature", records, at);
+  expect(publishedRecords("feature", denied)).toHaveLength(0);
+  const bytes = recordArchiveBuffer("feature", records);
   const archived = await parquetReadObjects({ file: bytes.buffer as ArrayBuffer });
   expect(archived).toHaveLength(2);
   expect(JSON.stringify(archived)).toContain("LicenseRef-ECCC-Data-Servers-End-use");
@@ -130,20 +155,15 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
   const before = deserialize(serialize(roles));
   const [journalBefore] = await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox`;
 
-  const format = weatherDomain.formats["eccc-swob"]!;
-  const parseStatus = format.parseStatus!;
-  const spy = vi.spyOn(format, "parseStatus").mockImplementation((...args) => {
-    const out = parseStatus(...args);
-    out.observations[0]!["result"] = { type: "quantity", value: 2, unit: "invalid" };
-    return out;
-  });
-  try {
-    at = "2026-11-08T01:30:00Z";
-    expect((await poll()).error).toContain("atomic candidate rejected");
-    expect(requests.at(-1)!.validator).toBeNull();
-  } finally {
-    spy.mockRestore();
-  }
+  at = "2026-11-08T01:30:00Z";
+  const badUnit = await spoiled(
+    ({ observations }) => {
+      observations[0]!["result"] = { type: "quantity", value: 2, unit: "invalid" };
+    },
+    () => poll(),
+  );
+  expect(badUnit.error).toContain("atomic candidate rejected");
+  expect(requests.at(-1)!.validator).toBeNull();
   const [journalAfter] = await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox`;
   expect(journalAfter!.n).toBe(journalBefore!.n);
 
@@ -160,18 +180,14 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
   // Canonical failure during a full refresh must preserve features and retained readings together.
   roles.lastFetchedAt["sites"] = 0;
   const fullBefore = deserialize(serialize(roles));
-  const parse = format.parse;
-  const fullSpy = vi.spyOn(format, "parse").mockImplementation((...args) => {
-    const out = parse(...args);
-    out.features[0]!["kind"] = "invalid";
-    return out;
-  });
-  try {
-    at = "2026-11-08T01:45:00Z";
-    expect((await poll()).error).toContain("atomic candidate rejected");
-  } finally {
-    fullSpy.mockRestore();
-  }
+  at = "2026-11-08T01:45:00Z";
+  const badKind = await spoiled(
+    ({ features }) => {
+      features[0]!["kind"] = "invalid";
+    },
+    () => poll(),
+  );
+  expect(badKind.error).toContain("atomic candidate rejected");
   expect(roles).toEqual(fullBefore);
   expect((await poll()).error).toBeUndefined();
   expect(requests.filter((r) => r.url.includes("swob-stations")).at(-1)!.validator).toContain(
@@ -341,26 +357,24 @@ test.each([false, true])(
       if (page.next) expect(page.highWaterMark).not.toBe(after);
       entries.push(...page.orderedItems);
     }
-    expect(
-      entries.some(
-        (e) =>
-          e.operation !== "liveness" &&
-          e.property === "weather.humidity" &&
-          e.record?.provenance.sourceId === isolated.id,
-      ),
-    ).toBe(true);
+    const own = entries.filter((e) => JSON.stringify(e).includes(isolated.id));
+    expect(own.length).toBeGreaterThan(0);
+    // The stations have events; what they measure is read from its rows alone.
+    expect(own.every((e) => e.recordClass === "feature")).toBe(true);
     expect(entries.every((e) => !JSON.stringify(e).includes("NOASSERTION"))).toBe(true);
-    // The correction journals expiry of the earlier public reading for peers.
-    const journal = await db.sql`SELECT snapshot FROM conditions.federation_outbox
-    WHERE snapshot #>> '{provenance,sourceId}'=${isolated.id} AND property='weather.air_temperature' ORDER BY seq DESC LIMIT 1`;
-    expect(Date.parse(journal[0]!.snapshot.freshness.expiresAt)).toBe(Date.parse(at));
-    const stored =
-      await db.sql`SELECT conditions.observation_record(template, reading) AS record FROM conditions.observation_latest WHERE source_id=${isolated.id}`;
+    // The correction ends the earlier public reading, at a version of its own.
+    const [corrected] = await db.sql`
+      SELECT l.expires_at, l.publication_version = p.version AS latest
+        FROM conditions.observation_latest l
+        JOIN conditions.source_publication p USING (source_id)
+       WHERE l.source_id = ${isolated.id} AND l.property = 'weather.air_temperature'`;
+    expect(corrected).toEqual({ expires_at: new Date(at), latest: true });
+    const current: ArchivableRecord[] = [];
+    for await (const page of scanLatestObservations(db.sql, { at }))
+      current.push(...(page as unknown as ArchivableRecord[]));
     expect(
-      publishedRecords(
-        "observation",
-        stored.map((r) => r.record as ArchivableRecord),
-        at,
+      publishedRecords("observation", current).filter(
+        ({ provenance }) => provenance.sourceId === isolated.id,
       ),
     ).toHaveLength(4);
     const expanded = await app.inject({ url: `/features?source=${isolated.id}&expand=latest` });
@@ -384,14 +398,14 @@ test.each([false, true])(
       "cor-value": "CCB",
       processed_date_tm: "2026-11-08T01:26:00Z",
     });
-    at = "2026-11-08T01:30:00Z";
+    at = "2026-11-08T01:35:00Z";
     expect((await run()).error).toBeUndefined();
     expect((await temp())[0].result.value).toBe(0);
     const [restored] =
       await db.sql`SELECT series_id FROM conditions.observation_latest WHERE source_id=${isolated.id} AND property='weather.air_temperature'`;
     expect(restored!.series_id).toBe(initial!.series_id);
     currentStatus = structuredClone(status);
-    at = "2026-11-08T01:40:00Z";
+    at = "2026-11-08T01:45:00Z";
     expect((await run()).error).toBeUndefined();
     expect((await temp())[0].result.value).toBe(0);
     // Equal rank conflict is refused atomically across polls.
@@ -401,7 +415,7 @@ test.each([false, true])(
       processed_date_tm: "2026-11-08T01:26:00Z",
     });
     const before = deserialize(serialize(state));
-    at = "2026-11-08T01:45:00Z";
+    at = "2026-11-08T01:55:00Z";
     expect((await run()).error).toContain("ambiguous");
     expect(state).toEqual(before);
     expect((await temp())[0].result.value).toBe(0);
@@ -415,7 +429,7 @@ test.each([false, true])(
     });
     delete currentStatus.features[0].properties.rel_hum;
     delete currentStatus.features[0].properties["rel_hum-qa"];
-    at = "2026-11-08T01:50:00Z";
+    at = "2026-11-08T01:56:00Z";
     expect((await run()).error).toBeUndefined();
     expect((await temp())[0].result.value).toBe(3);
     expect(await latest()).toHaveLength(5);
@@ -439,23 +453,13 @@ test("rights-changing retained features refuse the whole generation and all publ
     (SELECT jsonb_agg(to_jsonb(r) ORDER BY property) FROM conditions.observation_revision r WHERE source_id=${isolated.id}) AS authority,
     (SELECT count(*) FROM conditions.federation_outbox) AS journal`;
   const held = await snapshot();
-  const format = weatherDomain.formats["eccc-swob"]!;
-  const parse = format.parse;
-  const spy = vi.spyOn(format, "parse").mockImplementation((...args) => {
-    const out = parse(...args);
-    out.observations = [];
-    for (const f of out.features)
-      (f["provenance"] as Record<string, unknown>)["upstream"] = [
-        { publisher: "uncleared", license: "NOASSERTION" },
-      ];
-    return out;
-  });
   at = "2026-11-08T01:20:00Z";
-  try {
-    expect((await run()).error).toContain("retained reading rights");
-  } finally {
-    spy.mockRestore();
-  }
+  const changedFeatures = await spoiled((records) => {
+    records.observations = [];
+    for (const f of records.features)
+      (f["provenance"] as Record<string, unknown>)["upstream"] = uncleared;
+  }, run);
+  expect(changedFeatures.error).toContain("retained reading rights");
   expect(state).toEqual(before);
   expect(await snapshot()).toEqual(held);
   const featureResponse = await app.inject({
@@ -466,21 +470,12 @@ test("rights-changing retained features refuse the whole generation and all publ
   // Status-only drafts must agree with the retained feature rights as well.
   state.lastFetchedAt["sites"] = Date.parse(at);
   const statusBefore = deserialize(serialize(state));
-  const parseStatus = format.parseStatus!;
-  const statusSpy = vi.spyOn(format, "parseStatus").mockImplementation((...args) => {
-    const out = parseStatus(...args);
-    for (const r of out.observations)
-      (r["provenance"] as Record<string, unknown>)["upstream"] = [
-        { publisher: "uncleared", license: "NOASSERTION" },
-      ];
-    return out;
-  });
   at = "2026-11-08T01:30:00Z";
-  try {
-    expect((await run()).error).toContain("reading and feature rights differ");
-  } finally {
-    statusSpy.mockRestore();
-  }
+  const changedReadings = await spoiled((records) => {
+    for (const r of records.observations)
+      (r["provenance"] as Record<string, unknown>)["upstream"] = uncleared;
+  }, run);
+  expect(changedReadings.error).toContain("reading and feature rights differ");
   expect(state).toEqual(statusBefore);
   expect(await snapshot()).toEqual(held);
   const response = await app.inject({ url: `/observations/latest?source=${isolated.id}` });
@@ -489,7 +484,7 @@ test("rights-changing retained features refuse the whole generation and all publ
   const records = (
     await db.sql`SELECT record FROM conditions.feature WHERE source_id=${isolated.id}`
   ).map((r) => r.record as ArchivableRecord);
-  const bytes = recordArchiveBuffer("feature", records, at);
+  const bytes = recordArchiveBuffer("feature", records);
   expect(
     JSON.stringify(await parquetReadObjects({ file: bytes.buffer as ArrayBuffer })),
   ).not.toContain("NOASSERTION");

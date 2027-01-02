@@ -1,12 +1,13 @@
 import { readSegmentConditionRows } from "@openconditions/core";
 import { captureLicensing, type LookupFn } from "@openconditions/ingest-framework";
 import { segmentConditionsToJson } from "@openconditions/publishers";
-import { RESOLVER_VERSION } from "@openconditions/roads";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createBindingMetricsReader } from "../pipeline/binding-metrics.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { testFeed } from "./helpers/catalog.js";
+import { acceptedAgo } from "./helpers/endpoint-account.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { liveSituationIds, storedSituation } from "./helpers/restrictions.js";
 import {
@@ -97,6 +98,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
     conditions.binding_queue, conditions.road_graph_state, conditions.road_segment CASCADE`;
   await sql`DELETE FROM conditions.source_status WHERE source = ${SOURCE}`;
+  await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${SOURCE}`;
 });
 
 const runner = {
@@ -276,10 +278,41 @@ describe("restriction record lifecycle", () => {
 
     await sql`UPDATE conditions.source_status
       SET last_success_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
+    await acceptedAgo(sql, SOURCE, 3601);
     await sweepSituations(sql);
     expect(await ids()).toEqual([]);
     expect((await stored(WEIGHT_ID))?.tombstone_reason).toBe("expired");
   }, 180_000);
+
+  it("routes on a record for no longer than it is served itself", async () => {
+    await createGraph("rebuilding");
+    const seeded = await runSource(feed, {
+      sql,
+      fetch: serve(weightOnly()),
+      lookup: fakeLookup,
+      now: () => "2026-09-12T07:14:00.000Z",
+      model: MODEL,
+    });
+    expect(seeded.error).toBeUndefined();
+    await placeOnGraph();
+    // A health window of two hours, while the last poll carries the records for half an hour more.
+    await sql`UPDATE conditions.source_status
+      SET last_network_success_at = now(), freshness_deadline = now() + interval '2 hours'
+      WHERE source = ${SOURCE}`;
+    await acceptedAgo(sql, SOURCE, 1800);
+    const freshUntil = async () =>
+      (await routed(new Date())).find((c) => c.id === LANES)?.routing_evidence.fresh_until;
+    const [carried] = await sql<{ until: Date }[]>`
+      SELECT records_until AS until FROM conditions.source_evidence WHERE source = ${SOURCE}`;
+    expect(carried!.until.getTime()).toBeLessThan(Date.now() + 31 * 60_000);
+    expect(await freshUntil()).toBe(carried!.until.toISOString());
+
+    // One whose new draft was rejected, or that says so itself, lapses before its source does.
+    const [own] = await sql<{ until: Date }[]>`
+      UPDATE conditions.situation SET expires_at = date_trunc('second', now()) + interval '10 minutes'
+       WHERE id = ${WEIGHT_ID} RETURNING expires_at AS until`;
+    expect(await freshUntil()).toBe(own!.until.toISOString());
+  }, 120_000);
 
   it("keeps a confirmed open-ended record with an old source update timestamp", async () => {
     const seeded = await runSource(feed, {
@@ -333,6 +366,37 @@ describe("restriction record lifecycle", () => {
     }
     expect(conditions.map((c) => c.id)).not.toContain(LANES);
   }, 120_000);
+
+  it.each([
+    ["cancelled", { status: "cancelled" }],
+    ["ended", { status: "ended" }],
+    ["past its end", { end: "2026-09-12T07:14:30.000Z" }],
+  ] as const)(
+    "never routes an effect of roadworks that are %s, whatever its own window says",
+    async (_, over) => {
+      await createGraph("rebuilding");
+      await runSource(feed, {
+        sql,
+        fetch: serve(weightOnly()),
+        lookup: fakeLookup,
+        now: () => "2026-09-12T07:14:00.000Z",
+        model: MODEL,
+      });
+      await placeOnGraph();
+      const own = { validity: { status: "active", start: "2026-09-01T00:00:00Z" } };
+      await sql`UPDATE conditions.situation_effect SET value = value || ${sql.json(own)}
+                 WHERE situation_id = ${WEIGHT_ID}`;
+      const at = new Date("2026-09-12T07:15:00.000Z");
+      expect((await routed(at)).map((c) => c.id)).toContain(LANES);
+      const { record } = (await stored(WEIGHT_ID))!;
+      const validity = { ...(record["validity"] as object), ...over } as Record<string, string>;
+      await sql`UPDATE conditions.situation SET validity_status = ${validity["status"]!},
+          valid_to = ${validity["end"] ?? null},
+          record = ${sql.json({ ...record, validity } as never)} WHERE id = ${WEIGHT_ID}`;
+      expect(await routed(at)).toEqual([]);
+    },
+    120_000,
+  );
 
   it("projects source checked time and freshness through the read path", async () => {
     await createGraph("rebuilding");

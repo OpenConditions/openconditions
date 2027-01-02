@@ -1,4 +1,13 @@
-import { CONFIDENCE_LEVELS, gridCellCount, MAX_GRID_CELLS } from "@openconditions/core";
+import {
+  CONFIDENCE_LEVELS,
+  GRANTED_USES,
+  gridCellCount,
+  isClosuresFirstCursor,
+  isReadingCursor,
+  isRecordCursor,
+  isSituationCursor,
+  MAX_GRID_CELLS,
+} from "@openconditions/core";
 import { z } from "zod";
 
 type BBox = [number, number, number, number];
@@ -50,6 +59,22 @@ const bbox = z
     return parsed;
   });
 
+/**
+ * Where the next page begins, as the page before gave it out. What is in it is no
+ * part of the API: anything that cannot be one is refused here, and never reaches
+ * the database.
+ */
+const cursorOf = (isOne: (cursor: string) => boolean) =>
+  z
+    .string()
+    .min(1)
+    .refine(isOne, "cursor is not the `next` of a page")
+    .describe(
+      "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without",
+    )
+    .optional();
+const recordCursor = cursorOf(isRecordCursor);
+
 /** The longest time window a situation read may span. */
 const MAX_WINDOW_DAYS = 400;
 
@@ -73,14 +98,14 @@ const SituationFilters = z.strictObject({
     .max(366)
     .describe("only situations starting within this many days after `at`")
     .optional(),
-  cursor: z.string().min(1).describe("the `next` of the previous page").optional(),
+  cursor: recordCursor,
   limit: z.coerce.number().int().min(1).max(5000).default(500),
   dedupe: z
     .enum(["0", "1"])
     .describe(
       "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page " +
         "only: the page is ordered by id, so reports of one phenomenon on different pages are " +
-        "each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold",
+        "each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold",
     )
     .optional(),
 });
@@ -136,7 +161,28 @@ function checkSituationWindow(
   if (issue !== undefined) ctx.addIssue({ code: "custom", path: ["from"], message: issue });
 }
 
-export const SituationListQuery = SituationListBase.superRefine(checkSituationWindow);
+export const SituationListQuery = SituationListBase.extend({
+  use: z
+    .enum(GRANTED_USES)
+    .describe(
+      "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display",
+    )
+    .optional(),
+  order: z
+    .enum(["id", "closures"])
+    .describe(
+      "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id",
+    )
+    .optional(),
+  cursor: cursorOf(isSituationCursor),
+})
+  .superRefine(checkSituationWindow)
+  .superRefine((q, ctx) => {
+    if (q.cursor === undefined) return;
+    if (isClosuresFirstCursor(q.cursor) !== (q.order === "closures")) {
+      ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor is of another order" });
+    }
+  });
 
 /** A complete TraFF feed has the same filters, but no externally visible page. */
 export const TraffQuery = SituationListBase.omit({ cursor: true, limit: true })
@@ -150,7 +196,7 @@ export const TraffQuery = SituationListBase.omit({ cursor: true, limit: true })
     dedupe: z
       .enum(["0", "1"])
       .describe(
-        "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; folding is disabled when simplify is requested",
+        "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; folding is disabled when simplify is requested; X-Dedupe says complete, partial (the rest would have taken too long to compare) or none",
       )
       .optional(),
   })
@@ -167,7 +213,7 @@ export const CifsQuery = SituationListBase.omit({
   dedupe: z
     .enum(["0", "1"])
     .describe(
-      "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate",
+      "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; X-Dedupe says complete, or partial where the rest would have taken too long to compare",
     )
     .optional(),
 });
@@ -204,7 +250,6 @@ export type StreamQuery = z.output<typeof StreamQuery>;
 
 const at = (what: string) =>
   z.iso.datetime({ offset: true }).describe(`the instant ${what} are current at`).optional();
-const cursor = z.string().min(1).describe("the `next` of the previous page").optional();
 const limit = z.coerce.number().int().min(1).max(5000).default(500);
 const canonical = (what: string) => z.enum(["0", "1"]).describe(`1 serves ${what}`).optional();
 
@@ -220,7 +265,7 @@ const expand = (what: string) =>
     .optional();
 
 /** Query of a feature collection: filters, the canonical view, expansions, and the page. */
-export const FeatureListQuery = z.strictObject({
+export const FeatureExportQuery = z.strictObject({
   ...SituationFilters.pick({
     bbox: true,
     kind: true,
@@ -237,14 +282,32 @@ export const FeatureListQuery = z.strictObject({
     "components includes each feature's components, which collections leave out. " +
       "The GeoJSON and JSON-LD collections take components only and ignore latest and offers.",
   ),
-  cursor,
+  cursor: recordCursor,
   limit,
 });
 
+export type FeatureExportQuery = z.output<typeof FeatureExportQuery>;
+
+/** Only interactive JSON reads can ask an approved source for new data. */
+const acquisitionFields = {
+  acquisition: z
+    .enum(["stored", "interactive"])
+    .default("stored")
+    .describe(
+      "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+    ),
+  acquireSource: list
+    .describe(
+      "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+    )
+    .optional(),
+};
+export const FeatureListQuery = FeatureExportQuery.extend(acquisitionFields);
 export type FeatureListQuery = z.output<typeof FeatureListQuery>;
 
 /** Query of one feature: the instant its readings and offers are current at, and expansions. */
 export const FeatureQuery = z.strictObject({
+  ...acquisitionFields,
   at: at("readings and offers"),
   expand: expand("A single feature always carries its components."),
 });
@@ -253,6 +316,7 @@ export type FeatureQuery = z.output<typeof FeatureQuery>;
 
 /** Query of an offer collection: filters, the instant offers are valid at, and the page. */
 export const OfferListQuery = z.strictObject({
+  ...acquisitionFields,
   ...SituationFilters.pick({
     bbox: true,
     kind: true,
@@ -263,7 +327,7 @@ export const OfferListQuery = z.strictObject({
     horizonDays: true,
   }).shape,
   at: at("offers"),
-  cursor,
+  cursor: recordCursor,
   limit,
 });
 
@@ -278,6 +342,7 @@ const minConfidence = z
 
 /** Query of the latest readings: filters, the canonical view, and the page (keyed by series). */
 export const LatestObservationQuery = z.strictObject({
+  ...acquisitionFields,
   bbox: bbox.optional(),
   property: list.describe("comma-separated property codes").optional(),
   domain: z.string().min(1).describe("only properties of this domain").optional(),
@@ -298,11 +363,7 @@ export const LatestObservationQuery = z.strictObject({
   canonical: canonical(
     "the canonical view: a feature's fused reading of each property several sources or the crowd may report (for the operator source @fused, fused from every source; in public scope fused from public sources only, source @fused when every contributor is public, else @fused-public), and the per-source readings of the rest; a place's readings, crowd ones included, as they are (nothing fuses a place)",
   ),
-  cursor: z
-    .string()
-    .regex(/^\d+$/, "cursor is the `next` of the previous page")
-    .describe("the `next` of the previous page: a series id")
-    .optional(),
+  cursor: cursorOf(isReadingCursor),
   limit,
 });
 
@@ -385,7 +446,8 @@ export const SeriesQuery = z
         "raw readings or rollups; default raw within the property's raw retention, its rollup beyond",
       )
       .optional(),
-    cursor,
+    // Which form it has depends on the resolution, so the read judges it.
+    cursor: cursorOf(() => true),
     limit,
   })
   .refine(

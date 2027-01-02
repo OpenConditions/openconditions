@@ -183,7 +183,9 @@
               "pagination": {
                 "skipParam": "startIndex",
                 "pageSize": 20000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "id",
+                "totalPath": "numberMatched"
               },
               "cadenceSec": 86400
             }
@@ -396,7 +398,12 @@
             "main": {
               "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 10800
             },
@@ -428,7 +435,12 @@
             "tariffs": {
               "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 10800
             }
@@ -539,7 +551,8 @@
                 "mode": "link",
                 "recordsPath": "items",
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "id"
               },
               "cadenceSec": 86400,
               "timeoutSec": 180
@@ -551,7 +564,8 @@
                 "recordsPath": "items",
                 "maxPages": 300,
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "uid"
               },
               "cadenceSec": 3600,
               "timeoutSec": 180
@@ -563,7 +577,8 @@
                 "recordsPath": "items",
                 "maxPages": 300,
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "uid"
               },
               "cadenceSec": 300,
               "timeoutSec": 180,
@@ -577,7 +592,8 @@
                 "mode": "link",
                 "recordsPath": "items",
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "id"
               },
               "cadenceSec": 86400,
               "timeoutSec": 180
@@ -588,7 +604,8 @@
                 "mode": "link",
                 "recordsPath": "items",
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "id"
               },
               "cadenceSec": 86400,
               "timeoutSec": 180
@@ -608,7 +625,7 @@
           "terms": {
             "url": "https://mobidata-bw.de/dataset/e-ladesaulen",
             "reviewedAt": "2026-10-06",
-            "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (BNetzA and EnBW CC BY 4.0 with contributor, Mobilithek DATEX feeds CC0). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
+            "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (read 2027-01-01: Bundesnetzagentur, EnBW and Eco-Movement CC BY 4.0, eight Mobilithek DATEX feeds CC0, the others none of their own). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
           },
           "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",
           "homepage": "https://mobidata-bw.de/dataset/e-ladesaulen",
@@ -829,7 +846,12 @@
             "main": {
               "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 60,
               "maxPayloadAgeSec": 600
@@ -837,7 +859,12 @@
             "tariffs": {
               "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": [
+                  "country_code",
+                  "party_id",
+                  "id"
+                ]
               },
               "cadenceSec": 3600
             }
@@ -942,7 +969,7 @@
           "terms": {
             "url": "https://www.openchargemap.org/about/terms",
             "reviewedAt": "2026-10-06",
-            "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence (some NC-SA, some none), which every record names. The provider and its licence must be shown to the end user.",
+            "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence. A record comes under its provider's licence, and one whose provider names none, or one that bars redistribution or commercial use (such as NC-SA), is left out and counted as unlicensed. The provider and its licence must be shown to the end user.",
             "redistribution": false
           },
           "privacyUrl": "https://www.openchargemap.org/about/terms",
@@ -1269,7 +1296,12 @@
                 "pageSize": 9999,
                 "mode": "page",
                 "recordsPath": "items.item",
-                "xmlLists": true
+                "xmlLists": true,
+                "idPath": [
+                  "statId",
+                  "chgerId"
+                ],
+                "totalPath": "totalCount"
               },
               "cadenceSec": 86400
             },
@@ -1397,7 +1429,8 @@
               "pagination": {
                 "skipParam": "resultOffset",
                 "pageSize": 1000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "properties.ID_STATION"
               },
               "cadenceSec": 86400
             },
@@ -1406,7 +1439,8 @@
               "pagination": {
                 "skipParam": "resultOffset",
                 "pageSize": 1000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "properties.ID_PC"
               },
               "cadenceSec": 86400
             }
@@ -1531,7 +1565,8 @@
               "pagination": {
                 "skipParam": "resultOffset",
                 "pageSize": 2000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "id"
               },
               "cadenceSec": 86400
             }
@@ -1997,13 +2032,8 @@
         "overpass": {
           "urls": {
             "title": "Overpass URLs",
-            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
+            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Standalone installs use overpass-api.de then overpass.kumi.systems by default.",
             "default": "https://overpass-api.de,https://overpass.kumi.systems"
-          },
-          "url": {
-            "title": "Overpass URL (legacy)",
-            "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
-            "default": ""
           }
         },
         "tw-tdx": {
@@ -2133,9 +2163,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2236,9 +2266,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2274,7 +2304,9 @@
           "pagination": {
             "skipParam": "startIndex",
             "pageSize": 20000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "id",
+            "totalPath": "numberMatched"
           },
           "cadenceSec": 86400
         }
@@ -2359,9 +2391,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2476,9 +2508,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2545,9 +2577,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2575,7 +2607,12 @@
         "main": {
           "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 10800
         },
@@ -2607,7 +2644,12 @@
         "tariffs": {
           "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 10800
         }
@@ -2652,9 +2694,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": false,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2710,9 +2752,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2771,9 +2813,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2810,7 +2852,8 @@
             "mode": "link",
             "recordsPath": "items",
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "id"
           },
           "cadenceSec": 86400,
           "timeoutSec": 180
@@ -2822,7 +2865,8 @@
             "recordsPath": "items",
             "maxPages": 300,
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "uid"
           },
           "cadenceSec": 3600,
           "timeoutSec": 180
@@ -2834,7 +2878,8 @@
             "recordsPath": "items",
             "maxPages": 300,
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "uid"
           },
           "cadenceSec": 300,
           "timeoutSec": 180,
@@ -2848,7 +2893,8 @@
             "mode": "link",
             "recordsPath": "items",
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "id"
           },
           "cadenceSec": 86400,
           "timeoutSec": 180
@@ -2859,7 +2905,8 @@
             "mode": "link",
             "recordsPath": "items",
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "id"
           },
           "cadenceSec": 86400,
           "timeoutSec": 180
@@ -2879,7 +2926,7 @@
       "terms": {
         "url": "https://mobidata-bw.de/dataset/e-ladesaulen",
         "reviewedAt": "2026-10-06",
-        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (BNetzA and EnBW CC BY 4.0 with contributor, Mobilithek DATEX feeds CC0). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
+        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (read 2027-01-01: Bundesnetzagentur, EnBW and Eco-Movement CC BY 4.0, eight Mobilithek DATEX feeds CC0, the others none of their own). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
       },
       "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",
       "homepage": "https://mobidata-bw.de/dataset/e-ladesaulen",
@@ -2898,9 +2945,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2986,9 +3033,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3061,9 +3108,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3139,9 +3186,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3205,9 +3252,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3240,7 +3287,12 @@
         "main": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 60,
           "maxPayloadAgeSec": 600
@@ -3248,7 +3300,12 @@
         "tariffs": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": [
+              "country_code",
+              "party_id",
+              "id"
+            ]
           },
           "cadenceSec": 3600
         }
@@ -3300,9 +3357,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3382,7 +3439,7 @@
       "terms": {
         "url": "https://www.openchargemap.org/about/terms",
         "reviewedAt": "2026-10-06",
-        "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence (some NC-SA, some none), which every record names. The provider and its licence must be shown to the end user.",
+        "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence. A record comes under its provider's licence, and one whose provider names none, or one that bars redistribution or commercial use (such as NC-SA), is left out and counted as unlicensed. The provider and its licence must be shown to the end user.",
         "redistribution": false
       },
       "privacyUrl": "https://www.openchargemap.org/about/terms",
@@ -3405,9 +3462,9 @@
         "redistribution": false,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3486,9 +3543,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": true
       },
       "evidence": {
@@ -3550,9 +3607,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3707,9 +3764,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3773,9 +3830,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3837,9 +3894,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3871,7 +3928,12 @@
             "pageSize": 9999,
             "mode": "page",
             "recordsPath": "items.item",
-            "xmlLists": true
+            "xmlLists": true,
+            "idPath": [
+              "statId",
+              "chgerId"
+            ],
+            "totalPath": "totalCount"
           },
           "cadenceSec": 86400
         },
@@ -3923,9 +3985,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3991,9 +4053,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4049,9 +4111,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4086,7 +4148,8 @@
           "pagination": {
             "skipParam": "resultOffset",
             "pageSize": 1000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "properties.ID_STATION"
           },
           "cadenceSec": 86400
         },
@@ -4095,7 +4158,8 @@
           "pagination": {
             "skipParam": "resultOffset",
             "pageSize": 1000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "properties.ID_PC"
           },
           "cadenceSec": 86400
         }
@@ -4121,9 +4185,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4183,9 +4247,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4270,9 +4334,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4302,7 +4366,8 @@
           "pagination": {
             "skipParam": "resultOffset",
             "pageSize": 2000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "id"
           },
           "cadenceSec": 86400
         }
@@ -4328,9 +4393,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4442,9 +4507,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": null,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4521,9 +4586,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -4604,9 +4669,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4694,9 +4759,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": true
       },
       "evidence": {
@@ -4853,9 +4918,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4944,9 +5009,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {

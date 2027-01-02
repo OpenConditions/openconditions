@@ -1,0 +1,9 @@
+# Linked by the toolchain's own linker with its own libc, so neither the build
+# machine's C compiler nor its libraries are in the bytes.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-Clink-self-contained=yes", "-Ctarget-feature=+crt-static"]
+
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-Clink-self-contained=yes", "-Ctarget-feature=+crt-static"]

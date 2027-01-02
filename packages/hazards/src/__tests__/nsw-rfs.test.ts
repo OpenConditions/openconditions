@@ -264,8 +264,8 @@ test.each([undefined, false, "true", 1, null])(
         { ...catalogFeed("au-nsw-rfs-alerts"), rfsCurrentSnapshotQualified: flag } as never,
         { alerts: [body] },
         parseContext(at),
-      ).snapshotQualified,
-    ).toBe(false);
+      ).qualification,
+    ).toBe("unqualified");
   },
 );
 

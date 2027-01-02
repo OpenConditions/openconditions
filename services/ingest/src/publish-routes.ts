@@ -1,43 +1,57 @@
 import {
   CONTRIBUTOR_RECEIPT_VERSION,
   type Contributor,
-  type RoadConditionRoutingEvidence,
+  derivedExit,
+  noneOfWithheld,
   readSegmentConditionRows,
   type Scope,
   type SegmentConditionRow,
 } from "@openconditions/core";
-import { resolveInstanceId } from "@openconditions/core/server";
+import { type FeedBlock, type IngestRole, resolveInstanceId } from "@openconditions/core/server";
 import {
   type Catalog,
   type CatalogFeed,
   type EffectiveRights,
+  feedWithheld,
   isPublicLicense,
-  missingCredentials,
   resolveAttribution,
+  type StandingPolicy,
 } from "@openconditions/ingest-framework";
-import type { RoutingRights } from "@openconditions/model";
+import type { GrantState, RoutingRights } from "@openconditions/model";
 import {
-  flowToSegmentSpeedCsv,
+  RoutingExportLimit,
+  type SegmentConditionsJson,
+  SegmentSpeedCsv,
   type SegmentSpeedCsvRow,
   type SegmentSpeedRow,
   segmentConditionsToExclusions,
   segmentConditionsToJson,
   segmentsToGeoJSON,
 } from "@openconditions/publishers";
-import { RESOLVER_VERSION } from "@openconditions/roads";
-import type { FastifyInstance } from "fastify";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
+import {
+  readInstanceRevision,
+  readSourceStandings,
+  type SourceStanding,
+} from "@openconditions/storage";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
-import { claimedFeeds } from "./acquisition/approvals.js";
-import type { AcquisitionPlan, FeedState } from "./acquisition/plan.js";
+import type { AcquisitionPlan, FeedState, HeldUse } from "./acquisition/plan.js";
 import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
+import { readApprovals } from "./acquisition/stored.js";
+import { readBytes } from "./api/bounds.js";
 import { parseBbox } from "./api/query.js";
+import { mustRevalidate, registerRevalidation } from "./api/revalidation.js";
 import { scopeOf } from "./api/scope.js";
+import { type ProcessHolder, type RoleReport, readProcessHolders } from "./authority/lease.js";
+import { type EndpointStatus, readEndpointStatus } from "./endpoint-status.js";
 import type { FeedRunStatus, FeedStatusStore } from "./feed-status.js";
 import {
   type BindingMetrics,
   type BindingMetricsReader,
   createBindingMetricsReader,
 } from "./pipeline/binding-metrics.js";
+import { loadOsmRegions } from "./pipeline/osm-import.js";
 import { routingRightsOf } from "./pipeline/publish.js";
 import {
   readSourceOperationalStatus,
@@ -56,7 +70,9 @@ import {
   type TravelTimeCoverage,
   travelTimeRowsSql,
 } from "./pipeline/travel-time-speed.js";
-import { runner } from "./query-runner.js";
+import { AnswerTooLarge, ReadAllowance, runner } from "./query-runner.js";
+import { type PendingPurge, pendingPurges } from "./raw/purge.js";
+import { RoutingProfiles, type SegmentProfileGroup } from "./routing-profiles.js";
 
 type Sql = postgres.Sql;
 
@@ -103,19 +119,39 @@ function routingRights(rights: RoutingRights | null | undefined): RoutingRights 
   return { ...rights, reviewed_at: fullIso(rights.reviewed_at) };
 }
 
+const STRICTNESS = { no: 0, unknown: 1, yes: 2 } as const;
+
+/** Rights less what the source's policy no longer grants. */
+function withinPolicy(rights: RoutingRights | null, policy: StandingPolicy | undefined) {
+  if (rights === null || policy === undefined) return rights;
+  const { permissions, duties } = policy;
+  const least = (a: GrantState, b: GrantState) => (STRICTNESS[a] <= STRICTNESS[b] ? a : b);
+  return {
+    ...rights,
+    source_redistribution: least(rights.source_redistribution, permissions.redistribute),
+    derived_redistribution: least(rights.derived_redistribution, permissions.derive),
+    commercial_use: least(rights.commercial_use, permissions.commercial),
+    retention: least(rights.retention, permissions.retain),
+    attribution_required:
+      duties.attributionRequired === true ? ("yes" as const) : rights.attribution_required,
+  };
+}
+
 /**
  * Segment condition rows as `scope` may route on them, with their catalogue
- * routing source, licence link, attribution and rights. The public scope
- * drops a restricted source's rows (restricted in `storedRestricted`, read
- * from `conditions.source`, or a feed the catalogue schedules, keeps
- * disabled or only discovered), an unscheduled catalogue child's, and rows
- * whose licence is not public; the operator scope keeps every row.
+ * routing source, licence link, attribution and rights, those within the
+ * policy each source has now (`standings`, read from `conditions.source`). Binding
+ * an effect to road segments makes a product of it, so either scope drops the
+ * rows of a source that policy does not let be worked into what the scope reads.
+ * The public scope also drops those a feed's own definition withholds (one the
+ * catalogue schedules, keeps disabled or only discovered), an unscheduled
+ * catalogue child's, and rows whose licence is not public.
  */
 function hydrateSegmentRows(
   rows: SegmentConditionRow[],
   catalog: Catalog,
   scope: Scope,
-  storedRestricted: ReadonlySet<string>,
+  standings: ReadonlyMap<string, SourceStanding>,
 ): SegmentConditionRow[] {
   const feedById = new Map(catalog.feeds.map((feed) => [feed.id, feed] as const));
   // A discovered catalogue child is explicitly outside the scheduled selection.
@@ -124,19 +160,23 @@ function hydrateSegmentRows(
   const unscheduledSourceIds = new Set(
     catalog.discovered.filter((feed) => !feedById.has(feed.id)).map((feed) => feed.id),
   );
-  const restrictedSourceIds = new Set([
-    ...storedRestricted,
-    ...[...catalog.feeds, ...catalog.discovered, ...catalog.disabled]
-      .filter((feed) => feed.restricted)
+  const exit = derivedExit(scope);
+  const withheldSourceIds = new Set(
+    [...standings].filter(([, { withheld }]) => withheld.includes(exit)).map(([id]) => id),
+  );
+  const undeclaredSourceIds = new Set(
+    [...catalog.feeds, ...catalog.discovered, ...catalog.disabled]
+      .filter((feed) => feedWithheld(feed).includes(exit))
       .map((feed) => feed.id),
-  ]);
+  );
   return rows
     .filter((row) => {
+      if (withheldSourceIds.has(row.source_id)) return false;
       if (scope === "operator") return true;
       const license = row.provenance_attribution?.license;
       return (
         !unscheduledSourceIds.has(row.source_id) &&
-        !restrictedSourceIds.has(row.source_id) &&
+        !undeclaredSourceIds.has(row.source_id) &&
         isPublicLicense(license) &&
         isPublicLicense(feedById.get(row.source_id)?.license ?? license)
       );
@@ -152,42 +192,30 @@ function hydrateSegmentRows(
         license_url: feed?.licenseUrl ?? attribution?.licenseUrl ?? attribution?.url ?? null,
         attribution:
           attribution?.provider ?? (feed ? resolveAttribution(feed.attribution, new Date()) : null),
-        rights: routingRights(feed ? routingRightsOf(feed) : attribution?.rights),
+        rights: withinPolicy(
+          routingRights(feed ? routingRightsOf(feed) : attribution?.rights),
+          standings.get(row.source_id)?.policy,
+        ),
       };
     });
 }
 
-/**
- * The source ids of `rows` that `conditions.source` marks restricted, in one
- * query; none for the operator, who routes on every row.
- */
-async function storedRestrictedOf(
-  sql: Sql,
-  rows: readonly SegmentConditionRow[],
-  scope: Scope,
-): Promise<Set<string>> {
+/** How every source `rows` name stands now, in one query. */
+function standingsOf(sql: Sql, rows: readonly SegmentConditionRow[]) {
   const ids = [...new Set(rows.map((r) => r.source_id))];
-  if (scope === "operator" || ids.length === 0) return new Set();
-  const found = await sql<{ id: string }[]>`
-    SELECT id FROM conditions.source WHERE id = ANY(${ids}::text[]) AND restricted`;
-  return new Set(found.map((r) => r.id));
+  return ids.length === 0 ? new Map<string, SourceStanding>() : readSourceStandings(sql, ids);
 }
 
-/** Weekly buckets on the same stretch with identical rights and contributors. */
-type SegmentProfileGroup = {
-  fromFraction: number;
-  toFraction: number;
-  geometry: [number, number][] | null;
-  segmentId: string;
-  wayId: string | number;
-  dir: string;
-  freeFlowKph: number | null;
-  hours: Record<string, number>;
-  nativeSources: string[];
-  contributors: Contributor[];
-  lineageComplete: boolean;
-  permissionLicenses: string[] | null;
-};
+/** The instants a list of conditions states for having been asked for now; an `at` of the request is none. */
+const madeAt = (list: SegmentConditionsJson, evaluatedAt: Date, at: string | undefined) => [
+  list.generated_at,
+  evaluatedAt.toISOString(),
+  ...(at ? [] : [list.at]),
+];
+
+/** An answer without rows has no licence, which is not one that nobody knows. */
+const listed = (licenses: ReadonlySet<string>): string =>
+  licenses.size > 0 ? [...licenses].sort().join(", ") : "none";
 
 /** Header selectors come from served captured inputs, never source catalogue labels. */
 function capturedPermissionHeader(
@@ -201,79 +229,51 @@ function capturedPermissionHeader(
       for (const license of input)
         licenses.add(/^[\x20-\x7e]+$/.test(license) ? license : "unknown");
   }
-  return licenses.size ? [...licenses].sort().join(", ") : "unknown";
+  return listed(licenses);
 }
-
-/** The largest speed feed a router accepts (OpenMapX's reader). */
-const SPEED_CSV_MAX_BYTES = 32 * 1024 * 1024;
 
 type RoutingSpeedRow = SegmentSpeedCsvRow & {
   permissionLicenses: string[] | null;
-  /** Derived from a travel time rather than measured. */
   derived?: boolean;
 };
 
-/**
- * The speed feed of `rows` and those of them it carries: measured speeds
- * first, as they were, then the ones derived from travel times. A router
- * refuses a feed above `maxBytes` whole, and the station column gives way
- * before that. Derived speeds that do not fit are left out first, so they
- * cost the measured ones neither.
- */
-export function routingSpeedCsv(
-  rows: RoutingSpeedRow[],
-  includeSites: boolean,
-  maxBytes = SPEED_CSV_MAX_BYTES,
-): { csv: string; served: RoutingSpeedRow[] } {
-  const render = (served: RoutingSpeedRow[], siteLimit: number) => ({
-    csv: flowToSegmentSpeedCsv(served, includeSites ? siteLimit : undefined),
-    served,
-  });
-  const derived = rows.filter((r) => r.derived);
-  if (derived.length === 0) return render(rows, maxBytes);
-  const measured = rows.filter((r) => !r.derived);
-  const all = render([...measured, ...derived], Number.POSITIVE_INFINITY);
-  return Buffer.byteLength(all.csv) > maxBytes ? render(measured, maxBytes) : all;
-}
-
-const DEADLINE_FIELDS = ["fresh_until", "expires_at", "valid_to", "next_transition_at"] as const;
-type Deadlines = Pick<RoadConditionRoutingEvidence, (typeof DEADLINE_FIELDS)[number]>;
-
-export function valhallaMaxAge(
-  conditions: readonly { routing_evidence: Deadlines }[],
-  evaluatedAt: Date,
-): number {
-  // Dense responses can exceed the argument limit of Math.min(...deadlines).
-  let earliest = Infinity;
-  for (const { routing_evidence: evidence } of conditions) {
-    for (const field of DEADLINE_FIELDS) {
-      const value = evidence[field];
-      if (value == null) continue;
-      const deadline = Date.parse(value);
-      if (Number.isFinite(deadline)) earliest = Math.min(earliest, deadline);
+/** Read bounded batches and send only after the entire scoped document fits.
+ * Exiting the loop early closes the cursor, including on an operator request. */
+async function sendRoutingDocument<T extends { permissionLicenses: string[] | null }>(
+  sql: Sql,
+  scope: Scope,
+  reply: FastifyReply,
+  query: string,
+  document: { add(row: T): void; finish(): string },
+  contentType: string,
+  privateFeed = false,
+  params: string[] = [],
+) {
+  const allowance = scope === "operator" ? undefined : new ReadAllowance(readBytes());
+  const licenses = new Set<string>();
+  let body: string;
+  try {
+    for await (const batch of sql.unsafe<T[]>(query, params).cursor(128)) {
+      for (const row of batch) {
+        if (allowance && !allowance.take(row)) throw new AnswerTooLarge();
+        document.add(row);
+        if (!row.permissionLicenses?.length) licenses.add("unknown");
+        else for (const license of row.permissionLicenses) licenses.add(license);
+      }
     }
+    body = document.finish();
+  } catch (error) {
+    if (!(error instanceof RoutingExportLimit)) throw error;
+    reply.header("Cache-Control", "private, no-store");
+    return reply.code(503).send({ error: error.message });
   }
-  if (earliest === Infinity) return 0;
-  return Math.max(0, Math.min(90, Math.floor((earliest - evaluatedAt.getTime()) / 1000)));
-}
-
-/** First/last local hour (inclusive) of Valhalla's `constrained` window --
- * `constrained` applies strictly 07:00-19:00 local, `freeflow` at night. */
-const DAYTIME_START_HOUR = 7;
-const DAYTIME_END_HOUR = 19;
-
-/** Median of a non-empty numeric array (average of the two middle values on
- * an even-length input). Caller guarantees non-empty. */
-function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  const upper = sorted[mid];
-  if (upper === undefined) return Number.NaN;
-  if (sorted.length % 2 === 0) {
-    const lower = sorted[mid - 1];
-    return lower === undefined ? upper : (lower + upper) / 2;
-  }
-  return upper;
+  if (privateFeed) reply.header("Cache-Control", "private, no-store");
+  else mustRevalidate(reply);
+  reply.header(
+    "X-Data-License",
+    capturedPermissionHeader(licenses.size ? [[...licenses]] : [], licenses.size > 0),
+  );
+  return reply.type(contentType).send(body);
 }
 
 /** One row of the `GET /feeds/status` listing: feed metadata + its run status. */
@@ -282,7 +282,8 @@ type FeedStatusRow = {
   name: string;
   domain: string;
   hasCredentials: boolean;
-  missingEnv: string[];
+  /** By name, as `mobilithek.cert`; never a value. */
+  missingCredentials: string[];
   selectionState: "approved" | "discovered" | "configured";
   parentSourceId?: string;
   cadenceSec: number;
@@ -291,6 +292,8 @@ type FeedStatusRow = {
   /** Set on a feed the catalogue keeps but never polls, with the catalogue's reason. */
   state?: "disabled";
   disabledReason?: string;
+  /** Each endpoint of it by itself; absent before its first poll. */
+  endpoints?: EndpointStatus[];
   /** Binding outcomes of this feed's events; absent while it has no bindings. */
   binding?: BindingMetrics;
   speedCoverage?: SpeedCoverage;
@@ -299,38 +302,116 @@ type FeedStatusRow = {
   /** How the feed stands with this instance's selection; its publisher is only contacted while `approved`. */
   acquisition?: FeedState;
   /**
-   * The feeds process polls it. `hasCredentials` and `missingEnv` are what
+   * The heavy process polls it. `hasCredentials` and `missingCredentials` are what
    * the primary sees; `credentials` what the worker last recorded, `unknown`
    * until it recorded anything.
    */
   worker?: { credentials: "present" | "missing" | "unknown"; running?: boolean };
-  /** Operator scope: what is reviewed, the entry that approves it, and what changed since the last approval. */
-  review?: { required?: string; description?: ReviewDescription; changes?: ReviewChange[] };
+  /** Operator scope: what is reviewed, the review that approves it, and what changed since the last one. */
+  review?: {
+    required?: string;
+    held?: HeldUse;
+    description?: ReviewDescription;
+    changes?: ReviewChange[];
+  };
 } & FeedRunStatus;
 
-/** Operator scope: the instance's selection as configured, and the value that approves what can be. */
+/** Operator scope: the instance's selection, and what of it does not work yet. */
 interface SelectionStatus {
   requested: string[];
-  /** Each selected feed with the review it needs now, ready to configure once read. */
-  required: string;
+  /** The selected feeds that wait for a review, each with the one it needs. */
+  waiting?: { id: string; review: string }[];
+  /** Selected feeds of which a use is held back from what is retained. */
+  held?: ({ id: string } & HeldUse)[];
+  /** Approved feeds that stand still. */
+  blocked?: { id: string; why: FeedBlock }[];
   workerFeeds: string[];
   /** Selected ids that no review can approve, with why. */
   unavailable: { id: string; state: FeedState }[];
 }
 
-function selectionStatus(plan: AcquisitionPlan): SelectionStatus {
+/** What the database says of the instance's decisions and processes at a request. */
+interface AcquisitionNow {
+  revision: number;
+  /** Current epochs invalidate even an unspent review after an emergency denial. */
+  approvals: AcquisitionPlan["approvals"];
+  roles: readonly ProcessHolder[];
+  purges: readonly PendingPurge[];
+}
+
+async function acquisitionNow(sql: Sql): Promise<AcquisitionNow> {
+  const [{ revision }, approvals, roles, purges] = await Promise.all([
+    readInstanceRevision(sql),
+    readApprovals(sql),
+    readProcessHolders(sql),
+    pendingPurges(sql),
+  ]);
+  return { revision, approvals, roles: [...roles.values()], purges };
+}
+
+/** Operator scope: how far each process has followed the instance, and what is still owed. */
+interface InstanceStatus {
+  /** The revision last committed. */
+  revision: number;
+  /** Each role that ever ran: whether a process holds it, and the revision that one acts on. */
+  roles: {
+    role: IngestRole;
+    running: boolean;
+    adoptedRevision: number;
+    /** The importer release it runs, by its manifest's digest. */
+    release?: string;
+    /** The feeds it is to poll and cannot, with why. */
+    problems?: RoleReport["problems"];
+    /** Why it polls none at all. */
+    halted?: string;
+  }[];
+  /** Raw files that may be kept no longer, by the volume that may still hold them. */
+  rawPurges?: { feed: string; role: IngestRole; since: string }[];
+}
+
+function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceStatus {
+  return {
+    revision,
+    roles: roles.map(({ role, live, adoptedRevision, release, report }) => ({
+      role,
+      running: live,
+      adoptedRevision,
+      ...(release === null ? {} : { release }),
+      ...report,
+    })),
+    ...(purges.length > 0
+      ? {
+          rawPurges: purges.map(({ sourceId, role, requestedAt }) => ({
+            feed: sourceId,
+            role,
+            since: requestedAt.toISOString(),
+          })),
+        }
+      : {}),
+  };
+}
+
+function selectionStatus(plan: AcquisitionPlan, current: (id: string) => boolean): SelectionStatus {
   const requested = [...plan.decisions.values()].filter((d) => d.requested);
+  const held = requested.flatMap(({ id, held }) => (held ? [{ id, ...held }] : []));
+  const waiting = requested.flatMap(({ id, state, required }) =>
+    state === "review_required" && required && current(id) ? [{ id, review: required }] : [],
+  );
+  const blocked = [...plan.blocked].map(([id, why]) => ({ id, why }));
   return {
     requested: requested.map((d) => d.id),
-    required: requested.flatMap((d) => d.required ?? []).join(","),
+    ...(waiting.length > 0 ? { waiting } : {}),
+    ...(held.length > 0 ? { held } : {}),
+    ...(blocked.length > 0 ? { blocked } : {}),
     workerFeeds: requested.filter((d) => d.delegated).map((d) => d.id),
     unavailable: requested
-      .filter((d) => d.required === undefined)
+      .filter((d) => d.required === undefined && d.held === undefined)
       .map(({ id, state }) => ({ id, state })),
   };
 }
 
-function legacyStatus(status: SourceOperationalStatus): FeedRunStatus {
+/** What the database knows of a feed's last runs, in the fields its memory reports them in. */
+function runStatusOf(status: SourceOperationalStatus): FeedRunStatus {
   return {
     ...(status.lastAttemptAt ? { lastRunAt: status.lastAttemptAt } : {}),
     ...(status.lastNetworkSuccessAt ? { lastSuccessAt: status.lastNetworkSuccessAt } : {}),
@@ -360,9 +441,9 @@ export function registerFeedStatusRoute(
   travelTimes?: () => Promise<Map<string, TravelTimeCoverage>>,
   acquisition?: {
     plan: AcquisitionPlan;
-    /** Which of the given feeds a running process holds. */
-    claimed: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+    now: () => Promise<AcquisitionNow>;
   },
+  endpointStatus?: () => Promise<Map<string, EndpointStatus[]>>,
 ): void {
   // The service validated it at boot, before any route was registered.
   const instanceId = resolveInstanceId();
@@ -390,6 +471,12 @@ export function registerFeedStatusRoute(
     } catch (err) {
       app.log.error({ err }, "binding metrics unavailable for /feeds/status");
     }
+    let endpoints: Map<string, EndpointStatus[]> | undefined;
+    try {
+      endpoints = await endpointStatus?.();
+    } catch (err) {
+      app.log.error({ err }, "the account of the endpoints is unavailable for /feeds/status");
+    }
     let speeds: Map<string, SpeedCoverage> | undefined;
     if (coverage && scopeOf(req) === "operator") {
       try {
@@ -407,14 +494,18 @@ export function registerFeedStatusRoute(
       }
     }
     const operator = scopeOf(req) === "operator";
-    let running: ReadonlySet<string> | undefined;
-    if (acquisition && operator && acquisition.plan.delegated.length > 0) {
+    let since: AcquisitionNow | undefined;
+    if (acquisition) {
       try {
-        running = await acquisition.claimed(acquisition.plan.delegated.map((feed) => feed.id));
+        since = await acquisition.now();
       } catch (err) {
-        app.log.error({ err }, "feed claims unavailable for /feeds/status");
+        app.log.error({ err }, "approvals and roles unavailable for /feeds/status");
       }
     }
+    const heavy = since?.roles.find(({ role }) => role === "heavy");
+    const current = (id: string) =>
+      since !== undefined &&
+      (since.approvals.get(id)?.epoch ?? 0) === (acquisition?.plan.approvals.get(id)?.epoch ?? 0);
     // A review is long and this answer is polled: the selected feeds' and the ones asked for.
     const named = (req.query as { review?: unknown }).review;
     const asked = new Set(typeof named === "string" ? named.split(",").map((s) => s.trim()) : []);
@@ -422,9 +513,15 @@ export function registerFeedStatusRoute(
       const decision = acquisition?.plan.decisions.get(id);
       if (!decision) return {};
       const outcome = durable.get(id)?.lastOutcome;
-      const { required, description, changes } = decision;
+      const { required, held, description, changes } = decision;
+      // An operator can have withdrawn it since this process started.
+      const withdrawn =
+        decision.state === "approved" &&
+        since !== undefined &&
+        since.approvals.get(id)?.review == null;
+      const state = withdrawn ? "review_required" : decision.state;
       return {
-        acquisition: decision.state,
+        acquisition: state,
         ...(decision.delegated
           ? {
               worker: {
@@ -434,20 +531,30 @@ export function registerFeedStatusRoute(
                     : outcome === "missing_configuration"
                       ? "missing"
                       : "present",
-                ...(running && decision.state === "approved" ? { running: running.has(id) } : {}),
+                ...(operator && since && state === "approved"
+                  ? { running: heavy?.live === true }
+                  : {}),
               },
             }
           : {}),
         ...(operator && description && (decision.requested || asked.has(id))
           ? {
               review: {
-                ...(required ? { required } : {}),
+                ...(required && current(id) ? { required } : {}),
+                ...(held ? { held } : {}),
                 description,
                 ...(changes ? { changes } : {}),
               },
             }
           : {}),
       };
+    };
+    /** A feed that stands still is not asked, though its interval would allow it. */
+    const endpointsOf = (id: string): Pick<FeedStatusRow, "endpoints"> => {
+      const own = endpoints?.get(id);
+      const { acquisition: state = "approved" } = standing(id);
+      if (!own || state === "approved") return own ? { endpoints: own } : {};
+      return { endpoints: own.map(({ nextRequestAt: _, ...endpoint }) => endpoint) };
     };
     const metadata = (feed: CatalogFeed) => ({
       id: feed.id,
@@ -458,11 +565,11 @@ export function registerFeedStatusRoute(
       rights: feed.rights,
     });
     const configured = (feed: CatalogFeed): FeedStatusRow => {
-      const missingEnv = missingCredentials(feed);
+      const gap = acquisition?.plan.unprovided.get(feed.id);
       return {
         ...metadata(feed),
-        hasCredentials: missingEnv.length === 0,
-        missingEnv,
+        hasCredentials: gap === undefined,
+        missingCredentials: gap?.names ?? [],
         selectionState: feed.selectionState ?? "configured",
       };
     };
@@ -472,12 +579,18 @@ export function registerFeedStatusRoute(
       const persisted = durable.get(feed.id);
       const speedCoverage = speeds?.get(feed.id);
       const travelTimeCoverage = times?.get(feed.id);
+      const { lastError, heldReason, ...run }: FeedRunStatus = persisted
+        ? { ...runStatusOf(persisted), ...persisted }
+        : (statusStore.get(feed.id) ?? {});
       feeds.push({
         ...configured(feed),
         parentSourceId: feed.parentSourceId,
-        ...(persisted
-          ? { ...legacyStatus(persisted), ...persisted }
-          : (statusStore.get(feed.id) ?? {})),
+        ...run,
+        // It tells what a name resolved to and what answered there, and a publisher chose that
+        // name with a link or a redirect. The public has `lastOutcome` and `lastErrorAt`.
+        ...(operator && lastError !== undefined ? { lastError } : {}),
+        ...(operator && heldReason !== undefined ? { heldReason } : {}),
+        ...endpointsOf(feed.id),
         ...(binding ? { binding } : {}),
         ...(speedCoverage ? { speedCoverage } : {}),
         ...(travelTimeCoverage ? { travelTimeCoverage } : {}),
@@ -488,7 +601,7 @@ export function registerFeedStatusRoute(
       feeds.push({
         ...metadata(feed),
         hasCredentials: false,
-        missingEnv: [],
+        missingCredentials: [],
         selectionState: "discovered",
         parentSourceId: feed.parentSourceId,
         ...standing(feed.id),
@@ -507,11 +620,15 @@ export function registerFeedStatusRoute(
       instanceId,
       collectedAt,
       graph,
-      ...(acquisition && operator ? { selection: selectionStatus(acquisition.plan) } : {}),
+      ...(acquisition && operator ? { selection: selectionStatus(acquisition.plan, current) } : {}),
+      ...(since && operator ? { instance: instanceStatus(since) } : {}),
       feeds,
     };
   });
 }
+
+/** The stretches one answer of `/segments.geojson` holds at most. */
+const MAX_SEGMENTS = 20_000;
 
 /**
  * The segment-spine endpoints: routing outputs over bound situation effects
@@ -522,26 +639,25 @@ export function registerFeedStatusRoute(
  * Records themselves leave through the record API (`api/routes.ts`). Every
  * route here reads in the request's scope.
  *
- * The routing outputs drop, in the public scope, a restricted source's rows
- * and rows whose licence is not public (`hydrateSegmentRows`).
+ * The routing outputs drop a withheld source's rows and, in the public scope,
+ * rows whose licence is not public (`hydrateSegmentRows`).
  *
  * The speed surface (`/segments.geojson`, `/segments/speed.csv`) serves
  * `segment_speed`, a fused product: for a segment with a single contributing
- * source it is effectively that source's own reading. In the public scope a
- * speed any restricted source contributed to (`segment_speed.contributing`,
- * which a propagated estimate inherits from its measurement) is withheld:
+ * source it is effectively that source's own reading. A speed to which a source
+ * contributed that is withheld from the scope's derived products
+ * (`segment_speed.contributing`, which a propagated estimate inherits from its
+ * measurement) is left out:
  * `/segments.geojson` keeps the segment's geometry without speed properties,
- * `/segments/speed.csv` omits the row. A share-alike source is restricted, so
- * captured own/upstream permission IDs must also pass the current reviewed policy.
- * Missing permission evidence fails closed. The operator scope serves every speed.
+ * `/segments/speed.csv` omits the row. In the public scope captured own/upstream permission IDs must also pass the current reviewed policy.
+ * Missing permission evidence fails closed.
  * With `TRAVEL_TIME_ROUTING` the CSV, and only it, also carries speeds derived
  * from travel times, under the same scope rules.
  *
  * `/segments/profiles.json` serves the weekly profiles, each bucket recording
- * the sources it was built from (`segment_profile.contributing`). The public
- * scope omits a segment whose profile any restricted source contributed to, or
- * whose provenance is unrecorded;
- * the operator scope serves every profile.
+ * the sources it was built from (`segment_profile.contributing`). A
+ * segment whose profile a withheld source contributed to is left out, and in
+ * the public scope one whose provenance is unrecorded.
  */
 export function registerPublishRoutes(
   app: FastifyInstance,
@@ -550,7 +666,12 @@ export function registerPublishRoutes(
   catalog: Catalog,
   plan?: AcquisitionPlan,
 ): void {
-  const db = runner(sql);
+  // The public's answers are held to a size like any other; the operator's own servers read
+  // whole networks here, whose size is not a publisher's to choose.
+  const limited = runner(sql, () => new ReadAllowance(readBytes()));
+  const unlimited = runner(sql);
+  const dbOf = (req: FastifyRequest) => (scopeOf(req) === "operator" ? unlimited : limited);
+  registerRevalidation(app);
 
   app.get("/valhalla/exclusions.json", async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
@@ -560,14 +681,14 @@ export function registerPublishRoutes(
     if (Number.isNaN(at.getTime())) {
       return reply.status(400).send({ error: "at must be an ISO 8601 timestamp" });
     }
-    const raw = await readSegmentConditionRows(db, {
+    const raw = await readSegmentConditionRows(dbOf(req), {
       at,
       bbox,
       resolverVersion: RESOLVER_VERSION,
     });
     const evaluatedAt = new Date();
     const scope = scopeOf(req);
-    const rows = hydrateSegmentRows(raw, catalog, scope, await storedRestrictedOf(sql, raw, scope));
+    const rows = hydrateSegmentRows(raw, catalog, scope, await standingsOf(sql, raw));
     const projected = segmentConditionsToJson(rows, at, {
       resolverVersion: RESOLVER_VERSION,
       evaluatedAt,
@@ -577,10 +698,9 @@ export function registerPublishRoutes(
       evaluatedAt,
     });
     reply.header("Content-Type", "application/json");
-    const maxAge = valhallaMaxAge(projected.conditions, evaluatedAt);
-    reply.header("Cache-Control", `public, max-age=${maxAge}`);
+    mustRevalidate(reply, madeAt(projected, evaluatedAt, q.at));
     const licenses = new Set(projected.conditions.map((c) => c.routing_evidence.source_license));
-    reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
+    reply.header("X-Data-License", listed(licenses));
     return reply.send({ ...exclusions, routing_evidence: projected });
   });
 
@@ -592,15 +712,11 @@ export function registerPublishRoutes(
     // postgres-js returns `timestamptz` as a JS `Date`, not a string (same as
     // the observations readers) -- coerce to ISO before handing rows to
     // segmentsToGeoJSON, which expects SegmentSpeedRow.observedAt as a string.
-    const rawRows = await db.execute<
-      Array<
-        Omit<SegmentSpeedRow, "observedAt"> & {
-          observedAt?: string | Date | null;
-          permissionLicenses: string[] | null;
-        }
-      >
-    >(
-      `SELECT s.segment_id AS "segmentId", s.dir, s.highway, s.ref,
+    // Measured stretches first: a box that holds more than the limit then lacks
+    // segments with nothing to say, not the jam on one of them.
+    const segments = (
+      measured: boolean,
+    ) => `(SELECT s.segment_id AS "segmentId", s.dir, s.highway, s.ref,
               ST_AsGeoJSON(measurement.geom) AS geojson,
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               sp.speed_ratio AS "speedRatio", sp.los, sp.confidence,
@@ -611,22 +727,36 @@ export function registerPublishRoutes(
               COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL)) AS "fieldLineageComplete"
        FROM conditions.road_segment s
        LEFT JOIN conditions.segment_speed sp
-         ON sp.segment_id = s.segment_id AND ${speedScopeClause(scopeOf(req))}
+         ON sp.segment_id = s.segment_id AND sp.expires_at > statement_timestamp() AND (SELECT conditions.segment_speeds_current())
+         AND ${speedScopeClause(scopeOf(req))}
        CROSS JOIN LATERAL (
          SELECT CASE WHEN sp.segment_id IS NULL THEN s.geom
            ELSE ST_LineSubstring(s.geom, sp.from_fraction, sp.to_fraction) END AS geom
        ) measurement
        WHERE s.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
          AND measurement.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
-       LIMIT 20000`,
-      [west, south, east, north],
-    );
+         AND sp.segment_id IS ${measured ? "NOT " : ""}NULL
+       LIMIT ${MAX_SEGMENTS + 1})`;
+    const found = await dbOf(req).execute<
+      Array<
+        Omit<SegmentSpeedRow, "observedAt"> & {
+          observedAt?: string | Date | null;
+          permissionLicenses: string[] | null;
+        }
+      >
+    >(`${segments(true)} UNION ALL ${segments(false)} LIMIT ${MAX_SEGMENTS + 1}`, [
+      west,
+      south,
+      east,
+      north,
+    ]);
+    const rawRows = found.slice(0, MAX_SEGMENTS);
     const rows: SegmentSpeedRow[] = rawRows.map((row) => ({
       ...row,
       observedAt: row.observedAt instanceof Date ? row.observedAt.toISOString() : row.observedAt,
     }));
     reply.header("Content-Type", "application/geo+json");
-    reply.header("Cache-Control", "public, max-age=60");
+    mustRevalidate(reply);
     reply.header(
       "X-Data-License",
       capturedPermissionHeader(
@@ -636,11 +766,14 @@ export function registerPublishRoutes(
         rawRows.length > 0,
       ),
     );
-    return reply.send(segmentsToGeoJSON(rows));
+    return reply.send({
+      ...segmentsToGeoJSON(rows),
+      ...(found.length > rawRows.length ? { truncated: true } : {}),
+    });
   });
 
   app.get("/segments/speed-ways.csv", async (req, reply) => {
-    const rows = await db.execute<{ wayId: string; permissionLicenses: string[] | null }[]>(
+    const rows = await dbOf(req).execute<{ wayId: string; permissionLicenses: string[] | null }[]>(
       speedWaysSql(scopeOf(req), travelTimeRoutingFromEnv()),
     );
     reply.header("Cache-Control", "private, no-store");
@@ -667,13 +800,17 @@ export function registerPublishRoutes(
     const includeSites = coverage === "1";
     const scope = scopeOf(req);
     const travelTimes = travelTimeRoutingFromEnv();
-    const rows = await db.execute<RoutingSpeedRow[]>(
+    return sendRoutingDocument<RoutingSpeedRow>(
+      sql,
+      scope,
+      reply,
       `SELECT ${travelTimes ? "false AS derived," : ""} rs.way_id AS "wayId", rs.dir, sp.current_kph AS "currentKph",
               sp.free_flow_kph AS "freeFlowKph", sp.los,sp.permission_licenses AS "permissionLicenses",
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               ${
                 includeSites
-                  ? `sp.speed_sites::text[] AS "speedSites", sp.updated_at AS "refreshedAt", NULL::timestamptz AS "validUntil",
+                  ? `sp.speed_sites::text[] AS "speedSites", p.published_at AS "refreshedAt",
+                 LEAST(sp.expires_at, p.published_at + interval '15 minutes') AS "validUntil",
                  sp.native_field_sources #>> '{speed,0}' AS "speedSource",`
                   : ""
               }
@@ -682,25 +819,15 @@ export function registerPublishRoutes(
               END AS shape
        FROM conditions.segment_speed sp
        JOIN conditions.road_segment rs USING (segment_id)
+       CROSS JOIN conditions.segment_speed_publication p
        WHERE sp.current_kph IS NOT NULL AND NOT sp.is_estimated
-         AND sp.from_fraction < sp.to_fraction
+         AND sp.from_fraction < sp.to_fraction AND sp.expires_at > statement_timestamp() AND (SELECT conditions.segment_speeds_current())
          AND ${speedScopeClause(scope)}
        ${travelTimes ? `UNION ALL ${travelTimeRowsSql(scope, includeSites)}` : ""}`,
+      new SegmentSpeedCsv(includeSites ? "deadlines" : "plain"),
+      "text/csv",
+      travelTimes,
     );
-    const { csv, served } = routingSpeedCsv(rows, includeSites);
-    if (served.length < rows.length)
-      app.log.warn("speed feed too large for a router: travel times left out");
-    reply.header("Content-Type", "text/csv");
-    // A cached response could outlive a travel time or its withdrawal.
-    reply.header("Cache-Control", travelTimes ? "private, no-store" : "public, max-age=60");
-    reply.header(
-      "X-Data-License",
-      capturedPermissionHeader(
-        served.map((r) => r.permissionLicenses),
-        served.length > 0,
-      ),
-    );
-    return reply.send(csv);
   });
 
   // Weekly speed-profile export for the OpenMapX predicted-traffic baker,
@@ -715,24 +842,36 @@ export function registerPublishRoutes(
   // re-deriving a different week start on that side would silently shift
   // every region's rush hour.
   //
-  // In the public scope a stretch is omitted whole when any of its buckets was
-  // built from a restricted source, or from no recorded source: `constrained_kph`
+  // A stretch is omitted whole when any of its buckets was built from a
+  // withheld source, or for the public from no recorded source: `constrained_kph`
   // blends the daytime buckets, so a partial profile would still carry that
   // source's history.
   app.get("/segments/profiles.json", async (req, reply) => {
     const { coverage } = req.query as { coverage?: string };
     if (coverage !== undefined && coverage !== "1")
       return reply.code(400).send({ error: "coverage must be 1" });
+    const scope = scopeOf(req);
+    const allowed = noneOfWithheld("c.contributing", derivedExit(scope));
     // The same acquisition often supplies an entire week. Group identical
     // evidence first so each receipt set is checked once per stretch, while a
     // single withheld bucket still disqualifies the whole public profile.
-    const rows = await db.execute<SegmentProfileGroup[]>(
+    const [osm] = await sql<
+      { credits: Contributor[] }[]
+    >`SELECT conditions.flow_osm_credit() AS credits`;
+    return sendRoutingDocument<SegmentProfileGroup>(
+      sql,
+      scope,
+      reply,
       `WITH buckets AS (
          SELECT segment_id, from_fraction, to_fraction, contributing, permission_licenses,
                 contributor_receipt_ids, lineage_complete,
                 jsonb_object_agg(dow * 24 + tod_hour, speed_kph) AS hours
          FROM conditions.segment_profile
-         ${coverage === "1" ? "" : "WHERE from_fraction=0 AND to_fraction=1"}
+         WHERE EXISTS (SELECT FROM conditions.road_graph_state
+           WHERE singleton AND status='ready' AND profile_generation=generation
+             AND regions <> '[]'::jsonb AND regions=$1::text::jsonb)
+           AND NOT (SELECT conditions.instance_is_held())
+         ${coverage === "1" ? "" : "AND from_fraction=0 AND to_fraction=1"}
          GROUP BY segment_id, from_fraction, to_fraction, contributing, permission_licenses,
                   contributor_receipt_ids, lineage_complete
        ), checked AS MATERIALIZED (
@@ -742,12 +881,11 @@ export function registerPublishRoutes(
        ), profiles AS (
          SELECT c.*, row_number() OVER stretch AS part,
                 ${
-                  scopeOf(req) === "operator"
-                    ? "true"
+                  scope === "operator"
+                    ? `bool_and(${allowed}) OVER stretch`
                     : `bool_and(verified AND cardinality(contributing)>0
                   AND conditions.flow_public_licenses(permission_licenses)
-                  AND NOT EXISTS (SELECT FROM conditions.source s
-                    WHERE s.restricted AND s.id=ANY(c.contributing))) OVER stretch`
+                  AND ${allowed}) OVER stretch`
                 } AS allowed
          FROM checked c
          WINDOW stretch AS (PARTITION BY segment_id, from_fraction, to_fraction)
@@ -764,106 +902,17 @@ export function registerPublishRoutes(
        FROM profiles p JOIN conditions.road_segment rs USING (segment_id)
        WHERE p.allowed ${coverage === "1" ? "AND rs.free_flow_kph > 0 AND rs.free_flow_kph < 'Infinity'::float8" : ""}
        ORDER BY p.segment_id, p.from_fraction, p.to_fraction, p.part`,
+      new RoutingProfiles(osm?.credits ?? []),
+      "application/json",
+      false,
+      [JSON.stringify(loadOsmRegions())],
     );
-
-    const byStretch = new Map<
-      string,
-      {
-        extent?: { from_fraction: number; to_fraction: number; geometry: [number, number][] };
-        wayId: string | number;
-        dir: string;
-        freeFlowKph: number | null;
-        hourly: (number | null)[];
-        nativeSources: Set<string>;
-        contributors: Map<string, Contributor>;
-        lineageComplete: boolean;
-      }
-    >();
-    for (const row of rows) {
-      const key = `${row.segmentId}:${row.fromFraction}:${row.toFraction}`;
-      let entry = byStretch.get(key);
-      if (!entry) {
-        const partial = row.fromFraction !== 0 || row.toFraction !== 1;
-        if (partial && !row.geometry) continue;
-        entry = {
-          ...(row.geometry
-            ? {
-                extent: {
-                  from_fraction: row.fromFraction,
-                  to_fraction: row.toFraction,
-                  geometry: row.geometry,
-                },
-              }
-            : {}),
-          wayId: row.wayId,
-          dir: row.dir,
-          freeFlowKph: row.freeFlowKph,
-          hourly: new Array<number | null>(168).fill(null),
-          nativeSources: new Set(),
-          contributors: new Map(),
-          lineageComplete: true,
-        };
-        byStretch.set(key, entry);
-      }
-      for (const [hour, speed] of Object.entries(row.hours)) entry.hourly[Number(hour)] = speed;
-      for (const source of row.nativeSources) entry.nativeSources.add(source);
-      for (const credit of row.contributors) entry.contributors.set(JSON.stringify(credit), credit);
-      entry.lineageComplete &&= row.lineageComplete;
-    }
-
-    const [osm] = await sql`SELECT conditions.flow_osm_credit() AS credits`;
-    const segments = [...byStretch.values()].map(
-      ({
-        wayId,
-        dir,
-        extent,
-        freeFlowKph,
-        hourly,
-        nativeSources,
-        contributors,
-        lineageComplete,
-      }) => {
-        // Median of the daytime (07:00-19:00 local, inclusive) buckets only;
-        // Valhalla treats an absent/0 constrained speed as "don't set" and
-        // warns on predicted-without-freeflow/constrained, so this always
-        // falls back to free_flow_kph rather than omitting the field.
-        const daytime = hourly.filter(
-          (v, i): v is number =>
-            v != null && i % 24 >= DAYTIME_START_HOUR && i % 24 <= DAYTIME_END_HOUR,
-        );
-        const constrainedKph = daytime.length > 0 ? median(daytime) : freeFlowKph;
-        for (const credit of osm?.credits ?? []) contributors.set(JSON.stringify(credit), credit);
-        return {
-          way_id: String(wayId),
-          dir,
-          ...extent,
-          free_flow_kph: freeFlowKph,
-          constrained_kph: constrainedKph,
-          hourly,
-          lineage_version: 1,
-          native_sources: [...nativeSources].sort(),
-          contributors: [...contributors.values()],
-          lineage_complete: lineageComplete,
-        };
-      },
-    );
-
-    reply.header("Content-Type", "application/json");
-    reply.header("Cache-Control", "public, max-age=3600");
-    reply.header(
-      "X-Data-License",
-      capturedPermissionHeader(
-        rows.map((r) => r.permissionLicenses),
-        rows.length > 0,
-      ),
-    );
-    return reply.send(segments);
   });
 
   // Routing feed of the BOUND effects in effect at `at` (default now), one row
   // per effect keyed by directed OSM way spans, for the OpenMapX live traffic
-  // writer. In the public scope a restricted source's rows and rows whose
-  // licence is not public are dropped; the operator scope routes on all. Only
+  // writer. A withheld source's rows are dropped, and in the public scope rows
+  // whose licence is not public. Only
   // `exact`/`likely` bindings are read; see `readSegmentConditionRows` for the
   // span geometry.
   app.get("/segments/conditions.json", async (req, reply) => {
@@ -877,31 +926,27 @@ export function registerPublishRoutes(
     }
     if (q.scheduled !== undefined && q.scheduled !== "1")
       return reply.code(400).send({ error: "scheduled must be 1" });
-    const rows = await readSegmentConditionRows(db, {
+    const rows = await readSegmentConditionRows(dbOf(req), {
       at,
       ...(bbox ? { bbox } : {}),
       resolverVersion: RESOLVER_VERSION,
     });
     const scope = scopeOf(req);
-    const served = hydrateSegmentRows(
-      rows,
-      catalog,
-      scope,
-      await storedRestrictedOf(sql, rows, scope),
-    );
+    const served = hydrateSegmentRows(rows, catalog, scope, await standingsOf(sql, rows));
+    const evaluatedAt = new Date();
     const projected = segmentConditionsToJson(served, at, {
       scheduled: q.scheduled === "1",
       resolverVersion: RESOLVER_VERSION,
-      evaluatedAt: new Date(),
+      evaluatedAt,
     });
     reply.header("Content-Type", "application/json");
-    reply.header("Cache-Control", "public, max-age=60");
+    mustRevalidate(reply, madeAt(projected, evaluatedAt, q.at));
     const licenses = new Set(
       [...projected.conditions, ...(projected.scheduled_closures ?? [])].map(
         (c) => c.routing_evidence.source_license,
       ),
     );
-    reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
+    reply.header("X-Data-License", listed(licenses));
     return reply.send(projected);
   });
 
@@ -914,6 +959,7 @@ export function registerPublishRoutes(
     () => readFeedGraphStatus(sql),
     () => readSpeedCoverage(sql),
     () => readTravelTimeCoverage(sql),
-    plan ? { plan, claimed: (ids) => claimedFeeds(sql, ids) } : undefined,
+    plan ? { plan, now: () => acquisitionNow(sql) } : undefined,
+    () => readEndpointStatus(sql, catalog.feeds),
   );
 }

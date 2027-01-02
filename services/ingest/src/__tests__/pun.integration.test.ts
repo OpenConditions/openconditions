@@ -8,8 +8,9 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testStorage } from "./helpers/storage.js";
 
 const capture = JSON.parse(
   readFileSync(
@@ -23,6 +24,7 @@ let db: TestDatabase;
 beforeAll(async () => {
   db = await createTestDatabase();
   await syncSources(db.sql, [feed]);
+  await db.sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
 }, 120000);
 afterAll(async () => {
   await db?.close();
@@ -42,6 +44,7 @@ async function poll(
   let manifests = 0;
   return runSource(feed, {
     sql: db.sql,
+    storage: await testStorage(db.sql),
     // Without the shards an earlier refused pass verified, which a retry would not request.
     ...(mode === "digest" || mode === "partial" ? { fetchState: createFetchState() } : {}),
     ...(signal ? { signal } : {}),
@@ -93,6 +96,9 @@ it("acquisition → real pipeline → PostGIS → public API; errors retain last
   expect(first.outcome).toBe("changed");
   expect(await live()).toHaveLength(18);
   const before = await live();
+  expect(
+    await db.sql`SELECT 1 FROM conditions.storage_qualification WHERE source_id=${feed.id} AND measured_at IS NOT NULL`,
+  ).toHaveLength(1);
   const corrupted: string[] = [];
   const digest = await poll(
     [capture, { ...capture, punti: capture.punti.slice(0, 1) }],
@@ -101,7 +107,9 @@ it("acquisition → real pipeline → PostGIS → public API; errors retain last
     corrupted,
   );
   expect(corrupted).toEqual(["pun/092091.json"]);
-  expect(digest.error).toContain("PUN size/digest mismatch: pun/092091.json");
+  expect(digest.error).toContain(
+    "generation: size/digest mismatch: https://cruscotto-italia.dati.gov.it/data/pun/092091.json",
+  );
   expect(await live()).toEqual(before);
   for (const mode of ["error", "mixed", "partial"]) {
     const result = await poll([capture, capture], mode);

@@ -1,7 +1,10 @@
 import { seriesKeyOf, validWhilePolled } from "@openconditions/core";
-import { contentHasher, observationSealer } from "@openconditions/model";
-import type { Sql } from "./bulk.js";
-import { rollupFrontiers } from "./observation-latest-lookup.js";
+import {
+  assertObservationPrecision,
+  contentHasher,
+  observationSealer,
+} from "@openconditions/model";
+import { admitHistory } from "./observation-partitions.js";
 import { receiptCache } from "./observation-receipts.js";
 import {
   keyString,
@@ -15,9 +18,12 @@ import {
   type Transient,
   withoutValidity,
 } from "./observation-rows.js";
-import { SERIES_PER_SLICE, writeSeries } from "./observation-series-write.js";
+import { SERIES_PER_SLICE, type SeriesWrite, writeSeries } from "./observation-series-write.js";
 import { writeTransient } from "./observation-transient.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import type { SourcePublication } from "./publication.js";
+import { foreignDraft } from "./record-ownership.js";
+import type { Admission } from "./rollup-progress.js";
 import { stepTimer } from "./steps.js";
 import type { Rejection } from "./write-records.js";
 
@@ -30,7 +36,11 @@ export {
   SERIES_KEY,
   seriesRowOf,
 } from "./observation-rows.js";
-export { endUnrestatedTransient, endUnstatedSeries } from "./observation-series-end.js";
+export {
+  endLeftOutSeries,
+  endUnrestatedTransient,
+  endUnstatedSeries,
+} from "./observation-series-end.js";
 
 /**
  * Writes one source's observations: each reading moves its series' latest
@@ -43,11 +53,10 @@ export { endUnrestatedTransient, endUnstatedSeries } from "./observation-series-
  * earlier reading): its series keeps its row and the time its result was
  * stated. A bulk feed's reading of a change-only property is stored without
  * its `validUntil`: it holds while its source polls (`withPolledValidity`,
- * when read). A history reading in a period the property's rollup has
- * already closed is counted (`pastRollup`).
- * A reading its series' retention window or the partition look-ahead does
- * not reach is counted and kept from history; it still updates the latest
- * row when it is the newest. `stage` says whether the inputs are drafts to
+ * when read). A reading in a period the property's rollup has already closed
+ * is counted (`pastRollup`) and kept from history, as is one its series'
+ * retention window or the partition look-ahead does not reach. Either still
+ * updates the latest row when it is the newest. `stage` says whether the inputs are drafts to
  * seal here or records another instance already sealed.
  * A reading of a transient property is appended apart from the rest
  * (`writeTransient`): its series is never compared with what is stored.
@@ -56,13 +65,13 @@ export { endUnrestatedTransient, endUnstatedSeries } from "./observation-series-
  * (`cachedUnchanged`), and the cache learns what the write leaves.
  */
 export async function writeObservationsIn(
-  tx: Sql,
+  publication: SourcePublication,
   sourceId: string,
   drafts: readonly Rec[],
   ctx: ObservationWriteContext,
   rejected: Rejection[],
-  stage: "draft" | "stored" = "draft",
 ): Promise<ObservationCounts> {
+  const { tx } = publication;
   const counts: ObservationCounts = {
     latest: 0,
     history: 0,
@@ -70,6 +79,7 @@ export async function writeObservationsIn(
     unchanged: 0,
     outsideRetention: 0,
     pastRollup: 0,
+    erased: 0,
     ended: 0,
   };
   if (drafts.length === 0) return counts;
@@ -77,24 +87,44 @@ export async function writeObservationsIn(
   const lap = stepTimer(ctx.stepsMs);
   const pending = new Map<string, PendingSeries>();
   const transient = new Map<string, Transient>();
+  const erasures = await publication.erasures();
+  let admitted: ReadonlyMap<string, Admission> | undefined;
+  const checked = new Set<string>();
   let handled = 0;
   for (const input of drafts) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
     const id = typeof input["id"] === "string" ? input["id"] : undefined;
+    const code = input["property"];
+    const property = typeof code === "string" ? ctx.registry.property(code) : undefined;
+    const retention = property?.retention;
+    const period = retention?.rollup?.period;
+    const measured =
+      period &&
+      ctx.keepsHistory !== false &&
+      !retention?.latestOnly &&
+      !input["forecast"] &&
+      (input["provenance"] as Rec | undefined)?.["accessMode"] === "bulk" &&
+      (retention?.componentHistory !== false ||
+        (input["subject"] as Rec | undefined)?.["componentKey"] === undefined);
+    if (measured && property && !checked.has(property.code)) {
+      admitted = await admitHistory(tx, period, retention?.rawDays, Date.parse(ctx.now), admitted);
+      checked.add(property.code);
+    }
     try {
-      if ((input["provenance"] as Rec | undefined)?.["sourceId"] !== sourceId) {
-        throw new TypeError(`an observation draft of source ${sourceId} is expected`);
+      const foreign = foreignDraft(input, "observation", sourceId, ctx.instanceId);
+      if (foreign !== undefined) throw new TypeError(foreign);
+      if (erasures.concern(input)) {
+        counts.erased++;
+        continue;
       }
+      assertObservationPrecision(input);
       // Its source's polling, read with it, is how long such a reading holds.
       const draft =
-        stage === "draft" &&
-        input["validUntil"] !== undefined &&
-        validWhilePolled(ctx.registry, input)
+        input["validUntil"] !== undefined && validWhilePolled(ctx.registry, input)
           ? withoutValidity(input)
           : input;
       const key = seriesKeyOf(draft);
       const k = keyString(key);
-      const property = ctx.registry.property(key.property);
       if (property?.transient) {
         // One statement may not write a row twice: a poll's later reading of
         // a series stands for its earlier ones.
@@ -117,34 +147,40 @@ export async function writeObservationsIn(
     }
   }
 
-  const frontiers = await rollupFrontiers(tx);
   lap("readings/group");
-  const receipts = receiptCache();
-  // A stored observation (a peer's) was sealed by its own instance and is kept as it is.
-  const seal: Seal =
-    stage === "stored"
-      ? (draft) => ctx.registry.validate(draft)
-      : observationSealer(ctx.registry, {
-          instanceId: ctx.instanceId,
-          revision: 1,
-          recordedAt: ctx.now,
-        });
+  if (ctx.stableSeries !== undefined)
+    counts.turnover = {
+      births: 0,
+      overlap: 0,
+      descriptors: 0,
+      receipts: 0,
+      news: [],
+      bytes: 0,
+      products: {},
+    };
+  const receipts = receiptCache(counts.turnover);
+  const seal: Seal = observationSealer(ctx.registry, {
+    instanceId: ctx.instanceId,
+    revision: 1,
+    recordedAt: ctx.now,
+  });
   const hash = contentHasher();
-  // A peer's records are compared with their rows as they come.
-  const cache = stage === "draft" ? ctx.latestCache : undefined;
+  const cache = ctx.latestCache;
   const restates = restatesDigest();
-  const write = {
-    tx,
+  const write: SeriesWrite = {
+    publication,
+    sourceId,
     ctx,
     rejected,
     seal,
     hash,
     cache,
     restates,
-    frontiers,
     counts,
     lap,
     receipts,
+    historyFrom: ({ retention }) =>
+      (retention?.rollup && admitted?.get(retention.rollup.period)?.from) ?? -Infinity,
   };
   let slice: [string, PendingSeries][] = [];
   for (const entry of pending) {
@@ -155,7 +191,16 @@ export async function writeObservationsIn(
     }
   }
   if (slice.length > 0) await writeSeries(write, slice);
-  await writeTransient(tx, [...transient.values()], ctx, counts, rejected, seal, receipts);
+  await writeTransient(
+    publication,
+    sourceId,
+    [...transient.values()],
+    ctx,
+    counts,
+    rejected,
+    seal,
+    receipts,
+  );
   lap("readings/transient");
   return counts;
 }

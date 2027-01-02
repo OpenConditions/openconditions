@@ -27,7 +27,7 @@ import { situationsToCifsJson, situationsToCifsXml } from "../situation-cifs.js"
 import { situationsToDatex } from "../situation-datex.js";
 import { situationsToGeoJSON, situationsToJsonLd } from "../situation-geojson.js";
 import { situationsToTraff } from "../situation-traff.js";
-import { diffRecords, sseFrame } from "../sse.js";
+import { diffById, recordSignature, sseFrame } from "../sse.js";
 import { segmentConditionsToExclusions } from "../valhalla.js";
 import { rfc7946Violations } from "./rfc7946-checks.js";
 import { segmentRow } from "./segment-rows.js";
@@ -378,10 +378,12 @@ describe("stream and archive emitters over random situations", () => {
     async () => {
       await fc.assert(
         fc.property(batch, (situations) => {
-          const { changed, removed, next } = diffRecords(new Map(), situations);
+          const diff = (prev: ReadonlyMap<string, string>) =>
+            diffById(prev, situations, (r) => String(r["id"]), recordSignature);
+          const { changed, removed, next } = diff(new Map());
           expect(changed).toHaveLength(situations.length);
           expect(removed).toEqual([]);
-          expect(diffRecords(next, situations).changed).toEqual([]);
+          expect(diff(next).changed).toEqual([]);
           for (const record of situations) {
             const frame = sseFrame({ event: "situation", id: String(record["id"]), data: record });
             // One frame, its fields on lines of their own: no line break inside a value.
@@ -406,11 +408,11 @@ describe("stream and archive emitters over random situations", () => {
       await fc.assert(
         fc.property(batch, async (situations) => {
           const records = situations as unknown as ArchivableRecord[];
-          const buffer = recordArchiveBuffer("situation", records, NOW);
+          const buffer = recordArchiveBuffer("situation", records);
           const file = new Uint8Array(buffer).buffer;
           const rows = await parquetReadObjects({ file, utf8: true });
           expect(rows.map((row) => row["id"])).toEqual(
-            publishedRecords("situation", records, NOW).map((r) => r.id),
+            publishedRecords("situation", records).map((r) => r.id),
           );
           for (const row of rows) {
             expect(JSON.parse(row["record"] as string)["id"]).toBe(row["id"]);

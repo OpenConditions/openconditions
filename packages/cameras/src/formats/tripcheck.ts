@@ -1,10 +1,13 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  getPath,
+  listAt,
   type ParseContext,
   type ParseOutput,
-  recordSkipped,
-} from "@openconditions/ingest-framework";
+  readAnswer,
+} from "@openconditions/ingest-framework/importer";
 import type { LinearRef, LocalizedText, RoadRef } from "@openconditions/model";
 import {
   cameraDraft,
@@ -14,8 +17,8 @@ import {
   type ViewInput,
   viewKey,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { isRecord, jsonOf, numberOf, placedCamera, textOf, urlOf } from "../records.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
+import { isRecord, numberOf, placedCamera, textOf, urlOf } from "../records.js";
 
 interface Device {
   point: [number, number];
@@ -59,7 +62,7 @@ function fileKey(url: string | undefined): string {
  * malformed, one without a position as having no geometry.
  */
 export function parseTripcheck(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -67,14 +70,12 @@ export function parseTripcheck(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   const devices = new Map<string, Device>();
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the camera inventory");
-    if (!isRecord(doc) || !Array.isArray(doc["CCTVInventoryRequest"])) {
-      throw new Error("the camera inventory carries no CCTVInventoryRequest");
-    }
-    const organisation = isRecord(doc["organization-information"])
-      ? textOf(doc["organization-information"]["organization-name"])
-      : undefined;
-    for (const record of doc["CCTVInventoryRequest"]) {
+    const what = "the camera inventory";
+    const [organisation, inventory] = readAnswer(body, what, (doc) => [
+      textOf(getPath(doc, "organization-information.organization-name")),
+      listAt(doc, what, "CCTVInventoryRequest"),
+    ]);
+    for (const record of inventory) {
       const row = isRecord(record) ? record : {};
       const placed = placedCamera(feed.id, row["device-id"], row["longitude"], row["latitude"]);
       if (placed === undefined) continue;
@@ -116,7 +117,7 @@ export function parseTripcheck(
           ...(text === undefined ? {} : { text }),
         });
       } else if (taken.imageUrl !== imageUrl) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
       }
     }
   }

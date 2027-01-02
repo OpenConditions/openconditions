@@ -1,5 +1,7 @@
-import type { SpineSegment } from "@openconditions/roads";
+import type { SpineSegment } from "@openconditions/road-network";
+import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { BeforeBatch } from "../capacity/jobs.js";
 import {
   MAX_CANDIDATES,
   matchSite,
@@ -10,6 +12,7 @@ import {
 export interface MatchSensorsOptions {
   /** Maximum separation in metres anywhere along the measured extent. */
   maxOffsetM?: number;
+  beforeBatch?: BeforeBatch;
 }
 
 export interface MatchSensorsResult {
@@ -59,6 +62,7 @@ async function stageMatches(
   tx: postgres.TransactionSql,
   radius: number,
   now: string,
+  beforeBatch?: BeforeBatch,
 ): Promise<number> {
   await tx`CREATE TEMP TABLE sensor_matches (LIKE conditions.sensor_segment INCLUDING INDEXES) ON COMMIT DROP`;
   await tx`DELETE FROM conditions.sensor_match_failure`;
@@ -120,6 +124,7 @@ async function stageMatches(
           matched_at: now,
         });
     }
+    await beforeBatch?.(tx);
     if (failures.length) await tx`INSERT INTO conditions.sensor_match_failure ${tx(failures)}`;
     if (rows.length) await tx`INSERT INTO sensor_matches ${tx(rows)}`;
   }
@@ -136,9 +141,9 @@ export async function matchSensors(
 ): Promise<MatchSensorsResult> {
   const radius = opts?.maxOffsetM ?? 35;
   if (!Number.isFinite(radius) || radius < 0) throw new RangeError("Invalid sensor offset");
-  return sql.begin(async (tx) => {
+  return deriving(sql, async (tx) => {
     await tx`LOCK TABLE conditions.sensor_segment IN SHARE ROW EXCLUSIVE MODE`;
-    const matched = await stageMatches(tx, radius, now());
+    const matched = await stageMatches(tx, radius, now(), opts?.beforeBatch);
     // Let in-flight rollups finish before swapping the bindings. Otherwise a
     // refresh using the old snapshot could put the retired speeds back.
     // A speed refresh can hold its read lock longer than the maintenance
@@ -146,6 +151,7 @@ export async function matchSensors(
     await tx`SET LOCAL lock_timeout = '2min'`;
     await tx`LOCK TABLE conditions.sensor_segment IN ACCESS EXCLUSIVE MODE`;
     await tx`SET LOCAL lock_timeout TO DEFAULT`;
+    await opts?.beforeBatch?.(tx);
     // A vanished subject may no longer have a source to look up. In that case
     // invalidate all sensor contributions on the affected segment.
     await tx`WITH retired AS (
@@ -162,8 +168,18 @@ export async function matchSensors(
       DELETE FROM conditions.segment_observation o USING stale s
       WHERE o.segment_id=s.segment_id AND o.source_tier='sensor'
         AND (s.source_id IS NULL OR s.source_id=o.source)
+    ), changed_stretches AS (
+      -- A newly contributing sensor changes the median just as a lost
+      -- sensor does. This statement sees the pre-swap bindings.
+      SELECT segment_id,from_fraction,to_fraction FROM retired
+      UNION ALL
+      SELECT m.segment_id,m.from_fraction,m.to_fraction FROM sensor_matches m
+       WHERE m.from_fraction < m.to_fraction AND NOT EXISTS (
+         SELECT FROM conditions.sensor_segment old WHERE old.subject_key=m.subject_key
+          AND old.segment_id=m.segment_id AND old.location_hash=m.location_hash
+          AND old.from_fraction=m.from_fraction AND old.to_fraction=m.to_fraction)
     ), profiles AS (
-      DELETE FROM conditions.segment_profile p USING retired r
+      DELETE FROM conditions.segment_profile p USING changed_stretches r
       WHERE (p.segment_id,p.from_fraction,p.to_fraction)=(r.segment_id,r.from_fraction,r.to_fraction)
     )
     DELETE FROM conditions.segment_speed v

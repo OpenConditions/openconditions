@@ -1,6 +1,6 @@
 import type { RawTier } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 
 /**
  * How long a source's raw payloads may be kept, from its rights: a source
@@ -11,13 +11,13 @@ import { formatOf } from "../domains.js";
  * its reference data (a site table, a station registry) is a reference payload.
  */
 export function rawTierFor(
-  src: Pick<CatalogFeed, "id" | "domain" | "format" | "rights" | "rawRetention">,
+  src: Pick<CatalogFeed, "id" | "domain" | "format" | "rights" | "rawRetention" | "keepsRawFiles">,
   payload: "feed" | "reference",
 ): RawTier | undefined {
-  if (src.rawRetention === "none") return undefined;
+  if (src.rawRetention === "none" || src.keepsRawFiles === false) return undefined;
   const retention = src.rights.retention;
   if (retention === false) return undefined;
   if (retention !== true) return "hot";
   if (payload === "reference") return "reference";
-  return src.rawRetention ?? (formatOf(src).kind === "measurements" ? "observation" : "situation");
+  return src.rawRetention ?? (slotOf(src).kind === "measurements" ? "observation" : "situation");
 }

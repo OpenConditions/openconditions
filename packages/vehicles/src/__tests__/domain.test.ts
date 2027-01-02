@@ -6,8 +6,9 @@ import {
   regionFileSchema,
 } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { VEHICLES_PRODUCTS, vehiclesDomain } from "../domain.js";
+import { VEHICLES_PRODUCTS, vehiclesDomain } from "../descriptor.js";
 import { vehiclesFeedShape } from "../feed-schema.js";
+import { vehiclesReaders } from "./helpers/readers.js";
 import { FEEDS_DIR, vehiclesCatalogue } from "./helpers/vehicles-feed.js";
 
 const NOW = new Date("2026-11-08T00:00:00Z");
@@ -17,15 +18,14 @@ test("vehiclesDomain registers the Digitraffic maintenance tracking, which may a
   expect(vehiclesDomain.products).toEqual(["maintenance"]);
   expect(VEHICLES_PRODUCTS).toEqual(["maintenance"]);
   expect(vehiclesDomain.feedShape).toBe(vehiclesFeedShape);
-  expect(vehiclesDomain.resolvers).toEqual([]);
-  expect(Object.keys(vehiclesDomain.formats)).toEqual(["iowa-avl", "digitraffic"]);
-  expect(vehiclesDomain.formats["digitraffic"]).toMatchObject({
+  expect(Object.keys(vehiclesDomain.slots)).toEqual(["iowa-avl", "digitraffic"]);
+  expect(vehiclesDomain.slots["digitraffic"]).toMatchObject({
     id: "digitraffic",
     kind: "measurements",
     products: ["maintenance"],
-    mayBeEmpty: true,
-    restatesTransient: true,
-    endpoints: { main: { required: true } },
+    completeness: { empty: "answer" },
+    transient: "restated",
+    roles: { main: { required: true } },
   });
 });
 
@@ -58,7 +58,7 @@ test("the domain renders its catalogue JSON Schema", () => {
 
 test("a format without a payload parses to nothing", () => {
   const ctx = { fetchedAt: "2026-10-14T23:24:56Z", cadenceSec: 60, reference: {} };
-  for (const format of Object.values(vehiclesDomain.formats)) {
+  for (const format of Object.values(vehiclesReaders)) {
     const out = format.parse({} as never, {}, ctx);
     expect(out.features).toEqual([]);
     expect(out.observations).toEqual([]);

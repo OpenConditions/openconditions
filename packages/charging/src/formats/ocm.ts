@@ -1,14 +1,17 @@
+import { coreLog } from "@openconditions/core";
 import {
   type Cell,
-  coreLog,
   emptyParseOutput,
   type FeedPayloads,
+  licenseStanding,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  UnlicensedSources,
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES } from "@openconditions/model";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { own } from "../records.js";
 import {
   type ConnectorInput,
@@ -166,12 +169,10 @@ function operatorOf(poi: Raw): SiteInput["operator"] {
   }
   const website = text(info["WebsiteURL"]);
   const phone = text(info["PhonePrimaryContact"]);
-  const email = text(info["ContactEmail"]);
   return {
     name,
     ...(website === undefined ? {} : { website }),
     ...(phone === undefined ? {} : { phone }),
-    ...(email === undefined ? {} : { email }),
   };
 }
 
@@ -273,9 +274,8 @@ const inside = (cell: Cell, [lon, lat]: [number, number]) =>
   lon >= cell.west && lon < cell.east && lat >= cell.south && lat < cell.north;
 
 /** The `maxresults` the main endpoint asks for: an answer that long may be cut short. */
-function maxResultsOf(feed: ChargingCatalogFeed): number | undefined {
-  const url = feed.endpoints["main"]?.url;
-  const value = url?.match(/[?&]maxresults=(\d+)/i)?.[1];
+function maxResultsOf(ctx: ParseContext): number | undefined {
+  const value = ctx.endpointUrls?.["main"]?.match(/[?&]maxresults=(\d+)/i)?.[1];
   return value === undefined ? undefined : Number(value);
 }
 
@@ -283,9 +283,11 @@ function maxResultsOf(feed: ChargingCatalogFeed): number | undefined {
  * Open Charge Map's POIs as full objects (`compact=false`), read per grid
  * cell: a POI is a site, each of its connections a charge point standing for
  * the connection's `Quantity`. The reference objects type the plugs, their
- * phases and who may charge. Each record credits its data provider and that
- * provider's licence as its upstream; an imported provider's ids are
- * qualified by it, so two providers' records may still link. The status types
+ * phases and who may charge. Each record is its data provider's and comes
+ * under that provider's licence; one whose provider names no licence, or one
+ * that bars passing it on or using it commercially, is left out as
+ * unlicensed. An imported provider's ids are qualified by it, so two
+ * providers' records may still link. The status types
  * are maintained by users: a lifecycle, never a reading; a duplicate listing
  * is left out. `UsageCost` stays the publisher's text. A cell keeps only the
  * POIs inside it; an answer as long as `maxresults` may have been cut short,
@@ -294,16 +296,16 @@ function maxResultsOf(feed: ChargingCatalogFeed): number | undefined {
  * that places nothing, is counted as such.
  */
 export function parseOcm(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
   const seen = new Set<string>();
+  const unlicensed = new UnlicensedSources(feed.id);
   for (const body of payloads["main"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const pois: unknown[] = Array.isArray(doc) ? doc : [];
-    const cap = maxResultsOf(feed);
+    const pois = readList(body, "the POI list");
+    const cap = maxResultsOf(ctx);
     if (cap !== undefined && pois.length >= cap) {
       out.truncated = true;
       coreLog.warn(
@@ -347,7 +349,13 @@ export function parseOcm(
       const provider = record(poi["DataProvider"]);
       const providerId = text(provider["ID"]) ?? text(poi["DataProviderID"]);
       const publisher = text(provider["Title"]);
-      const license = text(provider["License"]);
+      const written = text(provider["License"]);
+      const license =
+        provider["IsOpenDataLicensed"] === false ? "restricted" : licenseStanding(written);
+      if (typeof license !== "object") {
+        unlicensed.leaveOut(license, publisher ?? `provider ${providerId ?? "unnamed"}`, written);
+        continue;
+      }
       const providerRecord = text(poi["DataProvidersReference"]);
       const operator = operatorOf(poi);
       const unread = () => recordSkipped(feed.id, "unknown_value");
@@ -394,7 +402,7 @@ export function parseOcm(
                     {
                       publisher,
                       ...(providerRecord === undefined ? {} : { recordId: providerRecord }),
-                      ...(license === undefined ? {} : { license }),
+                      license: license.id,
                     },
                   ],
                 }),
@@ -405,5 +413,6 @@ export function parseOcm(
       );
     }
   }
+  unlicensed.stateIn(out);
   return out;
 }

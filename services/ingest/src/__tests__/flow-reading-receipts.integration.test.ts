@@ -64,7 +64,7 @@ afterAll(async () => {
 }, 30000);
 beforeEach(async () => {
   heldAcquisitions.clear();
-  await sql`TRUNCATE conditions.segment_speed,conditions.segment_observation,conditions.sensor_segment,conditions.road_segment,conditions.observation_latest,conditions.source,conditions.source_status CASCADE`;
+  await sql`TRUNCATE conditions.segment_speed,conditions.segment_observation,conditions.sensor_segment,conditions.road_segment,conditions.observation_latest,conditions.source,conditions.source_status, conditions.source_endpoint CASCADE`;
   await syncSources(sql, [
     source("parent-a", "Old publisher", "Old parent notice"),
     source("parent-b", "Other publisher", "Other parent notice"),
@@ -151,7 +151,7 @@ it("keeps numeric upstream receipts through flow selection and propagation after
   await changedCatalogue();
   await writeSensorObservations(sql, () => LATER);
   await fuseSegmentSpeed(sql, () => LATER);
-  await propagateSegmentSpeed(sql, () => LATER);
+  await propagateSegmentSpeed(sql);
   const rows =
     await sql`SELECT segment_id,field_contributors,field_lineage_complete FROM conditions.segment_speed WHERE segment_id IN ('21:f','22:f') ORDER BY segment_id`;
   expect(rows).toHaveLength(2);
@@ -247,7 +247,7 @@ it("retains each acquired input receipt when only one of two sensor readings cha
   await acquire([{ site: "b", speed: 80, at: LATER }]);
   await writeSensorObservations(sql, () => LATER);
   await fuseSegmentSpeed(sql, () => LATER);
-  await propagateSegmentSpeed(sql, () => LATER);
+  await propagateSegmentSpeed(sql);
   const [measured] = await sql`SELECT * FROM conditions.segment_speed WHERE segment_id='21:f'`;
   expect(measured!.current_kph).toBe(60);
   expect(measured!.contributing).toEqual(["child-a"]);
@@ -368,41 +368,6 @@ it("keeps exact native children separate even when their canonical parent is the
     { native_sources: ["child-a"], sources: ["parent-a"] },
     { native_sources: ["child-b"], sources: ["parent-a"] },
   ]);
-});
-
-it("captures a first legacy receipt only when the writer receives explicit fresh acquisition evidence", async () => {
-  await acquire([{ site: "a", speed: 40, at: NOW }]);
-  await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL`;
-  await changedCatalogue();
-  await sql`INSERT INTO conditions.source_status(source,last_success_at,freshness_window_sec) VALUES ('child-a',${LATER},900)`;
-  await writeSensorObservations(sql, () => LATER);
-  const [unknown] =
-    await sql`SELECT field_contributors,field_lineage_complete FROM conditions.segment_observation WHERE segment_id='21:f'`;
-  expect(unknown!.field_contributors.speed).toBeUndefined();
-  expect(unknown!.field_lineage_complete.speed).toBe(false);
-  await writeSiteReadings(
-    sql,
-    "child-a",
-    [
-      {
-        site: "a",
-        speed: 40,
-        freeFlowKph: 100,
-        at: NOW,
-        geometry: { type: "Point", coordinates: [5.1, 52.1] },
-        attribution: await captureFlowAttribution(sql, "child-a"),
-      },
-    ],
-    LATER,
-    { captureEvidence: "acquired" },
-  );
-  await writeSensorObservations(sql, () => LATER);
-  const [known] =
-    await sql`SELECT field_contributors,field_lineage_complete FROM conditions.segment_observation WHERE segment_id='21:f'`;
-  expect(known!.field_contributors.speed).toContainEqual(
-    expect.objectContaining({ name: "New publisher" }),
-  );
-  expect(known!.field_lineage_complete.speed).toBe(true);
 });
 
 it("retains known worst-LOS tie receipts and confidence when another selected LOS input is historically unknown", async () => {

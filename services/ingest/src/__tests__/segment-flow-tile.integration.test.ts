@@ -4,6 +4,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { mvtProperties } from "./helpers/mvt-properties.js";
+import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -48,9 +49,10 @@ beforeAll(async () => {
       'motorway', 1000, 5, 100, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_speed
-      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
+    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW})`;
   await sql`UPDATE conditions.segment_speed SET permission_licenses=ARRAY['CC0-1.0']`;
+  await speedsOfNow(sql);
 });
 
 afterAll(async () => {
@@ -65,6 +67,22 @@ describe("conditions.segment_flow", () => {
     expect(mvtProperties(row!.mvt)).toContainEqual(
       expect.objectContaining({ segment_id: SEGMENT_ID, current_kph: 50 }),
     );
+  }, 30_000);
+
+  it("keeps the road and leaves out its speed once no refresh has completed for a while", async () => {
+    const speedsAfter = async (minutes: number) => {
+      await sql`UPDATE conditions.segment_speed_publication
+                   SET published_at = now() - make_interval(mins => ${minutes})`;
+      const [row] = await sql<{ mvt: Buffer }[]>`
+        SELECT conditions.segment_flow(${COVERING_Z}, ${COVERING_X}, ${COVERING_Y}, '{}'::json) AS mvt`;
+      return mvtProperties(row!.mvt).map((p) => [p["segment_id"], p["current_kph"]]);
+    };
+    try {
+      expect(await speedsAfter(14)).toEqual([[SEGMENT_ID, 50]]);
+      expect(await speedsAfter(16)).toEqual([[SEGMENT_ID, undefined]]);
+    } finally {
+      await speedsOfNow(sql);
+    }
   }, 30_000);
 
   it("renders an empty MVT for a tile far from any segment", async () => {
@@ -105,8 +123,9 @@ it("clips the actual tile to the measured part of a long way", async () => {
     (segment_id,way_id,dir,geom,highway,length_m,min_zoom,computed_at)
     VALUES ('88:f',88,'f',ST_GeomFromText('LINESTRING(4.0 52.1,5.1 52.1)',4326),'primary',76000,5,${NOW})`;
   await sql`INSERT INTO conditions.segment_speed
-    (segment_id,current_kph,los,confidence,from_fraction,to_fraction,permission_licenses,updated_at)
-    VALUES ('88:f',15,'queuing','measured',0.8,1,ARRAY['CC0-1.0'],${NOW})`;
+    (segment_id,current_kph,los,confidence,from_fraction,to_fraction,permission_licenses)
+    VALUES ('88:f',15,'queuing','measured',0.8,1,ARRAY['CC0-1.0'])`;
+  await speedsOfNow(sql);
   const at = async (lon: number) => {
     const [row] = await sql`SELECT conditions.segment_flow(12,
        floor((${lon}::float8+180)/360*4096)::int,

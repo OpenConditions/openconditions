@@ -1,4 +1,6 @@
-import { redactUrl, type SkipCounts } from "@openconditions/ingest-framework";
+import type { SkipCounts } from "@openconditions/ingest-framework";
+import type { HoldReason } from "./capacity/reservations.js";
+import { scrubFeedMessage } from "./feed-error.js";
 
 /** Latest run outcome for one feed. All timestamps are ISO 8601 strings. */
 export interface FeedRunStatus {
@@ -6,14 +8,17 @@ export interface FeedRunStatus {
   lastSuccessAt?: string;
   lastError?: string;
   lastErrorAt?: string;
+  /** What it waits for, where the last poll was `held`. */
+  heldReason?: HoldReason;
   lastRowCount?: number;
   lastDurationMs?: number;
   /**
    * What the last run's parser left unread, by reason: records dropped for want
    * of coordinate geometry (`no_geometry`, such as DATEX Alert-C/TMC-only
    * location references), of an unmapped type (`unknown_type`), as malformed
-   * (`malformed`) or in an unsupported version (`unsupported_version`), and
-   * enumerated values it could not map (`unknown_value`). Absent when the run
+   * (`malformed`), in an unsupported version (`unsupported_version`) or under
+   * no licence that lets them be passed on and used commercially
+   * (`unlicensed`), and enumerated values it could not map (`unknown_value`). Absent when the run
    * skipped nothing, so a feed that never loses data stays visually quiet.
    */
   lastSkipped?: SkipCounts;
@@ -54,8 +59,8 @@ export class FeedStatusStore {
 
   recordError(feedId: string, at: string, message: string): void {
     const prev = this.map.get(feedId) ?? {};
-    const scrubbed = message.replace(/https?:\/\/\S+/g, (m) => redactUrl(m));
-    this.map.set(feedId, { ...prev, lastRunAt: at, lastError: scrubbed, lastErrorAt: at });
+    const lastError = scrubFeedMessage(message);
+    this.map.set(feedId, { ...prev, lastRunAt: at, lastError, lastErrorAt: at });
   }
 
   get(feedId: string): FeedRunStatus | undefined {

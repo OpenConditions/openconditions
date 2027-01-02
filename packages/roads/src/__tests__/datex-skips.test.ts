@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs";
-import { drainSkipped } from "@openconditions/ingest-framework";
+import { drainSkipped, drainUnread } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
-import { parseDatexMeasuredData } from "../measuredData.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import type { SourceDescriptor } from "../types.js";
 import {
   DATEX_TEST_SOURCE,
@@ -12,6 +10,8 @@ import {
   parseMeasured,
   parseRecord,
 } from "./helpers/datex-records.js";
+import { parseDatexMeasuredData } from "./oracle/measured-data.js";
+import { parseDatexSiteTable } from "./reference-documents.js";
 
 /**
  * What the DATEX II situation and measured-data parsers leave unread is
@@ -56,13 +56,9 @@ describe.each(["v2", "v3"] as const)("DATEX %s situation skips", (version) => {
     });
   });
 
-  it("drops every record of a model version it does not read", () => {
-    const { events, skipped } = parseRecord(version, {
-      recordClass: "Accident",
-      modelBaseVersion: "1",
-    });
-    expect(events).toEqual([]);
-    expect(skipped).toEqual({ unsupported_version: 1 });
+  it("refuses a document of a model version it does not read", () => {
+    const record = { recordClass: "Accident", modelBaseVersion: "1" };
+    expect(() => parseRecord(version, record)).toThrow("DATEX II 1 is not read");
   });
 
   it("drops a record it cannot place as having no geometry", () => {
@@ -114,17 +110,23 @@ describe("DATEX v3 `_extended` values", () => {
 describe("DATEX complete snapshots", () => {
   it("holds a record of an unknown type as unlocatable, so its situation is not ended", () => {
     drainSkipped(DATEX_TEST_SOURCE.id);
+    drainUnread(DATEX_TEST_SOURCE.id);
     const report = parseDatexSnapshot(
       datexDocument("v3", { recordClass: "NationalRoadworks" }),
       DATEX_TEST_SOURCE,
     );
     expect(report.errors).toEqual([]);
-    expect(report.records).toMatchObject([{ disposition: "unlocatable", situationId: "S1" }]);
+    expect(report.records).toMatchObject([{ disposition: "unlocatable" }]);
+    // It may be stored as a situation of its own, or as a part of its group.
+    expect(drainUnread(DATEX_TEST_SOURCE.id)).toMatchObject({
+      ids: ["R1", "S1"].map((id) => `oc:situation:${DATEX_TEST_SOURCE.id}:${id}`),
+      parts: ["R1"],
+      unnamed: 0,
+    });
     expect(drainSkipped(DATEX_TEST_SOURCE.id)).toEqual({ unknown_type: 1 });
   });
 
   it("refuses a snapshot of a model version it does not read", () => {
-    drainSkipped(DATEX_TEST_SOURCE.id);
     const report = parseDatexSnapshot(
       datexDocument("v2", { recordClass: "Accident", modelBaseVersion: "1" }),
       DATEX_TEST_SOURCE,
@@ -132,7 +134,6 @@ describe("DATEX complete snapshots", () => {
     expect(report.errors).toEqual([
       { code: "unsupported_version", id: null, sourcePath: "modelBaseVersion" },
     ]);
-    expect(drainSkipped(DATEX_TEST_SOURCE.id)).toEqual({ unsupported_version: 1 });
   });
 });
 
@@ -204,11 +205,10 @@ describe.each(["v2", "v3"] as const)("DATEX %s measured-data skips", (version) =
   });
 
   it("drops every site of a model version it does not read", () => {
-    const { readings, failed, skipped } = parseMeasured(version, [SPEED], {
+    const { readings, skipped } = parseMeasured(version, [SPEED], {
       modelBaseVersion: "4",
     });
     expect(readings).toEqual([]);
-    expect(failed).toBeUndefined();
     expect(skipped).toEqual({ unsupported_version: 1 });
   });
 

@@ -6,8 +6,8 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 /** A poll a minute after the data document was published. */
@@ -15,7 +15,7 @@ const FETCHED = "2026-10-08T07:16:00Z";
 
 const digitrafficFeed = () => catalogFeed("fi-digitraffic-cameras");
 
-const format = camerasDomain.formats["digitraffic"]!;
+const format = camerasReaders["digitraffic"]!;
 
 const payloads = (): FeedPayloads => ({
   sites: [fixture("fi-digitraffic-stations.json")],
@@ -121,7 +121,10 @@ describe("digitraffic", () => {
     // Removed for now: offline, though no details were fetched for it.
     expect(value(reading(out, "C0153900"))?.["status"]).toBe("offline");
     // A station without details keeps its list name, in no stated language.
-    expect(camera(out, "C01539")).toMatchObject({ name: [{ lang: "und", text: "VUO_SAT" }] });
+    expect(camera(out, "C01539")).toMatchObject({
+      name: [{ lang: "und", text: "VUO_SAT" }],
+      lifecycle: "temporarily_closed",
+    });
     expect(camera(out, "C01539")?.["details"]).not.toHaveProperty("refreshSec");
 
     // Three collection intervals after the last image, it is stale.
@@ -257,7 +260,7 @@ describe("digitraffic", () => {
         parseContext(FETCHED, 600),
         whole.statusIndex!,
       ),
-    ).toThrow(/carries no stations/);
+    ).toThrow(/no list at stations/);
   });
 
   test("a station without an id or a position is skipped; unknown codes are unknown values", () => {

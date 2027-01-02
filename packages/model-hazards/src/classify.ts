@@ -49,6 +49,23 @@ function capCodes(eventCodes: readonly CapPair[], parameters: readonly CapPair[]
   return codes;
 }
 
+/** The senders that name a hazard in the words of `event` alone, and the prefix of their crosswalk's keys. */
+const EVENT_WORDS: ReadonlyMap<string, string> = new Map([["smn@smn.gob.ar", "SMN"]]);
+
+/**
+ * An alert's classification from its `event` words, for a sender whose words
+ * are a known list. Null for a word that list does not have, undefined for a
+ * sender without one.
+ */
+export function capEventClassification(
+  sender: string,
+  event: string,
+): SituationClass | null | undefined {
+  const list = EVENT_WORDS.get(sender.trim());
+  if (list === undefined) return undefined;
+  return hazardsCrosswalk.situation("cap", `${list}:${event.trim()}`) ?? null;
+}
+
 /**
  * An alert's classification from its CAP event codes and parameters: the
  * first code a publisher list maps to a hazard. Undefined when none does

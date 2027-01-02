@@ -1,0 +1,17 @@
+[package]
+name = "oc-confine"
+description = "Runs a program that can reach no other process and no network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "confine"
+path = "src/main.rs"
+
+[dependencies]
+oc-importer-protocol = { path = "../protocol" }
+
+[lints]
+workspace = true

@@ -47,7 +47,7 @@ describe("parseFlatJson", () => {
     expect(out[0]!.geometry).toEqual({ type: "Point", coordinates: [103.8, 1.3] });
   });
 
-  it("skips records without coordinates and tolerates malformed input", () => {
+  it("skips records without coordinates, and refuses an answer without its list", () => {
     const src: SourceDescriptor = {
       id: "t",
       attribution: "T",
@@ -56,7 +56,9 @@ describe("parseFlatJson", () => {
       geojson: { lonField: "lng", latField: "lat" },
     };
     expect(parseFlatJson(JSON.stringify([{ lat: 1 }]), src)).toEqual([]);
-    expect(parseFlatJson("not json", src)).toEqual([]);
+    expect(parseFlatJson("[]", src)).toEqual([]);
+    for (const answer of ["not json", '{"error":"down"}'])
+      expect(() => parseFlatJson(answer, src), answer).toThrow("the JSON answer");
   });
 
   it("parses the Longdo (Thailand) fixture via the registered mapping", () => {

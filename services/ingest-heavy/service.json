@@ -15,12 +15,15 @@
     "environment": {
       "PORT": "4100",
       "HOST": "0.0.0.0",
-      "OPENCONDITIONS_INGEST_ROLE": "feeds",
+      "OPENCONDITIONS_INGEST_ROLE": "heavy",
       "OPENCONDITIONS_INGEST_HANDOVER_MS": "0",
       "OPENCONDITIONS_RAW_DIR": "/data/raw",
       "OPENCONDITIONS_STATE_DIR": "/data"
     },
     "memory": "6g",
+    "capDrop": [
+      "ALL"
+    ],
     "restart": "unless-stopped",
     "dependsOn": [
       {
@@ -84,13 +87,13 @@
       "OPENCONDITIONS_SECRETS_KEY": {
         "type": "string",
         "title": "Secrets key",
-        "description": "Required. The key the OAuth grant tokens and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, generate it once with openssl rand -hex 32 and set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means logging in to every OAuth grant again and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
+        "description": "Required. The key that provider credentials entered here, OAuth logins and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, generate it once with openssl rand -hex 32 and set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means entering every provider credential and logging in to every account again, and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
         "x-openmapx-secret": true
       },
       "OPENCONDITIONS_OPERATOR_TOKEN": {
         "type": "string",
         "title": "Operator token",
-        "description": "Bearer token granting the operator scope (restricted sources, no rate limit); at least 32 characters, or the service fails boot. Under OpenMapX the extension generates and shares this value with the OpenConditions integration and data-manager's road-conditions-feed capability; standalone, set the same token on every operator client. Unset, callers read in the public scope and receive none of the restricted sources, those whose licence or terms keep their records from public redistribution: Tankerkönig (DE), E-Control (AT) and OpenStreetMap fuel stations, OpenStreetMap, BNLS (FR) and Mobidrom Park+Ride (DE) car parks, and OpenStreetMap, Open Charge Map and NAP Slovenija charge points.",
+        "description": "Operator token for restricted reads and explicit interactive searches of approved feeds. It bypasses the public HTTP allowance. Publisher request limits still apply. The service refuses a token shorter than 32 characters. Under OpenMapX the extension generates and shares this value with the OpenConditions integration and data-manager's road-conditions-feed capability; standalone, set the same token on every operator client. Unset, callers read in the public scope and receive none of the restricted sources, those whose licence or terms keep their records from public redistribution: Tankerkönig (DE), E-Control (AT) and OpenStreetMap fuel stations, OpenStreetMap, BNLS (FR) and Mobidrom Park+Ride (DE) car parks, and OpenStreetMap, Open Charge Map and NAP Slovenija charge points.",
         "x-openmapx-secret": true
       },
       "SEGMENT_REGIONS": {
@@ -235,8 +238,8 @@
       "TRUST_PROXY_CIDRS": {
         "type": "string",
         "title": "Trusted proxy ranges",
-        "description": "Address ranges of proxies that connect directly to primary ingest. These ranges apply only to the first hop.",
-        "default": "loopback,linklocal,uniquelocal",
+        "description": "Addresses or subnets of the reverse proxies that connect to primary ingest and whose X-Forwarded-For names the client its limits go by. Empty: nobody is believed, and all clients behind a proxy share one limit. Name only proxies, never a network clients are on.",
+        "default": "",
         "x-openmapx-secret": false
       },
       "TRUST_PROXY_CHAIN_CIDRS": {
@@ -253,10 +256,10 @@
         "default": "",
         "x-openmapx-secret": false
       },
-      "OPENCONDITIONS_PARSE_HEAP_MB": {
+      "OPENCONDITIONS_IMPORTER_MEMORY_MB": {
         "type": "string",
-        "title": "Parse process heap (MB)",
-        "description": "Heap ceiling of the child process that parses large payloads. Empty: 30% of the container's memory.",
+        "title": "Importer memory (MB)",
+        "description": "Heap shared out among the importers, the child processes that read what feeds answer. Empty: 35% of the container's memory.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -267,36 +270,38 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_EVENT_CLASSES": {
+        "type": "string",
+        "title": "Record classes with events",
+        "description": "Comma-separated record classes whose every change is kept as an ordered event for federation: situation, feature, offer. Add a source ID, as in feature:de-parking, to keep the events of that source only. None for no class at all: none. An unknown class fails boot. Empty: situation.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENCONDITIONS_ON_DEMAND_DEADLINE_MS": {
         "type": "string",
         "title": "On-demand read deadline (ms)",
-        "description": "How long a read waits for its on-demand fetches before it answers from storage. Empty: 3000.",
+        "description": "How long an interactive search waits for on-demand sources before answering from storage. Defaults to 3000.",
         "default": "",
         "x-openmapx-secret": false
       },
-      "OPENCONDITIONS_FEEDS_REMOTE_URL": {
+      "OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE": {
         "type": "string",
-        "title": "Remote feed bundle URL",
-        "description": "URL of a remote feed bundle ({ \"files\": { \"<domain>/<region>\": <region file>, \"credentials\": <credentials file> } }, e.g. a published atlas/<domain>.json) to pull feeds from: the way to run a custom catalogue here, whose feeds add to or override the baked-in feeds by id. Only used when remote-pull is enabled.",
-        "x-openmapx-secret": false
-      },
-      "OPENCONDITIONS_FEEDS_REMOTE_ENABLED": {
-        "type": "string",
-        "title": "Enable remote feed-pull",
-        "description": "Set to \"true\" to opt the instance into remote-pull (default off). The bundle is checked like the baked catalogue and every URL is egress-guarded; a snapshot is kept on the service's volume so the instance survives the remote being down.",
-        "x-openmapx-secret": false
-      },
-      "OPENCONDITIONS_INGEST_FEEDS": {
-        "type": "string",
-        "title": "Approved feeds",
-        "description": "The feeds this instance may ask for data, on a schedule or on demand: comma-separated feed-id@review entries. Run node dist/feed-review.js with the feed ids in the ingest container to read their terms and requests and get this value; GET /feeds/status shows it to the operator. A feed id alone asks for a review and contacts nobody, and a review stops counting once the feed's terms or requests change. Set the same value on openconditions-ingest and openconditions-ingest-heavy. Empty: no feed.",
+        "title": "On-demand requests per caller",
+        "description": "Publisher requests per minute for interactive searches from one client address. Defaults to 256.",
         "default": "",
         "x-openmapx-secret": false
       },
-      "OPENCONDITIONS_INGEST_WORKER_FEEDS": {
+      "OPENCONDITIONS_ON_DEMAND_PER_MINUTE": {
         "type": "string",
-        "title": "Feeds the second process polls",
-        "description": "Comma-separated ids of approved feeds that openconditions-ingest-heavy polls in place of openconditions-ingest. Set the same value on both; the heavy service refuses to start without it, or with approvals other than the ones openconditions-ingest stored. Stop both before changing it. Empty: openconditions-ingest polls every approved feed.",
+        "title": "On-demand requests of the instance",
+        "description": "Publisher requests per minute across all interactive searches on this ingest process. Defaults to 1024.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
+      "OPENCONDITIONS_IMPORTER_ORIGIN": {
+        "type": "string",
+        "title": "Importer release address",
+        "description": "HTTPS address of the importer bundle that instance check downloads, for a mirror of your own. Only that command contacts it, and every release is verified against the trust root of the image wherever it came from. Empty: the project's own releases.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -968,15 +973,8 @@
       "OVERPASS_URLS": {
         "type": "string",
         "title": "Overpass URLs",
-        "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
-        "default": "",
-        "x-openmapx-secret": false
-      },
-      "OVERPASS_URL": {
-        "type": "string",
-        "title": "Overpass URL (legacy)",
-        "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
-        "default": "",
+        "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Standalone installs use overpass-api.de then overpass.kumi.systems by default.",
+        "default": "https://overpass-api.de,https://overpass.kumi.systems",
         "x-openmapx-secret": false
       },
       "DE_DB_BAHNPARK_PARKING_CLIENT_ID": {
@@ -1371,7 +1369,7 @@
       "EUMETSAT_CLIENT_ID": {
         "type": "string",
         "title": "EUMETSAT Data Store login (OAuth2 client)",
-        "description": "The public OAuth2 client of EUMETSAT's command-line login; leave the default. The account itself is logged in on the server, not set here: run `node dist/feed-auth.js login eumetsat` in the ingest container (`docker compose exec -it ingest node dist/feed-auth.js login eumetsat`), open the URL it prints, log in, and paste the authorization code the page shows; the code lapses within minutes. The service then renews the login itself (the access token every 8 hours, each renewal replacing the 30-day refresh token). `node dist/feed-auth.js status` shows whether a login is stored and when it was last renewed; a feed whose login is missing or was refused fails with an error naming the command.",
+        "description": "The public OAuth2 client of EUMETSAT's command-line login; leave the default. The account itself is logged in on the server, not set here: run `instance login eumetsat` in the ingest container (`docker compose exec ingest node dist/instance.js login eumetsat --reason \"<why>\"`), open the URL it prints, log in, and paste the authorization code the page shows; the code lapses within minutes. The service then renews the login itself (the access token every 8 hours, each renewal replacing the 30-day refresh token). `instance credentials eumetsat` shows whether a login is stored and when it was last renewed. Feeds whose login is missing or was refused are not polled until it is repeated.",
         "default": "api-public-auth-code",
         "x-openmapx-secret": false,
         "x-openmapx-setup": {
@@ -1380,19 +1378,17 @@
           "steps": [
             "Register a free account at user.eumetsat.int (EUMETSAT User Portal).",
             "Under 'My data licences', request 'Meteosat > 1 hr latency & Metop, Copernicus data & Third party data'; it is free and takes effect after logging in again.",
-            "On the server, run `docker compose exec -it ingest node dist/feed-auth.js login eumetsat` (the compose service is `openconditions-ingest` under OpenMapX), open the URL it prints, log in with the account, and paste the authorization code the page shows into the prompt at once.",
-            "Check with `docker compose exec ingest node dist/feed-auth.js status`."
+            "On the server, run `docker compose exec ingest node dist/instance.js login eumetsat --reason \"<why>\"` (the compose service is `openconditions-ingest` under OpenMapX), open the URL it prints, log in with the account, and paste the authorization code the page shows into the prompt at once.",
+            "Check with `docker compose exec ingest node dist/instance.js credentials eumetsat`."
           ],
           "cost": "Free: the Data Store allows 40 requests a second and 15 parallel connections.",
-          "notes": "The legacy API key (consumer key and secret from api.eumetsat.int/api-key) does not work: licensed Copernicus data answers it with 403 'Copernicus license required'. A refresh token obtained elsewhere can be stored instead with `node dist/feed-auth.js import eumetsat`, which reads it from stdin (`docker compose exec -T ingest node dist/feed-auth.js import eumetsat < token-file`). If the service is stopped for 30 days the login lapses and must be repeated."
+          "notes": "The legacy API key (consumer key and secret from api.eumetsat.int/api-key) does not work: licensed Copernicus data answers it with 403 'Copernicus license required'. A refresh token obtained elsewhere can be stored instead with `instance login import eumetsat`, which reads it from stdin (`docker compose exec -T ingest node dist/instance.js login import eumetsat --reason \"<why>\" < token-file`). If the service is stopped for 30 days the login lapses and must be repeated."
         }
       }
     },
     "required": [
       "OPENCONDITIONS_SECRETS_KEY",
-      "OPENCONDITIONS_INSTANCE_ID",
-      "OPENCONDITIONS_INGEST_FEEDS",
-      "OPENCONDITIONS_INGEST_WORKER_FEEDS"
+      "OPENCONDITIONS_INSTANCE_ID"
     ]
   }
 }

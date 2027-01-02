@@ -1,15 +1,28 @@
-import { readCredential, strictCredential } from "@openconditions/core/credentials";
+import { type CredentialEnv, strictCredential } from "@openconditions/core/credentials";
 import type { CatalogFeed, CredentialField, FeedDefinition } from "./types.js";
-
-/** Where credentials are read from: `process.env` or a test's stand-in. */
-export type Env = Record<string, string | undefined>;
 
 /** A field of the feed (`api_key`) or a shared field (`@mobilithek.cert`). */
 export type CredentialRef = string;
 
+/**
+ * The credentials one piece of work goes by, each by its name
+ * (`mobilithek.cert`): read once, from one place and at one version, before the
+ * first request, and the same for every retry and for what is scrubbed from a
+ * message. Who hands them out decides where they come from; nothing here looks
+ * for a value anywhere else.
+ */
+export type CredentialValues = Readonly<Record<string, string | undefined>>;
+
+/** What work of a feed that needs none goes by. */
+export const NO_CREDENTIALS: CredentialValues = {};
+
 export interface FeedCredentialName {
   ref: CredentialRef;
-  env: string;
+  /** The provider account the field belongs to: a shared group, else the feed that declares it. */
+  account: string;
+  field: string;
+  /** `<account>.<field>`: what {@link CredentialValues} and every message call it. */
+  name: string;
   optional: boolean;
   default?: string;
   /** A field of a group of settings (see {@link isSettingsGroup}): a base URL, not a secret. */
@@ -30,43 +43,45 @@ function envSegment(s: string): string {
 /** A shared ref, `@group.field`: one dot, both sides named. */
 const SHARED_REF = /^@([^.]+)\.([^.]+)$/;
 
-/** The env var that holds a credential: `<OWNER>_<FIELD>`, or `<GROUP>_<FIELD>` for a shared ref.
- *  Throws on a shared ref that is not `@group.field`. */
+/**
+ * The provider account and the field a ref names: the shared group's for
+ * `@group.field`, else the declaring feed's own. Throws on a shared ref that is
+ * not `@group.field`.
+ */
+export function credentialField(
+  ownerId: string,
+  ref: CredentialRef,
+): { account: string; field: string } {
+  if (!ref.startsWith("@")) return { account: ownerId, field: ref };
+  const match = SHARED_REF.exec(ref);
+  if (!match) throw new Error(`${ref} is not a shared credential ref (@group.field)`);
+  return { account: match[1] as string, field: match[2] as string };
+}
+
+/**
+ * The variable a deployment may provision a credential by, `<ACCOUNT>_<FIELD>`:
+ * the rule the image's fixed mapping is generated with. A running service reads
+ * that mapping and never derives a name, which a catalogue could then choose.
+ */
 export function credentialEnvName(ownerId: string, ref: CredentialRef): string {
-  if (ref.startsWith("@")) {
-    const match = SHARED_REF.exec(ref);
-    if (!match) throw new Error(`${ref} is not a shared credential ref (@group.field)`);
-    return `${envSegment(match[1] as string)}_${envSegment(match[2] as string)}`;
-  }
-  return `${envSegment(ownerId)}_${envSegment(ref)}`;
+  const { account, field } = credentialField(ownerId, ref);
+  return `${envSegment(account)}_${envSegment(field)}`;
 }
 
 /**
  * The name of the OAuth2 grant an `oauth2-authorization-code` auth reads: the
- * shared group of its `clientId` ref, so every feed of one account shares
- * one login, else the feed that owns the field.
+ * provider account of its `clientId`, so every feed of one account shares
+ * one login.
  */
-export function oauthGrantKey(ownerId: string, clientIdRef: CredentialRef): string {
-  if (clientIdRef.startsWith("@")) {
-    const match = SHARED_REF.exec(clientIdRef);
-    if (!match) throw new Error(`${clientIdRef} is not a shared credential ref (@group.field)`);
-    return match[1] as string;
-  }
-  return ownerId;
-}
+export const oauthGrantKey = (ownerId: string, clientIdRef: CredentialRef): string =>
+  credentialField(ownerId, clientIdRef).account;
 
-/**
- * Resolve a credential value, supporting the `*_FILE` convention used by
- * file-based secret delivery (Docker `secrets:` mounts at `/run/secrets/<KEY>`).
- * Prefers a non-empty env var; otherwise reads the file named by `<KEY>_FILE`.
- * An empty/whitespace env var falls through to the file, so a blank placeholder
- * never shadows a mounted secret. Returns `undefined` when neither yields a
- * non-empty value.
- */
-export function resolveCredential(env: Env, name: string): string | undefined {
-  const read = readCredential(env, name);
-  // A missing or unreadable secret file is "not set": the feed is skipped.
-  return "value" in read ? read.value : undefined;
+/** A credential's value: what was handed out for it, else the default its field declares. */
+export function credentialValue(
+  values: CredentialValues,
+  { name, default: fallback }: Pick<FeedCredentialName, "name" | "default">,
+): string | undefined {
+  return values[name]?.trim() || fallback;
 }
 
 export { strictCredential };
@@ -77,7 +92,7 @@ export { strictCredential };
  * mounts a vault secret). Throws naming both when neither is set, and naming
  * the file and the cause when `<NAME>_FILE` yields nothing.
  */
-export function requireCredential(env: Env, name: string): string {
+export function requireCredential(env: CredentialEnv, name: string): string {
   const value = strictCredential(env, name);
   if (value === undefined) {
     throw new Error(`${name} is required: set it, or ${name}_FILE to a file holding it`);
@@ -137,8 +152,6 @@ export function credentialRefs(
     for (const text of texts) for (const ref of placeholders(text)) add(ref);
     if (endpoint.expand) add(endpoint.expand);
   }
-  // The list also reads the single-URL setting on older installations.
-  if (found.has("@overpass.urls")) add("@overpass.url", true);
   return [...found].map(([ref, { optional }]) => ({ ref, optional }));
 }
 
@@ -153,49 +166,41 @@ export function isSettingsGroup(fields: Readonly<Record<string, CredentialField>
   return all.length > 0 && all.every((field) => field.default !== undefined);
 }
 
-/**
- * A shared field's value for a reader that is no feed (the road-graph import):
- * its env var or `_FILE` variant, else its default. Undefined when neither is
- * set or the catalogue declares no such field.
- */
-export function sharedCredentialValue(
-  groups: Readonly<Record<string, Readonly<Record<string, CredentialField>>>>,
-  ref: CredentialRef,
-  env: Env = process.env,
-): string | undefined {
-  const match = SHARED_REF.exec(ref);
-  if (!match) throw new Error(`${ref} is not a shared credential ref (@group.field)`);
-  const field = groups[match[1] as string]?.[match[2] as string];
-  if (!field) return undefined;
-  return resolveSettingValue(ref, env, field.default);
-}
-
-/** Prefer explicit settings (including the legacy Overpass URL) over catalogue defaults. */
-export function resolveSettingValue(
-  ref: CredentialRef,
-  env: Env,
-  fallback?: string,
-): string | undefined {
-  return (
-    resolveCredential(env, credentialEnvName("", ref)) ??
-    (ref === "@overpass.urls" ? resolveCredential(env, "OVERPASS_URL") : undefined) ??
-    fallback
-  );
-}
-
-/** Every credential a feed reads (see {@link credentialRefs}) with its env name.
- *  A catalogue child uses its parent's names. */
+/** Every credential a feed reads (see {@link credentialRefs}), by the account it
+ *  belongs to. A catalogue child uses its parent's. */
 export function feedCredentialNames(feed: CatalogFeed): FeedCredentialName[] {
   const ownerId = feed.parentSourceId ?? feed.id;
   return credentialRefs(feed).map(({ ref, optional }) => {
-    const field = ref.startsWith("@") ? feed.sharedFields?.[ref] : feed.credentials?.[ref];
+    const declared = ref.startsWith("@") ? feed.sharedFields?.[ref] : feed.credentials?.[ref];
+    const { account, field } = credentialField(ownerId, ref);
     const out: FeedCredentialName = {
       ref,
-      env: credentialEnvName(ownerId, ref),
-      optional: optional === true || field?.optional === true,
+      account,
+      field,
+      name: `${account}.${field}`,
+      optional: optional === true || declared?.optional === true,
     };
-    if (field?.default !== undefined) out.default = field.default;
+    if (declared?.default !== undefined) out.default = declared.default;
     if (feed.settingRefs?.includes(ref)) out.setting = true;
     return out;
   });
+}
+
+/** The account whose login (an OAuth2 grant) a feed reads with. */
+export const feedLogin = (feed: CatalogFeed): string | undefined =>
+  feed.auth?.kind === "oauth2-authorization-code"
+    ? oauthGrantKey(feed.parentSourceId ?? feed.id, feed.auth.clientId)
+    : undefined;
+
+/** The provider accounts a feed goes by. */
+export function feedAccounts(feed: CatalogFeed): string[] {
+  const login = feedLogin(feed);
+  return [
+    ...new Set([
+      ...feedCredentialNames(feed)
+        .filter(({ setting }) => !setting)
+        .map(({ account }) => account),
+      ...(login ? [login] : []),
+    ]),
+  ].sort();
 }

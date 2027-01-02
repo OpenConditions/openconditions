@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { importBoundaryViolations } from "../check-import-boundaries.ts";
+import { hostEntryViolations, importBoundaryViolations } from "../check-import-boundaries.ts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -38,25 +38,17 @@ describe("AST architecture boundaries", () => {
   );
 
   it.each([
-    'import { getPeerHealth as readHealth } from "@openconditions/federation";',
-    'import {\n getPeerHealth\n} from "@openconditions/federation";',
-    'export { getPeerHealth } from "@openconditions/federation";',
+    'import { isPeerBlocked as blocked } from "@openconditions/federation";',
+    'import {\n isPeerBlocked\n} from "@openconditions/federation";',
+    'export { isPeerBlocked } from "@openconditions/federation";',
     'export * from "@openconditions/federation";',
     'const transport = await import("@openconditions/federation");',
     'const transport = require("@openconditions/federation");',
-    'export type Health = import("@openconditions/federation").PeerHealthRow;',
+    'export type Blocked = import("@openconditions/federation").BlockedPeer;',
     'import transport = require("@openconditions/federation");',
-    'import { getPeerHealth } from "../../../../packages/federation/src/peer-health.js";',
+    'import { isPeerBlocked } from "../../../../packages/federation/src/peer-blocklist.js";',
   ])("rejects transport dependencies in truth paths: %s", async (source) => {
     expect(await violations(source, landing)).toBe(1);
-  });
-
-  it("lets truth paths admit peer records through the transport-free admission entry", async () => {
-    const source = 'import { admitFederatedRecord } from "@openconditions/federation/admit";';
-    expect(await violations(source, landing)).toBe(0);
-    expect(
-      await violations('import { x } from "@openconditions/federation/admitted";', landing),
-    ).toBe(1);
   });
 
   it.each(["packages/model/src/kernel/location.ts", "packages/model/src/__tests__/kernel.test.ts"])(
@@ -130,7 +122,7 @@ describe("AST architecture boundaries", () => {
 
   it("allows explanatory comments and ordinary strings containing forbidden module names", async () => {
     const source = `
-      // import { getPeerHealth } from "@openconditions/federation";
+      // import { isPeerBlocked } from "@openconditions/federation";
       /* export * from "@openconditions/ingest/pipeline/normalize"; */
       export const note = 'import("@openconditions/probe-spike")';
     `;
@@ -192,6 +184,93 @@ describe("AST architecture boundaries", () => {
         "services/contributions-api/src/__tests__/example.test.ts",
       ),
     ).toBe(0);
+  });
+});
+
+describe("the importers' boundaries", () => {
+  const roads = 'import { parseDatex2 } from "@openconditions/roads";';
+
+  it.each([
+    "services/ingest/src/pipeline/run-parse.ts",
+    "services/ingest/src/importers/registry.ts",
+    "services/federation/src/index.ts",
+    "packages/storage/src/index.ts",
+    "scripts/export-atlas.ts",
+  ])("keep readers out of what runs beside them: %s", async (path) => {
+    expect(await violations(roads, path)).toBe(1);
+    expect(await violations('import "@openconditions/datex2";', path)).toBe(1);
+    expect(await violations('import "@openconditions/roads/test/readers";', path)).toBe(1);
+    expect(
+      await violations('import { roads } from "@openconditions/roads/descriptor";', path),
+    ).toBe(0);
+  });
+
+  it("let tests and an importer's own child run a reader", async () => {
+    expect(await violations(roads, "services/ingest/src/__tests__/run.test.ts")).toBe(0);
+    expect(await violations(roads, "services/ingest/src/importers/child/serve.ts")).toBe(0);
+    expect(await violations(roads, "packages/roads/src/importers/datex2.ts")).toBe(0);
+  });
+
+  it("keep the road network free of readers and of the framework", async () => {
+    const path = "packages/road-network/src/bind/geo.ts";
+    for (const name of ["roads", "ingest-framework/importer", "openlr", "storage"]) {
+      expect(await violations(`import "@openconditions/${name}";`, path), name).toBe(1);
+    }
+    for (const name of ["core", "model", "model-roads"]) {
+      expect(await violations(`import "@openconditions/${name}";`, path), name).toBe(0);
+    }
+  });
+
+  it("keep the framework's host side out of readers", async () => {
+    const root = 'import { politeFetch } from "@openconditions/ingest-framework";';
+    const importer = 'import { defineImporter } from "@openconditions/ingest-framework/importer";';
+    for (const path of ["packages/fuel/src/formats/minetur.ts", "packages/datex2/src/xml.ts"]) {
+      expect(await violations(root, path)).toBe(1);
+      expect(await violations(importer, path)).toBe(0);
+    }
+    expect(await violations(root, "packages/roads/src/catalog/wzdx.ts")).toBe(0);
+  });
+
+  it("keep the child runtime out of its host", async () => {
+    for (const source of [
+      'import { serve } from "./child/serve.js";',
+      'await import("../importers/child/serve.js");',
+    ]) {
+      expect(await violations(source, "services/ingest/src/importers/runner.ts")).toBe(1);
+    }
+    expect(
+      await violations(
+        'import { ImporterChild } from "./child-process.js";',
+        "services/ingest/src/importers/runner.ts",
+      ),
+    ).toBe(0);
+  });
+
+  it("follow a descriptor through barrels to a reader or a parser library", () => {
+    const base = "packages/fuel/src";
+    const files: Record<string, string> = {
+      [`${base}/descriptor.ts`]:
+        'import { defineDomain } from "@openconditions/ingest-framework/importer";\nimport { NAMES } from "./names/index.js";\nimport type { Row } from "./formats/minetur.js";',
+      [`${base}/names/index.ts`]: 'export * from "./list.js";',
+      [`${base}/names/list.ts`]: "export const NAMES = [];",
+      [`${base}/importers/registers.ts`]: 'import { minetur } from "../formats/minetur.js";',
+      [`${base}/formats/minetur.ts`]: 'import { XMLParser } from "fast-xml-parser";',
+    };
+    const found = (over: Record<string, string> = {}) =>
+      hostEntryViolations("fuel", [`${base}/importers/registers.ts`], (path) => {
+        return { ...files, ...over }[path];
+      }).map(({ file, line, specifier }) => [file, line, specifier]);
+    expect(found()).toEqual([]);
+    const list = `${base}/names/list.ts`;
+    expect(found({ [list]: '\nexport { minetur } from "../formats/minetur.js";' })).toEqual([
+      [list, 2, "../formats/minetur.js"],
+    ]);
+    expect(found({ [list]: 'import { XMLParser } from "fast-xml-parser";' })).toEqual([
+      [list, 1, "fast-xml-parser"],
+    ]);
+    expect(found({ [list]: 'export * from "../importers/registers.js";' })).toEqual([
+      [list, 1, "../importers/registers.js"],
+    ]);
   });
 });
 
@@ -304,5 +383,25 @@ describe("workspace dependency declarations", () => {
         "integrations/crowd-reports/src/web/ReportDialog.tsx",
       ),
     ).toBe(1);
+  });
+});
+
+describe("the page on work and locks", () => {
+  const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
+  const page = read("docs/work-and-locks.md");
+
+  it("lists the locks in the order `lock-order.ts` keeps", () => {
+    const order = read("services/ingest/src/authority/lock-order.ts");
+    const kept = [...order.matchAll(/^ \* (\d+)\. (.+?)(?= \(|[:;,])/gm)].map((m) => m.slice(1));
+    const told = [...page.matchAll(/^\| (\d+) +\| (.+?) +\|/gm)].map((m) => m.slice(1));
+    expect(kept.length).toBeGreaterThan(5);
+    expect(told).toEqual(kept);
+  });
+
+  it("links to files that have what it names", () => {
+    const links = [...page.matchAll(/\[`([^`]+)`\]\(https:[^)]+\/blob\/main\/([^)]+)\)/g)];
+    expect(links.length).toBe(page.match(/blob\/main/g)?.length);
+    for (const [, name = "", file = ""] of links)
+      expect(file.endsWith(name) || read(file).includes(name), `${name} in ${file}`).toBe(true);
   });
 });

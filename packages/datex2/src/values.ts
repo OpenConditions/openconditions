@@ -1,4 +1,4 @@
-import { isPlausibleWgs84, reprojectorFor } from "@openconditions/ingest-framework";
+import { isPlausibleWgs84, reprojectorFor } from "@openconditions/ingest-framework/importer";
 import {
   getXmlAttribute,
   getXmlChildText,

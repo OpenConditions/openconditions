@@ -1,4 +1,4 @@
-import { entryOf } from "@openconditions/ingest-framework";
+import { entryOf } from "@openconditions/ingest-framework/importer";
 import { type DirectionRef, Geometry, type Text } from "@openconditions/model";
 import type { RoadEvent, RoadRef } from "../model.js";
 import type { SnapshotEvent } from "../snapshot.js";
@@ -74,7 +74,18 @@ const COMPASS: Record<string, DirectionRef["compass"]> = {
   westbound: "W",
   wb: "W",
   nw: "NW",
+  nord: "N",
+  est: "E",
+  sud: "S",
+  ouest: "W",
+  northeast: "NE",
+  southeast: "SE",
+  southwest: "SW",
+  northwest: "NW",
 };
+
+/** A heading as the keys above write it: `South East` and `south-east` as `southeast`. */
+const headingKey = (text: string) => text.replace(/[\s-]+/g, "");
 
 /** Ring-road loops as sources write them (WZDx `inner-loop`, `outer-loop`). */
 const LOOPS: Record<string, DirectionRef["loop"]> = {
@@ -95,7 +106,14 @@ const BOTH = new Set([
   "b",
   "all",
   "all directions",
+  "sud et nord",
+  "nord et sud",
+  "ouest et est",
+  "est et ouest",
 ]);
+
+/** What publishers write where they have no direction to state. */
+const NO_DIRECTION = new Set(["n/a", "none", "undefined", "unknown"]);
 
 /**
  * A parser's free-text direction as a DirectionRef. A bearing becomes basis
@@ -104,12 +122,25 @@ const BOTH = new Set([
  * `loop` beside the verbatim text; anything else stays verbatim text with
  * value `unknown` (or `both` when it says so). Only an Alert-C direction
  * carries an axis, so only it may be positive or negative. A direction the
- * parser already read from a coded value (`directionRef`) is taken as it is.
+ * parser already read from a coded value (`directionRef`) is taken as it is. An
+ * event that states its direction on its roads alone has the one they agree on:
+ * a road reference has no member for it, and a closure of one carriageway
+ * without its direction would close both.
  */
 export function directionOf(event: RoadEvent): DirectionRef | undefined {
   if (event.directionRef !== undefined) return event.directionRef;
-  return directionFromText(event.direction, event.externalRefs?.tmc !== undefined);
+  const onRoads = new Set(
+    (event.roads ?? []).map(({ direction }) => direction?.trim() || undefined),
+  );
+  const [only] = onRoads;
+  const agreed = onRoads.size === 1 ? only : undefined;
+  const alertC = event.externalRefs?.tmc !== undefined;
+  return directionFromText(event.direction, alertC) ?? directionFromText(agreed, alertC);
 }
+
+/** A bearing in degrees from north. More than a circle is a sign for none. */
+export const bearingIn = (text: string): number | undefined =>
+  /^\d+(?:\.\d+)?$/.test(text) && Number(text) <= 360 ? Number(text) % 360 : undefined;
 
 /**
  * A free-text direction as a DirectionRef; `alertC` says the record is placed
@@ -120,16 +151,18 @@ export function directionFromText(
   alertC: boolean,
 ): DirectionRef | undefined {
   const raw = value?.trim();
-  if (!raw) return undefined;
-  const lower = raw.toLowerCase();
+  const lower = raw?.toLowerCase();
+  if (!raw || !lower || NO_DIRECTION.has(lower)) return undefined;
   if (alertC && (lower === "positive" || lower === "negative" || lower === "both")) {
     return { value: lower, basis: "alert_c" };
   }
   if (/^\d+(?:\.\d+)?$/.test(raw)) {
-    const bearingDeg = Number(raw) % 360;
-    return { value: "unknown", basis: "bearing", bearingDeg };
+    const bearingDeg = bearingIn(raw);
+    return bearingDeg === undefined
+      ? undefined
+      : { value: "unknown", basis: "bearing", bearingDeg };
   }
-  const compass = entryOf(COMPASS, lower);
+  const compass = entryOf(COMPASS, headingKey(lower));
   if (compass) return { value: "unknown", basis: "compass", compass, text: raw };
   const loop = entryOf(LOOPS, lower);
   if (loop) return { value: "unknown", basis: "text", loop, text: raw };
@@ -172,6 +205,7 @@ function roadRefOf(road: RoadRef): Record<string, unknown> | undefined {
   if (road.carriageway) out["carriageway"] = road.carriageway;
   if (road.milepostFrom !== undefined) out["milepostFrom"] = road.milepostFrom;
   if (road.milepostTo !== undefined) out["milepostTo"] = road.milepostTo;
+  if (road.kmFrom !== undefined) out["kmFrom"] = road.kmFrom;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -234,4 +268,4 @@ export function locationOf(
   };
 }
 
-export { entryOf } from "@openconditions/ingest-framework";
+export { entryOf } from "@openconditions/ingest-framework/importer";

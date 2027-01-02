@@ -3,7 +3,7 @@ import {
   feedProvenance,
   pointLocation,
   type RecordDraft,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   type COMPARISON_OPERATORS,
   observationId,
@@ -22,6 +22,10 @@ export type BorderFeed = Pick<
   CatalogFeed,
   "id" | "format" | "attribution" | "license" | "licenseUrl"
 >;
+
+/** What a crossing is stored under. */
+export const crossingId = (feed: Pick<BorderFeed, "id">, localId: string): string =>
+  sourceRecordId("feature", feed.id, localId);
 
 export type BorderMode = (typeof BORDER_MODES)[number];
 export type BorderProgram = (typeof BORDER_PROGRAMS)[number];
@@ -116,7 +120,7 @@ export function crossingDraft(
   }));
   const portIds = input.portIds ?? [];
   return {
-    id: sourceRecordId("feature", feed.id, input.localId),
+    id: crossingId(feed, input.localId),
     class: "feature",
     kind: "border_crossing",
     temporality: "static",

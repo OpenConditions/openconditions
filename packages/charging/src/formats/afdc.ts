@@ -3,11 +3,14 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  type RecordSkipReason,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -291,8 +294,7 @@ interface Network {
 function networksOf(bodies: readonly Buffer[]): Map<string, Network> {
   const networks = new Map<string, Network>();
   for (const body of bodies) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    for (const entry of Array.isArray(doc) ? doc.filter(isRecord) : []) {
+    for (const entry of readList(body, "the electric networks list").filter(isRecord)) {
       const key = text(entry["key"]);
       const name = text(entry["name"]);
       const url = text(entry["url"]);
@@ -416,7 +418,7 @@ function siteOf(
  * position, or with one that places nothing, is counted as such.
  */
 export function parseAfdc(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -424,22 +426,21 @@ export function parseAfdc(
   const seen = new Set<string>();
   const networks = networksOf(payloads["networks"] ?? []);
   for (const body of payloads["main"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const stations =
-      isRecord(doc) && Array.isArray(doc["fuel_stations"]) ? doc["fuel_stations"] : [];
-    for (const station of stations) {
+    for (const station of readList(body, "the station list", "fuel_stations")) {
       if (!isRecord(station)) {
         recordSkipped(feed.id, "malformed");
         continue;
       }
+      const id = text(station["id"]);
+      const unread = (reason: RecordSkipReason) =>
+        recordUnread(feed.id, reason, id === undefined ? undefined : siteId(feed, id));
       // A station of another fuel is no charging site, but it is a record of the answer.
       if (station["fuel_type_code"] !== undefined && station["fuel_type_code"] !== "ELEC") {
-        recordSkipped(feed.id, "unknown_type");
+        unread("unknown_type");
         continue;
       }
-      const id = text(station["id"]);
       if (id === undefined || seen.has(id)) {
-        recordSkipped(feed.id, "malformed");
+        unread("malformed");
         continue;
       }
       // A missing coordinate is not zero: Number(null) would place the station at the equator.
@@ -448,7 +449,7 @@ export function parseAfdc(
         Number(text(station["longitude"]) ?? Number.NaN),
       );
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(station["latitude"], station["longitude"]));
+        unread(unplacedReason(station["latitude"], station["longitude"]));
         continue;
       }
       seen.add(id);

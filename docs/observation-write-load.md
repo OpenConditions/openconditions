@@ -12,12 +12,6 @@ out=$(mktemp -d)
 echo "$out"
 
 OC_TEST_POSTGIS_PROFILE=pg18 \
-OC_RUN_LATEST_WRITE_BENCHMARK=1 \
-OC_LATEST_WRITE_BENCHMARK_RECEIPT="$out/latest-writes-pg18.json" \
-pnpm exec vitest run --project integration \
-  packages/storage/src/__tests__/latest-write-wal.integration.test.ts
-
-OC_TEST_POSTGIS_PROFILE=pg18 \
 OC_RUN_PAGE_WRITE_BENCHMARK=1 \
 OC_PAGE_WRITE_BUFFERS_MB=96 \
 OC_PAGE_WRITE_RECEIPT="$out/latest-page-writes-pg18.json" \
@@ -31,6 +25,8 @@ OC_FUSED_BENCH_RECEIPT="$out/compact-fused-lineage.json" \
 pnpm exec vitest run --project integration \
   packages/storage/src/__tests__/fused-page-writes.integration.test.ts
 ```
+
+The integration suite holds the writer to a limit on every run. [The test](../packages/storage/src/__tests__/latest-write-wal.integration.test.ts) writes the same polls to a server of its own and counts the log bytes one reading leaves, which depend on what is written and not on the machine. It also requires that every update stays heap-only and writes no template again. Raise the limit only with a change that needs it, and say why.
 
 Record the source revision, image digest, PostgreSQL version, architecture and settings with each receipt. The [profile list](../packages/test-database/src/profile.ts) defaults to `pg19`. Even with `pg18` selected, the pinned image differs from the older receipts below. Use the source and image recorded in each receipt for a historical comparison.
 
@@ -54,7 +50,7 @@ To vary dimensions, set positive integers for `OC_PAGE_WRITE_ROWS`, `OC_PAGE_WRI
 
 ## Compare a running installation
 
-Keep the compatible SQL decoders `conditions.observation_record` and `conditions.observation_fusion_provenance` during [upgrades and rollback](backup-restore-upgrade.md). Older rows convert on their next changed reading. Avoid a bulk rewrite and exclude the initial template replacement from steady-state measurements.
+`pnpm qualify:capacity` takes the snapshots below, checks that two windows match and prints the comparison. See [Measure your own hardware](capacity.md#measure-your-own-hardware). Use the steps here to look at single counters.
 
 For PostgreSQL 18, configure `psql` for the target database. Run this [read-only snapshot](../scripts/snapshot-observation-writes.sql) at both ends of each window, saving each result separately.
 
@@ -62,7 +58,7 @@ For PostgreSQL 18, configure `psql` for the target database. Run this [read-only
 psql -X -v ON_ERROR_STOP=1 -qAt -f scripts/snapshot-observation-writes.sql > "writes-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
 ```
 
-1. Confirm several successful polls. Then compare matched 24-hour windows covering checkpoints, derivation, rollups and retention. Keep feed and database settings constant. Discard intervals crossing a restart or statistics reset.
+1. Confirm several successful polls. Then compare matched 24-hour windows covering checkpoints, derivation, rollups and retention. Keep feed and database settings constant, including the [bundled database settings](compose.md#tuning-the-bundled-database). Change one at a time. Discard intervals crossing a restart or statistics reset.
 2. Take deltas of cumulative WAL, checkpointer, relation I/O and table counters. Capture the container's physical-device `io.stat` separately. **Never add WAL, relation writes and device bytes together.** They overlap. Do not sum virtual and physical device layers either.
 3. Compare successful polls, rejects, latest updates, HOT rate, history, maintenance and other applications' activity. Check IDs, timestamps, quality, provenance and rollup counts. Source publication counters cannot attribute physical writes to a feed.
 

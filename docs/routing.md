@@ -24,6 +24,8 @@ Look for a `ready` graph, a generation and the expected regions. **An empty list
 
 ## Import a road graph
 
+[Declare a database limit](capacity.md#declare-limits) first, for example with `instance preview --limit database=200GB`, and apply it. Without one, ingest builds no road graph.
+
 No regions are selected by default. Choose regions that overlap your road feeds. Selecting a feed or downloading a map in OpenMapX does not configure this graph.
 
 Set `SEGMENT_REGIONS` on primary ingest. This example downloads the German extract from Geofabrik and keeps motorways and ramps. Check [download terms and attribution](https://download.geofabrik.de/) and allow space for the download, temporary extracts and the database. The importer needs `osmium` on its path.
@@ -59,10 +61,10 @@ For a trip that might cross a closure later, request `GET /segments/conditions.j
 
 ```bash
 curl -fsS "$base/valhalla/exclusions.json?bbox=$box" |
-  jq '{exclude_locations, speed_caps, routing_evidence}'
+  jq '{exclude_locations, speed_caps, omitted_closures, routing_evidence}'
 ```
 
-This endpoint requires a box. It includes effects that apply to every car. Only closures covering entire ways in both directions produce avoidance points, up to 45 in total. Partial or one-way closures require the directed feed. Mandatory speed limits appear separately as caps per span. A client must implement those caps to use them.
+This endpoint requires a box. It includes effects that apply to every car. Only closures covering entire ways in both directions produce avoidance points. Valhalla takes few of them, so there are at most 45, and each closure gets one before any gets a second. `omitted_closures` lists the conditions left without a point in a busy box. A route can still use those roads, so ask for a smaller box. Partial or one-way closures require the directed feed. Mandatory speed limits appear separately as caps per span. A client must implement those caps to use them.
 
 ## Check a feed over time
 

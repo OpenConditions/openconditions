@@ -1,7 +1,7 @@
 import { type IngestDomain, regionFileJsonSchema } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { roadsDomain } from "../domain.js";
+import { roadsDomain } from "../descriptor.js";
 import { roadsFeedShape } from "../feed-schema.js";
 
 const roadsFeedSchema = z.object(roadsFeedShape).strict();

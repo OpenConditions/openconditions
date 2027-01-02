@@ -6,11 +6,11 @@ describe("ingestRoleFromEnv", () => {
     expect(ingestRoleFromEnv({})).toBe("primary");
     expect(ingestRoleFromEnv({ OPENCONDITIONS_INGEST_ROLE: "" })).toBe("primary");
     expect(ingestRoleFromEnv({ OPENCONDITIONS_INGEST_ROLE: "primary" })).toBe("primary");
-    expect(ingestRoleFromEnv({ OPENCONDITIONS_INGEST_ROLE: " Feeds " })).toBe("feeds");
+    expect(ingestRoleFromEnv({ OPENCONDITIONS_INGEST_ROLE: " Heavy " })).toBe("heavy");
   });
 
   it("fails on any other value", () => {
-    expect(() => ingestRoleFromEnv({ OPENCONDITIONS_INGEST_ROLE: "heavy" })).toThrow(
+    expect(() => ingestRoleFromEnv({ OPENCONDITIONS_INGEST_ROLE: "feeds" })).toThrow(
       /OPENCONDITIONS_INGEST_ROLE/,
     );
   });

@@ -119,7 +119,12 @@ describe("the OpenAPI document", () => {
     expect(names("/segments/conditions.json")).toEqual(["bbox", "at", "scheduled"]);
     expect(names("/segments/profiles.json")).toEqual(["coverage"]);
     expect(names("/segments/speed.csv")).toEqual(["coverage"]);
-    expect(responses("/segments/speed-ways.csv")["503"]).toBeDefined();
+    for (const path of [
+      "/segments/speed-ways.csv",
+      "/segments/speed.csv",
+      "/segments/profiles.json",
+    ])
+      expect(responses(path)["503"]?.content).toEqual({ "application/json": {} });
     expect(required("/segments/speed.csv")).toEqual([]);
     expect(Object.keys(responses("/segments/speed.csv")["200"]!.content!)).toEqual(["text/csv"]);
     expect(Object.keys(responses("/segments.geojson")["200"]!.content!)).toEqual([
@@ -148,7 +153,15 @@ describe("the OpenAPI document", () => {
     expect(names("/observations")).toEqual(
       expect.arrayContaining(["subject", "property", "qualifiers", "from", "to", "resolution"]),
     );
-    expect(names("/features/{id}")).toEqual(["id", "at", "expand"]);
+    for (const route of [...API_ROUTES, ...PUBLISH_ROUTES]) {
+      const allows = ["/features", "/features/{id}", "/observations/latest", "/offers"].includes(
+        route.path,
+      );
+      for (const parameter of ["acquisition", "acquireSource"]) {
+        expect(names(route.path)?.includes(parameter), route.path).toBe(allows);
+      }
+    }
+    expect(names("/features/{id}")).toEqual(expect.arrayContaining(["id", "at", "expand"]));
     expect(names("/offers/{id}")).toEqual(["id"]);
   });
 
@@ -172,6 +185,18 @@ describe("the OpenAPI document", () => {
     // The stream and the other collections take no window.
     expect(names("/stream")).not.toContain("from");
     expect(names("/features")).not.toContain("subtype");
+  });
+
+  it("lets every paged situation collection name its use, and no feed that holds no peer's records", () => {
+    const { op } = operations();
+    const uses = (path: string) =>
+      op(path).parameters.flatMap((p) => (p.name === "use" ? [p.schema] : []));
+    for (const path of ["/situations", "/situations.geojson", "/situations.jsonld"]) {
+      expect(uses(path), path).toMatchObject([{ enum: ["display", "alerts", "routing"] }]);
+    }
+    for (const path of ["/traff.xml", "/cifs.xml", "/cifs.json", "/stream"]) {
+      expect(uses(path), path).toEqual([]);
+    }
   });
 
   it("documents exact native cell IDs and known partial or absent canonical credits", () => {
@@ -248,11 +273,23 @@ describe("the OpenAPI document", () => {
     }
   });
 
-  it("documents the rate limit's 429 on every route and the stream cap's 503", () => {
+  it("documents what any answer can meet: the rate limit, a full server and too large a read", () => {
     const { responses } = operations();
-    for (const route of API_ROUTES) expect(responses(route.path)["429"], route.path).toBeDefined();
-    expect(responses("/stream")["503"]).toBeDefined();
-    expect(responses("/situations")["503"]).toBeUndefined();
+    for (const route of [...API_ROUTES, ...PUBLISH_ROUTES]) {
+      expect(responses(route.path)["429"], route.path).toBeDefined();
+      expect(responses(route.path)["503"], route.path).toBeDefined();
+    }
+    const unlimited = [...API_ROUTES, ...PUBLISH_ROUTES]
+      .map((r) => r.path)
+      .filter((path) => responses(path)["413"] === undefined);
+    // What reads no records: the service's own definitions, its catalogue and its state.
+    expect(unlimited.sort()).toEqual([
+      "/feeds/status",
+      "/openapi.json",
+      "/schemas/{path}",
+      "/sources",
+      "/taxonomy",
+    ]);
   });
 
   it("says a single record past its expiry answers 404, and when /features/{id} refetches", () => {

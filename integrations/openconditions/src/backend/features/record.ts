@@ -135,6 +135,12 @@ export function sourcesOf(record: Rec): RecordSource[] {
   return out;
 }
 
+/** Whether a peer sent the record: OpenConditions puts the receipt on every record it took from one. */
+export function isReceived(record: Rec): boolean {
+  const chain = rec(record.provenance).originChain;
+  return Array.isArray(chain) && chain.length > 0;
+}
+
 /** The ids of the records a canonical feature was built from: its members and merged records. */
 export function memberIdsOf(record: Rec): string[] {
   const provenance = rec(record.provenance);

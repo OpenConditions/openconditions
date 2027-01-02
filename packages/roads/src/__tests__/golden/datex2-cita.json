@@ -135,6 +135,11 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "bearing",
+        "bearingDeg": 76
+      },
       "admin": {
         "country": "LU"
       }
@@ -145,7 +150,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234860",
-      "recordVersion": "3",
+      "recordVersion": "234860-1/3",
       "sourceUpdatedAt": "2026-06-25T19:59:48+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -180,6 +185,11 @@
         "sourceRecordRef": "234860-1/3",
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "bearing",
+          "bearingDeg": 76
         },
         "compliance": "mandatory",
         "normalization": "complete",
@@ -328,12 +338,22 @@
               ]
             }
           ],
+          "direction": {
+            "value": "unknown",
+            "basis": "bearing",
+            "bearingDeg": 297
+          },
           "admin": {
             "country": "LU"
           }
         },
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "bearing",
+          "bearingDeg": 297
         },
         "compliance": "mandatory",
         "normalization": "complete",
@@ -353,7 +373,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "70e9e7abe7264aebae74da39c26ce7e2165f40fbad3f29676012de6be8217e34"
+    "contentHash": "bfa5b666473c978c62cb03eb8daa67e5192569258bff945586b333163e1f4252"
   },
   {
     "id": "oc:situation:lu-cita-events:234859",
@@ -627,6 +647,11 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "bearing",
+        "bearingDeg": 336
+      },
       "admin": {
         "country": "LU"
       }
@@ -637,7 +662,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234859",
-      "recordVersion": "3",
+      "recordVersion": "234859-1/3",
       "sourceUpdatedAt": "2026-06-25T19:59:07+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -673,6 +698,11 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "unknown",
+          "basis": "bearing",
+          "bearingDeg": 336
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -691,7 +721,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "07cb8b2ec8a151f4a01272346bcba14100668bb5377192ddef2e91bcd7b32491"
+    "contentHash": "eb568f5b17abe5f7153348f8d6bba9e72eb6942b0886dfc11a965be1a04cd07e"
   },
   {
     "id": "oc:situation:lu-cita-events:234858",
@@ -781,6 +811,11 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "bearing",
+        "bearingDeg": 198
+      },
       "admin": {
         "country": "LU"
       }
@@ -791,7 +826,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234858",
-      "recordVersion": "3",
+      "recordVersion": "234858-2/3",
       "sourceUpdatedAt": "2026-06-25T19:35:44+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -827,6 +862,11 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "unknown",
+          "basis": "bearing",
+          "bearingDeg": 198
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -845,7 +885,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "1c6e7b514f6433419e7977b664f917759df273fb585531f7eb3143c9e4000573"
+    "contentHash": "b26e0a9341dbd56b1867a3497532cf982a370eda7f58d6540aa375b2803eec23"
   },
   {
     "id": "oc:situation:lu-cita-events:234857",
@@ -883,6 +923,11 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "bearing",
+        "bearingDeg": 161
+      },
       "admin": {
         "country": "LU"
       }
@@ -893,7 +938,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234857",
-      "recordVersion": "5",
+      "recordVersion": "234857-1/5",
       "sourceUpdatedAt": "2026-06-25T19:33:53+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -928,6 +973,11 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "unknown",
+          "basis": "bearing",
+          "bearingDeg": 161
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -946,7 +996,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "79a60a8ca5af5206a3df6919c2577460c48884c99c123df1dcbb0e10ee0a91c1"
+    "contentHash": "a04a1df4904ecf9946f26ed4dcee523e729e57654a7ae9c432cfe591d228f5b3"
   },
   {
     "id": "oc:situation:lu-cita-events:234810",
@@ -984,6 +1034,11 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "bearing",
+        "bearingDeg": 300
+      },
       "admin": {
         "country": "LU"
       }
@@ -994,7 +1049,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234810",
-      "recordVersion": "4",
+      "recordVersion": "234810-1/4",
       "sourceUpdatedAt": "2026-06-25T14:16:47+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -1028,6 +1083,11 @@
         "sourceRecordRef": "234810-1/4",
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "bearing",
+          "bearingDeg": 300
         },
         "compliance": "mandatory",
         "normalization": "complete",
@@ -1068,12 +1128,22 @@
               ]
             }
           ],
+          "direction": {
+            "value": "unknown",
+            "basis": "bearing",
+            "bearingDeg": 120
+          },
           "admin": {
             "country": "LU"
           }
         },
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "unknown",
+          "basis": "bearing",
+          "bearingDeg": 120
         },
         "compliance": "mandatory",
         "normalization": "complete",
@@ -1093,6 +1163,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "66de7fbd6babbcb34790c26972bb7a2042650ef706ffef3d9a326f0da63b8b81"
+    "contentHash": "96db92e94264324784854754b967b9a57030fdc52d717894c1450af2636e81b8"
   }
 ]

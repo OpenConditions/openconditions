@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
+import type { CamerasCatalogFeed } from "@openconditions/cameras";
+import { camerasReaders } from "@openconditions/cameras/test/readers";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources, writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -7,7 +8,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 const source = repoFeed("ca-bc-drivebc-cameras");
@@ -115,6 +116,13 @@ afterAll(async () => {
 
 test("actual pipeline publishes public view credits and keeps last good inventory on qualification failure", async () => {
   const deps = { sql: db.sql, lookup, now: () => now, fetch: serve(bytes) };
+  // DriveBC publishes daily. Its request allowance uses the database's UTC
+  // day, which does not advance when the fixture clock does.
+  const nextDay = async () => {
+    now = new Date(Date.parse(now) + 86_400_000).toISOString();
+    await db.sql`UPDATE conditions.provider_account SET opened_at = opened_at - interval '24 hours'
+      WHERE key = ${`daily source ${feed.id}`}`;
+  };
   const first = await runSource(feed, deps);
   expect(first.error).toBeUndefined();
   const response = await app.inject({
@@ -136,23 +144,27 @@ test("actual pipeline publishes public view credits and keeps last good inventor
   expect(sources.body).toContain("LicenseRef-OGL-BC");
   const held =
     await db.sql`SELECT id, revision, content_hash FROM conditions.feature WHERE source_id = ${feed.id} ORDER BY id`;
+  await nextDay();
   const pending = await runSource(
     { ...feed, snapshot: { ...source.snapshot!, qualification: "pending" } },
     deps,
   );
   expect(pending.error).toMatch(/qualification pending/);
+  await nextDay();
   const empty = await runSource(feed, { ...deps, fetch: serve(Buffer.from("id,cam_group\n")) });
-  expect(empty.error).toBeDefined();
+  expect(empty.error).toMatch(/CSV below qualified minimum/);
+  await nextDay();
   const truncated = await runSource(feed, {
     ...deps,
     fetch: serve(Buffer.from('id,cam_group\n1,"unterminated')),
   });
-  expect(truncated.error).toMatch(/CSV/);
+  expect(truncated.error).toMatch(/unterminated CSV quote/);
+  await nextDay();
   const unavailable = await runSource(feed, {
     ...deps,
     fetch: (async () => new Response("unavailable", { status: 503 })) as typeof fetch,
   });
-  expect(unavailable.error).toBeDefined();
+  expect(unavailable.error).toMatch(/HTTP 503/);
   const after = await app.inject({
     url: "/features?kind=camera&expand=components,latest&bbox=-140,48,-114,61",
   });
@@ -160,6 +172,10 @@ test("actual pipeline publishes public view credits and keeps last good inventor
   expect(
     await db.sql`SELECT id, revision, content_hash FROM conditions.feature WHERE source_id = ${feed.id} ORDER BY id`,
   ).toEqual(held);
+  // The held inventory is older than its two-day validity. Revalidate it
+  // before checking which views are visible alongside another publisher.
+  await nextDay();
+  expect((await runSource(feed, deps)).error).toBeUndefined();
   // Synthetic independent CSV publisher at the same site, with a distinct view.
   // Equal rank falls back to lexical feature id, making DriveBC the non-survivor.
   const peer = { ...feed, id: "aa-camera-peer" };
@@ -176,7 +192,7 @@ test("actual pipeline publishes public view credits and keeps last good inventor
   const canonical = await currentCanonical();
   assertViews(canonical, canonicalId, `${feed.id}/`, ["520", "521"]);
 
-  now = "2026-11-07T02:00:00Z";
+  await nextDay();
   expect((await runSource(feed, { ...deps, fetch: serve(oneView) })).error).toBeUndefined();
   const [surviving] =
     await db.sql`SELECT tombstone_reason, record FROM conditions.feature WHERE id = ${FEATURE}`;
@@ -193,6 +209,7 @@ test("actual pipeline publishes public view credits and keeps last good inventor
   ).not.toContain(`${feed.id}/521`);
   expect(current.latest[canonicalId]!.map((r) => r.componentKey)).not.toContain(`${feed.id}/521`);
 
+  await nextDay();
   const withdrawn = await runSource(feed, { ...deps, fetch: serve(withoutGroup520) });
   expect(withdrawn.error).toBeUndefined();
   const rows =
@@ -203,7 +220,7 @@ test("actual pipeline publishes public view credits and keeps last good inventor
 test("an explicit unapproved upstream licence is retained for operators but rejected publicly", async () => {
   const restricted = { ...feed, id: "zz-unapproved-camera" } as CamerasCatalogFeed;
   await syncSources(db.sql, [feed, restricted]);
-  const parsed = camerasDomain.formats.csv!.parse(
+  const parsed = camerasReaders.csv!.parse(
     restricted,
     { main: [bytes] },
     {

@@ -1,3 +1,4 @@
+import { type QueryRunner, readSeries } from "@openconditions/core";
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
@@ -105,6 +106,52 @@ describe("rollupObservations", () => {
 
   const later = new Date("2026-10-01T19:10:00Z");
 
+  it("returns exactly the same hourly mean when identical readings are stored in reverse order", async () => {
+    const from = new Date("2026-10-01T06:00:00Z");
+    const to = new Date("2026-10-01T07:00:00Z");
+    const [series] = await sql<{ series_id: string; subject_key: string }[]>`
+      SELECT series_id, subject_key FROM conditions.observation_latest WHERE property = 'traffic.speed'`;
+    if (!series) throw new Error("Missing speed fixture");
+    const { series_id: id, subject_key: subjectKey } = series;
+
+    // A sequential scan sees the physical order. The two ways of adding these
+    // three values within a single bin differ in the last bit.
+    const replay = (reverse: boolean) =>
+      sql.begin(async (tx) => {
+        await tx`SET LOCAL enable_indexscan = off`;
+        await tx`SET LOCAL enable_bitmapscan = off`;
+        await tx`
+          INSERT INTO conditions.observation
+            (descriptor_id, series_id, phenomenon_start, fetched_at, recorded_at, retention_days, temporality, aggregation, value_num)
+          SELECT (SELECT id FROM conditions.observation_descriptor WHERE series_id = ${id} LIMIT 1), ${id}, ${from}::timestamptz + n * interval '1 minute', ${to}, ${to}, 1, 'live', 'mean', v
+            FROM (VALUES (1, 80.1), (2, 80.1), (3, 80.2)) a(n, v)
+           ORDER BY n * ${reverse ? -1 : 1}::int`;
+        await tx.unsafe(
+          rollupStatement("hourly"),
+          rollupParameters([{ property: "traffic.speed", bin_width: 2 }], from, to),
+        );
+        const runner: QueryRunner = {
+          execute: async <T>(query: string, params?: unknown[]) =>
+            (await tx.unsafe(query, params as never)) as T,
+        };
+        const answer = await readSeries(
+          runner,
+          registry,
+          { scope: "operator", subjectKey, property: "traffic.speed" },
+          { from, to, now: NOW, resolution: "hourly", limit: 1 },
+        );
+        await tx`DELETE FROM conditions.observation WHERE series_id = ${id} AND phenomenon_start >= ${from} AND phenomenon_start < ${to}`;
+        await tx`DELETE FROM conditions.observation_rollup_hourly WHERE series_id = ${id} AND hour_utc = ${from}`;
+        return answer;
+      });
+    const first = await replay(false);
+    expect(first).toMatchObject({
+      status: "found",
+      rollups: [{ sampleCount: 3, mean: (80.1 + 80.1 + 80.2) / 3 }],
+    });
+    expect(await replay(true)).toEqual(first);
+  });
+
   it("rolls finished hours into a histogram of the declared bin width, leaving open hours", async () => {
     const result = await rollupObservations(sql, { registry, period: "hourly", now: NOW });
     expect(result).toEqual({ through: "2026-10-01T10:00:00.000Z", rows: 1 });
@@ -120,6 +167,26 @@ describe("rollupObservations", () => {
       max: 120,
       mean: (81 + 80.5 + 79 + 120 + 81.9) / 5,
     });
+
+    // Whoever reads the summaries is told up to where there are any.
+    const execute = async <T>(query: string, params?: unknown[]) =>
+      (await sql.unsafe(query, params as never)) as T;
+    const [site] = await sql<{ subject_key: string }[]>`
+      SELECT subject_key FROM conditions.observation_latest WHERE property = 'traffic.speed'`;
+    expect(
+      await readSeries(
+        { execute },
+        registry,
+        { scope: "operator", subjectKey: site!.subject_key, property: "traffic.speed" },
+        {
+          from: new Date("2026-09-30T00:00:00Z"),
+          to: NOW,
+          now: NOW,
+          resolution: "hourly",
+          limit: 9,
+        },
+      ),
+    ).toMatchObject({ rollups: [{ sampleCount: 5 }], through: "2026-10-01T10:00:00.000Z" });
 
     // The frontier moves only when another hour closes.
     expect(await rollupObservations(sql, { registry, period: "hourly", now: NOW })).toEqual({

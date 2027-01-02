@@ -44,7 +44,7 @@ describe("journalLagNotice", () => {
   });
 });
 
-it("locks out writers in a separate statement before taking the delete snapshot", async () => {
+it("locks out writers before it empties the journal", async () => {
   const statements: string[] = [];
   const query = (parts: TemplateStringsArray) => {
     const statement = parts.join("?").trim();
@@ -55,8 +55,12 @@ it("locks out writers in a separate statement before taking the delete snapshot"
   };
   const sql = Object.assign(query, { begin: (run: (tx: typeof query) => unknown) => run(query) });
   await ensureJournalEpoch(sql as unknown as postgres.Sql, { now: new Date(T0).toISOString() });
-  const copy = statements.findIndex((s) => s.startsWith("CREATE TEMP TABLE"));
-  expect(statements[copy - 1]).toBe(
-    "LOCK TABLE conditions.federation_outbox IN ACCESS EXCLUSIVE MODE",
+  // In the order a writer takes them: its source's version, then its events.
+  const emptied = statements.findIndex((s) => s.startsWith("TRUNCATE"));
+  expect(statements[emptied]).toBe(
+    "TRUNCATE conditions.federation_outbox, conditions.federation_erasure",
+  );
+  expect(statements[emptied - 2]).toBe(
+    "LOCK TABLE conditions.source_publication IN EXCLUSIVE MODE",
   );
 });

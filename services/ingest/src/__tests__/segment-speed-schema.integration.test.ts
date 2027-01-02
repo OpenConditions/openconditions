@@ -64,7 +64,6 @@ describe("segment_observation + segment_speed schema", () => {
         "contributing",
         "is_estimated",
         "observed_at",
-        "updated_at",
       ]),
     );
 
@@ -93,8 +92,8 @@ describe("segment_observation + segment_speed schema", () => {
 
     await sql`
       INSERT INTO conditions.segment_speed
-        (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-      VALUES (0, 1, '999:f', 80.0, 100.0, 0.8, 'heavy', 'measured', 'sensor', ARRAY['fi'], false, now(), now())`;
+        (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
+      VALUES (0, 1, '999:f', 80.0, 100.0, 0.8, 'heavy', 'measured', 'sensor', ARRAY['fi'], false, now())`;
 
     const speed = await sql<{ segment_id: string; contributing: string[] }[]>`
       SELECT segment_id, contributing FROM conditions.segment_speed WHERE segment_id = '999:f'`;

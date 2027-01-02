@@ -65,14 +65,16 @@ describe("CLI process boundaries", () => {
     const dir = await mkdtemp(join(tmpdir(), "oc-inspect-cli-"));
     dirs.push(dir);
     const file = join(dir, "sample.json");
-    await writeFile(file, '{"value":[{"Type":"Roadwork","Message":"No geometry"}]}');
+    const dataUpdatedTime = "2026-06-28T09:59:00Z";
+    const features = [{ type: "Feature", geometry: null, properties: {} }];
+    await writeFile(file, JSON.stringify({ type: "FeatureCollection", dataUpdatedTime, features }));
     const result = await promisify(execFile)(
       process.execPath,
       [
         "--import",
         "tsx",
         "services/ingest/src/ops/feed-inspect-command.ts",
-        "sg-lta-events",
+        "fi-digitraffic-events",
         "--at",
         "2026-06-28T10:00:00Z",
         "--payload",
@@ -80,15 +82,10 @@ describe("CLI process boundaries", () => {
       ],
       {
         cwd: new URL("../../../..", import.meta.url),
-        env: {
-          ...process.env,
-          OPENCONDITIONS_FEEDS_REMOTE_ENABLED: "true",
-          OPENCONDITIONS_FEEDS_REMOTE_URL: "https://invalid.test/must-not-fetch",
-        },
       },
     );
     expect(JSON.parse(result.stdout).counts.parsed).toBe(0);
-    expect(result.stderr).toContain("skipped");
+    expect(result.stderr).toContain("missing_identity at features[0]");
   }, 30_000);
 
   it("rejects an explicitly missing or non-directory catalogue mount", async () => {

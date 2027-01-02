@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createMeasuredDataParser, parseDatexMeasuredData } from "../measuredData.js";
-import { createSiteTableParser, parseDatexSiteTable } from "../siteTable.js";
 import { CTX, flowFeed, flows, readings, text } from "./flow-fixtures.js";
+import { createMeasuredDataParser, parseDatexMeasuredData } from "./oracle/measured-data.js";
+import { createSiteTableParser } from "./oracle/site-table.js";
+import { parseDatexSiteTable } from "./reference-documents.js";
 
 const feed = flowFeed("nl-ndw-flow");
 const table = text("ndw-flow-v3/sites.xml");
@@ -78,7 +79,6 @@ describe("NDW DATEX II v3 flow migration", () => {
 
   it("preserves measured times, counts and all-vehicle totals without counting length bands twice", () => {
     const out = parse();
-    expect(out.failed).toBeUndefined();
     expect(out.readings).toHaveLength(2);
     expect(out.readings[0]).toMatchObject({
       site: GAD,
@@ -104,6 +104,33 @@ describe("NDW DATEX II v3 flow migration", () => {
       key: "7",
       property: "traffic.speed",
     });
+  });
+
+  it("finds its table outdated by a site it has not, or has in another revision", () => {
+    const outdated = (xml: string, sites?: ReturnType<typeof parseDatexSiteTable>) => {
+      const parser = createMeasuredDataParser(source, sites);
+      parser.write(xml);
+      return parser.close().tableOutdated;
+    };
+    const sites = parseDatexSiteTable(table);
+    const added = measurements.replaceAll(`id="${GAD}"`, 'id="NEW"');
+    expect(outdated(measurements, sites)).toBe(false);
+    expect(outdated(added, sites)).toBe(true);
+    expect(outdated(measurements.replaceAll('version="1742"', 'version="1743"'), sites)).toBe(true);
+    expect(outdated(added)).toBe(false);
+  });
+
+  it("takes no site's name from the class its reference is of", () => {
+    const named = (reference: string) =>
+      parseDatexMeasuredData(
+        `<d2LogicalModel><siteMeasurements>${reference}<posList>52 5 53 6</posList><measuredValue index="1"><averageVehicleSpeed><speed>50</speed></averageVehicleSpeed></measuredValue></siteMeasurements></d2LogicalModel>`,
+        source,
+        undefined,
+        CTX,
+      ).readings.map((r) => r.site);
+    const reference = '<measurementSiteReference targetClass="MeasurementSiteRecord"';
+    expect(named(`${reference}>SITE-42</measurementSiteReference>`)).toEqual(["SITE-42"]);
+    expect(named(`${reference}/>`)).toEqual(["site-1"]);
   });
 
   describe("dates a reading by the minute that starts at timeValue", () => {
@@ -378,13 +405,14 @@ describe("NDW DATEX II v3 flow migration", () => {
   it("streams nested physicalQuantity wrappers across arbitrary chunk boundaries", () => {
     const siteParser = createSiteTableParser();
     for (let i = 0; i < table.length; i += 7) siteParser.write(table.slice(i, i + 7));
-    expect(siteParser.close()).toEqual(parseDatexSiteTable(table));
-    const reader = createMeasuredDataParser(source, siteParser.close());
+    const sites = siteParser.close();
+    expect(sites).toEqual(parseDatexSiteTable(table));
+    const reader = createMeasuredDataParser(source, sites);
     for (let i = 0; i < measurements.length; i += 7) reader.write(measurements.slice(i, i + 7));
     expect(reader.close()).toEqual(parse());
   });
 
-  it("marks truncated v3 measurements failed rather than publishing a partial snapshot", () => {
-    expect(parse(measurements.slice(0, -300)).failed).toBe(true);
+  it("refuses truncated v3 measurements rather than publishing a partial snapshot", () => {
+    expect(() => parse(measurements.slice(0, -300))).toThrow("truncated");
   });
 });

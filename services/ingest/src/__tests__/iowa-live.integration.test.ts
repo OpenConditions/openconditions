@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   ensureObservationPartitions,
   retentionClasses,
+  syncEventPublication,
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -9,9 +10,10 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { registry } from "./helpers/situations.js";
 
 const source = "us-ia-iowadot-maintenance";
@@ -36,14 +38,14 @@ let clock = "2026-11-09T17:28:40.247Z";
 let db: TestDatabase;
 const app = Fastify();
 const roles = createRoleState();
-const child = createParseProcess({ minBytes: 0 });
+const child = testImporters();
 const poll = (at: string) => {
   clock = at;
   return runSource(feed, {
     sql: db.sql,
     now: () => at,
     roles,
-    parseProcess: child,
+    importers: child,
     fetch: (async () => new Response(body.toString())) as typeof fetch,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     model: { registry, instanceId: "test.local" },
@@ -56,7 +58,7 @@ beforeAll(async () => {
     now: new Date(clock),
   });
   await syncSources(db.sql, [{ ...feed }]);
-  await db.sql`INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, filter, created_at, updated_at) VALUES ('iowa-sub', 'iowa-peer', 'pull', ${db.sql.json({ classes: ["feature", "observation"], properties: ["vehicle.position"] })}, now(), now())`;
+  await syncEventPublication(db.sql, ["feature"]);
   registerScope(app, "iowa-live-test");
   registerApiRoutes(app, db.sql, { registry, now: () => new Date(clock), catalog: REPO_CATALOG });
   await app.ready();
@@ -107,7 +109,7 @@ it("publishes every captured selected row through guarded acquisition, productio
   expect(geo.statusCode).toBe(200);
   expect(geo.json().features).toHaveLength(39);
   const journal =
-    await db.sql`SELECT snapshot FROM conditions.federation_outbox WHERE record_class='observation'`;
+    await db.sql`SELECT snapshot FROM conditions.federation_outbox WHERE record_class='feature'`;
   expect(journal).toHaveLength(39);
   for (const row of journal) {
     expect(row.snapshot.provenance.sourceFormat).toBe("iowa-avl");

@@ -6,6 +6,7 @@ import { drainBindingQueue } from "../pipeline/bind-records.js";
 import { startScheduler } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed, testPlan } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: async () => ({ rebound: 0 }) }));
 vi.mock("../pipeline/bind-records.js", () => ({ drainBindingQueue: vi.fn() }));
@@ -30,14 +31,15 @@ test("a primary with no polls drains periodically, coalesces requests and stops 
     }),
   );
   const inFlight = new InFlight();
-  const stop = startScheduler(sql, sql, new FeedStatusStore(), testPlan([]), {
+  const scheduler = startScheduler(sql, sql, new FeedStatusStore(), testPlan([]), {
+    authority: stubAuthority(),
     secretsKey,
     inFlight,
   });
   try {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(drainBindingQueue).toHaveBeenCalledTimes(1);
-    stop();
+    scheduler.stop();
     const ended = vi.fn();
     void inFlight.done.then(ended);
     await vi.advanceTimersByTimeAsync(0);
@@ -54,20 +56,21 @@ test("a primary with no polls drains periodically, coalesces requests and stops 
     expect(ended).toHaveBeenCalledOnce();
     expect(drainBindingQueue).toHaveBeenCalledTimes(1);
   } finally {
-    stop();
+    scheduler.stop();
   }
 });
 
 test("scheduled JMA polls run without a raw archive, while ordinary polls keep theirs", async () => {
   const archives = new Map<string, boolean>();
-  const stop = startScheduler(
+  const scheduler = startScheduler(
     sql,
     sql,
     new FeedStatusStore(),
     testPlan(["jp-jma-quakes", "jp-jma-alerts", "pl-granica-waits"].map(repoFeed), {
-      role: "feeds",
+      role: "heavy",
     }),
     {
+      authority: stubAuthority("heavy"),
       secretsKey,
       readStatus: async () => new Map(),
       runSource: async (feed, deps) => {
@@ -85,6 +88,6 @@ test("scheduled JMA polls run without a raw archive, while ordinary polls keep t
     });
     expect(drainBindingQueue).not.toHaveBeenCalled();
   } finally {
-    stop();
+    scheduler.stop();
   }
 });

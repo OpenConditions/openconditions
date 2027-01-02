@@ -1,24 +1,43 @@
+import type { Facts, OutputFacts, Receipt } from "@openconditions/importer-contract";
+import type { MergedSource } from "@openconditions/model";
+
+export type { SnapshotAccounting } from "@openconditions/importer-contract";
+
 /** A record a parser produced, before the write seam seals it: plain data the registry validates. */
 export type RecordDraft = Record<string, unknown>;
 
-/**
- * How a complete-snapshot source accounted for every input record of one poll.
- * Counts are of source records; a record served by two partitions counts once.
- */
-export interface SnapshotAccounting {
-  inputCount: number;
-  uniqueCount: number;
-  duplicates: number;
-  accepted: number;
-  terminal: number;
-  /** Records still published whose place could not be read this poll. */
-  unlocatable: number;
-  /** The situations those records belong to: a poll that cannot place them must not end them. */
-  unlocatableSituations: string[];
-  /** The source's local ids of those records, which their effects' ids begin with. */
-  unlocatableRecords: string[];
-  /** Per drafted situation id, how many accepted records it folds. */
-  situationRecords: Record<string, number>;
+/** Role → the payloads of that role's latest fetch. */
+export type FeedPayloads = Readonly<Record<string, readonly Buffer[]>>;
+
+/** A planned request that was answered, with its body where it had one. */
+export type AnsweredRequest = Receipt & { body?: Buffer };
+
+/** What a decode is given beside its payloads. */
+export interface ParseContext extends Facts {
+  /** Decoded reference data by role. */
+  reference: Readonly<Record<string, unknown>>;
+  /** The slot's state as the host last accepted it, and the poll it is of. */
+  state?: SlotState & { asOf: string };
+  /** Every answer of the plan that acquired the payloads, in the order asked. */
+  answers?: readonly AnsweredRequest[];
+  /**
+   * When the publisher gave a payload that is not of this poll: its address failed, or was
+   * not asked, and its last answer is read again. What such a body leaves undated is as old
+   * as that, and not as `fetchedAt`. Undefined for an answer of this poll.
+   */
+  answeredAt?(body: Buffer): string | undefined;
+  /**
+   * Reports that the payload names something the reference data of `role` does
+   * not hold, such as a newer revision of a site. The data is then loaded
+   * again before its cadence is up, though not on every poll.
+   */
+  referenceOutdated?(role: string): void;
+}
+
+/** A slot's state as bytes of its own format, in a version its descriptor names. */
+export interface SlotState {
+  version: number;
+  data: Uint8Array;
 }
 
 /**
@@ -31,7 +50,7 @@ export interface StatusSubject {
   /** The station's own id: the reading's record id. */
   stationId: string;
   /** Captured upstream publishers retained by the full parse for status-only polls. */
-  upstream?: import("@openconditions/model").MergedSource["upstream"];
+  upstream?: MergedSource["upstream"];
   evseKey?: string;
   connectorId?: string;
   /** The station's `[lon, lat]`, which the reading is located at. */
@@ -67,74 +86,21 @@ export interface ObservationRevision {
   suppressed: boolean;
 }
 
-/** Trusted native RFS clocks; never populated from catalogue or payload configuration. */
-export interface NswRfsOrdering {
-  published: string;
-  incidents: { id: string; sent: string; content: string; expiry: string }[];
+/** The records of a decode and what it states about them. */
+export interface DecodedRecords extends OutputFacts {
+  situations: RecordDraft[];
+  features: RecordDraft[];
+  observations: RecordDraft[];
+  offers: RecordDraft[];
+  observationRevisions?: ObservationRevision[];
 }
 
 /** What one poll of a feed parsed into, per record class. */
-export interface ParseOutput {
-  /** False when the provider's current-snapshot contract is not qualified; the worker must retain last-good publication. */
-  snapshotQualified?: boolean;
-  nswRfsOrdering?: NswRfsOrdering;
-  /** Explicit publication authority; omitted fields preserve existing formats. */
-  publication?: {
-    featuresComplete: boolean;
-    offersComplete: boolean;
-    statesComplete: boolean;
-    sourcePublishedAt?: string;
-    /**
-     * For a source with several publishers, a missing site outside these
-     * prefixes or listed in `unread` expires `graceSec` after the first poll
-     * that lacked it. Its offers share that deadline. A site the poll does
-     * report still determines which offers belong to it, even if another
-     * row made its publisher's list incomplete. Omit for a complete source.
-     */
-    stated?: { idPrefixes: string[]; unread: string[]; graceSec: number };
-  };
-  /** Explicit false preserves absent features and display series until provider qualification. */
-  featuresComplete?: boolean;
-  /** Generation of a dated situation snapshot. Older answers may not reverse a withdrawal. */
-  situationsPublishedAt?: string;
-  situations: RecordDraft[];
-  /** False withholds absence-based withdrawal; omitted preserves the format's established complete publication. Independent of received-row accounting. */
-  situationsComplete?: boolean;
-  features: RecordDraft[];
-  observations: RecordDraft[];
-  observationRevisions?: ObservationRevision[];
-  offers: RecordDraft[];
-  /**
-   * The offers' role had no payload, and the components' `tariffRefs` are all
-   * the offers the source names for them, held here or not: none on a
-   * component means it names none. The publication keeps the references to
-   * stored offers that still stand and drops the others. Unset, a component
-   * without references says nothing of its offers.
-   */
-  offersNamedOnly?: true;
-  /** A complete-snapshot source's record accounting. */
-  records?: SnapshotAccounting;
-  /** Source records the parse could not use (a station with no usable position), counted as rejected. */
-  rejected?: number;
+export interface ParseOutput extends DecodedRecords {
   /** A format that reads status alone: where its status records' readings belong. */
   statusIndex?: StatusIndex;
-  /** The publisher cut its answer at a result cap: records past it are missing. */
-  truncated?: boolean;
-  /** SMN rolling bulletin: explicit decisions, never absence authority. */
-  smn?: {
-    partial: true;
-    accepted: number;
-    terminal: number;
-    retained: number;
-    expired: number;
-    withheld: number;
-    diagnostics: { variant: string; reason: string; references: unknown[] }[];
-    suppress: string[];
-  };
-  /** Exact reviewed feature publication verified by its parser. Shrink guards still apply. */
-  qualifiedFeatureSnapshot?: boolean;
-  /** The format independently qualified the entire feature snapshot, including an empty one. */
-  featureSnapshotComplete?: true;
+  /** The state the format proposes in place of the one it was given. */
+  state?: SlotState;
 }
 
 /** What a status-only poll parsed into: readings, and the status records it could not use. */

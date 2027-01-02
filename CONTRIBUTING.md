@@ -10,6 +10,7 @@ Use [Discussions](https://github.com/OpenConditions/openconditions/discussions) 
 | Research a source                                                          | [Catalogue discovery](docs/feed-discovery.md)                                                                                               |
 | Change GeoJSON, JSON-LD, TraFF, CIFS, DATEX II, SSE or Valhalla exclusions | [Publishers](packages/publishers)                                                                                                           |
 | Change a record type or how it is stored                                   | [Model](packages/model), [roads module](packages/model-roads), [core](packages/core) and [database migrations](docs/database-migrations.md) |
+| Change how polls, changes or maintenance run                               | [Work and locks](docs/work-and-locks.md)                                                                                                    |
 | Work on the Python map matcher                                             | [OpenLR resolver](services/openlr-resolver)                                                                                                 |
 | Change what appears in OpenMapX                                            | [OpenMapX integrations](integrations/README.md)                                                                                             |
 | Improve instructions                                                       | [Write and check documentation](docs/documentation.md)                                                                                      |
@@ -38,7 +39,7 @@ Maintaining a component doesn’t make you the project steward. Before a volunta
 
 For a [federation protocol](docs/federation-protocol.md) change that affects other peers, start or join an [Ideas discussion](https://github.com/OpenConditions/openconditions/discussions/categories/ideas) before writing code. Describe the problem, who needs the change and which alternatives you considered. Use a sample request and response to show what happens when the publisher upgrades first and when the subscriber upgrades first.
 
-Invite independent implementers to try the example and operators to flag migration problems. Maintainers explain the decision in the same discussion and link the PR. Update the specification and [test vectors](docs/federation-protocol.md#11-test-vectors) together. Clarifications and small fixes that preserve compatibility can go straight to a PR.
+Invite independent implementers to try the example and operators to flag migration problems. Maintainers explain the decision in the same discussion and link the PR. Update the specification and [test vectors](docs/federation-protocol.md#9-test-vectors) together. Clarifications and small fixes that preserve compatibility can go straight to a PR.
 
 For an independent implementation, see the [reuse terms for the specification and examples](LICENSING.md#reusing-the-federation-protocol). We welcome independently maintained libraries under compatible licenses. Link to the upstream project and its terms when proposing a dependency. Contribute upstream under its own rules. If several projects depend on a shared specification, anyone can propose joint governance in Discussions, including who would review changes and decide compatibility questions.
 
@@ -93,7 +94,7 @@ pnpm verify:full # full Node verification, including the packed consumer
 
 For the same OpenLR cross-check as CI, install the hash-pinned `packages/openlr/python/requirements.txt` into your Python environment, put it on `PATH` and set `OPENLR_CROSSCHECK=required`. The packed consumer uses the pinned pnpm CLI and may fetch pinned tools and type dependencies from npm. Its receipt records the tarball identity and consumer lock. See [OCPI qualification](packages/ocpi/README.md#qualify-a-tarball-without-publishing) for supplied immutable bytes.
 
-`pnpm test` builds the workspace first. CI and `verify:full` check model artifacts once through `scripts/__tests__/model-artifacts.test.ts`. It compares all generated schema and registry Markdown bytes and rejects missing or obsolete schema files. Model and domain tests check schema semantics and determinism. Use `pnpm check:model` for the standalone check, or `pnpm gen:model` to regenerate artifacts after changing the registry. Neither commit nor push hooks run these workspace checks.
+`pnpm test` builds the workspace first. CI and `verify:full` check model artifacts once through `scripts/__tests__/model-artifacts.test.ts`. It compares all generated schema and registry Markdown bytes and rejects missing or obsolete schema files. Model and domain tests check schema semantics and determinism. Use `pnpm check:model` for the standalone check, or `pnpm gen:model` to regenerate artifacts after changing the registry. After changing a message of the federation contract, run `pnpm gen:federation`. Neither commit nor push hooks run these workspace checks.
 
 ### Additional checks
 
@@ -109,6 +110,8 @@ OPENLR_POSTGIS_TESTS=required python -m pytest
 ```
 
 This matches CI and requires Docker plus the resolver's locked development dependencies. PostGIS tests use their own disposable PostgreSQL 19 server, never an operator database. Local `python -m pytest` defaults to optional database availability. Missing Docker or Testcontainers skips the database cases. Required mode fails if those cases are skipped or omitted. Use optional mode for focused non-database tests. Unknown mode values fail.
+
+The [native importers](importers/README.md) are a Rust workspace. Its README lists the checks CI's `native importers` jobs run. Without Rust, `importers/build.sh` builds them in Docker.
 
 For independent interoperability checks, return to the repository root and run `pnpm build`. CI's `interop` job uses JDK 17, a C++20 compiler, Boost.Regex, Python 3.15 and network access. See the [TraFF reader prerequisites](docs/traff.md#independent-reader-checks).
 

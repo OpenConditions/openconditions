@@ -1,12 +1,19 @@
 import {
+  accountFor,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  listedLicense,
   type ParseContext,
   type ParseOutput,
+  type RecordSkipReason,
+  recordOver,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+  UnlicensedSources,
+} from "@openconditions/ingest-framework/importer";
 import {
   CHARGING_BAY_DIRECTIONS,
   CHARGING_BAY_VEHICLE_TYPES,
@@ -41,9 +48,9 @@ import {
 } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
 import { ocpiEnergyMix } from "../energy-mix.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
-import { languageOf, own, reserveKey, type Upstream } from "../records.js";
+import { languageOf, own, reserveKey, siteId, type Upstream } from "../records.js";
 import {
   type BayInput,
   type BayPosition,
@@ -65,7 +72,7 @@ import {
   statusIsLive,
 } from "../site.js";
 import { indexStatus, type StatusIndexDraft, statusReader } from "../status.js";
-import { tariffDraft, tariffUnreadValues, unreadableTariff } from "../tariff.js";
+import { pricedInText, tariffDraft, tariffUnreadValues, unreadableTariff } from "../tariff.js";
 
 /** The live state a status payload gives an EVSE, by uid. */
 export interface EvseState {
@@ -116,7 +123,7 @@ export interface OcpiInput {
   ownTariffsOnly?: boolean;
   /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
   associations?: ReadonlyMap<string, string[]>;
-  /** OCPDB: the upstream sources a location's `source` names. */
+  /** OCPDB: every upstream source a location's `source` can name. */
   sources?: ReadonlyMap<string, OcpdbSource>;
   /**
    * The tariffs could not be read, though the source has them: each connector
@@ -248,26 +255,18 @@ const PLUG_AND_CHARGE: ReadonlySet<string> = new Set([
   "ISO_15118_20_PLUG_AND_CHARGE",
 ]);
 
-/** OCPDB writes its sources' licences in words (`CC BY 4.0`, `CC-0`). */
-function licenseId(written: string): string {
-  const t = written.trim();
-  if (/^CC[- ]?0\b/i.test(t)) return "CC0-1.0";
-  const by = t.match(/^CC[- ]BY(?:[- ](SA))?[- ](\d\.\d)$/i);
-  if (by !== null) return `CC-BY-${by[1] === undefined ? "" : "SA-"}${by[2]}`;
-  return t;
-}
-
 function upstreamOf(
   uid: string,
   sources: ReadonlyMap<string, OcpdbSource> | undefined,
   recordId?: string,
 ): Upstream {
   const source = sources?.get(uid);
+  const license = listedLicense(source?.license, source?.licenseUrl);
   return [
     {
       publisher: source?.contributor ?? source?.name ?? uid,
       ...(recordId === undefined ? {} : { recordId }),
-      ...(source?.license === undefined ? {} : { license: licenseId(source.license) }),
+      ...(typeof license === "object" ? { license: license.id } : {}),
     },
   ];
 }
@@ -290,6 +289,48 @@ export const locationUid = (country = "", party = "", location = "", uid = "") =
  */
 export const stationIdOf = (loc: Pick<OcpiLocation, "id" | "country_code" | "party_id">) =>
   `${partyPrefix(loc) ?? ""}${loc.id}`;
+
+/**
+ * What the site of a location the decoder refuses is stored under, when it still gives its
+ * id. Its party is part of that, so a list whose locations name theirs (`ofParty`) has to
+ * give it, and one that nobody can read leaves the location without a name.
+ */
+export function unreadSite(
+  feed: Pick<ChargingReaderFeed, "id">,
+  raw: unknown,
+  { ofParty = false }: { ofParty?: boolean } = {},
+): string | undefined {
+  if (!isRecord(raw)) return undefined;
+  const id = text(raw["id"]);
+  const country_code = text(raw["country_code"])?.toUpperCase();
+  const party_id = text(raw["party_id"])?.toUpperCase();
+  const garbled = (value: unknown) =>
+    value != null && typeof value !== "string" && text(value) === undefined;
+  if (id === undefined || garbled(raw["country_code"]) || garbled(raw["party_id"]))
+    return undefined;
+  const loc = {
+    id,
+    ...(country_code === undefined ? {} : { country_code }),
+    ...(party_id === undefined ? {} : { party_id }),
+  };
+  return ofParty && partyPrefix(loc) === undefined ? undefined : siteId(feed, stationIdOf(loc));
+}
+
+/** Skips a location the decoder refuses, and ends its site where the location says that it is gone. */
+export function skipLocation(
+  feed: Pick<ChargingReaderFeed, "id">,
+  reason: RecordSkipReason,
+  raw: unknown,
+  site: string | undefined,
+): void {
+  const evses = isRecord(raw) && Array.isArray(raw["evses"]) ? raw["evses"] : [];
+  const removed = (evse: unknown) =>
+    isRecord(evse) && text(evse["status"])?.toUpperCase() === "REMOVED";
+  const over =
+    isRecord(raw) && (raw["publish"] === false || (evses.length > 0 && evses.every(removed)));
+  if (site !== undefined && over) recordOver(feed.id, site, reason);
+  else recordUnread(feed.id, reason, site);
+}
 
 function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
   if (times === undefined) return undefined;
@@ -409,6 +450,8 @@ function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_pl
   return new Map(collisions.map((uid) => [uid, reserveKey(reserved, evseKey(uid))]));
 }
 
+const NO_SOURCES = "ocpi: locations without the list of their sources";
+
 /**
  * OCPI locations as charging sites: an EVSE per charge point (removed ones
  * left out, and a location whose points are all removed with them), its
@@ -430,26 +473,51 @@ function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_pl
  * (`offersNamedOnly`).
  */
 export function mapOcpi(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   input: OcpiInput,
   ctx: ParseContext,
 ): ParseOutput {
+  // A list that names nobody is no answer, or it would leave every location out.
+  if (input.sources?.size === 0) throw new Error(NO_SOURCES);
   const out = emptyParseOutput();
   const resolve = tariffResolver(input.tariffs, input.ownTariffsOnly);
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
   const unreadable = new Set<TariffSource>();
   const inspected = new Set<TariffSource>();
+  const barred = new Set<TariffSource>();
+  const unlicensed = new UnlicensedSources(feed.id);
+  /**
+   * Leaves out a record of an OCPDB source whose licence keeps it from others,
+   * or that the list of sources does not name, and one that names no source. A
+   * source that is listed as having no licence is under the bundle's.
+   */
+  const leftOut = (uid: string | undefined, featureId?: string): boolean => {
+    if (input.sources === undefined) return false;
+    const source = uid === undefined ? undefined : input.sources.get(uid);
+    if (source === undefined) {
+      unlicensed.leaveOutUnlisted(uid, featureId);
+      return true;
+    }
+    const standing = listedLicense(source.license, source.licenseUrl);
+    if (standing === "none" || typeof standing === "object") return false;
+    unlicensed.leaveOut(standing, source.name, source.license ?? source.licenseUrl, featureId);
+    return true;
+  };
   if (input.tariffsLeftOut) out.offersNamedOnly = true;
   let unknown = 0;
   const unread = () => {
     unknown++;
   };
   for (const loc of input.locations) {
-    if (loc.publish === false) continue;
     const stationId = stationIdOf(loc);
+    if (loc.publish === false) {
+      recordOver(feed.id, siteId(feed, stationId));
+      continue;
+    }
     if (seen.has(stationId)) continue;
     seen.add(stationId);
+    if (leftOut(loc.source, siteId(feed, stationId))) continue;
     const naive = own(PUBLISHER_ZONES, feed.region);
     const zone = naive ?? loc.time_zone ?? "UTC";
     const point: [number, number] = [loc.coordinates.longitude, loc.coordinates.latitude];
@@ -483,7 +551,10 @@ export function mapOcpi(
       });
     }
     // Every charge point taken away: the location is gone, as one not to be published.
-    if (loc.evses.length > 0 && evses.length === 0) continue;
+    if (loc.evses.length > 0 && evses.length === 0) {
+      recordOver(feed.id, siteId(feed, stationId));
+      continue;
+    }
 
     // The site's tariffs, and per EVSE the ids its connectors name.
     const tariffs = new Map<string, TariffSource>();
@@ -551,14 +622,23 @@ export function mapOcpi(
     for (const capability of connectorCapabilities) if (!PLUG_AND_CHARGE.has(capability)) unread();
 
     const offered = new Set<string>();
+    // The prices only a text gives, by its language: no offer can state them.
+    const priceTexts = new Map<string, Set<string>>();
     for (const source of tariffs.values()) {
       const tariff = source.read();
       if (!inspected.has(source)) {
         inspected.add(source);
-        unknown += tariffUnreadValues(tariff);
+        if (leftOut(tariff.source)) barred.add(source);
+        else unknown += tariffUnreadValues(tariff);
       }
+      if (barred.has(source)) continue;
       if (unreadableTariff(tariff)) {
         unreadable.add(source);
+        continue;
+      }
+      if (pricedInText(tariff)) {
+        for (const { lang, text } of displayTexts(tariff.tariff_alt_text))
+          priceTexts.set(lang, (priceTexts.get(lang) ?? new Set()).add(text));
         continue;
       }
       const offer = tariffDraft(feed, stationId, zonedTariff(tariff, zone), {
@@ -651,6 +731,7 @@ export function mapOcpi(
       ...(amenities.length === 0 ? {} : { amenities }),
       ...(images.length === 0 ? {} : { images }),
       ...(energyMix === undefined ? {} : { energyMix }),
+      tariffText: [...priceTexts].map(([lang, texts]) => ({ lang, text: [...texts].join("\n") })),
       ...(loc.help_phone === undefined ? {} : { hotline: loc.help_phone }),
       ...(directions.length === 0 ? {} : { directions }),
       ...(relatedLocations.length === 0 ? {} : { relatedLocations }),
@@ -660,7 +741,8 @@ export function mapOcpi(
     out.features.push(siteDraft(feed, site, ctx.fetchedAt));
   }
   out.rejected = input.rejected;
-  recordSkipped(feed.id, "malformed", unreadable.size);
+  if (input.sources !== undefined) unlicensed.stateIn(out);
+  countSkipped(feed.id, "malformed", unreadable.size);
   recordSkipped(feed.id, "unknown_value", unknown);
   out.statusIndex = index;
   colocateSites(out);
@@ -706,7 +788,7 @@ const readable = (state: EvseState, zone: string, fetchedAt: string) => {
  * `unknown_value`.
  */
 export function ocpiStatusReadings(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   statuses: ReadonlyMap<string, EvseState>,
   index: StatusIndex,
   ctx: ParseContext,
@@ -740,7 +822,7 @@ export function ocpiStatusReadings(
 
 /** The status-only reading of an OCPI feed's `status` role. */
 export function parseOcpiStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,
@@ -750,12 +832,12 @@ export function parseOcpiStatus(
 
 /**
  * The records of the list bodies, read as they are consumed and each with
- * its bytes; one `normalise` refuses is skipped under the decoder's reason.
+ * its bytes; one `normalise` refuses is `refused` under the decoder's reason.
  */
 function* recordsOf<T>(
-  feedId: string,
   bodies: readonly Buffer[],
   normalise: (raw: unknown) => T,
+  refused: (reason: OcpiDecodeError["reason"], raw: unknown) => void,
 ): Generator<OcpiListEntry<T>, void> {
   for (const body of bodies) {
     for (const { value, bytes } of ocpiListEntries<unknown>(body)) {
@@ -764,11 +846,12 @@ function* recordsOf<T>(
         record = normalise(value);
       } catch (error) {
         if (!(error instanceof OcpiDecodeError)) throw error;
-        recordSkipped(feedId, error.reason);
+        refused(error.reason, value);
         continue;
       }
       yield { value: record, bytes };
     }
+    accountFor(body);
   }
 }
 
@@ -777,7 +860,16 @@ export function* locationsOf(
   feedId: string,
   bodies: readonly Buffer[],
 ): Generator<OcpiLocation, void> {
-  for (const { value } of recordsOf(feedId, bodies, normaliseLocation)) yield value;
+  const feed = { id: feedId };
+  const refused: [reason: OcpiDecodeError["reason"], raw: unknown][] = [];
+  let ofParty = false;
+  const refuse = (...one: (typeof refused)[number]) => refused.push(one);
+  for (const { value } of recordsOf(bodies, normaliseLocation, refuse)) {
+    ofParty ||= partyPrefix(value) !== undefined;
+    yield value;
+  }
+  for (const [reason, raw] of refused)
+    skipLocation(feed, reason, raw, unreadSite(feed, raw, { ofParty }));
 }
 
 /**
@@ -802,7 +894,8 @@ export function* tariffsOf(
   feedId: string,
   bodies: readonly Buffer[],
 ): Generator<TariffSource, void> {
-  for (const { value, bytes } of recordsOf(feedId, bodies, normaliseTariff)) {
+  const refused = (reason: OcpiDecodeError["reason"]) => countSkipped(feedId, reason);
+  for (const { value, bytes } of recordsOf(bodies, normaliseTariff, refused)) {
     yield tariffSource(value, rereadTariff(bytes));
   }
 }
@@ -837,12 +930,13 @@ function statusesOf(
       const key = isRecord(raw) ? keyOf(raw) : undefined;
       const status = isRecord(raw) ? text(raw["status"])?.toUpperCase() : undefined;
       if (!isRecord(raw) || key === undefined || status === undefined) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         continue;
       }
       const at = text(raw["status_last_updated"]) ?? text(raw["last_updated"]);
       states.set(key, at === undefined ? { status } : { status, at });
     }
+    accountFor(body);
   }
   return states;
 }
@@ -853,7 +947,7 @@ function statusesOf(
  * reads them, without which nothing says what a connector named.
  */
 export const tariffsLeftOut = (
-  feed: Partial<Pick<ChargingCatalogFeed, "endpoints">>,
+  feed: Partial<Pick<ChargingReaderFeed, "endpoints">>,
   payloads: FeedPayloads,
 ): boolean =>
   (payloads["tariffs"] ?? []).length === 0 &&
@@ -863,12 +957,23 @@ export const tariffsLeftOut = (
 /** The tariff ids of each EVSE across the pages of the associations endpoint. */
 function associationsOf(bodies: readonly Buffer[]): Map<string, string[]> {
   const byEvse = new Map<string, string[]>();
-  for (const page of bodies.map(ocpdbAssociations)) {
-    for (const [uid, ids] of page) {
+  for (const body of bodies) {
+    for (const [uid, ids] of ocpdbAssociations(body)) {
       byEvse.set(uid, [...new Set([...(byEvse.get(uid) ?? []), ...ids])]);
     }
+    accountFor(body);
   }
   return byEvse;
+}
+
+/** The sources of every page by uid. */
+function sourcesOf(bodies: readonly Buffer[]): Map<string, OcpdbSource> {
+  const byUid = new Map<string, OcpdbSource>();
+  for (const body of bodies) {
+    for (const [uid, source] of ocpdbSources(body)) byUid.set(uid, source);
+    accountFor(body);
+  }
+  return byUid;
 }
 
 /**
@@ -876,10 +981,12 @@ function associationsOf(bodies: readonly Buffer[]): Map<string, string[]> {
  * `{items}` pages), and optionally `status` live EVSE states by uid,
  * `tariffs`, and OCPDB's `associations` and `sources`. A location or
  * tariff the decoder refuses is skipped under its reason: `no_geometry`
- * without usable coordinates, else `malformed`.
+ * without usable coordinates, else `malformed`. A feed with a `sources`
+ * endpoint is refused without an answer of it: its sources have licences of
+ * their own, which nothing else states.
  */
 export function parseOcpi(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -887,6 +994,7 @@ export function parseOcpi(
   if (main.length === 0) return emptyParseOutput();
   const associations = payloads["associations"];
   const sources = payloads["sources"];
+  if (!sources?.length && feed.endpoints?.["sources"] !== undefined) throw new Error(NO_SOURCES);
   return mapOcpi(
     feed,
     {
@@ -898,9 +1006,7 @@ export function parseOcpi(
       ...(associations === undefined || associations.length === 0
         ? {}
         : { associations: associationsOf(associations) }),
-      ...(sources === undefined || sources.length === 0
-        ? {}
-        : { sources: new Map(sources.flatMap((body) => [...ocpdbSources(body)])) }),
+      ...(sources === undefined || sources.length === 0 ? {} : { sources: sourcesOf(sources) }),
     },
     ctx,
   );

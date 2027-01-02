@@ -8,7 +8,6 @@ export {
 export * from "./attester/index.js";
 export { applyCorroboration, resolveSurvivors } from "./evidence/corroborate.js";
 export { recomputeEvidence } from "./evidence/recompute.js";
-export { eraseRecord } from "./federation/tombstone.js";
 export {
   isValidContextPart,
   type PublicContext,

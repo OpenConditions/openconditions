@@ -2,7 +2,7 @@ import {
   type CatalogFeed,
   feedProvenance,
   type RecordDraft,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { observationId } from "@openconditions/model";
 
 /** What a vehicle record takes from its feed: its identity, its format and its terms. */
@@ -24,7 +24,7 @@ export function provenance(
   return feedProvenance(feed, recordId, "bulk", upstream);
 }
 
-export { epochOf, pointLocation, utcInstant } from "@openconditions/ingest-framework";
+export { epochOf, pointLocation, utcInstant } from "@openconditions/ingest-framework/importer";
 
 /** An observation draft with its id, which names its series and instant. */
 export function withObservationId(feed: Pick<VehiclesFeed, "id">, draft: RecordDraft): RecordDraft {
@@ -44,4 +44,4 @@ export function lonLat(position: unknown): [number, number] | undefined {
   return [x, y];
 }
 
-export { jsonOf } from "@openconditions/ingest-framework";
+export { jsonOf } from "@openconditions/ingest-framework/importer";

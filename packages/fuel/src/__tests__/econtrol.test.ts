@@ -1,8 +1,8 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { fuelDomain } from "../domain.js";
 import { readingsFor } from "./helpers/component-readings.js";
 import { econtrolFeed, fixture, parseContext } from "./helpers/fuel-feed.js";
+import { fuelReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -20,7 +20,7 @@ type Draft = Record<string, unknown>;
 const ANSWERS = ["die", "sup", "gas"].map((t) => fixture(`econtrol-by-address-${t}.json`));
 
 const parse = (payloads: Buffer[] = ANSWERS) =>
-  fuelDomain.formats["econtrol"]!.parse(econtrolFeed(), { main: payloads }, parseContext(FETCHED));
+  fuelReaders["econtrol"]!.parse(econtrolFeed(), { main: payloads }, parseContext(FETCHED));
 
 const FEED = "at-econtrol-fuel";
 

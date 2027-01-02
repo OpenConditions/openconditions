@@ -13,7 +13,8 @@ const parse = (body: Buffer = fixture("evroam.geojson")) => parsePayloads({ main
 const site = siteFor("nz-nzta-charging");
 
 describe("evroam", () => {
-  test("EVRoam: a tethered CCS group of two is one EVSE of quantity 2 with a cable connector", () => {
+  test("EVRoam: a site is keyed by its place and name; plugs that may share a unit are uncounted", () => {
+    drainSkipped("nz-nzta-charging");
     const out = parse();
     expect(out.features).toHaveLength(6);
     // GlobalID and OBJECTID change on every daily reload: the site is keyed by
@@ -28,37 +29,29 @@ describe("evroam", () => {
       },
     ]);
     expect(JSON.stringify(mangere)).not.toMatch(/5520cf9d|719395/);
-    // Two CCS and two CHAdeMO at 75 kW are two dual-head units, not four
-    // charge points: one group of two with both plugs.
+    // Two CCS and two CHAdeMO at 75 kW beside four car parks may be two units
+    // with both plugs or four of one each: the plugs are published, uncounted.
+    const plug = (key: string, standard: string) => [
+      { key, kind: "evse", details: { kind: "evse", v: 1 } },
+      {
+        key: `${key}/1`,
+        parentKey: key,
+        kind: "connector",
+        details: {
+          kind: "connector",
+          v: 1,
+          standard,
+          format: "cable",
+          current: "dc",
+          maxPowerKw: 75,
+        },
+      },
+    ];
     expect(components(mangere)).toEqual([
-      { key: "1", kind: "evse", details: { kind: "evse", v: 1, quantity: 2 } },
-      {
-        key: "1/1",
-        parentKey: "1",
-        kind: "connector",
-        details: {
-          kind: "connector",
-          v: 1,
-          standard: "IEC_62196_T2_COMBO",
-          format: "cable",
-          current: "dc",
-          maxPowerKw: 75,
-        },
-      },
-      {
-        key: "1/2",
-        parentKey: "1",
-        kind: "connector",
-        details: {
-          kind: "connector",
-          v: 1,
-          standard: "CHADEMO",
-          format: "cable",
-          current: "dc",
-          maxPowerKw: 75,
-        },
-      },
+      ...plug("1", "IEC_62196_T2_COMBO"),
+      ...plug("2", "CHADEMO"),
     ]);
+    expect(drainSkipped("nz-nzta-charging")).toEqual({ unknown_value: 1 });
     expect(mangere).toMatchObject({
       name: [{ lang: "en", text: "bp charge Mangere" }],
       operator: { name: [{ lang: "en", text: "BP" }] },
@@ -90,7 +83,7 @@ describe("evroam", () => {
       ["3/1", undefined, "IEC_62196_T2", "socket", "ac", 25],
     ]);
     expect(ormiston?.["access"]).toEqual({ audience: "unknown", payment: ["free"] });
-    // A CHAdeMO and a CCS1 group of one at 50 kW: one unit, uncounted.
+    // A CHAdeMO and a CCS1 plug at 50 kW with one car park between them: one unit.
     const paeratea = site(parse(), "-37.1447,174.8881,paeratea");
     expect(
       components(paeratea).map((c) => [c.key, c.details["quantity"], c.details["standard"]]),
@@ -166,8 +159,9 @@ describe("evroam", () => {
     expect(components(ormiston).find((c) => c.kind === "charging_bay")?.details).toMatchObject({
       timeLimit: { value: 120, unit: "min" },
     });
-    // The current and status no group of the layer writes; the group without its plug.
-    expect(drainSkipped("nz-nzta-charging")).toEqual({ unknown_value: 2, malformed: 1 });
+    // The current and status no group of the layer writes, and the uncounted
+    // plugs of Mangere; the group without its plug.
+    expect(drainSkipped("nz-nzta-charging")).toEqual({ unknown_value: 3, malformed: 1 });
   });
 
   test.each([

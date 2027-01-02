@@ -2,15 +2,19 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { underRole } from "../authority/role-sql.js";
 import {
   maintainPartitions,
   maintainPartitionsAtBoot,
   maintainPartitionsHourly,
 } from "../record-jobs.js";
+import { testAuthority } from "./helpers/authority.js";
 import { withHeldLock } from "./helpers/held-lock.js";
 
 let db: TestDatabase;
 let pools: ReturnType<typeof import("../db.js").openIngestDatabase>;
+/** The maintenance pool as the jobs of the role write through it. */
+let maintenance: postgres.Sql;
 const registry = productionRegistry();
 const NOW = new Date("2026-10-10T12:00:00Z");
 
@@ -18,11 +22,12 @@ beforeAll(async () => {
   db = await createTestDatabase();
   vi.stubEnv("DATABASE_URL", db.url);
   pools = (await import("../db.js")).openIngestDatabase();
+  maintenance = underRole(pools.maintenanceSql, await testAuthority(db.sql));
 }, 180_000);
 
 afterAll(async () => {
   vi.unstubAllEnvs();
-  await Promise.all([pools?.sql.end(), pools?.apiSql?.end(), pools?.maintenanceSql.end()]);
+  await Promise.all(Object.values(pools ?? {}).map((pool) => pool?.end()));
   await db?.close();
 });
 
@@ -76,16 +81,28 @@ describe("the ingest pools", () => {
   });
 });
 
+it("the maintenance pool writes in a transaction held to the role, or not at all", async () => {
+  await db.sql`CREATE TABLE conditions.pool_probe (n int)`;
+  await expect(
+    pools.maintenanceSql`INSERT INTO conditions.pool_probe VALUES (1)`.execute(),
+  ).rejects.toMatchObject({ code: "25006" });
+  await maintenance.begin((tx) => tx`INSERT INTO conditions.pool_probe VALUES (2)`);
+  await db.sql`UPDATE conditions.ingest_role_lease SET expires_at = clock_timestamp()`;
+  await expect(
+    maintenance.begin((tx) => tx`INSERT INTO conditions.pool_probe VALUES (3)`),
+  ).rejects.toThrow(/no longer holds the role/);
+  expect([...(await db.sql`SELECT n FROM conditions.pool_probe`)]).toEqual([{ n: 2 }]);
+  await testAuthority(db.sql);
+});
+
 describe("partition maintenance on the maintenance pool", () => {
-  it("gives up on a held lock after its lock_timeout, and the hourly run leaves it for the next", async () => {
+  it("gives up on a held lock after its lock_timeout, and the hourly run says it is not through", async () => {
     const before = await partitionCount();
     await withHeldLock(holdHistory, async () => {
-      await expect(maintainPartitions(pools.maintenanceSql, registry, NOW)).rejects.toMatchObject({
+      await expect(maintainPartitions(maintenance, registry, NOW)).rejects.toMatchObject({
         code: "55P03",
       });
-      await expect(
-        maintainPartitionsHourly(pools.maintenanceSql, registry, NOW),
-      ).resolves.toBeUndefined();
+      await expect(maintainPartitionsHourly(maintenance, registry, NOW)).resolves.toBe(false);
       expect(await partitionCount()).toBe(before);
     });
   }, 60_000);
@@ -94,7 +111,7 @@ describe("partition maintenance on the maintenance pool", () => {
     await withHeldLock(holdHistory, async (release) => {
       const pauses: number[] = [];
       await maintainPartitionsAtBoot(
-        pools.maintenanceSql,
+        maintenance,
         registry,
         () => NOW,
         async (ms) => {

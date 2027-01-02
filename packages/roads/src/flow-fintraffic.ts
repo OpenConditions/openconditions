@@ -1,8 +1,7 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef } from "@openconditions/model";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** The sliding five-minute sensors, by direction; their value is already an hourly rate for volumes. */
@@ -48,23 +47,18 @@ export function parseFintrafficFlow(
   sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const payload = parseJson(input) as { stations?: unknown } | undefined;
-  if (payload === undefined || payload === null || typeof payload !== "object") {
-    return { readings: [], failed: true };
-  }
-  const stations = payload.stations;
-  if (!Array.isArray(stations)) return { readings: [], failed: true };
+  const stations = readList(input, "the station data", "stations") as Station[];
 
   const readings: FlowReading[] = [];
-  for (const raw of stations as Station[]) {
+  for (const raw of stations) {
     const stationId = raw?.id != null ? String(raw.id) : null;
     if (stationId == null) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const station = sites?.get(stationId);
     if (!station) {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     const sensors = Array.isArray(raw.sensorValues) ? (raw.sensorValues as SensorValue[]) : [];

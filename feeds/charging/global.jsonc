@@ -9,7 +9,8 @@
       "tier": "aggregator",
       "format": "ocm",
       // Read per cell, full objects so each record names its data provider
-      // and that provider's licence. Cloudflare in front refuses ordinary
+      // and that provider's licence, which decides whether it is published
+      // and then is the record's own. Cloudflare in front refuses ordinary
       // clients. OCM asks callers not to repeat queries, so a cell is kept a
       // day.
       "credentials": {
@@ -54,7 +55,7 @@
       "terms": {
         "url": "https://www.openchargemap.org/about/terms",
         "reviewedAt": "2026-10-06",
-        "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence (some NC-SA, some none), which every record names. The provider and its licence must be shown to the end user.",
+        "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence. A record comes under its provider's licence, and one whose provider names none, or one that bars redistribution or commercial use (such as NC-SA), is left out and counted as unlicensed. The provider and its licence must be shown to the end user.",
         "redistribution": false,
       },
       "privacyUrl": "https://www.openchargemap.org/about/terms",

@@ -28,7 +28,7 @@ export const SAMPLES: SkipSamples = {
       },
     },
     payloads: {
-      main: `<payload xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="MeasuredDataPublication" modelBaseVersion="3">
+      main: `<payload xmlns="http://datex2.eu/schema/3/roadTrafficData" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="MeasuredDataPublication" modelBaseVersion="3">
   <publicationTime>2026-07-31T12:00:00Z</publicationTime>
   <measurementSiteTableReference id="routes" version="latest"/>
   <siteMeasurements>

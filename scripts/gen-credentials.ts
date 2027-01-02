@@ -1,13 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { loadIngestCatalog } from "../services/ingest/src/domains.js";
+import { loadCheckoutCatalog } from "../services/ingest/src/domains.js";
 import { SETTING_READERS } from "../services/ingest/src/pipeline/osm-import.js";
 import {
   type CredentialCatalog,
   configSchemaPropertiesFor,
   credentialsDocFor,
   envExampleFor,
-  FEEDS_PROCESS_REQUIRED_FIELDS,
+  provisionedFor,
   REQUIRED_SERVICE_FIELDS,
 } from "./lib/gen-credentials-lib.js";
 
@@ -17,6 +17,8 @@ export interface GenPaths {
   /** The feeds-only ingest manifest, whose fields are the ingest service's. */
   feedsServiceJson?: string;
   doc: string;
+  /** The fixed mapping the ingest service reads a deployment's credentials by. */
+  provisioned?: string;
 }
 
 interface ServiceJson {
@@ -36,8 +38,9 @@ function nextServiceJson(
   svc: ServiceJson,
   catalog: CredentialCatalog,
   required: readonly string[],
+  role?: { heavy: boolean },
 ): string {
-  const properties = configSchemaPropertiesFor(catalog);
+  const properties = configSchemaPropertiesFor(catalog, role);
   for (const key of required) {
     if (properties[key] === undefined) throw new Error(`no config field ${key} to require`);
   }
@@ -74,9 +77,10 @@ const DEFAULT_ENV_PREAMBLE = `# OpenConditions ingest configuration
 DATABASE_URL=postgres://openconditions_ingest:replace-me@localhost:5432/openconditions
 
 # Secrets key (REQUIRED): 64 hex characters, from \`openssl rand -hex 32\`, made
-# once. The OAuth2 grants' tokens are encrypted with it; every other
-# OpenConditions service of the instance gets a copy of this same key. Keep it in
-# your recovery set and out of database backups.
+# once. Provider credentials entered in the instance, OAuth2 logins and private
+# keys are encrypted with it; every other OpenConditions service of the instance
+# gets a copy of this same key. Keep it in your recovery set and out of database
+# backups.
 # OPENCONDITIONS_SECRETS_KEY_FILE may name a file holding it instead.
 OPENCONDITIONS_SECRETS_KEY=
 
@@ -96,14 +100,21 @@ RATE_LIMIT_MAX=120
 RATE_LIMIT_WINDOW_MS=60000
 
 # Operator token (optional, at least 32 characters). See docs/api.md.
-# A valid bearer token permits restricted JSON reads. Public exports still
-# use public access. Leave unset for a public-only API.
+# A valid bearer token permits restricted JSON reads and explicit interactive
+# searches of approved feeds. Reads default to stored data. Public exports
+# still use public access. Leave unset for a public-only API.
 OPENCONDITIONS_OPERATOR_TOKEN=
 
-# How long a bbox read waits for the on-demand sources it fetches, in
-# milliseconds (optional; default 3000). A fetch still running then goes on and
-# lands for the next read; the response reports the source as \`deadline\`.
+# How long an interactive search waits for on-demand sources, in milliseconds
+# (optional, default 3000). A fetch in progress can finish after the response.
+# The response reports the source as \`deadline\`.
 OPENCONDITIONS_ON_DEMAND_DEADLINE_MS=
+
+# Publisher requests per minute for interactive searches from one client
+# address and across this ingest process (optional, defaults 256 and 1024).
+# A search over either limit uses stored data and says how long to wait.
+OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE=
+OPENCONDITIONS_ON_DEMAND_PER_MINUTE=
 
 # Prometheus metrics (optional). Unset port = metrics off. They listen on
 # 127.0.0.1; any address but a loopback one needs the token (at least 32
@@ -112,9 +123,17 @@ OPENCONDITIONS_METRICS_PORT=
 OPENCONDITIONS_METRICS_HOST=
 OPENCONDITIONS_METRICS_TOKEN=
 
-# Immediate reverse-proxy address ranges to trust for client IPs (optional).
-# By default, trust one hop on local and container networks.
-TRUST_PROXY_CIDRS=loopback,linklocal,uniquelocal
+# Administration API (optional). Unset port = off; the instance command does the
+# same. It listens on 127.0.0.1 and always needs its own token (at least 32
+# characters, unlike any other token or key here). See docs/administration-api.md.
+OPENCONDITIONS_ADMIN_PORT=
+OPENCONDITIONS_ADMIN_HOST=
+OPENCONDITIONS_ADMIN_TOKEN=
+
+# The reverse proxies that connect to ingest, by address or subnet (optional).
+# Unset = nobody's X-Forwarded-For is believed: all clients behind a proxy then
+# share one limit. See docs/reverse-proxies.md.
+TRUST_PROXY_CIDRS=
 
 # Proxies in front of that one, such as a CDN: addresses or subnets (optional).
 # Nothing else is trusted beyond the first hop. See docs/reverse-proxies.md.
@@ -158,38 +177,22 @@ OPENCONDITIONS_ARCHIVE_KEEP_NIGHTS=
 # Cron for the nightly build (optional; default "30 3 * * *"; set "off" to disable).
 ARCHIVE_CRON=
 
-# Layered feed delivery (optional). Feeds load at boot from baked-in defaults +
-# an operator-mounted directory + an optional (default-off) remote bundle,
-# merged by feed id with precedence mounted > remote > baked-in.
-#
-# Directory laid out like the baked catalogue (<domain>/<region>.jsonc, optional
-# credentials.jsonc) whose feeds add to or override baked-in ones by id, no
-# rebuild. Unset = baked-in feeds only.
-OPENCONDITIONS_FEEDS_DIR=
-# URL of a remote feed bundle (e.g. a published atlas/<domain>.json). Only used
-# when remote-pull is enabled below.
-OPENCONDITIONS_FEEDS_REMOTE_URL=
-# "true" opts into remote-pull (default off). The bundle is checked like the
-# baked catalogue and URL-guarded; a snapshot is kept under the state dir
-# (\${OPENCONDITIONS_STATE_DIR:-/data}/feeds) so the instance survives the remote
-# being down.
-OPENCONDITIONS_FEEDS_REMOTE_ENABLED=
-
-# The feeds this instance may ask for data: comma-separated feed-id@review
-# entries. Empty asks no publisher for anything. To fill it, set the instance id
-# above and run
-#   pnpm --filter @openconditions/ingest feed-review fi-digitraffic-events
-# which shows the terms and requests of each feed and prints this line. See
+# Which feeds this instance asks for data, and which importers read them, is decided
+# in the database, not here. Once the service runs, see what it offers with
+#   pnpm --filter @openconditions/ingest instance preview --approve fi-digitraffic-events
+# which shows the terms and requests of each feed and how to accept them. See
 # docs/feeds.md.
-OPENCONDITIONS_INGEST_FEEDS=
+#
+# Importer releases (optional; see docs/importer-releases.md). A file with another
+# trust root than the one the image carries, which the service must not be able to
+# write, and the HTTPS address of a mirror.
+OPENCONDITIONS_IMPORTER_TRUST_ROOT=
+OPENCONDITIONS_IMPORTER_ORIGIN=
 
 # A second ingest process for slow feeds (optional; see docs/ingest.md,
 # "A second ingest process"). "primary" (default) serves the API and runs the
-# maintenance; "feeds" only polls the approved feeds the next list names.
+# maintenance; "heavy" only polls the approved feeds assigned to it.
 OPENCONDITIONS_INGEST_ROLE=
-# Comma-separated ids of approved feeds the second process polls. Both
-# processes need this same list and the same OPENCONDITIONS_INGEST_FEEDS.
-OPENCONDITIONS_INGEST_WORKER_FEEDS=
 # "true" lets the nightly job ask Overpass for speed limits at approved
 # sensors without a speed baseline (optional; off by default).
 OPENCONDITIONS_OSM_MAXSPEED_FALLBACK=
@@ -208,7 +211,7 @@ export function nextEnvExample(current: string, catalog: CredentialCatalog): str
 }
 
 /**
- * In --write mode, writes the three artifacts. In check mode, compares and
+ * In --write mode, writes the artifacts. In check mode, compares and
  * collects drift. Throws, in either mode, on an environment entry naming an
  * instance setting.
  */
@@ -227,9 +230,10 @@ export function applyOrCheck(
     const feeds = JSON.parse(readFileSync(paths.feedsServiceJson, "utf8")) as ServiceJson;
     targets.push([
       paths.feedsServiceJson,
-      nextServiceJson(feeds, catalog, FEEDS_PROCESS_REQUIRED_FIELDS),
+      nextServiceJson(feeds, catalog, REQUIRED_SERVICE_FIELDS, { heavy: true }),
     ]);
   }
+  if (paths.provisioned) targets.push([paths.provisioned, provisionedFor(catalog)]);
   const drift: string[] = [];
   for (const [file, next] of targets) {
     const before = safeRead(file);
@@ -251,7 +255,7 @@ function safeRead(file: string): string {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // The baked catalogue alone: what ships is documented, not an operator's mount.
   const catalog = {
-    ...(await loadIngestCatalog({})),
+    ...loadCheckoutCatalog(),
     settingReaders: SETTING_READERS,
   };
   const paths: GenPaths = {
@@ -261,6 +265,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       new URL("../services/ingest-heavy/service.json", import.meta.url),
     ),
     doc: fileURLToPath(new URL("../docs/feed-credentials.md", import.meta.url)),
+    provisioned: fileURLToPath(
+      new URL("../services/ingest/src/credentials/provisioned.ts", import.meta.url),
+    ),
   };
   const write = process.argv.includes("--write");
   const { drift } = applyOrCheck(catalog, paths, write);

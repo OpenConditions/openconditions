@@ -1,3 +1,4 @@
+import { CROWD_SOURCE_ID } from "@openconditions/core";
 import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
 import {
   contentHash,
@@ -43,62 +44,50 @@ export interface ArchivableRecord extends EgressRecord {
 }
 
 const LIVE_EVIDENCE = new Set(["corroborated", "externally_resolved"]);
-const ENDED = new Set(["ended", "cancelled"]);
-
-const after = (instant: unknown, now: string) =>
-  instant === undefined || (typeof instant === "string" && Date.parse(instant) > Date.parse(now));
-
-/** Whether a record is still what its class says is current: in effect, operating, unexpired. */
-function current(r: ArchivableRecord, now: string): boolean {
-  const validity = r["validity"] as { status: string; end?: string } | undefined;
-  switch (r.class) {
-    case "situation":
-      return validity !== undefined && !ENDED.has(validity.status) && after(validity.end, now);
-    case "offer":
-      return validity !== undefined && after(validity.end, now);
-    case "observation":
-      return after(r["validUntil"], now);
-    case "feature":
-      return r["lifecycle"] !== "decommissioned";
-  }
-}
 
 export interface ArchiveOptions {
+  /** After a restore only these feeds answered in full in the export snapshot. */
+  recovery?: { confirmed: ReadonlySet<string>; partial: boolean };
   /** Whether a source opted in to sharing its allow-listed extras (the source registry's `extrasFederate`). */
   federateExtras?: (sourceId: string) => boolean;
-  /** Whether a source is restricted (the source registry's `restricted`): none of its records is archived. */
-  restricted?: (sourceId: string) => boolean;
+  /** Whether the records of an origin of a source are withheld from copies (`recordWithheld`). */
+  withheld?: (sourceId: string, origin: string) => boolean;
+  /** Whether a record was erased, whoever stored it since. */
+  erased?: (record: ArchivableRecord) => boolean;
 }
 
 /**
  * The records the archive may mirror, in one class: records a peer could
- * receive (this instance's own — a peer's copy is that peer's to federate —
- * no on-demand answers, no fused rows, nothing of a restricted source), not
- * tombstoned, current for their class, and — for crowd records
- * — corroborated or better and not yet decayed, as the federation's default
- * filter asks. Then the public projection: records whose licence is not
+ * receive (this instance's own, since a peer's copy is that peer's to federate,
+ * no on-demand answers, no fused rows, nothing of a source withheld from copies), not
+ * tombstoned, and of the crowd's only what is corroborated or better, as the
+ * federation's default filter asks. A decommissioned feature is listed and not
+ * mirrored. Then the public projection: records whose licence is not
  * public out, reporters stripped, and a source's allow-listed extras
  * withheld unless `federateExtras` says the source shares them, as for a
- * peer. Pure: `now` is an input.
+ * peer. What is current is not decided here. The scans of the store that hand the
+ * records over do that (`scanRecords`, `scanLatestObservations`), as the lists do.
  */
 export function publishedRecords<T extends ArchivableRecord>(
   cls: RecordClass,
   records: readonly T[],
-  now: string,
   opts: ArchiveOptions = {},
 ): T[] {
   const kept = records.filter((r) => {
     if (r.class !== cls || !federationEligible(r) || r.tombstone !== undefined) return false;
     if ((r.provenance.originChain?.length ?? 0) > 0) return false;
-    if (opts.restricted?.(r.provenance.sourceId)) return false;
-    const crowd =
-      r.provenance.origin === "crowd" || r.provenance.privacy.class === "crowd_pseudonym";
     if (
-      crowd &&
-      (!LIVE_EVIDENCE.has(r.evidence?.state ?? "") || !after(r.freshness.expiresAt, now))
+      opts.recovery &&
+      r.provenance.sourceId !== CROWD_SOURCE_ID &&
+      !opts.recovery.confirmed.has(r.provenance.sourceId)
     )
       return false;
-    return current(r, now);
+    if (opts.withheld?.(r.provenance.sourceId, r.provenance.origin)) return false;
+    if (opts.erased?.(r)) return false;
+    const crowd =
+      r.provenance.origin === "crowd" || r.provenance.privacy.class === "crowd_pseudonym";
+    if (crowd && !LIVE_EVIDENCE.has(r.evidence?.state ?? "")) return false;
+    return r["lifecycle"] !== "decommissioned";
   });
   return publicRecords(kept).map((r) => {
     if (r["extras"] === undefined || opts.federateExtras?.(r.provenance.sourceId)) return r;
@@ -271,10 +260,9 @@ const GEO_METADATA = {
 export function recordArchiveBuffer(
   cls: RecordClass,
   records: readonly ArchivableRecord[],
-  now: string,
   opts: ArchiveOptions = {},
 ): Uint8Array {
-  const rows = publishedRecords(cls, records, now, opts);
+  const rows = publishedRecords(cls, records, opts);
   const columns = recordArchiveColumns(cls);
   const columnData: ColumnSource[] = columns.map((c) => ({
     name: c.name,
@@ -282,16 +270,49 @@ export function recordArchiveBuffer(
     nullable: c.nullable ?? false,
     data: rows.map(c.get),
   }));
-  return new Uint8Array(parquetWriteBuffer({ columnData, kvMetadata: [GEO_METADATA] }));
+  return new Uint8Array(
+    parquetWriteBuffer({
+      columnData,
+      kvMetadata: archiveMetadata({ partial: opts.recovery?.partial }),
+    }),
+  );
 }
 
+/** The instant a file states its build began at, as `archive_file` notes it. */
+const BUILT_AT = "openconditions:built_at";
+/** Last withdrawal visible to the original build. Rewrites never advance it. */
+const GENERATION = "openconditions:archive_generation";
+
+/** The publishing choices in force at the original build, independent of later erasures. */
+const AUTHORITY = "openconditions:archive_authority";
+/** A later successful poll cannot fill a gap in an earlier file. */
+const PARTIAL = "openconditions:archive_partial";
+
 const ROW_GROUP_SIZE = 1000;
+
+interface ArchiveMetadata {
+  builtAt?: string;
+  generation?: string;
+  authority?: string;
+  partial?: boolean;
+}
+
+function archiveMetadata({ builtAt, generation, authority, partial }: ArchiveMetadata) {
+  return [
+    GEO_METADATA,
+    ...(builtAt === undefined ? [] : [{ key: BUILT_AT, value: builtAt }]),
+    ...(generation === undefined ? [] : [{ key: GENERATION, value: generation }]),
+    ...(authority === undefined ? [] : [{ key: AUTHORITY, value: authority }]),
+    ...(partial ? [{ key: PARTIAL, value: "true" }] : []),
+  ];
+}
 
 /** Writes rows already in a class's archive columns, one bounded row group at a time. */
 async function writeArchiveRows(
   cls: RecordClass,
   rows: AsyncIterable<Record<string, unknown>>,
   writer: Writer,
+  metadata: ArchiveMetadata,
 ): Promise<void> {
   await parquetWriteRows({
     writer,
@@ -302,9 +323,12 @@ async function writeArchiveRows(
       nullable: c.nullable ?? false,
     })),
     rowGroupSize: ROW_GROUP_SIZE,
-    kvMetadata: [GEO_METADATA],
+    kvMetadata: archiveMetadata(metadata),
   });
 }
+
+const rowOf = (columns: readonly Column[], record: ArchivableRecord) =>
+  Object.fromEntries(columns.map((c) => [c.name, c.get(record)]));
 
 /**
  * Writes one class's archive file from a consistent paged snapshot, one
@@ -316,17 +340,22 @@ export async function writeRecordArchive(
   pages: AsyncIterable<readonly ArchivableRecord[]>,
   now: string,
   writer: Writer,
-  opts: ArchiveOptions = {},
+  opts: ArchiveOptions & { generation?: string; authority?: string } = {},
 ): Promise<void> {
   const columns = recordArchiveColumns(cls);
   async function* rows(): AsyncGenerator<Record<string, unknown>> {
     for await (const page of pages) {
-      for (const record of publishedRecords(cls, page, now, opts)) {
-        yield Object.fromEntries(columns.map((c) => [c.name, c.get(record)]));
+      for (const record of publishedRecords(cls, page, opts)) {
+        yield rowOf(columns, record);
       }
     }
   }
-  await writeArchiveRows(cls, rows(), writer);
+  await writeArchiveRows(cls, rows(), writer, {
+    builtAt: now,
+    generation: opts.generation,
+    authority: opts.authority,
+    partial: opts.recovery?.partial,
+  });
 }
 
 /** The most rows a row group of an archive file read here may hold. */
@@ -396,47 +425,101 @@ export async function* readRecordArchive(
   }
 }
 
-/** The keys of an archive row an erasure is matched by. */
-export interface ArchiveRowKey {
-  id: string;
-  canonicalId: string;
+/** A row of a kept archive, as what was withdrawn since is matched against it. */
+export interface ArchiveRow {
+  sourceId: string;
+  origin: string;
+  /** The JSON text of its record. */
+  record: string;
+}
+
+/** What becomes of a row: it goes, it stays as it was written, or its record is replaced. */
+export type ArchiveRowFate = "drop" | "keep" | ArchivableRecord;
+
+/** Read the original build time and publishing choices, even after a rewrite. */
+export async function archiveBuild(filePath: string) {
+  const { key_value_metadata: stated } = await parquetMetadataAsync(
+    await asyncBufferFromFile(filePath),
+  );
+  return {
+    builtAt: stated?.find(({ key }) => key === BUILT_AT)?.value,
+    authority: stated?.find(({ key }) => key === AUTHORITY)?.value,
+    partial: stated?.some(({ key, value }) => key === PARTIAL && value === "true") ?? false,
+  };
 }
 
 /**
- * Rewrites one class's archive file without the rows `drop` names — an erased
- * record must not stay in a night's file that is kept — copying every other
- * row as it was written, a bounded row group at a time. Returns how many rows
- * went; when none would, `writer` is never asked for and nothing is written.
+ * Rewrites one class's archive file as `fate` decides of each row (an erased
+ * record, or one of a source withheld since, must not stay in a night's file
+ * that is kept), copying every other row as it was written, a bounded row group
+ * at a time. Returns how many rows went or changed; when none would, `writer` is
+ * never asked for and nothing is written.
  */
 export async function pruneRecordArchive(
   cls: RecordClass,
   filePath: string,
-  drop: (key: ArchiveRowKey) => boolean,
+  fate: (row: ArchiveRow, generation: string | undefined) => ArchiveRowFate,
   writer: () => Writer,
 ): Promise<number> {
   const file = await asyncBufferFromFile(filePath);
-  const keys = (await parquetReadObjects({ file, columns: ["id", "canonical_id"] })).map(
-    (r): ArchiveRowKey => ({ id: r["id"] as string, canonicalId: r["canonical_id"] as string }),
-  );
-  const dropped = keys.filter(drop).length;
-  if (dropped === 0) return 0;
+  // The geometry is copied as the WKB bytes it was written as.
+  const metadata = await parquetMetadataAsync(file, { geoparquet: false });
+  const generation = metadata.key_value_metadata?.find(({ key }) => key === GENERATION)?.value;
+  const total = Number(metadata.num_rows);
+  const decide = (row: Record<string, unknown>) =>
+    fate(
+      {
+        sourceId: row["source_id"] as string,
+        origin: row["origin"] as string,
+        record: row["record"] as string,
+      },
+      generation,
+    );
+  // A withdrawal of extras can replace every record. Keep just the first
+  // affected group of decisions, then decide later rows as we write them.
+  let first = 0;
+  let decisions: ArchiveRowFate[] = [];
+  for (; first < total; first += ROW_GROUP_SIZE) {
+    const page = await parquetReadObjects({
+      file,
+      metadata,
+      columns: ["source_id", "origin", "record"],
+      rowStart: first,
+      rowEnd: Math.min(first + ROW_GROUP_SIZE, total),
+    });
+    decisions = page.map(decide);
+    if (decisions.some((change) => change !== "keep")) break;
+  }
+  if (first >= total) return 0;
+  let changed = 0;
+  const columns = recordArchiveColumns(cls);
   async function* rows(): AsyncGenerator<Record<string, unknown>> {
-    for (let start = 0; start < keys.length; start += ROW_GROUP_SIZE) {
+    for (let start = 0; start < total; start += ROW_GROUP_SIZE) {
       const page = await parquetReadObjects({
         file,
+        metadata,
         rowStart: start,
-        rowEnd: Math.min(start + ROW_GROUP_SIZE, keys.length),
-        // The geometry is copied as the WKB bytes it was written as; the
-        // string columns are annotated as such and still read as strings.
+        rowEnd: Math.min(start + ROW_GROUP_SIZE, total),
+        // The string columns are annotated as such and still read as strings.
         geoparquet: false,
         utf8: false,
       });
-      for (const [i, row] of page.entries()) {
-        const key = keys[start + i];
-        if (key !== undefined && !drop(key)) yield row;
+      if (start < first) {
+        yield* page;
+        continue;
       }
+      for (const [i, row] of page.entries()) {
+        const change = decisions[i] ?? decide(row);
+        if (change === "keep") yield row;
+        else {
+          changed++;
+          if (change !== "drop") yield rowOf(columns, change);
+        }
+      }
+      decisions = [];
     }
   }
-  await writeArchiveRows(cls, rows(), writer());
-  return dropped;
+  const build = await archiveBuild(filePath);
+  await writeArchiveRows(cls, rows(), writer(), { ...build, generation });
+  return changed;
 }

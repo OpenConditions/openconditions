@@ -158,7 +158,7 @@
           "tier": "authoritative",
           "endpoints": {
             "main": {
-              "url": "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+              "url": "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
               "headers": {
                 "Accept": "application/json"
               },
@@ -267,13 +267,8 @@
         "overpass": {
           "urls": {
             "title": "Overpass URLs",
-            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
+            "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Standalone installs use overpass-api.de then overpass.kumi.systems by default.",
             "default": "https://overpass-api.de,https://overpass.kumi.systems"
-          },
-          "url": {
-            "title": "Overpass URL (legacy)",
-            "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
-            "default": ""
           }
         }
       }
@@ -352,9 +347,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -456,9 +451,9 @@
         "redistribution": false,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -484,7 +479,7 @@
       "tier": "authoritative",
       "endpoints": {
         "main": {
-          "url": "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+          "url": "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
           "headers": {
             "Accept": "application/json"
           },
@@ -499,7 +494,7 @@
         "note": "Licence review 2026-10-29, unresolved: No publisher licence statement found for the ServiciosRESTCarburantes API. Its help page has no terms; geoportalgasolineras.es pages returned no licence or aviso-legal text (the site is JS-rendered); the datos.gob.es record 'Geoportal Gasolineras: localización de las instalaciones de repostaje' has…"
       },
       "privacyUrl": "https://www.miteco.gob.es/es/ministerio/proteccion-datos-personales.html",
-      "homepage": "https://sedeaplicaciones.minetur.gob.es",
+      "homepage": "https://energia.serviciosmin.gob.es",
       "id": "es-minetur-fuel",
       "domain": "fuel",
       "region": "es",
@@ -510,9 +505,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": null,
@@ -565,9 +560,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -652,9 +647,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": true
       },
       "evidence": {

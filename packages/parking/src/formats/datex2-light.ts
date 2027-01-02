@@ -1,11 +1,17 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  getPath,
+  jsonOf,
+  listAt,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+  statedId,
+} from "@openconditions/ingest-framework/importer";
 import {
   DATEX2_V2_PARKING,
   type ParkingSiteType,
@@ -13,7 +19,7 @@ import {
   type ParkingUserGroup,
   type ParkingVehicleType,
 } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   entryOf,
@@ -22,6 +28,7 @@ import {
   type ReadingInput,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
   trendDraft,
   zonedInstant,
@@ -294,7 +301,7 @@ export function upstreamPrefix(id: string): string {
 }
 
 function siteInput(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: LightSite,
   stationId: string,
   point: [number, number],
@@ -387,7 +394,7 @@ function unreadValues(site: LightSite): number {
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: LightSite,
   reading: ReadingInput,
   ctx: ParseContext,
@@ -412,14 +419,15 @@ function readingsOf(
 
 /** The sites of a body and its publication time: the light publication, or a bare array. */
 function sitesOf(body: Buffer): { sites: LightSite[]; publishedAt?: string } {
-  const doc = JSON.parse(body.toString("utf8"), (_key, value) =>
+  const what = "the datex2-light body";
+  const doc = jsonOf(body, what, (_key, value) =>
     typeof value === "string" ? repairMojibake(value) : value,
-  ) as unknown;
-  if (Array.isArray(doc)) return { sites: doc as LightSite[] };
-  const publication = (doc as { parkingPublicationLight?: Record<string, unknown> } | null)
-    ?.parkingPublicationLight;
-  const sites = publication?.["parkingSite"];
-  if (!Array.isArray(sites)) throw new Error("datex2-light: body has no parkingSite array");
+  );
+  const publication = getPath(doc, "parkingPublicationLight") as
+    | Record<string, unknown>
+    | undefined;
+  const sites = Array.isArray(doc) ? doc : listAt(publication, what, "parkingSite");
+  accountFor(body);
   const publishedAt = zonedInstant(publication?.["publicationTime"]);
   return { sites: sites as LightSite[], ...(publishedAt === undefined ? {} : { publishedAt }) };
 }
@@ -436,13 +444,12 @@ function sitesOf(body: Buffer): { sites: LightSite[]; publishedAt?: string } {
  * unknown value.
  */
 export function parseDatex2Light(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
   let malformed = 0;
-  let unplaced = 0;
   let unknown = 0;
   for (const body of payloads["main"] ?? []) {
     const { sites, publishedAt } = sitesOf(body);
@@ -458,7 +465,9 @@ export function parseDatex2Light(
         continue;
       }
       if (point === undefined) {
-        unplaced++;
+        const listed = statedId(site.id, site.externalId);
+        const stored = listed === undefined ? undefined : siteId(feed, listed);
+        recordUnread(feed.id, "no_geometry", stored);
         continue;
       }
       unknown += unreadValues(site);
@@ -472,7 +481,6 @@ export function parseDatex2Light(
     }
   }
   recordSkipped(feed.id, "malformed", malformed);
-  recordSkipped(feed.id, "no_geometry", unplaced);
   recordSkipped(feed.id, "unknown_value", unknown);
   return out;
 }

@@ -40,6 +40,10 @@
       // Pinned explicitly alongside @divviup/prio3 and kept external in tsup.config.ts.
       "ignoreDependencies": ["@divviup/vdaf"]
     },
+    "packages/roads": {
+      // Bundled by path into the importers (`services/ingest/tools/build-importers.ts`).
+      "entry": ["src/importers/*.ts"]
+    },
     "services/contributions-api": {
       // Transitive dependency of bundled @openconditions/ingest-framework (noExternal);
       // kept as a direct production dependency so tsup externalizes CommonJS undici
@@ -49,7 +53,14 @@
     "services/ingest": {
       "entry": [
         // Documented manual benchmark script (`docs/public-stream-reconnect.md`).
-        "src/__tests__/bench-public-stream.integration.ts"
+        "src/__tests__/bench-public-stream.integration.ts",
+        // Bundled by path into every importer (`tools/build-importers.ts`), and
+        // the readers the runner's tests build the same way.
+        "src/importers/child/seal.ts",
+        "src/importers/child/serve.ts",
+        "src/__tests__/importers/*.ts",
+        // The importer ledger reads every file there, one for each domain.
+        "src/__tests__/ledger/facts/*.ts"
       ],
       "ignoreDependencies": [
         // Native module lazily imported by @openconditions/ingest-framework and

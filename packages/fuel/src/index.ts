@@ -1,4 +1,4 @@
-export * from "./domain.js";
+export * from "./descriptor.js";
 export * from "./formats/econtrol.js";
 export * from "./formats/minetur.js";
 export * from "./formats/overpass.js";

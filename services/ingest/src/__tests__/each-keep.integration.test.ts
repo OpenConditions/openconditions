@@ -1,9 +1,7 @@
 import {
   type CatalogFeed,
-  defineIngestDomain,
   emptyParseOutput,
   type FeedDefinition,
-  type IngestDomain,
 } from "@openconditions/ingest-framework";
 import { buildRegistry, observationId, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
@@ -14,7 +12,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createRoleState } from "../pipeline/run.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import { itemStation, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
-import { clearPriceReceipts } from "./helpers/price-receipts.js";
+import { defineStubDomain } from "./helpers/stub-importers.js";
 
 const FORMAT = "station-items";
 
@@ -53,16 +51,14 @@ function parseStations(feed: CatalogFeed, payloads: Readonly<Record<string, read
 /** The feeds whose payloads were parsed, one entry per parse. */
 const parsed: string[] = [];
 
-const testDomain: IngestDomain = defineIngestDomain({
+const testDomain = defineStubDomain({
   id: "fuel",
   products: ["fuel"],
-  feedShape: {},
   formats: {
     [FORMAT]: {
-      id: FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: {
+      roles: {
         index: { required: false },
         sites: { required: false },
         detail: { required: true },
@@ -72,12 +68,16 @@ const testDomain: IngestDomain = defineIngestDomain({
       parse: parseStations,
     },
   },
-  resolvers: [],
 });
 
 vi.mock("../domains.js", async (importOriginal) => {
   const { withFuelDomain } = await import("./helpers/fuel-domain.js");
   return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
+});
+
+vi.mock("../importers/installed.js", async () => {
+  const { stubImporters } = await import("./helpers/stub-importers.js");
+  return { importers: () => stubImporters(testDomain) };
 });
 
 const registry: Registry = buildRegistry(productionModules);
@@ -184,16 +184,17 @@ describe("each keep and held payload age", () => {
       },
     );
 
+    // One level is asked for after the other, and what is on one side by side.
+    const levels = (...sizes: number[]) => sizes.map((n) => h.requested.splice(0, n).sort());
     const first = await h.tick(0);
     expect(first.error).toBeUndefined();
-    expect(h.requested).toEqual([
-      root,
-      `${root}CWTO/`,
-      `${root}CWTO/09/`,
-      `${root}CWTO/10/`,
-      `${root}CWTO/09/a.cap`,
-      `${root}CWTO/10/b.cap`,
+    expect(levels(1, 1, 2, 2)).toEqual([
+      [root],
+      [`${root}CWTO/`],
+      [`${root}CWTO/09/`, `${root}CWTO/10/`],
+      [`${root}CWTO/09/a.cap`, `${root}CWTO/10/b.cap`],
     ]);
+    expect(h.requested).toEqual([]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
 
     // Hour 10 gains c.cap and loses b.cap; hour 09 is unchanged.
@@ -206,13 +207,13 @@ describe("each keep and held payload age", () => {
     const second = await h.tick(120_000);
     expect(second.error).toBeUndefined();
     // Hour 09 is listed once more: its minute-resolution version is trusted only once it repeats.
-    expect(h.requested).toEqual([
-      root,
-      `${root}CWTO/`,
-      `${root}CWTO/09/`,
-      `${root}CWTO/10/`,
-      `${root}CWTO/10/c.cap`,
+    expect(levels(1, 1, 2, 1)).toEqual([
+      [root],
+      [`${root}CWTO/`],
+      [`${root}CWTO/09/`, `${root}CWTO/10/`],
+      [`${root}CWTO/10/c.cap`],
     ]);
+    expect(h.requested).toEqual([]);
     expect(await h.liveFeatures()).toEqual(["a", "c"]);
     // The source and office listings are kept too, to stand in should they fail to answer.
     expect([...(h.roles.items["detail"]?.keys() ?? [])].sort()).toEqual([
@@ -300,7 +301,6 @@ describe("each keep and held payload age", () => {
       const down = new Set<string>();
       const h = offices("walk-kept", down, true);
       expect((await h.tick(0)).error).toBeUndefined();
-      const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
 
       vi.spyOn(console, "warn").mockImplementation(() => {});
       down.add(`${root}CWUL/`);
@@ -310,7 +310,6 @@ describe("each keep and held payload age", () => {
       expect(result.outcome).not.toBe("partial");
       expect(h.requested).toContain(`${root}CWUL/`);
       expect(await h.liveFeatures()).toEqual(["a", "b"]);
-      await expectLegacy();
     }, 60_000);
   });
 
@@ -323,7 +322,7 @@ describe("each keep and held payload age", () => {
         detail: {
           url: "https://example.test/each-keep/stations/{item}",
           cadenceSec: 30,
-          each: { role: "sites", records: "stations", field: "id", keepSec: 60 },
+          each: { role: "sites", records: "stations", field: "id", keepSec: 90 },
         },
       },
       (url) =>
@@ -337,18 +336,18 @@ describe("each keep and held payload age", () => {
 
     expect((await h.tick(0)).error).toBeUndefined();
     expect(details()).toHaveLength(2);
-    const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
 
     h.requested.length = 0;
     const second = await h.tick(40_000);
     expect(second.error).toBeUndefined();
     expect(h.requested).toEqual(["https://example.test/each-keep/sites.json"]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
-    await expectLegacy();
 
     ids = ["b"];
     h.requested.length = 0;
-    await h.tick(55_000);
+    expect(await h.tick(55_000)).toMatchObject({ notDue: true });
+    expect(h.requested).toEqual([]);
+    expect((await h.tick(70_000)).error).toBeUndefined();
     expect(details()).toEqual([]);
     expect([...(h.roles.items["detail"]?.keys() ?? [])]).toEqual([
       "https://example.test/each-keep/stations/b",
@@ -357,19 +356,12 @@ describe("each keep and held payload age", () => {
 
     // Past keepSec (kept since the first poll) the item is asked again.
     h.requested.length = 0;
-    await h.tick(70_000);
+    expect((await h.tick(100_000)).error).toBeUndefined();
     expect(details()).toEqual(["https://example.test/each-keep/stations/b"]);
     // A fresh new item alongside a still-kept one is acquired independently.
     ids = ["b", "c"];
-    expect((await h.tick(85_000)).error).toBeUndefined();
-    const [newItem] =
-      await sql`SELECT contributor_receipt_id FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND feature_id=${`oc:feature:${h.feed.id}:c`}`;
-    expect(newItem!.contributor_receipt_id).not.toBeNull();
-    // Once both roles and both item bodies are actually acquired, legacy b can receive its first receipt.
-    expect((await h.tick(145_000)).error).toBeUndefined();
-    const [acquired] =
-      await sql`SELECT count(*)::int AS known FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND contributor_receipt_id IS NOT NULL`;
-    expect(acquired!.known).toBe(2);
+    expect((await h.tick(130_000)).error).toBeUndefined();
+    expect(await h.liveFeatures()).toEqual(["b", "c"]);
   }, 60_000);
 
   describe("maxPayloadAgeSec", () => {

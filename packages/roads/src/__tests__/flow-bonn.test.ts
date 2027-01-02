@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, readings, site, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "de-nw-bonn-flow";
 const feed = flowFeed(FEED);
@@ -80,9 +80,9 @@ describe("Bonn traffic flow", () => {
     ]);
   });
 
-  it("refuses an unreadable body or a non-collection as a hard parse failure", () => {
-    expect(() => flows(feed, "not json")).toThrow("hard parse failure");
-    expect(() => flows(feed, JSON.stringify({ type: "X" }))).toThrow("hard parse failure");
+  it("refuses an unreadable body or a non-collection", () => {
+    expect(() => flows(feed, "not json")).toThrow(UNREADABLE);
+    expect(() => flows(feed, JSON.stringify({ type: "X" }))).toThrow(UNREADABLE);
   });
 
   it("reads a section Bonn cannot measure as no reading, and a risk of congestion as heavy", () => {

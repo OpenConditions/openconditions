@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import { encodeOpenlrLine } from "@openconditions/openlr";
-import { polylineLengthM, type SpineSubgraph } from "@openconditions/roads";
+import { polylineLengthM, type SpineSubgraph } from "@openconditions/road-network";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -11,9 +11,9 @@ import { FeedStatusStore } from "../feed-status.js";
 import { bindRecords, drainBindingQueue } from "../pipeline/bind-records.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
-import { runSource } from "../pipeline/run.js";
 import { buildSegments } from "../pipeline/segment-build.js";
 import { registerPublishRoutes } from "../publish-routes.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
 import { spineToWays } from "./helpers/restrictions.js";
 import { registry as model, situationDraft, writeSituations } from "./helpers/situations.js";
@@ -41,7 +41,7 @@ const ROADWORKS = "https://tie.digitraffic.fi/api/traffic-message/v2/roadworks";
 const spine = JSON.parse(
   readFileSync(
     new URL(
-      "../../../../packages/roads/src/bind/__tests__/fixtures/finland-road40/spine.json",
+      "../../../../packages/roads/src/__tests__/fixtures/binding/finland-road40/spine.json",
       import.meta.url,
     ),
     "utf8",
@@ -538,9 +538,8 @@ describe("stored restriction publication through the real HTTP path", () => {
       },
     ]);
     await sql`INSERT INTO conditions.source_status
-      (source, last_success_at, last_network_success_at, freshness_deadline,
-       freshness_window_sec, updated_at)
-      VALUES ('control-source', now(), now(), now() + interval '600 seconds', 600, now())`;
+      (source, last_success_at, last_network_success_at, freshness_deadline, updated_at)
+      VALUES ('control-source', now(), now(), now() + interval '600 seconds', now())`;
     const controlId = "oc:situation:control-source:closure";
     await bind([controlId]);
     const instance = await app();
@@ -554,6 +553,7 @@ describe("stored restriction publication through the real HTTP path", () => {
       await instance.close();
       await writeSituations(sql, "control-source", []);
       await sql`DELETE FROM conditions.source_status WHERE source = 'control-source'`;
+      await sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'control-source'`;
     }
   }, 120_000);
 });

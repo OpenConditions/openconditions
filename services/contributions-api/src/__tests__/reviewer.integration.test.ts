@@ -14,6 +14,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { REVIEWER_GUESSES_PER_MINUTE } from "../reviewer/auth.js";
 import { build } from "../server.js";
 import {
   createEnrollment,
@@ -23,7 +24,7 @@ import {
   readPosterior,
   reportAs,
   seedFeedSituation,
-  seedPeerCrowdReport,
+  seedKeylessReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
 
@@ -293,6 +294,29 @@ describe("reviewer auth — operator bearer token", () => {
   it("guards the decisions too (401 without the bearer)", async () => {
     const res = await reviewerInject("POST", "/contrib/reviewer/situation/any/accept");
     expect(res.statusCode).toBe(401);
+  });
+
+  it("lets one address guess a few tokens a minute, and the reviewer in all the same", async () => {
+    const read = async (token: string | undefined, remoteAddress: string) =>
+      app.inject({
+        method: "GET",
+        url: "/contrib/reviewer/blocklist",
+        remoteAddress,
+        ...(token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } }),
+      });
+    const statuses = async (token: string | undefined, address: string, times: number) => {
+      const seen: number[] = [];
+      for (let i = 0; i < times; i++) seen.push((await read(token, address)).statusCode);
+      return seen;
+    };
+    const guesses = Array<number>(REVIEWER_GUESSES_PER_MINUTE).fill(401);
+    expect(await statuses("a-guess", "192.0.2.1", guesses.length + 1)).toEqual([...guesses, 429]);
+    expect((await read(undefined, "192.0.2.1")).statusCode).toBe(429);
+    expect((await read("a-guess", "192.0.2.2")).statusCode).toBe(401);
+    // Behind a proxy that is not named, a reviewer shares the address of whoever guesses.
+    expect(await statuses(REVIEWER_TOKEN, "192.0.2.1", guesses.length + 2)).toEqual(
+      Array(guesses.length + 2).fill(200),
+    );
   });
 
   it("build() throws when the reviewer token is unset in production (fail closed)", async () => {
@@ -773,19 +797,19 @@ describe("GET /contrib/reviewer/flagged — originating-reporter advisory trust 
   }, 60_000);
 
   it("leaves reporter null for a flagged situation with no originating key", async () => {
-    // A peer's crowd report: its report row carries no key.
-    const federated = await seedPeerCrowdReport(sql, "trust-federated-1", [12.22, 47.0]);
+    // The reporter deleted their key: the report row names nobody.
+    const keyless = await seedKeylessReport(sql, "trust-keyless-1", [12.22, 47.0]);
     await sql`
       UPDATE conditions.situation SET flagged_at = '2027-02-01T00:00:01.000Z'
-      WHERE id = ${federated}`;
+      WHERE id = ${keyless}`;
     // A keyless auto-flag on a record with no report evidence at all.
     const autoFlag = await insertFlagged("trust-autoflag-1", 13.33, "2027-02-01T00:00:02.000Z");
 
-    const fed = await fetchFlaggedItem(federated);
+    const crowd = await fetchFlaggedItem(keyless);
     const auto = await fetchFlaggedItem(autoFlag);
-    expect(fed).toBeDefined();
-    expect(fed!.origin).toBe("crowd");
-    expect(fed!.reporter).toBeNull();
+    expect(crowd).toBeDefined();
+    expect(crowd!.origin).toBe("crowd");
+    expect(crowd!.reporter).toBeNull();
     expect(auto).toBeDefined();
     expect(auto!.origin).toBe("feed");
     expect(auto!.reporter).toBeNull();

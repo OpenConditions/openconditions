@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createSiteTableParser, equipmentOf, parseDatexSiteTable } from "../siteTable.js";
 import { fixture, text } from "./flow-fixtures.js";
+import { createSiteTableParser, equipmentOf } from "./oracle/site-table.js";
+import { parseDatexSiteTable, siteTableOf } from "./reference-documents.js";
 
 const TABLE = "ndw-flow/measurement_site_table.xml";
 
@@ -31,16 +32,6 @@ describe("parseDatexSiteTable", () => {
     expect(parseDatexSiteTable(fixture(TABLE)).has("PZH01_MST_NOLOC_00")).toBe(false);
   });
 
-  it("never throws on an empty document", () => {
-    expect(parseDatexSiteTable(Buffer.from("<d2LogicalModel/>")).size).toBe(0);
-  });
-
-  it("keeps what resolved before a truncation", () => {
-    const xml = text(TABLE);
-    const sites = parseDatexSiteTable(xml.slice(0, xml.indexOf("PZH01_MST_0029-00")));
-    expect(sites.get("PZH01_MST_0065_00")?.geometry.type).toBe("Point");
-  });
-
   it("shares one channel object per lane/class/period combination", () => {
     const a = parseDatexSiteTable(fixture(TABLE)).get("PZH01_MST_0065_00")!.channels!;
     expect(a.get("7")?.lane).toBe(1);
@@ -60,10 +51,10 @@ describe("createSiteTableParser — streaming state machine", () => {
 
   it("resolves a Point record split mid-coordinate across two writes", () => {
     const parser = createSiteTableParser();
-    const doc = `<measurementSiteTable><measurementSiteRecord id="S1">
+    const doc = siteTableOf(`<measurementSiteRecord id="S1">
       <measurementSiteLocation xsi:type="Point">
         <locationForDisplay><latitude>52.012</latitude><longitude>4.5</longitude></locationForDisplay>
-      </measurementSiteLocation></measurementSiteRecord></measurementSiteTable>`;
+      </measurementSiteLocation></measurementSiteRecord>`);
     const split = doc.indexOf("52.0") + 2;
     parser.write(doc.slice(0, split));
     parser.write(doc.slice(split));
@@ -74,14 +65,15 @@ describe("createSiteTableParser — streaming state machine", () => {
   });
 
   it("prefers a posList line over a coordinate pair and a display point", () => {
-    const parser = createSiteTableParser();
-    parser.write(
-      `<measurementSiteRecord id="P1"><measurementSiteLocation>` +
-        `<locationForDisplay><latitude>9</latitude><longitude>9</longitude></locationForDisplay>` +
-        `<gml:posList>52.0 4.0 52.1 4.1</gml:posList>` +
-        `</measurementSiteLocation></measurementSiteRecord>`,
+    const sites = parseDatexSiteTable(
+      siteTableOf(
+        `<measurementSiteRecord id="P1"><measurementSiteLocation>` +
+          `<locationForDisplay><latitude>9</latitude><longitude>9</longitude></locationForDisplay>` +
+          `<gml:posList>52.0 4.0 52.1 4.1</gml:posList>` +
+          `</measurementSiteLocation></measurementSiteRecord>`,
+      ),
     );
-    expect(parser.close().get("P1")?.geometry).toEqual({
+    expect(sites.get("P1")?.geometry).toEqual({
       type: "LineString",
       coordinates: [
         [4.0, 52.0],
@@ -91,11 +83,8 @@ describe("createSiteTableParser — streaming state machine", () => {
   });
 
   it("skips a record with no resolvable location", () => {
-    const parser = createSiteTableParser();
-    parser.write(
-      `<measurementSiteRecord id="N1"><measurementSiteName>x</measurementSiteName></measurementSiteRecord>`,
-    );
-    expect(parser.close().has("N1")).toBe(false);
+    const nameless = `<measurementSiteRecord id="N1"><measurementSiteName>x</measurementSiteName></measurementSiteRecord>`;
+    expect(parseDatexSiteTable(siteTableOf(nameless)).has("N1")).toBe(false);
   });
 });
 

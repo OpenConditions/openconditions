@@ -6,9 +6,10 @@ import {
   regionFileSchema,
 } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { CHARGING_PRODUCTS, chargingDomain } from "../domain.js";
+import { CHARGING_PRODUCTS, chargingDomain } from "../descriptor.js";
 import { chargingFeedShape, chargingMappingSchema } from "../feed-schema.js";
 import { chargingCatalogue } from "./helpers/charging-feed.js";
+import { chargingReaders } from "./helpers/readers.js";
 
 const NOW = new Date("2026-10-06T12:00:00Z");
 
@@ -49,12 +50,11 @@ test("chargingDomain registers its formats with their roles and what they produc
   expect(chargingDomain.products).toEqual(["charging"]);
   expect(CHARGING_PRODUCTS).toEqual(["charging"]);
   expect(chargingDomain.feedShape).toBe(chargingFeedShape);
-  expect(chargingDomain.resolvers).toEqual([]);
   const main = { main: { required: true } };
   const changes = { required: false, status: true };
-  const live = { ...changes, statesComplete: true };
+  const live = { ...changes, states: "whole" };
   expect(
-    Object.fromEntries(Object.entries(chargingDomain.formats).map(([id, f]) => [id, f.endpoints])),
+    Object.fromEntries(Object.entries(chargingDomain.slots).map(([id, f]) => [id, f.roles])),
   ).toEqual({
     geojson: main,
     json: main,
@@ -77,14 +77,14 @@ test("chargingDomain registers its formats with their roles and what they produc
     overpass: main,
     bnetza: main,
     irve: { main: { required: true }, status: live, tariffs: { required: false, offers: true } },
-    afdc: { ...main, networks: { required: false } },
+    afdc: { ...main, networks: { required: false, beside: true } },
     nobil: main,
     eipa: {
       pools: { required: true },
       stations: { required: true },
       points: { required: true },
-      operators: { required: false },
-      dictionary: { required: false },
+      operators: { required: false, beside: true },
+      dictionary: { required: false, beside: true },
       status: { ...live, offers: true },
     },
     "circuit-electrique": main,
@@ -115,17 +115,17 @@ test("chargingDomain registers its formats with their roles and what they produc
       tariffs: { required: false, offers: true },
       status: live,
       connectors: { required: false },
-      points: { required: false },
-      operators: { required: false },
-      servicetimes: { required: false },
+      points: { required: false, beside: true },
+      operators: { required: false, beside: true },
+      servicetimes: { required: false, beside: true },
     },
     ocm: main,
     pun: main,
   });
   // Every format with a live status role reads it alone too.
   expect(
-    Object.entries(chargingDomain.formats)
-      .filter(([, f]) => f.parseStatus !== undefined)
+    Object.entries(chargingDomain.slots)
+      .filter(([, f]) => f.modes.includes("status"))
       .map(([id]) => id),
   ).toEqual([
     "ocpi",
@@ -140,7 +140,7 @@ test("chargingDomain registers its formats with their roles and what they produc
     "keco",
     "tdx",
   ]);
-  for (const [code, format] of Object.entries(chargingDomain.formats)) {
+  for (const [code, format] of Object.entries(chargingDomain.slots)) {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");
     expect(format.products).toEqual(["charging"]);
@@ -217,8 +217,8 @@ test("a layout feed without a charging mapping is a lint issue", () => {
 
 test("a format without a payload parses to nothing", () => {
   const ctx = { fetchedAt: "2026-10-06T06:00:00Z", cadenceSec: 300, reference: {} };
-  for (const format of Object.values(chargingDomain.formats)) {
-    if (format.id === "pun") {
+  for (const [id, format] of Object.entries(chargingReaders)) {
+    if (id === "pun") {
       expect(() => format.parse({} as never, {}, ctx)).toThrow("complete acquired generation");
       continue;
     }

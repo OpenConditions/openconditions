@@ -43,7 +43,7 @@ Look for a duration in seconds under `result` and the start and end of the measu
 | `timelinessPct`   | How recent the data are. NDW describes 100 as up to 5 minutes old on average, 80 as 5 to 10 minutes and 0 as up to 30 minutes. |
 | `expected`        | The time NDW normally expects at this moment. It can include everyday congestion, so do not use it as the time in free flow.   |
 
-If NDW marks a time as faulty or has too little data, the next poll replaces the old time with a result of type `unknown`. The same happens to a time that names another revision of its route than the table on your server. Ingest then loads the table again, at most every 15 minutes. It normally does so once an hour. A route that disappears from the table is withdrawn. If a download breaks off, or says nothing usable about most routes, the poll fails and changes nothing.
+If NDW marks a time as faulty or has too little data, the next poll replaces the old time with a result of type `unknown`. The same happens to a time that names another revision of its route than the table on your server. Ingest then loads the table again after at least 15 minutes, and waits twice as long each time the table comes back unchanged. It normally loads it once an hour. A route that disappears from the table is withdrawn. If a download breaks off, or says nothing usable about most routes, the poll fails and changes nothing.
 
 The same files hold times calculated from induction loops and from number plates. Ingest leaves both out. The loops already supply speeds to `nl-ndw-flow`, and many number plate routes have a length that contradicts their line.
 
@@ -67,7 +67,7 @@ Each sign and its display expire within 15 minutes of verification. Intermediary
 
 ## Taipei off-street parking
 
-`tw-tpe-pma-parking` joins the daily inventory with five-minute availability from [Taipei's off-street register](https://data.gov.tw/dataset/128435). Some sites have no live counts. A car count covers only cars. Motorcycle and bus counts are separate. Disabled and family spaces overlap the vehicle categories, so **do not sum the five counts**. Heavy motorcycles cannot be distinguished reliably and are omitted. Zero means zero. Negative or impossible values give no reading.
+`tw-tpe-pma-parking` joins the daily inventory with five-minute availability from [Taipei's off-street register](https://data.gov.tw/dataset/128435). Some sites have no live counts. A car count covers only cars. Motorcycle and bus counts are separate. Disabled and family spaces overlap the vehicle categories, so **do not sum the five counts**. Charging bays have a total without a free count, because a socket on standby can still have a car in front of it. Heavy motorcycles cannot be distinguished reliably and are omitted. Zero means zero. Negative or impossible values give no reading.
 
 `UPDATETIME` describes the publication in Asia/Taipei. Individual counters may have updated earlier. Availability expires after 30 minutes at most. A repeated or older timestamp, even with a successful download, cannot renew it. Inventory must be less than two days old. Missing sites and categories retain their earlier records subject to expiry. A missing count says nothing about whether the site is open.
 
@@ -81,13 +81,19 @@ Each daily refresh checks the full national register against its map inventory. 
 
 The feed keeps selected structured fields and sets `rawRetention: "none"`. Neither full response is available for replay. The full request can use 256 MiB and 120 seconds, the map 16 MiB and 45 seconds. Avoid repeated national downloads. The feed checks the exact endpoint and acquisition settings before accepting a replacement. Preserve Statens vegvesen credit, the change notice and [NLOD 2.0](https://data.norge.no/nlod/no/2.0).
 
+## Open Charge Map
+
+`ocm-charging` combines entries by Open Charge Map's users with records imported from other registers. Each record comes under the licence of its own data provider, which `provenance.attribution` names with its publisher. Show both, as [Open Charge Map's terms](https://www.openchargemap.org/about/terms) require.
+
+Records of a provider without a licence, or with one that bars redistribution or commercial use, are left out. A missing site can therefore still be on Open Charge Map's own website. The [feed status](feeds.md#check-the-result) names the providers left out of the last answer under `unlicensedSources`. The feed answers only with [operator access](api.md#access-and-errors).
+
 ## Danish GeoFA charging
 
 `dk-geofa-charging` covers current public records of car charging facilities with public access. Planning status can identify planned or operational sites. It cannot tell you whether a plug is free. Coverage can omit nonmunicipal land. The feed supplies no tariffs, media or contacts.
 
 A site can appear without individual charge points. To publish those components, the distinct charge point IDs must match the stated count and have unambiguous owners. A facility's energy use in kWh cannot supply a power rating in kW. Identical versions can coexist. Conflicting facility data rejects the download.
 
-The WFS server can change during paging. Ingest checks counts before and after the daily download but cannot detect every concurrent edit. Missing facilities retain their earlier records until the earlier of two days or the administrative validity end. If a retained site still claims a charge point ID, check `lastRejected` and `lastError`. The new claimant waits until the previous owner expires or returns in a poll. If every facility conflicts, the poll fails.
+The WFS server can change during paging. Ingest checks counts before and after the daily download but cannot detect every concurrent edit. Missing facilities retain their earlier records until the earlier of two days or the administrative validity end. If a retained site still claims a charge point ID, check `lastRejected` and, with the operator token, `lastError`. The new claimant waits until the previous owner expires or returns in a poll. If every facility conflicts, the poll fails.
 
 Keep the linked `@geodanmark` credit, normalization notice and [CC BY 4.0 licence](https://www.geodanmark.dk/home/vejledninger/vilkaar-for-data-anvendelse/). For Italy, see [PUN charging inventory](pun-qualification.md).
 
@@ -157,9 +163,15 @@ A few entries are inconsistent. If a charge point's ID differs from its station'
 
 ## GeoNet earthquakes
 
-`nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.
+`nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with the list of its earthquake catalogue. The recent list alone stops at 100 events, so every poll also takes the catalogue's text list of the last 72 hours, one line for each event, and of what was updated since the last poll. It then asks for the detail, history and solution of the events that are new or that these lists show to have changed. Every other event stays as it is. A poll without a change takes three requests and about 50 kB. One with a single changed event takes six. The lines are rounded to a second and a tenth of a magnitude, and the list of updates shows smaller changes. A line alone never ends or changes a record. Only the event's own answers do.
 
-The event time is the preferred origin. The record expires 72 hours after that instant. An explicit deletion or reclassification withdraws it earlier. An event missing from one response keeps its original expiry. An empty window gives no assurance of safety. Locality intensity is an estimate, separate from a maximum measured intensity.
+A poll reads at most 48 events this way, the newest and strongest first, and the next one goes on with the rest. Three days often hold about 170 events, so a new instance has them all after four polls, or about 40 minutes. A correction to a published event does not wait behind events nobody has read yet. An event the catalogue stops listing is checked at once and then every hour. An empty list, or a line with something missing, ends nothing.
+
+After a great earthquake the catalogue can list thousands of events in three days. With more than 512, OpenConditions follows the strongest and leaves out those below a magnitude it sets for itself. The poll still succeeds and its records stay current. The feed status says how many events are left out and below which magnitude. The limit falls again once there is clear room. A published event below it stays as it was read until it expires, or until the list shows that it ended.
+
+A preferred origin or magnitude correction can be newer than the event header. GeoNet has a new revision in one of its systems some minutes before the other. Until both agree, such an event stays as it was or waits for the next poll, and `lastSkipped.malformed` counts it. The others go on. If most of the events a poll reads contradict themselves, or a request fails, the poll fails and every record stays. A poll has five minutes.
+
+The event time is the preferred origin. The record expires 72 hours after that instant. An explicit deletion or reclassification withdraws it earlier. An event missing from one response keeps its original expiry. An empty list gives no assurance of safety. Locality intensity is an estimate, separate from a maximum measured intensity.
 
 Keep the Earth Sciences New Zealand / GeoNet [catalogue citation](https://doi.org/10.21420/0S8P-TZ38), sponsors, modification notice, [CC BY 3.0 NZ](https://creativecommons.org/licenses/by/3.0/nz/) and [disclaimer](https://www.geonet.org.nz/disclaimer). The grant covers earthquake parameters. Other products, including felt reports, basemaps and images, need separate review. For Japan, see [JMA earthquake and warning coverage](jma-ingestion.md).
 

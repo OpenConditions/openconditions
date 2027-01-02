@@ -259,7 +259,8 @@ describe("NOBIL searchable numeric fields", () => {
       "label 230 V 3-phase max 16 A tail",
       { maxPowerKw: 6.374, maxVoltage: 230, maxAmperage: 16, powerType: "AC_3_PHASE" },
     ],
-    ["400V 3-phase max 32A", { maxPowerKw: 38.4, maxVoltage: 400, maxAmperage: 32 }],
+    ["400V 3-phase max 16A", { maxPowerKw: 11.085, maxVoltage: 400, maxAmperage: 16 }],
+    ["400V 3-phase max 32A", { maxPowerKw: 22.17, maxVoltage: 400, maxAmperage: 32 }],
     ["22,5 kW - 400V 3-phase max 32A", { maxPowerKw: 22.5, maxVoltage: 400, maxAmperage: 32 }],
     [
       "1V \nDC\t 1-phase max 2 A",

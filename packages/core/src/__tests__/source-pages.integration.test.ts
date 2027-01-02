@@ -15,9 +15,9 @@ beforeAll(async () => {
   // one (a) alternate. The second record of z expires exactly at the read.
   await db.sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
-      operator, license, attribution, restricted, cadence_sec, freshness_window_sec)
+      operator, license, attribution, cadence_sec, freshness_window_sec)
     VALUES ('a', 'roads', 'csv', 'flow', 'bulk', 'authoritative', 'AT', 'Demo', 'CC0-1.0',
-            'Demo', true, 300, 900)`;
+            'Demo', 300, 900)`;
   for (const [table, columns, values] of [
     ["feature", "lifecycle", "'operational'"],
     ["offer", "subject_class, subject_id, currency", "'feature', 'site', 'EUR'"],
@@ -29,10 +29,11 @@ beforeAll(async () => {
   ]) {
     await db.sql.unsafe(
       `
-      INSERT INTO conditions.${table} (id, record, canonical_id, kind, domain, temporality,
+      INSERT INTO conditions.${table} (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, expires_at, ${columns})
-      SELECT 'r' || n, jsonb_build_object('id', 'r' || n), 'r' || n, 'test', 'roads', 'live',
+      SELECT 1, 1, 1, 'r' || n, jsonb_build_object('id', 'r' || n), 'r' || n, 'test', 'roads', 'live',
              CASE WHEN n < 5000 THEN 'other' WHEN n % 2 = 0 THEN 'z' ELSE 'a' END,
              n::text, 'feed', 'bulk', 'authoritative', 'local', 1, now(), 'h', now(),
              CASE WHEN n = 5002 THEN $1::timestamptz END, ${values}
@@ -58,7 +59,8 @@ describe.each([
     let statement = "";
     const runner: QueryRunner = {
       execute: async <T>(query: string, params?: unknown[]) => {
-        statement = query;
+        // The page of this instance's own records, and not what is read of peers after it.
+        if (!query.includes("conditions.peer_")) statement ||= query;
         return (await sql.unsafe(query, params as never)) as T;
       },
     };
@@ -98,6 +100,16 @@ describe.each([
     expect(await page(db.sql, { ...options, cursor: "r5997" })).toMatchObject({
       ids: ["r5998", "r5999"],
       next: null,
+    });
+  });
+
+  it("withholds even an operator's page while a source removal is pending", async () => {
+    await db.sql.begin(async (tx) => {
+      const options = { scope: "operator", sources: ["a"] } as const;
+      await tx`UPDATE conditions.source SET pending_removal = '{"situations":true}' WHERE id = 'a'`;
+      expect(await page(tx, options)).toMatchObject({ ids: [], next: null });
+      await tx`UPDATE conditions.source SET pending_removal = NULL WHERE id = 'a'`;
+      expect(await page(tx, options)).toMatchObject({ ids: ["r5001", "r5003"], next: "r5003" });
     });
   });
 

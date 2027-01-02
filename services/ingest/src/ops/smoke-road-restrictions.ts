@@ -2,13 +2,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { coreLog } from "@openconditions/core/server";
 import {
+  type Catalog,
+  type CredentialValues,
   createFetchState,
   type FeedEndpoint,
   feedSecretValues,
   fetchEndpoint,
-  guardedFetch,
-  guardOptionsFromEnv,
-  type LookupFn,
   type RecordDraft,
   redactSecrets,
   redactUrl,
@@ -16,13 +15,15 @@ import {
 } from "@openconditions/ingest-framework";
 import { isVehicleSpecific, situationEffects } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { fetch as undiciFetch } from "undici";
-import { domainOf, loadIngestCatalog } from "../domains.js";
+import { deploymentValues } from "../credentials/deployment.js";
+import { domainOf, loadCheckoutCatalog, slotOf } from "../domains.js";
+import { interpretWith } from "../importers/auxiliary.js";
+import { importers } from "../importers/installed.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
 import { type RestrictionTally, tallyRestrictions } from "../pipeline/restriction-tally.js";
-import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js";
+import { withCommandWork } from "./command-work.js";
 
 /**
  * A finite, operator-run smoke check for the restriction path.
@@ -50,9 +51,13 @@ export interface RunRestrictionSmokeOptions {
 }
 
 export interface RunRestrictionSmokeDeps {
-  fetch?: typeof fetch;
-  lookup?: LookupFn;
+  /** The guarded fetch of admitted work; every request of the run goes through it. */
+  fetch: typeof fetch;
   now?: () => string;
+  /** The catalogue its source is in; default the checkout's. */
+  catalog?: Pick<Catalog, "feeds">;
+  /** What its source is asked with; default what the environment provisions. */
+  credentials?: CredentialValues;
 }
 
 interface RequestRecord {
@@ -160,6 +165,12 @@ function recordingFetch(
   }) as typeof fetch;
 }
 
+function smokeFeed(id: string, catalog: Pick<Catalog, "feeds"> = loadCheckoutCatalog()) {
+  const feed = catalog.feeds.find((candidate) => candidate.id === id);
+  if (!feed) throw new Error(`smoke: restriction smoke source not configured`);
+  return feed;
+}
+
 /**
  * Acquire and parse one snapshot, validate every situation against the
  * registry, and report what its vehicle-specific effects say. Throws on any
@@ -167,7 +178,7 @@ function recordingFetch(
  */
 export async function runRestrictionSmoke(
   options: RunRestrictionSmokeOptions,
-  deps: RunRestrictionSmokeDeps = {},
+  deps: RunRestrictionSmokeDeps,
 ): Promise<RestrictionSmokeReport> {
   // Sources whose restriction normalization has been verified against a
   // reviewed capture. Anything else would produce a report whose numbers nobody
@@ -178,28 +189,23 @@ export async function runRestrictionSmoke(
   if (!options.outputDir || options.outputDir.trim() === "") {
     throw new Error("smoke: an output directory is required");
   }
-  const feed = (await loadIngestCatalog()).feeds.find(
-    (candidate) => candidate.id === options.sourceId,
-  );
-  if (!feed) throw new Error(`smoke: restriction smoke source not configured`);
+  const feed = smokeFeed(options.sourceId, deps.catalog);
   const checkedAt = (deps.now ?? (() => new Date().toISOString()))();
   if (!Number.isFinite(Date.parse(checkedAt))) throw new Error("smoke: invalid checked time");
 
   await mkdir(options.outputDir, { recursive: true });
 
   const requests: RequestRecord[] = [];
-  const secrets = feedSecretValues(feed);
+  const credentials = deps.credentials ?? deploymentValues(process.env, feed);
+  const secrets = feedSecretValues(feed, credentials);
   const safeUrl = (url: string) => redactSecrets(redactUrl(url), secrets);
-  const baseFetch = deps.fetch ?? (undiciFetch as unknown as typeof fetch);
-  const guarded = guardedFetch(
-    recordingFetch(baseFetch, requests, safeUrl),
-    guardOptionsFromEnv(),
-    {},
-    deps.lookup,
-  );
-  const acquired = await fetchEndpoint(feed, "main", guarded, {
+  const recorded = recordingFetch(deps.fetch, requests, safeUrl);
+  const acquired = await fetchEndpoint(feed, "main", recorded, {
     state: createFetchState(),
+    credentials,
+    slot: slotOf(feed),
     resolvers: domainOf(feed).resolvers,
+    interpret: interpretWith(importers()),
   }).catch((error: unknown) => {
     let message = "smoke acquisition failed";
     try {
@@ -213,14 +219,18 @@ export async function runRestrictionSmoke(
     throw new Error(`smoke acquisition: ${acquired.status}`);
   }
 
-  // The completeness contract is checked before the parser, so a structurally
-  // truncated snapshot fails here rather than looking like a small feed.
-  const completeness = inspectSnapshotCompleteness(feed, acquired.buffers);
-  if (!completeness.complete) throw new Error("smoke: source declares no complete snapshot");
-
-  const parsed = parseMainPayloads(feed, acquired.buffers, checkedAt);
+  // The reader checks the completeness contract before it parses, so a
+  // structurally truncated snapshot fails here rather than looking like a small feed.
+  const { output: parsed, inspection } = await parseMainPayloads(feed, acquired.buffers, checkedAt);
+  if (!inspection?.complete) throw new Error("smoke: source declares no complete snapshot");
   const accounting = parsed.records;
   if (!accounting) throw new Error("source lacks complete road snapshot reporting");
+  // A poll publishes what it can read. Here every entry has to be, or the numbers say too little.
+  const unread =
+    accounting.uniqueCount - accounting.accepted - accounting.terminal - accounting.unlocatable;
+  if (unread > 0) {
+    throw new Error(`smoke: ${unread} of ${accounting.uniqueCount} records cannot be read`);
+  }
 
   // No OpenLR client in smoke mode: unresolved references are reported as
   // unlocatable, never as successfully placed.
@@ -344,7 +354,12 @@ export async function main(args: string[]): Promise<void> {
     for (const note of databaseReport.notes) coreLog.info(`[smoke] ${note}`);
     return;
   }
-  const report = await runRestrictionSmoke(options);
+  const feed = smokeFeed(options.sourceId);
+  const report = await withCommandWork("smoke-road-restrictions", (work) =>
+    work(feed, async ({ fetch, credentials }) =>
+      runRestrictionSmoke(options, { fetch, credentials: await credentials() }),
+    ),
+  );
   coreLog.info(
     `[smoke] ${report.sourceId}: ${report.snapshot.accepted} accepted, ` +
       `${report.snapshot.terminal} terminal, ${report.snapshot.unlocatable} unlocatable, ` +

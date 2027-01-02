@@ -1,9 +1,9 @@
 import { type Effect, effectStateAt, type Validity } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
-import { parseEvents } from "../parse.js";
 import { reconcileRoadSnapshots } from "../snapshot.js";
 import { type DatexVersion, datexDocument } from "./helpers/datex-records.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 /**

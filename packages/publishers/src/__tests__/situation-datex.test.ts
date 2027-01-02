@@ -1,5 +1,6 @@
 import { toCatalogFeed } from "@openconditions/ingest-framework";
-import { parseEvents, type RoadFeed } from "@openconditions/roads";
+import type { RoadFeed } from "@openconditions/roads";
+import { parseEvents } from "@openconditions/roads/test/readers";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";
@@ -729,6 +730,13 @@ describe("DATEX II round-trip through the ingest parser", () => {
     );
   });
 
+  it("keeps the whole id of a source record without a version, also one like a version", () => {
+    const s = closure({
+      effects: [effect("c/closure", "closure", { scope: "road", sourceRecordRef: "REC/1/" })],
+    });
+    expect(datexRecordsOf(s, AT).map((r) => r["@_id"])).toEqual(["REC/1"]);
+  });
+
   it("keeps the source record of an effect folded into the nature record", () => {
     const folded = closure({
       effects: [effect("c/closure", "closure", { scope: "road", sourceRecordRef: "C-1/4" })],
@@ -937,6 +945,46 @@ describe("DATEX II round-trip through the ingest parser", () => {
       direction: bearing,
       external: [{ system: "RIS-index", code: "NLTNZ001300522000264" }],
     });
+  });
+
+  it("states a line's Alert-C direction, and none for a place whose directions disagree", () => {
+    const placed = (value: string, tmc: Rec, external?: Rec[]) => {
+      const direction = { value, basis: "alert_c" };
+      return closure({
+        location: {
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [4.734491, 52.294051],
+              [4.734088, 52.293863],
+            ],
+          },
+          direction,
+          tmc: { country: "8", table: 6, version: "6.13.A", code: 7324, direction: 1, ...tmc },
+          ...(external ? { external } : {}),
+        },
+        effects: [effect("c/closure", "closure", { scope: "road", direction })],
+      });
+    };
+    const read = (situation: Rec) => {
+      const codes: string[] = [];
+      datexRecordsOf(situation, AT, (d) => codes.push(d.code));
+      return [(reread([situation])[0]!["location"] as Rec)["direction"], codes];
+    };
+    const negative = { value: "negative", basis: "alert_c" };
+    // A linear reference, and a point reference beside the line.
+    expect(read(placed("negative", { secondary: 7292 }))).toEqual([negative, []]);
+    expect(read(placed("negative", {}))).toEqual([negative, []]);
+    // Beside external codes the point has no place.
+    const external = [{ system: "RIS-index", code: "NLTNZ001300522000264" }];
+    expect(read(placed("negative", {}, external))).toEqual([
+      undefined,
+      ["direction_not_exported", "field_not_exported", "direction_not_exported"],
+    ]);
+    expect(read(placed("unknown", { secondary: 7292 }))).toEqual([
+      undefined,
+      ["direction_not_exported", "field_not_exported", "direction_not_exported"],
+    ]);
   });
 
   it.each([

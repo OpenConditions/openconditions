@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { memoryAccounts } from "../provider-account.js";
 import { punCoordinationDirectory, withPunCoordination } from "../pun-coordination.js";
 
 it("retains cooldown after a failed client and rejects a second client until it expires", async () => {
@@ -82,10 +83,16 @@ it("paces a cold client from the persisted previous request rather than process 
       starts.push(Date.now());
       return new Response("ok");
     };
-    await first.punHostFetch(provider)("https://cruscotto-italia.dati.gov.it/data/pun/092090.json");
+    await first.punHostFetch(
+      provider,
+      memoryAccounts(),
+    )("https://cruscotto-italia.dati.gov.it/data/pun/092090.json");
     vi.resetModules();
     const cold = await import("../pun.js");
-    await cold.punHostFetch(provider)("https://cruscotto-italia.dati.gov.it/data/pun/092090.json");
+    await cold.punHostFetch(
+      provider,
+      memoryAccounts(),
+    )("https://cruscotto-italia.dati.gov.it/data/pun/092090.json");
     expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(1000);
   } finally {
     vi.unstubAllEnvs();

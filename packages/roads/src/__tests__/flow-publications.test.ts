@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { roadsDomain } from "../domain.js";
-import { flowFeed, flows, NOW, value } from "./flow-fixtures.js";
+import { flowFeed, flows, NOW, UNREADABLE, value } from "./flow-fixtures.js";
+import { roadsReaders } from "./helpers/readers.js";
 
 describe("flow publication boundaries", () => {
   it.each([
@@ -14,21 +14,21 @@ describe("flow publication boundaries", () => {
     const feed = flowFeed("test-flow", format);
     expect(flows(feed, empty)).toEqual({ features: [], observations: [], situations: [] });
     for (const body of ["{}", "{", "null"]) {
-      expect(() => flows(feed, body)).toThrow("hard parse failure");
+      expect(() => flows(feed, body)).toThrow(UNREADABLE);
     }
   });
 
   it("rejects a Trafikverket error among result sets", () => {
     const feed = flowFeed("test-flow", "trafikverket-flow");
     expect(() => flows(feed, '{"RESPONSE":{"RESULT":[{"TrafficFlow":[]},{"ERROR":{}}]}}')).toThrow(
-      "hard parse failure",
+      UNREADABLE,
     );
   });
 
   it("refuses the whole poll when either NYC DOT partition breaks", () => {
     const feed = flowFeed("test-flow", "nyc-dot");
     const poll = (...main: Buffer[]) =>
-      roadsDomain.formats["nyc-dot"]!.parse(
+      roadsReaders["nyc-dot"]!.parse(
         feed,
         { main },
         { fetchedAt: NOW, cadenceSec: 60, reference: {} },
@@ -38,8 +38,8 @@ describe("flow publication boundaries", () => {
     );
     const broken = Buffer.from("{");
     expect(poll(valid, Buffer.from("[]")).observations).toHaveLength(1);
-    expect(() => poll(valid, broken)).toThrow("hard parse failure");
-    expect(() => poll(broken, valid)).toThrow("hard parse failure");
+    expect(() => poll(valid, broken)).toThrow(UNREADABLE);
+    expect(() => poll(broken, valid)).toThrow(UNREADABLE);
   });
 
   const period =
@@ -71,7 +71,7 @@ describe("flow publication boundaries", () => {
       ]);
       expect(flows(feed, `<${wrapper}/>`, sites).observations).toEqual([]);
       expect(flows(feed, bare, sites).observations.length).toBeGreaterThan(0);
-      expect(() => flows(feed, "<error/>", sites)).toThrow("hard parse failure");
+      expect(() => flows(feed, "<error/>", sites)).toThrow(UNREADABLE);
     },
   );
 });
@@ -96,7 +96,7 @@ describe("congestion from a measurement site", () => {
       expect(out.situations[0]).toMatchObject({
         kind: "congestion",
         severity: { source: "derived", label: "moderate" },
-        details: { los: status === "blocked" ? "unknown" : status },
+        details: { los: status },
       });
       expect(out.situations[0]?.["subtype"]).toBe(status === "blocked" ? undefined : status);
     },

@@ -9,13 +9,16 @@
  * a rolled-back document serving only retired unpinned keys, or a document
  * served from a different actor URL is rejected.
  */
+import { CROWD_SOURCE_ID } from "@openconditions/core";
 import { isInstanceId } from "@openconditions/model";
 import type { ActorCoverage, ActorDocument } from "./actor.js";
+import { MAX_SELECTIONS } from "./contract/messages.js";
+import { Selection, SourceId, selectionHash } from "./contract/selection.js";
 import { isHttpUrl } from "./http-url.js";
 import { rawEd25519FromMultibase } from "./multibase.js";
-import type { PeerPull, PeerSubscribe } from "./peer-subscribe.js";
-import type { RecordFilter } from "./record-filter.js";
-import { validateSubscriptionShape } from "./subscriptions.js";
+import type { PeerOffer } from "./publish/grants.js";
+import { isReservedSourceId } from "./receive/authority.js";
+import type { WantedSource } from "./receive/grants.js";
 
 export interface PeerRecord {
   instanceId: string;
@@ -38,19 +41,17 @@ export interface PeerRecord {
    */
   mtlsFingerprints?: string[];
   /**
-   * What this instance asks the peer to push to its inbox, kept subscribed
-   * by the federation service ({@link ensurePeerSubscription}). Absent: this
-   * instance does not subscribe to the peer. Never served in the public
+   * What this instance reads of the peer: one selection of one source each,
+   * with the other ids the source is known by here. Naming a source chooses
+   * the peer as its origin when nothing else is. Never served in the public
    * peers document.
    */
-  subscribe?: PeerSubscribe;
+  receive?: WantedSource[];
   /**
-   * What this instance reads of the peer's outbox by pull, following it with
-   * its own cursor: complete whatever the push carries (a `priorityOnly` push
-   * carries only priority entries). Absent: no pull. Never served in the
-   * public peers document.
+   * What the peer may have of this instance: every public source when absent,
+   * else the sources and narrower selections named. Never in the public peers document.
    */
-  pull?: PeerPull;
+  offer?: PeerOffer;
 }
 
 export interface PinVerification {
@@ -88,6 +89,8 @@ export function loadPeers(source: string | unknown): PeerRecord[] {
   const seen = new Set<string>();
   /** Which peer pins each key: a key is one instance's, never two. */
   const pinnedBy = new Map<string, string>();
+  /** Which peer each source is read from. */
+  const receivedFrom = new Map<string, string>();
   return value.map((entry, index) => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
       fail(index, "must be an object");
@@ -160,57 +163,77 @@ export function loadPeers(source: string | unknown): PeerRecord[] {
       }
       result.mtlsFingerprints = fingerprints as string[];
     }
-    if (record["subscribe"] !== undefined) {
-      const subscribe = record["subscribe"];
-      if (subscribe === null || typeof subscribe !== "object" || Array.isArray(subscribe)) {
-        fail(index, "subscribe must be an object");
+    if (record["receive"] !== undefined) {
+      result.receive = parseReceive(record["receive"], (message) => fail(index, message));
+      for (const { selection, aliases = [] } of result.receive) {
+        const reserved = [...aliases, selection.source].find(isReservedSourceId);
+        // The crowd's reports are each instance's own, so any number of peers may send theirs.
+        if (reserved === CROWD_SOURCE_ID && aliases.length === 0) continue;
+        if (reserved !== undefined) {
+          fail(index, `receive: ${reserved} is each instance's own and no other source's name`);
+        }
+        for (const source of [selection.source, ...aliases]) {
+          const other = receivedFrom.get(source);
+          if (other !== undefined && other !== instanceId) {
+            fail(index, `receive: ${source} is read from "${other}" too; a source has one origin`);
+          }
+          receivedFrom.set(source, instanceId);
+        }
       }
-      const { filter = {}, priorityOnly } = subscribe as Record<string, unknown>;
-      if (priorityOnly !== undefined && typeof priorityOnly !== "boolean") {
-        fail(index, "subscribe.priorityOnly must be a boolean");
-      }
-      // What the peer will accept of a pushed subscription.
-      try {
-        validateSubscriptionShape({
-          filter: filter as RecordFilter,
-          deliveryMode: "sse",
-          inboxUrl: null,
-          priorityOnly: priorityOnly ?? false,
-        });
-      } catch (err) {
-        fail(index, `subscribe.filter: ${(err as Error).message}`);
-      }
-      result.subscribe = {
-        filter: filter as RecordFilter,
-        ...(priorityOnly === undefined ? {} : { priorityOnly }),
-      };
     }
-    if (record["pull"] !== undefined) {
-      const pull = record["pull"];
-      if (pull === null || typeof pull !== "object" || Array.isArray(pull)) {
-        fail(index, "pull must be an object");
+    if (record["offer"] !== undefined) {
+      const { sources, selections, ...extra } = (record["offer"] ?? {}) as Record<string, unknown>;
+      if (Object.keys(extra).length > 0) {
+        fail(index, `offer.${Object.keys(extra)[0]} is not a field`);
       }
-      const { filter = {} } = pull as Record<string, unknown>;
-      try {
-        validateSubscriptionShape({
-          filter: filter as RecordFilter,
-          deliveryMode: "pull",
-          inboxUrl: null,
-          priorityOnly: false,
-        });
-      } catch (err) {
-        fail(index, `pull.filter: ${(err as Error).message}`);
+      if (sources === undefined && selections === undefined) {
+        fail(index, "offer must name sources or selections");
       }
-      // Pull serializes the filter into a journal GET. Only subscription
-      // bodies can carry a fractional age.
-      const pullFilter = filter as RecordFilter;
-      if (pullFilter.maxAgeSec !== undefined && !Number.isSafeInteger(pullFilter.maxAgeSec)) {
-        fail(index, "pull.filter.maxAgeSec must be a positive safe integer");
+      const parsed = SourceId.array().safeParse(sources === undefined ? [] : sources);
+      if (!parsed.success) fail(index, "offer.sources must be an array of source ids");
+      const limits = Selection.array()
+        .max(MAX_SELECTIONS)
+        .safeParse(selections === undefined ? [] : selections);
+      if (!limits.success) fail(index, "offer.selections must be an array of valid selections");
+      if (limits.data.some((s) => parsed.data.includes(s.source))) {
+        fail(index, "offer cannot name a whole source and a selection of it");
       }
-      result.pull = { filter: pullFilter };
+      result.offer = {
+        ...(sources !== undefined && { sources: parsed.data }),
+        ...(selections !== undefined && { selections: limits.data }),
+      };
     }
     return result;
   });
+}
+
+/** The selections of a `receive` list, each once however it is written, with all its aliases. */
+function parseReceive(value: unknown, refuse: (message: string) => never): WantedSource[] {
+  if (!Array.isArray(value)) return refuse("receive must be an array of selections");
+  if (value.length > MAX_SELECTIONS) {
+    return refuse(`receive names ${value.length} selections; a peer grants ${MAX_SELECTIONS}`);
+  }
+  const wanted = new Map<string, WantedSource>();
+  for (const [i, entry] of value.entries()) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      return refuse(`receive[${i}] must be an object`);
+    }
+    const { aliases, ...rest } = entry as Record<string, unknown>;
+    const selection = Selection.safeParse(rest);
+    if (!selection.success) {
+      const [issue] = selection.error.issues;
+      return refuse(`receive[${i}].${issue?.path.join(".") ?? ""}: ${issue?.message ?? "invalid"}`);
+    }
+    const named = SourceId.array().safeParse(aliases ?? []);
+    if (!named.success) return refuse(`receive[${i}].aliases must be an array of source ids`);
+    const hash = selectionHash(selection.data);
+    const all = [...new Set([...(wanted.get(hash)?.aliases ?? []), ...named.data])];
+    wanted.set(hash, {
+      selection: selection.data,
+      ...(all.length === 0 ? {} : { aliases: all }),
+    });
+  }
+  return [...wanted.values()];
 }
 
 /**
@@ -249,7 +272,7 @@ export function verifyActorAgainstPin(actor: ActorDocument, peer: PeerRecord): P
       matchedKeys: [],
     };
   }
-  if (actor.instanceId !== undefined && actor.instanceId !== peer.instanceId) {
+  if (actor.instanceId !== peer.instanceId) {
     return {
       ok: false,
       reason: `actor instanceId "${actor.instanceId}" does not match pinned instanceId "${peer.instanceId}" at ${peer.actorUrl}`,

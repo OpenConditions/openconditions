@@ -1,23 +1,27 @@
-import { type DirectionRef, observationId, sourceRecordId } from "@openconditions/model";
-import type { LineString, MultiLineString, Point } from "geojson";
-import { feedOrigin } from "../feed-origin.js";
-import type { TimePosition } from "../feed-schema.js";
-import type { FlowContext, FlowOutput } from "../flow-output.js";
+import { countSkipped, instantMs } from "@openconditions/ingest-framework/importer";
+import { observationId, sourceRecordId } from "@openconditions/model";
 import {
-  type ChannelSpec,
   CLASS_SPEED,
+  type CongestionBasis,
+  congestionDrafts,
   type FlowGeometry,
-  type FlowReading,
+  type FlowOutput,
   LOS,
-  type Los,
   OCCUPANCY,
   QUEUING_LOS,
   SPEED,
-  saysSomething,
   VOLUME,
+} from "@openconditions/road-network";
+import type { LineString, Point } from "geojson";
+import type { TimePosition } from "../feed-schema.js";
+import type { FlowContext } from "../flow-output.js";
+import {
+  type ChannelSpec,
+  type FlowReading,
+  saysSomething,
+  withoutGlitches,
 } from "../flow-reading.js";
-import type { BaselineMethod, RoadEvent } from "../model.js";
-import { situationDrafts } from "../situation/assemble.js";
+import { FLOW_REPORTS } from "../flow-reports.js";
 import { directionFromText } from "../situation/location.js";
 import type { SourceDescriptor } from "../types.js";
 
@@ -26,33 +30,28 @@ type Draft = Record<string, unknown>;
 interface FlowFormat {
   /** Where site geometry comes from: the payload itself, or a site table or station registry. */
   geometryOrigin: "source" | "site_table";
-  /** The properties the format's sites report. */
-  properties: readonly string[];
   /** Direction strings are TMC directions (the site is located by Alert-C codes). */
   alertC?: true;
 }
 
-/** Every flow format and what its sites can report. */
+/** Where the sites of every flow format lie. */
 const FLOW_FORMATS: Readonly<Record<string, FlowFormat>> = {
-  "datex2-measured": {
-    geometryOrigin: "site_table",
-    properties: [SPEED, VOLUME, OCCUPANCY, LOS],
-  },
-  "datex2-elaborated": { geometryOrigin: "site_table", properties: [SPEED, VOLUME, LOS] },
-  "digitraffic-traffic-measurement": { geometryOrigin: "source", properties: [SPEED, LOS] },
-  "fintraffic-tms": { geometryOrigin: "site_table", properties: [SPEED, VOLUME] },
-  webtris: { geometryOrigin: "site_table", properties: [SPEED, VOLUME] },
-  "nyc-dot": { geometryOrigin: "source", properties: [SPEED] },
-  ohgo: { geometryOrigin: "source", properties: [SPEED] },
-  "trafikverket-flow": { geometryOrigin: "source", properties: [SPEED, VOLUME] },
-  "lta-speedbands": { geometryOrigin: "source", properties: [SPEED] },
-  "geojson-flow": { geometryOrigin: "source", properties: [SPEED, LOS] },
-  "bcn-trams": { geometryOrigin: "site_table", properties: [LOS] },
-  bonn: { geometryOrigin: "source", properties: [SPEED, LOS] },
-  informo: { geometryOrigin: "source", properties: [VOLUME, OCCUPANCY, LOS] },
-  fdt: { geometryOrigin: "source", properties: [SPEED, VOLUME], alertC: true },
-  "hk-td": { geometryOrigin: "site_table", properties: [SPEED, VOLUME, OCCUPANCY] },
-  miv: { geometryOrigin: "site_table", properties: [SPEED, VOLUME, OCCUPANCY, CLASS_SPEED] },
+  "datex2-measured": { geometryOrigin: "site_table" },
+  "datex2-elaborated": { geometryOrigin: "site_table" },
+  "digitraffic-traffic-measurement": { geometryOrigin: "source" },
+  "fintraffic-tms": { geometryOrigin: "site_table" },
+  webtris: { geometryOrigin: "site_table" },
+  "nyc-dot": { geometryOrigin: "source" },
+  ohgo: { geometryOrigin: "source" },
+  "trafikverket-flow": { geometryOrigin: "source" },
+  "lta-speedbands": { geometryOrigin: "source" },
+  "geojson-flow": { geometryOrigin: "source" },
+  "bcn-trams": { geometryOrigin: "site_table" },
+  bonn: { geometryOrigin: "source" },
+  informo: { geometryOrigin: "source" },
+  fdt: { geometryOrigin: "source", alertC: true },
+  "hk-td": { geometryOrigin: "site_table" },
+  miv: { geometryOrigin: "site_table" },
 };
 
 const UNITS: Record<string, string> = { [SPEED]: "km/h", [VOLUME]: "1/h", [OCCUPANCY]: "%" };
@@ -61,11 +60,8 @@ const EQUIPMENT = new Set(["loop", "radar", "camera", "bluetooth", "anpr", "prob
 
 /** An instant that names its zone, normalised to UTC; undefined otherwise. */
 export function zonedInstant(value: string | undefined): string | undefined {
-  if (value === undefined || !/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value.trim())) {
-    return undefined;
-  }
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  const ms = value === undefined ? undefined : instantMs(value.trim());
+  return ms === undefined ? undefined : new Date(ms).toISOString();
 }
 
 /** The poll's fetch time floored to the feed cadence: the time of a reading the source does not date. */
@@ -92,24 +88,25 @@ function phenomenonTime(
 interface Site {
   id: string;
   first: FlowReading;
-  lines: (Point | LineString)[];
-  /** Each of `lines` as JSON: a line another reading repeats is known by it. */
-  lineKeys: Set<string>;
+  places: (Point | LineString)[];
+  /** Each of `places` as JSON: one another reading repeats is known by it. */
+  placeKeys: Set<string>;
   channels: Map<string, ChannelSpec>;
 }
 
-function linesOf(g: FlowGeometry): (Point | LineString)[] {
+function placesOf(g: FlowGeometry): (Point | LineString)[] {
   return g.type === "MultiLineString"
     ? g.coordinates.map((coordinates) => ({ type: "LineString", coordinates }) as LineString)
     : [g];
 }
 
-function geometryOf(lines: readonly (Point | LineString)[]): Point | LineString | MultiLineString {
-  if (lines.length === 1 && lines[0] !== undefined) return lines[0];
-  return {
-    type: "MultiLineString",
-    coordinates: lines.map((l) => (l as LineString).coordinates),
-  };
+/** Where a site is: its lines where it has any, else the first of its points. */
+function geometryOf(places: readonly (Point | LineString)[]): FlowGeometry {
+  const lines = places.filter((place): place is LineString => place.type === "LineString");
+  const [only] = lines.length > 0 ? lines : places;
+  return only !== undefined && lines.length < 2
+    ? only
+    : { type: "MultiLineString", coordinates: lines.map(({ coordinates }) => coordinates) };
 }
 
 const featureIdOf = (source: SourceDescriptor, site: string) =>
@@ -147,94 +144,6 @@ function componentOf(spec: ChannelSpec): Draft {
   };
 }
 
-/** What a derived congestion situation is drafted from. */
-export interface CongestionBasis {
-  site: string;
-  line?: string;
-  geometry: FlowGeometry;
-  at: string;
-  los: Los;
-  /** When the poll fetched the reading. */
-  fetchedAt: string;
-  freeFlowSource?: BaselineMethod;
-  direction?: string;
-  directionRef?: DirectionRef;
-}
-
-/**
- * Congestion situations derived from sites whose level of service reached
- * queuing or worse: one per site line, located where the site is and naming
- * the site it was derived from.
- */
-export function congestionDrafts(
-  bases: readonly CongestionBasis[],
-  opts: { source: SourceDescriptor; format: string },
-): Draft[] {
-  const { source, format } = opts;
-  const directions = new Map<string, DirectionRef>();
-  const events: RoadEvent[] = bases.map((b) => {
-    const local = b.line ?? b.site;
-    if (b.directionRef !== undefined)
-      directions.set(sourceRecordId("situation", source.id, `${local}:congestion`), b.directionRef);
-    return {
-      id: `${source.id}:${local}:congestion`,
-      source: source.id,
-      sourceFormat: format,
-      domain: "roads",
-      kind: "event",
-      type: "congestion",
-      category: "conditions",
-      isPlanned: false,
-      severity:
-        b.los === "blocked" || b.los === "stationary"
-          ? "critical"
-          : b.los === "queuing"
-            ? "high"
-            : "medium",
-      severitySource: "derived",
-      headline: `Traffic congestion (${local})`,
-      situation: {
-        headlineFromSource: false,
-        derivedFromSite: b.site,
-        ...(b.los === "stationary" || b.los === "queuing"
-          ? { classification: { kind: "congestion", type: "congestion", subtype: b.los } }
-          : {}),
-      },
-      status: "active",
-      geometry: b.geometry,
-      roads: [],
-      origin: feedOrigin(source),
-      dataUpdatedAt: b.at,
-      fetchedAt: b.fetchedAt,
-      isStale: false,
-      validFrom: b.at,
-      ...(b.direction ? { direction: b.direction } : {}),
-      ...(b.freeFlowSource ? { freeFlowSource: b.freeFlowSource } : {}),
-    } as RoadEvent;
-  });
-  const drafts = situationDrafts(events, { source }) as Draft[];
-  for (const draft of drafts) {
-    // The situation assembler reads a direction from text only; a site whose
-    // direction the parser knows as a reference passes it on unchanged.
-    const direction = directions.get(String(draft["id"]));
-    if (direction !== undefined) {
-      draft["location"] = { ...(draft["location"] as Draft), direction };
-    }
-    // Congestion holds only while polls keep deriving it: a poll that cannot
-    // (its baselines failed to load) leaves it in place, and its expiry ends
-    // it after the readings' freshness window rather than never.
-    const freshness = draft["freshness"] as { fetchedAt: string };
-    draft["freshness"] = {
-      ...freshness,
-      expiresAt: new Date(Date.parse(freshness.fetchedAt) + CONGESTION_LIFETIME_MS).toISOString(),
-    };
-  }
-  return drafts;
-}
-
-/** How long derived congestion holds without a poll deriving it again: a flow reading's freshness window. */
-const CONGESTION_LIFETIME_MS = 15 * 60 * 1000;
-
 /**
  * Turns one poll's flow readings into `measurement_site` features, their
  * `traffic.*` readings and the congestion situations derived from them. A
@@ -244,7 +153,9 @@ const CONGESTION_LIFETIME_MS = 15 * 60 * 1000;
  * its identical readings collapse into one observation. Level of service is
  * a reading only when the source states it; a level computed from speed and
  * free-flow speed stays on the speed's baseline. A reading the source does
- * not date in a zone is dated by the poll.
+ * not date in a zone is dated by the poll. Values no traffic has are left out of
+ * every format's readings here, and a record that says nothing else is counted
+ * as malformed.
  */
 export function flowOutput(
   readings: readonly FlowReading[],
@@ -252,26 +163,30 @@ export function flowOutput(
 ): FlowOutput {
   const { source, format: formatCode, ctx } = opts;
   const format = FLOW_FORMATS[formatCode];
-  if (format === undefined) throw new TypeError(`flow format ${formatCode} is not registered`);
+  const properties = FLOW_REPORTS[formatCode]?.properties;
+  if (format === undefined || properties === undefined)
+    throw new TypeError(`flow format ${formatCode} is not registered`);
   const polled = pollInstant(ctx);
   const fetchedAt = new Date(Date.parse(ctx.now)).toISOString();
 
-  const kept = readings.filter(saysSomething);
+  const said = readings.filter(saysSomething);
+  const kept = said.map(withoutGlitches).filter(saysSomething);
+  countSkipped(source.id, "malformed", said.length - kept.length);
   const sites = new Map<string, Site>();
   for (const r of kept) {
     const site: Site = sites.get(r.site) ?? {
       id: r.site,
       first: r,
-      lines: [],
-      lineKeys: new Set(),
+      places: [],
+      placeKeys: new Set(),
       channels: new Map(),
     };
     sites.set(r.site, site);
-    for (const line of linesOf(r.geometry)) {
-      const key = JSON.stringify(line);
-      if (site.lineKeys.has(key)) continue;
-      site.lineKeys.add(key);
-      site.lines.push(line);
+    for (const place of placesOf(r.geometry)) {
+      const key = JSON.stringify(place);
+      if (site.placeKeys.has(key)) continue;
+      site.placeKeys.add(key);
+      site.places.push(place);
     }
     for (const spec of [...(r.declaredChannels ?? []), ...(r.channels ?? [])]) {
       if (!site.channels.has(spec.key)) {
@@ -290,7 +205,7 @@ export function flowOutput(
   const locations = new Map<string, Draft>();
   for (const site of sites.values()) {
     const { first } = site;
-    const geometry = geometryOf(site.lines);
+    const geometry = geometryOf(site.places);
     const direction = first.directionRef ?? directionFromText(first.direction, !!format.alertC);
     const location = {
       geometry,
@@ -323,7 +238,7 @@ export function flowOutput(
           ? { equipment: first.equipment }
           : {}),
         ...(first.laneCount !== undefined ? { laneCount: first.laneCount } : {}),
-        measuredProperties: format.properties,
+        measuredProperties: properties,
       },
     });
   }
@@ -416,6 +331,7 @@ export function flowOutput(
     }
     if (QUEUING_LOS.has(r.los)) {
       const time = phenomenonTime(at, r.periodSec, timePosition);
+      const direction = r.directionRef ?? directionFromText(r.direction, false);
       congestion.push({
         site: r.site,
         ...(r.line !== undefined ? { line: r.line } : {}),
@@ -424,8 +340,7 @@ export function flowOutput(
         los: r.los,
         fetchedAt,
         ...(r.freeFlowSource !== undefined ? { freeFlowSource: r.freeFlowSource } : {}),
-        ...(r.direction !== undefined ? { direction: r.direction } : {}),
-        ...(r.directionRef !== undefined ? { directionRef: r.directionRef } : {}),
+        ...(direction !== undefined ? { direction } : {}),
       });
     }
   }

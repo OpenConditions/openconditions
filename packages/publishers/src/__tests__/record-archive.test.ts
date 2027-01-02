@@ -3,13 +3,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { contentHash } from "@openconditions/model";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
+import { fileWriter } from "hyparquet-writer";
 import { describe, expect, it } from "vitest";
 import {
   type ArchivableRecord,
+  archiveBuild,
+  pruneRecordArchive,
   publishedRecords,
   readRecordArchive,
   recordArchiveBuffer,
   recordArchiveColumns,
+  writeRecordArchive,
 } from "../record-archive.js";
 
 const NOW = "2026-10-01T12:00:00Z";
@@ -45,7 +49,7 @@ function record(
   };
 }
 
-const crowd = (state: string, expiresAt = "2026-10-01T13:00:00Z") =>
+const crowd = (state: string) =>
   record({
     id: "oc:situation:oc.example.org:abc",
     kind: "incident",
@@ -58,45 +62,125 @@ const crowd = (state: string, expiresAt = "2026-10-01T13:00:00Z") =>
       reporter: { keyId: SECRET_KEY },
       privacy: { class: "crowd_pseudonym" },
     },
-    freshness: { expiresAt },
+    freshness: { expiresAt: "2026-10-01T13:00:00Z" },
     evidence: { state },
   });
 
 describe("the archive of model records", () => {
-  it("mirrors only what a peer could receive and what is still current", () => {
-    const kept = publishedRecords(
-      "situation",
-      [
-        record(),
-        record({ id: "ended", validity: { status: "ended", start: "2026-09-30T10:00:00Z" } }),
+  it("starts rewriting withdrawn extras before collecting the rest of the night", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "oc-extras-"));
+    try {
+      const file = path.join(dir, "night.parquet");
+      const rewritten = path.join(dir, "pruned.parquet");
+      const ids = Array.from({ length: 2003 }, (_, i) => `oc:situation:nl-ndw-events:${i}`);
+      async function* pages() {
+        yield ids.map((id, i) => record({ id, ...(i >= 1000 && { extras: { note: i } }) }));
+      }
+      await writeRecordArchive("situation", pages(), NOW, fileWriter(file), {
+        federateExtras: () => true,
+        generation: "before",
+      });
+      let seen = 0;
+      let startedAt = 0;
+      const changed = await pruneRecordArchive(
+        "situation",
+        file,
+        ({ record: json }, generation) => {
+          const { extras, ...rest } = JSON.parse(json);
+          expect(generation).toBe("before");
+          expect(rest.id).toBe(ids[seen++]);
+          if (extras === undefined) return "keep";
+          return extras.note === 2001 ? "drop" : rest;
+        },
+        () => {
+          startedAt = seen;
+          return fileWriter(rewritten);
+        },
+      );
+      expect(startedAt).toBeLessThan(ids.length);
+      expect(seen).toBe(ids.length);
+      expect(changed).toBe(1003);
+      const result = [];
+      for await (const page of readRecordArchive(rewritten)) {
+        expect(page.every((r) => r["extras"] === undefined)).toBe(true);
+        result.push(...page.map((r) => r["id"]));
+      }
+      expect(result).toEqual(ids.filter((_, i) => i !== 2001));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes only confirmed features after restore and keeps the partial marker through erasure", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "oc-partial-"));
+    try {
+      const file = path.join(dir, "night.parquet");
+      const rewritten = path.join(dir, "pruned.parquet");
+      const feature = (sourceId: string) =>
         record({
-          id: "past",
-          validity: {
-            status: "active",
-            start: "2026-09-30T10:00:00Z",
-            end: "2026-10-01T11:00:00Z",
-          },
+          class: "feature",
+          kind: "measurement_site",
+          lifecycle: "operational",
+          id: `oc:feature:${sourceId}:1`,
+          provenance: { ...record().provenance, sourceId },
+        });
+      async function* pages() {
+        yield [feature("missing"), feature("back")];
+      }
+      const recovery = { confirmed: new Set(["back"]), partial: true };
+      await writeRecordArchive("feature", pages(), NOW, fileWriter(file), { recovery });
+      const rows = [];
+      for await (const page of readRecordArchive(file)) rows.push(...page);
+      expect(rows.map((row) => row["id"])).toEqual(["oc:feature:back:1"]);
+      // A feed outside the approved set does not hold up the build, but
+      // its unconfirmed records still cannot enter a complete archive.
+      expect(
+        publishedRecords("feature", [feature("missing")], {
+          recovery: { ...recovery, partial: false },
         }),
-        record({ id: "gone", tombstone: { reason: "withdrawn", at: NOW } }),
-        record({
-          id: "cached",
-          provenance: { ...record().provenance, accessMode: "on_demand" } as never,
+      ).toEqual([]);
+      expect(await archiveBuild(file)).toMatchObject({ partial: true });
+      expect(
+        await pruneRecordArchive(
+          "feature",
+          file,
+          () => "drop",
+          () => fileWriter(rewritten),
+        ),
+      ).toBe(1);
+      expect(await archiveBuild(rewritten)).toMatchObject({ builtAt: NOW, partial: true });
+      // The crowd has no poll. Its normal evidence and expiry checks still apply.
+      expect(
+        publishedRecords("situation", [crowd("corroborated"), crowd("pending"), record()], {
+          recovery,
         }),
-        crowd("self_reported"),
-        crowd("corroborated", "2026-10-01T11:59:00Z"),
-        crowd("corroborated"),
-        record({ id: "oc:feature:x:1", class: "feature" }),
-        // A peer's copy is that peer's to federate.
-        record({
-          id: "copy",
-          provenance: {
-            ...record().provenance,
-            originChain: [{ instanceId: "peer.example.org", viaPeer: "peer.example.org" }],
-          } as never,
-        }),
-      ],
-      NOW,
-    );
+      ).toMatchObject([{ id: "oc:situation:oc.example.org:abc" }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // What is current the scans of the store decide: `archive-build.integration.test.ts` holds them to it.
+  it("mirrors only what a peer could receive", () => {
+    const kept = publishedRecords("situation", [
+      record(),
+      record({ id: "gone", tombstone: { reason: "withdrawn", at: NOW } }),
+      record({
+        id: "cached",
+        provenance: { ...record().provenance, accessMode: "on_demand" } as never,
+      }),
+      crowd("self_reported"),
+      crowd("corroborated"),
+      record({ id: "oc:feature:x:1", class: "feature" }),
+      // A peer's copy is that peer's to federate.
+      record({
+        id: "copy",
+        provenance: {
+          ...record().provenance,
+          originChain: [{ instanceId: "peer.example.org", viaPeer: "peer.example.org" }],
+        } as never,
+      }),
+    ]);
     expect(kept.map((r) => r.id)).toEqual([
       "oc:situation:nl-ndw-events:SIT-1",
       "oc:situation:oc.example.org:abc",
@@ -106,13 +190,13 @@ describe("the archive of model records", () => {
 
   it("withholds a source's extras unless the source federates them", async () => {
     const tokens = record({ extras: { situationRecordExtension: "x" } });
-    const [plain] = publishedRecords("situation", [tokens], NOW);
+    const [plain] = publishedRecords("situation", [tokens]);
     expect(plain).not.toHaveProperty("extras");
-    const [shared] = publishedRecords("situation", [tokens], NOW, {
+    const [shared] = publishedRecords("situation", [tokens], {
       federateExtras: (sourceId) => sourceId === "nl-ndw-events",
     });
     expect(shared!["extras"]).toEqual({ situationRecordExtension: "x" });
-    const buffer = recordArchiveBuffer("situation", [tokens], NOW);
+    const buffer = recordArchiveBuffer("situation", [tokens]);
     expect(new TextDecoder().decode(buffer)).not.toContain("situationRecordExtension");
     const decoded = async (bytes: Uint8Array) => {
       const rows = await parquetReadObjects({ file: new Uint8Array(bytes).buffer, utf8: true });
@@ -122,14 +206,14 @@ describe("the archive of model records", () => {
       return stored;
     };
     expect(await decoded(buffer)).not.toHaveProperty("extras");
-    const federated = recordArchiveBuffer("situation", [tokens], NOW, {
+    const federated = recordArchiveBuffer("situation", [tokens], {
       federateExtras: (sourceId) => sourceId === "nl-ndw-events",
     });
     expect((await decoded(federated)).extras).toEqual({ situationRecordExtension: "x" });
   });
 
   it("writes one GeoParquet file per class, with its promoted columns and the record", async () => {
-    const buffer = recordArchiveBuffer("situation", [record(), crowd("corroborated")], NOW);
+    const buffer = recordArchiveBuffer("situation", [record(), crowd("corroborated")]);
     const file = new Uint8Array(buffer).buffer;
     const metadata = parquetMetadata(file);
     expect(metadata.key_value_metadata?.find((kv) => kv.key === "geo")).toBeDefined();
@@ -152,7 +236,7 @@ describe("the archive of model records", () => {
     try {
       const records = Array.from({ length: 1500 }, (_, i) => record({ id: `sit-${i}` }));
       const file = path.join(dir, "archive-situation.parquet");
-      await writeFile(file, recordArchiveBuffer("situation", records, NOW));
+      await writeFile(file, recordArchiveBuffer("situation", records));
       const read: Record<string, unknown>[] = [];
       for await (const page of readRecordArchive(file)) read.push(...page);
       expect(read.map((r) => r["id"])).toEqual(records.map((r) => r.id));
@@ -168,7 +252,7 @@ describe("the archive of model records", () => {
       // A first row group of 1,000 and one of the rest, as no archive is written.
       const records = Array.from({ length: 12_000 }, (_, i) => record({ id: `sit-${i}` }));
       const file = path.join(dir, "archive-situation.parquet");
-      await writeFile(file, recordArchiveBuffer("situation", records, NOW));
+      await writeFile(file, recordArchiveBuffer("situation", records));
       await expect(async () => {
         for await (const _ of readRecordArchive(file)) {
           // never reached
@@ -190,7 +274,7 @@ describe("the archive of model records", () => {
       lifecycle: "operational",
       location: { geometry: null },
     });
-    const buffer = recordArchiveBuffer("feature", [plough], NOW);
+    const buffer = recordArchiveBuffer("feature", [plough]);
     const file = new Uint8Array(buffer).buffer;
     const [row] = await parquetReadObjects({ file, utf8: true });
     expect(row).toMatchObject({ id: "oc:feature:us-ia-dot:plow-1", lifecycle: "operational" });
@@ -225,7 +309,7 @@ describe("the archive of model records", () => {
       result: { type: "money", amount: "1.479", currency: "EUR", per: "L" },
       phenomenonTime: { instant: "2026-10-01T11:00:00Z" },
     });
-    const buffer = recordArchiveBuffer("observation", [price], NOW);
+    const buffer = recordArchiveBuffer("observation", [price]);
     const file = new Uint8Array(buffer).buffer;
     const [row] = await parquetReadObjects({ file, utf8: true });
     expect(row).toMatchObject({
@@ -244,7 +328,7 @@ it.each([false, true])(
   (share) => {
     const original = record({ extras: { pun: { status: "AVAILABLE" } } });
     original.contentHash = contentHash(original);
-    const [shown] = publishedRecords("situation", [original], NOW, { federateExtras: () => share });
+    const [shown] = publishedRecords("situation", [original], { federateExtras: () => share });
     expect(shown).toBeDefined();
     expect(shown!.contentHash).toBe(contentHash(shown!));
     expect(original.extras).toEqual({ pun: { status: "AVAILABLE" } });
@@ -254,6 +338,6 @@ it.each([false, true])(
 it("archive rehashes after withholding other source extras", () => {
   const original = record({ extras: { diagnostic: "private" } });
   original.contentHash = contentHash(original);
-  const [shown] = publishedRecords("situation", [original], NOW);
+  const [shown] = publishedRecords("situation", [original]);
   expect(shown!.contentHash).toBe(contentHash(shown!));
 });

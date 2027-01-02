@@ -715,7 +715,7 @@
     "validity": {
       "status": "active",
       "start": "2026-06-26T03:30:00.000Z",
-      "end": "2026-06-26T09:00:00.000Z"
+      "estimatedEnd": "2026-06-26T09:00:00.000Z"
     },
     "effects": [],
     "details": {
@@ -726,7 +726,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "9dc4e232e3bd0a3394b1c708ee2885bad927f1c6e13ee0de1343dd706e43d789"
+    "contentHash": "20fb01552015ea70e1af93cb1f2031beb2fad4c558ec70925616589851c58457"
   },
   {
     "id": "oc:situation:ca-qc-mtq-events:149555",

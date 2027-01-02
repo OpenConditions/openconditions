@@ -316,6 +316,24 @@ describe("tariffDraft", () => {
     },
   );
 
+  test("a negative price never gives way to the dearer one behind it: the tariff is no offer", () => {
+    const tariff = (type: string) => ({
+      id: "NEG",
+      currency: "EUR",
+      elements: [
+        {
+          price_components: [{ type, price: -0.05 }],
+          restrictions: { start_time: "12:00", end_time: "15:00" },
+        },
+        { price_components: [{ type: "ENERGY", price: 0.45 }] },
+      ],
+    });
+    expect(offer(tariff("ENERGY"))).toBeUndefined();
+    expect(unreadableTariff(normaliseTariff(tariff("ENERGY")))).toBe(true);
+    // One of a dimension the model does not know prices nothing it holds.
+    expect(offer(tariff("CARBON"))).toBeDefined();
+  });
+
   test("an element of unknown dimensions alone leaves the others' order and is not read", () => {
     const tariff = normaliseTariff({
       id: "ORDER",

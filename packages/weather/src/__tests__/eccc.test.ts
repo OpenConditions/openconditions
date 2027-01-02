@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { weatherDomain } from "../domain.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -8,7 +8,7 @@ const payloads = (body: Buffer = status({})) => ({
   sites: [fixture("eccc/stations.json")],
   status: [body],
 });
-const format = () => weatherDomain.formats["eccc-swob"]!;
+const format = () => weatherReaders["eccc-swob"]!;
 const feed = () => catalogFeed("ca-eccc-weather");
 function status(change: Record<string, unknown>) {
   const d = JSON.parse(fixture("eccc/caab.json").toString());

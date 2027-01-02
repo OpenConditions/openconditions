@@ -1,15 +1,17 @@
 import { isXmlObject, parseXmlDocument, xmlNodeToArray, xmlText } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { LocalizedText } from "@openconditions/model";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { clean, lonLat, positionSkip } from "../records.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
+import { cameraFeatureId, clean, lonLat, positionSkip } from "../records.js";
 
 interface Image {
   /** Absent for an entry that names no camera. */
@@ -28,6 +30,7 @@ function imagesOf(body: Buffer): Image[] {
   const doc = parseXmlDocument(body);
   const list = doc["image-list"];
   if (!isXmlObject(list)) throw new Error("the camera list has no image-list root");
+  accountFor(body);
   return xmlNodeToArray(list["image"]).map((image): Image => {
     if (!isXmlObject(image)) return {};
     const field = (name: string) => clean(xmlText(image[name]));
@@ -64,7 +67,7 @@ const SNAPSHOT_REFRESH_SEC = 120;
  * without a position as having no geometry.
  */
 export function parseHkTdCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -86,7 +89,11 @@ export function parseHkTdCameras(
         continue;
       }
       if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(image.longitude, image.latitude));
+        recordUnread(
+          feed.id,
+          positionSkip(image.longitude, image.latitude),
+          cameraFeatureId(feed, key),
+        );
         continue;
       }
       const english = nameOf(image);

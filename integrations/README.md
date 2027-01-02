@@ -8,13 +8,24 @@ This directory is a separate pnpm workspace for the OpenMapX integrations that O
 
 - [`openconditions`](openconditions/) connects OpenMapX to the OpenConditions API and implements the providers. It uses AGPL-3.0-or-later.
 - [`crowd-reports`](crowd-reports/) handles reporting from the map and confirmation during navigation. It uses AGPL-3.0-or-later.
-- [`acceptance`](acceptance/) checks an OpenMapX installation. Use `--settings --instance-id <id>` with the ID you install under to get the required extension settings, including the reviewed feed selection, and `--phase install`, `--phase reinstall` or `--phase removed` to select the checks.
+- [`acceptance`](acceptance/) checks an OpenMapX installation. Use `--configuration --instance-id <id>` with the ID you install under to get the feeds it needs with their reviews. Before the first check, apply that file in the ingest container with [`instance preview --file`](../docs/feeds.md#keep-the-selection-in-a-file) and the `instance apply` command it prints. Use `--phase install`, `--phase reinstall` or `--phase removed` to select the checks. `--settings` prints the extension settings it needs beyond the required ones, currently none.
 
 ## Diagnosing an empty border search in check 4
 
 Check 4 requires at least one result from each site's search during the current install or reinstall phase. Searches start together with the other checks and share a deadline. Once a search returns a record, later attempts only check that the domain remains listed.
 
 For `no record for border-crossings`, check the ingest poll status for `ca-cbsa-waits` and the selected feeds. The [Canadian feed](../feeds/border/ca.jsonc) polls the live CBSA CSV every ten minutes. The search covers Peace Bridge and Rainbow Bridge near Niagara. The bundled crossing table supplies coordinates for recognized offices, but only a published CSV row produces a site. A successful poll alone cannot pass this check.
+
+## Check what a trip says
+
+OpenMapX follows a situation from this provider through its API to what a driver hears. Its test replays recorded answers of the provider. After changing the road provider, run the test in an OpenMapX checkout against your own checkout of this repository with the integrations installed.
+
+```bash
+OPENMAPX_TEST_OPENCONDITIONS_DIR=/path/to/openconditions \
+  pnpm exec vitest run apps/api/src/routes/__tests__/road-conditions-trip.test.ts
+```
+
+If the answers were meant to change, add `UPDATE_ROAD_CONDITIONS_TRIP=1`, review the new recording and commit it there.
 
 ## Road flow
 

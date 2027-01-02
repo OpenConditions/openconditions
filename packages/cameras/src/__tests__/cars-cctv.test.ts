@@ -1,7 +1,7 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-14T07:00:00Z";
@@ -9,7 +9,7 @@ const FETCHED = "2026-10-14T07:00:00Z";
 const nyFeed = () => catalogFeed("us-ny-511-cameras");
 
 const parse = () =>
-  camerasDomain.formats["cars-cctv"]!.parse(
+  camerasReaders["cars-cctv"]!.parse(
     nyFeed(),
     { main: [fixture("us-ny-511-cctv.xml")] },
     parseContext(FETCHED),
@@ -62,7 +62,7 @@ describe("cars-cctv", () => {
         item("5", "", "upstream"),
       ].join("")}</inventory></cctvInventory></cctvInventories>`,
     );
-    const out = camerasDomain.formats["cars-cctv"]!.parse(
+    const out = camerasReaders["cars-cctv"]!.parse(
       nyFeed(),
       { main: [xml] },
       parseContext(FETCHED),
@@ -117,7 +117,7 @@ describe("cars-cctv", () => {
       const xml = fixture("us-ny-511-cctv.xml")
         .toString()
         .replace(/https:\/\/nyctmc\.org\/[^<]+/, media);
-      const out = camerasDomain.formats["cars-cctv"]!.parse(
+      const out = camerasReaders["cars-cctv"]!.parse(
         feed,
         { main: [Buffer.from(xml)] },
         parseContext(FETCHED),
@@ -136,7 +136,7 @@ describe("cars-cctv", () => {
           "<device-id>90003</device-id>",
           `<device-id>90003</device-id><video-url>${video}</video-url>`,
         );
-      return camerasDomain.formats["cars-cctv"]!.parse(
+      return camerasReaders["cars-cctv"]!.parse(
         nyFeed(),
         { main: [Buffer.from(xml)] },
         parseContext(FETCHED),
@@ -153,7 +153,7 @@ describe("cars-cctv", () => {
     const xml = Buffer.from(
       "<cctvInventories><cctvInventory><inventory><inventory-item><device-name>No id</device-name></inventory-item><inventory-item><device-id>7</device-id><video-url>https://example.org/7.m3u8</video-url></inventory-item></inventory></cctvInventory></cctvInventories>",
     );
-    const out = camerasDomain.formats["cars-cctv"]!.parse(
+    const out = camerasReaders["cars-cctv"]!.parse(
       nyFeed(),
       { main: [xml] },
       parseContext(FETCHED),

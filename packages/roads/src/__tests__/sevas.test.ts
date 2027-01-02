@@ -52,10 +52,6 @@ describe("SEVAS complete GML reader", () => {
       (s: string) => s.replace("http://www.opengis.net/wfs/2.0", "https://wrong.test"),
     ],
     ["DTD", (s: string) => s.replace("?>", '?><!DOCTYPE x [<!ENTITY test "test">]>')],
-    [
-      "duplicate property",
-      (s: string) => s.replace("<ms:typ>253</ms:typ>", "<ms:typ>253</ms:typ><ms:typ>253</ms:typ>"),
-    ],
   ])("refuses %s instead of publishing an empty/partial source", (_name, mutate) => {
     expect(() => parseSevasSnapshot(mutate(FIXTURE), SOURCE)).toThrow();
   });
@@ -68,6 +64,15 @@ describe("SEVAS complete GML reader", () => {
     expect(parseSevasSnapshot(bad, SOURCE).records[0]?.disposition).toBe("unlocatable");
   });
   it.each([
+    [
+      "duplicate property",
+      (s: string) => s.replace("<ms:typ>253</ms:typ>", "<ms:typ>253</ms:typ><ms:typ>253</ms:typ>"),
+    ],
+    [
+      "nested property",
+      (s: string) => s.replace("<ms:typ>253</ms:typ>", "<ms:typ><ms:form>253</ms:form></ms:typ>"),
+    ],
+    ["unknown sign", (s: string) => s.replace("<ms:typ>253</ms:typ>", "<ms:typ>lorry</ms:typ>")],
     [
       "mixed geometry",
       (s: string) =>
@@ -89,8 +94,30 @@ describe("SEVAS complete GML reader", () => {
       (s: string) =>
         s.replace("</wfs:member>", "<gml:Point><gml:pos>51 8</gml:pos></gml:Point></wfs:member>"),
     ],
-  ] as const)("rejects %s instead of dropping semantic XML", (_name, mutate) => {
-    expect(() => parseSevasSnapshot(mutate(FIXTURE), SOURCE)).toThrow();
+  ] as const)(
+    "leaves a segment with %s unread instead of dropping semantic XML",
+    (_name, mutate) => {
+      const whole = parseSevasSnapshot(FIXTURE, SOURCE);
+      const { records, errors } = parseSevasSnapshot(mutate(FIXTURE), SOURCE);
+      expect(errors).toMatchObject([{ code: "malformed_record" }]);
+      const ids = whole.records.map((r) => r.id);
+      expect(ids).toContain(errors[0]!.id);
+      expect(records.map((r) => r.id)).toEqual(ids.filter((id) => id !== errors[0]!.id));
+    },
+  );
+  it("gives no name to a member that does not say which segment it is", () => {
+    const id = "<ms:segment_id>5855075</ms:segment_id>";
+    for (const other of [
+      "",
+      "<ms:segment_id><ms:form>5855075</ms:form></ms:segment_id>",
+      `${id}<ms:segment_id>1</ms:segment_id>`,
+      "<ms:segment_id>?</ms:segment_id>",
+      `</ms:restriktionen_segmente><ms:restriktionen_segmente>${id}`,
+    ]) {
+      const { records, errors } = parseSevasSnapshot(FIXTURE.replace(id, other), SOURCE);
+      expect(errors).toMatchObject([{ id: null }]);
+      expect(records).toHaveLength(13);
+    }
   });
   it.each([
     '<gml:posList srsDimension="2">bad coordinates</gml:posList>',
@@ -107,9 +134,7 @@ describe("SEVAS complete GML reader", () => {
     expect(combined.observations).toHaveLength(13);
   });
 
-  it("rejects missing identity and conflicting semantic duplicates", () => {
-    const missing = FIXTURE.replace("<ms:segment_id>5855075</ms:segment_id>", "");
-    expect(() => reconcileRoadSnapshots([parseSevasSnapshot(missing, SOURCE)])).toThrow();
+  it("rejects conflicting semantic duplicates", () => {
     const report = parseSevasSnapshot(FIXTURE, SOURCE);
     const changed = FIXTURE.replace(
       "<ms:vz_1020_30>true</ms:vz_1020_30>",

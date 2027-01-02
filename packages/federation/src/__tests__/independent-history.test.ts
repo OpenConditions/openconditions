@@ -1,0 +1,521 @@
+import { describe, expect, it } from "vitest";
+import {
+  type Json,
+  meetsBox,
+  ProtocolError,
+  Subscriber,
+  selectionName,
+} from "./independent-consumer.js";
+
+/**
+ * What the exchange vector has no step for: reports of the crowd, history that
+ * grows old under a renewed grant, references to what was erased, and shapes
+ * that are more than a point. The messages are written by hand, so neither the
+ * publisher nor the receiver of this repository has a say in what is expected.
+ */
+const A = "a.example.org";
+const B = "b.example.org";
+const ROADS = "nl-ndw-events";
+const START = Date.parse("2026-10-01T10:00:00.000Z");
+const DAY = 86_400;
+const at = (seconds: number) => new Date(START + seconds * 1000).toISOString();
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+const situation = (source: string, local: string, over: Json = {}): Json => ({
+  id: `oc:situation:${source === "crowd" ? A : source}:${local}`,
+  class: "situation",
+  kind: "incident",
+  headline: [{ lang: "en", text: local }],
+  location: { geometry: { type: "Point", coordinates: [4.9, 52.37] } },
+  freshness: { fetchedAt: at(0) },
+  ...over,
+  provenance: {
+    origin: source === "crowd" ? "crowd" : "feed",
+    sourceId: source,
+    instanceId: A,
+    ...over["provenance"],
+  },
+});
+
+/** A publisher that says what the test has it say, under one grant of one selection. */
+function talk(source: string, over: Json = {}) {
+  const selection = { source, coverage: { situation: "events" }, ...over };
+  let walks = 100;
+  const subscriber = new Subscriber(B, A, [selection], () => uuid(walks++));
+  const head = {
+    protocol: "0.4",
+    origin: A,
+    audience: B,
+    history: { epoch: uuid(1), startedAt: at(0) },
+  };
+  const evidence = (until: string) => ({
+    polledAt: at(0),
+    cadenceSec: 120,
+    readingsUntil: until,
+    offersUntil: until,
+    recordsUntil: until,
+  });
+  const grant = (now: number) =>
+    subscriber.take(
+      subscriber.askForGrants(),
+      {
+        type: "GrantsAnswer",
+        ...head,
+        results: [
+          {
+            granted: {
+              grant: uuid(2),
+              generation: 1,
+              epoch: uuid(3),
+              selection: selectionName(selection),
+              source,
+              uses: ["display"],
+              rights: { digest: "a".repeat(32) },
+              projection: "p",
+              expiresAt: at(now + 7 * DAY),
+            },
+          },
+        ],
+      },
+      at(now),
+    );
+  const about = (request: Json) => ({
+    grant: request["grant"],
+    generation: request["generation"],
+    epoch: request["epoch"],
+    source,
+  });
+  return {
+    subscriber,
+    grant,
+    /** An answer to a request for a page, which can be held back. */
+    page(rest: Json, now: number, request = subscriber.page(source)) {
+      const { version = 1, startVersion = version, intervals, next, ...more } = rest;
+      subscriber.take(
+        request,
+        {
+          type: "CurrentPage",
+          ...head,
+          ...about(request),
+          walk: request["walk"],
+          page: request["page"],
+          baseVersion: subscriber.grants.values().next().value?.walk?.baseVersion ?? null,
+          startVersion,
+          version,
+          intervals: intervals.map((i: Json) => ({
+            class: "situation",
+            after: 0,
+            mode: "whole",
+            items: [],
+            ...i,
+          })),
+          evidence: source === "crowd" ? null : evidence(at(now + 3600)),
+          ...(next === undefined ? { done: { base: `base-${startVersion}` } } : { next }),
+          ...more,
+        },
+        at(now),
+      );
+    },
+    events(
+      events: Json[],
+      through: number,
+      now: number,
+      request = subscriber.askForEvents(source),
+    ) {
+      subscriber.take(
+        request,
+        {
+          type: "EventsPage",
+          ...head,
+          ...about(request),
+          after: request["after"] ?? null,
+          through: { version: through, ordinal: 2147483647 },
+          events,
+          gaps: [],
+          more: false,
+        },
+        at(now),
+      );
+    },
+    erase(position: number, version: number, now: number, referred = true) {
+      const request = subscriber.askForErasures(source);
+      subscriber.take(
+        request,
+        {
+          type: "ControlsPage",
+          ...head,
+          ...about(request),
+          controls: [
+            { at: { version, ordinal: 1 }, kind: "erase", class: "situation", position, referred },
+          ],
+          through: { version, ordinal: 2147483647 },
+          more: false,
+        },
+        at(now),
+      );
+    },
+    /** A check that finds the source as it was, and may say that an erasure is to be read. */
+    quiet(now: number, controls = false) {
+      const request = subscriber.check();
+      subscriber.take(
+        request,
+        {
+          type: "ChecksAnswer",
+          ...head,
+          results: request["checks"].map((check: Json) => ({
+            grant: check["grant"],
+            status: "unchanged",
+            controls,
+            evidence: source === "crowd" ? null : evidence(at(now + 3600)),
+          })),
+        },
+        at(now),
+      );
+    },
+  };
+}
+
+const event = (version: number, position: number, record: Json, over: Json = {}): Json => ({
+  at: { version, ordinal: 1 },
+  position,
+  class: "situation",
+  id: record["id"],
+  revision: 1,
+  journalledAt: at(0),
+  operation: "create",
+  record,
+  ...over,
+});
+/** The same record's end, which carries no body. */
+const ending = (version: number, position: number, { id }: Json, over: Json = {}): Json => {
+  const { record: _record, ...rest } = event(version, position, { id }, { operation: "delete" });
+  return { ...rest, revision: 2, reason: "withdrawn", ...over };
+};
+
+describe("a report of the crowd", () => {
+  const evidence = { state: "corroborated", confidenceScore: 0.9, routingEligible: true };
+  const report = situation("crowd", "seen", { evidence });
+
+  it("is its publisher's from creation to end, and steers no traffic here", () => {
+    const { subscriber, grant, page, events } = talk("crowd");
+    grant(0);
+    page({ intervals: [{ through: 5, items: [{ at: 5, version: 1, record: report }] }] }, 0);
+    events([event(1, 5, report)], 1, 0);
+    expect(subscriber.holds(at(1))).toMatchObject([{ source: "crowd", id: report["id"] }]);
+    for (const { raw } of subscriber.records(at(1)))
+      expect(raw["evidence"]).toEqual({ ...evidence, routingEligible: false });
+    page({ version: 2, intervals: [{ mode: "changes", through: 5, ends: [5] }] }, 60);
+    events([ending(2, 5, report)], 2, 60);
+    expect(subscriber.holds(at(61))).toEqual([]);
+    expect(subscriber.events(at(61))).toMatchObject([
+      {
+        version: 1,
+        position: 5,
+        operation: "create",
+        record: { evidence: { routingEligible: false } },
+      },
+      { version: 2, position: 5, operation: "delete", reason: "withdrawn", record: null },
+    ]);
+  });
+
+  it.each([
+    ["the name of its source", { id: "oc:situation:crowd:seen" }],
+    ["another instance", { id: "oc:situation:c.example.org:seen" }],
+    ["a relayed body", { provenance: { instanceId: "c.example.org" } }],
+  ])("is refused under %s", (_what, over) => {
+    const { subscriber, grant, page, events } = talk("crowd");
+    grant(0);
+    const other = situation("crowd", "seen", { evidence, ...over });
+    const items = [{ at: 5, version: 1, record: other }];
+    expect(() => page({ intervals: [{ through: 5, items }] }, 0)).toThrow(ProtocolError);
+    expect(() => events([event(1, 5, other)], 1, 0)).toThrow(ProtocolError);
+    expect(subscriber.happenings()).toEqual([]);
+  });
+
+  it.each([
+    [undefined, "self_reported", 0],
+    [undefined, "corroborated", 1],
+    ["self_reported", "self_reported", 1],
+    ["externally_resolved", "corroborated", 0],
+    ["self_reported", "negated", 0],
+  ])(
+    "is left out of a page without the evidence asked for (%s, %s)",
+    (minEvidenceTier, state, shown) => {
+      const { subscriber, grant, page } = talk("crowd", minEvidenceTier ? { minEvidenceTier } : {});
+      grant(0);
+      const record = situation("crowd", "sent", { evidence: { ...evidence, state } });
+      page({ intervals: [{ through: 9, items: [{ at: 9, version: 1, record }] }] }, 0);
+      expect(subscriber.holds(at(1))).toHaveLength(shown);
+    },
+  );
+});
+
+it("lets history end 37 days after it happened, however often the grant is renewed", () => {
+  const { subscriber, grant, page, events, quiet } = talk(ROADS);
+  const old = situation(ROADS, "old");
+  const late = situation(ROADS, "late");
+  grant(0);
+  page({ intervals: [{ through: 1, items: [{ at: 1, version: 1, record: old }] }] }, 0);
+  events([event(1, 1, old)], 1, 0);
+  for (let day = 3; day <= 36; day += 3) {
+    grant(day * DAY);
+    quiet(day * DAY);
+  }
+  events([event(2, 2, late, { journalledAt: at(36 * DAY) })], 2, 36 * DAY);
+  const ids = (now: number) => subscriber.events(at(now)).map((e) => e.id.split(":").at(-1));
+  quiet(37 * DAY);
+  expect(ids(37 * DAY)).toEqual(["old", "late"]);
+  expect(ids(37 * DAY + 1)).toEqual(["late"]);
+  // The record itself still holds: only what happened to it is too old.
+  expect(subscriber.holds(at(37 * DAY + 1))).toHaveLength(1);
+});
+
+it("shows nothing an hour after the last answer, and all of it with the next one", () => {
+  const { subscriber, grant, page, quiet, erase } = talk("crowd");
+  const report = situation("crowd", "report", { evidence: { state: "corroborated" } });
+  const shown = (now: number) => subscriber.holds(at(now)).map((r) => r.says);
+  grant(0);
+  page({ intervals: [{ through: 9, items: [{ at: 1, version: 1, record: report }] }] }, 0);
+  quiet(300);
+  // The record has no end of its own. Renewing the grant is no answer to a check.
+  grant(3000);
+  expect(shown(3899)).toEqual(["report"]);
+  expect(shown(3900)).toEqual([]);
+  const { base } = subscriber.check()["checks"][0];
+  expect(base).toBe("base-1");
+  quiet(9000);
+  expect(shown(9000)).toEqual(["report"]);
+  // One that announces an erasure counts from when the last was read.
+  quiet(12_000, true);
+  expect(shown(12_600)).toEqual([]);
+  erase(7, 2, 12_700, false);
+  quiet(12_701);
+  expect(shown(16_300)).toEqual(["report"]);
+  expect(shown(16_301)).toEqual([]);
+});
+
+describe("an erased record that others name", () => {
+  const erased = situation(ROADS, "erased");
+  const naming = situation(ROADS, "other", {
+    relations: [{ relation: "related", ref: { class: "situation", id: erased["id"] } }],
+  });
+  const without = situation(ROADS, "other");
+  const names = (subscriber: Subscriber, now: number) =>
+    subscriber.events(at(now)).map((e) => [e.version, e.operation, e.id.split(":").at(-1)]);
+  function caughtUp() {
+    const talking = talk(ROADS);
+    talking.grant(0);
+    talking.page(
+      { version: 3, intervals: [{ through: 9, items: [{ at: 1, version: 1, record: erased }] }] },
+      0,
+    );
+    talking.events([event(1, 1, erased), event(2, 2, naming), ending(3, 2, naming)], 3, 0);
+    expect(names(talking.subscriber, 1)).toEqual([
+      [1, "create", "erased"],
+      [2, "create", "other"],
+      [3, "delete", "other"],
+    ]);
+    return talking;
+  }
+
+  const LAST = 2147483647;
+
+  it("keeps every event at its place, without the relation, and asks for none again", () => {
+    const { subscriber, erase } = caughtUp();
+    erase(1, 4, 10);
+    expect(names(subscriber, 11)).toEqual([
+      [2, "create", "other"],
+      [3, "delete", "other"],
+    ]);
+    const [created] = subscriber.events(at(11));
+    expect(created!.record).toEqual(without);
+    expect(subscriber.gaps(at(11))).toEqual([]);
+    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 3, ordinal: LAST });
+  });
+
+  it("hides nothing for a position nobody named, and everything until a check for one that was", () => {
+    const { subscriber, erase, quiet } = caughtUp();
+    const held = () => subscriber.holds(at(13)).map((r) => r.says);
+    expect(held()).toEqual(["erased"]);
+    erase(7, 4, 10, false);
+    expect(held()).toEqual(["erased"]);
+    const before = subscriber.check()["checks"];
+    erase(8, 5, 11, true);
+    expect(held()).toEqual([]);
+    // The base is still good: the next answer that finds it so shows everything again.
+    expect(subscriber.check()["checks"][0].base).toBe(before[0].base);
+    quiet(12);
+    expect(held()).toEqual(["erased"]);
+  });
+
+  it("takes the relation out of a page that was written before the erasure", () => {
+    const talking = talk(ROADS);
+    const { subscriber, grant, page, events, erase } = talking;
+    grant(0);
+    page(
+      { version: 2, intervals: [{ through: 9, items: [{ at: 1, version: 1, record: erased }] }] },
+      0,
+    );
+    events([event(1, 1, erased)], 1, 0);
+    erase(1, 3, 10);
+    events([event(2, 2, naming), event(3, 3, situation(ROADS, "third"))], 3, 11);
+    expect(names(subscriber, 12)).toEqual([
+      [2, "create", "other"],
+      [3, "create", "third"],
+    ]);
+    expect(JSON.stringify(subscriber.events(at(12)))).not.toContain("erased");
+    expect(subscriber.gaps(at(12))).toEqual([]);
+  });
+
+  it("keeps its place when nothing else named it", () => {
+    const talking = talk(ROADS);
+    talking.grant(0);
+    talking.page({ version: 2, intervals: [{ through: 9 }] }, 0);
+    talking.events([event(1, 1, erased), event(2, 2, without)], 2, 0);
+    talking.erase(1, 3, 10);
+    expect(names(talking.subscriber, 11)).toEqual([[2, "create", "other"]]);
+    expect(talking.subscriber.askForEvents(ROADS)["after"]).toEqual({
+      version: 2,
+      ordinal: 2147483647,
+    });
+  });
+});
+
+it("reads again what changed behind the page it had reached", () => {
+  const { subscriber, grant, page } = talk(ROADS);
+  grant(0);
+  const first = situation(ROADS, "first");
+  const second = situation(ROADS, "second");
+  const item = (place: number, version: number, record: Json) => ({ at: place, version, record });
+  page({ next: "two", intervals: [{ through: 1, items: [item(1, 1, first)] }] }, 0);
+  expect(subscriber.holds(at(1))).toEqual([]);
+  // The first changes while the second is being read: only its version says so.
+  page(
+    {
+      startVersion: 1,
+      version: 2,
+      intervals: [{ after: 1, through: 2, items: [item(2, 1, second)] }],
+    },
+    2,
+  );
+  expect(subscriber.holds(at(3)).map((r) => r.says)).toEqual(["first", "second"]);
+  expect(subscriber.check()["checks"][0].base).toBeUndefined();
+  const request = subscriber.page(ROADS);
+  expect(request).toMatchObject({ page: 1, base: "base-1" });
+  const moved = { ...first, headline: [{ lang: "en", text: "first, changed" }] };
+  page(
+    { version: 2, intervals: [{ mode: "changes", through: 2, items: [item(1, 2, moved)] }] },
+    4,
+    request,
+  );
+  expect(subscriber.holds(at(5)).map((r) => r.says)).toEqual(["first, changed", "second"]);
+  expect(subscriber.check()["checks"][0].base).toBe("base-2");
+});
+
+describe("a shape and an area", () => {
+  const area = [4, 52, 5, 53];
+  const ring = (w: number, s: number, e: number, n: number) => [
+    [w, s],
+    [e, s],
+    [e, n],
+    [w, n],
+    [w, s],
+  ];
+  it.each<[string, unknown, boolean]>([
+    ["a point on the edge", { type: "Point", coordinates: [4, 52.5] }, true],
+    ["a point beside it", { type: "Point", coordinates: [3.999, 52.5] }, false],
+    [
+      "one point of several",
+      {
+        type: "MultiPoint",
+        coordinates: [
+          [1, 1],
+          [4.5, 52.5],
+        ],
+      },
+      true,
+    ],
+    [
+      "a line through it with both ends outside",
+      {
+        type: "LineString",
+        coordinates: [
+          [3, 52.5],
+          [6, 52.6],
+        ],
+      },
+      true,
+    ],
+    [
+      "a line around its corner, whose box meets it",
+      {
+        type: "LineString",
+        coordinates: [
+          [3.5, 52.5],
+          [4.5, 53.6],
+        ],
+      },
+      false,
+    ],
+    [
+      "a bent line around it",
+      {
+        type: "LineString",
+        coordinates: [
+          [3, 51],
+          [3, 54],
+          [6, 54],
+        ],
+      },
+      false,
+    ],
+    [
+      "the second of two lines",
+      {
+        type: "MultiLineString",
+        coordinates: [
+          [
+            [1, 1],
+            [2, 2],
+          ],
+          [
+            [4.5, 50],
+            [4.5, 55],
+          ],
+        ],
+      },
+      true,
+    ],
+    ["a polygon around all of it", { type: "Polygon", coordinates: [ring(0, 50, 10, 55)] }, true],
+    [
+      "a polygon with all of it in a hole",
+      { type: "Polygon", coordinates: [ring(0, 50, 10, 55), ring(3, 51, 6, 54)] },
+      false,
+    ],
+    [
+      "a hole that ends within it",
+      { type: "Polygon", coordinates: [ring(0, 50, 10, 55), ring(3, 51, 4.5, 54)] },
+      true,
+    ],
+    [
+      "a polygon within it",
+      { type: "MultiPolygon", coordinates: [[ring(4.4, 52.4, 4.6, 52.6)]] },
+      true,
+    ],
+    [
+      "a collection",
+      { type: "GeometryCollection", geometries: [{ type: "Point", coordinates: [4.5, 52.5] }] },
+      true,
+    ],
+    ["no place", null, false],
+  ])("%s", (_what, geometry, meets) => {
+    expect(meetsBox(geometry, area)).toBe(meets);
+  });
+
+  it("crosses the antimeridian where west is more than east", () => {
+    const pacific = [170, -50, -170, -30];
+    expect(meetsBox({ type: "Point", coordinates: [175, -40] }, pacific)).toBe(true);
+    expect(meetsBox({ type: "Point", coordinates: [-175, -40] }, pacific)).toBe(true);
+    expect(meetsBox({ type: "Point", coordinates: [0, -40] }, pacific)).toBe(false);
+  });
+});

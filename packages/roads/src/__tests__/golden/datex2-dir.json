@@ -24,6 +24,10 @@
           "ref": "N0020"
         }
       ],
+      "direction": {
+        "value": "both",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "F",
         "table": 32,
@@ -42,7 +46,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "230814-001797",
-      "recordVersion": "4",
+      "recordVersion": "230814-001797-1/4",
       "sourceUpdatedAt": "2025-03-06T08:40:36.720+01:00",
       "attribution": {
         "provider": "DIR / Bison Futé",
@@ -110,6 +114,10 @@
             "grossWeightCharacteristic"
           ]
         },
+        "direction": {
+          "value": "both",
+          "basis": "alert_c"
+        },
         "compliance": "mandatory",
         "normalization": "partial",
         "issues": [
@@ -151,7 +159,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "162846271b95dc03bdf30d59daeea47afbefbc5ddde98c8f8200140a8c915e59"
+    "contentHash": "ff41b40ac2bb95c54c6cd9fcfbbeeb6096d827568c06f128170d15480a05b93c"
   },
   {
     "id": "oc:situation:fr-dir-events:251022-000640",
@@ -167,12 +175,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -1.7477167,
-            48.104973
-          ],
-          [
             -1.7527946,
             48.102207
+          ],
+          [
+            -1.7477167,
+            48.104973
           ]
         ]
       },
@@ -184,6 +192,10 @@
           "ref": "N0024"
         }
       ],
+      "direction": {
+        "value": "negative",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "F",
         "table": 32,
@@ -214,7 +226,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "251022-000640",
-      "recordVersion": "2",
+      "recordVersion": "251022-000640-1/2",
       "sourceUpdatedAt": "2025-10-22T16:22:40.487+02:00",
       "attribution": {
         "provider": "DIR / Bison Futé",
@@ -288,6 +300,10 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "negative",
+          "basis": "alert_c"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -305,7 +321,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "1207dc10a25e1fd59935206bbd1d1a2795e71b9763051053da79671981a79132"
+    "contentHash": "5d5825ac39e6547efed08136efdf5bd98d35af27caa413279715c9e08aba70c8"
   },
   {
     "id": "oc:situation:fr-dir-events:251023-001144",
@@ -327,6 +343,10 @@
       "extent": "point",
       "geometryOrigin": "source",
       "fuzziness": "exact",
+      "direction": {
+        "value": "positive",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "F",
         "table": 32,
@@ -346,7 +366,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "251023-001144",
-      "recordVersion": "1",
+      "recordVersion": "251023-001144-1/1",
       "sourceUpdatedAt": "2025-10-23T10:50:24.868+02:00",
       "attribution": {
         "provider": "DIR / Bison Futé",
@@ -406,6 +426,10 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
+        },
         "compliance": "mandatory",
         "normalization": "partial",
         "issues": [
@@ -435,7 +459,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "16c9eb909a9009a1b299124fbe391c1a00adf9bde4178f6ac3131e8974d1044e"
+    "contentHash": "b48ec38052760d0883ab16cc2db5dba2ab27df796cd2d2ea3ce52f5c4e22b87d"
   },
   {
     "id": "oc:situation:fr-dir-events:241125-001455",
@@ -451,12 +475,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            3.7624981,
-            49.745174
-          ],
-          [
             3.7548466,
             49.731613
+          ],
+          [
+            3.7624981,
+            49.745174
           ]
         ]
       },
@@ -468,6 +492,10 @@
           "ref": "N0002"
         }
       ],
+      "direction": {
+        "value": "both",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "F",
         "table": 32,
@@ -488,7 +516,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "241125-001455",
-      "recordVersion": "6",
+      "recordVersion": "241125-001455-1/6",
       "sourceUpdatedAt": "2025-12-01T15:14:51.491+01:00",
       "attribution": {
         "provider": "DIR / Bison Futé",
@@ -562,7 +590,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "efa56038ea2073690a971d652ba6c88b0c938944b714d2ef079c5aaae88ee46e"
+    "contentHash": "cc3066c25fe1474a71434c921b5e497fbc6f6eaf71eca879da36a2c49491a054"
   },
   {
     "id": "oc:situation:fr-dir-events:251209-001171",
@@ -578,12 +606,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -3.467918,
-            48.259827
-          ],
-          [
             -3.4110432,
             48.254482
+          ],
+          [
+            -3.467918,
+            48.259827
           ]
         ]
       },
@@ -595,6 +623,10 @@
           "ref": "N0164"
         }
       ],
+      "direction": {
+        "value": "both",
+        "basis": "alert_c"
+      },
       "tmc": {
         "country": "F",
         "table": 32,
@@ -615,7 +647,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "251209-001171",
-      "recordVersion": "1",
+      "recordVersion": "251209-001171-1/1",
       "sourceUpdatedAt": "2025-12-09T10:48:56.215+01:00",
       "attribution": {
         "provider": "DIR / Bison Futé",
@@ -686,6 +718,10 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "both",
+          "basis": "alert_c"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -701,12 +737,12 @@
             "type": "LineString",
             "coordinates": [
               [
-                -3.421232,
-                48.254673
-              ],
-              [
                 -3.413677,
                 48.2544
+              ],
+              [
+                -3.421232,
+                48.254673
               ]
             ]
           },
@@ -718,6 +754,10 @@
               "ref": "N0164"
             }
           ],
+          "direction": {
+            "value": "positive",
+            "basis": "alert_c"
+          },
           "tmc": {
             "country": "F",
             "table": 32,
@@ -735,6 +775,10 @@
         },
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
         },
         "compliance": "mandatory",
         "normalization": "complete",
@@ -751,12 +795,12 @@
             "type": "LineString",
             "coordinates": [
               [
-                -3.421232,
-                48.254673
-              ],
-              [
                 -3.413677,
                 48.2544
+              ],
+              [
+                -3.421232,
+                48.254673
               ]
             ]
           },
@@ -768,6 +812,10 @@
               "ref": "N0164"
             }
           ],
+          "direction": {
+            "value": "positive",
+            "basis": "alert_c"
+          },
           "tmc": {
             "country": "F",
             "table": 32,
@@ -786,6 +834,10 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "contraflow",
@@ -799,12 +851,12 @@
             "type": "LineString",
             "coordinates": [
               [
-                -3.4212143,
-                48.254578
-              ],
-              [
                 -3.4294572,
                 48.25528
+              ],
+              [
+                -3.4212143,
+                48.254578
               ]
             ]
           },
@@ -816,6 +868,10 @@
               "ref": "N0164"
             }
           ],
+          "direction": {
+            "value": "negative",
+            "basis": "alert_c"
+          },
           "tmc": {
             "country": "F",
             "table": 32,
@@ -834,6 +890,10 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "negative",
+          "basis": "alert_c"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -851,6 +911,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "b2c6084abea255d7a02a1db18a8d743ae893686a18d5426fe64dc7329309a7f1"
+    "contentHash": "52c58ae7bc4377261b0c717d140bf674795a0a24bc6c829eaba1ba863758f77a"
   }
 ]

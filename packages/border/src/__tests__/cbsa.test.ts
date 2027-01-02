@@ -99,12 +99,12 @@ describe("parseCbsa", () => {
     });
   });
 
-  it("dates a row without an update time, or one after the fetch, by the fetch", () => {
+  it("dates a row without an update time, or one just after the fetch, by the fetch", () => {
     const out = parse(
       [
         HEADER,
         "Peace Bridge;; Fort Erie, ON/Buffalo, NY;; ;; 10 minutes;; --;; 1 minute;; --;; ",
-        "Rainbow Bridge;; Niagara Falls, ON/Niagara Falls, NY;; 2026-10-14 21:00 EDT;; Not Applicable;; --;; No Delay;; --;; ",
+        "Rainbow Bridge;; Niagara Falls, ON/Niagara Falls, NY;; 2026-10-14 19:41 EDT;; Not Applicable;; --;; No Delay;; --;; ",
         "Emerson;; Emerson, MB/Pembina, ND;; 2026-10-14 17:51;; No Delay;; --;; No Delay;; --;; ",
       ].join("\r\n"),
     );
@@ -118,15 +118,24 @@ describe("parseCbsa", () => {
     expect(sealFailures([...out.features, ...out.observations])).toEqual([]);
   });
 
-  it.each(["2026-10-13 23:99", "2026-10-13 24:00 CDT", "2026-02-30 17:51 CDT", "2026-02-30 17:51"])(
-    "uses fetch time for the impossible update %s",
-    (updated) => {
-      const out = parse(
-        [HEADER, `Emerson;; Manitoba;; ${updated};; --;; --;; No Delay;; --;;`].join("\n"),
-      );
-      expect(readings(out.observations, "emerson")["passenger"]?.at).toBe(FETCHED);
-    },
-  );
+  it.each([
+    "2026-10-13 23:99",
+    "2026-10-13 24:00 CDT",
+    "2026-02-30 17:51 CDT",
+    "2026-02-30 17:51",
+    "not-a-date",
+    // A zone CBSA never wrote, and a time still hours away.
+    "2026-10-14 15:00 UTC",
+    "2026-10-14 17:51 XXX",
+    "2026-10-14 21:00 CDT",
+  ])("publishes no reading for the update %s, and counts it", (updated) => {
+    const out = parse(
+      [HEADER, `Emerson;; Manitoba;; ${updated};; No Delay;; --;; No Delay;; --;;`].join("\n"),
+    );
+    expect(out.features).toHaveLength(1);
+    expect(out.observations).toEqual([]);
+    expect(drainSkipped(cbsaFeed().id)).toEqual({ unknown_value: 1 });
+  });
 
   it("skips an office the crossing table lacks as unplaced, and one with no flow as malformed", () => {
     const out = parse(

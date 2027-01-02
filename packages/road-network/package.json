@@ -1,0 +1,43 @@
+{
+  "name": "@openconditions/road-network",
+  "version": "0.1.0",
+  "description": "What OpenConditions knows of roads without reading a feed: geometry, binding records to the directed segment graph, segment identity, free-flow baselines and wall-clock schedules",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "bind:inspect": "tsx scripts/bind-inspect.ts"
+  },
+  "dependencies": {
+    "@openconditions/core": "workspace:*",
+    "@openconditions/model": "workspace:*",
+    "@openconditions/model-roads": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "@typescript/native": "npm:typescript@^7.1.2",
+    "tsup": "^9.0.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true
+}

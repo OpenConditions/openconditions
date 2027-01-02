@@ -77,7 +77,7 @@
         "sourceFormat": "datex2",
         "accessMode": "bulk",
         "recordId": "NDW08_bedf8af2-f18a-419e-9bf0-d253689d7d5f_SIT",
-        "recordVersion": "1",
+        "recordVersion": "NDW08_bedf8af2-f18a-419e-9bf0-d253689d7d5f/1",
         "sourceUpdatedAt": "2026-05-20T16:03:00.057201764Z",
         "attribution": {
           "provider": "NDW / Rijkswaterstaat",
@@ -129,7 +129,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "345db0cc9ef25d771fd09dcf736c1640adc8d83564c521bb9d1224968a863da9"
+      "contentHash": "1874164f7c3f738748f8d36a03382f3a61fabdcb524b347eb1968a25f9de3ae9"
     },
     {
       "id": "oc:situation:nl-ndw-events:RWS01_SM1146779_D2_WWA",
@@ -181,6 +181,10 @@
         "extent": "linear",
         "geometryOrigin": "source",
         "fuzziness": "exact",
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
+        },
         "tmc": {
           "country": "8",
           "table": 6,
@@ -219,7 +223,7 @@
         "sourceFormat": "datex2",
         "accessMode": "bulk",
         "recordId": "RWS01_SM1146779_D2_WWA",
-        "recordVersion": "15",
+        "recordVersion": "RWS01_M1146779_CLOSED_LANES_D2_WWA/15",
         "sourceUpdatedAt": "2026-05-19T07:30:35Z",
         "attribution": {
           "provider": "NDW / Rijkswaterstaat",
@@ -270,6 +274,10 @@
           "applicability": {
             "kind": "all"
           },
+          "direction": {
+            "value": "positive",
+            "basis": "alert_c"
+          },
           "compliance": "mandatory",
           "normalization": "complete",
           "actionStatus": "implemented",
@@ -289,7 +297,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "9d274ab94239f8de897bcf8b5b019d114f28a905530363df1c0f05b71181bf45"
+      "contentHash": "87bd7ff30c953c90e56f71a230d256cff02254d51346976ae635b58590ada2fb"
     },
     {
       "id": "oc:situation:nl-ndw-events:RWS10_OBS0000038442",
@@ -405,6 +413,10 @@
         "extent": "linear",
         "geometryOrigin": "source",
         "fuzziness": "exact",
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
+        },
         "tmc": {
           "country": "8",
           "table": 6,
@@ -427,7 +439,7 @@
         "sourceFormat": "datex2",
         "accessMode": "bulk",
         "recordId": "RWS10_OBS0000038442",
-        "recordVersion": "1",
+        "recordVersion": "RWS10_OBS0000038442_0001/1",
         "sourceUpdatedAt": "2026-06-21T14:25:07.146Z",
         "attribution": {
           "provider": "NDW / Rijkswaterstaat",
@@ -473,7 +485,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "6789e378359c53f7bef23525f17ec365705aa5459dca72b2858ab0532ffc71c1"
+      "contentHash": "4565c1a814be2919d31fe260d325b4d1616467e04c0d3648f378487d38ca014c"
     },
     {
       "id": "oc:situation:nl-ndw-events:NDW06_632fac64-2081-46da-96b3-7c4df763c6fb",
@@ -520,7 +532,7 @@
         "sourceFormat": "datex2",
         "accessMode": "bulk",
         "recordId": "NDW06_632fac64-2081-46da-96b3-7c4df763c6fb",
-        "recordVersion": "2",
+        "recordVersion": "NDW06_632fac64-2081-46da-96b3-7c4df763c6fb_1/2",
         "sourceUpdatedAt": "2026-06-21T19:39:33.386447786Z",
         "attribution": {
           "provider": "NDW / Rijkswaterstaat",
@@ -566,7 +578,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "ecac535f3f6c586bf58521ba2dbb2a66cb646e9a7855a7a0789576141fa0543c"
+      "contentHash": "7bba0e128638f64ef2a8059757df293ec7181c2e9cd85d2f3d17fa3e78c55079"
     },
     {
       "id": "oc:situation:nl-ndw-events:RWS01_SM1148373_D2_WWA",
@@ -798,6 +810,10 @@
         "extent": "linear",
         "geometryOrigin": "source",
         "fuzziness": "exact",
+        "direction": {
+          "value": "negative",
+          "basis": "alert_c"
+        },
         "tmc": {
           "country": "8",
           "table": 6,
@@ -833,7 +849,7 @@
         "sourceFormat": "datex2",
         "accessMode": "bulk",
         "recordId": "RWS01_SM1148373_D2_WWA",
-        "recordVersion": "16",
+        "recordVersion": "RWS01_M1148373_CLOSED_LANES_D2_WWA/16",
         "sourceUpdatedAt": "2026-06-19T19:02:13Z",
         "attribution": {
           "provider": "NDW / Rijkswaterstaat",
@@ -884,6 +900,10 @@
           "applicability": {
             "kind": "all"
           },
+          "direction": {
+            "value": "negative",
+            "basis": "alert_c"
+          },
           "compliance": "mandatory",
           "normalization": "complete",
           "actionStatus": "implemented",
@@ -896,6 +916,10 @@
           "sourceRecordRef": "RWS01_M1148373_JUNCTION_CLOSURE_1_D2_WWA/16",
           "applicability": {
             "kind": "all"
+          },
+          "direction": {
+            "value": "negative",
+            "basis": "alert_c"
           },
           "validity": {
             "status": "active",
@@ -2221,7 +2245,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "145ff446d8f372520b56758ef85991e76437e822ee0c4798ae746e185c15a95e"
+      "contentHash": "a97cd6c385c88686cf308a1202e792c41dba2739c299328424751d3cb3fbbbcf"
     }
   ]
 }

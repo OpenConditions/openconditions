@@ -4,10 +4,13 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readList,
+  readRecord,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingUserGroup } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   entryOf,
@@ -15,9 +18,9 @@ import {
   occupancyPctDraft,
   type RateRow,
   rateDraft,
-  readRecord,
   type SiteInput,
   siteDraft,
+  siteId,
 } from "../site.js";
 import { osmDays } from "./osm-days.js";
 import { finite, text } from "./values.js";
@@ -273,11 +276,7 @@ function rowsOf(pricing: SbbProperties["pricingModel"]): RateRow[] {
 }
 
 /** The features of the body: a GeoJSON FeatureCollection. */
-function featuresOf(body: Buffer): SbbFeature[] {
-  const features = (JSON.parse(body.toString("utf8")) as { features?: unknown } | null)?.features;
-  if (!Array.isArray(features)) throw new Error("sbb: body has no features array");
-  return features as SbbFeature[];
-}
+const featuresOf = (body: Buffer) => readList(body, "the sbb body", "features") as SbbFeature[];
 
 /**
  * SBB's bike-and-car-parking dataset (opentransportdata.swiss): each car
@@ -301,7 +300,7 @@ function featuresOf(body: Buffer): SbbFeature[] {
  * without that area.
  */
 export function parseSbb(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -313,13 +312,14 @@ export function parseSbb(
         recordSkipped(feed.id, "malformed");
         continue;
       }
+      const stationId = text(feature.id);
+      const stored = stationId === undefined ? undefined : siteId(feed, stationId);
       const category = p.parkingFacilityCategory;
       if (category !== "CAR") {
-        if (text(category) === undefined) recordSkipped(feed.id, "malformed");
-        else if (category !== "BIKE") recordSkipped(feed.id, "unknown_type");
+        if (text(category) === undefined) recordUnread(feed.id, "malformed", stored);
+        else if (category !== "BIKE") recordUnread(feed.id, "unknown_type", stored);
         continue;
       }
-      const stationId = text(feature.id);
       if (stationId === undefined) {
         recordSkipped(feed.id, "malformed");
         continue;
@@ -329,7 +329,7 @@ export function parseSbb(
         () => {
           const point = pointOf(feature);
           if (!Array.isArray(point)) {
-            recordSkipped(feed.id, point);
+            recordUnread(feed.id, point, stored);
             return;
           }
           const site = siteDraft(feed, siteInput(feature, p, stationId, point), ctx.fetchedAt);
@@ -351,6 +351,7 @@ export function parseSbb(
           }
         },
         out,
+        stored,
       );
     }
   }

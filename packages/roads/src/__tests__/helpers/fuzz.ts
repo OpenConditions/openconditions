@@ -3,10 +3,10 @@ import { drainSkipped, type ParseOutput, skippedRecords } from "@openconditions/
 import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
 import { vi } from "vitest";
-import { roadsDomain } from "../../domain.js";
 import type { RoadFeed } from "../../feed-schema.js";
 import { feedToSourceDescriptor } from "../../feeds.js";
-import { situationParserOf } from "../../parse.js";
+import { eventParserOf } from "./event-parsers.js";
+import { roadsReaders } from "./readers.js";
 
 const registry = buildRegistry([kernelModule, roadsModule]);
 const FETCHED_AT = "2026-10-20T10:00:00.000Z";
@@ -24,7 +24,7 @@ export interface FuzzResult {
  */
 export function parseFuzzed(feed: RoadFeed, payload: Buffer): FuzzResult {
   drainSkipped(feed.id);
-  const format = roadsDomain.formats[feed.format];
+  const format = roadsReaders[feed.format];
   if (format === undefined) throw new Error(`no roads format ${feed.format}`);
   const out = format.parse(
     feed,
@@ -35,7 +35,7 @@ export function parseFuzzed(feed: RoadFeed, payload: Buffer): FuzzResult {
       reference: {},
     },
   );
-  drainSkipped(feed.id);
+  const { malformed = 0 } = drainSkipped(feed.id);
   const drafts = [...out.situations, ...out.features, ...out.observations, ...out.offers];
   const problems = drafts.flatMap((draft) => {
     let sealed: ReturnType<typeof sealRecord>;
@@ -58,7 +58,11 @@ export function parseFuzzed(feed: RoadFeed, payload: Buffer): FuzzResult {
     const placed = records.accepted + records.terminal + records.unlocatable;
     if (records.inputCount !== records.uniqueCount + records.duplicates)
       problems.push(`accounting: ${JSON.stringify(records)}`);
-    if (placed !== records.uniqueCount) problems.push(`accounting: ${JSON.stringify(records)}`);
+    // The rest broke their format, and are counted as such.
+    const unread = records.uniqueCount - placed;
+    if (unread < 0 || unread > malformed) {
+      problems.push(`accounting: ${malformed} malformed of ${JSON.stringify(records)}`);
+    }
   }
   return { out, problems };
 }
@@ -77,7 +81,7 @@ export function eventAccounting(
   distinct = records,
 ): string[] {
   drainSkipped(feed.id);
-  const events = situationParserOf(feed.format)(payload, feedToSourceDescriptor(feed));
+  const events = eventParserOf(feed.format)(payload, feedToSourceDescriptor(feed));
   const skipped = skippedRecords(drainSkipped(feed.id));
   const read = new Set(events.map((e) => e.id)).size;
   return read + skipped >= distinct && read + skipped <= records

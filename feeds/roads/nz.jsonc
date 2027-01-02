@@ -7,15 +7,25 @@
       "name": "NZTA Road Events (New Zealand)",
       "tier": "authoritative",
       "format": "geojson",
+      // Layer 0 of NZTA's Highway Information service holds the events at a point,
+      // about 50, and layer 1 others along a stretch of road, about 25. Each answers
+      // up to 2,000 a query. Both have the same fields and number their events from
+      // one series (`eventId`), so an event that changes layers keeps its record. If
+      // both list it, the later address counts, which knows the whole stretch.
       "endpoints": {
         "main": {
-          "url": "https://opendata-nzta.opendata.arcgis.com/datasets/NZTA::road-events.geojson",
+          "urls": [
+            "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+            "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/1/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+          ],
           "cadenceSec": 300,
         },
       },
       "geojson": {
         "idField": "eventId",
+        // eventDescription is the finer class and often "Other"; eventType the broader one.
         "typeField": "eventDescription",
+        "typeFallbackField": "eventType",
         "typeMap": {
           "Crash": "accident",
           "Breakdown": "broken_down_vehicle",
@@ -26,9 +36,37 @@
           "Resurfacing": "roadworks.works.resurfacing",
           "Road Construction": "roadworks.works.construction",
           "Services": "roadworks",
+          "Road Work": "roadworks",
+          "Scheduled Road Work": "roadworks",
+          "Road Works": "roadworks",
+          "Road Hazard": "hazard",
+          "Rock falls": "incident.obstruction.rockfall",
+          "Flooding": "road_hazard.hazard.flooding",
+          "Fire": "hazard",
+          "Traffic Congestion": "congestion",
+          "Public Event": "public_event",
         },
         "defaultType": "other",
-        "headlineField": "eventDescription",
+        // An event that is over stays in the layer for some hours as "Resolved".
+        "filter": [{ "field": "status", "exclude": ["Resolved"] }],
+        // Of Buckle Street in Wellington, "Road Closed" too, the text says that "this
+        // slip lane closure will be closed". Nothing but the text tells such a one.
+        "closed": [
+          { "field": "impact", "include": ["Road Closed"] },
+          {
+            "field": "eventComments",
+            "excludeMatching": ["\\bth(?:is|e) slip lane (?:closure )?(?:is|will be) closed\\b"],
+          },
+        ],
+        // "SH 2 Kennedy Road Northbound Off-Ramp": the highway, the place on it, the
+        // way it leads and the ramp, which alone is closed then.
+        "headlineField": "locationArea",
+        "roadField": { "field": "locationArea", "pattern": "^SH ?\\d+[A-Z]?\\b" },
+        "directionField": {
+          "field": "locationArea",
+          "pattern": "\\b(?:North|South|East|West)bound\\b",
+        },
+        "rampField": { "field": "locationArea", "pattern": "\\b(?:[Oo]n|[Oo]ff)[- ][Rr]amp\\b" },
         "descriptionField": "eventComments",
         "severityField": "impact",
         "severityMap": {
@@ -37,6 +75,10 @@
           "Caution": "low",
         },
         "updatedField": "eventModified",
+        // `endDate` is a plan. Events whose `expectedResolution` is "Until further
+        // notice" have one too, and in June 2026 one stood in the list as "Active"
+        // weeks after it.
+        "validFromField": "startDate",
       },
       "freshnessWindowSec": 900,
       "license": "CC-BY-4.0",
@@ -44,9 +86,9 @@
       "attribution": "NZ Transport Agency Waka Kotahi",
       "privacyUrl": "https://www.nzta.govt.nz/privacy-policy/",
       "terms": {
-        "url": "https://opendata-nzta.opendata.arcgis.com/datasets/ff0c25d3abcc49668703f0e8c2cfdf83",
-        "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: CC BY 4.0 (stated informally as 'NZTA 4.0 BY CC'). \"NZTA 4.0 BY CC\"",
+        "url": "https://www.arcgis.com/sharing/rest/content/items/ff0c25d3abcc49668703f0e8c2cfdf83?f=json",
+        "reviewedAt": "2027-01-02",
+        "note": "Licence review 2027-01-02: the item of the feature service states CC BY 4.0 informally, as \"NZTA 4.0 BY CC\".",
       },
     },
   ],

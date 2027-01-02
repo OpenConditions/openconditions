@@ -1,12 +1,8 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { coreLog } from "@openconditions/core";
-import {
-  type CatalogParent,
-  type CatalogResolver,
-  type ChildFeed,
-  registryUrl,
-} from "@openconditions/ingest-framework";
+import { addressIssue, type ChildFeed, registryResolver } from "@openconditions/ingest-framework";
+import { WZDX_REGISTRY, type WzdxListing } from "../auxiliary.js";
 import type { SpeedUnit } from "../feed-schema.js";
 import { roadChildren } from "./child-schema.js";
 import wzdxSnapshot from "./snapshots/wzdx-registry.json" with { type: "json" };
@@ -42,16 +38,6 @@ function decodeUrlSafe(url: string): string {
 /** True when the URL still carries an unfilled API-key placeholder (any of the three shapes above). */
 function hasUnfilledKeyPlaceholder(url: string): boolean {
   return PLACEHOLDER_KEY_RE.test(decodeUrlSafe(url)) || EMPTY_KEY_PARAM_RE.test(url);
-}
-
-interface WzdxRegistryRow {
-  active?: unknown;
-  format?: unknown;
-  version?: unknown;
-  url?: unknown;
-  feedname?: unknown;
-  state?: unknown;
-  issuingorganization?: unknown;
 }
 
 /** What is known of a registry feed no one has reviewed: no licence, only where it was listed. */
@@ -107,101 +93,51 @@ function withChildEvidence(child: ChildFeed): ChildFeed {
   };
 }
 
-function isActive(raw: unknown): boolean {
-  if (typeof raw === "boolean") return raw;
-  if (typeof raw === "string") return raw.trim().toLowerCase() === "true";
-  return false;
-}
-
-/** The registry's `url` column is a Socrata URL object (`{ url }`); tolerate a plain string too. */
-function extractUrl(raw: unknown): string | undefined {
-  if (typeof raw === "string") return raw.trim() || undefined;
-  if (raw && typeof raw === "object" && "url" in raw) {
-    const u = (raw as { url?: unknown }).url;
-    if (typeof u === "string") return u.trim() || undefined;
-  }
-  return undefined;
-}
-
-function str(v: unknown): string {
-  return typeof v === "string" ? v.trim() : "";
-}
-
 /**
- * Maps each row of the Socrata WZDx registry the parent names to a child, for
- * feeds the WZDx parser understands: active, version 4.x or 3.1, labeled
- * geojson or json. Earlier
- * versions and the CWZ standard are different shapes and are skipped. A child
- * is named by a hash of its URL and deduped by URL. Rows whose URL is an
- * unfilled key placeholder are dropped (they can only 401 without a key we
- * don't hold).
+ * A child per listed feed, deduped and named by its URL: the registry has no
+ * stable key for a dataset, and a hash of the URL keeps its order, a change
+ * of a display name and several feeds of one state from swapping ids. A URL
+ * that is an unfilled key placeholder is dropped (it can only 401 without a
+ * key we don't hold), as is one no definition may have; any other is used as
+ * published, a key in it included.
  */
-async function resolve(parent: CatalogParent, fetchFn: typeof fetch): Promise<ChildFeed[]> {
-  const res = await fetchFn(registryUrl(parent, RESOLVER_ID));
-  if (!res.ok) {
-    void res.body?.cancel().catch(() => {});
-    throw new Error(`HTTP ${res.status} fetching the WZDx feed registry`);
-  }
-
-  const rows = (await res.json()) as unknown;
-  if (!Array.isArray(rows)) return [];
-
-  const children: ChildFeed[] = [];
-  const seenUrls = new Set<string>();
-  let placeholderSkipped = 0;
-
-  for (const row of rows as WzdxRegistryRow[]) {
-    if (!isActive(row.active)) continue;
-    // Several publishers (Wisconsin, statewide Missouri) label an ordinary WZDx
-    // FeatureCollection "json" rather than "geojson". The version gate is what
-    // actually decides whether the v4 parser can read the body.
-    const fmt = str(row.format).toLowerCase();
-    if (fmt !== "geojson" && fmt !== "json") continue;
-    // 3.1 is admitted because the parser lifts its flat core fields into the v4
-    // shape. Earlier 3.x revisions and the CWZ standard are different shapes
-    // with no adapter, so they stay out.
-    const version = str(row.version);
-    if (!version.startsWith("4") && !version.startsWith("3.1")) continue;
-    const url = extractUrl(row.url);
-    if (!url) continue;
+function children(_registry: string, listings: readonly WzdxListing[]): ChildFeed[] {
+  const byUrl = new Map<string, ChildFeed>();
+  let unfilled = 0;
+  let refused = 0;
+  for (const { url, name, state, organization } of listings) {
     if (hasUnfilledKeyPlaceholder(url)) {
-      placeholderSkipped++;
+      unfilled++;
       continue;
     }
-    if (seenUrls.has(url)) continue;
-    seenUrls.add(url);
-
-    const state = str(row.state);
-    const feedname = str(row.feedname);
-    const org = str(row.issuingorganization);
-    // The registry has no stable dataset key: use the concrete URL so order,
-    // display-name changes and multiple feeds in one state cannot swap IDs.
-    const qualifier = createHash("sha256").update(url).digest("hex").slice(0, 16);
-
-    // A row marked as needing an API key is used as published: placeholder
-    // URLs are dropped above, and a concrete URL already carries its key.
-    children.push(
-      withChildEvidence({
-        qualifier,
-        name: `WZDx — ${org || feedname || state || "feed"}${state ? ` (${state})` : ""}`,
-        endpoints: { main: { url, cadenceSec: 300 } },
-        attribution: org || "WZDx publishers",
-        selectionState: "discovered",
-      }),
-    );
+    if (addressIssue(url) !== undefined) {
+      refused++;
+      continue;
+    }
+    if (byUrl.has(url)) continue;
+    const child = withChildEvidence({
+      qualifier: createHash("sha256").update(url).digest("hex").slice(0, 16),
+      name: `WZDx — ${organization || name || state || "feed"}${state ? ` (${state})` : ""}`,
+      endpoints: { main: { url, cadenceSec: 300 } },
+      attribution: organization || "WZDx publishers",
+      selectionState: "discovered",
+    });
+    byUrl.set(url, child);
   }
-
-  if (placeholderSkipped > 0) {
+  if (unfilled > 0) {
     coreLog.info(
-      `[wzdx] skipped ${placeholderSkipped} registry feed(s) with an unfilled API-key placeholder`,
+      `[wzdx] skipped ${unfilled} registry feed(s) with an unfilled API-key placeholder`,
     );
   }
-  return roadChildren(children);
+  if (refused > 0)
+    coreLog.info(`[wzdx] skipped ${refused} registry feed(s) without a plain address`);
+  return roadChildren([...byUrl.values()]);
 }
 
-export const wzdxRegistryResolver: CatalogResolver = {
+export const wzdxRegistryResolver = registryResolver({
   id: RESOLVER_ID,
   snapshotPath: path.resolve(import.meta.dirname, "snapshots/wzdx-registry.json"),
   snapshot: roadChildren(wzdxSnapshot).map(withChildEvidence),
-  resolve,
-};
+  operation: WZDX_REGISTRY,
+  children,
+});

@@ -1,4 +1,4 @@
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import type { CatalogFeed, CredentialValues } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -10,6 +10,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect } from "vitest";
 import { registerApiRoutes } from "../../api/routes.js";
 import { registerScope } from "../../api/scope.js";
+import { approveFeed, testAuthority } from "./authority.js";
+import { heldFor } from "./credentials.js";
 import { fakeLookup } from "./on-demand.js";
 
 type Rec = Record<string, unknown>;
@@ -37,14 +39,14 @@ export function useOnDemandApi({
   feeds,
   stored = [],
   fetch,
-  env,
+  credentials,
 }: {
   now: Date;
   token: string;
   feeds: CatalogFeed[];
   stored?: CatalogFeed[];
   fetch: typeof globalThis.fetch;
-  env: NodeJS.ProcessEnv;
+  credentials: CredentialValues;
 }) {
   let db: TestDatabase;
   const app = Fastify();
@@ -56,17 +58,19 @@ export function useOnDemandApi({
       db.sql,
       [...feeds, ...stored].map((feed) => ({ ...feed })),
     );
+    for (const feed of feeds) await approveFeed(db.sql, feed);
     registerScope(app, token);
     registerApiRoutes(app, db.sql, {
       registry,
       now: () => now,
       onDemand: {
+        authority: await testAuthority(db.sql),
         catalog: { feeds },
         fetch,
         lookup: fakeLookup,
         deadlineMs: 10_000,
         instanceId: "test.local",
-        env,
+        ...heldFor(feeds, credentials),
       },
     });
     await app.ready();
@@ -83,6 +87,11 @@ export function useOnDemandApi({
       return db.sql;
     },
     get: <T extends FeaturePage = FeaturePage>(url: string, operator: boolean) =>
-      getFeatures<T>(app, token, url, operator),
+      getFeatures<T>(
+        app,
+        token,
+        `${url}${url.includes("?") ? "&" : "?"}acquisition=interactive&acquireSource=${feeds.map((f) => f.id).join(",")}`,
+        operator,
+      ),
   };
 }

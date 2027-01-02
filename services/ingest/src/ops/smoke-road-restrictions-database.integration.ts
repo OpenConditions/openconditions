@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import { runMigrations } from "@openconditions/core/server";
-import type { OsmWay, SpineSegment } from "@openconditions/roads";
+import type { OsmWay, SpineSegment } from "@openconditions/road-network";
 import { ensurePostgis } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
@@ -11,8 +11,9 @@ import {
 } from "@openconditions/test-database/profile";
 import postgres from "postgres";
 import { GenericContainer, Wait } from "testcontainers";
+import { approveFeed, testAuthority } from "../__tests__/helpers/authority.js";
 import { permitAcquisition } from "../acquisition/permit.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
 import { type RestrictionTally, tallyRestrictions } from "../pipeline/restriction-tally.js";
@@ -90,7 +91,7 @@ export async function runRestrictionSmokeWithDatabase(
   options: RunRestrictionSmokeOptions,
 ): Promise<RestrictionSmokeDatabaseReport> {
   if (!options.spineFile) throw new Error("smoke: --spine is required in disposable mode");
-  const configured = (await loadIngestCatalog()).feeds.find(
+  const configured = loadCheckoutCatalog().feeds.find(
     (candidate) => candidate.id === options.sourceId,
   );
   if (!configured) throw new Error(`smoke: restriction smoke source not configured`);
@@ -164,7 +165,10 @@ export async function runRestrictionSmokeWithDatabase(
       // the changed rows itself, so no second binding pass is issued — a
       // redundant pass would report every record as unchanged and hide the
       // result of the real one.
+      const authority = await testAuthority(sql);
+      await approveFeed(sql, feed);
       const run = await runSource(feed, {
+        authority,
         sql,
         fetch: (await import("undici")).fetch as unknown as typeof fetch,
         now: () => checkedAt,

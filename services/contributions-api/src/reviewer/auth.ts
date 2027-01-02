@@ -2,13 +2,13 @@
  * Reviewer authentication — the operator bearer token that gates the post-hoc
  * moderation surface. Reviewers are ACCOUNTABLE OPERATORS, not pseudonymous
  * device keys: they present a shared operator credential, never a reporting
- * grant. The token is compared in constant time (both sides hashed to a fixed
- * 32-byte digest first, so neither the comparison nor a length check leaks how
- * much of a guess was right).
+ * grant.
  */
-import { strictCredential } from "@openconditions/ingest-framework";
+import { bearerOf, tokenFromEnv, tokenVerifier } from "@openconditions/core/server";
 import type { FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
-import { bearerToken, constantTimeEquals } from "../bearer.js";
+
+/** Wrong reviewer tokens one client address may present a minute. */
+export const REVIEWER_GUESSES_PER_MINUTE = 10;
 
 /**
  * Resolves the reviewer bearer token from the environment, mirroring the grant
@@ -16,7 +16,8 @@ import { bearerToken, constantTimeEquals } from "../bearer.js";
  *
  * - `OPENCONDITIONS_REVIEWER_TOKEN` (else the file
  *   `OPENCONDITIONS_REVIEWER_TOKEN_FILE` names) set and non-blank: its trimmed value.
- *   A file that is named but unreadable or empty THROWS, naming the file and the cause.
+ *   One short enough to guess THROWS, and so does a file that is named but unreadable
+ *   or empty.
  * - Unset in production (`NODE_ENV=production`): THROWS — the moderation surface
  *   must not come up with an ephemeral token an operator cannot know.
  * - Unset elsewhere: a random ephemeral token is generated and `warn` is called
@@ -27,7 +28,7 @@ export function resolveReviewerToken(
   env: Record<string, string | undefined>,
   warn: (msg: string) => void,
 ): string {
-  const configured = strictCredential(env, "OPENCONDITIONS_REVIEWER_TOKEN");
+  const configured = tokenFromEnv(env, "OPENCONDITIONS_REVIEWER_TOKEN");
   if (configured !== undefined) {
     return configured;
   }
@@ -47,14 +48,18 @@ export function resolveReviewerToken(
 
 /**
  * Build the `requireReviewer` preHandler bound to a resolved operator token. A
- * missing or wrong bearer → 401; a correct bearer passes through. Attached to
- * every reviewer route.
+ * missing or wrong bearer → 401, or 429 once `mayGuess` refuses its sender
+ * another one; a correct bearer always passes through. Attached to every
+ * reviewer route.
  */
-export function makeRequireReviewer(token: string): preHandlerHookHandler {
+export function makeRequireReviewer(
+  token: string,
+  mayGuess: (req: FastifyRequest) => boolean,
+): preHandlerHookHandler {
+  const isReviewer = tokenVerifier(token);
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    const provided = bearerToken(req);
-    if (provided === "" || !constantTimeEquals(provided, token)) {
-      return reply.status(401).send({ error: "reviewer authorization required" });
-    }
+    if (isReviewer(bearerOf(req.headers.authorization) ?? "")) return;
+    if (!mayGuess(req)) return reply.status(429).send({ error: "too many wrong reviewer tokens" });
+    return reply.status(401).send({ error: "reviewer authorization required" });
   };
 }

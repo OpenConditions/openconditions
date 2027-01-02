@@ -1,13 +1,22 @@
 import { createHash } from "node:crypto";
+import { slotFacts } from "@openconditions/importer-contract";
 import { makeAuthorizedFetch } from "./auth.js";
-import { type ChildFeed, catalogResolverFor, resolveWithSnapshot } from "./catalog/resolvers.js";
+import { NO_CREDENTIALS } from "./catalog/credentials.js";
+import {
+  type ChildFeed,
+  catalogResolverFor,
+  registryUrl,
+  resolveWithSnapshot,
+} from "./catalog/resolvers.js";
 import { feedEndpoint, resolveEndpointUrls } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import { withConnection } from "./egress.js";
 import { endpointFetch } from "./endpoint-budget.js";
 import { fetchEndpointEach, walkedRole } from "./fetch-each.js";
 import { fetchEndpointFollow } from "./fetch-follow.js";
 import { fetchEndpointPagination, pagesInSequence } from "./fetch-pagination.js";
-import { createCaltransCmsTracker, fetchEndpointGeofa, fetchSmnRss } from "./fetch-special.js";
+import { createHttpFreshness, fetchEndpointGeofa } from "./fetch-special.js";
+import { statedMore } from "./fetch-stated.js";
 import {
   abortable,
   fetchAllBounded,
@@ -20,6 +29,7 @@ import {
   withChangesSince,
 } from "./fetch-transport.js";
 import {
+  type BulletinMessage,
   createFetchState,
   type FetchOptions,
   type FetchResult,
@@ -27,15 +37,19 @@ import {
   fanoutResult,
   type KeptItem,
   type KeptItems,
+  type PlannedRole,
   type ReceivedResponse,
 } from "./fetch-types.js";
-import { guardedImpersonatingFetch } from "./impersonate.js";
+import { impersonatingFetch } from "./impersonate.js";
+import { memoryAccounts } from "./provider-account.js";
 import { assertProviderMethod, listingInit, listingRoles } from "./provider-policy.js";
-import { acquirePun, PUN_ROOT, punElapsedMs, punHostFetch } from "./pun.js";
-import { feedSecretValues, redactSecrets } from "./redact.js";
+import { acquirePun, onPunHost, punElapsedMs, punHostFetch } from "./pun.js";
+import { feedSecretValues, redactSecrets, redactUrl } from "./redact.js";
+import { requestDefinition } from "./request-definition.js";
 import { unzipEntries } from "./zip.js";
 
 export {
+  type BulletinMessage,
   createFetchState,
   type FetchOptions,
   type FetchResult,
@@ -43,6 +57,7 @@ export {
   fetchOverpass,
   type KeptItem,
   type KeptItems,
+  type PlannedRole,
   type ReceivedResponse,
   withChangesSince,
 };
@@ -51,6 +66,24 @@ export {
 const DEFAULT_MAX_ZIP_ENTRIES = 10_000;
 
 const sharedFetchState = createFetchState();
+/** What a caller without stored accounts shares within this process. */
+const fallbackAccounts = memoryAccounts();
+
+/**
+ * Drops what is kept of a feed's answers, bodies and validators: they came to
+ * other requests or another account, or may be kept no longer. Its pacing and a
+ * refusal it has to wait out stay.
+ */
+export function forgetAnswers(
+  feedId: string,
+  state: FetchState = sharedFetchState,
+  role?: string,
+): void {
+  const prefix = role === undefined ? `${feedId}#` : `${feedId}#${role}\0`;
+  for (const key of state.conditional.keys()) {
+    if (key.startsWith(prefix)) state.conditional.delete(key);
+  }
+}
 
 /** Shallow equality match of a resolved child against a catalog filter. */
 function matchesFilter(child: ChildFeed, filter?: Record<string, unknown>): boolean {
@@ -65,6 +98,17 @@ function childUrls(child: ChildFeed, role: string): string[] {
   const endpoint = child.endpoints[role];
   if (!endpoint) return [];
   return endpoint.urls ?? (endpoint.url ? [endpoint.url] : []);
+}
+
+/** What whole answers to requests without paging say of records they do not hold. */
+function incompleteOf(
+  urls: readonly string[],
+  answers: readonly { buffer: Buffer; headers: Headers }[],
+): { incomplete?: string } {
+  const doubts = new Set(
+    answers.flatMap(({ buffer, headers }, i) => statedMore(urls[i] ?? "", buffer, headers) ?? []),
+  );
+  return doubts.size > 0 ? { incomplete: [...doubts].join("; ") } : {};
 }
 
 /** The zip archive entries `unzip` names, as the role's payloads; the archives stay the responses. */
@@ -96,9 +140,10 @@ function unzipped(result: FetchResult, unzip: NonNullable<FeedEndpoint["unzip"]>
  * a {@link FetchResult}. Buffers are gunzipped transparently when the response
  * bytes start with the gzip magic bytes 0x1f 0x8b. Every request carries the
  * endpoint's `method`, `body` and `headers`, their `${field}`s filled from the
- * feed's credentials. When to call it is the caller's: see `dueRoles`. The
- * caller passes the guarded fetch without credentials; the feed's authorization
- * is applied here.
+ * feed's credentials. When to call it is the caller's. The
+ * caller passes the guarded fetch without credentials, whatever it laid over it
+ * (`guardedFetch` at its end); the feed's authorization is applied here, and an
+ * impersonating client is named to the guard.
  *
  * `feed.catalog`, when present, resolves a registry into children (live, with a
  * vendored-snapshot fallback) and fans the URLs of their `role` endpoints out
@@ -114,7 +159,9 @@ function unzipped(result: FetchResult, unzip: NonNullable<FeedEndpoint["unzip"]>
  * Politeness on the static/template path: each URL sends its cached
  * ETag/Last-Modified, kept per `${feed.id}#${role}`, and an endpoint whose every
  * URL replied 304 is "not-modified" so the caller preserves last-good rows
- * instead of re-swapping.
+ * instead of re-swapping. That holds for the reader that decoded the accepted
+ * answer alone: for another one, held bodies are returned to be decoded again, and
+ * a URL whose body nobody holds is asked for as a whole.
  *
  * An endpoint with `unzip` answers with zip archives: the entries it names
  * are the role's payloads, whichever way the archives were fetched.
@@ -126,47 +173,44 @@ export async function fetchEndpoint(
   opts: FetchOptions = {},
 ): Promise<FetchResult> {
   opts.signal?.throwIfAborted();
-  if (
-    feed.format !== "pun" &&
-    Object.values(feed.endpoints).some((endpoint) =>
-      [endpoint.url, ...(endpoint.urls ?? [])].some((url) =>
-        url?.startsWith("https://cruscotto-italia.dati.gov.it/"),
-      ),
-    )
-  )
-    baseFetch = punHostFetch(baseFetch);
   const none = feed.rawRetention === "none";
   const state = opts.state ?? sharedFetchState;
-  if (feed.format === "pun") {
-    if (role !== "main" || feedEndpoint(feed, role).url !== `${PUN_ROOT}manifest.json`)
-      throw new Error("PUN requires the public mirror manifest");
-    return acquirePun(baseFetch, none ? undefined : state, {
-      signal: opts.signal,
-      onHeldOver: opts.onHeldOver,
-      elapsedMs: punElapsedMs(opts.env ?? process.env),
-    });
-  }
-  const unzip = feedEndpoint(feed, role).unzip;
-  const cms =
-    feed.format === "caltrans-cms"
-      ? createCaltransCmsTracker(feed, baseFetch, opts.at ?? Date.now())
-      : undefined;
-  if (none) {
-    for (const key of state.conditional.keys()) {
-      if (key.startsWith(`${feed.id}#`)) state.conditional.delete(key);
+  if (opts.slot !== undefined && slotFacts(opts.slot).delivery === "generation") {
+    if (opts.readIndex === undefined) {
+      throw new Error(`feed ${feed.id}: no importer to read the index of its files`);
     }
+    return acquirePun(
+      baseFetch,
+      feedEndpoint(feed, role).url,
+      opts.readIndex,
+      none ? undefined : state,
+      {
+        signal: opts.signal,
+        onHeldOver: opts.onHeldOver,
+        accounts: opts.accounts,
+        elapsedMs: punElapsedMs(process.env),
+      },
+    );
   }
+  if (Object.values(feed.endpoints).some(({ url, urls = [] }) => [url, ...urls].some(onPunHost)))
+    baseFetch = punHostFetch(baseFetch, opts.accounts ?? fallbackAccounts);
+  const unzip = feedEndpoint(feed, role).unzip;
+  const aged =
+    opts.slot?.shownWhile === "http-fresh"
+      ? createHttpFreshness(feed, baseFetch, opts.at ?? Date.now())
+      : undefined;
+  if (none) forgetAnswers(feed.id, state);
   const result = await abortable(
     fetchRole(
       feed,
       role,
-      cms ? cms.fetchFn : baseFetch,
+      aged ? aged.fetchFn : baseFetch,
       none ? { ...opts, kept: undefined } : opts,
     ),
     opts.signal,
   );
   if (none && (result.status === "fetched" || result.status === "partial")) delete result.kept;
-  cms?.stampExpiry(result);
+  aged?.stampExpiry(result);
   return unzip ? unzipped(result, unzip) : result;
 }
 
@@ -177,37 +221,36 @@ async function fetchRole(
   opts: FetchOptions,
 ): Promise<FetchResult> {
   const state = opts.state ?? sharedFetchState;
-  const env = opts.env ?? process.env;
+  const credentials = opts.credentials ?? NO_CREDENTIALS;
   const cell = opts.cell;
   const at = opts.at ?? Date.now();
   const endpoint = feedEndpoint(feed, role);
   const listing = listingRoles(feed).has(role);
   const buildInit = (): RequestInit => {
-    const init = { ...requestInit(feed, role, env, cell, at), signal: opts.signal };
+    const init = { ...requestInit(feed, role, credentials, cell, at), signal: opts.signal };
     return listing ? listingInit(init) : init;
   };
   const endpointUrls = () =>
-    withChangesSince(resolveEndpointUrls(feed, role, env, cell, at), endpoint, opts.since);
+    withChangesSince(resolveEndpointUrls(feed, role, credentials, cell, at), endpoint, opts.since);
   // The whole role at once: a tolerant fan-out would ask for the rest of its URLs.
   if (!endpoint.each && !endpoint.reference && !feed.catalog) {
     for (const url of endpointUrls()) assertProviderMethod(url, listing);
   }
 
-  // Query masking misses credentials embedded in URL paths. Read current
-  // secret values on each use so rotating file credentials are scrubbed too.
-  const redact = (s: string) => redactSecrets(s, feedSecretValues(feed, env));
+  // Query masking misses credentials embedded in URL paths.
+  const redact = (s: string) => redactSecrets(s, feedSecretValues(feed, credentials));
 
-  // The caller's fetch is the guarded one without credentials; the feed's
-  // authorization is added here, on top of it or of the impersonating client.
-  // The base itself is what a followed URL is fetched with.
+  // The caller's fetch is the guarded one without credentials; an impersonating
+  // client and the feed's authorization are added here, on top of it. The base
+  // itself is what a followed URL is fetched with.
   if (endpoint.impersonate && feed.auth?.kind === "mtls") {
     throw new Error("impersonate cannot be combined with mtls auth");
   }
   const transport = endpoint.impersonate
-    ? guardedImpersonatingFetch(opts.impersonation)
+    ? withConnection(baseFetch, { client: impersonatingFetch(opts.impersonation) })
     : baseFetch;
   const base = endpointFetch(transport, endpoint, feed.rawRetention);
-  const authorized = makeAuthorizedFetch(feed, base, env, Date.now, opts.grants, endpoint);
+  const authorized = makeAuthorizedFetch(feed, base, credentials, Date.now, opts.grants, endpoint);
   // A bulk fetch keeps to the feed's stated rate here; a cell read is paced
   // by the on-demand request budget instead. A followed URL is not the
   // publisher's API and goes unpaced.
@@ -230,8 +273,12 @@ async function fetchRole(
     });
   }
 
-  if (endpoint.smnRss) {
-    return fetchSmnRss(feed, role, endpoint.smnRss, state, at, fetchFn, redact, opts.signal);
+  if (endpoint.plan !== undefined) {
+    if (opts.planned === undefined) {
+      throw new Error(`${feed.id}: ${role} is acquired by its reader's plan alone`);
+    }
+    const { signal, onHeldOver } = opts;
+    return opts.planned({ feed, role, state, fetchFn, redact, at, signal, onHeldOver });
   }
 
   // Resolvers and GeoFA build their own request options, including local deadlines.
@@ -244,16 +291,32 @@ async function fetchRole(
         return fetchFn(input, { ...init, signal });
       }
     : fetchFn;
-  if (feed.format === "geofa") {
-    return fetchEndpointGeofa(feed, endpoint, endpointUrls(), state, at, providerFetch, caller);
+  if (endpoint.geofa !== undefined || opts.slot?.completeness?.absence === "qualified") {
+    const accounts = opts.accounts ?? fallbackAccounts;
+    return fetchEndpointGeofa(feed, endpoint, endpointUrls(), accounts, at, providerFetch, caller);
   }
 
   if (feed.catalog) {
     const resolver = catalogResolverFor(feed, opts.resolvers ?? []);
-    const children = (await resolveWithSnapshot(resolver, feed, providerFetch)).filter((child) =>
-      matchesFilter(child, feed.catalog?.filter),
+    if (opts.interpret === undefined) {
+      throw new Error(`feed ${feed.id}: no importer to read the registry of ${resolver.id}`);
+    }
+    // A registry can list a feed; only its resolver's review approves one.
+    const children = (
+      await resolveWithSnapshot(resolver, feed, opts.interpret, providerFetch)
+    ).filter(
+      (child) => child.selectionState === "approved" && matchesFilter(child, feed.catalog?.filter),
     );
     const urls = children.flatMap((child) => childUrls(child, role));
+    // The feed's review and its credentials are for the registry's host. A child that lies
+    // elsewhere is asked once it is approved as a feed of its own.
+    const { host } = new URL(registryUrl(feed, resolver.id));
+    const elsewhere = urls.find((url) => URL.parse(url)?.host !== host);
+    if (elsewhere !== undefined) {
+      throw new Error(
+        `feed ${feed.id}: ${resolver.id} names ${redact(redactUrl(elsewhere))}, which is not on its own host`,
+      );
+    }
     const fanout = await fetchFanout(urls, fetchFn, redact, buildInit());
     if (fanout.total === 0) {
       return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
@@ -265,7 +328,17 @@ async function fetchRole(
   // come from `opts.eachSource`, which the caller supplies from that role's
   // latest fetch; without it there is nothing to read and the role fails.
   if (endpoint.each) {
-    return fetchEndpointEach(feed, role, endpoint, endpoint.each, opts, env, at, fetchFn, redact);
+    return fetchEndpointEach(
+      feed,
+      role,
+      endpoint,
+      endpoint.each,
+      opts,
+      credentials,
+      at,
+      fetchFn,
+      redact,
+    );
   }
 
   // Follow: the response names the URL of the data (a download page's CSV
@@ -280,7 +353,7 @@ async function fetchRole(
       endpointUrls(),
       fetchFn,
       base,
-      env,
+      credentials,
       cell,
       at,
       redact,
@@ -305,6 +378,7 @@ async function fetchRole(
       at,
       fetchFn,
       redact,
+      opts.changes === true || endpoint.changesSince !== undefined,
     );
   }
 
@@ -316,7 +390,6 @@ async function fetchRole(
     return {
       status: "fetched",
       accept: () => {},
-      bodyFreshness: "acquired",
       buffers: [buffer],
       urls: [url],
       payloads: [payload],
@@ -356,10 +429,10 @@ async function fetchRole(
     return {
       status: "fetched",
       accept: () => {},
-      bodyFreshness: "acquired",
       buffers: results.map((r) => r.buffer),
       urls,
       payloads: results.map((r) => r.payload),
+      ...incompleteOf(urls, results),
       validatedAtNetwork: true,
       partitions: { succeeded: results.length, failed: 0, total: results.length },
     };
@@ -368,12 +441,14 @@ async function fetchRole(
   // The subscription file can change without a feed edit. Bind validators to
   // the complete ordered expansion, without retaining its secrets in sourceConfig.
   const stateKey = `${feed.id}#${role}`;
+  const definition = opts.requestKey ?? JSON.stringify(requestDefinition(feed));
   const config = endpoint.expand
     ? createHash("sha256")
-        .update(JSON.stringify([feed, urls]))
+        .update(JSON.stringify([definition, urls]))
         .digest("hex")
-    : JSON.stringify(feed);
-  const reuse = feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
+    : definition;
+  const reuse =
+    !opts.forceBody && feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
 
   // An `expand` credential with no items yet — a dormant, uncredentialed feed.
   if (urls.length === 0) {
@@ -387,13 +462,16 @@ async function fetchRole(
   // tens of MB of off-heap Buffer per feed for nothing.
   // Downloads are provisional: a failed parse, completeness check or transaction
   // must retry against the last published validators, including mixed 200/304 batches.
+  const { reader, holdsAnswer = false, decodesHeld = false } = opts;
+  const priors = urls.flatMap((url) => {
+    const prior = reuse ? state.conditional.get(cacheKey(url)) : undefined;
+    const serves =
+      holdsAnswer || prior?.body !== undefined || (prior?.reader === reader && !decodesHeld);
+    return prior && serves ? [[url, prior] as const] : [];
+  });
+  const unread = priors.some(([, prior]) => prior.reader !== reader);
   const provisional: FetchState = {
-    conditional: new Map(
-      urls.flatMap((url) => {
-        const prior = reuse ? state.conditional.get(cacheKey(url)) : undefined;
-        return prior ? [[url, prior] as const] : [];
-      }),
-    ),
+    conditional: new Map(priors),
     sourceConfig: state.sourceConfig,
     pacers: state.pacers,
     refusedUntil: state.refusedUntil,
@@ -406,32 +484,38 @@ async function fetchRole(
     urls.length > 1,
     redact,
     opts.signal,
+    unread && priors.every(([, prior]) => prior.body !== undefined),
   );
+  const accept = (decodedBy?: string) => {
+    if (feed.rawRetention === "none") return;
+    state.sourceConfig.set(stateKey, config);
+    // A URL the endpoint no longer names (yesterday's dated URL, a dropped
+    // expand item) is never asked again: its validators go.
+    for (const key of state.conditional.keys()) {
+      if (key.startsWith(`${stateKey}\0`) && !urls.includes(key.slice(stateKey.length + 1))) {
+        state.conditional.delete(key);
+      }
+    }
+    for (const url of urls) {
+      const accepted = provisional.conditional.get(url);
+      if (accepted) state.conditional.set(cacheKey(url), { ...accepted, reader: decodedBy });
+    }
+  };
 
   if (results.length === 0) {
-    return { status: "not-modified", validatedAtNetwork: true };
+    return {
+      status: "not-modified",
+      validatedAtNetwork: true,
+      ...(unread ? { unread: { accept } } : {}),
+    };
   }
   return {
     status: "fetched",
-    accept: () => {
-      if (feed.rawRetention === "none") return;
-      state.sourceConfig.set(stateKey, config);
-      // A URL the endpoint no longer names (yesterday's dated URL, a dropped
-      // expand item) is never asked again: its validators go.
-      for (const key of state.conditional.keys()) {
-        if (key.startsWith(`${stateKey}\0`) && !urls.includes(key.slice(stateKey.length + 1))) {
-          state.conditional.delete(key);
-        }
-      }
-      for (const url of urls) {
-        const accepted = provisional.conditional.get(url);
-        if (accepted) state.conditional.set(cacheKey(url), accepted);
-      }
-    },
-    bodyFreshness: results.every((r) => r.changed) ? "acquired" : "held",
+    accept,
     buffers: results.map((r) => r.buffer),
     urls,
     payloads: results.map((r) => r.payload),
+    ...incompleteOf(urls, results),
     validatedAtNetwork: true,
     partitions: { succeeded: results.length, failed: 0, total: results.length },
   };

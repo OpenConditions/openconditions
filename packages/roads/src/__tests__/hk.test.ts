@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseHkDetectors } from "../hk.js";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "hk-td-flow";
 const feed = flowFeed(FEED);
@@ -35,6 +35,7 @@ describe("parseHkDetectors", () => {
       geometry: { type: "Point", coordinates: [114.152525, 22.248091] },
       name: "Aberdeen Praya Road",
       nameLang: "en",
+      direction: "South East",
     });
   });
 });
@@ -49,6 +50,9 @@ describe("HK TD raw speed and volume", () => {
       type: "Point",
       coordinates: [114.152525, 22.248091],
     });
+    expect(site(out, FEED, "AID01101")!["location"]).toMatchObject({
+      direction: { basis: "compass", compass: "SE", text: "South East" },
+    });
     // The document date plus the period, in Hong Kong time.
     expect(readings(out, FEED, "AID01101", "traffic.speed")[0]!["phenomenonTime"]).toEqual({
       start: "2026-09-19T17:55:00.000Z",
@@ -60,7 +64,7 @@ describe("HK TD raw speed and volume", () => {
     expect(flows(feed, XML, new Map()).features).toEqual([]);
   });
 
-  it("refuses an unreadable body as a hard parse failure", () => {
-    expect(() => flows(feed, "nope <", new Map())).toThrow("hard parse failure");
+  it("refuses an unreadable body", () => {
+    expect(() => flows(feed, "nope <", new Map())).toThrow(UNREADABLE);
   });
 });

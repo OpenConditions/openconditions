@@ -2,6 +2,7 @@
 import { observationId } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { writeSnapshot } from "@openconditions/storage";
+import { storedPolicy } from "@openconditions/test-database";
 import type postgres from "postgres";
 
 type Rec = Record<string, unknown>;
@@ -42,10 +43,10 @@ export async function seedTravelTimeSource(
 ): Promise<void> {
   await sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
-      operator, license, attribution, cadence_sec, freshness_window_sec, restricted)
+      operator, license, attribution, cadence_sec, freshness_window_sec, effective_policy)
     VALUES (${id}, 'roads', 'datex2-travel-times', 'traveltimes', 'bulk', 'authoritative', 'NL', 'test',
-      'CC0-1.0', 'Test', 300, 900, ${restricted})
-    ON CONFLICT (id) DO UPDATE SET restricted = excluded.restricted`;
+      'CC0-1.0', 'Test', 300, 900, ${sql.json(storedPolicy({ redistribute: restricted ? "no" : "yes" }))})
+    ON CONFLICT (id) DO UPDATE SET effective_policy = excluded.effective_policy`;
 }
 
 export async function writeRoutes(
@@ -137,7 +138,6 @@ export async function writeRoutes(
       instanceId: "test.local",
       now,
       complete: { feature: true },
-      captureEvidence: "acquired",
     },
   );
   if (summary.rejected.length > 0)

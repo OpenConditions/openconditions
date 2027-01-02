@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   type ActorConfig,
   buildActorDocument,
-  DELIVERY_MODES,
   FEDERATION_JSON,
   generateInstanceKey,
   parseActorConfig,
@@ -21,9 +20,6 @@ function config(overrides: Partial<ActorConfig> = {}): ActorConfig {
     coverage: { iso3166: ["NL"], bbox: [3.3, 50.7, 7.2, 53.6] },
     license: "ODbL-1.0",
     trustTier: 1,
-    capabilities: {
-      convergenceBound: 300,
-    },
     ...overrides,
   };
 }
@@ -38,51 +34,43 @@ describe("buildActorDocument", () => {
     expect(doc.operator).toBe("Example Mobility Foundation");
     expect(doc.jurisdiction).toBe("NL");
     expect(doc.outbox).toBe("https://conditions.example.org/peer/outbox");
-    expect(doc.inbox).toBe("https://conditions.example.org/peer/inbox");
-    expect(doc.subscriptions).toBe("https://conditions.example.org/peer/subscriptions");
-    expect(doc.backfill).toBe("https://conditions.example.org/peer/backfill");
-    expect(doc.stream).toBe("https://conditions.example.org/peer/stream");
+    expect(doc.pull).toBe("https://conditions.example.org/peer");
     expect(doc.coverage).toEqual({ iso3166: ["NL"], bbox: [3.3, 50.7, 7.2, 53.6] });
-    expect(doc.capabilities.protocolVersion).toBe("0.3");
+    expect(doc.capabilities.protocolVersion).toBe("0.4");
     expect(doc.license).toBe("ODbL-1.0");
     expect(doc.trustTier).toBe(1);
     expect(doc.trustAnchor).toEqual([]);
   });
 
-  it("advertises exactly the outbox, inbox, subscriptions, backfill and stream endpoints", async () => {
+  it("advertises exactly the outbox and pull endpoints", async () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);
     const endpoints = Object.entries(doc)
-      .filter(([, value]) => typeof value === "string" && value.includes("/peer/"))
+      .filter(([, value]) => typeof value === "string" && /\/peer(?:\/|$)/.test(value))
       .map(([field]) => field)
       .sort();
-    expect(endpoints).toEqual(["backfill", "inbox", "outbox", "stream", "subscriptions"]);
+    expect(endpoints).toEqual(["outbox", "pull"]);
     expect("supportedTypes" in doc).toBe(false);
   });
 
-  it("advertises what the build does: its wire format, delivery modes and filter keys", async () => {
+  it("advertises what the build does: its wire format and the filter keys of its outbox", async () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);
     expect(doc.capabilities).toEqual({
-      protocolVersion: "0.3",
-      convergenceBound: 300,
+      protocolVersion: "0.4",
       schemaVersions: VERSIONS,
       wireFormats: [FEDERATION_JSON],
-      deliveryModes: ["pull", "webhook", "sse"],
-      subscriptionFilters: [
+      outboxFilters: [
         "bbox",
         "classes",
         "kinds",
         "domains",
-        "properties",
         "privacyClasses",
         "minEvidenceTier",
         "maxAgeSec",
-        "sourceLiveness",
       ],
     });
-    expect(doc.capabilities.deliveryModes).toEqual([...DELIVERY_MODES]);
-    expect(doc.capabilities.subscriptionFilters).toEqual([...RECORD_FILTER_KEYS]);
+    expect(doc.capabilities.outboxFilters).toEqual([...RECORD_FILTER_KEYS]);
     expect("maxEventRate" in doc.capabilities).toBe(false);
     expect("mtlsRequired" in doc.capabilities).toBe(false);
   });
@@ -166,16 +154,6 @@ describe("parseActorConfig", () => {
     expect(parseActorConfig(cfg)).toEqual(cfg);
   });
 
-  it("accepts only matching legacy versions and advertises the build", () => {
-    const parse = (extra: object) =>
-      parseActorConfig({ ...config(), capabilities: { convergenceBound: 300, ...extra } });
-    expect(parse({ protocolVersion: "0.3", protocolVersions: ["0.3"] })).toEqual(config());
-    expect(() => parse({ protocolVersion: "1.0" })).toThrow(/protocolVersion/);
-    expect(() => parse({ protocolVersion: "0.3", protocolVersions: ["0.3", "0.4"] })).toThrow(
-      /protocolVersions/,
-    );
-  });
-
   it.each([
     "https://u:p@c.example",
     "https://c.example/?x",
@@ -191,9 +169,6 @@ describe("parseActorConfig", () => {
     expect(() => parseActorConfig(JSON.stringify({ instanceId: "x" }))).toThrow(TypeError);
     expect(() => parseActorConfig({ ...config(), baseUrl: "ftp://nope" })).toThrow(TypeError);
     expect(() => parseActorConfig({ ...config(), trustTier: 3 })).toThrow(TypeError);
-    expect(() =>
-      parseActorConfig({ ...config(), capabilities: { protocolVersion: "0.3" } }),
-    ).toThrow(TypeError);
   });
 
   it("refuses configured supportedTypes: the registry's schema versions say what is carried", () => {
@@ -203,27 +178,11 @@ describe("parseActorConfig", () => {
     expect(() => parseActorConfig({ ...config(), supportedTypes: [] })).toThrow(/supportedTypes/);
   });
 
-  it("refuses configured schema versions: the registry advertises them", () => {
-    const cfg = config();
-    expect(() =>
-      parseActorConfig({ ...cfg, capabilities: { ...cfg.capabilities, schemaVersions: ["1"] } }),
-    ).toThrow(/capabilities\.schemaVersions/);
-  });
-
-  it("refuses what the build advertises, and the fields that are gone", () => {
-    const cfg = config();
-    const configured = (extra: Record<string, unknown>) =>
-      parseActorConfig({ ...cfg, capabilities: { ...cfg.capabilities, ...extra } });
-    for (const field of ["wireFormats", "deliveryModes", "subscriptionFilters"]) {
-      expect(() => configured({ [field]: [] })).toThrow(
-        new RegExp(`capabilities\\.${field} is advertised from the build, not configured`),
+  it("refuses configured capabilities: the build says what it does", () => {
+    for (const capabilities of [{}, { protocolVersion: "0.4" }, { schemaVersions: ["1"] }]) {
+      expect(() => parseActorConfig({ ...config(), capabilities })).toThrow(
+        /capabilities are what the build does, not configured/,
       );
     }
-    expect(() => configured({ maxEventRate: 10 })).toThrow(
-      /capabilities\.maxEventRate is gone: a peer's rate is the budget of the tier/,
-    );
-    expect(() => configured({ mtlsRequired: true })).toThrow(
-      /capabilities\.mtlsRequired is gone: .*per-peer setting/,
-    );
   });
 });

@@ -1,17 +1,34 @@
 import { ACCESS_MODES, AttributionPolicy, SOURCE_TIERS } from "@openconditions/model";
 import { type ZodRawShape, z } from "zod";
+import { addressIssue, endpointAddressIssue } from "./address.js";
 import { FEED_QUALIFIER, FEED_TOKEN } from "./ids.js";
 import { MAX_UTC_MINUTES_BACK } from "./templates.js";
+
+/**
+ * Where a record states its own id: a dotted path, or several where the id is
+ * unique only together with them, as one of OCPI is with its country and party.
+ */
+const idPathSchema = z.union([z.string().min(1), z.array(z.string().min(1)).nonempty()]);
 
 const RAW_RETENTION_CLASSES = ["situation", "observation", "reference", "none"] as const;
 
 const FIELD_NAME = /^[a-z][a-z0-9_]*$/;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** An address that is written out, to ask or to link to; see {@link addressIssue}. */
+const address = z
+  .string()
+  .superRefine((value, ctx) => {
+    const message = addressIssue(value);
+    if (message !== undefined) ctx.addIssue({ code: "custom", message });
+  })
+  // After it, since this one trims what it is given.
+  .url();
+
 /** Per-key credential-acquisition guide (rendered in the admin panel). */
 export const credentialSetupSchema = z
   .object({
-    url: z.string().url().optional(),
+    url: address.optional(),
     urlLabel: z.string().optional(),
     steps: z.array(z.string()).optional(),
     cost: z.string().optional(),
@@ -59,7 +76,7 @@ export const feedAuthSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("oauth2-client-credentials"),
-      tokenUrl: z.string().url(),
+      tokenUrl: address,
       clientId: credentialRef,
       clientSecret: credentialRef,
       scope: z.string().optional(),
@@ -76,9 +93,9 @@ export const feedAuthSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("oauth2-authorization-code"),
-      authorizeUrl: z.string().url(),
-      tokenUrl: z.string().url(),
-      redirectUri: z.string().url(),
+      authorizeUrl: address,
+      tokenUrl: address,
+      redirectUri: address,
       clientId: credentialRef,
       scope: z.string().optional(),
       responseMode: z.enum(["query", "fragment"]).optional(),
@@ -179,6 +196,47 @@ const eachSchema = z
     }
   });
 
+/** The fields of a feed's own terms; see `FeedTerms`. */
+const termsShape = {
+  url: address.optional(),
+  reviewedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
+  /**
+   * Changed by hand when what a feed may be used or contacted for changes
+   * and nothing else the catalogue states does: terms rewritten at the same
+   * URL, or another dataset behind the same address. Operators then review
+   * the feed again.
+   */
+  revision: z.string().min(1).optional(),
+  note: z.string().min(1).optional(),
+  notice: z.string().min(1).optional(),
+  display: z.boolean().nullable().optional(),
+  redistribution: z.boolean().nullable().optional(),
+  derivedRedistribution: z.boolean().nullable().optional(),
+  commercialUse: z.boolean().nullable().optional(),
+  attributionRequired: z.boolean().nullable().optional(),
+  changeNotice: z.boolean().nullable().optional(),
+  retention: z.boolean().nullable().optional(),
+};
+
+type StatedTerms = { url?: string; reviewedAt?: string; note?: string; notice?: string };
+const TERMS_NEED_BASIS = { message: "terms need a url, a note or a notice" };
+const statesBasis = (t: StatedTerms) =>
+  t.url !== undefined || t.note !== undefined || t.notice !== undefined;
+const REVIEW_NEEDS_URL = { message: "a review date needs the url of the statement it reviewed" };
+const datesStatement = (t: StatedTerms) => t.reviewedAt === undefined || t.url !== undefined;
+
+/** A feed's own terms; see `FeedTerms`. */
+export const feedTermsSchema = z
+  .strictObject(termsShape)
+  .refine(statesBasis, TERMS_NEED_BASIS)
+  .refine(datesStatement, REVIEW_NEEDS_URL);
+
+/** One endpoint's terms where they differ from its feed's; see `ResourceTerms`. */
+const resourceTermsSchema = z
+  .strictObject({ license: z.string().min(1).optional(), ...termsShape })
+  .refine(statesBasis, TERMS_NEED_BASIS)
+  .refine(datesStatement, REVIEW_NEEDS_URL);
+
 export const endpointSchema = z
   .object({
     url: z.string().min(1).optional(),
@@ -228,6 +286,10 @@ export const endpointSchema = z
              * item itself, and an empty list is absent or `""`.
              */
             xmlLists: z.literal(true).optional(),
+            /** Where each record states its own id, by which a repeated one is told; else the whole record. */
+            idPath: idPathSchema.optional(),
+            /** Where a page states how many records the whole list holds, which must have arrived. */
+            totalPath: z.string().min(1).optional(),
           })
           .strict()
           .refine((p) => p.firstPage === undefined || p.mode === "page", {
@@ -237,9 +299,10 @@ export const endpointSchema = z
         /**
          * Each page names the next: the `Link` header's `rel="next"` target
          * (OCPI 2.2.1/2.3.0 transport, RFC 8288), or the URL at `nextPath` in
-         * the body. A page naming none is the last. The total the publisher
-         * reports (`X-Total-Count`, or the number at `totalPath`) must have
-         * arrived by then.
+         * the body, with every query parameter but `offset`, `limit` and
+         * `page` as the feed asks for it. A page naming none is the last. The
+         * total the publisher reports (`X-Total-Count`, or the number at
+         * `totalPath`) must have arrived by then, each record once.
          */
         z
           .object({
@@ -248,6 +311,8 @@ export const endpointSchema = z
             maxPages: z.number().int().positive().optional(),
             nextPath: z.string().min(1).optional(),
             totalPath: z.string().min(1).optional(),
+            /** As for counted pages: where each record states its own id. */
+            idPath: idPathSchema.optional(),
           })
           .strict(),
         /**
@@ -290,8 +355,14 @@ export const endpointSchema = z
       .optional(),
     /** Fetched once per item of another role's payload; the `url` names it as `{item}`. */
     each: eachSchema.optional(),
-    /** Reviewed SMN RSS-to-CAP acquisition; not a generic cross-directory walk. */
-    smnRss: z.enum(["ar", "acp"]).optional(),
+    /**
+     * The plan by which the format's reader acquires the role, where the format
+     * has one for some of its feeds alone. The host still makes every request.
+     */
+    plan: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]*$/)
+      .optional(),
     /**
      * The response is a zip archive: the role's payloads are its entries whose
      * name matches `entries` (all without it), in name order, at most
@@ -314,6 +385,12 @@ export const endpointSchema = z
     gzip: z.boolean().optional(),
     decoder: z.string().min(1).optional(),
     cadenceSec: z.number().int().positive(),
+    /**
+     * This resource's terms, where they differ from the feed's. The feed's
+     * records come from all its endpoints together, so its rights are what
+     * every one of them grants, with the duties of each.
+     */
+    terms: resourceTermsSchema.optional(),
     /**
      * A held answer of this role (the role's, or one URL's of a tolerant
      * `urls` role) older than this never stands in for a failed request: data
@@ -353,13 +430,9 @@ export const endpointSchema = z
   })
   .strict()
   .superRefine((e, ctx) => {
-    if (e.smnRss) {
-      const expected =
-        e.smnRss === "ar"
-          ? "https://ssl.smn.gob.ar/CAP/AR.php"
-          : "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml";
+    if (e.plan !== undefined) {
       if (
-        e.url !== expected ||
+        e.url === undefined ||
         e.urls ||
         e.each ||
         e.follow ||
@@ -370,7 +443,7 @@ export const endpointSchema = z
       )
         ctx.addIssue({
           code: "custom",
-          message: "smnRss requires its official index URL and no other acquisition mode",
+          message: "plan requires a url and no other acquisition mode",
         });
     }
     if (e.each) {
@@ -414,6 +487,10 @@ export const endpointSchema = z
       }
     }
     for (const url of [e.url, ...(e.urls ?? [])]) {
+      // A walked item is the address of a link, below the listing that names it.
+      const walked = e.each?.links !== undefined && url === "{item}";
+      const issue = url === undefined || walked ? undefined : endpointAddressIssue(url);
+      if (issue !== undefined) ctx.addIssue({ code: "custom", message: issue });
       if (url !== undefined && !utcDatePlaceholdersValid(url)) {
         ctx.addIssue({
           code: "custom",
@@ -437,6 +514,10 @@ export const endpointSchema = z
     if (e.reference && !e.decoder) {
       ctx.addIssue({ code: "custom", path: ["decoder"], message: "reference requires a decoder" });
     }
+    if (e.reference && e.headers) {
+      // They could hold a credential, and the definition names no host they would go to.
+      ctx.addIssue({ code: "custom", path: ["headers"], message: "reference takes no headers" });
+    }
     if (e.fanout && !e.urls && !e.expand && !e.each) {
       ctx.addIssue({ code: "custom", path: ["fanout"], message: "fanout requires urls or expand" });
     }
@@ -453,36 +534,6 @@ export const endpointSchema = z
         });
       }
     }
-  });
-
-/** A feed's own terms; see `FeedTerms`. */
-export const feedTermsSchema = z
-  .object({
-    url: z.string().url().optional(),
-    reviewedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
-    /**
-     * Changed by hand when what a feed may be used or contacted for changes
-     * and nothing else the catalogue states does: terms rewritten at the same
-     * URL, or another dataset behind the same address. Operators then review
-     * the feed again.
-     */
-    revision: z.string().min(1).optional(),
-    note: z.string().min(1).optional(),
-    notice: z.string().min(1).optional(),
-    display: z.boolean().nullable().optional(),
-    redistribution: z.boolean().nullable().optional(),
-    derivedRedistribution: z.boolean().nullable().optional(),
-    commercialUse: z.boolean().nullable().optional(),
-    attributionRequired: z.boolean().nullable().optional(),
-    changeNotice: z.boolean().nullable().optional(),
-    retention: z.boolean().nullable().optional(),
-  })
-  .strict()
-  .refine((t) => t.url !== undefined || t.note !== undefined || t.notice !== undefined, {
-    message: "terms need a url, a note or a notice",
-  })
-  .refine((t) => t.reviewedAt === undefined || t.url !== undefined, {
-    message: "a review date needs the url of the statement it reviewed",
   });
 
 /**
@@ -529,6 +580,8 @@ export const feedBaseShape = {
       publicationType: z.string().min(1).optional(),
       recordElement: z.string().min(1).optional(),
       totalCountPath: z.string().min(1).optional(),
+      /** Where each record of `recordsPath` states its own id, as for pages; else the whole record. */
+      idPath: idPathSchema.optional(),
     })
     .strict()
     .superRefine((snapshot, ctx) => {
@@ -568,9 +621,21 @@ export const feedBaseShape = {
           message: "totalCountPath requires recordsPath",
         });
       }
+      if (snapshot.idPath && !snapshot.totalCountPath) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["idPath"],
+          message: "idPath requires totalCountPath",
+        });
+      }
     })
     .optional(),
   freshnessWindowSec: z.number().int().positive(),
+  /**
+   * The publisher gives its records other ids as it goes, so that an answer with
+   * none of the stored ones is no sign of another publication.
+   */
+  renewsIds: z.literal(true).optional(),
   accessMode: z.enum(ACCESS_MODES).optional(),
   acquisitionLimits: z
     .object({
@@ -602,7 +667,7 @@ export const feedBaseShape = {
   extrasFederate: z.boolean().optional(),
   rawRetention: z.enum(RAW_RETENTION_CLASSES).optional(),
   license: z.string().min(1),
-  licenseUrl: z.string().url().optional(),
+  licenseUrl: address.optional(),
   /**
    * The credit shown with the feed's data. `{year}`, its only placeholder, is
    * the UTC year of the data credited (a record's time, else now); see
@@ -611,14 +676,12 @@ export const feedBaseShape = {
   attribution: z.string().min(1),
   attributionPolicy: AttributionPolicy.optional(),
   terms: feedTermsSchema.optional(),
-  privacyUrl: z.string().url(),
+  privacyUrl: address,
   /**
    * The publisher's site, where the attribution links to. Unwritten, it is the
    * origin of the first data endpoint, see `deriveHomepage`.
    */
-  homepage: z
-    .string()
-    .url()
+  homepage: address
     .refine((url) => url.startsWith("https://"), { message: "homepage must be an https URL" })
     .optional(),
   coverage: z

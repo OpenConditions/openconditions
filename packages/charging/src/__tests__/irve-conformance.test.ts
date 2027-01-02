@@ -10,9 +10,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import {
   booleanValues,
   csvRecords,
@@ -30,11 +30,7 @@ const RECENT = "2026-10-06T01:00:00Z";
 type Row = Record<string, string>;
 
 function parse(payloads: FeedPayloads): ParseOutput {
-  return chargingDomain.formats["irve"]!.parse(
-    catalogFeed(FEED_ID),
-    payloads,
-    parseContext(FETCHED),
-  );
+  return chargingReaders["irve"]!.parse(catalogFeed(FEED_ID), payloads, parseContext(FETCHED));
 }
 
 const quote = (cell: string) => (/[",\n\r]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell);
@@ -458,7 +454,7 @@ describe("IRVE booleans through the parser", () => {
 });
 
 describe("IRVE organisations and commune", () => {
-  it("the owner's SIREN and address, the operator's address and telephone, the INSEE commune", () => {
+  it("the owner's SIREN, the operator's telephone, the INSEE commune, and nobody's e-mail", () => {
     const out = one({
       siren_amenageur: "130025265",
       contact_amenageur: "contact@societe-amenageur.com",
@@ -470,15 +466,11 @@ describe("IRVE organisations and commune", () => {
       owner: {
         role: "owner",
         ids: [{ scheme: "siren", id: "130025265" }],
-        email: "contact@societe-amenageur.com",
       },
-      operator: {
-        role: "operator",
-        email: "contact@societe-operateur.com",
-        phone: "0111111111",
-      },
+      operator: { role: "operator", phone: "0111111111" },
       location: { admin: { country: "FR", geocodes: [{ scheme: "insee", code: "21231" }] } },
     });
+    expect(JSON.stringify(out)).not.toMatch(/societe-(?:amenageur|operateur)/);
     // Off the schema's patterns, the number and the code say nothing.
     const off = one({ siren_amenageur: "30119246", code_insee_commune: "2A1" });
     expect(site(off)?.["owner"]).not.toHaveProperty("ids");
@@ -512,6 +504,8 @@ describe("IRVE opening hours", () => {
  */
 describe("IRVE field coverage", () => {
   const UNREAD: Record<string, string> = {
+    contact_amenageur: "an e-mail address, which may be a person's",
+    contact_operateur: "an e-mail address, which may be a person's",
     id_station_local:
       "unique only among its publisher's stations, not across the national consolidation; a station outside roaming is keyed by its position",
     nbre_pdc: "the station's charge points are its rows; their count adds nothing",

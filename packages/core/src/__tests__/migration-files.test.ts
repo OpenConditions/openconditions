@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { readMigrationFiles } from "drizzle-orm/migrator";
 import { describe, expect, it } from "vitest";
 
 const folder = new URL("../../drizzle/", import.meta.url);
@@ -130,23 +128,27 @@ const allowed = [
   // Functions and triggers
   /^SET LOCAL check_function_bodies = (on|off);?$/,
   /^CREATE (OR REPLACE )?FUNCTION "?conditions"?\.[^;]*<body>[^;]*;?$/,
-  /^CREATE TRIGGER \w+ (BEFORE|AFTER) [A-Z ]+ ON "conditions"\."\w+" FOR EACH ROW EXECUTE FUNCTION "conditions"\.\w+\(\);?$/,
+  /^CREATE TRIGGER \w+ (BEFORE|AFTER) (?:INSERT|DELETE|(?:INSERT OR )?UPDATE(?: OF \w+)?) ON "conditions"\."\w+" FOR EACH ROW EXECUTE FUNCTION "conditions"\.\w+\(\);?$/,
   // Partitioned observations and their indexes
   /^CREATE TABLE "conditions"\."observation" \([^;]*\) PARTITION BY LIST \("retention_days"\);?$/,
   /^CREATE INDEX "\w+" ON "conditions"\."observation" USING \w+ \("\w+"\);?$/,
-  // Latest observation storage
-  /^ALTER TABLE "conditions"\."observation_latest" SET \([a-z_]+ = [0-9.]+(, [a-z_]+ = [0-9.]+)*\);?$/,
-  /^ALTER TABLE "conditions"\."observation_latest" ALTER COLUMN "\w+" SET STORAGE (EXTERNAL|MAIN);?$/,
+  // Storage of the readings that change most, this instance's and its peers'
+  /^ALTER TABLE "conditions"\."(?:observation_latest|peer_reading)" SET \([a-z_]+ = [0-9.]+(, [a-z_]+ = [0-9.]+)*\);?$/,
+  /^ALTER TABLE "conditions"\."(?:observation_latest|peer_reading|peer_series)" ALTER COLUMN "\w+" SET STORAGE (EXTERNAL|MAIN);?$/,
 ];
 
-// The federation journal's first epoch, the one seed row.
+// The federation journal's first epoch, and the class that has events by default.
 const seedRow =
   'INSERT INTO "conditions"."federation_journal" (epoch, started_at, seen_xid, timeline_id) VALUES (gen_random_uuid(), now(), pg_snapshot_xmax(pg_current_snapshot()), NULL);';
+const seedRows = [
+  seedRow,
+  `INSERT INTO "conditions"."event_publication" (record_class) VALUES ('situation');`,
+];
 
 /** The statements of a custom migration that are not of an allowed kind, each with why. */
 function refusals(sql: string): string[] {
   const refused: string[] = [];
-  let seeds = 0;
+  const seeded = new Set<string>();
   for (const chunk of sql.split("--> statement-breakpoint")) {
     const scanned = scan(chunk);
     const s = scanned.shape;
@@ -165,9 +167,10 @@ function refusals(sql: string): string[] {
       refused.push(`security definer function without a pinned search path: ${s}`);
       continue;
     }
-    if (s === seedRow) {
-      seeds += 1;
-      if (seeds > 1) refused.push(`second seed row: ${s}`);
+    const row = scan(chunk, true).shape;
+    if (seedRows.includes(row)) {
+      if (seeded.has(row)) refused.push(`second seed row: ${row}`);
+      seeded.add(row);
       continue;
     }
     const ok = roleGuard.test(s)
@@ -194,45 +197,11 @@ describe("migration quote scanner", () => {
 });
 
 describe("migration files", () => {
-  const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(folder) });
-
-  it("lists the baseline and incremental migrations in order", () => {
+  it("starts from one generated baseline and its database objects", () => {
     const journal = JSON.parse(readFileSync(new URL("meta/_journal.json", folder), "utf8")) as {
       entries: { tag: string }[];
     };
-    expect(journal.entries.map((e) => e.tag)).toEqual([
-      "0000_baseline",
-      "0001_database_objects",
-      "0002_federation_grants",
-      "0003_flow_confirmation",
-      "0004_record_erasure",
-      "0005_live_federation_leases",
-      "0006_reporter_public_keys",
-      "0007_situation_review_queue",
-      "0008_outbox_and_poll_metadata",
-      "0009_feature_keys_and_fusion_refresh",
-    ]);
-  });
-
-  it("pins the initial schema and database objects", () => {
-    expect(migrations.slice(0, 2)).toMatchObject([
-      {
-        folderMillis: 1795534164874,
-        hash: "2816f56a763dcbefdf7eceb95bb232ab28055b0241a82735e0028322a39898b3",
-      },
-      {
-        folderMillis: 1795534168051,
-        hash: "e44ce87d0ed8bca58161ba25b697a48029bb5364e9732fc992ad3053ee7533ab",
-      },
-    ]);
-  });
-
-  it("replaces the grant function on upgrade from 0.9.0", () => {
-    const upgrade = migrations.filter((m) => m.folderMillis > 1795534168051);
-    const sql = upgrade[0]?.sql.join("--> statement-breakpoint") ?? "";
-    expect(sql).toContain('CREATE OR REPLACE FUNCTION "conditions".grant_consumer_roles()');
-    expect(sql).toContain("GRANT USAGE ON SCHEMA conditions TO openconditions_federation");
-    expect(refusals(sql)).toEqual([]);
+    expect(journal.entries.map((e) => e.tag)).toEqual(["0000_baseline", "0001_database_objects"]);
   });
 
   it("the baseline custom migration holds only allowed statement kinds", () => {
@@ -254,7 +223,7 @@ describe("migration files", () => {
     ],
     [
       "a CHECK drizzle-kit can generate",
-      'ALTER TABLE "conditions"."geonet_coverage" ADD CONSTRAINT "geonet_coverage_order_check" CHECK ("covered_from" < "covered_until");',
+      'ALTER TABLE "conditions"."importer_checkpoint" ADD CONSTRAINT "importer_checkpoint_positive_check" CHECK ("revision" > 0);',
     ],
     [
       "a lowercase table",

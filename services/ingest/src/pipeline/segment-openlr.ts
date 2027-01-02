@@ -86,11 +86,13 @@ export async function encodeSegmentOpenlr(sql: Sql): Promise<{ encoded: number }
   }
 
   for (const batch of chunk(updates, CHUNK_SIZE)) {
-    await sql`
+    await sql.begin(
+      (tx) => tx`
       UPDATE conditions.road_segment AS s
       SET openlr = t.openlr
-      FROM jsonb_to_recordset(${sql.json(batch)}::jsonb) AS t(segment_id text, openlr text)
-      WHERE s.segment_id = t.segment_id`;
+      FROM jsonb_to_recordset(${tx.json(batch)}::jsonb) AS t(segment_id text, openlr text)
+      WHERE s.segment_id = t.segment_id`,
+    );
   }
 
   if (skipped > 0) {

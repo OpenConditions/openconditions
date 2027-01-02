@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FlowSites } from "../flow-output.js";
 import { parseWebtrisSites } from "../stations-webtris.js";
-import { flowFeed, flows, readings, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "gb-webtris";
 const feed = flowFeed(FEED, "webtris");
@@ -67,8 +67,8 @@ describe("WebTRIS daily report", () => {
   });
 
   it("refuses unreadable JSON or a report without Rows", () => {
-    expect(() => flows(feed, "x", sites)).toThrow("hard parse failure");
-    expect(() => flows(feed, JSON.stringify({ Header: [] }), sites)).toThrow("hard parse failure");
+    expect(() => flows(feed, "x", sites)).toThrow(UNREADABLE);
+    expect(() => flows(feed, JSON.stringify({ Header: [] }), sites)).toThrow(UNREADABLE);
   });
 
   it("skips rows with neither a speed nor a volume", () => {

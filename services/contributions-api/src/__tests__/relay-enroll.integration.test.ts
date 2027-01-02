@@ -17,7 +17,7 @@ import { INSTANCE } from "./crowd-fixtures.integration.js";
 
 const RELAY_TOKEN = "relay-token-for-the-enroll-limit-test";
 const BASE_ENV = {
-  OPENCONDITIONS_GRANT_SECRET: "relay-enroll-test-secret",
+  OPENCONDITIONS_GRANT_SECRET: "relay-enroll-test-secret-of-32-characters-and-more",
   OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
   OPENCONDITIONS_INSTANCE_ID: INSTANCE,
 };

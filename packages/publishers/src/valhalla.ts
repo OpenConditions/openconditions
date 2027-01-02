@@ -1,6 +1,6 @@
 import { routingEvidenceReasons } from "@openconditions/core";
 import { isInEffectAt } from "@openconditions/model";
-import { densify, polylineLengthM } from "@openconditions/roads";
+import { densify, polylineLengthM } from "@openconditions/road-network";
 import { closesRoad, type SegmentConditionJson } from "./segment-conditions.js";
 
 /**
@@ -26,10 +26,10 @@ export interface ValhallaExclusionOptions {
   maxPointsPerClosure?: number;
   /**
    * Hard cap on the TOTAL number of `exclude_locations` across every closure
-   * in the response, applied after per-closure sampling. Valhalla rejects more
-   * than 50 `exclude_locations` outright (HTTP 400, "Exceeded max avoid
-   * locations: 50"), which would fail the whole route — so we stay safely
-   * below that ceiling and subsample if needed. Default 45.
+   * in the response. Valhalla rejects more than 50 outright (HTTP 400,
+   * "Exceeded max avoid locations: 50"), which would fail the whole route, so
+   * we stay safely below that ceiling. Every closure gets one point before any
+   * gets a second. Default 45.
    */
   maxTotalPoints?: number;
   /**
@@ -48,49 +48,55 @@ const DEFAULT_MAX_SPACING_M = 45;
 const DEFAULT_MAX_POINTS = 200;
 const DEFAULT_MAX_TOTAL_POINTS = 45;
 
-/** Points along a polyline at <= `maxSpacing` metres apart, endpoints kept,
- * evenly downsampled to `cap` if that yields too many. */
+/**
+ * Points along a polyline at <= `maxSpacing` metres apart, its middle and its
+ * ends among them, evenly downsampled to `cap` if that yields too many.
+ */
 function sampleLine(
   coords: [number, number][],
   maxSpacing: number,
   cap: number,
 ): [number, number][] {
-  const first = coords[0];
-  if (coords.length <= 1 || first === undefined) return coords.slice();
+  const length = polylineLengthM(coords);
+  if (!(length > 0)) return coords.slice(0, 1);
   // Each edge adds at most its length / spacing plus one (rounded up).
   // Bound allocation before densifying, even when the output cap is small.
-  const estimated = coords.length + polylineLengthM(coords) / maxSpacing;
+  const estimated = coords.length + length / maxSpacing;
   if (!Number.isFinite(estimated) || estimated > 1_000_000)
     throw new RangeError("Closure sampling exceeds the intermediate point limit");
-  const out = densify(coords, maxSpacing);
-  const sampled = subsampleEvenly(out, cap);
-  // Preserve the far endpoint even if striding would skip it.
-  const last = out[out.length - 1];
-  if (sampled.length > 0 && last !== undefined) {
-    sampled[sampled.length - 1] = last;
+  const out = densify(coords, Math.min(maxSpacing, length / 2));
+  if (out.length <= cap) return out;
+  // Evenly, and the far end even if the stride would skip it.
+  const stride = out.length / cap;
+  return Array.from(
+    { length: cap },
+    (_, i) => out[i === cap - 1 ? out.length - 1 : Math.floor(i * stride)] as [number, number],
+  );
+}
+
+/** `points` with the middle one first and then the middles between those already given. */
+function* middleFirst<T>(points: readonly T[]): Generator<T> {
+  const spans: [number, number][] = [[0, points.length - 1]];
+  for (const [from, to] of spans) {
+    if (from > to) continue;
+    const middle = (from + to) >> 1;
+    yield points[middle] as T;
+    spans.push([from, middle - 1], [middle + 1, to]);
   }
-  return sampled;
 }
 
-function pushLine(
-  coords: [number, number][],
-  ex: ValhallaExclusions,
-  maxSpacing: number,
-  cap: number,
-): void {
-  for (const [lon, lat] of sampleLine(coords, maxSpacing, cap))
-    ex.exclude_locations.push({ lon, lat });
-}
-
-/** Evenly subsample `points` down to at most `max`, preserving geographic
- * spread (and the first vertex). Returns the input unchanged when already
- * within `max`. Mirrors the OpenMapX routing consumer's own total cap. */
-function subsampleEvenly<T>(points: T[], max: number): T[] {
-  if (points.length <= max) return points;
-  const stride = points.length / max;
-  const out: T[] = [];
-  for (let i = 0; i < max; i++) out.push(points[Math.floor(i * stride)] as T);
-  return out;
+/** One of each in turn, until all are spent. */
+function* inTurn<T>(sequences: readonly Iterator<T>[]): Generator<T> {
+  for (let left = [...sequences]; left.length > 0; ) {
+    const going: Iterator<T>[] = [];
+    for (const sequence of left) {
+      const next = sequence.next();
+      if (next.done) continue;
+      yield next.value;
+      going.push(sequence);
+    }
+    left = going;
+  }
 }
 
 const CAR_CLASSES: ReadonlySet<string> = new Set(["car", "motor_vehicle"]);
@@ -125,6 +131,13 @@ function appliesToCars(a: SegmentConditionJson["effect"]["applicability"]): bool
   return a.kind === "classes" && (a.include ?? []).some(plainCar);
 }
 
+/** What a route request takes of the conditions, and what it does not hold. */
+export interface SegmentExclusions extends ValhallaExclusions {
+  speed_caps: SegmentSpeedCap[];
+  /** The ids of closures left without a point, for want of room in the request: a route may use them. */
+  omitted_closures: string[];
+}
+
 /** A routed speed limit on one directed span, for a consumer that caps edge speeds. */
 export interface SegmentSpeedCap {
   way_id: number;
@@ -139,11 +152,12 @@ export interface SegmentSpeedCap {
  * effects that apply to cars, plus the speed limits that do as caps.
  * Coordinate avoidance cannot preserve direction or a partial span, so only
  * full-way, bidirectional closures are excluded; speed caps keep their spans.
+ * A closure that finds no room among the points is named, not passed over.
  */
 export function segmentConditionsToExclusions(
   conditions: SegmentConditionJson[],
   opts: ValhallaExclusionOptions = {},
-): ValhallaExclusions & { speed_caps: SegmentSpeedCap[] } {
+): SegmentExclusions {
   const maxSpacing = opts.maxSpacingMeters ?? DEFAULT_MAX_SPACING_M;
   if (!Number.isFinite(maxSpacing) || maxSpacing <= 0)
     throw new RangeError("maxSpacingMeters must be finite and positive");
@@ -151,8 +165,8 @@ export function segmentConditionsToExclusions(
   const maxTotal = opts.maxTotalPoints ?? DEFAULT_MAX_TOTAL_POINTS;
   const activeAt = opts.activeAt ?? new Date();
   const evaluatedAt = opts.evaluatedAt ?? activeAt;
-  const ex: ValhallaExclusions = { exclude_locations: [], exclude_polygons: [] };
   const speedCaps: SegmentSpeedCap[] = [];
+  const closures: { id: string; points: Iterator<[number, number]> }[] = [];
   for (const condition of conditions) {
     const evidence = condition.routing_evidence;
     const effect = condition.effect;
@@ -185,21 +199,33 @@ export function segmentConditionsToExclusions(
       if (span.start_fraction !== 0 || span.end_fraction !== 1) continue;
       (span.dir === "f" ? forward : reverse).add(span.way_id);
     }
+    // A point closes its edge both ways, so one line of each way is enough.
+    const lines: Iterator<[number, number]>[] = [];
     for (const span of condition.segments) {
-      if (!forward.has(span.way_id) || !reverse.has(span.way_id)) continue;
+      if (span.dir !== "f" || !forward.has(span.way_id) || !reverse.has(span.way_id)) continue;
       if (
         span.geometry?.type !== "LineString" ||
         span.start_fraction !== 0 ||
         span.end_fraction !== 1
       )
         continue;
-      pushLine(span.geometry.coordinates as [number, number][], ex, maxSpacing, cap);
+      const line = span.geometry.coordinates as [number, number][];
+      lines.push(middleFirst(sampleLine(line, maxSpacing, cap)));
     }
+    if (lines.length > 0) closures.push({ id: condition.id, points: inTurn(lines) });
   }
-  if (ex.exclude_locations.length > maxTotal) {
-    ex.exclude_locations = subsampleEvenly(ex.exclude_locations, maxTotal);
+  // The middle of a road first: its end is another road's as well.
+  const locations: ValhallaExclusions["exclude_locations"] = [];
+  for (const [lon, lat] of inTurn(closures.map((c) => c.points))) {
+    if (locations.length === maxTotal) break;
+    locations.push({ lon, lat });
   }
-  return { ...ex, speed_caps: speedCaps };
+  return {
+    exclude_locations: locations,
+    exclude_polygons: [],
+    speed_caps: speedCaps,
+    omitted_closures: closures.slice(maxTotal).map((c) => c.id),
+  };
 }
 
 /** One directed segment's fused speed, ready to render as a `speed.csv` row. */
@@ -210,7 +236,7 @@ export interface SegmentSpeedCsvRow {
   speedSites?: string[] | null;
   speedSource?: string | null;
   refreshedAt?: Date;
-  /** Earliest expiry of the travel times behind this row. Empty for direct links. */
+  /** Earliest deadline of this interval and its publication. */
   validUntil?: Date | null;
   shape: [number, number][] | null;
   wayId: string | number;
@@ -220,43 +246,97 @@ export interface SegmentSpeedCsvRow {
   los: string;
 }
 
+/** No prefix of an over-budget routing document is a valid replacement. */
+export class RoutingExportLimit extends Error {}
+
+const SPEED_HEADER = "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape";
+const SPEED_CSV_MAX_BYTES = 32 * 1024 * 1024;
+
+/** Accumulate one complete CSV within the OpenMapX reader's byte and path limits. */
+export class SegmentSpeedCsv {
+  private readonly measured: string[];
+  private readonly derived: string[] = [];
+  private readonly stations = new Map<string, number>();
+  private pointsLeft = 350_000;
+
+  constructor(
+    private readonly columns: "plain" | "sites" | "deadlines",
+    private bytesLeft = SPEED_CSV_MAX_BYTES,
+  ) {
+    const suffix =
+      columns === "deadlines"
+        ? ",valid_until_ms,speed_sites"
+        : columns === "sites"
+          ? ",speed_sites"
+          : "";
+    const header = SPEED_HEADER + suffix;
+    this.charge(Buffer.byteLength(header));
+    this.measured = [header];
+  }
+
+  private charge(bytes: number) {
+    this.bytesLeft -= bytes;
+    if (this.bytesLeft < 0) throw new RoutingExportLimit("speed CSV exceeds the router byte limit");
+  }
+
+  add(row: SegmentSpeedCsvRow & { derived?: boolean }): void {
+    const { fromFraction: from, toFraction: to } = row;
+    let shape = "";
+    if (from !== 0 || to !== 1) {
+      const points = row.shape;
+      if (
+        !(0 <= from && from < to && to <= 1) ||
+        !points ||
+        points.length < 2 ||
+        points.length > 2048 ||
+        points.length > this.pointsLeft
+      )
+        throw new RoutingExportLimit("speed path is outside the router geometry limits");
+      this.pointsLeft -= points.length;
+      shape = points.map(([lon, lat]) => `${lon} ${lat}`).join(";");
+    }
+    const fields = [row.wayId, row.dir, row.currentKph, row.freeFlowKph, row.los, from, to, shape];
+    if (this.columns !== "plain") {
+      if (this.columns === "deadlines") fields.push(row.validUntil?.getTime() ?? "");
+      const { speedSource, speedSites, refreshedAt } = row;
+      let sites = "";
+      if (
+        speedSource &&
+        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(speedSource) &&
+        speedSites?.length &&
+        refreshedAt
+      ) {
+        const ordinals = speedSites.map((id) => {
+          const ordinal = this.stations.get(id) ?? this.stations.size + 1;
+          this.stations.set(id, ordinal);
+          return ordinal;
+        });
+        sites = `${speedSource}:${refreshedAt.getTime()}:${ordinals.join(";")}`;
+      }
+      fields.push(sites);
+    }
+    const line = fields.join(",");
+    this.charge(1 + Buffer.byteLength(line));
+    (row.derived ? this.derived : this.measured).push(line);
+  }
+
+  finish(): string {
+    return this.measured.concat(this.derived).join("\n");
+  }
+}
+
 /** Fractions follow travel order. A partial interval always includes its clipped path. */
 export function flowToSegmentSpeedCsv(
   rows: SegmentSpeedCsvRow[],
   coverageByteLimit?: number,
 ): string {
-  const header = "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape";
-  const coverage = coverageByteLimit !== undefined;
-  const deadlines = coverage && rows.some((row) => row.validUntil != null);
-  const lines = [coverage ? `${header}${deadlines ? ",valid_until_ms" : ""},speed_sites` : header];
-  const stations = new Map<string, number>();
-  const ordinal = (id: string) => {
-    const number = stations.get(id) ?? stations.size + 1;
-    stations.set(id, number);
-    return number;
-  };
-  for (const row of rows) {
-    const { fromFraction: from, toFraction: to } = row;
-    if (!(0 <= from && from < to && to <= 1)) continue;
-    const whole = from === 0 && to === 1;
-    if (!whole && (!row.shape || row.shape.length < 2)) continue;
-    const shape = whole ? "" : row.shape?.map(([lon, lat]) => `${lon} ${lat}`).join(";");
-    const fields = [row.wayId, row.dir, row.currentKph, row.freeFlowKph, row.los, from, to, shape];
-    if (coverage) {
-      if (deadlines) fields.push(row.validUntil?.getTime() ?? "");
-      const { speedSource, speedSites, refreshedAt } = row;
-      fields.push(
-        speedSource &&
-          /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(speedSource) &&
-          speedSites?.length &&
-          refreshedAt
-          ? `${speedSource}:${refreshedAt.getTime()}:${speedSites.map(ordinal).join(";")}`
-          : "",
-      );
-    }
-    lines.push(fields.join(","));
-  }
-  const csv = lines.join("\n");
-  // A diagnostic must never turn a valid feed into an oversize response.
-  return coverage && Buffer.byteLength(csv) > coverageByteLimit ? flowToSegmentSpeedCsv(rows) : csv;
+  const columns =
+    coverageByteLimit === undefined
+      ? "plain"
+      : rows.some((row) => row.validUntil != null)
+        ? "deadlines"
+        : "sites";
+  const csv = new SegmentSpeedCsv(columns, coverageByteLimit);
+  for (const row of rows) csv.add(row);
+  return csv.finish();
 }

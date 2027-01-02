@@ -1,6 +1,25 @@
+import type { RevisionedClass } from "@openconditions/core/server";
 import type postgres from "postgres";
 
 export type Sql = postgres.Sql | postgres.TransactionSql;
+
+// A publication's transaction carries its own reservation. Other writers,
+// including urgent withdrawals and repairs, must never inherit its checks.
+const guards = new WeakMap<Sql, (bytes: number) => Promise<void>>();
+export function guardWriteBatches(
+  tx: postgres.TransactionSql,
+  check: (bytes: number) => Promise<void>,
+) {
+  guards.set(tx, check);
+}
+
+/** Price what is actually about to cross the wire after sealing and expansion. */
+export async function serializeBatch(sql: Sql, batch: readonly unknown[]) {
+  const data = JSON.stringify(batch);
+  const check = guards.get(sql);
+  if (check) await check(Buffer.byteLength(data));
+  return data;
+}
 
 /**
  * One column of a bulk write: its Postgres type in the JSON record set, and
@@ -58,50 +77,90 @@ function selectExpr(c: ColumnSpec): string {
     : `r.${c.name}`;
 }
 
+/** The tables whose rows a reader sees. Only `published-rows.ts` writes them, stamping what it writes. */
+export type PublishedTable = RevisionedClass | "observation_latest";
+
+/** The tables {@link insertRows} and {@link updateRows} write. */
+export type InternalTable =
+  | `${RevisionedClass}_revision`
+  | "contributor_receipt"
+  | "feature_component"
+  | "federation_outbox"
+  | "observation"
+  | "observation_revision"
+  | "record_relation"
+  | "reporter"
+  | "situation_effect";
+
+/** What a bulk statement does beside setting its columns. */
+export interface BulkClauses {
+  /** SQL literals written into further columns of every row, or set on it. */
+  constants?: Readonly<Record<string, string | number>>;
+  /** Order in which an insert assigns identities within each batch. */
+  orderBy?: string;
+  /** The `ON CONFLICT` clause of an insert. */
+  conflict?: string;
+  /** Further assignments of an update, after its columns. */
+  set?: string;
+  /** What a row an update finds by its key, aliased `t`, must be like besides. */
+  where?: string;
+  /** What comes back of each row written, comma separated. */
+  returning?: string;
+}
+
+/** The rows a bulk write touched, with what it returned of each. */
+export interface Written<R> {
+  rows: R[];
+  count: number;
+}
+
 /**
  * Inserts rows in batches through `jsonb_to_recordset`, one statement per
- * batch, so thousands of rows cost a handful of round trips. `conflict` is
- * the `ON CONFLICT` clause, if any; `returning` a `RETURNING` list, whose
- * rows come back from every batch.
+ * batch, so thousands of rows cost a handful of round trips.
  */
-export async function insertRows<R extends Record<string, unknown> = Record<string, unknown>>(
+export async function insertInto<R extends Record<string, unknown> = Record<string, unknown>>(
   sql: Sql,
-  table: string,
+  table: InternalTable | PublishedTable,
   columns: readonly ColumnSpec[],
   rows: readonly Record<string, unknown>[],
-  conflict = "",
-  returning = "",
-): Promise<R[]> {
-  const names = columns.map((c) => c.name).join(", ");
-  const exprs = columns.map(selectExpr).join(", ");
+  { constants = {}, orderBy, conflict = "", returning = "" }: BulkClauses = {},
+): Promise<Written<R>> {
+  const names = [...columns.map((c) => c.name), ...Object.keys(constants)].join(", ");
+  const exprs = [...columns.map(selectExpr), ...Object.values(constants)].join(", ");
   const defs = columns.map((c) => `${c.name} ${c.geometry ? "jsonb" : c.type}`).join(", ");
-  const out: R[] = [];
+  const written: Written<R> = { rows: [], count: 0 };
   for (const batch of writeBatches(rows)) {
     const result = await sql.unsafe<R[]>(
       `INSERT INTO conditions.${table} (${names})
-       SELECT ${exprs} FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs}) ${conflict}
+       SELECT ${exprs} FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs})
+       ${orderBy ? `ORDER BY r.${orderBy}` : ""} ${conflict}
        ${returning ? `RETURNING ${returning}` : ""}`,
-      [JSON.stringify(batch)],
+      [await serializeBatch(sql, batch)],
     );
-    out.push(...result);
+    written.rows.push(...result);
+    written.count += result.count;
   }
-  return out;
+  return written;
 }
 
 /**
  * Updates rows found by `key` in batches through `jsonb_to_recordset`,
  * setting every other given column from the new row.
  */
-export async function updateRows<R extends Record<string, unknown> = Record<string, unknown>>(
+export async function updateIn<R extends Record<string, unknown> = Record<string, unknown>>(
   sql: Sql,
-  table: string,
+  table: InternalTable | PublishedTable,
   key: ColumnSpec,
   columns: readonly ColumnSpec[],
   rows: readonly Record<string, unknown>[],
-  returning = "",
-): Promise<R[]> {
+  { constants = {}, set = "", where = "", returning = "" }: BulkClauses = {},
+): Promise<Written<R>> {
   const all = [key, ...columns];
-  const set = columns.map((c) => `${c.name} = ${selectExpr(c)}`).join(", ");
+  const assignments = [
+    ...columns.map((c) => `${c.name} = ${selectExpr(c)}`),
+    ...Object.entries(constants).map(([name, value]) => `${name} = ${value}`),
+    ...(set === "" ? [] : [set]),
+  ].join(", ");
   // The record set has the key column too: what comes back is the table's.
   const back = returning
     .split(",")
@@ -110,18 +169,42 @@ export async function updateRows<R extends Record<string, unknown> = Record<stri
     .map((c) => `t.${c}`)
     .join(", ");
   const defs = all.map((c) => `${c.name} ${c.geometry ? "jsonb" : c.type}`).join(", ");
-  const out: R[] = [];
+  const written: Written<R> = { rows: [], count: 0 };
   for (const batch of writeBatches(rows)) {
     const result = await sql.unsafe<R[]>(
-      `UPDATE conditions.${table} t SET ${set}
+      `UPDATE conditions.${table} t SET ${assignments}
          FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs})
-        WHERE t.${key.name} = r.${key.name}
+        WHERE t.${key.name} = r.${key.name} ${where === "" ? "" : `AND ${where}`}
        ${back ? `RETURNING ${back}` : ""}`,
-      [JSON.stringify(batch)],
+      [await serializeBatch(sql, batch)],
     );
-    out.push(...result);
+    written.rows.push(...result);
+    written.count += result.count;
   }
-  return out;
+  return written;
+}
+
+/** {@link insertInto} for the tables no reader sees; returns what `returning` lists of each row. */
+export async function insertRows<R extends Record<string, unknown> = Record<string, unknown>>(
+  sql: Sql,
+  table: InternalTable,
+  columns: readonly ColumnSpec[],
+  rows: readonly Record<string, unknown>[],
+  conflict = "",
+  returning = "",
+): Promise<R[]> {
+  return (await insertInto<R>(sql, table, columns, rows, { conflict, returning })).rows;
+}
+
+/** {@link updateIn} for the tables no reader sees. */
+export async function updateRows(
+  sql: Sql,
+  table: InternalTable,
+  key: ColumnSpec,
+  columns: readonly ColumnSpec[],
+  rows: readonly Record<string, unknown>[],
+): Promise<void> {
+  await updateIn(sql, table, key, columns, rows);
 }
 
 /** `ON CONFLICT (key) DO UPDATE` setting every given column from the new row. */

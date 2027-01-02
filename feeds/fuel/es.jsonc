@@ -9,10 +9,11 @@
       "format": "minetur",
       // Every station in Spain with the price of every grade, republished every
       // half hour (~12 MB of JSON); one publication time (`Fecha`, Madrid local
-      // time) for the whole file.
+      // time) for the whole file. The service is documented at
+      // https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/help
       "endpoints": {
         "main": {
-          "url": "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+          "url": "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
           "headers": { "Accept": "application/json" },
           "cadenceSec": 1800,
         },

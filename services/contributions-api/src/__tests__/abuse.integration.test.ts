@@ -21,7 +21,7 @@ import {
 } from "./crowd-fixtures.integration.js";
 
 const BASE_NOW = "2026-07-12T08:00:00.000Z";
-const GRANT_SECRET_VALUE = "abuse-route-test-secret";
+const GRANT_SECRET_VALUE = "abuse-route-test-secret-of-32-characters-and-more";
 
 let db: TestDatabase;
 let sql: postgres.Sql;

@@ -9,21 +9,51 @@ export const COMPOSE_SERVICES = ["ingest", "ingest-heavy", "contributions-api", 
 const POSTGIS_IMAGE =
   "ghcr.io/baosystems/postgis:19-3.7@sha256:3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731";
 
-/** Both ingest processes read one selection and one assignment. Empty, no publisher is asked. */
-const SELECTION = {
-  OPENCONDITIONS_INGEST_FEEDS: "${OPENCONDITIONS_INGEST_FEEDS:-}",
-  OPENCONDITIONS_INGEST_WORKER_FEEDS: "${OPENCONDITIONS_INGEST_WORKER_FEEDS:-}",
-};
+/**
+ * What the bundled server is started with. A poll changes rows all over its
+ * tables, and the first change to a page after a checkpoint logs the page
+ * whole: fewer checkpoints write fewer pages, compression shrinks those that
+ * are logged. The log's size has to hold what a checkpoint interval writes, or
+ * it brings the next checkpoint forward.
+ */
+const POSTGRES_SETTINGS = [
+  {
+    name: "wal_compression",
+    variable: "OPENCONDITIONS_POSTGRES_WAL_COMPRESSION",
+    value: "zstd",
+  },
+  {
+    name: "checkpoint_timeout",
+    variable: "OPENCONDITIONS_POSTGRES_CHECKPOINT_TIMEOUT",
+    value: "15min",
+  },
+  { name: "max_wal_size", variable: "OPENCONDITIONS_POSTGRES_MAX_WAL_SIZE", value: "4GB" },
+];
 
-// An image without feed approval can interpret an empty list as permission
-// to poll every feed. Check both roles even with an external database, where
-// no bootstrap command runs. Keep tini's signal forwarding to Node.
+/**
+ * What a service is held to beyond its image's own user, who owns none of the files it
+ * runs. None of them needs a capability or gains a privilege. The importers'
+ * containment asks the kernel for a filter of its own, which takes the lock on privileges
+ * and no capability. The root file system stays writable: Compose puts secrets that come from the
+ * environment there, and refuses them in a service where it is not.
+ */
+const hardening = (capDrop) => [
+  "    cap_drop:",
+  ...capDrop.map((capability) => `      - ${capability}`),
+  "    security_opt:",
+  "      - no-new-privileges:true",
+  "    pids_limit: 512",
+];
+
+// An image from before the instance decided its feeds in the database polls every
+// feed when nothing selects one. Check both roles even with an external database,
+// where no bootstrap command runs. Keep tini's signal forwarding to Node.
 const INGEST_COMMAND = `    command:
       - sh
       - -ec
       - |
-        if ! test -r dist/feed-review.js; then
-          echo 'This deployment requires an ingest image with feed approval' >&2
+        if ! test -r dist/instance.js; then
+          echo 'This deployment requires an ingest image with the instance command' >&2
           exit 1
         fi
         exec node dist/index.js`;
@@ -35,7 +65,7 @@ const INGEST_COMMAND = `    command:
  */
 const STANDALONE = {
   ingest: {
-    environment: SELECTION,
+    environment: {},
     command: INGEST_COMMAND,
     secrets: {
       DATABASE_URL: "OPENCONDITIONS_INGEST_DATABASE_URL",
@@ -45,7 +75,7 @@ const STANDALONE = {
   },
   "ingest-heavy": {
     profile: "heavy",
-    environment: SELECTION,
+    environment: {},
     command: INGEST_COMMAND,
     secrets: {
       DATABASE_URL: "OPENCONDITIONS_INGEST_DATABASE_URL",
@@ -124,6 +154,9 @@ function renderService(service, manifest) {
   ) {
     throw new Error(`${service}: expected at most one volume with explicit permissions`);
   }
+  if (container.capDrop?.join() !== "ALL") {
+    throw new Error(`${service}: drop every capability`);
+  }
   const required = manifest.configSchema.required ?? [];
   for (const name of required) {
     if (name !== "OPENCONDITIONS_INSTANCE_ID" && !(name in environment) && !(name in secrets)) {
@@ -161,6 +194,7 @@ function renderService(service, manifest) {
     ...(command ? [command] : []),
     `    restart: ${container.restart}`,
     `    mem_limit: \${${memoryVariable(service)}:-${container.memory}}`,
+    ...hardening(container.capDrop),
     "    env_file:",
     `      - path: ./${envFile}.env`,
     "        required: false",
@@ -228,6 +262,7 @@ ${COMPOSE_SERVICES.map((service) => renderService(service, manifests[service])).
     image: ${resolver.repository}:${release.version}@${resolver.digest}
     profiles: [openlr]
     restart: unless-stopped
+${hardening(["ALL"]).join("\n")}
     # The resolver only accepts DATABASE_URL. Read it inside the container.
     command:
       - sh
@@ -261,6 +296,21 @@ services:
     image: ${POSTGIS_IMAGE}
     restart: unless-stopped
     shm_size: 256m
+    # Its entry point starts as root, hands the volume to the database's user and becomes that.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    # How often and how large pages are logged. Commits stay as durable as by default.
+    command:
+      - postgres
+${POSTGRES_SETTINGS.map(({ name, variable, value }) => `      - -c\n      - ${name}=\${${variable}:-${value}}`).join("\n")}
     environment:
       POSTGRES_DB: openconditions
       POSTGRES_PASSWORD_FILE: "${secretFile("POSTGRES_PASSWORD")}"
@@ -280,6 +330,7 @@ services:
     image: ${image(manifests.ingest)}
     restart: "no"
     command: [node, dist/bootstrap.js]
+${hardening(["ALL"]).join("\n")}
     environment:
       OPENCONDITIONS_ADMIN_DATABASE_URL_FILE: "${secretFile("OPENCONDITIONS_ADMIN_DATABASE_URL")}"
       DATABASE_URL_FILE: "${secretFile("OPENCONDITIONS_INGEST_DATABASE_URL")}"

@@ -4,14 +4,15 @@ import {
   type FeedPayloads,
   geofaDigest,
   geofaFeatures,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
   reprojectorFor,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import { normaliseEmi3 } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { type EvseInput, evseKey, siteDraft } from "../site.js";
 import { isRecord, placeAt, text } from "./raw.js";
 
@@ -37,16 +38,6 @@ function rawEvseIds(p: Record<string, unknown>): string[] {
   );
 }
 
-/**
- * The EVSEs a facility's properties, or the extras its record keeps of them,
- * claim, in the form the parser compares owners in.
- */
-export function geofaEvseClaims(p: Record<string, unknown>): string[] {
-  return rawEvseIds(p)
-    .map(normaliseEmi3)
-    .filter((id) => id !== "");
-}
-
 function day(value: unknown, next = false): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -63,7 +54,6 @@ function day(value: unknown, next = false): number | undefined {
   return +instant;
 }
 
-/** GeoFA's administrative inventory, without live readings or linked content. */
 /** Bind fixed request semantics; only bounded acquisition pagination may vary. */
 function matchesCrsRequest(request: URL, base: URL, pageSize: number): boolean {
   if (
@@ -97,8 +87,28 @@ function matchesCrsRequest(request: URL, base: URL, pageSize: number): boolean {
   );
 }
 
+/** How a page answering the reviewed request may name its reference system, where it names one. */
+const REQUESTED_CRS: ReadonlySet<unknown> = new Set(["urn:ogc:def:crs:OGC:1.3:CRS84", "EPSG:4326"]);
+
+/**
+ * The pages were asked for in the order of their ids. One out of order says the
+ * service ignored that, and then pages by offset skip and repeat unseen.
+ */
+function checkOrder(features: readonly Record<string, unknown>[], versions: boolean): void {
+  const order = new Intl.Collator("da");
+  let previous = "";
+  for (const feature of features) {
+    const id = isRecord(feature["properties"]) ? feature["properties"]["objekt_id"] : undefined;
+    if (typeof id !== "string" || id === "") throw new Error("GeoFA: missing objekt_id");
+    if (order.compare(id, previous) < 0 || (id === previous && !versions))
+      throw new Error("GeoFA: repeated or unordered identity");
+    previous = id;
+  }
+}
+
+/** GeoFA's administrative inventory, without live readings or linked content. */
 export function parseGeofa(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -112,15 +122,23 @@ export function parseGeofa(
   if (q && (q.count !== features.length || q.sha256 !== geofaDigest(features)))
     throw new Error("GeoFA: unqualified publication");
   const nonWithdrawing = feed.endpoints?.["main"]?.geofa?.nonWithdrawing === true;
-  out.qualifiedFeatureSnapshot = q !== undefined && !nonWithdrawing;
+  out.qualification = q !== undefined && !nonWithdrawing ? "reviewed" : "unqualified";
+  if (nonWithdrawing) out.featuresComplete = false;
   // GeoFA's requested EPSG:4326 GeoJSON is longitude/latitude (CRS84 axes).
   // Missing declarations need acquisition evidence bound to these exact bytes,
   // not an invented declaration or an assumption made by a direct parser caller.
+  const evidenced = ctx.payloadEvidence?.["main"];
   const systems = buffers.map((buffer, i) => {
-    const crs = JSON.parse(buffer.toString("utf8")).crs?.properties?.name;
+    const { crs: declared } = jsonOf(buffer, "the GeoFA page") as {
+      crs?: { properties?: { name?: string } } | null;
+    };
+    const crs = declared?.properties?.name;
+    // The layer is asked for in longitude/latitude: a page in anything else answers something else.
+    if (crs !== undefined && evidenced !== undefined && !REQUESTED_CRS.has(crs))
+      throw new Error("GeoFA: acquisition CRS changed");
     if (crs === undefined) {
-      const evidence = ctx.payloadEvidence?.["main"]?.[i];
-      const configured = feed.endpoints?.["main"]?.url;
+      const evidence = evidenced?.[i];
+      const configured = ctx.endpointUrls?.["main"];
       if (!evidence || !configured) throw new Error("GeoFA: missing CRS request evidence");
       const request = new URL(evidence.url);
       const base = new URL(configured);
@@ -141,6 +159,7 @@ export function parseGeofa(
     if (["EPSG:25832", "urn:ogc:def:crs:EPSG::25832"].includes(crs)) return "EPSG:25832";
     throw new Error("GeoFA: unsupported CRS");
   });
+  if (evidenced !== undefined) checkOrder(features, nonWithdrawing);
   if (nonWithdrawing && new Set(systems).size > 1) throw new Error("GeoFA: mixed acquisition CRS");
   const versions = new Map<string, string[]>();
   const unique = new Map<string, Record<string, unknown>>();
@@ -240,19 +259,18 @@ export function parseGeofa(
             : "unknown";
       if (resolved && new Set(ids.map(evseKey)).size !== ids.length)
         throw new Error("GeoFA: conflicting EVSE component key");
+      // A plug label is the facility's: it names a plug where that is one EVSE.
+      const label = text(p["stiktype"]);
+      const plugged =
+        resolved && ids.length === 1 && label !== undefined && /^type\s*2$/i.test(label);
+      if (label !== undefined && !plugged) recordSkipped(feed.id, "unknown_value");
       const evses: EvseInput[] = resolved
-        ? ids.map((id) => {
-            // A facility-wide plug label cannot assign connectors among several EVSEs.
-            const standard = /^type\s*2$/i.test(text(p["stiktype"]) ?? "")
-              ? "IEC_62196_T2"
-              : undefined;
-            return {
-              key: id,
-              evseId: id,
-              lifecycle,
-              connectors: ids.length === 1 && standard ? [{ id: "1", standard }] : [],
-            };
-          })
+        ? ids.map((id) => ({
+            key: id,
+            evseId: id,
+            lifecycle,
+            connectors: plugged ? [{ id: "1", standard: "IEC_62196_T2" }] : [],
+          }))
         : [];
       const draft = siteDraft(
         feed,

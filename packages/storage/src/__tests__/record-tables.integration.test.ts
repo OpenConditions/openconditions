@@ -35,10 +35,11 @@ interface Overrides {
 /** A feature row with only its required columns; the record body is irrelevant here. */
 async function insertFeature(id: string, o: Overrides = {}) {
   await sql`
-    INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+    INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
       source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
       recorded_at, content_hash, fetched_at, lifecycle, tombstone_reason, tombstoned_at)
-    VALUES (${id}, '{}'::jsonb, 'c', 'measurement_site', 'roads', ${o.temporality ?? "static"},
+    VALUES (1, 1, 1, ${id}, '{}'::jsonb, 'c', 'measurement_site', 'roads', ${o.temporality ?? "static"},
       'nl-ndw-flow', ${id}, ${o.origin ?? "feed"}, ${o.access_mode ?? "bulk"},
       ${o.privacy_class ?? "authoritative"}, 'local', 1, now(), 'h', now(),
       ${o.lifecycle ?? "operational"}, ${o.tombstone_reason ?? null}, ${o.tombstoned_at ?? null})`;

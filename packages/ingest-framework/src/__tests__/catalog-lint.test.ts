@@ -1,12 +1,12 @@
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import { describe, expect, test } from "vitest";
 import { isSettingsGroup } from "../catalog/credentials.js";
-import { defineIngestDomain, type FeedFormat, type IngestDomain } from "../catalog/domain.js";
+import { defineDomain, type IngestDomain } from "../catalog/domain.js";
 import { lintCatalog } from "../catalog/lint.js";
 import { type CatalogFile, readCatalogDir, type SharedCredentials } from "../catalog/load.js";
 import type { ChildFeed } from "../catalog/resolvers.js";
 import { feedBaseShape } from "../catalog/schema.js";
 import type { FeedDefinition } from "../catalog/types.js";
-import { emptyParseOutput } from "../parse-output.js";
 import { fixture, otherDomain, testDomain, testDomainWith } from "./helpers/catalog-domain.js";
 
 const filesOf = (name: string) => readCatalogDir(fixture(name), [testDomain]).files;
@@ -55,6 +55,21 @@ describe("lintCatalog", () => {
       lintCatalog([file(feeds)], NO_SHARED, [testDomain], NOW, new Set(pending)).map(
         (i) => `${i.feedId ?? ""}: ${i.message}`,
       );
+
+    test("a resource under another licence needs a statement of its own", () => {
+      const terms = { license: "ODbL-1.0", note: "the tariff file states another licence" };
+      const feed = def({ terms: reviewed });
+      const main = feed.endpoints["main"]!;
+      const charged = (own: object) => ({
+        ...feed,
+        endpoints: { main: { ...main, terms: { ...terms, ...own } } },
+      });
+      expect(lint([charged({})], [])).toEqual([expect.stringMatching(/no licence evidence/)]);
+      expect(lint([charged(reviewed)], [])).toEqual([]);
+      expect(lint([charged({ ...reviewed, license: "Nope-1.0" })], [])).toContain(
+        "de-op-events: unknown licence Nope-1.0",
+      );
+    });
 
     test("a feed needs evidence unless the pending list names it", () => {
       expect(lint([def()], [])).toEqual([
@@ -134,7 +149,7 @@ describe("lintCatalog", () => {
     };
     const both = def({
       homepage: "https://op.example",
-      endpoints: { main: { url: "${@overpass.url}?k=${@overpass.key}", cadenceSec: 300 } },
+      endpoints: { main: { url: "https://op.example/?k=${@overpass.key}", cadenceSec: 300 } },
     });
     expect(messages([file([both])], keyed)).toEqual([
       "shared group overpass is used by 1 feed; a group serves at least two",
@@ -373,6 +388,7 @@ describe("lintCatalog", () => {
     const registry = testDomainWith([
       {
         id: "registry",
+        family: "registries",
         snapshotPath: "/unused",
         snapshot: [
           {
@@ -403,21 +419,21 @@ describe("lintCatalog", () => {
   });
 
   test("fetch options an endpoint would silently ignore are errors", () => {
-    const streamed = defineIngestDomain({
+    const streamed = defineDomain({
       id: "roads",
       products: ["events"],
       feedShape: feedBaseShape,
-      formats: {
-        datex2: {
+      slots: [
+        {
           id: "datex2",
+          family: "datex2",
           kind: "situations",
           products: ["events"],
-          endpoints: { main: { required: true }, sites: { required: false, decoders: ["d"] } },
-          parse: () => emptyParseOutput(),
-          stream: { read: async () => ({ output: emptyParseOutput(), payload: {} as never }) },
+          modes: ["full", "stream"],
+          lane: "stream",
+          roles: { main: { required: true }, sites: { required: false, decoders: ["d"] } },
         },
-      },
-      resolvers: [],
+      ],
     });
     const feed = def({
       endpoints: {
@@ -449,25 +465,25 @@ describe("lintCatalog", () => {
   });
 
   test("a per-item endpoint reads a fetched data role of its own feed", () => {
-    const perItem = defineIngestDomain({
+    const perItem = defineDomain({
       id: "roads",
       products: ["events"],
       feedShape: feedBaseShape,
-      formats: {
-        datex2: {
+      slots: [
+        {
           id: "datex2",
+          family: "datex2",
           kind: "situations",
           products: ["events"],
-          endpoints: {
+          modes: ["full"],
+          roles: {
             main: { required: true },
             details: { required: false },
             more: { required: false },
             sites: { required: false, decoders: ["d"] },
           },
-          parse: () => emptyParseOutput(),
         },
-      },
-      resolvers: [],
+      ],
     });
     const item = (role: string) => ({
       url: "https://example.test/x/{item}",
@@ -528,7 +544,13 @@ describe("lintCatalog", () => {
 
   test("a catalogue parent's endpoints cannot follow or impersonate", () => {
     const registry = testDomainWith([
-      { id: "registry", snapshotPath: "/unused", snapshot: [], resolve: async () => [] },
+      {
+        id: "registry",
+        family: "registries",
+        snapshotPath: "/unused",
+        snapshot: [],
+        resolve: async () => [],
+      },
     ]);
     const parent = def({
       operator: "reg",
@@ -597,8 +619,49 @@ describe("lintCatalog", () => {
     });
     expect(messages([file([fires, own])], shared)).toEqual([]);
     expect(
-      messages([file([def({ auth: { ...auth, tokenUrl: "http://10.0.0.1/token" } })])], shared),
-    ).toEqual([expect.stringMatching(/auth tokenUrl http:\/\/10\.0\.0\.1\/token is not public/)]);
+      messages([file([def({ auth: { ...auth, tokenUrl: "https://10.0.0.1/token" } })])], shared),
+    ).toEqual([expect.stringMatching(/auth tokenUrl https:\/\/10\.0\.0\.1\/token is not public/)]);
+    for (const name of ["tokenUrl", "authorizeUrl"]) {
+      const url = "http://login.example/x";
+      expect(messages([file([def({ auth: { ...auth, [name]: url } })])], shared)).toEqual([
+        `auth ${name} ${url} would send a credential unencrypted`,
+      ]);
+    }
+    // Its client is public, the token it gets is not.
+    const url = "http://api.example/feed";
+    const open = { homepage: "https://op.example", endpoints: { main: { url, cadenceSec: 60 } } };
+    expect(messages([file([def({ ...open, auth })])], shared)).toEqual([
+      `endpoint main URL ${url} would send a credential unencrypted`,
+    ]);
+  });
+
+  test("a credential is sent over HTTPS alone, in a header or filled into an address", () => {
+    const credentials = { key: { title: "Key" } };
+    const homepage = "https://op.example";
+    const main = (url: string, over = {}) =>
+      messages([
+        file([
+          def({ homepage, endpoints: { main: { url, cadenceSec: 60, ...over } }, credentials }),
+        ]),
+      ]);
+    const unencrypted = (url: string) => [
+      `endpoint main URL ${url} would send a credential unencrypted`,
+    ];
+    const filled = "http://api.example/${key}/feed";
+    expect(main(filled)).toEqual(unencrypted(filled));
+    expect(main("https://api.example/${key}/feed")).toEqual([]);
+    const auth = { kind: "header-key" as const, header: "X-Key", credential: "key" };
+    const keyed = (url: string) =>
+      messages([
+        file([def({ homepage, endpoints: { main: { url, cadenceSec: 60 } }, credentials, auth })]),
+      ]);
+    expect(keyed("http://api.example/feed")).toEqual(unencrypted("http://api.example/feed"));
+    expect(keyed("https://api.example/feed")).toEqual([]);
+    const open = def({
+      homepage,
+      endpoints: { main: { url: "http://api.example/feed", cadenceSec: 60 } },
+    });
+    expect(messages([file([open])])).toEqual([]);
   });
 
   test("static URLs must be public and $schema must name the domain schema", () => {
@@ -640,6 +703,56 @@ describe("lintCatalog", () => {
     ]);
   });
 
+  test("an address with a credential in it must lead to a public host as well", () => {
+    const credentials = { key: { title: "Key" } };
+    const endpoints = { main: { url: "https://10.0.0.1/${key}", cadenceSec: 60 } };
+    const homepage = "https://op.example";
+    expect(messages([file([def({ homepage, endpoints, credentials })])])).toEqual([
+      expect.stringMatching(/endpoint main URL .* is not public/),
+    ]);
+  });
+
+  test("an address begins with a setting, never with a field of an account", () => {
+    const begun = (fields: SharedCredentials["groups"][string]) =>
+      messages(
+        [
+          file([
+            def({
+              homepage: "https://op.example",
+              endpoints: { main: { url: "${@base.url}/feed", cadenceSec: 60 } },
+            }),
+          ]),
+        ],
+        { groups: { base: fields } },
+      ).filter((message) => message.includes("begins with"));
+    expect(begun({ url: { title: "Base", default: "https://base.example" } })).toEqual([]);
+    expect(begun({ url: { title: "Base" } })).toEqual([
+      "endpoint main URL begins with @base.url, which is no setting with a default",
+    ]);
+  });
+
+  test("no listing is walked that another page names", () => {
+    const walked = (index: object) =>
+      messages([
+        file([
+          def({
+            endpoints: {
+              main: { url: "https://example.test/latest", cadenceSec: 120, ...index },
+              files: {
+                url: "{item}",
+                cadenceSec: 120,
+                each: { role: "main", links: ['href="([^"]+)"'] },
+              },
+            },
+          }),
+        ]),
+      ]).filter((message) => message.includes("walks"));
+    expect(walked({})).toEqual([]);
+    expect(walked({ follow: { path: "next" } })).toEqual([
+      "endpoint files walks the links of main, which is followed to an address its publisher names",
+    ]);
+  });
+
   test("disabled.since may not be in the future", () => {
     expect(messages([file([def({ disabled: { reason: "gone", since: "2026-10-04" } })])])).toEqual([
       expect.stringMatching(/disabled\.since 2026-10-04 is in the future/),
@@ -674,7 +787,13 @@ describe("lintCatalog", () => {
     });
     const domain = (snapshot: ChildFeed[]) =>
       testDomainWith([
-        { id: "registry", snapshotPath: "/unused", snapshot, resolve: async () => [] },
+        {
+          id: "registry",
+          family: "registries",
+          snapshotPath: "/unused",
+          snapshot,
+          resolve: async () => [],
+        },
       ]);
     const parent = (approvedChildren?: string[]) =>
       def({ operator: "reg", catalog: { resolver: "registry", approvedChildren } });
@@ -784,24 +903,24 @@ describe("lintCatalog", () => {
   });
 
   describe("on-demand feeds", () => {
-    const featuresFormat = (produces: boolean): FeedFormat => ({
+    const featuresFormat = (produces: boolean): SlotDescriptor => ({
       id: "overpass",
+      family: "overpass",
       kind: "features",
       products: ["events"],
-      endpoints: { main: { required: true } },
+      modes: ["cell"],
+      roles: { main: { required: true } },
       ...(produces ? { produces: { kinds: ["station"], properties: ["brand"] } } : {}),
-      parse: () => emptyParseOutput(),
     });
     const onDemandDomain = (produces = true): IngestDomain =>
-      defineIngestDomain({
+      defineDomain({
         id: "roads",
         products: ["events"],
         feedShape: feedBaseShape,
-        formats: {
-          overpass: featuresFormat(produces),
-          plain: { ...featuresFormat(true), id: "plain", kind: "situations" },
-        },
-        resolvers: [],
+        slots: [
+          featuresFormat(produces),
+          { ...featuresFormat(true), id: "plain", kind: "situations" },
+        ],
       });
     const BBOX: [number, number, number, number] = [5, 47, 15, 55];
     const ON_DEMAND = { cellDeg: 0.25, ttlSec: 600, maxCellsPerRead: 8, probe: [13.4, 52.5] };
@@ -856,6 +975,7 @@ describe("lintCatalog", () => {
       for (const accessMode of ["bulk", undefined] as const) {
         expect(lint(onDemand({ accessMode, endpoints: staticEndpoints }))).toEqual([
           expect.stringMatching(/bulk feed cannot have onDemand/),
+          expect.stringMatching(/requires on_demand/),
         ]);
       }
     });
@@ -868,7 +988,10 @@ describe("lintCatalog", () => {
             endpoints: { main: { url: cellUrl, cadenceSec: 300 } },
           }),
         ),
-      ).toEqual([expect.stringMatching(/bulk feed endpoint main uses a cell placeholder/)]);
+      ).toEqual([
+        expect.stringMatching(/requires on_demand/),
+        expect.stringMatching(/bulk feed endpoint main uses a cell placeholder/),
+      ]);
     });
 
     test("an on-demand feed needs a data endpoint that uses a cell placeholder", () => {

@@ -9,8 +9,8 @@ import { DATEX2_DGT_ES } from "@openconditions/conformance/standards/datex2-dgt-
 import { DATEX2_V3 } from "@openconditions/conformance/standards/datex2-v3";
 import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, parseContext } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FEED = "es-dgt-cameras";
@@ -26,7 +26,7 @@ const device = (type: string, id = "d", point = true) =>
   `<device id="${id}" version="1"><typeOfDevice>${type}</typeOfDevice>${point ? POINT : ""}</device>`;
 
 function parse(body: Buffer): ParseOutput {
-  const out = camerasDomain.formats["datex2"]!.parse(
+  const out = camerasReaders["datex2"]!.parse(
     catalogFeed(FEED),
     { main: [body] },
     parseContext("2026-10-08T05:30:00Z", 3600),

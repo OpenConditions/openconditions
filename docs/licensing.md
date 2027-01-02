@@ -20,6 +20,27 @@ curl -fsS http://127.0.0.1:4100/sources | jq '
 
 Read the linked terms and evidence. Check each use separately, including display, retention, commercial use, redistribution and redistribution of derived results. Treat `unknown`, `NOASSERTION` and missing evidence as unresolved. A feed with no account requirement can still limit reuse. Permission to display a camera location doesn't grant permission to copy its images.
 
+Each use is checked where it is exercised. Denying one takes effect at once:
+
+| Denied use     | What stops                                                                                                                             |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `display`      | Every read of the source, with operator access too, and everything worked out from it                                                  |
+| `redistribute` | Public reads and exports, federation and the nightly archive                                                                           |
+| `derive`       | Fused readings, grids, segment speeds, weekly profiles, free-flow speeds, derived congestion and routing outputs, for the operator too |
+| `retain`       | Raw files, the documents pollers resume from, past states, federation and the nightly archive                                          |
+
+For public products of several sources `derive` also has to be granted on evidence. Commercial use is not checked, because OpenConditions doesn't know who calls it.
+
+What a peer sent follows the same table and the uses in its grant. A view shows only what was granted for display, and a grid counts only readings that may be worked into products, whoever measured them. Each output and the use it needs are listed in [the source](https://github.com/OpenConditions/openconditions/blob/main/packages/core/src/source-exits.ts).
+
+The [administration API](administration-api.md), previews and setup exports hold counts, settings and the rights in force. They never contain a record of a source, whatever its uses are.
+
+Some feeds relay records of other publishers. A record whose own publisher names a licence OpenConditions doesn't know, or one that bars redistribution or commercial use, is left out. The [feed status](feeds.md#check-the-result) names these publishers with their licence text under `unlicensedSources` and counts the records under `lastSkipped.unlicensed`. This applies to Open Charge Map and the MobiData BW charging and parking feeds. MobiData BW licenses its collections as a whole, so a source listed there as having none comes under the collection's. Open Charge Map doesn't, so there a record needs a licence of its own.
+
+MobiData BW publishes a list of its sources with their licences, which OpenConditions reads once a day. A record whose source isn't in the list, or that names no source, is left out until a later list names it, with `not in the source list` as its text in `unlicensedSources`. A source listed without any statement on its licence counts as one with an unknown licence. If the list can't be read, the last accepted one applies. Without any list, nothing of the collection is published.
+
+A publisher in a MobiData BW collection can also change its licence. If OpenConditions doesn't know the new text, it publishes nothing more from that publisher and ends its live values. Sites and prices stored under the earlier licence stay for 14 days, which leaves time to read the new terms. Check `unlicensedSources` when sites stop updating, and [report the text](https://github.com/OpenConditions/openconditions/issues) if it permits redistribution and commercial use. If the new licence is known to bar either, the stored sites end with the next poll.
+
 Public reads, public exports, federation and the nightly archive exclude restricted sources. The record's own licence and all stated upstream licences must permit redistribution without share-alike terms. [Operator access](api.md#access-and-errors) can return additional records for private use. Recheck permissions before exposing results to other people or using data to calculate routes.
 
 ## Credit what you use

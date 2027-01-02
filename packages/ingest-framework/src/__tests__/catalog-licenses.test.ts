@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { LICENSES, licenseInfo } from "../catalog/licenses.js";
 
 describe("licence registry", () => {
-  it("holds the forty licences in use", () => {
-    expect(LICENSES).toHaveLength(40);
+  it("holds the licences of feeds and of the sources they collect", () => {
+    expect(LICENSES).toHaveLength(46);
   });
 
   it("uses a single identifier for each licence, excluding composite expressions", () => {
@@ -57,6 +57,6 @@ describe("licence registry", () => {
       LICENSES.filter((l) => l.shareAlike)
         .map((l) => l.id)
         .sort(),
-    ).toEqual(["CC-BY-SA-4.0", "ODbL-1.0"]);
+    ).toEqual(["CC-BY-SA-3.0-DE", "CC-BY-SA-4.0", "ODbL-1.0"]);
   });
 });

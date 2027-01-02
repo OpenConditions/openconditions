@@ -1,13 +1,14 @@
 import type { GeoJsonGeometry, Severity } from "@openconditions/core";
 import { coreLog, deriveSeverity, orderedLine } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   DIGITRAFFIC_SITUATIONS,
   digitrafficClassification,
   parseRestrictionInstant,
   toRestrictionInstant,
 } from "@openconditions/model-roads";
-import { type LngLat, polylineLengthM } from "./bind/geo.js";
+import { type LngLat, polylineLengthM } from "@openconditions/road-network";
+
 import {
   matchesTravelLine,
   orderWorkSections,
@@ -15,15 +16,18 @@ import {
 } from "./digitraffic-location.js";
 import { digitrafficRestrictionDetails } from "./digitraffic-restrictions.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { Restriction, RoadEvent, RoadEventType, RoadRef, SituationHints } from "./model.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
 import {
   canonicalSnapshotValue,
+  type ReadOptions,
+  type RoadSnapshotError,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
-  reconcileRoadSnapshots,
+  readSnapshots,
   snapshotFingerprint,
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
@@ -669,8 +673,8 @@ function readFeatureCollection(
   geojson: string | Buffer | object,
 ): DigitrafficFeatureCollection | null {
   try {
-    const str = Buffer.isBuffer(geojson) ? geojson.toString("utf8") : geojson;
-    return (typeof str === "string" ? JSON.parse(str) : str) as DigitrafficFeatureCollection;
+    const text = typeof geojson === "string" || Buffer.isBuffer(geojson);
+    return (text ? jsonOf(geojson, "the message list") : geojson) as DigitrafficFeatureCollection;
   } catch (err) {
     coreLog.warn("[digitraffic] failed to parse JSON input:", err);
     return null;
@@ -825,8 +829,20 @@ function buildDigitrafficEvent(
 
 interface DigitrafficRecordResult {
   record?: RoadSnapshotRecord;
-  error?: { code: string; id: string | null; sourcePath: string };
-  skippedNoGeometry?: true;
+  error?: RoadSnapshotError;
+}
+
+/** The version a feature states, as far as it can be read. */
+function versionOf(
+  props: DigitrafficProperties,
+): Pick<RoadSnapshotRecord, "version" | "versionTime"> {
+  const version = props["version"];
+  const versionTime = coerceString(props.versionTime);
+  return {
+    version:
+      typeof version === "number" && Number.isSafeInteger(version) && version >= 0 ? version : null,
+    versionTime: parseRestrictionInstant(versionTime) === null ? null : versionTime,
+  };
 }
 
 /**
@@ -852,59 +868,21 @@ function digitrafficSnapshotRecord(
       return { error: { code: "missing_identity", id: null, sourcePath } };
     }
     const id = `${src.id}:${situationId}`;
-    const rawVersion = props["version"];
-    const version =
-      typeof rawVersion === "number" && Number.isSafeInteger(rawVersion) && rawVersion >= 0
-        ? rawVersion
-        : null;
-    if (rawVersion != null && version === null) {
-      return { error: { code: "invalid_version", id, sourcePath: `${sourcePath}.version` } };
-    }
-    const versionTime = coerceString(props.versionTime);
-    if (versionTime !== null && parseRestrictionInstant(versionTime) === null) {
-      return {
-        error: { code: "invalid_version_time", id, sourcePath: `${sourcePath}.versionTime` },
-      };
-    }
-
+    const { version, versionTime } = versionOf(props);
+    const refuse = (code: string, field?: string): DigitrafficRecordResult => ({
+      error: {
+        code,
+        id,
+        sourcePath: field === undefined ? sourcePath : `${sourcePath}.${field}`,
+        version,
+        versionTime,
+      },
+    });
     const ann = firstAnnouncement(props.announcements);
-    if (strictMetadata) {
-      const invalidField = [
-        ["versionTime", props.versionTime],
-        ["dataUpdatedTime", props.dataUpdatedTime],
-        ["releaseTime", props.releaseTime],
-        ["announcements[0].timeAndDuration.startTime", ann?.timeAndDuration?.startTime],
-        ["announcements[0].timeAndDuration.endTime", ann?.timeAndDuration?.endTime],
-      ].find(([, value]) => value != null && parseRestrictionInstant(value) === null);
-      if (invalidField)
-        return {
-          error: { code: "invalid_timestamp", id, sourcePath: `${sourcePath}.${invalidField[0]}` },
-        };
-      const start = parseRestrictionInstant(ann?.timeAndDuration?.startTime);
-      const end = parseRestrictionInstant(ann?.timeAndDuration?.endTime);
-      if (start !== null && end !== null && end < start) {
-        return {
-          error: {
-            code: "invalid_window",
-            id,
-            sourcePath: `${sourcePath}.announcements[0].timeAndDuration`,
-          },
-        };
-      }
-      if (
-        [props.versionTime, props.dataUpdatedTime, props.releaseTime, publicationTime].every(
-          (value) => value == null,
-        )
-      ) {
-        return { error: { code: "missing_update_time", id, sourcePath } };
-      }
-    }
     const terminal = terminalStatusOf(props, ann);
-    const geometry = usableGeometry(feature.geometry);
-
     if (terminal) {
-      // Checked before localization, so an explicitly ended record can still
-      // withdraw its predecessor with no geometry of its own.
+      // Checked before anything else, so an explicitly ended record withdraws its
+      // predecessor with no geometry of its own, whatever else of it cannot be read.
       return {
         record: {
           id,
@@ -915,8 +893,34 @@ function digitrafficSnapshotRecord(
         },
       };
     }
+    if (props["version"] != null && version === null) return refuse("invalid_version", "version");
+    if (coerceString(props.versionTime) !== null && versionTime === null)
+      return refuse("invalid_version_time", "versionTime");
+
+    if (strictMetadata) {
+      const invalidField = [
+        ["versionTime", props.versionTime],
+        ["dataUpdatedTime", props.dataUpdatedTime],
+        ["releaseTime", props.releaseTime],
+        ["announcements[0].timeAndDuration.startTime", ann?.timeAndDuration?.startTime],
+        ["announcements[0].timeAndDuration.endTime", ann?.timeAndDuration?.endTime],
+      ].find(([, value]) => value != null && parseRestrictionInstant(value) === null);
+      if (invalidField) return refuse("invalid_timestamp", String(invalidField[0]));
+      const start = parseRestrictionInstant(ann?.timeAndDuration?.startTime);
+      const end = parseRestrictionInstant(ann?.timeAndDuration?.endTime);
+      if (start !== null && end !== null && end < start)
+        return refuse("invalid_window", "announcements[0].timeAndDuration");
+      if (
+        [props.versionTime, props.dataUpdatedTime, props.releaseTime, publicationTime].every(
+          (value) => value == null,
+        )
+      )
+        return refuse("missing_update_time");
+    }
+    const geometry = usableGeometry(feature.geometry);
 
     if (geometry === undefined) {
+      skipEvent(src.id, "no_geometry", id);
       return {
         record: {
           id,
@@ -925,7 +929,6 @@ function digitrafficSnapshotRecord(
           fingerprint: `unlocatable:${id}`,
           disposition: "unlocatable",
         },
-        skippedNoGeometry: true,
       };
     }
 
@@ -954,6 +957,9 @@ function digitrafficSnapshotRecord(
         code: "malformed_record",
         id: situationId === null ? null : `${src.id}:${situationId}`,
         sourcePath,
+        ...(situationId === null
+          ? {}
+          : versionOf((rawFeature as DigitrafficFeature).properties ?? {})),
       },
     };
   }
@@ -970,16 +976,13 @@ function canonicalTerminalFingerprint(
 
 /**
  * Account for every record of one Digitraffic partition, reporting rather than
- * suppressing errors. The tolerant array-returning `parseDigitraffic` wrapper
- * stays available for sources that do not declare a complete snapshot.
+ * suppressing errors.
  */
-function parseDigitrafficInternal(
+export function parseDigitrafficSnapshot(
   input: unknown,
   src: SourceDescriptor,
-  opts: { fetchedAt?: string } = {},
-  strictMetadata = true,
+  { fetchedAt = new Date().toISOString(), strict = true }: ReadOptions = {},
 ): RoadSnapshotReport {
-  const fetchedAt = opts.fetchedAt ?? new Date().toISOString();
   const payload = readFeatureCollection(input as string | Buffer | object);
   if (payload === null || typeof payload !== "object") {
     return {
@@ -997,17 +1000,17 @@ function parseDigitrafficInternal(
     };
   }
 
+  if (Buffer.isBuffer(input)) accountFor(input);
   const publicationTime = toRestrictionInstant(payload["dataUpdatedTime"]);
-  if (strictMetadata && payload["dataUpdatedTime"] != null && publicationTime === null) {
+  if (strict && payload["dataUpdatedTime"] != null && publicationTime === null) {
     return {
       inputCount: features.length,
       records: [],
-      errors: [{ code: "invalid_timestamp", id: null, sourcePath: "$.dataUpdatedTime" }],
+      errors: [{ code: "invalid_publication_time", id: null, sourcePath: "$.dataUpdatedTime" }],
     };
   }
   const records: RoadSnapshotRecord[] = [];
   const errors: RoadSnapshotReport["errors"] = [];
-  let skippedNoGeometry = 0;
   features.forEach((feature, index) => {
     const outcome = digitrafficSnapshotRecord(
       feature,
@@ -1015,29 +1018,18 @@ function parseDigitrafficInternal(
       src,
       fetchedAt,
       publicationTime,
-      strictMetadata,
+      strict,
     );
     if (outcome.error) errors.push(outcome.error);
     if (outcome.record) records.push(outcome.record);
-    if (outcome.skippedNoGeometry) skippedNoGeometry++;
   });
-  if (skippedNoGeometry > 0) recordSkipped(src.id, "no_geometry", skippedNoGeometry);
   return { inputCount: features.length, records, errors };
-}
-
-/** Strict companion entry point for complete-snapshot acceptance. */
-export function parseDigitrafficSnapshot(
-  input: unknown,
-  src: SourceDescriptor,
-  opts: { fetchedAt?: string } = {},
-): RoadSnapshotReport {
-  return parseDigitrafficInternal(input, src, opts);
 }
 
 /**
  * Parse a Digitraffic (Fintraffic) traffic-message Simple GeoJSON feed and
- * return an array of RoadEvent observations. Invalid input yields an empty
- * array; per-feature problems are logged, and the features left out for them
+ * return an array of RoadEvent observations. Throws on a body without its
+ * features; per-feature problems are logged, and the features left out for them
  * are counted as malformed.
  *
  * Records are reconciled by their own `situationId`, not by proximity: two
@@ -1048,32 +1040,6 @@ export function parseDigitraffic(
   geojson: string | Buffer | object,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  const report = parseDigitrafficInternal(geojson, src, {}, false);
-  // A feature without a usable identity or version is left out here; the
-  // reporting entry point refuses the whole snapshot for it instead.
-  recordSkipped(src.id, "malformed", report.inputCount - report.records.length);
-  if (report.errors.length > 0) {
-    for (const error of report.errors) {
-      coreLog.warn(`[digitraffic] ${src.id}: ${error.code} at ${error.sourcePath}`);
-    }
-  }
-  const tolerant: RoadSnapshotReport = {
-    inputCount: report.records.length,
-    records: report.records,
-    errors: [],
-  };
-  try {
-    return reconcileRoadSnapshots([tolerant]).observations as RoadEvent[];
-  } catch (err) {
-    // The tolerant entry point never fails a whole feed on a version conflict;
-    // the reporting entry point is where such a snapshot is rejected.
-    coreLog.warn(`[digitraffic] ${src.id}: reconciliation fell back to last-wins:`, err);
-    const byId = new Map<string, RoadEvent>();
-    for (const record of report.records) {
-      if (record.disposition === "accepted" && record.event) {
-        byId.set(record.id, record.event as RoadEvent);
-      }
-    }
-    return [...byId.values()];
-  }
+  const report = parseDigitrafficSnapshot(geojson, src, { strict: false });
+  return readSnapshots(src.id, [report], { strict: false }).events as RoadEvent[];
 }

@@ -1,19 +1,11 @@
-import {
-  emptyParseOutput,
-  type FeedPayloads,
-  type ParseContext,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework";
+import { CLOCK_LEAD_MS, jsonOf, type RecordDraft } from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
-import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
+import { GEONET_COVERAGE_MS, GEONET_EVENT } from "../geonet/operations.js";
 import { freshness, isRecord, pointLocation, provenance, situationId } from "../records.js";
 
-export const GEONET_ID = /^(?:\d{5,7}|\d{4}p\d{6})$/;
-export const GEONET_ACCEPT = "application/vnd.geo+json;version=2";
-export const GEONET_COVERAGE_MS = 72 * 3600_000;
+export const GEONET_ID = new RegExp(`^(?:${GEONET_EVENT})$`);
 type Rec = Record<string, unknown>;
 const obj = (v: unknown): Rec => (isRecord(v) ? v : {});
 const list = (v: unknown): unknown[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -52,6 +44,9 @@ const clock = (v: unknown): string | undefined => {
 const ticks = (t: string): bigint =>
   BigInt(Date.parse(t.slice(0, 19) + "Z")) * 1_000_000n +
   BigInt((t.split(".")[1]?.slice(0, -1) ?? "").padEnd(9, "0"));
+/** Whether a clock lies further ahead of `at` than a publisher's may. */
+const isAhead = (t: string, at: string): boolean =>
+  ticks(t) > ticks(at) + BigInt(CLOCK_LEAD_MS) * 1_000_000n;
 const creation = (v: unknown): { created?: string; modified?: string } => {
   if (v === undefined) return {};
   if (!isRecord(v)) throw new Error("Invalid GeoNet creationInfo");
@@ -113,7 +108,8 @@ function normalizeXml(v: unknown, inherited: Record<string, string> = {}): unkno
 
 export interface GeonetSolution {
   id: string;
-  type: string;
+  /** Absent while the service has not classified the event yet, as in its first minutes. */
+  type?: string;
   time: string;
   point: [number, number];
   depth?: number;
@@ -165,15 +161,11 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
     const lon = xmlNum(obj(o["longitude"])["value"]);
     const lat = xmlNum(obj(o["latitude"])["value"]);
     const type = str(e["type"]);
-    if (
-      !time ||
-      lon === undefined ||
-      lat === undefined ||
-      Math.abs(lon) > 180 ||
-      Math.abs(lat) > 90 ||
-      !type
-    )
-      throw new Error("Malformed GeoNet origin");
+    const malformed = (what: string) => new Error(`Malformed GeoNet origin of ${id} (${what})`);
+    if (!time) throw malformed("time");
+    if (lon === undefined || Math.abs(lon) > 180) throw malformed("longitude");
+    if (lat === undefined || Math.abs(lat) > 90) throw malformed("latitude");
+    if (e["type"] !== undefined && !type) throw malformed("type");
     const m = magnitudes[0];
     const value = xmlNum(obj(m?.["mag"])["value"]);
     const scale = str(m?.["type"]);
@@ -199,6 +191,7 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
     )
       throw new Error("Unknown GeoNet evaluation status");
     if (
+      type !== undefined &&
       ![
         "not existing",
         "not reported",
@@ -256,13 +249,55 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
         origin: creation(o["creationInfo"]),
         magnitude: creation(m?.["creationInfo"]),
       },
-      type,
+      ...(type === undefined ? {} : { type }),
       time,
       point: [lon, lat],
       ...(depth === undefined ? {} : { depth }),
       ...(value === undefined || scale === undefined ? {} : { magnitude: { value, scale } }),
       ...(o["evaluationMode"] === "manual" ? { reviewed: true } : {}),
     };
+  });
+}
+
+/** One event as the catalogue's list has it, rounded: to the second and a tenth of a magnitude. */
+export interface GeonetLine {
+  id: string;
+  /** The line as it came. */
+  text: string;
+  time?: string;
+  magnitude?: number;
+  type?: string;
+}
+
+/**
+ * The events of the catalogue's list, each cell found by the header; undefined
+ * for a list without one that names the ids. What a line lacks is left out, and
+ * a line without an id is no event.
+ */
+export function geonetLines(body: Buffer): GeonetLine[] | undefined {
+  const [header = "", ...rows] = body.toString("utf8").split(/\r?\n/);
+  const columns = header
+    .replace(/^\uFEFF?#?/, "")
+    .split("|")
+    .map((name) => name.trim());
+  if (!columns.includes("EventID")) return undefined;
+  return rows.flatMap((text) => {
+    const cells = text.split("|");
+    const cell = (name: string) => str(cells[columns.indexOf(name)]);
+    const id = cell("EventID");
+    if (id === undefined || !GEONET_ID.test(id)) return [];
+    const time = geonetInstant(`${cell("Time")?.replace(/Z$/, "")}Z`);
+    const magnitude = Number(cell("Magnitude") ?? Number.NaN);
+    const type = cell("EventType");
+    return [
+      {
+        id,
+        text,
+        ...(time ? { time } : {}),
+        ...(Number.isFinite(magnitude) ? { magnitude } : {}),
+        ...(type ? { type } : {}),
+      },
+    ];
   });
 }
 
@@ -288,7 +323,7 @@ function validateFeature(raw: Rec): void {
     throw new Error("Invalid GeoNet geometry");
 }
 export function geonetFeatures(body: Buffer): Rec[] {
-  const root = obj(JSON.parse(body.toString("utf8")));
+  const root = obj(jsonOf(body, "the GeoNet answer"));
   if (root["type"] !== "FeatureCollection" || !Array.isArray(root["features"]))
     throw new Error("Invalid GeoNet collection");
   return root["features"].map((raw) => {
@@ -297,26 +332,105 @@ export function geonetFeatures(body: Buffer): Rec[] {
     return raw;
   });
 }
-const featureKey = (f: Rec): string => {
-  const p = obj(f["properties"]);
-  return JSON.stringify([
-    pointGeometry(f["geometry"])?.coordinates ?? null,
-    ...["publicID", "time", "depth", "magnitude", "mmi", "locality", "quality"].map(
-      (k) => p[k] ?? null,
-    ),
-  ]);
-};
+/** The readable events of GeoNet's recent list. One of its entries alone costs it no other. */
+export function geonetRecent(body: Buffer): Rec[] {
+  const root = obj(jsonOf(body, "the GeoNet answer"));
+  const rows = root["type"] === "FeatureCollection" ? root["features"] : undefined;
+  if (!Array.isArray(rows)) throw new Error("Invalid GeoNet collection");
+  const readable = rows.filter((raw): raw is Rec => {
+    try {
+      validateFeature(obj(raw));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (readable.length * 2 < rows.length)
+    throw new Error(
+      `GeoNet: ${rows.length - readable.length} of ${rows.length} recent events cannot be read`,
+    );
+  return readable;
+}
+// Compare parsed instants at source precision. Detail and history can spell
+// the same instant with a different number of trailing fractional zeroes.
+function featureDifferences(a: Rec, b: Rec): string[] {
+  const x = obj(a["properties"]);
+  const y = obj(b["properties"]);
+  const fields = ["publicID", "depth", "magnitude", "mmi", "locality", "quality"].filter(
+    (k) => (x[k] ?? null) !== (y[k] ?? null),
+  );
+  if (ticks(String(x["time"])) !== ticks(String(y["time"]))) fields.push("time");
+  const point = (f: Rec) => JSON.stringify(pointGeometry(f["geometry"])?.coordinates ?? null);
+  if (point(a) !== point(b)) fields.push("geometry");
+  return fields;
+}
+/** Whether two reports of an event say the same of it, whenever each was made. */
+export const geonetSameReport = (a: Rec, b: Rec): boolean => featureDifferences(a, b).length === 0;
 const millisecondBucket = (t: string) => /\.\d{3}Z$/.test(t);
+const MAGNITUDE_TOLERANCE = 1e-6;
+
+/** Multiple magnitude estimates can share the API's millisecond. The undated
+ * detail must name one of those rows in full. Planning can then ask for the
+ * exact event, whose preferred magnitude must distinguish that row on decode.
+ * Never use this to replace an already accepted value under the same clock. */
+function resolveMagnitudes(
+  detail: Rec,
+  tied: Rec[],
+  prior: Rec | undefined,
+  exact: GeonetSolution | "pending" | undefined,
+): Rec | undefined {
+  const p = obj(detail["properties"]);
+  const value = num(p["magnitude"]);
+  if (p["modificationTime"] !== undefined || p["quality"] === "deleted" || value === undefined)
+    return undefined;
+  const selected = tied.find((f) => f !== prior && featureDifferences(f, detail).length === 0);
+  if (!selected) return undefined;
+  const preferred = exact === "pending" ? undefined : exact?.magnitude?.value;
+  if (exact !== "pending") {
+    const update = String(obj(selected["properties"])["modificationTime"]);
+    const stamp = exact && solutionUpdate(exact);
+    if (
+      preferred === undefined ||
+      exact?.id !== p["publicID"] ||
+      !stamp ||
+      !apiClockMatches(update, stamp) ||
+      Math.abs(preferred - value) > MAGNITUDE_TOLERANCE
+    )
+      return undefined;
+  }
+  for (const f of tied) {
+    const row = obj(f["properties"]);
+    if (!millisecondBucket(String(row["modificationTime"]))) return undefined;
+    const diff = featureDifferences(f, detail);
+    if (!diff.length) continue;
+    const alternate = num(row["magnitude"]);
+    if (
+      f === prior ||
+      alternate === undefined ||
+      !diff.includes("magnitude") ||
+      diff.some((k) => k !== "magnitude" && k !== "mmi") ||
+      (preferred !== undefined && Math.abs(preferred - alternate) <= MAGNITUDE_TOLERANCE)
+    )
+      return undefined;
+  }
+  return selected;
+}
 
 /** Undated current detail must match the newest history solution before inheriting its clock. */
-export function geonetRevision(detail: Rec, history: readonly Rec[], fetchedAt: string): Rec {
-  for (const f of [detail, ...history]) {
+export function geonetRevision(
+  detail: Rec,
+  history: readonly Rec[],
+  fetchedAt: string,
+  { prior, exact }: { prior?: Rec; exact?: GeonetSolution | "pending" } = {},
+): Rec {
+  const revisions = prior ? [...history, prior] : history;
+  const id = obj(detail["properties"])["publicID"];
+  for (const f of [detail, ...revisions]) {
     validateFeature(f);
     const t = clock(obj(f["properties"])["modificationTime"]);
-    if (t && ticks(t) > ticks(fetchedAt)) throw new Error("Future GeoNet revision");
+    if (t && isAhead(t, fetchedAt)) throw new Error(`Future GeoNet revision of ${id} (${t})`);
   }
-  const id = obj(detail["properties"])["publicID"];
-  const applicable = history.filter((f) => obj(f["properties"])["publicID"] === id);
+  const applicable = revisions.filter((f) => obj(f["properties"])["publicID"] === id);
   const dated = [detail, ...applicable].filter(
     (f) => obj(f["properties"])["modificationTime"] !== undefined,
   );
@@ -328,31 +442,33 @@ export function geonetRevision(detail: Rec, history: readonly Rec[], fetchedAt: 
     // Exact evidence outranks a truncated millisecond, then keep the finest spelling.
     return Number(millisecondBucket(x)) - Number(millisecondBucket(y)) || y.length - x.length;
   });
-  const newest = dated[0];
+  let newest = dated[0];
   if (!newest) {
-    if (applicable.some((f) => featureKey(f) !== featureKey(detail)))
+    if (applicable.some((f) => featureDifferences(f, detail).length > 0))
       throw new Error("Incomparable GeoNet history");
     return detail;
   }
-  const t = obj(newest["properties"])["modificationTime"];
-  if (
-    dated.some(
-      (f) =>
-        ticks(String(obj(f["properties"])["modificationTime"])) === ticks(String(t)) &&
-        featureKey(f) !== featureKey(newest),
-    )
-  )
-    throw new Error("Conflicting GeoNet history clock");
+  const t = ticks(String(obj(newest["properties"])["modificationTime"]));
+  const sameClock = (f: Rec) => ticks(String(obj(f["properties"])["modificationTime"])) === t;
+  for (const f of dated) {
+    if (!sameClock(f)) break;
+    const differences = featureDifferences(f, newest);
+    if (differences.length === 0) continue;
+    const selected = resolveMagnitudes(detail, dated.filter(sameClock), prior, exact);
+    if (!selected) throw new Error(`Conflicting GeoNet history clock (${differences.join(", ")})`);
+    newest = selected;
+    break;
+  }
   if (
     obj(detail["properties"])["modificationTime"] === undefined &&
-    featureKey(detail) !== featureKey(newest)
+    featureDifferences(detail, newest).length > 0
   )
     throw new Error("Current GeoNet detail/history conflict");
   if (
     applicable.some(
       (f) =>
         obj(f["properties"])["modificationTime"] === undefined &&
-        featureKey(f) !== featureKey(newest),
+        featureDifferences(f, newest).length > 0,
     )
   )
     throw new Error("Incomparable GeoNet history");
@@ -438,7 +554,7 @@ export function geonetAddSolution(
 ): GeonetSolution {
   for (const c of Object.values(solution.clocks))
     for (const t of [c.created, c.modified])
-      if (t && ticks(t) > ticks(at)) throw new Error("Future GeoNet XML clock");
+      if (t && isAhead(t, at)) throw new Error(`Future GeoNet XML clock of ${solution.id} (${t})`);
   const prior = candidates.get(solution.id) ?? [];
   // Check every pair, including older conflicting ties, independently of arrival order.
   for (const other of prior) geonetSelect(other, solution);
@@ -449,7 +565,7 @@ export function geonetAddSolution(
 }
 
 export function geonetDraft(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   feature: Rec,
   solution: GeonetSolution | undefined,
   fetchedAt: string,
@@ -460,11 +576,10 @@ export function geonetDraft(
   const quality = String(p["quality"]);
   if (solution && solution.id !== id) throw new Error("GeoNet enrichment identity mismatch");
   if (solution) {
-    for (const c of Object.values(solution.clocks))
-      for (const t of [c.created, c.modified])
-        if (t && ticks(t) > ticks(fetchedAt)) throw new Error("Future GeoNet XML clock");
     const update = clock(p["modificationTime"]),
       event = solutionUpdate(solution);
+    // The catalogue may drop what was deleted, and then its last solution stays the older.
+    if (quality === "deleted" && update && event && ticks(update) > ticks(event)) return null;
     // API clocks truncate XML submilliseconds; origin/coordinates are rounded on the API.
     if (
       (update &&
@@ -488,7 +603,7 @@ export function geonetDraft(
         Math.abs(depth * 1000 - solution.depth) > 0.001) ||
       (magnitude !== undefined &&
         solution.magnitude &&
-        Math.abs(magnitude - solution.magnitude.value) > 1e-6)
+        Math.abs(magnitude - solution.magnitude.value) > MAGNITUDE_TOLERANCE)
     )
       throw new Error("GeoNet API/XML measurement conflict");
   }
@@ -533,39 +648,4 @@ export function geonetDraft(
       ...(mmi !== undefined && mmi >= 0 && mmi <= 12 ? { geonetLocalityMmi: mmi } : {}),
     },
   };
-}
-
-/** Pure parser for acquired detail/history/QuakeML. The capped discovery list alone is never a snapshot. */
-export function parseGeonet(
-  feed: HazardsCatalogFeed,
-  payloads: FeedPayloads,
-  ctx: ParseContext,
-): ParseOutput {
-  if (!payloads["detail"])
-    throw new Error("GeoNet requires reconciled acquisition, not recent-list publication");
-  const solutions = new Map<string, GeonetSolution>();
-  const candidates = new Map<string, GeonetSolution[]>();
-  for (const s of (payloads["solutions"] ?? []).flatMap(geonetSolutions))
-    solutions.set(s.id, geonetAddSolution(candidates, s, ctx.fetchedAt));
-  // Internal durable preferred metadata accompanies original XML; it is never a rebuilt XML response.
-  for (const buffer of payloads["selected"] ?? []) {
-    const s = JSON.parse(buffer.toString("utf8")) as GeonetSolution;
-    solutions.set(s.id, geonetAddSolution(candidates, s, ctx.fetchedAt));
-  }
-  const history = (payloads["history"] ?? []).flatMap(geonetFeatures);
-  const out = emptyParseOutput();
-  const details = (payloads["detail"] ?? []).flatMap(geonetFeatures);
-  for (const feature of details) {
-    const f = geonetRevision(feature, history, ctx.fetchedAt);
-    const id = String(obj(f["properties"])["publicID"]);
-    const draft = geonetDraft(feed, f, solutions.get(id), ctx.fetchedAt);
-    if (draft) out.situations.push(draft);
-  }
-  accountSituations(out, {
-    inputCount: details.length,
-    duplicates: 0,
-    rejected: 0,
-    terminal: details.length - out.situations.length,
-  });
-  return out;
 }

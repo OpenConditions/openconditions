@@ -50,6 +50,19 @@ describe("the peers a registry sync found", () => {
     expect(book.find("b.example.org")?.pinnedKeys).toEqual([b]);
     expect(book.find("c.example.org")).toBeUndefined();
   });
+
+  it("lose a key that two of them claim", async () => {
+    const [a, shared] = await Promise.all(
+      [1, 2].map(async () => (await generateInstanceKey(NOW)).keyId),
+    );
+    const book = new PeerBook([]);
+    book.discover(
+      [peer("a.example.org", [a!, shared!]), peer("b.example.org", [shared!])],
+      "me.example.org",
+    );
+    expect(book.find("a.example.org")?.pinnedKeys).toEqual([a]);
+    expect(book.find("b.example.org")).toBeUndefined();
+  });
 });
 
 describe("the registry settings", () => {

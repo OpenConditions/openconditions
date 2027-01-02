@@ -1,17 +1,19 @@
-import { readDelimited } from "@openconditions/charging";
 import {
+  boundedJson,
   type CatalogFeed,
   createFetchState,
-  drainSkipped,
+  type DecodedRecords,
+  decodeLayout,
   type FetchFn,
   fetchEndpoint,
-  type ParseContext,
-  type ParseOutput,
   type RecordDraft,
   type SkipCounts,
 } from "@openconditions/ingest-framework";
 import { z } from "zod";
-import { formatOf, loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog, slotOf } from "../domains.js";
+import { type Compiled, decode } from "../importers/decode.js";
+import { importers } from "../importers/installed.js";
+import { plainPayloads } from "../pipeline/facts.js";
 
 const IRVE_FEED = "fr-irve-charging";
 /** The aggregators' own state, beside the dynamic consolidation. */
@@ -47,7 +49,7 @@ const pointStatuses = (observations: readonly RecordDraft[]) =>
  * line per kind of breach, with its count and an example.
  */
 export function breaches(
-  output: Pick<ParseOutput, "features" | "observations" | "offers">,
+  output: Pick<DecodedRecords, "features" | "observations" | "offers">,
 ): string[] {
   const found = new Map<string, { count: number; example: string }>();
   const breach = (what: string, example: string) => {
@@ -169,15 +171,15 @@ interface AggregatorCounts {
 function filesByAggregator(bodies: readonly Buffer[]): Map<string, string[]> {
   const files = new Map<string, string[]>();
   for (const body of bodies) {
-    const [header = ""] = new TextDecoder().decode(body.subarray(0, 4096)).split(/\r?\n/, 1);
-    // The names may be quoted; none holds a comma.
-    const columns = header.split(",").map((name) => name.trim().replace(/^"(.*)"$/, "$1"));
-    readDelimited(body, { delimiter: ",", columns }, (row) => {
-      const name = row["origin"] || "unnamed";
+    for (const { fields } of decodeLayout("csv", body, {})) {
+      const columns = Object.keys(fields);
+      const name = String(fields["origin"] || "unnamed");
       const lines = files.get(name) ?? [columns.join(",")];
       files.set(name, lines);
-      lines.push(columns.map((c) => `"${(row[c] ?? "").replaceAll('"', '""')}"`).join(","));
-    });
+      lines.push(
+        columns.map((c) => `"${String(fields[c] ?? "").replaceAll('"', '""')}"`).join(","),
+      );
+    }
   }
   return files;
 }
@@ -187,15 +189,14 @@ function filesByAggregator(bodies: readonly Buffer[]): Map<string, string[]> {
  * the charge points it publishes as unknown because two of them differ: those
  * whose newest status is known, yet not the one published.
  */
-function aggregatorsOf(
+async function aggregatorsOf(
   feed: CatalogFeed,
   bodies: readonly Buffer[],
-  ctx: ParseContext,
-  output: ParseOutput,
-): { aggregators: Record<string, AggregatorCounts>; contradicted: number } {
-  const { parseStatus } = formatOf(feed);
-  const { statusIndex } = output;
-  if (parseStatus === undefined || statusIndex === undefined) throw Error("no status index");
+  facts: { fetchedAt: string; cadenceSec: number },
+  output: DecodedRecords,
+  statusIndex: Compiled | undefined,
+): Promise<{ aggregators: Record<string, AggregatorCounts>; contradicted: number }> {
+  if (statusIndex === undefined) throw Error("no status index");
   const unknown = new Map(
     pointStatuses(output.observations).flatMap(({ key, value, at }) =>
       value === "unknown" ? [[key, at] as const] : [],
@@ -205,7 +206,13 @@ function aggregatorsOf(
   const aggregators: [string, AggregatorCounts][] = [];
   for (const [name, lines] of filesByAggregator(bodies)) {
     const file = Buffer.from(lines.join("\n"));
-    const alone = parseStatus(feed, { status: [file] }, ctx, statusIndex);
+    const { output: alone } = await decode(importers(), {
+      feed,
+      mode: "status",
+      facts,
+      payloads: plainPayloads({ status: [file] }),
+      statusIndex,
+    });
     let newest = Number.NEGATIVE_INFINITY;
     for (const { key, value, at } of pointStatuses(alone.observations)) {
       newest = Math.max(newest, Date.parse(at));
@@ -215,7 +222,7 @@ function aggregatorsOf(
       name,
       {
         rows: lines.length - 1,
-        unplaced: alone.rejected,
+        unplaced: alone.rejected ?? 0,
         ...(Number.isFinite(newest) ? { newestAt: new Date(newest).toISOString() } : {}),
       },
     ]);
@@ -239,6 +246,14 @@ export interface IrveReport {
   problems: string[];
 }
 
+/** The feed the check is of, as the catalogue has it. */
+export function irveFeed(): CatalogFeed {
+  const catalog = loadCheckoutCatalog();
+  const feed = [...catalog.feeds, ...catalog.disabled].find((f) => f.id === IRVE_FEED);
+  if (feed === undefined) throw Error(`${IRVE_FEED} is not in the catalogue`);
+  return feed;
+}
+
 /**
  * Downloads the French feed's files and its aggregators' health, parses the
  * files as the service does, checks the result and compares its counts with
@@ -248,27 +263,39 @@ export async function qualifyIrve(
   fetchFn: FetchFn,
   baseline?: Pick<IrveReport, "counts">,
 ): Promise<IrveReport> {
-  const catalog = await loadIngestCatalog({});
-  const feed = [...catalog.feeds, ...catalog.disabled].find((f) => f.id === IRVE_FEED);
-  if (feed === undefined) throw Error(`${IRVE_FEED} is not in the catalogue`);
+  const feed = irveFeed();
   const answer = await fetchFn(HEALTH_URL);
-  if (!answer.ok) throw Error(`aggregator health answered ${answer.status}`);
-  const health = healthOf(await answer.json());
+  if (!answer.ok) {
+    void answer.body?.cancel().catch(() => {});
+    throw Error(`aggregator health answered ${answer.status}`);
+  }
+  const health = healthOf(await boundedJson(answer));
   const state = createFetchState();
   const payloads: Record<string, readonly Buffer[]> = {};
   for (const role of Object.keys(feed.endpoints)) {
-    const file = await fetchEndpoint(feed, role, fetchFn, { state, env: {} });
+    const file = await fetchEndpoint(feed, role, fetchFn, {
+      state,
+      slot: slotOf(feed),
+    });
     if (file.status !== "fetched") throw Error(`${role} was not downloaded: ${file.status}`);
     payloads[role] = file.buffers;
   }
   const at = new Date().toISOString();
-  const ctx = { fetchedAt: at, cadenceSec: feed.cadenceSec, reference: {} };
-  drainSkipped(feed.id);
-  const output = formatOf(feed).parse(feed, payloads, ctx);
-  const skipped = drainSkipped(feed.id);
-  const { aggregators, contradicted } = aggregatorsOf(feed, payloads["status"] ?? [], ctx, output);
-  // The aggregators' rows were read twice, and are counted once.
-  drainSkipped(feed.id);
+  const facts = { fetchedAt: at, cadenceSec: feed.cadenceSec };
+  const { output, skipped, statusIndex } = await decode(importers(), {
+    feed,
+    mode: "full",
+    facts,
+    payloads: plainPayloads(payloads),
+  });
+  // The aggregators' rows are read a second time, and what that skips is not counted again.
+  const { aggregators, contradicted } = await aggregatorsOf(
+    feed,
+    payloads["status"] ?? [],
+    facts,
+    output,
+    statusIndex,
+  );
   const byStatus: Record<string, number> = {};
   const statuses = pointStatuses(output.observations);
   for (const { value } of statuses) byStatus[value] = (byStatus[value] ?? 0) + 1;

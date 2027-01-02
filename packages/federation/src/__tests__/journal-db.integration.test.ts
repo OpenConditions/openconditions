@@ -4,6 +4,8 @@
  * callers start one, and how long the fence holds back committed entries
  * while another session's write transaction is open.
  */
+import { sealInstanceId } from "@openconditions/core/server";
+import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -18,7 +20,7 @@ import {
   journalSize,
   situationId,
   startDatabase,
-  subscribe,
+  writeCtx,
   writeOwn,
 } from "./record-fixtures.integration.js";
 
@@ -51,15 +53,9 @@ async function identity(): Promise<{
   return row!;
 }
 
-async function subscriptions() {
-  return sql<{ id: string; cursor: string; revision: number }[]>`
-    SELECT id, cursor, revision FROM conditions.federation_subscription ORDER BY id`;
-}
-
-/** One journal entry and a push cursor past it, so a new epoch has something to undo. */
+/** One journal entry, so a new epoch has something to undo. */
 async function journalSomething(local: string): Promise<void> {
   await writeOwn(sql, incidentDraft(local));
-  await sql`UPDATE conditions.federation_subscription SET cursor = '5.1'`;
 }
 
 /** Burns a transaction id, as any write elsewhere does. */
@@ -78,9 +74,8 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.federation_outbox CASCADE`;
-  await sql`DELETE FROM conditions.federation_subscription`;
-  await subscribe(sql, "all");
+  await sql`TRUNCATE conditions.situation, conditions.federation_outbox,
+    conditions.source_publication CASCADE`;
   // Each test starts from a settled journal of its own.
   await ensureJournalEpoch(sql, { now: NOW });
 });
@@ -91,7 +86,7 @@ describe("ensureJournalEpoch", () => {
     expect(BigInt(migrated!.seen_xid)).toBeGreaterThan(0n);
   });
 
-  it("keeps the epoch, the journal and the push cursors, and notes how far the ids got", async () => {
+  it("keeps the epoch and the journal, and notes how far the ids got", async () => {
     await journalSomething("keep");
     const before = await journal();
     await burnXid();
@@ -102,13 +97,11 @@ describe("ensureJournalEpoch", () => {
     const after = await journal();
     expect(BigInt(after!.seen_xid)).toBeGreaterThan(BigInt(before!.seen_xid));
     expect(await journalSize(sql)).toBe(1);
-    expect((await subscriptions())[0]!.cursor).toBe("5.1");
   });
 
   it("starts a new epoch when the stored transaction id is ahead of the database", async () => {
     await journalSomething("ids-back");
     const before = await journal();
-    const [held] = await subscriptions();
     await sql`UPDATE conditions.federation_journal SET seen_xid = '900000000000'::xid8`;
     const lines: string[] = [];
     const started = await ensureJournalEpoch(sql, { now: NOW, log: (line) => lines.push(line) });
@@ -116,9 +109,6 @@ describe("ensureJournalEpoch", () => {
     expect(started.epoch).not.toBe(before!.epoch);
     expect(lines).toEqual([`journal epoch ${started.epoch} started: transaction-ids-went-back`]);
     expect(await journalSize(sql)).toBe(0);
-    expect(await subscriptions()).toEqual([
-      { id: "all", cursor: "0.0", revision: held!.revision + 1 },
-    ]);
     const after = await journal();
     expect(after!.epoch).toBe(started.epoch);
     expect(BigInt(after!.seen_xid)).toBeLessThan(900000000000n);
@@ -128,113 +118,70 @@ describe("ensureJournalEpoch", () => {
     await journalSomething("entry-ahead");
     await sql`
       INSERT INTO conditions.federation_outbox
-        (operation, record_class, record_id, kind, domain, snapshot, txid)
-      VALUES ('liveness', 'observation', 'some-source', 'liveness', 'roads',
-              ${sql.json({ sourceId: "some-source", polledAt: NOW })}, '900000000000'::xid8)`;
+        (source_id, version, ordinal, position, operation, record_class, record_id, kind, domain,
+         revision, before, after, snapshot, txid)
+      VALUES ('some-source', 1, 1, 1, 'update', 'situation', ${situationId("ahead")}, 'incident',
+              'roads', 1, '{}', '{}', ${sql.json({ id: situationId("ahead") })}, '900000000000'::xid8)`;
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
     expect(await journalSize(sql)).toBe(0);
-    expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
-  it("carries a deletion committed while a requested reset waits for the writer", async () => {
+  it("starts each source's own epoch anew, its versions going on and its events forgotten", async () => {
+    await writeOwn(sql, incidentDraft("a"));
+    await writeOwn(sql, incidentDraft("b"));
+    const read = async () =>
+      (
+        await sql`SELECT epoch::text AS epoch, version::int AS version, event_floor::int AS event_floor
+        FROM conditions.source_publication WHERE source_id = 'nl-ndw-events'`
+      )[0] as {
+        epoch: string;
+        version: number;
+        event_floor: number;
+      };
+    const before = await read();
+    await ensureJournalEpoch(sql, { now: NOW });
+    expect(await read()).toEqual(before);
+    await sql`DELETE FROM conditions.federation_journal`;
+    await ensureJournalEpoch(sql, { now: NOW });
+    const after = await read();
+    expect(after.epoch).not.toBe(before.epoch);
+    expect(after).toMatchObject({ version: before.version, event_floor: before.version });
+  });
+
+  it("waits for a writer and carries nothing over of what it wrote, ends and erasures included", async () => {
+    await writeOwn(sql, incidentDraft("pending"));
+    await writeOwn(sql, incidentDraft("ended"));
     await sql`DELETE FROM conditions.federation_journal`;
     let reset: ReturnType<typeof ensureJournalEpoch> | undefined;
-    await sql.begin(async (tx) => {
-      await tx`
-        INSERT INTO conditions.federation_outbox
-          (operation, record_class, record_id, kind, domain, tombstone_reason, revision)
-        VALUES ('delete', 'situation', ${situationId("pending")}, 'incident', 'roads', 'rights_revoked', 4)`;
+    await publishSources(sql, ["nl-ndw-events"], async (publication) => {
+      for (const [local, reason] of [
+        ["ended", "withdrawn"],
+        ["pending", "rights_revoked"],
+      ] as const) {
+        await tombstoneRecords(
+          publication,
+          "nl-ndw-events",
+          "situation",
+          [situationId(local)],
+          reason,
+          writeCtx(),
+        );
+      }
       reset = ensureJournalEpoch(sql, { now: NOW });
       await expect
         .poll(async () => {
-          const [row] = await tx`
-          SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'conditions.federation_outbox'::regclass
-            AND mode = 'AccessExclusiveLock' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
+          const [row] = await publication.tx`
+          SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'conditions.source_publication'::regclass
+            AND mode = 'ExclusiveLock' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
           return row?.waiting;
         })
         .toBe(true);
     });
     expect(await reset).toMatchObject({ started: true, reason: "requested" });
-    expect(await sql`SELECT record_id FROM conditions.federation_outbox`).toEqual([
-      { record_id: situationId("pending") },
-    ]);
-  });
-
-  it("carries the delete entries into the new epoch, where a subscriber reading from the start is served them", async () => {
-    await journalSomething("carried");
-    const [carried] = await sql<{ seq: string }[]>`
-      INSERT INTO conditions.federation_outbox
-        (operation, record_class, record_id, kind, domain, tombstone_reason, revision,
-         created_at, txid)
-      VALUES ('delete', 'situation', ${situationId("gone")}, 'incident', 'roads',
-              'rights_revoked', 4, '2026-09-30T08:00:00Z', '900000000000'::xid8)
-      RETURNING seq::text AS seq`;
-    const started = await ensureJournalEpoch(sql, { now: NOW });
-    expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
-    const kept = await sql<
-      {
-        seq: string;
-        operation: string;
-        record_id: string;
-        tombstone_reason: string;
-        revision: number;
-        created_at: Date;
-        settled: boolean;
-      }[]
-    >`
-      SELECT seq::text AS seq, operation, record_id, tombstone_reason, revision, created_at,
-             txid < pg_snapshot_xmin(pg_current_snapshot()) AS settled
-        FROM conditions.federation_outbox`;
-    expect(kept).toEqual([
-      {
-        seq: carried!.seq,
-        operation: "delete",
-        record_id: situationId("gone"),
-        tombstone_reason: "rights_revoked",
-        revision: 4,
-        created_at: new Date("2026-09-30T08:00:00Z"),
-        settled: true,
-      },
-    ]);
-    const page = await readOutbox(sql, { after: "0.0", now: NOW });
-    expect(page.epoch).toBe(started.epoch);
-    expect(page.orderedItems).toMatchObject([
-      { operation: "delete", recordId: situationId("gone"), reason: "rights_revoked", revision: 4 },
-    ]);
-  });
-
-  it("carries interleaved deletes in their old composite order and keeps the sequence advancing", async () => {
-    // Writers 10 and 11 took identities in the order A, C, B but the
-    // old journal served A, B, C. Their timestamps are independent.
-    await sql`
-      INSERT INTO conditions.federation_outbox
-        (operation, record_class, record_id, kind, domain, tombstone_reason, revision, created_at, txid)
-      VALUES
-        ('delete', 'situation', ${situationId("a")}, 'incident', 'roads', 'withdrawn', 1, '2026-09-30T08:00:00Z', '10'::xid8),
-        ('delete', 'situation', ${situationId("c")}, 'incident', 'roads', 'withdrawn', 2, '2026-09-30T09:00:00Z', '11'::xid8),
-        ('delete', 'situation', ${situationId("b")}, 'incident', 'roads', 'rights_revoked', 3, '2026-09-30T10:00:00Z', '10'::xid8)`;
-    const before = await readOutbox(sql, { now: NOW });
-    const describeDeletes = (page: typeof before) =>
-      page.orderedItems.map((item) => {
-        if (item.operation !== "delete") throw new Error("expected a delete");
-        return [item.recordId, item.createdAt, item.reason, item.revision];
-      });
-    expect(describeDeletes(before).map(([id]) => id)).toEqual(
-      ["a", "b", "c"].map((id) => situationId(id)),
-    );
-    await sql`DELETE FROM conditions.federation_journal`;
-    const started = await ensureJournalEpoch(sql, { now: NOW });
-    const after = await readOutbox(sql, { now: NOW });
-    expect(after.epoch).toBe(started.epoch);
-    expect(describeDeletes(after)).toEqual(describeDeletes(before));
-    expect(new Set(after.orderedItems.map((item) => item.txid)).size).toBe(1);
-    const maxSeq = Math.max(...before.orderedItems.map((item) => item.seq));
-    await writeOwn(sql, incidentDraft("after-reset"));
-    const next = await readOutbox(sql, { now: NOW, after: after.highWaterMark });
-    expect(next.orderedItems).toMatchObject([
-      { recordId: situationId("after-reset"), seq: maxSeq + 1 },
-    ]);
+    // Whoever read the former history keeps nothing of it, so there is nothing to take back.
+    expect(await sql`SELECT 1 FROM conditions.federation_outbox`).toEqual([]);
+    expect(await sql`SELECT 1 FROM conditions.federation_erasure`).toEqual([]);
   });
 
   it("starts a new epoch when the operator deleted the row", async () => {
@@ -244,7 +191,6 @@ describe("ensureJournalEpoch", () => {
     expect(started).toMatchObject({ started: true, reason: "requested" });
     expect((await journal())?.epoch).toBe(started.epoch);
     expect(await journalSize(sql)).toBe(0);
-    expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
   it("reads the timeline and starts a new epoch when it changed", async () => {
@@ -272,6 +218,21 @@ describe("ensureJournalEpoch", () => {
     });
   });
 
+  it("starts a new epoch once a restore was noted, though the database is the one it was", async () => {
+    await journalSomething("rolled-back");
+    const before = await journal();
+    await sealInstanceId(sql, "rolled-back.example.org");
+    // Rolled back in place, its ids, its timeline and its name are as they were.
+    await sql`SELECT conditions.after_restore('snapshot', now())`;
+    await expect(readJournalLag(sql, NOW)).rejects.toThrow(/has no row/);
+    const started = await ensureJournalEpoch(sql, { now: NOW });
+    expect(started).toMatchObject({ started: true, reason: "requested" });
+    expect(started.epoch).not.toBe(before!.epoch);
+    expect(await journalSize(sql)).toBe(0);
+    await sql`DELETE FROM conditions.instance_recovery`;
+    await sql`DELETE FROM conditions.instance_identity`;
+  });
+
   it("starts a new epoch when the database's OID differs from the stored one", async () => {
     await journalSomething("oid");
     const before = await journal();
@@ -289,7 +250,6 @@ describe("ensureJournalEpoch", () => {
     expect(started.epoch).not.toBe(before!.epoch);
     expect(lines).toEqual([`journal epoch ${started.epoch} started: database-replaced`]);
     expect(await journalSize(sql)).toBe(0);
-    expect((await subscriptions())[0]!.cursor).toBe("0.0");
     expect((await identity()).database_oid).toBe(String(Number(stored.database_oid) + 1));
   });
 

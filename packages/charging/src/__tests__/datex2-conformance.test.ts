@@ -10,9 +10,9 @@ import {
 import { DATEX2_V3 } from "@openconditions/conformance/standards/datex2-v3";
 import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -68,7 +68,7 @@ function statusOf(ns: Namespace, value: string): Buffer {
 }
 
 function parse(main: Buffer, status?: Buffer): ParseOutput {
-  const out = chargingDomain.formats["datex2"]!.parse(
+  const out = chargingReaders["datex2"]!.parse(
     catalogFeed(FEED),
     { main: [main], ...(status === undefined ? {} : { status: [status] }) },
     parseContext(FETCHED),

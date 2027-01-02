@@ -1,4 +1,4 @@
-import type { RecordDraft } from "@openconditions/ingest-framework";
+import type { RecordDraft } from "@openconditions/ingest-framework/importer";
 import { recordLocalId, sourceRecordId } from "@openconditions/model";
 import {
   OCPI_DAYS,
@@ -147,15 +147,20 @@ function restrictionsOf(r: OcpiRestrictions | undefined): Record<string, unknown
  * without a known dimension changes no known dimension's price. An element
  * restricted to a booking (2.3.0 `booking`) or a reservation prices that, as
  * its restriction says. Null when a kept element's restrictions cannot be
- * read: leaving that element out would let a later one of its dimensions, or
- * none, price what it prices.
+ * read, or a known dimension's price is negative, which the offer's readers
+ * take for none: leaving either out would let a later element of its
+ * dimensions, or none, price what it prices.
  */
 function elementsOf(tariff: OcpiTariff): Record<string, unknown>[] | null {
   const elements: Record<string, unknown>[] = [];
   for (const element of tariff.elements) {
-    const components = element.price_components.flatMap((c) => {
+    const known = element.price_components.filter(
+      (c) => own(OCPI_TARIFF_DIMENSIONS, c.type) !== undefined,
+    );
+    if (known.some(({ price }) => !Number.isFinite(price) || price < 0)) return null;
+    const components = known.flatMap((c) => {
       const type = own(OCPI_TARIFF_DIMENSIONS, c.type);
-      if (type === undefined || !Number.isFinite(c.price) || c.price < 0) return [];
+      if (type === undefined) return [];
       const vat = c.vat;
       const step = c.step_size;
       return [
@@ -184,12 +189,38 @@ function elementsOf(tariff: OcpiTariff): Record<string, unknown>[] | null {
 }
 
 /**
- * Whether a tariff holds a priced element whose restrictions cannot be read:
- * no offer can state it without applying that element more widely or not at
- * all, so the tariff is a source record the parse could not use.
+ * Whether a tariff holds a priced element whose restrictions or price cannot
+ * be read: no offer can state it without applying that element more widely or
+ * not at all, so the tariff is a source record the parse could not use.
  */
 export function unreadableTariff(tariff: OcpiTariff): boolean {
   return elementsOf(tariff) === null;
+}
+
+/** A number in a text, with what stands right before and after it. */
+const NUMBER = /(?:([€£$]|\p{L}{2,3}) ?)?(\d+(?:[.,]\d+)?)(?: ?([€£$]|\p{L}{2,3})(?!\p{L}))?/gu;
+const CURRENCY_SIGNS: ReadonlySet<string> = new Set(["€", "£", "$", "kr", "zł"]);
+
+/**
+ * Whether a tariff prices everything at nothing while its text names an
+ * amount ("0.23 EUR + spot"): the price stands in the text alone, and an
+ * offer of the elements would call the charge free.
+ */
+export function pricedInText(tariff: OcpiTariff): boolean {
+  const money = (sign: string | undefined) =>
+    sign !== undefined &&
+    (CURRENCY_SIGNS.has(sign.toLowerCase()) || sign.toUpperCase() === tariff.currency);
+  const prices = tariff.elements.flatMap((e) => e.price_components.map(({ price }) => price));
+  return (
+    prices.length > 0 &&
+    prices.every((price) => price === 0) &&
+    (tariff.tariff_alt_text ?? []).some(({ text }) =>
+      [...(text ?? "").matchAll(NUMBER)].some(
+        ([, before, amount, after]) =>
+          Number(amount?.replace(",", ".")) > 0 && (money(before) || money(after)),
+      ),
+    )
+  );
 }
 
 /** What `tax_included` says of the prices: they include tax, exclude it, or no tax applies. */

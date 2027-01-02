@@ -1,0 +1,601 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "openconditions-importers/1"
+    },
+    "sequence": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "testedHosts": {
+      "minItems": 1,
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 40,
+        "pattern": "^\\d+\\.\\d+\\.\\d+$"
+      }
+    },
+    "protocol": {
+      "type": "number",
+      "const": 1
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "status",
+          "stream",
+          "reference",
+          "plan",
+          "state",
+          "auxiliary"
+        ]
+      }
+    },
+    "model": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "artifacts": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+              },
+              "file": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9.-]*$"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "status",
+                    "stream",
+                    "reference",
+                    "plan",
+                    "state",
+                    "auxiliary"
+                  ]
+                }
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+                    },
+                    "modes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "full",
+                          "status",
+                          "cell",
+                          "stream",
+                          "reference"
+                        ]
+                      }
+                    },
+                    "decoders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "plan": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reads": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "reads"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "modes",
+                    "decoders",
+                    "plan"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "auxiliary": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "digest",
+                    "bytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "target": {
+                "type": "string",
+                "const": "node"
+              }
+            },
+            "required": [
+              "family",
+              "file",
+              "digest",
+              "bytes",
+              "capabilities",
+              "slots",
+              "data",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+              },
+              "file": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9.-]*$"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "status",
+                    "stream",
+                    "reference",
+                    "plan",
+                    "state",
+                    "auxiliary"
+                  ]
+                }
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+                    },
+                    "modes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "full",
+                          "status",
+                          "cell",
+                          "stream",
+                          "reference"
+                        ]
+                      }
+                    },
+                    "decoders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "plan": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reads": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "reads"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "modes",
+                    "decoders",
+                    "plan"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "auxiliary": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "digest",
+                    "bytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "target": {
+                "type": "string",
+                "const": "native"
+              },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "linux-arm64-static",
+                  "linux-x64-static"
+                ]
+              }
+            },
+            "required": [
+              "family",
+              "file",
+              "digest",
+              "bytes",
+              "capabilities",
+              "slots",
+              "data",
+              "target",
+              "platform"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^(?:[a-z0-9][a-z0-9._-]*\\/)*[a-z0-9][a-z0-9._-]*$"
+          },
+          "use": {
+            "type": "string",
+            "enum": [
+              "catalogue",
+              "resolver-snapshot",
+              "notice"
+            ]
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 67108864
+          }
+        },
+        "required": [
+          "path",
+          "use",
+          "digest",
+          "bytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "feedIds": {
+      "maxItems": 50000,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "slots": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/__schema0"
+        }
+      }
+    },
+    "ordinary": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "type": "string",
+            "maxLength": 105,
+            "pattern": "^[a-z][a-z0-9-]{0,39}\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "products": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            }
+          }
+        },
+        "required": [
+          "slot",
+          "products"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "auxiliary": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/__schema0"
+        }
+      }
+    },
+    "retirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "feed",
+              "slot"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "\\S"
+          },
+          "replacement": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "format": "uri"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lockfile": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "toolchain": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "required": [
+        "repository",
+        "commit",
+        "lockfile",
+        "toolchain"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "format",
+    "sequence",
+    "testedHosts",
+    "protocol",
+    "capabilities",
+    "model",
+    "artifacts",
+    "files",
+    "feedIds",
+    "slots",
+    "ordinary",
+    "auxiliary",
+    "retirements",
+    "provenance"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      ]
+    }
+  }
+}

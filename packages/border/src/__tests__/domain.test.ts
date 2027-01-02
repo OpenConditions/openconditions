@@ -1,19 +1,20 @@
 import { feedBaseShape } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { BORDER_PRODUCTS, borderDomain } from "../domain.js";
+import { BORDER_PRODUCTS, borderDomain } from "../descriptor.js";
 import { borderCatalogue } from "./helpers/border-feed.js";
+import { borderReaders } from "./helpers/readers.js";
 
 test("borderDomain registers the formats with what they produce", () => {
   expect(borderDomain.id).toBe("border");
   expect(BORDER_PRODUCTS).toEqual(["waits"]);
   expect(borderDomain.feedShape).toEqual(feedBaseShape);
-  expect(borderDomain.resolvers).toEqual([]);
-  expect(Object.keys(borderDomain.formats).sort()).toEqual(["cbp-bwt", "cbsa-bwt", "granica-html"]);
-  for (const [code, format] of Object.entries(borderDomain.formats)) {
+  expect(Object.keys(borderDomain.slots).sort()).toEqual(["cbp-bwt", "cbsa-bwt", "granica-html"]);
+  for (const [code, format] of Object.entries(borderDomain.slots)) {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");
     expect(format.products).toEqual(["waits"]);
-    expect(format.endpoints).toEqual({ main: { required: true } });
+    const html = code === "granica-html" ? { html: true } : {};
+    expect(format.roles).toEqual({ main: { required: true, ...html } });
     expect(format.produces).toEqual({
       kinds: ["border_crossing", "lane_group"],
       properties: code === "cbp-bwt" ? ["border.wait", "facility.open_status"] : ["border.wait"],
@@ -23,8 +24,8 @@ test("borderDomain registers the formats with what they produce", () => {
 
 test("a format without a payload parses to nothing", () => {
   const ctx = { fetchedAt: "2026-10-14T23:40:00Z", cadenceSec: 900, reference: {} };
-  for (const format of Object.values(borderDomain.formats)) {
-    if (format.id === "granica-html") {
+  for (const [id, format] of Object.entries(borderReaders)) {
+    if (id === "granica-html") {
       expect(() => format.parse({} as never, {}, ctx)).toThrow();
       continue;
     }

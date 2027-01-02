@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import {
   federationLockPoolOptions,
   federationPoolOptions,
+  pullPools,
 } from "../../services/federation/src/db.js";
 import { resolveIngestPoolLimits } from "../../services/ingest/src/db-pools.js";
 
@@ -300,7 +301,7 @@ describe("service manifests on OpenMapX's config model", () => {
    * contributions API fetches nothing through the egress guard or the
    * downloader, writes single records rather than a feed's poll, and runs no
    * rollups. The federation service bundles the contributions API for its
-   * inbox only: it issues no grants, serves no reviewer, trusts no relay, lands no crowd
+   * erasure commands only: it issues no grants, serves no reviewer, trusts no relay, lands no crowd
    * report of its own and runs no sweep, and downloads no feed.
    */
   const STANDALONE_POOL_OVERRIDES = [
@@ -329,6 +330,7 @@ describe("service manifests on OpenMapX's config model", () => {
       "OPENCONDITIONS_DOWNLOAD_MAX_BYTES",
       "OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS",
       "OPENCONDITIONS_EGRESS_ALLOWED_HOSTS",
+      "OPENCONDITIONS_EVENT_CLASSES",
       "OPENCONDITIONS_FETCH_TIMEOUT_MS",
       "OPENCONDITIONS_LATEST_CACHE_MB",
       "OPENCONDITIONS_MAX_FEED_BYTES",
@@ -341,22 +343,15 @@ describe("service manifests on OpenMapX's config model", () => {
     federation: [
       "OPENCONDITIONS_STATE_DIR",
       "PUN_COORDINATION_DIR",
-      "OPENCONDITIONS_ALLOW_POLICE_CATEGORY",
-      "OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES",
-      "OPENCONDITIONS_CROSS_VALIDATE_SWEEP",
       "OPENCONDITIONS_CROWD_LICENSE",
       "OPENCONDITIONS_CROWD_SOURCE_URI",
       "OPENCONDITIONS_DOWNLOAD_MAX_BYTES",
       "OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS",
-      "OPENCONDITIONS_GRANT_SECRET",
-      "OPENCONDITIONS_ISSUER_NAME",
+      "OPENCONDITIONS_EVENT_CLASSES",
       "OPENCONDITIONS_LATEST_CACHE_MB",
       "OPENCONDITIONS_MAX_FEED_BYTES",
       "OPENCONDITIONS_MAX_OBSERVATIONS_PER_POLL",
       "OPENCONDITIONS_PUN_TIMEOUT_MS",
-      "OPENCONDITIONS_RELAY_ENROLL_LIMIT_PER_MINUTE",
-      "OPENCONDITIONS_RELAY_TOKEN",
-      "OPENCONDITIONS_REVIEWER_TOKEN",
       "OPENCONDITIONS_ROLLUP_DAILY_DAYS",
       "OPENCONDITIONS_ROLLUP_HOURLY_DAYS",
     ],
@@ -372,13 +367,16 @@ describe("service manifests on OpenMapX's config model", () => {
         ...(m.requests?.database?.roles.map((r) => r.connectionKey ?? "DATABASE_URL") ?? []),
       ]);
       const read = variablesRead(sourceRoots(dir));
-      // An operator's mounted catalogue: OpenMapX mounts no such directory.
-      read.delete("OPENCONDITIONS_FEEDS_DIR");
+      // A trust root of the deployment's own is a file, and OpenMapX mounts none.
+      read.delete("OPENCONDITIONS_IMPORTER_TRUST_ROOT");
+      // Only a command that saves or restores the setup is given it: a service that had
+      // it could open its own export, and whoever reads its environment as well.
+      read.delete("OPENCONDITIONS_RECOVERY_KEY");
       // The shared egress guard reads the `platform-service:overpass` grant's
       // variables. OpenMapX sets them on the ingest services only, and sets the
       // marker itself, so elsewhere they stay unset.
       read.delete("OPENMAPX_OSM_QUERY_ENGINE");
-      if (dir !== "ingest") for (const name of ["OVERPASS_URL", "OVERPASS_URLS"]) read.delete(name);
+      if (dir !== "ingest") read.delete("OVERPASS_URLS");
       // The bootstrap command's connections: OpenMapX prepares the database itself.
       for (const name of STANDALONE_BOOTSTRAP_CONNECTIONS) read.delete(name);
       // Pool sizes for a standalone deployment's own role. Under OpenMapX the
@@ -394,7 +392,7 @@ describe("service manifests on OpenMapX's config model", () => {
   );
 
   test("ingest: the container gets a literal 8g", () => {
-    // The service's heap (55%) and the parse child's (30%) both fit; a segment
+    // The service's heap (50%) and the importers' (35%) both fit; a segment
     // region's weekly rebuild needs about 1.7 GB of the service's heap.
     expect(manifest("ingest").container.memory).toBe("8g");
   });
@@ -411,12 +409,11 @@ describe("service manifests on OpenMapX's config model", () => {
       OPENCONDITIONS_ARCHIVE_DIR: "/data/archive",
       OPENCONDITIONS_STATE_DIR: "/data",
     });
-    // OpenMapX mounts no directory of the operator's: a custom catalogue comes
-    // through the remote feed bundle.
-    expect(properties(m)).not.toHaveProperty("OPENCONDITIONS_FEEDS_DIR");
+    // Which feeds run, and where, is decided in the instance: no setting competes with it.
+    expect(Object.keys(properties(m)).filter((name) => /_FEEDS(_|$)/.test(name))).toEqual([]);
   });
 
-  test("ingest-heavy: the same image polling only its feeds, with the ingest service's fields", () => {
+  test("ingest-heavy: the same image polling only its feeds, with the ingest service's fields but for the administration API", () => {
     const ingest = manifest("ingest");
     const m = manifest("ingest-heavy");
     expect(m.id).toBe("openconditions-ingest-heavy");
@@ -424,7 +421,7 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(m.container.environment).toEqual({
       PORT: "4100",
       HOST: "0.0.0.0",
-      OPENCONDITIONS_INGEST_ROLE: "feeds",
+      OPENCONDITIONS_INGEST_ROLE: "heavy",
       OPENCONDITIONS_INGEST_HANDOVER_MS: "0",
       OPENCONDITIONS_RAW_DIR: "/data/raw",
       OPENCONDITIONS_STATE_DIR: "/data",
@@ -432,10 +429,11 @@ describe("service manifests on OpenMapX's config model", () => {
     // Its raw payloads lie on its own volume, which its own eviction keeps.
     expect(m.volumes?.map((v) => v.mountAt)).toEqual(["/data"]);
     expect(m.container.memory).toBe("6g");
-    expect(properties(m)).toEqual(properties(ingest));
-    expect(
-      defaults(m, ["OPENCONDITIONS_INGEST_FEEDS", "OPENCONDITIONS_INGEST_WORKER_FEEDS"]),
-    ).toEqual({ OPENCONDITIONS_INGEST_FEEDS: "", OPENCONDITIONS_INGEST_WORKER_FEEDS: "" });
+    // Primary ingest alone has that API, so its token is asked for nowhere else.
+    const administration = Object.keys(properties(ingest)).filter((key) => /_ADMIN_/.test(key));
+    expect(administration).toHaveLength(3);
+    const shared = Object.entries(properties(ingest)).filter(([key]) => !/_ADMIN_/.test(key));
+    expect(properties(m)).toEqual(Object.fromEntries(shared));
   });
 
   test("ingest: every setting is a config field with the default it had as a passthrough", () => {
@@ -457,11 +455,13 @@ describe("service manifests on OpenMapX's config model", () => {
       STREAM_MAX_CONNECTIONS: "100",
       OPENCONDITIONS_METRICS_PORT: "",
       OPENCONDITIONS_METRICS_HOST: "",
-      TRUST_PROXY_CIDRS: "loopback,linklocal,uniquelocal",
+      TRUST_PROXY_CIDRS: "",
       TRUST_PROXY_CHAIN_CIDRS: "",
       OPENCONDITIONS_RAW_MAX_BYTES: "",
       OPENCONDITIONS_HISTORY_DAYS: "",
       OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: "",
+      OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE: "",
+      OPENCONDITIONS_ON_DEMAND_PER_MINUTE: "",
       OPENCONDITIONS_INSTANCE_ID: "",
       OPENCONDITIONS_ARCHIVE_KEEP_NIGHTS: "",
       OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO: "",
@@ -498,12 +498,11 @@ describe("service manifests on OpenMapX's config model", () => {
 
   test("federation: off by default, its secrets key and client certificate key the only secrets", () => {
     const m = manifest("federation");
-    // Its registry cache and a peer's archive files while they land live on its volume.
+    // Its registry cache lives on its volume.
     expect(m.container.environment).toEqual({
       PORT: "4300",
       HOST: "0.0.0.0",
       OPENCONDITIONS_FEDERATION_REGISTRY_CACHE: "/data/registry",
-      TMPDIR: "/data",
     });
     expect(secrets(m)).toEqual([
       "OPENCONDITIONS_SECRETS_KEY",
@@ -642,12 +641,7 @@ describe("OpenMapX's community manifest rules", () => {
   // exactly what the service refuses to start without.
   const required: Record<string, string[]> = {
     ingest: ["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
-    "ingest-heavy": [
-      "OPENCONDITIONS_SECRETS_KEY",
-      "OPENCONDITIONS_INSTANCE_ID",
-      "OPENCONDITIONS_INGEST_FEEDS",
-      "OPENCONDITIONS_INGEST_WORKER_FEEDS",
-    ],
+    "ingest-heavy": ["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
     "contributions-api": [
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_GRANT_SECRET",
@@ -711,29 +705,48 @@ describe("ingest and federation database connection budgets", () => {
     const heavyLimits = resolveIngestPoolLimits(heavyEnv);
 
     const primaryMax =
-      primaryLimits.writer + primaryLimits.api + primaryLimits.maintenance + primaryLimits.claims;
+      primaryLimits.writer +
+      primaryLimits.api +
+      primaryLimits.maintenance +
+      primaryLimits.authority +
+      primaryLimits.lease;
     const heavyMax =
-      heavyLimits.writer + heavyLimits.api + heavyLimits.maintenance + heavyLimits.claims;
-    const federationMax =
-      (federationPoolOptions({}).max ?? 0) + (federationLockPoolOptions().max ?? 0);
+      heavyLimits.writer +
+      heavyLimits.api +
+      heavyLimits.maintenance +
+      heavyLimits.authority +
+      heavyLimits.lease;
+    const options = federationPoolOptions({});
+    const { api, control } = pullPools(options);
+    expect(api.max + control.max).toBe(options.max);
+    const federationMax = api.max + control.max + (federationLockPoolOptions().max ?? 0);
     const migrationMax = MIGRATION_POOL_MAX;
 
     // Every runtime `postgres(...)` call of both roles is
     // counted here: the long-running pools take the options summed above, and
-    // each ops command opens a single connection.
+    // an ops command opens a single connection, or a second one where it asks a
+    // publisher: the request is reserved while other work of it goes on.
+    const federation = readFileSync(new URL("services/federation/src/main.ts", repo), "utf8");
+    expect(federation).toContain("const options = federationPoolOptions(process.env)");
+    expect(federation).toContain("? pullPools(options) : undefined");
+    expect(federation).toContain("postgres(url, pools?.api ?? options)");
+    expect(federation).toContain("pools ? postgres(url, pools.control) : sql");
+    // The first connection finds out whether there is a peer to ask, and is over before the pools.
+    expect(federation).toMatch(
+      /const first = postgres\(url, \{ \.\.\.options, max: 1 \}\);[\s\S]*await first\.end\([\s\S]*const sql = postgres/,
+    );
     const pooledCalls: Record<string, RegExp> = {
-      "services/federation/src/main.ts": /\bpostgres\(url, federationPoolOptions\(process\.env\)\)/,
       "services/federation/src/process-lock.ts": /\bpostgres\(url, federationLockPoolOptions\(\)\)/,
     };
     for (const [file, call] of Object.entries(pooledCalls)) {
       expect(readFileSync(new URL(file, repo), "utf8"), file).toMatch(call);
     }
     const ingestDb = readFileSync(new URL("services/ingest/src/db.ts", repo), "utf8");
-    expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(4);
+    expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(5);
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
       "services/ingest/src/ops/bootstrap.ts",
-      "services/ingest/src/ops/feed-auth.ts",
+      "services/ingest/src/ops/instance.ts",
       "services/ingest/src/ops/raw.ts",
       "services/ingest/src/ops/road-conditions-readiness.ts",
     ];
@@ -741,24 +754,28 @@ describe("ingest and federation database connection budgets", () => {
       const text = readFileSync(new URL(file, repo), "utf8");
       expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*1\b/);
     }
-    const oneOpsCliMax = 1;
+    for (const file of ["services/ingest/src/ops/command-work.ts"]) {
+      const text = readFileSync(new URL(file, repo), "utf8");
+      expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*2\b/);
+    }
+    const oneOpsCliMax = 2;
 
     expect(postgresCallCounts(["services/ingest", "services/federation"])).toEqual({
-      "services/federation/src/main.ts": 1,
+      "services/federation/src/main.ts": 3,
       "services/federation/src/ops/admin.ts": 1,
       "services/federation/src/process-lock.ts": 1,
-      "services/ingest/src/db.ts": 4,
+      "services/ingest/src/db.ts": 5,
       "services/ingest/src/ops/bootstrap.ts": 1,
-      "services/ingest/src/ops/feed-auth.ts": 1,
-      "services/ingest/src/ops/feed-review.ts": 1,
+      "services/ingest/src/ops/command-work.ts": 1,
+      "services/ingest/src/ops/instance.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,
     });
 
     const total = primaryMax + heavyMax + migrationMax + oneOpsCliMax;
-    expect(primaryMax).toBe(10);
-    expect(heavyMax).toBe(5);
-    expect(federationMax).toBe(3);
+    expect(primaryMax).toBe(11);
+    expect(heavyMax).toBe(6);
+    expect(federationMax).toBe(5);
     expect(federationMax + oneOpsCliMax).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);
     expect(migrationMax).toBe(1);
     expect(total).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);

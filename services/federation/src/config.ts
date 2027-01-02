@@ -45,7 +45,7 @@ interface EnabledFederationSettings {
   secretsKey: SecretsKey;
   /** This instance's declared peers (public metadata; empty by default). */
   peers: PeerRecord[];
-  /** The static GeoParquet archive URL peers fetch for beyond-window backfill;
+  /** The static GeoParquet archive URL named to readers of what the live window no longer holds;
    *  defaults to `${baseUrl}/archive`. */
   archiveUrl: string;
   /** The registry peers are discovered in, when one is configured. */
@@ -157,6 +157,13 @@ export function resolveFederationSettings(
     "OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES",
     env["OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES"],
   );
+  // A certificate's fingerprint is public: from any other connection it proves nothing.
+  if (clientCertHeader && trustedProxies === undefined) {
+    throw new Error(
+      "OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER needs OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES, " +
+        "the address of the proxy that sets it",
+    );
+  }
   const clientCertificate = resolveClientCertificate(env);
   // The instance keys' private halves are sealed with it; without it no key
   // can be stored or used, so an enabled federation refuses to start.

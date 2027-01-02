@@ -1,7 +1,8 @@
+import type { DataSourcePartialReason } from "@openmapx/integration-sdk/data-source";
 import type { BBox } from "@openmapx/integration-sdk/geo";
 import type { OpenConditionsClient } from "../client.js";
 import type { LiveSources } from "../sources.js";
-import { type LatestReading, memberIdsOf, type Rec } from "./record.js";
+import { isReceived, type LatestReading, memberIdsOf, type Rec, rec, str } from "./record.js";
 
 /** Half the side of the box a remembered feature is read in, in metres. */
 const REREAD_HALF_SIDE_M = 100;
@@ -255,6 +256,29 @@ export function excludedBy(
   return (sourceId) => excluded.has(sourceId) || !sources.has(sourceId);
 }
 
+/**
+ * Whether a record is left out because a peer sent it of a feed the live list
+ * does not hold, and so without a credit to show it under. The answer then
+ * has a gap to state. A source the deployment excluded is its own choice, no gap.
+ */
+export function unlistedOfPeer(
+  record: Rec,
+  sources: LiveSources,
+  excludedSourceIds: readonly string[] | undefined,
+): boolean {
+  const sourceId = str(rec(record["provenance"])["sourceId"]) ?? "";
+  return isReceived(record) && !sources.has(sourceId) && !excludedSourceIds?.includes(sourceId);
+}
+
+/** Why an answer misses records, if it does; a closer view helps only against `area`, so that wins. */
+export function partialOf(
+  partArea: boolean,
+  unlisted: boolean,
+): { partial?: DataSourcePartialReason } {
+  if (partArea) return { partial: "area" };
+  return unlisted ? { partial: "unavailable" } : {};
+}
+
 /** A feature as a contract item: placed, and found by its id. */
 interface Placed {
   id: string;
@@ -281,8 +305,16 @@ export interface FeatureReaderOptions<T> extends Omit<FeaturePageQuery, "bbox"> 
 }
 
 export interface FeatureReader<T> {
-  /** The area's features, and whether some may be missing; `max` replaces the reader's cap for this read. */
-  search(bbox: BBox, excluded: Excluded, max?: number): Promise<{ items: T[]; partArea: boolean }>;
+  /**
+   * The area's features of the listed sources that are not excluded, and why some
+   * may be missing; `max` replaces the reader's cap for this read.
+   */
+  search(
+    bbox: BBox,
+    sources: LiveSources,
+    excludedSourceIds: readonly string[] | undefined,
+    max?: number,
+  ): Promise<{ items: T[]; partial?: DataSourcePartialReason }>;
   /** The feature with this id, or one of its members' ids; null when OpenConditions holds none. */
   open(id: string, excluded: Excluded): Promise<T | null>;
 }
@@ -292,8 +324,8 @@ export interface FeatureReader<T> {
  *
  * A cluster can change as on-demand members expire or are linked again.
  * Reopen a searched feature near its last position, matching its id or a
- * member id. This also refreshes the cell on older instances. Fall back to
- * the id endpoint when the area no longer contains a match.
+ * member id. Fall back to the id endpoint when the area no longer contains
+ * a match. Both reads use stored records.
  */
 export function createFeatureReader<T extends Placed>(
   client: OpenConditionsClient,
@@ -302,7 +334,12 @@ export function createFeatureReader<T extends Placed>(
   const seen = new FeaturePositions(options.remembered);
   const { kind, expand, pageSize, maxBytes } = options;
 
-  async function readBbox(bbox: BBox, excluded: Excluded, max: number = options.max) {
+  async function readBbox(
+    bbox: BBox,
+    excluded: Excluded,
+    max: number = options.max,
+    leftOut: (record: Rec) => void = () => {},
+  ) {
     const found: { item: T; ids: string[] }[] = [];
     let partArea = false;
     const maxRecords = max * RECORDS_PER_ITEM;
@@ -319,7 +356,10 @@ export function createFeatureReader<T extends Placed>(
       for (const [i, record] of page.records.entries()) {
         const id = String(record["id"]);
         const item = options.map(record, page.latest[id] ?? [], page.offers[id] ?? [], excluded);
-        if (!item) continue;
+        if (!item) {
+          leftOut(record);
+          continue;
+        }
         const ids = [...new Set([item.id, id, ...memberIdsOf(record)])];
         seen.set(ids, item.coordinates);
         found.push({ item, ids });
@@ -334,9 +374,17 @@ export function createFeatureReader<T extends Placed>(
   }
 
   return {
-    async search(bbox, excluded, max) {
-      const { found, partArea } = await readBbox(bbox, excluded, max);
-      return { items: found.map((f) => f.item), partArea };
+    async search(bbox, sources, excludedSourceIds, max) {
+      let unlisted = false;
+      const { found, partArea } = await readBbox(
+        bbox,
+        excludedBy(sources, excludedSourceIds),
+        max,
+        (record) => {
+          unlisted ||= unlistedOfPeer(record, sources, excludedSourceIds);
+        },
+      );
+      return { items: found.map((f) => f.item), ...partialOf(partArea, unlisted) };
     },
     async open(id, excluded) {
       const at = seen.get(id);

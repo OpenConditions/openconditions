@@ -21,6 +21,7 @@ import {
 } from "@openconditions/storage";
 import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
+import { succeededAt } from "./source-status.js";
 
 type Rec = Record<string, unknown>;
 
@@ -104,10 +105,7 @@ async function seedSources(sql: postgres.Sql, now = NOW): Promise<void> {
     })),
   );
   for (const id of Object.keys(TIERS)) {
-    await sql`
-      INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES (${id}, ${now}, 900)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at`;
+    await succeededAt(sql, id, now);
   }
 }
 

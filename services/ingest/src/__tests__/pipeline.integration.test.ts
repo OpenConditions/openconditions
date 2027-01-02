@@ -3,28 +3,28 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
-import {
-  type CatalogFeed,
-  type FeedEndpoint,
-  type LookupFn,
-  recordSkipped,
-} from "@openconditions/ingest-framework";
+import type { CatalogFeed, FeedEndpoint, LookupFn } from "@openconditions/ingest-framework";
 import { encodeOpenlrLine } from "@openconditions/openlr";
 import {
   ensureObservationPartitions,
+  publishSources,
   retentionClasses,
   syncSources,
   writeSnapshotIn,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { formatOf } from "../domains.js";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { importers } from "../importers/installed.js";
+import { laneLayout } from "../importers/lanes.js";
+import { WorkTurn } from "../importers/work-turn.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { clearResolveCache } from "../pipeline/resolve.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
 import { catalogueSources } from "../sources.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
 const NDW_FIXTURE_PATH = path.resolve(
@@ -49,6 +49,10 @@ const NDW_FLOW_SITE_TABLE_FIXTURE_PATH = path.resolve(
 
 const ndwFeed: CatalogFeed = repoFeed("nl-ndw-events");
 const drivebcFeed: CatalogFeed = repoFeed("ca-bc-drivebc-events");
+/** The readers of the checkout, on any host: the reference stands in for a native one. */
+const readers = testImporters();
+afterAll(() => readers.close());
+
 const ndwFlowFeed: CatalogFeed = repoFeed("nl-ndw-flow");
 
 /** `feed` with its main endpoint replaced, polled on that endpoint's cadence as the loader derives it. */
@@ -82,11 +86,11 @@ async function liveSituations(source: string): Promise<number> {
   return row!.n;
 }
 
-function pollFixture(feed: CatalogFeed, body: BodyInit) {
+function pollFixture(feed: CatalogFeed, body: BodyInit, at = new Date()) {
   return runSource(feed, {
     sql,
     fetch: async () => new Response(body),
-    now: () => new Date().toISOString(),
+    now: () => at.toISOString(),
     lookup: fakeLookup,
   });
 }
@@ -145,29 +149,35 @@ describe("pipeline — payload digests", () => {
   }, 30_000);
 });
 
-describe("pipeline — parse gate", () => {
-  it("parses and writes a fetched payload inside the gate, sized by its bytes", async () => {
-    const payload = readFileSync(NDW_FIXTURE_PATH);
-    const entered: number[] = [];
-    let inside: unknown;
+describe("pipeline: large work", () => {
+  it("lets no other large payload be decoded before the records of one are written", async () => {
+    const layout = { ...laneLayout(2048), small: { children: 2, active: 2, heapMb: 0.01 } };
+    const large = testImporters({ layout });
+    onTestFinished(() => large.close());
+    let other: Promise<unknown> | undefined;
+    let written: Promise<number> | undefined;
     const result = await runSource(ndwFeed, {
       sql,
-      fetch: async () => new Response(payload),
+      fetch: async () => new Response(readFileSync(NDW_FIXTURE_PATH)),
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
-      parseGate: {
-        async run(bytes, task) {
-          entered.push(bytes);
-          inside = await task();
-          return inside as never;
+      importers: {
+        ...large,
+        async run(artifact, request) {
+          const answer = await large.run(artifact, request);
+          // Asked for as soon as the first one is decoded, and begun once its turn is over.
+          const onBegin = () => {
+            written = liveSituations(ndwFeed.id);
+          };
+          const turn = new WorkTurn("another", { onBegin });
+          other = large.run(artifact, { ...request, turn }).finally(() => turn.end());
+          return answer;
         },
       },
     });
-
-    expect(entered).toEqual([payload.length]);
-    expect(result).toBe(inside);
     expect(result.error).toBeUndefined();
-    expect(await liveSituations(ndwFeed.id)).toBeGreaterThan(0);
+    await other;
+    expect(await written).toBeGreaterThan(0);
   }, 30_000);
 });
 
@@ -209,11 +219,9 @@ describe("pipeline — open511 (DriveBC)", () => {
   }, 60_000);
 
   it("does not carry a crashed run's skip counts into the next successful run", async () => {
-    // Most failure paths return before the drain at the end of runSource, so a run
-    // that parsed and then failed leaves its count behind. Stand in for that
-    // leftover directly — the reset at the top of the run must discard it, or the
-    // next healthy cycle reports a loss that already happened.
-    recordSkipped("ca-bc-drivebc-events", "no_geometry", 999);
+    // A run whose reader dropped a record and then refused the payload.
+    const broken = JSON.stringify({ events: [{ id: "drivebc.ca/X", geography: null }, 7] });
+    await pollFixture(drivebcFeed, Buffer.from(broken));
 
     const result = await pollFixture(drivebcFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(result.error).toBeUndefined();
@@ -254,9 +262,9 @@ describe("writeSnapshotIn — binding work", () => {
 
     // A write that rolls back leaves neither the new revision nor its work.
     await expect(
-      sql.begin(async (tx) => {
+      publishSources(sql, ["binding-atomic"], async (publication) => {
         await writeSnapshotIn(
-          tx,
+          publication,
           "binding-atomic",
           { situations: [changed] },
           { registry, instanceId: "test.local", now: "2026-09-11T10:01:00Z", complete: true },
@@ -286,8 +294,8 @@ describe("writeSnapshotIn — binding work", () => {
 });
 
 /** Live measurement sites of a source: a site missing from one poll is not withdrawn. */
-async function liveFeatures(source: string): Promise<number> {
-  const [row] = await sql<{ n: number }[]>`
+async function liveFeatures(source: string, database = sql): Promise<number> {
+  const [row] = await database<{ n: number }[]>`
     SELECT count(*)::int AS n FROM conditions.feature
      WHERE source_id = ${source} AND tombstoned_at IS NULL`;
   return row!.n;
@@ -315,8 +323,21 @@ const fetchServing =
     return new Response(body, { status: 200 });
   };
 const fakeFetch = fetchServing(speedPayload);
-const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString()) =>
-  runSource(ndwFlowFeed, { sql, fetch: fetchFn as typeof fetch, now, lookup: fakeLookup });
+// A fixed historical clock needs its own retention window and rollup frontier.
+async function historicalDatabase() {
+  const historical = await createTestDatabase({ pool: { max: 3 } });
+  onTestFinished(() => historical.close());
+  return historical.sql;
+}
+
+const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString(), database = sql) =>
+  runSource(ndwFlowFeed, {
+    sql: database,
+    fetch: fetchFn as typeof fetch,
+    now,
+    lookup: fakeLookup,
+    importers: readers,
+  });
 
 async function seedFlow() {
   clearReferenceCaches();
@@ -359,6 +380,10 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
     await sql`INSERT INTO conditions.sensor_baseline
       (subject_key,source,dow_bucket,tod_bucket,free_flow_kph,method,sample_count,computed_at,contributor_receipt_ids,lineage_complete,permission_licenses,contributing)
       VALUES(${subjectKey},${acquired.source_id},-1,-1,100,'derived',50,now(),ARRAY[${acquired.receipt_id}],true,${acquired.permission_licenses}::text[],ARRAY[${acquired.source_id}])`;
+    await sql`UPDATE conditions.sensor_baseline b SET location_hash=md5((l.template->'location')::text),
+      location_changed_at=l.location_changed_at,valid_until=now()+interval '1 day'
+      FROM conditions.observation_latest l WHERE b.subject_key=${subjectKey} AND b.method='derived'
+      AND l.subject_key=b.subject_key AND l.property='traffic.speed' AND l.component_key IS NULL`;
   }
 
   it("runSource joins the site table and writes measurement sites and their readings", async () => {
@@ -522,6 +547,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   }, 60_000);
 
   it("keeps site speeds as history and counts those the rollup has already passed", async () => {
+    const sql = await historicalDatabase();
     // The fixture's readings are of 2026-06-24 10:09–10:10: poll as of then.
     const at = "2026-06-24T10:10:00.000Z";
     await ensureObservationPartitions(sql, {
@@ -530,31 +556,26 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
     });
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
       VALUES ('hourly', '2026-06-24T10:00:00Z')`;
-    // Earlier polls already hold these readings; history is kept when a reading is new.
+    // Replay the same readings as new after closing their hour.
     const forget = () =>
       sql`DELETE FROM conditions.observation_latest WHERE source_id = 'nl-ndw-flow'`;
-    try {
-      await forget();
-      clearReferenceCaches();
-      const onTime = await poll(fakeFetch, () => at);
-      expect(onTime.error).toBeUndefined();
-      expect(onTime.pastRollup).toBeUndefined();
-      const history = await sql<{ property: string; n: number }[]>`
+    clearReferenceCaches();
+    const onTime = await poll(fakeFetch, () => at, sql);
+    expect(onTime.error).toBeUndefined();
+    expect(onTime.pastRollup).toBeUndefined();
+    const history = await sql<{ property: string; n: number }[]>`
         SELECT l.property, count(*)::int AS n FROM conditions.observation o
           JOIN conditions.observation_latest l USING (series_id)
          WHERE l.source_id = 'nl-ndw-flow' GROUP BY 1 ORDER BY 1`;
-      // Site speeds only: volumes keep their latest row.
-      expect(history).toEqual([{ property: "traffic.speed", n: 3 }]);
+    // Site speeds only: volumes keep their latest row.
+    expect(history).toEqual([{ property: "traffic.speed", n: 3 }]);
 
-      await sql`UPDATE conditions.observation_rollup_progress SET finalized_before = '2026-06-24T11:00:00Z'`;
-      await forget();
-      clearReferenceCaches();
-      const late = await poll(fakeFetch, () => "2026-06-24T10:11:00.000Z");
-      expect(late.error).toBeUndefined();
-      expect(late.pastRollup).toBe(3);
-    } finally {
-      await sql`DELETE FROM conditions.observation_rollup_progress`;
-    }
+    await sql`UPDATE conditions.observation_rollup_progress SET finalized_before = '2026-06-24T11:00:00Z'`;
+    await forget();
+    clearReferenceCaches();
+    const late = await poll(fakeFetch, () => "2026-06-24T10:11:00.000Z", sql);
+    expect(late.error).toBeUndefined();
+    expect(late.pastRollup).toBe(3);
   }, 60_000);
 
   it("preserves the last good publication on a cold site-table failure", async () => {
@@ -584,6 +605,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
 
 describe("flow feed — NDW v3 captured snapshots", () => {
   it("streams both gzip endpoints and persists version-matched channels at their source times", async () => {
+    const sql = await historicalDatabase();
     const feed = { ...ndwFlowFeed, id: "nl-ndw-v3-test-flow" };
     const fixtures = path.resolve(
       import.meta.dirname,
@@ -604,9 +626,10 @@ describe("flow feed — NDW v3 captured snapshots", () => {
       }) as typeof fetch,
       lookup: fakeLookup,
       now: () => "2026-10-16T09:58:20Z",
+      importers: readers,
     });
     expect(result.error).toBeUndefined();
-    expect(await liveFeatures(feed.id)).toBe(2);
+    expect(await liveFeatures(feed.id, sql)).toBe(2);
     const rows = await sql<{ value_num: number; effective_from: Date; effective_until: Date }[]>`
       SELECT value_num, effective_from, effective_until FROM conditions.observation_latest
       WHERE source_id = ${feed.id} AND component_key = '8' AND property = 'traffic.speed'`;
@@ -715,7 +738,8 @@ describe("pipeline — streamed fetch errors are redacted", () => {
       fetch: fetchFn as typeof fetch,
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
-      env: { DE_TEST_MOBILITHEK_FLOW_SUBSCRIPTION_ID: subscription },
+      importers: readers,
+      credentials: { "de-test-mobilithek-flow.subscription_id": subscription },
     });
     expect(result.error).toMatch(/HTTP 403 fetching .*subscription\/\*\*\*\/clientPullService/);
     expect(result.error).not.toContain(subscription);
@@ -761,7 +785,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
   );
   const emptyEvents = JSON.stringify({ events: [] });
 
-  it("clears the last event only after the declared complete snapshot validates empty", async () => {
+  it("holds an empty list back whether or not the feed declares it complete", async () => {
     // Seed N rows for this source from the real DriveBC fixture.
     const seedResult = await pollFixture(shrinkFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(seedResult.count).toBeGreaterThan(0);
@@ -772,7 +796,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     `;
     expect(status[0]!.last_row_count).toBe(seededCount);
 
-    // With no complete-snapshot contract, a sudden empty response must retain the rows.
+    // A sudden empty response must retain the rows.
     const guarded = await pollFixture(shrinkFeed, emptyEvents);
     expect(guarded.count).toBe(0);
     expect(guarded.error).toBeDefined();
@@ -786,13 +810,18 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     `;
     expect(statusAfterGuarded[0]!.last_row_count).toBe(seededCount);
 
-    // A structural complete-snapshot contract proves this is a real empty
-    // source response, so the same response now legitimately clears the rows.
+    // That it is all there is says nothing of whether the publisher is well: it
+    // has to say so for ten minutes, as of any other drop.
     const massClearFeed: CatalogFeed = {
       ...shrinkFeed,
       snapshot: { completeness: "complete", recordsPath: "events" },
     };
-    const cleared = await pollFixture(massClearFeed, emptyEvents);
+    const start = Date.now();
+    const empty = (minute: number) =>
+      pollFixture(massClearFeed, emptyEvents, new Date(start + minute * 60_000));
+    for (const minute of [1, 6]) expect((await empty(minute)).error).toMatch(/shrank/i);
+    expect(await liveSituations("shrink-test-src")).toBe(seededCount);
+    const cleared = await empty(11);
     expect(cleared.error).toBeUndefined();
     expect(cleared.deleted).toBe(seededCount);
     expect(await liveSituations("shrink-test-src")).toBe(0);
@@ -814,8 +843,8 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     const run = (fetchImpl: typeof fetch, minutes: number) =>
       runSource(feed, { sql, fetch: fetchImpl, now: at(minutes), lookup: fakeLookup });
     const pending = async () =>
-      sql<{ polls: number }[]>`
-        SELECT polls FROM conditions.source_shrink WHERE source_id = ${feed.id}`;
+      sql<{ answers: number }[]>`
+        SELECT answers FROM conditions.source_shrink WHERE source_id = ${feed.id}`;
 
     const seeded = await run(fullFetch, 0);
     expect(seeded.count).toBeGreaterThan(0);
@@ -824,7 +853,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
       expect(guarded.error).toMatch(/shrank/i);
     }
     expect(await liveSituations(feed.id)).toBe(seeded.count);
-    expect(await pending()).toEqual([{ polls: 3 }]);
+    expect(await pending()).toEqual([{ answers: 3 }]);
 
     // A full answer in between is a new baseline: the count starts over.
     expect((await run(fullFetch, 8)).error).toBeUndefined();
@@ -1213,21 +1242,24 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
 
   it("parses a slower endpoint's latest payload when it is not due and when it answers 304", async () => {
     const id = "roles-two-endpoints";
-    const MAIN = `https://${id}.test/events`;
-    const SLOW = `https://${id}.test/closures`;
+    const MAIN = `https://${id}.test/incidents`;
+    const SLOW = `https://${id}.test/perimeters`;
     const feed: CatalogFeed = {
-      ...eventsFeed(id, 60),
+      ...repoFeed("us-nifc-fires"),
+      id,
       endpoints: {
-        main: { url: MAIN, cadenceSec: 60 },
-        closures: { url: SLOW, cadenceSec: 300 },
+        incidents: { url: MAIN, cadenceSec: 60 },
+        perimeters: { url: SLOW, cadenceSec: 300 },
       },
       cadenceSec: 60,
     };
+    const body = (name: string) =>
+      JSON.stringify({ type: "FeatureCollection", name, features: [] });
     const roles = createRoleState();
     const fetched: string[] = [];
     /** The `If-None-Match` each request of the slow endpoint carried. */
     const slowValidators: (string | null)[] = [];
-    const slowBody = Buffer.from(eventsBody("slow v1"));
+    const slowBody = Buffer.from(body("slow v1"));
     let mainRevision = 0;
     const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       const href = String(url);
@@ -1238,9 +1270,9 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
           ? new Response(null, { status: 304 })
           : new Response(new Uint8Array(slowBody), { headers: { etag: "slow-1" } });
       }
-      return new Response(eventsBody(`main v${++mainRevision}`));
+      return new Response(body(`main v${++mainRevision}`));
     }) as typeof globalThis.fetch;
-    const parse = vi.spyOn(formatOf(feed), "parse");
+    const parse = vi.spyOn(importers(), "run");
     const tick = async (offsetMs: number) => {
       parse.mockClear();
       const result = await runSource(feed, {
@@ -1253,28 +1285,35 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
       expect(parse).toHaveBeenCalledOnce();
       return result;
     };
-    const parsedClosures = () =>
-      parse.mock.calls.at(-1)![1]["closures"]!.map((b) => b.toString("utf8"));
+    const parsedPerimeters = () =>
+      parse.mock.calls
+        .at(-1)![1]
+        .invoke.inputs.flatMap(({ role }, i) =>
+          role === "perimeters" ? [String(parse.mock.calls.at(-1)![1].bodies[i])] : [],
+        );
 
     try {
       // First poll: every data endpoint is due.
       expect((await tick(0)).error).toBeUndefined();
       expect(fetched).toEqual([MAIN, SLOW]);
-      expect(parsedClosures()).toEqual([slowBody.toString("utf8")]);
+      expect(parsedPerimeters()).toEqual([slowBody.toString("utf8")]);
 
       // A minute on, only the minute endpoint is due; the slow one's last payload is parsed.
       fetched.length = 0;
       expect((await tick(60_000)).error).toBeUndefined();
       expect(fetched).toEqual([MAIN]);
-      expect(parsedClosures()).toEqual([slowBody.toString("utf8")]);
+      expect(parsedPerimeters()).toEqual([slowBody.toString("utf8")]);
 
       // Five minutes on, the slow endpoint is due again and answers 304.
       fetched.length = 0;
       expect((await tick(300_000)).error).toBeUndefined();
       expect(fetched).toEqual([MAIN, SLOW]);
       expect(slowValidators).toEqual([null, "slow-1"]);
-      expect(parsedClosures()).toEqual([slowBody.toString("utf8")]);
-      expect(roles.lastFetchedAt).toEqual({ main: T0 + 300_000, closures: T0 + 300_000 });
+      expect(parsedPerimeters()).toEqual([slowBody.toString("utf8")]);
+      expect(roles.lastFetchedAt).toEqual({
+        incidents: T0 + 300_000,
+        perimeters: T0 + 300_000,
+      });
     } finally {
       parse.mockRestore();
     }

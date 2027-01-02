@@ -10,17 +10,21 @@ import {
   parseXmlDocument,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  recordOver,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import {
+  type CHARGING_BAY_VEHICLE_TYPES,
   DATEX2_CONNECTOR_FORMATS,
   DATEX2_CONNECTOR_STANDARDS,
   DATEX2_REFILL_POINT_STATUSES,
@@ -28,10 +32,11 @@ import {
 import type { OcpiPriceComponent, OcpiRestrictions, OcpiTariff } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
 import type { EnergyMixInput } from "../energy-mix.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
-import { detached, lookup, own } from "../records.js";
+import { detached, lookup, own, siteId } from "../records.js";
 import {
+  type BayInput,
   type ChargingMode,
   type ConnectorInput,
   type EvseInput,
@@ -436,6 +441,70 @@ const bicyclesOnly = (site: DatexEnergySite) =>
   site.vehicleTypes.length > 0 &&
   site.vehicleTypes.every((t) => t === "bicycle");
 
+/** What DATEX names beside a site's chargers or the site belongs to; a value it lists as unknown or other names nothing. */
+const FACILITIES: Readonly<Record<string, string | null>> = {
+  "serviceFacilityType:cafe": "cafe",
+  "serviceFacilityType:carWash": "car_wash",
+  "serviceFacilityType:foodShopping": "food_shopping",
+  "serviceFacilityType:hotel": "hotel",
+  "serviceFacilityType:kiosk": "kiosk",
+  "serviceFacilityType:motel": "motel",
+  "serviceFacilityType:other": null,
+  "serviceFacilityType:petrolStation": "petrol_station",
+  "serviceFacilityType:pharmacy": "pharmacy",
+  "serviceFacilityType:restaurant": "restaurant",
+  "serviceFacilityType:restaurantSelfService": "self_service_restaurant",
+  "serviceFacilityType:shop": "shop",
+  "serviceFacilityType:unknown": null,
+  "equipmentType:freshWater": "fresh_water",
+  "equipmentType:internetWireless": "wifi",
+  "equipmentType:other": null,
+  "equipmentType:playground": "playground",
+  "equipmentType:refuseBin": "refuse_bin",
+  "equipmentType:shower": "shower",
+  "equipmentType:toilet": "toilets",
+  "equipmentType:unknown": null,
+  "equipmentType:vendingMachine": "vending_machine",
+  "equipmentType:wasteDisposal": "waste_disposal",
+  "facilityType:carPark": "parking",
+  "facilityType:parkingSite": "parking",
+};
+
+/** DATEX vehicle types as a charging bay's; `anyVehicle` limits nothing, and a bicycle has no bay. */
+const VEHICLE_TYPES: Readonly<Record<string, (typeof CHARGING_BAY_VEHICLE_TYPES)[number] | null>> =
+  {
+    anyVehicle: null,
+    articulatedVehicle: "semi_tractor",
+    bicycle: null,
+    bus: "bus",
+    car: "personal_vehicle",
+    carWithTrailer: "personal_vehicle_with_trailer",
+    lorry: "rigid",
+    motorcycle: "motorcycle",
+    other: null,
+    unknown: null,
+    van: "van",
+  };
+
+/** The bay a site's charge points share: the vehicles it serves and the largest it takes. */
+function bayOf(site: DatexEnergySite, unknown: Unknown): BayInput | undefined {
+  const vehicleTypes = (site.vehicleTypes ?? []).flatMap(
+    (type) => lookup(VEHICLE_TYPES, type, unknown) ?? [],
+  );
+  const { weight, height, length, width } = site.maxVehicle ?? {};
+  const metres = (value: number | undefined) =>
+    value === undefined ? undefined : { value, unit: "m" };
+  const details = Object.entries({
+    vehicleTypes: vehicleTypes.length === 0 ? undefined : vehicleTypes,
+    maxVehicleWeight:
+      weight === undefined ? undefined : { value: Math.round(weight * 1000), unit: "kg" },
+    maxVehicleHeight: metres(height),
+    maxVehicleLength: metres(length),
+    maxVehicleWidth: metres(width),
+  }).filter(([, value]) => value !== undefined);
+  return details.length === 0 ? undefined : { key: "1", details: Object.fromEntries(details) };
+}
+
 /**
  * A DATEX II v3 energy infrastructure table (`main`) and, optionally, its
  * status publication (`status`): a site per energy infrastructure site, an
@@ -454,7 +523,7 @@ const bicyclesOnly = (site: DatexEnergySite) =>
  * decoder counts what it cannot read at all as `malformed`.
  */
 export function parseDatex2(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -465,7 +534,11 @@ export function parseDatex2(
   const unknown: Unknown = (value) => {
     if (value !== undefined) recordSkipped(feed.id, "unknown_value");
   };
-  const sites = main.flatMap((body) => parseDatexEnergyTable(parseXmlDocument(body), options));
+  const sites = main.flatMap((body) => {
+    const table = parseDatexEnergyTable(parseXmlDocument(body), options);
+    accountFor(body);
+    return table;
+  });
   // A status names its refill point by site, station and point, or by the
   // bare point id where that is unique in the table.
   const points = new Map<string, number>();
@@ -479,11 +552,18 @@ export function parseDatex2(
     (unique(pointId) ? statuses.get(pointKey(undefined, undefined, pointId)) : undefined);
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
-  let unplaced = 0;
   for (const site of sites) {
     if (bicyclesOnly(site)) continue;
     if (site.point === undefined) {
-      unplaced++;
+      const states = site.stations.flatMap((station) =>
+        station.points.map((refill) => statusOf(site.id, station.id, refill.id)?.status ?? ""),
+      );
+      if (
+        states.length > 0 &&
+        states.every((s) => own(DATEX2_REFILL_POINT_STATUSES, s) === "removed")
+      )
+        recordOver(feed.id, siteId(feed, site.id), "no_geometry");
+      else recordUnread(feed.id, "no_geometry", siteId(feed, site.id));
       continue;
     }
     if (seen.has(site.id)) continue;
@@ -538,7 +618,10 @@ export function parseDatex2(
       }
     }
     // Every charge point taken away: the site is gone.
-    if (listed > 0 && evses.length === 0) continue;
+    if (listed > 0 && evses.length === 0) {
+      recordOver(feed.id, siteId(feed, site.id));
+      continue;
+    }
     for (const [keys, subject] of subjects) {
       for (const k of keys) indexStatus(index, k, subject);
     }
@@ -564,6 +647,13 @@ export function parseDatex2(
         else connector.tariffIds = ids;
       }
     }
+    const bay = evses.length === 0 ? undefined : bayOf(site, unknown);
+    if (bay !== undefined) for (const evse of evses) evse.bays = [{ key: bay.key }];
+    const amenities = (site.facilities ?? []).flatMap(
+      (code) => lookup(FACILITIES, code, unknown) ?? [],
+    );
+    // How many spaces the car park has is no property of a charging site.
+    if (site.carParkingCapacity !== undefined) recordSkipped(feed.id, "unknown_value");
     const name = site.names[0];
     const methods = site.stations.flatMap((s) => s.authMethods);
     const authentication = [
@@ -598,6 +688,8 @@ export function parseDatex2(
       ...(parkingType === undefined ? {} : { parkingType }),
       ...(site.siteType === "siteType:roofedStation" ? { roofed: true } : {}),
       ...(energyMix === undefined ? {} : { energyMix }),
+      ...(amenities.length === 0 ? {} : { amenities }),
+      ...(bay === undefined ? {} : { bays: [bay] }),
       ...(evses.length > 0 && evses.every((e) => e.lifecycle === "planned")
         ? { lifecycle: "planned" as const }
         : {}),
@@ -605,7 +697,6 @@ export function parseDatex2(
     };
     out.features.push(siteDraft(feed, input, ctx.fetchedAt));
   }
-  recordSkipped(feed.id, "no_geometry", unplaced);
   out.statusIndex = index;
   colocateSites(out);
   out.observations = datexStatusReadings(feed, statuses, index, ctx).observations;
@@ -644,6 +735,7 @@ function statusesOf(bodies: readonly Buffer[], feedId: string): Map<string, Date
         else if (!newer(other, status)) statuses.set(key, { ...status, status: "unknown" });
       }
     }
+    accountFor(body);
   }
   return statuses;
 }
@@ -659,7 +751,7 @@ function statusesOf(bodies: readonly Buffer[], feedId: string): Map<string, Date
  * window: the publisher has stopped renewing it.
  */
 function datexStatusReadings(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   statuses: ReadonlyMap<string, DatexEnergyStatus>,
   index: StatusIndex,
   ctx: ParseContext,
@@ -693,7 +785,7 @@ function datexStatusReadings(
 
 /** The status-only reading of a DATEX II energy infrastructure status publication. */
 export function parseDatex2Status(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

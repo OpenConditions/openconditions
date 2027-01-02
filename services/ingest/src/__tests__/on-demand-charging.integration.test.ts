@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
+import type { ChargingCatalogFeed } from "@openconditions/charging";
+import { chargingReaders } from "@openconditions/charging/test/readers";
 import type { ImpersonationClient } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { writeSnapshot } from "@openconditions/storage";
@@ -8,8 +9,10 @@ import Fastify from "fastify";
 import { describe, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { approveFeed, testAuthority } from "./helpers/authority.js";
 import { canonicalOf, north } from "./helpers/canonical.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { heldFor } from "./helpers/credentials.js";
 import { fakeLookup } from "./helpers/on-demand.js";
 import { getFeatures, useOnDemandApi } from "./helpers/on-demand-api.js";
 
@@ -65,7 +68,7 @@ const api = useOnDemandApi({
   fetch: upstream,
   feeds: [osmCharging],
   stored: [ocmCharging, ocpdb, ndw],
-  env: {},
+  credentials: {},
 });
 const read = (operator: boolean) => api.get(READ, operator);
 
@@ -108,9 +111,12 @@ describe("on-demand charging", () => {
   });
 
   test("an OCPDB site and the OSM station 30 m away are one canonical site; two NDW locations 25 m apart are not", async () => {
-    const parsed = chargingDomain.formats["ocpi"]!.parse(
+    const parsed = chargingReaders["ocpi"]!.parse(
       ocpdb as ChargingCatalogFeed,
-      { main: [ocpiFixture("ocpdb-locations.json")] },
+      {
+        main: [ocpiFixture("ocpdb-locations.json")],
+        sources: [ocpiFixture("ocpdb-sources.json")],
+      },
       ctx,
     );
     const wangen = parsed.features.find(
@@ -137,7 +143,7 @@ describe("on-demand charging", () => {
         },
       ],
     };
-    const osm = chargingDomain.formats["overpass"]!.parse(
+    const osm = chargingReaders["overpass"]!.parse(
       osmCharging as ChargingCatalogFeed,
       { main: [Buffer.from(JSON.stringify(element))] },
       ctx,
@@ -168,7 +174,7 @@ describe("on-demand charging", () => {
         longitude: coordinates.longitude,
       },
     };
-    const ndwParsed = chargingDomain.formats["ocpi"]!.parse(
+    const ndwParsed = chargingReaders["ocpi"]!.parse(
       ndw as ChargingCatalogFeed,
       { main: [Buffer.from(JSON.stringify([qwc, neighbour]))] },
       ctx,
@@ -187,7 +193,8 @@ describe("on-demand charging", () => {
     expect(second.canonical_feature_id).not.toBe(first.canonical_feature_id);
   });
 
-  test("an OCM cell read fills a cell once and serves the operator only", async () => {
+  /** The API over the Open Charge Map feed, which answers every cell with `body`. */
+  async function ocmApi(body: Buffer) {
     // Open Charge Map answers through the impersonating client, never plain fetch.
     const impersonated: { url: string; headers: Record<string, string> }[] = [];
     const client: ImpersonationClient = {
@@ -196,40 +203,48 @@ describe("on-demand charging", () => {
         return {
           status: 200,
           headers: new Headers({ "content-type": "application/json" }),
-          body: new Response(fixture("ocm.json")).body,
+          body: new Response(new Uint8Array(body)).body,
         };
       },
     };
     const plain: string[] = [];
+    await approveFeed(api.sql, ocmCharging);
+    const authority = await testAuthority(api.sql);
     const ocmApp = Fastify();
     registerScope(ocmApp, TOKEN);
     registerApiRoutes(ocmApp, api.sql, {
       registry: productionRegistry(),
       now: () => NOW,
       onDemand: {
+        authority,
         catalog: { feeds: [ocmCharging] },
         fetch: (async (input: string | URL | Request) => {
           plain.push(input instanceof Request ? input.url : String(input));
           return new Response("unexpected", { status: 500 });
         }) as typeof fetch,
         lookup: fakeLookup,
-        impersonation: { client, lookup: fakeLookup },
+        impersonation: client,
         deadlineMs: 10_000,
         instanceId: "test.local",
-        env: { OCM_CHARGING_API_KEY: "ocm-test-key" },
+        ...heldFor([ocmCharging], { "ocm-charging.api_key": "ocm-test-key" }),
       },
     });
     await ocmApp.ready();
+    return { ocmApp, impersonated, plain };
+  }
+
+  test("an OCM cell read fills a cell once and serves the operator only", async () => {
+    const { ocmApp, impersonated, plain } = await ocmApi(fixture("ocm.json"));
     try {
-      // Around Rue de Neudorf, Scheidhof: the 0.25° cell 6.0–6.25 E, 49.5–49.75 N.
-      const readLuxembourg = (operator: boolean) =>
+      // Around the motorway services of Grič: the 0.25° cell 15.5 to 15.75 E, 45.75 to 46 N.
+      const readGric = (operator: boolean) =>
         getFeatures(
           ocmApp,
           TOKEN,
-          "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1",
+          "/features?bbox=15.58,45.88,15.61,45.90&kind=charging_site&canonical=1&acquisition=interactive&acquireSource=ocm-charging",
           operator,
         );
-      const body = await readLuxembourg(true);
+      const body = await readGric(true);
       expect(body.coverage).toEqual({
         partial: false,
         sources: [{ id: "ocm-charging", complete: true }],
@@ -237,35 +252,67 @@ describe("on-demand charging", () => {
       expect(plain).toEqual([]);
       expect(impersonated).toHaveLength(1);
       expect(impersonated[0]!.url).toBe(
-        "https://api.openchargemap.io/v3/poi/?output=json&boundingbox=(49.5,6),(49.75,6.25)&maxresults=1000&compact=false&verbose=false",
+        "https://api.openchargemap.io/v3/poi/?output=json&boundingbox=(45.75,15.5),(46,15.75)&maxresults=1000&compact=false&verbose=false",
       );
       const key = Object.entries(impersonated[0]!.headers).find(
         ([name]) => name.toLowerCase() === "x-api-key",
       );
       expect(key?.[1]).toBe("ocm-test-key");
 
-      // Four of the five records lie outside the cell; the one inside credits its provider.
+      // The other records lie outside the cell; the one inside is its provider's, under its licence.
       expect(body.records).toHaveLength(1);
       const [site] = body.records;
       expect(site!["provenance"]).toMatchObject({
         sourceId: "ocm-charging",
         accessMode: "on_demand",
-        upstream: [
-          {
-            publisher: "Oplaadpalen.nl",
-            license:
-              "Licensed under Attribution-NonCommercial-ShareAlike 3.0 : http://creativecommons.org/licenses/by-nc-sa/3.0/",
-          },
-        ],
+        attribution: {
+          publisher: { name: "Open Charge Map Contributors" },
+          license: "CC-BY-4.0",
+        },
+        upstream: [{ publisher: "Open Charge Map Contributors", license: "CC-BY-4.0" }],
       });
 
       // The cell is fresh: a second read fetches nothing, and the public is given nothing.
-      await readLuxembourg(true);
+      await readGric(true);
       expect(impersonated).toHaveLength(1);
-      const open = await readLuxembourg(false);
+      const open = await readGric(false);
       expect(impersonated).toHaveLength(1);
       expect(open.records).toEqual([]);
       expect(JSON.stringify(open)).not.toMatch(/ocm-charging/);
+    } finally {
+      await ocmApp.close();
+    }
+  });
+
+  test("an OCM cell of a thousand results is reported as cut short, for the records it may publish too", async () => {
+    const pois = JSON.parse(fixture("ocm.json").toString("utf8")) as Record<string, unknown>[];
+    const [closed, open] = pois as [Record<string, unknown>, Record<string, unknown>];
+    // In the cell 6.0 to 6.25 E, 49.5 to 49.75 N: two that are Open Charge Map's
+    // own, the others Oplaadpalen.nl's, which its licence does not let pass on.
+    const answer = Array.from({ length: 1000 }, (_, i) => ({
+      ...closed,
+      ID: 900_000 + i,
+      ...(i < 2 ? { DataProvider: open["DataProvider"] } : {}),
+    }));
+    const { ocmApp, impersonated } = await ocmApi(Buffer.from(JSON.stringify(answer)));
+    try {
+      // The second read is answered from what is stored.
+      for (let read = 0; read < 2; read++) {
+        const body = await getFeatures(
+          ocmApp,
+          TOKEN,
+          "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1&acquisition=interactive&acquireSource=ocm-charging",
+          true,
+        );
+        expect(body.coverage).toEqual({
+          partial: true,
+          sources: [{ id: "ocm-charging", complete: false, reason: "capped" }],
+        });
+        for (const record of body.records)
+          expect(record["provenance"]).toMatchObject({ attribution: { license: "CC-BY-4.0" } });
+        expect(body.records.length).toBeGreaterThan(0);
+      }
+      expect(impersonated).toHaveLength(1);
     } finally {
       await ocmApp.close();
     }

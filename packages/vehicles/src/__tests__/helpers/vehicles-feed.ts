@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { testCatalogue } from "@openconditions/conformance";
 import { type ParseContext, readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
-import { vehiclesDomain } from "../../domain.js";
+import { vehiclesDomain } from "../../descriptor.js";
 
 export const FEEDS_DIR = join(import.meta.dirname, "..", "..", "..", "..", "..", "feeds");
 

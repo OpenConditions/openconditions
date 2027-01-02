@@ -1,12 +1,15 @@
 import {
+  accountFor,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-  recordSkipped,
+  readList,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   digitrafficLocation,
   digitrafficStatuses,
@@ -16,21 +19,18 @@ import {
   type OcpiLocation,
   text,
 } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings, tariffsLeftOut } from "./ocpi.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import {
+  type EvseState,
+  heldTariff,
+  mapOcpi,
+  ocpiStatusReadings,
+  tariffsLeftOut,
+  unreadSite,
+} from "./ocpi.js";
 
 /** The features of a `locations/all` feature collection. */
-function featuresOf(body: Buffer): unknown[] {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(body.toString("utf8"));
-  } catch (error) {
-    throw new OcpiDecodeError(`not JSON: ${(error as Error).message}`);
-  }
-  const features = isRecord(doc) ? doc["features"] : undefined;
-  if (!Array.isArray(features)) throw new OcpiDecodeError("the payload carries no features list");
-  return features;
-}
+const featuresOf = (body: Buffer) => readList(body, "the location collection", "features");
 
 /**
  * Why a feature the OCPI decoder refused was dropped: one with an id but no
@@ -45,6 +45,19 @@ function refusedReason(feature: unknown): "no_geometry" | "malformed" {
   return typeof lat === "number" && typeof lon === "number" ? "malformed" : "no_geometry";
 }
 
+/** What the site of a refused feature is stored under, when it still gives its id. */
+function refusedSite(feed: ChargingReaderFeed, feature: unknown): string | undefined {
+  const properties = isRecord(feature) ? feature["properties"] : undefined;
+  if (!isRecord(properties)) return undefined;
+  const operator = isRecord(properties["operator"]) ? properties["operator"] : {};
+  const raw = {
+    id: properties["id"],
+    country_code: operator["countryCode"],
+    party_id: operator["partyId"],
+  };
+  return unreadSite(feed, raw, { ofParty: true });
+}
+
 /**
  * Fintraffic's AFIR charging network: OCPI locations as GeoJSON in `main`,
  * the EVSE statuses by eMI3 id in `status` (dated by the operator's own
@@ -52,7 +65,7 @@ function refusedReason(feature: unknown): "no_geometry" | "malformed" {
  * the decoder refuses is counted by why.
  */
 export function parseDigitraffic(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -64,13 +77,15 @@ export function parseDigitraffic(
       locations.push(digitrafficLocation(feature));
     } catch (error) {
       if (!(error instanceof OcpiDecodeError)) throw error;
-      recordSkipped(feed.id, refusedReason(feature));
+      recordUnread(feed.id, refusedReason(feature), refusedSite(feed, feature));
     }
   }
   const statuses = statusesOf(feed.id, payloads["status"] ?? []);
-  const tariffs = (payloads["tariffs"] ?? []).flatMap((body) =>
-    digitrafficTariffs(body, () => recordSkipped(feed.id, "malformed")),
-  );
+  const tariffs = (payloads["tariffs"] ?? []).flatMap((body) => {
+    const page = digitrafficTariffs(body, () => countSkipped(feed.id, "malformed"));
+    accountFor(body);
+    return page;
+  });
   return mapOcpi(
     feed,
     {
@@ -89,17 +104,18 @@ function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, Evse
   const statuses = new Map<string, EvseState>();
   for (const body of bodies) {
     for (const { evseId, status, at } of digitrafficStatuses(body, () =>
-      recordSkipped(feedId, "malformed"),
+      countSkipped(feedId, "malformed"),
     )) {
       statuses.set(evseId, at === undefined ? { status } : { status, at });
     }
+    accountFor(body);
   }
   return statuses;
 }
 
 /** The status-only reading of Fintraffic's `status` role. */
 export function parseDigitrafficStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

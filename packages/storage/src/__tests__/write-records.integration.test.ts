@@ -3,6 +3,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { componentRows } from "../record-rows.js";
 import { tombstoneRecords, type WriteContext, writeSnapshot } from "../write-records.js";
 import {
@@ -369,8 +370,15 @@ describe("feature component synchronization", () => {
 
   it("erases components and history on rights revocation and recreates them on owner restore", async () => {
     await seedComponents();
-    await sql.begin((tx) =>
-      tombstoneRecords(tx, "feature", [featureId("s1")], "rights_revoked", ctx(T2)),
+    await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+      tombstoneRecords(
+        publication,
+        "nl-ndw-flow",
+        "feature",
+        [featureId("s1")],
+        "rights_revoked",
+        ctx(T2),
+      ),
     );
     expect(await storedComponents()).toEqual([]);
     expect(await componentDml()).toEqual([
@@ -592,30 +600,22 @@ describe("writeSnapshot", () => {
     ]);
   });
 
-  it("restores tombstones, takes over peer copies and refreshes unchanged expiry in a partial poll", async () => {
+  it("restores tombstones and refreshes unchanged expiry in a partial poll", async () => {
     const source = "nl-ndw-events";
     const a = situationDraft("a");
     const b = situationDraft("b");
-    const c = situationDraft("c");
     await writeSnapshot(sql, source, { situations: [a, b] }, ctx(T1));
     await writeSnapshot(sql, source, { situations: [b] }, ctx(T2));
-    await writeSnapshot(
-      sql,
-      source,
-      { situations: [c] },
-      { ...ctx(T2, false), instanceId: "peer.example" },
-    );
     const result = await writeSnapshot(
       sql,
       source,
-      { situations: [a, { ...b, freshness: { fetchedAt: T3, expiresAt: T4 } }, c] },
+      { situations: [a, { ...b, freshness: { fetchedAt: T3, expiresAt: T4 } }] },
       ctx(T3, false),
     );
     expect(result.counts.situation).toEqual({
       ...zeroCounts,
       restored: 1,
       unchanged: 1,
-      updated: 1,
     });
     expect(
       await sql`SELECT source_record_id, revision, expires_at FROM conditions.situation
@@ -623,7 +623,6 @@ describe("writeSnapshot", () => {
     ).toEqual([
       { source_record_id: "a", revision: 3, expires_at: null },
       { source_record_id: "b", revision: 1, expires_at: new Date(T4) },
-      { source_record_id: "c", revision: 2, expires_at: null },
     ]);
   });
 
@@ -861,17 +860,12 @@ describe("writeSnapshot", () => {
   it("withdraws situations in bounded updates with history and binding work for every revision", async () => {
     const situations = ["a", "b", "c", "d", "e"].map((id) => situationDraft(id));
     await writeSnapshot(sql, "nl-ndw-events", { situations }, ctx(T1));
-    const updates: (number | "point")[] = [];
+    const updates: number[] = [];
     const debug = sql.options.debug;
     vi.stubEnv("OPENCONDITIONS_DB_WRITE_BATCH_SIZE", "2");
     sql.options.debug = (_connection, query, parameters) => {
       if (!/^UPDATE conditions\.situation\b/.test(query)) return;
-      const payload = parameters[0];
-      updates.push(
-        typeof payload === "string" && payload.startsWith("[")
-          ? JSON.parse(payload).length
-          : "point",
-      );
+      updates.push(JSON.parse(parameters[0] as string).length);
     };
     try {
       const result = await writeSnapshot(
@@ -897,25 +891,25 @@ describe("writeSnapshot", () => {
       ORDER BY s.id`;
     expect(withdrawn).toEqual(situations.map(({ id }) => ({ id })));
     expect(await sql`SELECT 1 FROM conditions.situation_effect`).toEqual([]);
-    expect(updates).toEqual([2, 2, "point"]);
+    expect(updates).toEqual([2, 2, 1]);
   });
 
-  it("updates a repeated ID twice from the same previous revision and skips missing IDs", async () => {
+  it("erases a repeated ID once, its place with it, and skips missing IDs", async () => {
     await seedComponents();
     const id = featureId("s1");
-    await sql.begin(async (tx) => {
+    await publishSources(sql, ["nl-ndw-flow"], async (publication) => {
       await tombstoneRecords(
-        tx,
+        publication,
+        "nl-ndw-flow",
         "feature",
         [id, featureId("missing"), id],
         "rights_revoked",
         ctx(T2),
       );
-      // Two tombstones fire row triggers, then erasure clears the geometry once.
-      const stats = await tx`
+      const stats = await publication.tx`
         SELECT n_tup_upd::int AS updates FROM pg_stat_xact_user_tables
         WHERE relid = 'conditions.feature'::regclass`;
-      expect(stats).toEqual([{ updates: 3 }]);
+      expect(stats).toEqual([{ updates: 1 }]);
     });
     expect(await sql`SELECT revision, geom FROM conditions.feature`).toEqual([
       { revision: 2, geom: null },
@@ -966,25 +960,6 @@ describe("writeSnapshot", () => {
     const [restored] = await sql`SELECT tombstone_reason, record ? 'tombstone' AS has_tombstone
       FROM conditions.situation WHERE id = 'oc:situation:nl-ndw-events:b'`;
     expect(restored).toEqual({ tombstone_reason: null, has_tombstone: false });
-  });
-
-  it("leaves a peer's copy for the peer to withdraw", async () => {
-    await writeSnapshot(
-      sql,
-      "nl-ndw-events",
-      { situations: [situationDraft("a"), situationDraft("b")] },
-      { ...ctx(T1), instanceId: "peer.example" },
-    );
-    const own = await writeSnapshot(
-      sql,
-      "nl-ndw-events",
-      { situations: [situationDraft("a")] },
-      ctx(T2),
-    );
-    expect(own.counts.situation.withdrawn).toBe(0);
-    const [b] = await sql`SELECT tombstoned_at, instance_id FROM conditions.situation
-      WHERE id = 'oc:situation:nl-ndw-events:b'`;
-    expect(b).toEqual({ tombstoned_at: null, instance_id: "peer.example" });
   });
 
   it("withdraws nothing from a partial snapshot", async () => {
@@ -1093,17 +1068,22 @@ describe("writeSnapshot", () => {
     expect(b).toEqual({ kind: "incident", tombstone_reason: null });
   });
 
-  it("stores a record a poll repeats once, as its last copy says", async () => {
+  it("stores a record a poll repeats once, as its last copy says, and counts the others", async () => {
     const first = situationDraft("dup", { certainty: "possible" });
     const last = situationDraft("dup", { certainty: "observed" });
     const summary = await writeSnapshot(
       sql,
       "nl-ndw-events",
-      { situations: [first, last] },
+      { situations: [first, situationDraft("once"), last] },
       ctx(T1),
     );
-    expect(summary.counts.situation).toMatchObject({ created: 1 });
-    const rows = await sql`SELECT certainty FROM conditions.situation`;
+    expect(summary.counts.situation).toMatchObject({ created: 2 });
+    expect(summary.rejected).toEqual([]);
+    expect(summary.repeated).toEqual([
+      { class: "situation", id: "oc:situation:nl-ndw-events:dup" },
+    ]);
+    const rows = await sql`SELECT certainty FROM conditions.situation
+      WHERE id = 'oc:situation:nl-ndw-events:dup'`;
     expect(rows).toEqual([{ certainty: "observed" }]);
     expect(await revisions("situation", "oc:situation:nl-ndw-events:dup")).toEqual([
       { revision: 1, change_kinds: ["created"] },

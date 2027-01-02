@@ -47,19 +47,35 @@ describe("baseline schema", () => {
  * PostgreSQL's 63-byte identifier limit is shortened.
  */
 const NAMED_BY_PURPOSE: Record<string, string> = {
-  federation_subscription_target_key: "federation_subscription",
+  federation_outbox_class_frontier_idx: "federation_outbox",
+  federation_outbox_inputs_idx: "federation_outbox",
+  federation_outbox_offer_subject_idx: "federation_outbox",
   feature_external_ids_idx: "feature",
   feature_id_bytes_idx: "feature",
   feature_id_rights_revoked_idx: "feature",
+  instance_decision_committed_key: "instance_decision",
+  observation_descriptor_receipt_hash_idx: "observation_descriptor",
+  observation_latest_receipt_hash_idx: "observation_latest",
+  observation_rollup_hourly_single_receipt_idx: "observation_rollup_hourly",
+  observation_rollup_hourly_multiple_receipts_idx: "observation_rollup_hourly",
+  observation_rollup_daily_single_receipt_idx: "observation_rollup_daily",
+  observation_rollup_daily_multiple_receipts_idx: "observation_rollup_daily",
+  sensor_baseline_single_receipt_idx: "sensor_baseline",
+  sensor_baseline_multiple_receipts_idx: "sensor_baseline",
+  peer_member_deadline_idx: "peer_member",
+  segment_profile_single_receipt_idx: "segment_profile",
+  segment_profile_multiple_receipts_idx: "segment_profile",
   observation_latest_series_key: "observation_latest",
   observation_latest_value_money_fuel_price_idx: "observation_latest",
   offer_id_bytes_idx: "offer",
   offer_id_rights_revoked_idx: "offer",
+  peer_series_key: "peer_series",
   report_evidence_merged_idx: "report_evidence",
   situation_evidence_state_crowd_idx: "situation",
   situation_review_queue_idx: "situation",
   situation_id_bytes_idx: "situation",
   situation_id_rights_revoked_idx: "situation",
+  source_poll_attempt_running_idx: "source_poll_attempt",
 };
 
 const NAME_SUFFIX: Record<string, string> = { p: "pkey", u: "key", f: "fkey", U: "key", i: "idx" };
@@ -73,6 +89,23 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
   segment_speed_los_check: {
     table: "segment_speed",
     values: ["free_flow", "heavy", "queuing", "stationary", "blocked", "unknown"],
+  },
+  source_approval_blocked_check: {
+    table: "source_approval",
+    values: ["paused", "withdrawn", "recovering", "unused", "received"],
+  },
+  provider_credential_value_purpose_check: {
+    table: "provider_credential_value",
+    values: ["tls", "token", "request"],
+  },
+  feed_setting_role_check: { table: "feed_setting", values: ["primary", "heavy"] },
+  instance_decision_outcome_check: {
+    table: "instance_decision",
+    values: ["committed", "restricted", "refused"],
+  },
+  importer_trust_name_check: {
+    table: "importer_trust",
+    values: ["root", "timestamp", "snapshot", "targets"],
   },
   segment_speed_confidence_check: { table: "segment_speed", values: ["measured", "estimated"] },
   record_binding_status_check: {
@@ -91,13 +124,34 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
     table: "record_binding",
     values: ["single", "both", "unknown"],
   },
-  federation_subscription_status_check: {
-    table: "federation_subscription",
-    values: ["active", "push_disabled"],
-  },
   federation_tombstone_reason_check: {
     table: "federation_tombstone",
     values: ["expired", "withdrawn", "superseded", "cancelled", "rights_revoked", "rejected"],
+  },
+  event_publication_record_class_check: {
+    table: "event_publication",
+    values: ["situation", "feature", "offer"],
+  },
+  federation_outbox_record_class_check: {
+    table: "federation_outbox",
+    values: ["situation", "feature", "offer"],
+  },
+  ingest_role_lease_role_check: {
+    table: "ingest_role_lease",
+    values: ["primary", "heavy", "operator"],
+  },
+  dispatch_reservation_role_check: {
+    table: "dispatch_reservation",
+    values: ["primary", "heavy", "operator"],
+  },
+  raw_purge_role_check: { table: "raw_purge", values: ["primary", "heavy"] },
+  source_poll_attempt_role_check: {
+    table: "source_poll_attempt",
+    values: ["primary", "heavy", "operator"],
+  },
+  source_poll_attempt_purpose_check: {
+    table: "source_poll_attempt",
+    values: ["poll", "cell", "baseline", "auxiliary", "operator"],
   },
 };
 
@@ -114,6 +168,7 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "valid_until",
     "value_num",
     "fetch_id",
+    "descriptor_id",
     "retention_days",
     "raw_part",
     "temporality",
@@ -136,14 +191,19 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "contributor_receipt_ids",
     "bins",
     "counts",
+    "location_hash",
   ],
   observation_latest: [
     "series_id",
+    "publication_version",
+    "selection_version",
+    "deadline_version",
     "effective_from",
     "since_at",
     "updated_at",
     "location_changed_at",
     "effective_until",
+    "los_confirmed_at",
     "expires_at",
     "value_num",
     "confidence_score",
@@ -169,12 +229,11 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "currency",
     "fused_from",
     "fused_sources",
+    "fused_location_source",
     "evidence_state",
     "geom",
     "reading",
     "template",
-    "los_confirmed_at",
-    "fused_location_source",
   ],
 };
 
@@ -220,7 +279,13 @@ describe("schema conventions", () => {
         AND c.contype IN ('p', 'u', 'x'))
       ORDER BY 1, 2`;
     expect(objects.map((row) => row.table)).toEqual(
-      expect.arrayContaining(["observation", "observation_latest", "situation"]),
+      expect.arrayContaining([
+        "observation",
+        "observation_cleanup",
+        "observation_descriptor",
+        "observation_latest",
+        "situation",
+      ]),
     );
     const misnamed: string[] = [];
     const byPurpose: string[] = [];
@@ -260,10 +325,20 @@ describe("schema conventions", () => {
        ORDER BY 1`;
     expect(identity).toEqual(
       [
+        "archive_withdrawal.generation",
+        "dispatch_reservation.id",
+        "feature.position",
         "federation_outbox.seq",
+        "instance_decision.id",
+        "observation_descriptor.id",
         "observation_latest.series_id",
+        "offer.position",
+        "peer_grant.ref",
+        "peer_record.ref",
+        "peer_series.ref",
         "report_evidence.id",
         "report_refusal.id",
+        "situation.position",
         "source_poll_attempt.id",
       ].map((column) => ({ column, generation: "BY DEFAULT" })),
     );
@@ -283,13 +358,13 @@ describe("schema conventions", () => {
       const admitted = [...check.definition.matchAll(/'([^']*)'::text/g)].map((m) => m[1]);
       expect(admitted.sort(), check.name).toEqual([...expected.values].sort());
     }
-    const [coverage] = await sql<{ definition: string }[]>`
+    const [checkpoint] = await sql<{ definition: string }[]>`
       SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-       WHERE conname = 'geonet_coverage_order_check'`;
-    expect(coverage?.definition).toBe("CHECK ((covered_from < covered_until))");
+       WHERE conname = 'importer_checkpoint_positive_check'`;
+    expect(checkpoint?.definition).toBe("CHECK (((version > 0) AND (revision > 0)))");
   }, 30_000);
 
-  it("preserves the baseline observation layout and appends later columns", async () => {
+  it("lays the observation columns out without alignment padding", async () => {
     const rows = await sql<{ table: string; columns: string[] }[]>`
       SELECT r.relname AS table, array_agg(a.attname::text ORDER BY a.attnum) AS columns
         FROM pg_attribute a
@@ -358,12 +433,12 @@ describe("schema conventions", () => {
         FROM information_schema.columns
        WHERE table_schema = 'conditions' AND (table_name, column_name) IN
          (('jma_budget', 'day'), ('segment_observation', 'confidence_score'),
-          ('segment_observation', 'confidence'), ('smn_cap_message', 'retrieval'))
+          ('segment_observation', 'confidence'), ('bulletin_message', 'retrieval'))
        ORDER BY 1`;
     expect(columns).toEqual([
+      { column: "bulletin_message.retrieval", type: "jsonb", default: null },
       { column: "jma_budget.day", type: "date", default: null },
       { column: "segment_observation.confidence_score", type: "double precision", default: null },
-      { column: "smn_cap_message.retrieval", type: "jsonb", default: null },
     ]);
   }, 30_000);
 });

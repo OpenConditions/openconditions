@@ -1,215 +1,250 @@
-import type { Readable } from "node:stream";
+import {
+  ARGUMENT_ORIGINS,
+  type AuxiliaryDescriptor,
+  type SlotDescriptor,
+  slotFacts,
+  slotKey,
+} from "@openconditions/importer-contract";
 import type { ZodRawShape } from "zod";
-import type { ParseOutput, StatusIndex, StatusOutput } from "../parse-output.js";
-import type { DigestTee, PayloadDigest } from "../payload.js";
-import type { Cell } from "./cells.js";
 import type { CatalogResolver } from "./resolvers.js";
 import type { CatalogFeed, FeedDefinition } from "./types.js";
 
 /**
- * One endpoint role a format reads. A role with `decoders` holds reference data
- * (a site table, a station registry) that one of those decoders reads; a role
- * without is a payload the format parses itself.
+ * What a domain (roads, parking, …) declares as data: its product list, the
+ * feed fields it adds to the base shape, and a descriptor per feed format.
+ * It loads no reader, so the catalogue, its review and a denial work whatever
+ * state the readers are in.
  */
-export interface EndpointRole {
-  /**
-   * Whether a poll needs the role: an optional role that fails with nothing
-   * held leaves the poll to go on without it.
-   */
-  required: boolean;
-  decoders?: readonly string[];
-  /**
-   * A role whose answers hold only the changes since the previous one, over
-   * the snapshot the named role holds: a poll parses every answer since that
-   * role's last fetch, oldest first, and a fresh snapshot starts them anew.
-   */
-  accumulatesSince?: string;
-  /**
-   * How far back an answer of changes reaches (the publisher's window): a
-   * role failing for longer has missed changes, so its snapshot is fetched
-   * afresh. Unset, any failure is such a gap.
-   */
-  changesWindowSec?: number;
-  /**
-   * A role of live states only, of what the other data roles describe: a
-   * poll that fetches no other role reads it through the format's
-   * `parseStatus`, without the snapshot.
-   */
-  status?: boolean;
-  /**
-   * A `status` role whose every answer lists all the states its publisher
-   * holds now, so that the readings `parseStatus` gives it are every polled
-   * change-only reading of the source: one stored and not among them has
-   * ended. That takes an index placing every point the full parse published,
-   * so one built without a fresh list, or while a shrink was withheld, ends
-   * none. Unset, a poll of live states alone ends none. Never set on a role
-   * of changes (`accumulatesSince`).
-   */
-  statesComplete?: boolean;
-  /**
-   * An optional role the format's offers are read from. A poll that goes on
-   * without it cannot state them: the stored offers still valid stay, with
-   * the components' references to them, instead of being withdrawn.
-   */
-  offers?: boolean;
-}
-
-/** Role → the payloads of that role's latest fetch. */
-export type FeedPayloads = Readonly<Record<string, readonly Buffer[]>>;
-
-export interface ParseContext {
-  /** When the poll fetched its payloads (ISO instant); dates readings the source leaves undated. */
-  fetchedAt: string;
-  /** Optional acquisition upper bound; does not date observations or identify source revisions. */
-  publicationExpiresAt?: string;
-  cadenceSec: number;
-  /** Decoded reference data by role. */
-  reference: Readonly<Record<string, unknown>>;
-  /**
-   * Reports that the payload names something the reference data of `role` does
-   * not hold, such as a newer revision of a site. The data is then loaded
-   * again before its cadence is up, though not on every poll. Only a format
-   * that streams its payload is given it.
-   */
-  referenceOutdated?(role: string): void;
-  /** Acquisition URL and decoded-byte identity, by role; never source document metadata. */
-  payloadEvidence?: Readonly<Record<string, readonly PayloadDigest[]>>;
-  /**
-   * The grid cell an on-demand read fetched the payloads for: a source whose
-   * answer reaches past the cell's edges keeps only what lies inside it.
-   */
-  cell?: Cell;
-}
-
-/**
- * A digesting tee for one streamed body and what to do when the stream ends:
- * keep what passed through (`ok`, e.g. archive it as a raw payload), or drop it
- * (a failed attempt, which a retry replaces with a fresh tee).
- */
-export interface StreamTee {
-  tee: DigestTee;
-  finish(ok: boolean): Promise<void>;
-}
-
-/** The document of a feed's main endpoint, as the caller downloaded it. */
-export interface StreamInput {
-  /** The endpoint URL with credentials scrubbed: what logs and the payload digest name. */
-  url: string;
-  /** Opens the document, decoded when the endpoint is `gzip`. */
-  open(): Promise<Readable>;
-  /** A fresh tee for the decoded body: its digest is the poll's payload identity. */
-  tee(): Promise<StreamTee>;
-}
-
-/**
- * A format whose payload is too large to buffer: it reads the main endpoint's
- * body as a stream (through the tee, for the digest and raw archive) and
- * returns what the buffered `parse` would, plus the payload's digest. Throws
- * on a truncated or unreadable document so the last good publication stands.
- */
-export interface StreamingParse<F extends CatalogFeed = CatalogFeed> {
-  read(
-    feed: F,
-    input: StreamInput,
-    ctx: ParseContext,
-  ): Promise<{ output: ParseOutput; payload: PayloadDigest }>;
-}
-
-/** How a domain reads one feed format. */
-export interface FeedFormat<F extends CatalogFeed = CatalogFeed> {
-  id: string;
-  /** Source qualification gate, enforced before any worker or live checker acquisition. */
-  acquisitionBlocked?: string;
-  /** Hold acquisition roles provisionally until publication succeeds. */
-  transactionalRoles?: boolean;
-  kind: "situations" | "measurements" | "features";
-  /** Blocks worker acquisition until full-scope operator qualification is recorded. */
-  acquisitionBlockedReason?: string;
-  /** The products a feed of this format may carry. */
-  products: readonly string[];
-  /** The feature and offer kinds and the properties the format emits, which on-demand routing reads. */
-  produces?: { kinds: readonly string[]; properties: readonly string[] };
-  /**
-   * A measurements format whose publisher may rightly answer with no reading
-   * (a fleet with no vehicle out): a poll that parses to none is a complete
-   * empty answer, not a failure that keeps the last publication.
-   */
-  mayBeEmpty?: true;
-  /** Reject the whole candidate if any canonical record fails; retain role state until publication. */
-  atomicCandidate?: true;
-  /** Revalidate source-clock freshness even when HTTP confirms held bytes unchanged. */
-  reparseUnchanged?: true;
-  /** Fail the whole measurement publication on any canonical rejection. */
-  atomicMeasurements?: true;
-  /**
-   * A measurements format whose every poll restates each transient reading
-   * still in effect (the latest position of every vehicle out): a transient
-   * series of its source that a poll with readings does not restate has
-   * ended, such as the place a vehicle has since moved on from.
-   */
-  restatesTransient?: true;
-  /** Retained responses must be parsed and their publisher clock validated even after HTTP 304. */
-  sourceClock?: true;
-  endpoints: Readonly<Record<string, EndpointRole>>;
-  /** What the service asks the publisher for besides the feed's endpoints, which an operator reviews with them. */
-  alsoRequests?: readonly string[];
-  /** One poll's payloads as record drafts; throws when a payload cannot be read. */
-  parse(feed: F, payloads: FeedPayloads, ctx: ParseContext): ParseOutput;
-  /**
-   * The readings the full parse would give the status records of `payloads`
-   * (its `status` roles only), placed through the index the last full parse
-   * returned; a record the index does not name is rejected. No features, no
-   * offers.
-   */
-  parseStatus?(
-    feed: F,
-    payloads: FeedPayloads,
-    ctx: ParseContext,
-    index: StatusIndex,
-  ): StatusOutput;
-  stream?: StreamingParse<F>;
-}
-
-/**
- * A domain plugin (roads, transit, places, …): its product list, the feed fields
- * it adds to the base shape, its formats by code and its catalogue resolvers.
- */
-export interface IngestDomain<F extends CatalogFeed = CatalogFeed> {
+export interface DomainDescriptor {
   id: string;
   products: readonly string[];
   feedShape: ZodRawShape;
-  formats: Readonly<Record<string, FeedFormat<F>>>;
-  resolvers: readonly CatalogResolver[];
+  slots: Readonly<Record<string, SlotDescriptor>>;
+  /** What the domain's importers read beside its feeds, by id. */
+  auxiliary?: Readonly<Record<string, AuxiliaryDescriptor>>;
   /**
    * The domain's own checks of one feed as its region file writes it, beyond
    * what the feed shape can say (a field a format needs); one message per
    * issue, each an error of the catalogue lint.
    */
   lintFeed?(feed: FeedDefinition): string[];
+  /**
+   * Why a feed's responses may not be decoded: its requests are not the ones
+   * its source was qualified for. The host asks before every decode and every
+   * plan, since a reader is not shown how the feed is fetched.
+   */
+  refuseFeed?(feed: CatalogFeed): string | undefined;
+}
+
+/** A domain with the resolvers of its registry catalogues, where it has any, as the loader takes it. */
+export interface IngestDomain extends DomainDescriptor {
+  resolvers?: readonly CatalogResolver[];
+}
+
+/** The contradictions within one slot descriptor. */
+function slotIssues(slot: SlotDescriptor): string[] {
+  const roles = Object.entries(slot.roles);
+  const data = roles.filter(([, role]) => role.decoders === undefined).map(([name]) => name);
+  const issues: string[] = [];
+  if (slot.modes.includes("status") !== roles.some(([, role]) => role.status === true)) {
+    issues.push("a status mode needs a status role, and the reverse");
+  }
+  if (slot.modes.includes("stream") !== (slot.lane === "stream")) {
+    issues.push("a stream mode runs in the stream lane, and nothing else does");
+  }
+  if (slot.modes.includes("stream") && data.join() !== "main") {
+    issues.push("a streamed slot reads its main role alone");
+  }
+  for (const [name, role] of roles) {
+    if (role.accumulatesSince !== undefined && !data.includes(role.accumulatesSince)) {
+      issues.push(`role ${name} accumulates since ${role.accumulatesSince}, which it lacks`);
+    }
+    if (role.states !== undefined && (!role.status || role.accumulatesSince !== undefined)) {
+      issues.push(`role ${name} holds no states or only changes, so it never lists every state`);
+    }
+    const states = role.status || role.live || role.offers || role.accumulatesSince !== undefined;
+    if (role.beside && (role.required || role.decoders !== undefined || states)) {
+      issues.push(`role ${name} is beside the lists, so no poll needs it and it states nothing`);
+    }
+  }
+  const { completeness } = slotFacts(slot);
+  if (slot.kind !== "measurements") {
+    if (completeness.empty === "answer") issues.push("only measurements may answer with none");
+    if (slot.transient !== undefined) issues.push("only measurements restate transient readings");
+  }
+  if (slot.kind !== "features") {
+    if (completeness.absence === "qualified" || completeness.readings) {
+      issues.push("only features are qualified or covered");
+    }
+    if (slot.claims || slot.coherent) issues.push("only features hold claims or cohere");
+  }
+  if (slot.delivery === "generation" && !(slot.operations?.["index"] && slot.operations["file"])) {
+    issues.push("a generation needs the operations index and file");
+  }
+  if (slot.state !== undefined && !slot.state.reads.includes(slot.state.version)) {
+    issues.push("a slot reads the state version it writes");
+  }
+  if (slot.state?.documents !== undefined && !/^\w+$/.test(slot.state.documents)) {
+    issues.push("the documents of a state lie under a plain member name");
+  }
+  if (slot.cellReach !== undefined && !slot.modes.includes("cell")) {
+    issues.push("it reaches beyond a cell, and reads none");
+  }
+  if (slot.messageWindow !== undefined && !data.includes(slot.messageWindow.role)) {
+    issues.push(`its message window is of role ${slot.messageWindow.role}, which it lacks`);
+  }
+  return [...issues, ...operationIssues(slot), ...planIssues(slot)];
+}
+
+/** What a poll that is its reader's plan has no use for: each speaks of roles the host would fetch itself. */
+const ROLES_ALONE = [
+  "sourceClock",
+  "coherent",
+  "transactionalRoles",
+  "pacing",
+  "shownWhile",
+] as const satisfies readonly (keyof SlotDescriptor)[];
+/** The facts such a poll has. */
+const PLANNED_FACTS: ReadonlySet<string> = new Set(["cadenceSec", "endpointUrls", "retained"]);
+
+/** The contradictions between a slot's plan and the rest of it. */
+function planIssues(slot: SlotDescriptor): string[] {
+  const { acquisition, messageWindow, state, operations = {}, facts = {} } = slot;
+  const planned =
+    acquisition !== undefined && messageWindow === undefined && slot.delivery !== "generation";
+  const issues: string[] = [];
+  if (state !== undefined && (!planned || acquisition.byEndpoint)) {
+    issues.push("a state is built on by a plan that is the whole poll of every feed");
+  }
+  if (messageWindow !== undefined && !Object.hasOwn(operations, messageWindow.operation)) {
+    issues.push(`its message window is of operation ${messageWindow.operation}, which it lacks`);
+  }
+  if (!planned) {
+    if (facts.retained) issues.push("the records still in force are a fact for a plan alone");
+    return issues;
+  }
+  if (slot.modes.join() !== "full") issues.push("a plan acquires for a full decode alone");
+  for (const [name, role] of Object.entries(slot.roles)) {
+    if (role.decoders) issues.push(`no reference data is fetched beside a plan, as for ${name}`);
+  }
+  for (const field of ROLES_ALONE) {
+    if (slot[field] !== undefined) issues.push(`a plan asks for no roles that ${field} speaks of`);
+  }
+  for (const fact of Object.keys(facts)) {
+    if (!PLANNED_FACTS.has(fact)) issues.push(`a planned poll has no fact ${fact}`);
+  }
+  const asked = Object.values(operations).flatMap(({ role }) => role ?? []);
+  const idle = Object.keys(slot.roles).find((role) => asked.length > 0 && !asked.includes(role));
+  if (idle !== undefined) issues.push(`no operation asks for role ${idle}`);
+  return issues;
+}
+
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+/** The contradictions within the requests a slot's plan may ask for. */
+function operationIssues({ operations = {}, acquisition, roles }: SlotDescriptor): string[] {
+  const issues: string[] = [];
+  if ((acquisition === undefined) !== (Object.keys(operations).length === 0)) {
+    issues.push("operations need an acquisition that bounds them, and the reverse");
+  }
+  for (const [id, operation] of Object.entries(operations)) {
+    if ((operation.role === undefined) === (operation.url === undefined)) {
+      issues.push(`operation ${id} asks either a role's endpoint or a URL of its own`);
+    }
+    if (operation.role !== undefined && !Object.hasOwn(roles, operation.role)) {
+      issues.push(`operation ${id} asks role ${operation.role}, which the slot lacks`);
+    }
+    const named = [operation.url ?? "", ...Object.values(operation.query ?? {})]
+      .flatMap((template) => [...template.matchAll(PLACEHOLDER)])
+      .map(([, name = ""]) => name);
+    const unknown = named.find((name) => !Object.hasOwn(operation.arguments, name));
+    if (unknown !== undefined) issues.push(`operation ${id} has no argument ${unknown}`);
+    for (const [name, argument] of Object.entries(operation.arguments)) {
+      if (argument.type !== "string") continue;
+      if (argument.values === undefined && (!argument.pattern || !argument.from)) {
+        issues.push(`argument ${name} of ${id} needs a pattern and where it comes from`);
+      }
+      const stray = argument.from?.find(
+        (from) =>
+          !Object.hasOwn(operations, from) &&
+          !(ARGUMENT_ORIGINS as readonly string[]).includes(from),
+      );
+      if (stray !== undefined) issues.push(`argument ${name} of ${id} comes from no ${stray}`);
+    }
+  }
+  const { covers } = acquisition ?? {};
+  if (covers !== undefined) {
+    const covering = operations[covers.operation]?.arguments ?? {};
+    if (covering[covers.start]?.type !== "instant" || covering[covers.end]?.type !== "instant") {
+      issues.push("what an acquisition covers is told by two instants of one operation");
+    }
+  }
+  return issues;
 }
 
 /**
- * Checks a domain's internal consistency and returns it unchanged: it names at
- * least one product, every format serves only the domain's products, and no two
- * resolvers share an id.
+ * Builds a domain from its slot list and refuses one that contradicts itself:
+ * it names at least one product, every slot serves only the domain's products,
+ * and no two slots share a format, nor two auxiliary operations an id.
  */
-export function defineIngestDomain<F extends CatalogFeed>(d: IngestDomain<F>): IngestDomain<F> {
+export function defineDomain(
+  d: Omit<DomainDescriptor, "slots" | "auxiliary"> & {
+    slots: readonly SlotDescriptor[];
+    auxiliary?: readonly AuxiliaryDescriptor[];
+  },
+): DomainDescriptor {
   if (d.products.length === 0) throw new Error(`domain ${d.id} names no product`);
-  for (const [code, format] of Object.entries(d.formats)) {
-    for (const product of format.products) {
-      if (!d.products.includes(product)) {
-        throw new Error(
-          `domain ${d.id}: format ${code} serves product ${product}, which the domain lacks`,
-        );
-      }
+  const slots = new Map<string, SlotDescriptor>();
+  for (const slot of d.slots) {
+    if (slots.has(slot.id)) throw new Error(`domain ${d.id}: format ${slot.id} is declared twice`);
+    slots.set(slot.id, slot);
+    const foreign = slot.products.find((product) => !d.products.includes(product));
+    if (foreign !== undefined) {
+      throw new Error(
+        `domain ${d.id}: format ${slot.id} serves product ${foreign}, which the domain lacks`,
+      );
     }
+    const [issue] = slotIssues(slot);
+    if (issue !== undefined) throw new Error(`domain ${d.id}: format ${slot.id}: ${issue}`);
   }
+  const auxiliary = new Map<string, AuxiliaryDescriptor>();
+  for (const operation of d.auxiliary ?? []) {
+    if (auxiliary.has(operation.id)) {
+      throw new Error(`domain ${d.id}: auxiliary operation ${operation.id} is declared twice`);
+    }
+    auxiliary.set(operation.id, operation);
+  }
+  return {
+    ...d,
+    slots: Object.fromEntries(slots),
+    auxiliary: Object.fromEntries(auxiliary),
+  };
+}
+
+/** A domain with its catalogue resolvers; throws when two share an id. */
+export function withResolvers(
+  domain: DomainDescriptor,
+  resolvers: readonly CatalogResolver[],
+): IngestDomain {
   const seen = new Set<string>();
-  for (const resolver of d.resolvers) {
-    if (seen.has(resolver.id)) {
-      throw new Error(`domain ${d.id}: catalogue resolver ${resolver.id} is defined twice`);
-    }
-    seen.add(resolver.id);
+  for (const { id } of resolvers) {
+    if (seen.has(id)) throw new Error(`domain ${domain.id}: resolver ${id} is defined twice`);
+    seen.add(id);
   }
-  return d;
+  return { ...domain, resolvers };
+}
+
+/** Every slot of the domains by its key (`charging/irve`); throws when two claim one. */
+export function slotRegistry(
+  domains: readonly DomainDescriptor[],
+): ReadonlyMap<string, SlotDescriptor> {
+  const slots = new Map<string, SlotDescriptor>();
+  for (const domain of domains) {
+    for (const slot of Object.values(domain.slots)) {
+      const key = slotKey(domain.id, slot.id);
+      if (slots.has(key)) throw new Error(`slot ${key} is declared twice`);
+      slots.set(key, slot);
+    }
+  }
+  return slots;
 }

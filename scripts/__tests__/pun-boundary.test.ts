@@ -9,7 +9,7 @@ import { qualifyPun } from "../qualify-pun.js";
 
 it("keeps qualified PUN in scheduler input and normal checker makes zero provider calls", async () => {
   const baked = path.resolve("feeds");
-  const catalog = await loadCatalog(INGEST_DOMAINS, { baked });
+  const catalog = loadCatalog(INGEST_DOMAINS, baked);
   expect(catalog.feeds.some((f) => f.id === "it-agid-pun-charging")).toBe(true);
   expect(catalog.disabled.some((f) => f.id === "it-agid-pun-charging")).toBe(false);
   const fetch = vi.fn(async () => {

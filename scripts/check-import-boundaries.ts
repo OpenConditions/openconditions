@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { scriptKindForFile } from "./lib/typescript-ast.ts";
@@ -59,11 +59,9 @@ const INTEGRATIONS: Boundary = {
 
 const TRANSPORT: Boundary = {
   id: "transport",
-  // `@openconditions/federation/admit` is the package's transport-free entry:
-  // admitting a peer's record reads the registry, never the peer's health.
   pattern:
-    /^@openconditions\/federation(?:\/(?!admit$)|$)|(?:^|\/)(?:peer-health|peer-blocklist|anomaly)(?:\.[cm]?[tj]s)?$|^\.\/rate(?:\.[cm]?[tj]s)?$/,
-  message: "Event truth must remain independent of federation transport health.",
+    /^@openconditions\/federation(?:\/|$)|(?:^|\/)peer-blocklist(?:\.[cm]?[tj]s)?$|^\.\/rate(?:\.[cm]?[tj]s)?$/,
+  message: "Event truth must remain independent of federation transport.",
 };
 
 const CONFORMANCE_PACKAGE = /^@openconditions\/conformance(?:\/|$)/;
@@ -84,6 +82,13 @@ const DOMAIN_MODEL: Boundary = {
   id: "domain-model",
   pattern: /^@openconditions\/(?!model(?:\/|$))/,
   message: "A domain model package holds pure definitions: it imports only @openconditions/model.",
+};
+
+const ROAD_NETWORK: Boundary = {
+  id: "road-network",
+  pattern: /^@openconditions\/(?!(?:core|model|model-roads)(?:\/|$))/,
+  message:
+    "The road network is known without reading a feed: it imports only core, model and model-roads.",
 };
 
 const MODEL_REGISTRY: Boundary = {
@@ -130,10 +135,46 @@ const BELOW_ASSEMBLY = [
   "packages/ingest-framework/",
   "packages/datex2/",
   "packages/ocpi/",
+  "packages/road-network/",
   ...DOMAIN_PARSERS.map((name) => `packages/${name}/`),
 ];
 
-/** Files whose conclusions must not depend on federation transport health. */
+/** Packages whose code reads what providers answer. */
+const READER_PACKAGES = [...DOMAIN_PARSERS, "datex2", "ocpi"];
+
+const READER_CODE: Boundary = {
+  id: "reader-code",
+  pattern: /^@openconditions\/ingest-framework$/,
+  message:
+    "Readers run in a child without a network: import @openconditions/ingest-framework/importer.",
+};
+
+const READER_HOSTS: Boundary = {
+  id: "reader-hosts",
+  pattern: new RegExp(`^@openconditions\\/(?:${READER_PACKAGES.join("|")})(?:\\/test\\/.*)?$`),
+  message:
+    "Only an importer's child runs readers: import the domain's /descriptor and decode through services/ingest/src/importers.",
+};
+
+const IMPORTER_CHILD: Boundary = {
+  id: "importer-child",
+  pattern: /(?:^|\/)importers\/child\/|^\.\/child\//,
+  message: "The child runtime is built into every importer; its host speaks the protocol instead.",
+};
+
+const CONTRACT: Boundary = {
+  id: "importer-contract",
+  pattern: /^@openconditions\//,
+  message: "The importer contract is shared with other languages: it imports no other package.",
+};
+
+/** What every importer carries beside its readers. */
+const IMPORTER_CHILD_ROOT = "services/ingest/src/importers/child/";
+
+/** Resolvers that expand one feed into many run in the host, before any feed is polled. */
+const HOST_CODE_IN_DOMAINS = ["packages/roads/src/catalog/", "packages/roads/src/resolvers.ts"];
+
+/** Files whose conclusions must not depend on how peers behave. */
 const TRUTH_PATHS = [
   "packages/core/src/evidence.ts",
   "packages/core/src/crossSourceDedupe.ts",
@@ -142,14 +183,9 @@ const TRUTH_PATHS = [
   "packages/federation/src/record-filter.ts",
 ];
 
-const TRUTH_DIRECTORIES = [
-  "evidence",
-  "reputation",
-  "landing",
-  "subclaim",
-  "reviewer",
-  "federation",
-].map((area) => `services/contributions-api/src/${area}/`);
+const TRUTH_DIRECTORIES = ["evidence", "reputation", "landing", "subclaim", "reviewer"].map(
+  (area) => `services/contributions-api/src/${area}/`,
+);
 
 const isIntegrationFile = (path: string): boolean =>
   path.endsWith(".integration.ts") || path.endsWith(".integration.test.ts");
@@ -173,7 +209,17 @@ export function boundariesFor(path: string): Boundary[] {
     boundaries.push(isTestFile(path) ? MODEL_REGISTRY_TESTS : MODEL_REGISTRY);
   } else if (path.startsWith("packages/model-")) boundaries.push(DOMAIN_MODEL);
   if (BELOW_ASSEMBLY.some((root) => path.startsWith(root))) boundaries.push(ASSEMBLY);
+  if (path.startsWith("packages/importer-contract/")) boundaries.push(CONTRACT);
+  if (path.startsWith("packages/road-network/")) boundaries.push(ROAD_NETWORK);
   if (!isTestFile(path)) {
+    if (READER_PACKAGES.some((name) => path.startsWith(`packages/${name}/src/`))) {
+      if (!HOST_CODE_IN_DOMAINS.some((root) => path.startsWith(root))) boundaries.push(READER_CODE);
+    } else if (!path.startsWith(IMPORTER_CHILD_ROOT)) {
+      boundaries.push(READER_HOSTS);
+    }
+    if (path.startsWith("services/ingest/") && !path.startsWith(IMPORTER_CHILD_ROOT)) {
+      boundaries.push(IMPORTER_CHILD);
+    }
     if (path.startsWith("packages/storage/")) boundaries.push(ASSEMBLY);
     if (path.startsWith("packages/") && isPackageOrServiceSource(path)) boundaries.push(SERVICES);
     if (path.startsWith("integrations/") && !path.startsWith("integrations/acceptance/")) {
@@ -208,6 +254,9 @@ export interface ImportBoundaryViolation {
   message: string;
 }
 
+const parse = (source: string, path: string): ts.SourceFile =>
+  ts.createSourceFile(path, source, ts.ScriptTarget.ESNext, true, scriptKindForFile(path));
+
 /** Every module specifier a file names, in any import, export or require form. */
 function moduleSpecifiers(source: ts.SourceFile): { text: string; node: ts.Node }[] {
   const found: { text: string; node: ts.Node }[] = [];
@@ -239,13 +288,7 @@ function moduleSpecifiers(source: ts.SourceFile): { text: string; node: ts.Node 
 export function importBoundaryViolations(source: string, path: string): ImportBoundaryViolation[] {
   const boundaries = boundariesFor(path);
   if (boundaries.length === 0) return [];
-  const parsed = ts.createSourceFile(
-    path,
-    source,
-    ts.ScriptTarget.ESNext,
-    true,
-    scriptKindForFile(path),
-  );
+  const parsed = parse(source, path);
   const violations: ImportBoundaryViolation[] = [];
   for (const { text, node } of moduleSpecifiers(parsed)) {
     // One report per specifier, so a name caught by two boundaries is one
@@ -263,6 +306,75 @@ export function importBoundaryViolations(source: string, path: string): ImportBo
       boundary: boundary.id,
       message: boundary.message,
     });
+  }
+  return violations;
+}
+
+/** The modules a file loads when it runs: a type-only import is erased. */
+function loadedModules(source: string, path: string): string[] {
+  return parse(source, path).statements.flatMap((node) => {
+    const erased = ts.isImportDeclaration(node)
+      ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
+      : !ts.isExportDeclaration(node) || node.isTypeOnly;
+    if (erased) return [];
+    const { moduleSpecifier } = node as ts.ImportDeclaration | ts.ExportDeclaration;
+    return moduleSpecifier !== undefined && ts.isStringLiteral(moduleSpecifier)
+      ? [moduleSpecifier.text]
+      : [];
+  });
+}
+
+/** What a module a host loads for its data may import besides its own package's files. */
+const DESCRIPTOR_IMPORTS =
+  /^(?:@openconditions\/(?:ingest-framework\/importer|road-network|model(?:-[a-z0-9-]+)?)|zod|node:crypto)$/;
+const RESOLVER_IMPORTS =
+  /^(?:@openconditions\/(?:ingest-framework(?:\/importer)?|core|road-network|model(?:-[a-z0-9-]+)?)|zod|node:(?:crypto|path))$/;
+
+/**
+ * Follows a domain's host entries through every file they load, barrels
+ * included: none may reach a module an importer binds, nor a package that
+ * reads payloads. `read` gives a repo-relative file's text, undefined when
+ * there is none.
+ */
+export function hostEntryViolations(
+  domain: string,
+  importers: readonly string[],
+  read: (path: string) => string | undefined,
+): ImportBoundaryViolation[] {
+  const base = `packages/${domain}/src`;
+  const local = (from: string, specifier: string) =>
+    posix.join(posix.dirname(from), specifier).replace(/\.js$/, ".ts");
+  const bound = new Set(
+    importers.flatMap((path) => [
+      path,
+      ...loadedModules(read(path) ?? "", path)
+        .filter((specifier) => specifier.startsWith("."))
+        .map((specifier) => local(path, specifier)),
+    ]),
+  );
+  const violations: ImportBoundaryViolation[] = [];
+  for (const [entry, allowed] of [
+    [`${base}/descriptor.ts`, DESCRIPTOR_IMPORTS],
+    [`${base}/resolvers.ts`, RESOLVER_IMPORTS],
+  ] as const) {
+    const reached = new Set<string>([entry]);
+    for (const path of reached) {
+      const source = read(path);
+      if (source === undefined || !path.endsWith(".ts")) continue;
+      for (const specifier of loadedModules(source, path)) {
+        const target = specifier.startsWith(".") ? local(path, specifier) : undefined;
+        if (target !== undefined && !bound.has(target)) reached.add(target);
+        else if (target !== undefined || !allowed.test(specifier)) {
+          violations.push({
+            file: path,
+            line: source.slice(0, source.indexOf(`"${specifier}"`)).split("\n").length,
+            specifier,
+            boundary: "host-entry",
+            message: `${entry} is loaded by hosts and must reach no reader code.`,
+          });
+        }
+      }
+    }
   }
   return violations;
 }
@@ -296,6 +408,13 @@ export function checkImportBoundaries(roots = ["packages", "services", "scripts"
     for (const path of sourceFiles(root)) {
       violations.push(...importBoundaryViolations(readFileSync(join(ROOT, path), "utf8"), path));
     }
+  }
+  const read = (path: string) =>
+    existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), "utf8") : undefined;
+  for (const domain of DOMAIN_PARSERS) {
+    violations.push(
+      ...hostEntryViolations(domain, sourceFiles(`packages/${domain}/src/importers`), read),
+    );
   }
   return violations;
 }

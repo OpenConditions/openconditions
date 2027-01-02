@@ -41,26 +41,19 @@ describe("fused lineage storage", () => {
     expect(recordOf(templateOf(next), readingOf(next))).toEqual(next);
   });
 
-  it.each([
-    "custom-record",
-    "custom-identity",
-    "different-reference",
-    "extra-reference-field",
-    "other-source",
-  ])("retains %s lineage in the original representation", (shape) => {
-    const record = fusedCodecFixture();
-    const p = record["provenance"] as Rec;
-    const refs = (p["derivedFrom"] as Rec)["records"] as Rec[];
-    if (shape === "custom-record") p["recordId"] = "custom";
-    if (shape === "custom-identity") {
-      record["id"] = "oc:observation:publisher.test:custom";
-      record["canonicalId"] = "custom-canonical-id";
-    }
-    if (shape === "different-reference") refs[0]!["id"] = "different";
-    if (shape === "extra-reference-field") refs[0]!["role"] = "support";
-    if (shape === "other-source") p["sourceId"] = "other-derived-source";
-    expect(readingOf(record)["_ocFusionRecordIds"]).toBeUndefined();
-    expect(recordOf(templateOf(record), readingOf(record))).toEqual(record);
-    expect((templateOf(record)["provenance"] as Rec)["recordId"]).toBe(p["recordId"]);
-  });
+  it.each(["custom-record", "different-reference", "extra-reference-field", "other-source"])(
+    "retains %s lineage in the original representation",
+    (shape) => {
+      const record = fusedCodecFixture();
+      const p = record["provenance"] as Rec;
+      const refs = (p["derivedFrom"] as Rec)["records"] as Rec[];
+      if (shape === "custom-record") p["recordId"] = "custom";
+      if (shape === "different-reference") refs[0]!["id"] = "different";
+      if (shape === "extra-reference-field") refs[0]!["role"] = "support";
+      if (shape === "other-source") p["sourceId"] = "other-derived-source";
+      expect(readingOf(record)["_ocFusionRecordIds"]).toBeUndefined();
+      expect(recordOf(templateOf(record), readingOf(record))).toEqual(record);
+      expect((templateOf(record)["provenance"] as Rec)["recordId"]).toBe(p["recordId"]);
+    },
+  );
 });

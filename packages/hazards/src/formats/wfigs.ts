@@ -1,15 +1,20 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  type RecordSkipReason,
+  recordEnded,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
 import { arcgisFeatures } from "../arcgis.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry, polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 import { ACRE_HA, finite, round2, text } from "./values.js";
@@ -109,6 +114,8 @@ interface Incident {
   shape?: Geometry;
   incident?: Properties;
   point?: Geometry;
+  /** Why its layers give no place, for each that does not. */
+  unplaced: RecordSkipReason[];
 }
 
 /** The category an incident belongs to: the incident layer's, else the perimeter's own. */
@@ -121,16 +128,22 @@ function categoryOf(entry: Incident): string | undefined {
   return feature === "Prescribed Fire" ? "RX" : feature?.startsWith("Wildfire") ? "WF" : undefined;
 }
 
+/**
+ * A field of an incident. The incident layer refreshes every five minutes, the perimeter's
+ * copy of the attributes only with its polygon.
+ */
+const fieldOf = ({ incident, perimeter }: Incident, name: string): unknown =>
+  attr(incident, name) ?? attr(perimeter, name);
+
 function toDraft(
   entry: Incident,
   geometry: Geometry,
   category: "WF" | "RX",
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft {
-  const { perimeter, incident } = entry;
-  // The incident layer refreshes every five minutes, the perimeter's copy of the attributes only with its polygon.
-  const field = (name: string) => attr(incident, name) ?? attr(perimeter, name);
+  const { perimeter } = entry;
+  const field = (name: string) => fieldOf(entry, name);
   const prescribed = category === "RX";
   const name = text(perimeter?.["poly_IncidentName"]) ?? text(field("IncidentName"));
   const acres = finite(perimeter?.["poly_GISAcres"]) ?? finite(field("IncidentSize"));
@@ -251,7 +264,7 @@ function toDraft(
  * fails the payload; a publisher `{error}` document fails the parse. A snapshot with no incident is an accounted zero.
  */
 export function parseWfigs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -261,10 +274,14 @@ export function parseWfigs(
   let duplicates = 0;
 
   /** A feature's position, or the reason none was taken from it. */
-  const placed = <T>(geometry: unknown, read: (value: unknown) => T | null): T | undefined => {
+  const placed = <T>(
+    geometry: unknown,
+    read: (value: unknown) => T | null,
+    { unplaced }: Incident,
+  ): T | undefined => {
     const value = read(geometry);
     if (value !== null) return value;
-    recordSkipped(feed.id, geometry == null ? "no_geometry" : "malformed");
+    unplaced.push(geometry == null ? "no_geometry" : "malformed");
     return undefined;
   };
 
@@ -279,7 +296,7 @@ export function parseWfigs(
         recordSkipped(feed.id, "malformed");
         continue;
       }
-      const entry = entries.get(irwin) ?? { irwin };
+      const entry = entries.get(irwin) ?? { irwin, unplaced: [] };
       entries.set(irwin, entry);
       if (role === "perimeters") {
         if (entry.perimeter !== undefined) {
@@ -287,7 +304,7 @@ export function parseWfigs(
           continue;
         }
         entry.perimeter = properties;
-        const shape = placed(geometry, polygonalGeometry);
+        const shape = placed(geometry, polygonalGeometry, entry);
         if (shape !== undefined) entry.shape = shape;
       } else {
         if (entry.incident !== undefined) {
@@ -295,7 +312,7 @@ export function parseWfigs(
           continue;
         }
         entry.incident = properties;
-        const point = placed(geometry, pointGeometry);
+        const point = placed(geometry, pointGeometry, entry);
         if (point !== undefined) entry.point = point;
       }
     }
@@ -313,17 +330,23 @@ export function parseWfigs(
   let terminal = 0;
   const folded: Record<string, number> = {};
   for (const entry of entries.values()) {
-    // A record whose shape could not be read is already counted as skipped.
     const usable = (entry.shape === undefined ? 0 : 1) + (entry.point === undefined ? 0 : 1);
     const category = categoryOf(entry);
+    const stored = situationId(feed, entry.irwin);
     if (category === "CX") {
-      terminal += usable;
+      terminal += usable + entry.unplaced.length;
+      recordEnded(feed.id, stored);
       continue;
     }
+    for (const reason of entry.unplaced) recordUnread(feed.id, reason, stored);
     const place = entry.shape ?? entry.point;
-    if (place === undefined) continue;
-    if (category !== "WF" && category !== "RX") {
-      recordSkipped(feed.id, category === undefined ? "malformed" : "unknown_type", usable);
+    const known = category === "WF" || category === "RX";
+    if (place === undefined || !known) {
+      // A fire that is out has ended, whatever else of it cannot be read.
+      if (instant(fieldOf(entry, "FireOutDateTime")) !== undefined) recordEnded(feed.id, stored);
+      if (place === undefined) continue;
+      countSkipped(feed.id, category === undefined ? "malformed" : "unknown_type", usable);
+      keepStored(feed.id, stored);
       continue;
     }
     const draft = toDraft(entry, place, category, feed, ctx.fetchedAt);

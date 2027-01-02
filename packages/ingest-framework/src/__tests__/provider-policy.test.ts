@@ -3,12 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { makeAuthorizedFetch } from "../auth.js";
-import { credentialEnvName } from "../catalog/credentials.js";
 import { loadCatalog } from "../catalog/load.js";
 import type { CatalogFeed, FeedDefinition } from "../catalog/types.js";
 import { guardedFetch, type LookupFn } from "../egress.js";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
-import { guardedImpersonatingFetch } from "../impersonate.js";
 import { forbiddenMethod, ProviderMethodError, providerMethodIssues } from "../provider-policy.js";
 import { testDomain } from "./helpers/catalog-domain.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
@@ -97,7 +95,7 @@ describe("providerMethodIssues", () => {
   });
 });
 
-describe("the catalogue refuses the method under any id and in any layer", () => {
+describe("the catalogue refuses the method under any id, whoever defines it", () => {
   let dir: string;
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "oc-policy-"));
@@ -132,34 +130,19 @@ describe("the catalogue refuses the method under any id and in any layer", () =>
 
   test("a disabled definition loads and stays disabled", async () => {
     const baked = await layer("baked", definition({ disabled: DISABLED }));
-    const catalog = await loadCatalog([testDomain], { baked });
+    const catalog = loadCatalog([testDomain], baked);
     expect(catalog.feeds).toEqual([]);
     expect(catalog.disabled.map((f) => f.id)).toEqual(["ca-eccc-events"]);
   });
 
-  test("a mount that enables it, or copies it under another id, fails the start", async () => {
+  test("a definition of the instance's own cannot enable or copy it", async () => {
     const baked = await layer("baked", definition({ disabled: DISABLED }));
-    for (const over of [{}, { operator: "mirror" }]) {
-      const mount = await layer("mount", definition(over));
-      await expect(loadCatalog([testDomain], { baked, mount })).rejects.toThrow(/AMQPS/);
-    }
-  });
-
-  test("a remote bundle that enables it is rejected for the last good one", async () => {
-    const baked = await layer("baked", definition({ disabled: DISABLED }));
-    const remote = {
-      url: "https://atlas.example.test/b.json",
-      snapshotPath: path.join(dir, "snapshot.json"),
-    };
-    for (const over of [{}, { operator: "mirror" }]) {
-      const text = JSON.stringify({ files: { "roads/ca": regionFile(definition(over)) } });
-      const catalog = await loadCatalog(
-        [testDomain],
-        { baked, remote },
-        { remoteFetch: async () => new Response(text) },
-      );
-      expect(catalog.feeds).toEqual([]);
-      expect(catalog.disabled).toHaveLength(1);
+    for (const [over, why] of [
+      [{}, /the release keeps it disabled/],
+      [{ operator: "mirror" }, /AMQPS/],
+    ] as const) {
+      const local = [{ domain: "roads", region: "ca", definition: definition(over) }];
+      expect(() => loadCatalog([testDomain], baked, { local })).toThrow(why);
     }
   });
 });
@@ -171,18 +154,17 @@ describe("no request path opens a Datamart directory", () => {
   const feedOf = (endpoints: FeedDefinition["endpoints"], over: Partial<CatalogFeed> = {}) =>
     catalogFeed({ endpoints, ...over });
 
-  test("a listing named only by the environment is refused before any request", async () => {
+  test("a listing named only by a credential is refused before any request", async () => {
     const fetchFn = vi.fn();
     const feed = feedOf(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a catalogue placeholder
       walk({ urls: ["https://dd.example.org/a/", "${base}/cap/"], fanout: "tolerant" }),
       { credentials: { base: { title: "Base" } } },
     );
-    const key = credentialEnvName(feed.id, "base");
     await expect(
       fetchEndpoint(feed, "index", fetchFn, {
         state: createFetchState(),
-        env: { [key]: "https://dd.weather.gc.ca/today" },
+        credentials: { [`${feed.id}.base`]: "https://dd.weather.gc.ca/today" },
       }),
     ).rejects.toThrow(ProviderMethodError);
     expect(fetchFn).not.toHaveBeenCalled();
@@ -244,14 +226,12 @@ describe("no request path opens a Datamart directory", () => {
 
   test("an impersonated request is refused before DNS", async () => {
     const resolve = vi.fn();
-    const client = { fetch: vi.fn() };
+    const client = vi.fn();
     await expect(
-      guardedImpersonatingFetch({ guard: options, client, lookup: resolve } as never)(
-        "https://dd.weather.gc.ca/today/",
-      ),
+      guardedFetch(undefined, options, { client }, resolve)("https://dd.weather.gc.ca/today/"),
     ).rejects.toThrow(ProviderMethodError);
     expect(resolve).not.toHaveBeenCalled();
-    expect(client.fetch).not.toHaveBeenCalled();
+    expect(client).not.toHaveBeenCalled();
   });
 
   test("no access token is asked for a forbidden request", async () => {

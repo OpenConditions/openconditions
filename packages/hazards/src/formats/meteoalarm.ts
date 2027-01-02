@@ -1,10 +1,17 @@
-import type { FeedPayloads, ParseContext, ParseOutput } from "@openconditions/ingest-framework";
+import type {
+  FeedPayloads,
+  ParseContext,
+  ParseOutput,
+  RecordDraft,
+} from "@openconditions/ingest-framework/importer";
+import { accountFor, readList } from "@openconditions/ingest-framework/importer";
+import { AttributionPublisher } from "@openconditions/model";
 import type { Geometry } from "geojson";
 import { capOutput } from "../cap/accounting.js";
 import { areaShapes } from "../cap/area-shapes.js";
 import type { DerivedShape, ShapeTable } from "../cap/situations.js";
-import type { CapAlert, CapArea } from "../cap/types.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { CapAlert, CapArea, CapInfo } from "../cap/types.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { DERIVED_SHAPE_TOLERANCE_DEG, derivedShape, unionPolygons } from "../geometry.js";
 import { isRecord, utcInstant } from "../records.js";
 import type { HrCountySnapshot } from "./hr-counties.js";
@@ -13,12 +20,11 @@ import hrCountySnapshot from "./snapshots/hr-counties.json" with { type: "json" 
 import aliasSnapshot from "./snapshots/meteoalarm-aliases.json" with { type: "json" };
 
 /**
- * How long after a poll a MeteoAlarm warning may be shown. MeteoAlarm's terms
- * allow a redistributor ten minutes behind its site; OC's share of that is
- * five minutes: a country's held answer stands in for up to two (the feed's
- * `maxPayloadAgeSec`) and a warning lives three past the poll that read it.
+ * How long a MeteoAlarm warning may be shown after the answer that stated it. MeteoAlarm's
+ * terms allow a redistributor ten minutes behind its site, and OC's share of that is five.
+ * With a poll every two minutes that outlasts one that failed.
  */
-const SERVE_WINDOW_MS = 180_000;
+const SERVE_WINDOW_MS = 300_000;
 
 /**
  * The country of a MeteoAlarm warning from the ISO 3166 numeric code its
@@ -81,9 +87,7 @@ interface MeteoAlarmDecoded {
 }
 
 function decodeMeteoAlarm(body: Buffer): MeteoAlarmDecoded {
-  const root: unknown = JSON.parse(body.toString("utf8"));
-  const warnings = isRecord(root) ? root["warnings"] : undefined;
-  if (!Array.isArray(warnings)) throw new Error("MeteoAlarm answered no warnings envelope");
+  const warnings = readList(body, "the MeteoAlarm envelope", "warnings");
   const alerts: CapAlert[] = [];
   let unreadable = 0;
   for (const warning of warnings) {
@@ -137,11 +141,10 @@ let hrCounties: Map<string, Geometry | null> | undefined;
  * Croatian land areas carry EMMA ids its geocode file does not have and NUTS
  * 2021 level-3 codes its alias file does not list, so they are drawn from the
  * State Geodetic Administration's outlines the hazards package carries
- * (`pnpm tsx scripts/gen-hr-county-shapes.ts` refreshes them). Check the code
- * type because EMMA `HR031` is Zagreb and NUTS3 `HR031` is Primorje-Gorski Kotar.
+ * (`pnpm tsx scripts/gen-hr-county-shapes.ts` refreshes them). The code is a
+ * NUTS3 one: EMMA `HR031` is Zagreb and NUTS3 `HR031` is Primorje-Gorski Kotar.
  */
-function croatianCounty(name: string, value: string): Geometry | null {
-  if (name !== "NUTS3") return null;
+function croatianCounty(value: string): Geometry | null {
   const known = hrCounties?.get(value);
   if (known !== undefined) return known;
   const county = hrSnapshot.counties.find((c) => c.nuts3 === value);
@@ -160,22 +163,30 @@ function croatianCounty(name: string, value: string): Geometry | null {
  * (NUTS, Irish FIPS 10-4, Czech CISORP, DWD's warn cells) takes the shapes of
  * the EMMA regions MeteoAlarm's alias table gives that code. A Croatian area
  * neither resolves takes its county's outline from DGU, credited in the
- * location's `locationTable`; any other area keeps its geocodes alone.
+ * location's `locationTable`; any other area keeps its geocodes alone. Where
+ * only some of a warning's regions have a shape, its extent is unknown.
  *
- * A warning is served for at most three minutes after the poll that read it
+ * A message of awareness level green warns of nothing and is none of the
+ * situations; it ends the warning it updates.
+ *
+ * A warning is served for at most five minutes after its country's answer
  * (`freshness.expiresAt` is the earlier of its `expires` and that), because
  * MeteoAlarm's terms bar showing its data later than ten minutes behind its
- * site. A country payload that is no envelope, and an entry of one that
- * holds no alert, is skipped as `malformed`; the parse fails only when no
- * payload is an envelope.
+ * site. An earlier answer that stands in for a country which fails now counts
+ * from when it came, so reading it again makes nothing last longer, and once that time is
+ * over its warnings are left out. A country payload that is no envelope, and an entry of one that
+ * holds no alert, is skipped as `malformed`; that country's warnings have not
+ * ended for it, and stay until they expire. The parse fails only
+ * when no payload is an envelope.
  */
 export function parseMeteoAlarm(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const bodies = payloads["alerts"] ?? [];
   const alerts: CapAlert[] = [];
+  const earlier = new Map<CapAlert, string>();
   let unreadable = 0;
   let unreadablePayloads = 0;
   let firstError: unknown;
@@ -183,15 +194,18 @@ export function parseMeteoAlarm(
     try {
       const decoded = decodeMeteoAlarm(body);
       alerts.push(...decoded.alerts);
+      const at = ctx.answeredAt?.(body);
+      if (at !== undefined) for (const alert of decoded.alerts) earlier.set(alert, at);
       unreadable += decoded.unreadable;
     } catch (error) {
       unreadablePayloads++;
+      accountFor(body);
       firstError ??= error;
     }
   }
   if (bodies.length > 0 && unreadablePayloads === bodies.length) throw firstError;
 
-  const { shapeOf } = areaShapes(payloads["geocodes"] ?? [], (properties) => {
+  const { shapeOf } = areaShapes(feed.id, payloads["geocodes"] ?? [], (properties) => {
     const code = properties["code"];
     return typeof code === "string" ? code : undefined;
   });
@@ -204,35 +218,95 @@ export function parseMeteoAlarm(
     );
     // The EMMA ids an area names win; its other codes count only without them,
     // and a Croatian county's outline only when MeteoAlarm's files know neither.
-    const emma = codes.flatMap((c) => (c.name === "EMMA_ID" ? (shapeOf(c.value) ?? []) : []));
-    const found =
-      emma.length > 0
-        ? emma
-        : codes.flatMap((c) =>
-            (emmaAliases().get(`${c.name}:${c.value}`) ?? []).flatMap((id) => shapeOf(id) ?? []),
-          );
-    if (found.length === 0) {
-      const county = codes.flatMap((c) => croatianCounty(c.name, c.value) ?? []);
-      const geometry = unionPolygons(county);
-      return geometry === null
-        ? undefined
-        : { geometry, origin: "derived", table: HR_COUNTY_TABLE };
+    for (const regionsOf of [
+      (c: { name: string; value: string }) => (c.name === "EMMA_ID" ? [c.value] : []),
+      (c: { name: string; value: string }) => emmaAliases().get(`${c.name}:${c.value}`) ?? [],
+    ]) {
+      const regions = codes.flatMap(regionsOf);
+      const found = regions.flatMap((id) => shapeOf(id) ?? []);
+      const geometry = unionPolygons(found);
+      if (geometry !== null)
+        return { geometry, origin: "derived", partial: found.length < regions.length };
     }
+    const counties = codes.filter((c) => c.name === "NUTS3");
+    const found = counties.flatMap((c) => croatianCounty(c.value) ?? []);
     const geometry = unionPolygons(found);
-    return geometry === null ? undefined : { geometry, origin: "derived" };
+    return geometry === null
+      ? undefined
+      : {
+          geometry,
+          origin: "derived",
+          partial: found.length < counties.length,
+          table: HR_COUNTY_TABLE,
+        };
   };
 
-  const horizon = Date.parse(ctx.fetchedAt) + SERVE_WINDOW_MS;
-  const expiresAt = (expires: string | undefined): string => {
+  const expiresAt = (expires: string | undefined, fetchedAt: string): string => {
+    const horizon = Date.parse(fetchedAt) + SERVE_WINDOW_MS;
     const at = expires === undefined ? Number.NaN : Date.parse(expires);
     return expires !== undefined && at < horizon ? expires : utcInstant(new Date(horizon));
   };
 
-  return capOutput(alerts, feed, {
+  const out = capOutput(alerts, feed, {
     fetchedAt: ctx.fetchedAt,
     undecoded: { malformed: unreadable + unreadablePayloads },
     geometryOf,
     expiresAt,
+    answeredAt: (alert) => earlier.get(alert),
     countryOf,
+    warns,
   });
+  const now = Date.parse(ctx.fetchedAt);
+  const served = out.situations.filter((draft) => {
+    const { expiresAt: until } = draft["freshness"] as { expiresAt: string };
+    return Date.parse(until) > now;
+  });
+  if (out.records) {
+    out.records.accepted = served.length;
+    out.records.terminal += out.situations.length - served.length;
+  }
+  out.situations = served;
+  for (const draft of out.situations) creditIssuer(draft);
+  return out;
+}
+
+/**
+ * Whether an info block warns of anything. Awareness level 1, green, is
+ * MeteoAlarm's for no particular awareness of the weather. Services also end a
+ * warning at that level, by an all-clear, which is then what the block says.
+ */
+function warns(info: CapInfo): boolean {
+  const green = (Array.isArray(info.parameter) ? info.parameter : []).some(
+    (p: unknown) =>
+      isRecord(p) && p["valueName"] === "awareness_level" && /^\s*1\s*;/.test(String(p["value"])),
+  );
+  const responses: readonly unknown[] = Array.isArray(info.responseType) ? info.responseType : [];
+  return !green || responses.some((r) => typeof r === "string" && r.trim() === "AllClear");
+}
+
+/**
+ * Credits the national service that issued a warning beside the hub: all its
+ * names together, or one of them whole where they are too long for a credit.
+ * A name is never cut or made up; without one that fits, the CAP message alone
+ * says who sent it.
+ */
+function creditIssuer(draft: RecordDraft): void {
+  const { cap } = (draft["details"] ?? {}) as { cap?: { senderName?: unknown; web?: unknown } };
+  const written = cap?.senderName;
+  const names = (Array.isArray(written) ? written.map((entry) => entry?.text) : [written]).flatMap(
+    (name) => (typeof name === "string" && name.trim() !== "" ? [name.trim()] : []),
+  );
+  const distinct = [...new Set(names)];
+  const fits = (name: string) => AttributionPublisher.safeParse({ name }).success;
+  const name = [distinct.join(" / "), ...distinct].find(fits);
+  if (name === undefined) return;
+  const web = typeof cap?.web === "string" ? URL.parse(cap.web) : null;
+  const linked =
+    web !== null && ["https:", "http:"].includes(web.protocol) && !web.username && !web.password
+      ? { name, url: cap?.web }
+      : { name };
+  const provenance = draft["provenance"] as { attribution: Record<string, unknown> };
+  provenance.attribution["publisher"] = AttributionPublisher.safeParse(linked).success
+    ? linked
+    : { name };
 }

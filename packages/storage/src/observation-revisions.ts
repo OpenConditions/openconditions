@@ -1,6 +1,8 @@
 import type { ObservationRevision } from "@openconditions/ingest-framework";
 import { contentHash, jcs } from "@openconditions/model";
-import { insertRows, type Sql, updateRows, upsertClause, writeBatches } from "./bulk.js";
+import { insertRows, type Sql, serializeBatch, upsertClause, writeBatches } from "./bulk.js";
+import type { SourcePublication } from "./publication.js";
+import { updateSeries } from "./published-rows.js";
 import type { SnapshotDrafts, WriteContext } from "./write-records.js";
 
 type Rec = Record<string, unknown>;
@@ -80,13 +82,14 @@ async function loadDistinctRevisions(
   return new Map(held.map((r) => [`${r.feature_id}/${r.property}`, r]));
 }
 
-/** Called only under the source publication lock; the authority survives process/cache restarts. */
+/** The authority is stored, so it survives process and cache restarts. */
 export async function applyObservationRevisions(
-  tx: Sql,
+  publication: SourcePublication,
   source: string,
   observations: readonly Rec[],
   ctx: WriteContext,
 ) {
+  const { tx } = publication;
   const blocked = new Set<string>();
   const invalidated: { featureId: string; property: string }[] = [];
   let ended = 0;
@@ -96,17 +99,16 @@ export async function applyObservationRevisions(
     blocked.add(keyOf(revision));
     invalidated.push({ featureId, property });
     const live = await tx<{ series_id: string; reading: Rec; record: Rec }[]>`
-      SELECT series_id::text AS series_id, reading,
-             conditions.observation_record(template, reading) AS record
-        FROM conditions.observation_latest
-       WHERE source_id=${source} AND feature_id=${featureId} AND property=${property}
-         AND (expires_at IS NULL OR expires_at > ${ctx.now}::timestamptz)
-       ORDER BY series_id FOR UPDATE`;
-    // Hash the complete record, but retain each row's compact or legacy layout.
-    await updateRows(
-      tx,
-      "observation_latest",
-      { name: "series_id", type: "bigint" },
+      SELECT l.series_id::text AS series_id, l.reading,
+             conditions.observation_record(l.template, l.reading) AS record
+        FROM conditions.observation_latest l
+       WHERE l.source_id=${source} AND l.feature_id=${featureId} AND l.property=${property}
+         AND (l.expires_at IS NULL OR l.expires_at > ${ctx.now}::timestamptz)
+       ORDER BY l.series_id FOR UPDATE`;
+    // The hash is of the complete record, not of the part the row holds.
+    await updateSeries(
+      publication,
+      source,
       [
         { name: "reading", type: "jsonb" },
         { name: "expires_at", type: "timestamptz" },
@@ -132,6 +134,8 @@ export async function applyObservationRevisions(
   const revisions = ctx.observationRevisions ?? [];
   for (const batch of writeBatches(revisions)) {
     const priors = await loadDistinctRevisions(tx, source, batch);
+    // Repeated keys and singletons use ordered writes instead of insertRows.
+    if (!priors) await serializeBatch(tx, batch);
     const accepted: ObservationRevision[] = [];
     for (const revision of batch) {
       const key = keyOf(revision);

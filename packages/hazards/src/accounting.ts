@@ -1,4 +1,4 @@
-import type { ParseOutput } from "@openconditions/ingest-framework";
+import type { ParseOutput } from "@openconditions/ingest-framework/importer";
 
 /** What a situations format counted while it read its source records. */
 export interface ReadCounts {
@@ -38,8 +38,6 @@ export function accountSituations(out: ParseOutput, counts: ReadCounts): void {
     accepted: out.situations.length,
     terminal: counts.terminal ?? 0,
     unlocatable: 0,
-    unlocatableSituations: [],
-    unlocatableRecords: [],
     situationRecords: Object.fromEntries(
       out.situations.map((s) => [String(s["id"]), counts.folded?.[String(s["id"])] ?? 1]),
     ),

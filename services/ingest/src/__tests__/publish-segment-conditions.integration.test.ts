@@ -1,5 +1,5 @@
 import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
-import { RESOLVER_VERSION } from "@openconditions/roads";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -73,8 +73,8 @@ beforeAll(async () => {
     (singleton,generation,regions,highway_classes,pbf_provenance,imported_at,activated_at)
     VALUES (true,${GENERATION},'[]','["motorway"]','[]',${NOW},${NOW})`;
   await sql`INSERT INTO conditions.source_status
-    (source,last_success_at,last_network_success_at,freshness_deadline,freshness_window_sec,updated_at)
-    VALUES (${SOURCE},${NOW},${NOW},'2030-01-01T00:00:00Z',3600,${NOW})`;
+    (source,last_success_at,last_network_success_at,freshness_deadline,updated_at)
+    VALUES (${SOURCE},${NOW},${NOW},'2030-01-01T00:00:00Z',${NOW})`;
   await sql`
     INSERT INTO conditions.road_segment
       (segment_id, way_id, dir, geom, highway, ref, length_m, min_zoom, free_flow_kph, computed_at)
@@ -430,7 +430,7 @@ describe("GET /segments/conditions.json", () => {
     await withApp(async (app) => {
       const res = await app.inject({ method: "GET", url: AT_10 });
       expect(res.statusCode).toBe(200);
-      expect(res.headers["cache-control"]).toBe("public, max-age=60");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
       expect(res.headers["x-data-license"]).toBe("CC0-1.0");
       const body = res.json() as ConditionsBody;
       expect(body).toMatchObject({
@@ -442,6 +442,21 @@ describe("GET /segments/conditions.json", () => {
       // unb: never bound; unres: bound but unresolved.
       expect(body.conditions.map((c) => c.id)).toEqual([conditionId("a1"), conditionId("pt")]);
     });
+  }, 30_000);
+
+  it("routes on nothing of a source read from a peer, what was collected here included", async () => {
+    await sql`
+      INSERT INTO conditions.source_authority
+        (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+      VALUES (${SOURCE}, ${SOURCE}, 'peer.example.org', 'peer.example.org', 1, ${NOW}, 'test')`;
+    try {
+      await withApp(async (app) => {
+        const res = await app.inject({ method: "GET", url: AT_10 });
+        expect((res.json() as ConditionsBody).conditions).toEqual([]);
+      });
+    } finally {
+      await sql`DELETE FROM conditions.source_authority`;
+    }
   }, 30_000);
 
   it("carries the bound span with its geometry cut in travel direction", async () => {

@@ -34,6 +34,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
       // The roles the migration grants to exist from here on, so a clone of
       // the template is a database migrated before they were created.
       await createGranteeRoles(adminUrl);
+      await startBelowAPowerOfTen(`${server}/${TEMPLATE}`);
       // Cloning needs the template free of sessions; refusing them keeps it so.
       await admin.unsafe(
         `ALTER DATABASE "${TEMPLATE}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false`,
@@ -49,6 +50,23 @@ export default async function setup(project: TestProject): Promise<() => Promise
   return async () => {
     await container.stop();
   };
+}
+
+/**
+ * Has every sequence of the schema go from three digits to four within its
+ * first rows, so a test that writes a handful of them sees numbers whose text
+ * sorts otherwise than they do.
+ */
+async function startBelowAPowerOfTen(url: string): Promise<void> {
+  const sql = postgres(url, { max: 1, onnotice: () => {} });
+  try {
+    const sequences = await sql<{ name: string }[]>`
+      SELECT format('%I.%I', s.schemaname, s.sequencename) AS name FROM pg_sequences s
+       WHERE s.schemaname = 'conditions' AND s.data_type <> 'smallint'::regtype`;
+    for (const { name } of sequences) await sql.unsafe(`ALTER SEQUENCE ${name} RESTART WITH 998`);
+  } finally {
+    await sql.end();
+  }
 }
 
 /**

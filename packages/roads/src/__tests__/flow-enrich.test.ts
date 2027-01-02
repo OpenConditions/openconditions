@@ -1,6 +1,9 @@
+import type { FlowBaseline, FlowOutput } from "@openconditions/road-network";
+import { enrichReadings as enrichOutput } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import type { FlowBaseline, FlowOutput } from "../flow-output.js";
-import { enrichReadings } from "../parse.js";
+import type { RoadReaderFeed } from "../feed-schema.js";
+import { feedToSourceDescriptor } from "../feeds.js";
+
 import { fixture, flowFeed, flows, readings, value } from "./flow-fixtures.js";
 
 /**
@@ -18,6 +21,12 @@ function poll(speed = 92): FlowOutput {
   doc.RESPONSE.RESULT[0].TrafficFlow[0].AverageVehicleSpeed = speed;
   return flows(feed, JSON.stringify(doc));
 }
+
+const enrichReadings = (
+  of: RoadReaderFeed,
+  out: FlowOutput,
+  baselines: ReadonlyMap<string, FlowBaseline>,
+) => enrichOutput(out, baselines, { source: feedToSourceDescriptor(of), format: of.format });
 
 const enrich = (out: FlowOutput, baseline?: FlowBaseline, key = KEY) =>
   enrichReadings(feed, out, new Map(baseline ? [[key, baseline]] : []));

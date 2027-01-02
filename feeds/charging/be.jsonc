@@ -20,7 +20,13 @@
       "endpoints": {
         "main": {
           "url": "https://geoserver.gis.cloud.mow.vlaanderen.be/geoserver/beleid/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=laadpunten_public&outputFormat=application/json&srsName=EPSG:4326&count=20000",
-          "pagination": { "skipParam": "startIndex", "pageSize": 20000, "recordsPath": "features" },
+          "pagination": {
+            "skipParam": "startIndex",
+            "pageSize": 20000,
+            "recordsPath": "features",
+            "idPath": "id",
+            "totalPath": "numberMatched",
+          },
           "cadenceSec": 86400,
         },
       },

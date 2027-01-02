@@ -5,22 +5,17 @@
  * congestion situations. Nothing outside this package sees it.
  */
 import { type DirectionRef, datexLaneToIndex } from "@openconditions/model";
-import type { LineString, MultiLineString, Point } from "geojson";
+import {
+  type BaselineMethod,
+  type FlowGeometry,
+  type Los,
+  losFromSpeedRatio,
+  OCCUPANCY,
+  VOLUME,
+} from "@openconditions/road-network";
 import type { TimePosition } from "./feed-schema.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
-import type { BaselineMethod } from "./model.js";
 import type { SourceDescriptor } from "./types.js";
-
-export type Los = "free_flow" | "heavy" | "queuing" | "stationary" | "blocked" | "unknown";
-
-/** Geometry shapes a measurement site can carry. */
-export type FlowGeometry = Point | LineString | MultiLineString;
-
-export const SPEED = "traffic.speed";
-export const VOLUME = "traffic.volume";
-export const OCCUPANCY = "traffic.occupancy";
-export const LOS = "traffic.los";
-export const CLASS_SPEED = "traffic.vehicle_class_speed";
 
 /** A stream within a site, as the site's `sensor_channel` component describes it. */
 export interface ChannelSpec {
@@ -88,17 +83,15 @@ export interface FlowReading {
   equipment?: string;
 }
 
-/** One payload of a flow feed, read. */
+/** One payload of a flow feed, read: a well-formed document may have no readings this cycle. */
 export interface FlowParse {
   readings: FlowReading[];
-  /**
-   * Set when the document could not be read at all (an unreadable body, or no
-   * recognisable publication), as opposed to a well-formed document with no
-   * readings this cycle. A failed parse must never read as "no readings".
-   */
-  failed?: boolean;
 }
 
+/**
+ * Throws where the document cannot be read or holds no recognisable
+ * publication, which must never read as "no readings".
+ */
 export type FlowParser = (
   input: string | Buffer,
   src: SourceDescriptor,
@@ -108,7 +101,9 @@ export type FlowParser = (
 
 /**
  * Upper plausibility bound for a speed reading, in km/h. A reading at or
- * above it is a sensor or feed glitch, never a vehicle speed.
+ * above it is a sensor or feed glitch, never a vehicle speed. The assembler
+ * holds every format to the bounds here ({@link withoutGlitches}); a parser asks
+ * only where it picks or averages one value of several, before it does.
  */
 export const ABSURD_SPEED_KPH = 250;
 
@@ -117,16 +112,48 @@ export function plausibleSpeed(v: number | undefined): v is number {
   return v !== undefined && Number.isFinite(v) && v >= 0 && v < ABSURD_SPEED_KPH;
 }
 
-/** The single free-flow ratio to level-of-service ladder. */
-export function losFromSpeedRatio(ratio: number): Los {
-  if (ratio >= 0.85) return "free_flow";
-  if (ratio >= 0.5) return "heavy";
-  if (ratio >= 0.15) return "queuing";
-  return "stationary";
+/** A share of the period in percent. */
+const plausibleShare = (v: number) => v >= 0 && v <= 100;
+
+/** A count or rate of vehicles. */
+const plausibleCount = (v: number) => Number.isFinite(v) && v >= 0;
+
+/** Whether a value of this property can be one. */
+function plausibleValue(property: string, value: number): boolean {
+  if (property === OCCUPANCY) return plausibleShare(value);
+  return property === VOLUME ? plausibleCount(value) : plausibleSpeed(value);
 }
 
-/** Levels of service a derived congestion situation is drafted for. */
-export const QUEUING_LOS: ReadonlySet<Los> = new Set(["queuing", "stationary", "blocked"]);
+/**
+ * A reading without the values no traffic has: speeds no vehicle drives, shares
+ * past the whole, counts below none. What was computed from such a speed goes
+ * with it. A level of service the source states itself stays.
+ */
+export function withoutGlitches(reading: FlowReading): FlowReading {
+  const r = { ...reading };
+  const badSpeed = r.speedKph !== undefined && !plausibleSpeed(r.speedKph);
+  const badFreeFlow = r.freeFlowKph !== undefined && !plausibleSpeed(r.freeFlowKph);
+  if (badSpeed) {
+    delete r.speedKph;
+    delete r.sampleCount;
+  }
+  if (badSpeed || badFreeFlow) {
+    delete r.freeFlowKph;
+    delete r.freeFlowSource;
+    delete r.speedRatio;
+    if (r.losDerived) r.los = "unknown";
+    delete r.losDerived;
+  }
+  if (r.volume !== undefined && !plausibleCount(r.volume)) delete r.volume;
+  if (r.occupancy !== undefined && !plausibleShare(r.occupancy)) delete r.occupancy;
+  if (r.classSpeeds !== undefined) {
+    const kept = Object.entries(r.classSpeeds).filter(([, speed]) => plausibleSpeed(speed));
+    r.classSpeeds = Object.fromEntries(kept);
+  }
+  if (r.channels !== undefined)
+    r.channels = r.channels.filter(({ property, value }) => plausibleValue(property, value));
+  return r;
+}
 
 /**
  * A DATEX traffic status token (or a feed's mapping onto one) as a level of
@@ -259,17 +286,6 @@ const DATEX_VEHICLE_CLASSES: Record<string, string> = {
 
 export function datexVehicleClass(raw: string | undefined): string | undefined {
   return raw === undefined ? undefined : DATEX_VEHICLE_CLASSES[raw.trim().toLowerCase()];
-}
-
-/** DATEX measured value types as the properties they report. */
-const DATEX_VALUE_TYPES: Record<string, string> = {
-  trafficspeed: SPEED,
-  trafficflow: VOLUME,
-  trafficconcentration: OCCUPANCY,
-};
-
-export function datexValueProperty(raw: string | undefined): string | undefined {
-  return raw === undefined ? undefined : DATEX_VALUE_TYPES[raw.trim().toLowerCase()];
 }
 
 /**

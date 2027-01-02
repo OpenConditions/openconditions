@@ -36,8 +36,7 @@ only the read-only layout, a disposable DB cache and its output directory. It ru
 numeric UID/GID and an explicit `/cache` path so Linux bind mounts remain writable with all capabilities
 dropped. Scanner errors fail, all
 severities including low/unknown are blocking, and no ignore file, configuration override or unfixed
-exception is loaded. Before scanning, a separate run of the same container downloads the vulnerability DB into that cache, trying `mirror.gcr.io` and then `ghcr.io` in each of three rounds, and logs every attempt to `scanner-db.log`. Trivy itself gives up when its first repository fails partway through a download. Both scans then use that DB with `--skip-db-update`, so a registry outage fails as a DB download, not as a scan, and the scan and SBOM share one DB. The vulnerability DB identity/timestamps are retained and must be current at scan
-time. Separate OS and language package inventories are required. CycloneDX generation alone cannot
+exception is loaded. Before scanning, a separate run of the same container downloads the vulnerability DB into that cache, trying `mirror.gcr.io` and then `ghcr.io` in each of three rounds, and logs every attempt to `scanner-db.log`. Trivy itself gives up when its first repository fails partway through a download. Both scans then use that DB with `--skip-db-update`, so a registry outage fails as a DB download, not as a scan, and the scan and SBOM share one DB. The vulnerability DB identity/timestamps are retained. The DB must be at most three days old at scan time. Its publisher normally renews it every six hours. A scan with a DB past its own next update passes with a warning, since findings published after the DB was made are missed. Separate OS and language package inventories are required. CycloneDX generation alone cannot
 satisfy the vulnerability gate.
 
 Receipts distinguish:

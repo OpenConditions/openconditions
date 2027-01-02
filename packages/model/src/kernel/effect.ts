@@ -90,7 +90,7 @@ export function effectBaseShape(
   return {
     /** Stable across revisions: `<source record id>/<kind>[:<n>]`, else `<kind>:<n>`. */
     id: z.string().min(1),
-    /** DATEX situationRecord id/version this effect was read from. */
+    /** The source record this effect was read from, as `<id>/<version>`, or `<id>/` without a version. */
     sourceRecordRef: z.string().min(1).optional(),
     /** Override when this effect's extent differs from the situation's; bound separately. */
     location: loc.PartialLocationRef.optional(),

@@ -1,10 +1,10 @@
 import type { ReporterKey } from "@openconditions/contrib-core";
-import { tombstoneRecords } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { applyCorroboration, resolveSurvivors } from "../evidence/corroborate.js";
 import {
+  endReport,
   enrolledKey,
   evidenceOf,
   landAs,
@@ -203,7 +203,7 @@ describe("applyCorroboration", () => {
   it("does nothing when either report is already tombstoned", async () => {
     const early = await report(alice, T_EARLY);
     const late = await report(bob, T_LATE);
-    await tombstoneRecords(sql, "situation", [early], "rejected", { registry, now: T_LATE });
+    await endReport(sql, early, "rejected", T_LATE);
 
     await applyCorroboration(sql, registry, late, early, T_MERGE);
 
@@ -272,7 +272,7 @@ describe("resolveSurvivors", () => {
     const early = await report(alice, T_EARLY);
     const late = await report(bob, T_LATE);
     await applyCorroboration(sql, registry, late, early, T_MERGE);
-    await tombstoneRecords(sql, "situation", [early], "rejected", { registry, now: T_MERGE });
+    await endReport(sql, early, "rejected", T_MERGE);
 
     expect((await resolveSurvivors(sql, [late])).get(late)).toBeNull();
     expect((await resolveSurvivors(sql, [early])).get(early)).toBeNull();

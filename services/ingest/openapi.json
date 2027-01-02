@@ -2,15 +2,15 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenConditions",
-    "version": "1.0.0",
-    "description": "Road conditions as model records, and the routing, speed and status products built from them. Collections are paginated by a keyset cursor: a walk is complete when `next` is null. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds nothing. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract."
+    "version": "1.1.0",
+    "description": "Road conditions as model records, and the routing, speed and status products built from them. Collections come in pages: send `next` back as `cursor`, as it was, until it is null. What a cursor says is no part of this API. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds only what may not be displayed or, for products of several sources, derived. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract."
   },
   "components": {
     "securitySchemes": {
       "operatorToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The instance's `OPENCONDITIONS_OPERATOR_TOKEN`: grants the operator scope and skips the rate limiter."
+        "description": "The instance's `OPENCONDITIONS_OPERATOR_TOKEN`: grants operator scope and skips the public HTTP rate limit. Interactive searches still have request budgets."
       }
     }
   },
@@ -18,7 +18,7 @@
     "/situations": {
       "get": {
         "operationId": "listSituations",
-        "summary": "Live situations as records, one keyset page ordered by id: those current at `at`, or with `from` (and `to`) those whose validity overlaps the window, ended ones included. `simplify` thins each returned geometry for drawing.",
+        "summary": "Live situations as records, one page: those current at `at`, or with `from` (and `to`) those whose validity overlaps the window, ended ones included. `simplify` thins each returned geometry for drawing.",
         "parameters": [
           {
             "name": "bbox",
@@ -129,9 +129,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -151,9 +151,9 @@
             "schema": {
               "type": "string",
               "enum": ["0", "1"],
-              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
             },
-            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
           },
           {
             "name": "subtype",
@@ -200,6 +200,28 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [
@@ -215,6 +237,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -224,8 +249,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -236,7 +273,7 @@
     "/situations.geojson": {
       "get": {
         "operationId": "listSituationsGeoJson",
-        "summary": "Live situations as a GeoJSON FeatureCollection, one keyset page.",
+        "summary": "Live situations as a GeoJSON FeatureCollection, one page.",
         "parameters": [
           {
             "name": "bbox",
@@ -347,9 +384,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -369,9 +406,9 @@
             "schema": {
               "type": "string",
               "enum": ["0", "1"],
-              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
             },
-            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
           },
           {
             "name": "subtype",
@@ -418,6 +455,28 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [{}],
@@ -428,6 +487,9 @@
               "application/geo+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -437,8 +499,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -449,7 +523,7 @@
     "/situations.jsonld": {
       "get": {
         "operationId": "listSituationsJsonLd",
-        "summary": "Live situations as GeoJSON-LD (schema.org and SOSA context), one keyset page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`.",
+        "summary": "Live situations as GeoJSON-LD (schema.org and SOSA context), one page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`.",
         "parameters": [
           {
             "name": "bbox",
@@ -560,9 +634,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -582,9 +656,9 @@
             "schema": {
               "type": "string",
               "enum": ["0", "1"],
-              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
             },
-            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
           },
           {
             "name": "subtype",
@@ -631,6 +705,28 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [{}],
@@ -641,6 +737,9 @@
               "application/ld+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -650,8 +749,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -773,9 +884,9 @@
             "schema": {
               "type": "string",
               "enum": ["0", "1"],
-              "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; folding is disabled when simplify is requested"
+              "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; folding is disabled when simplify is requested; X-Dedupe says complete, partial (the rest would have taken too long to compare) or none"
             },
-            "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; folding is disabled when simplify is requested"
+            "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; folding is disabled when simplify is requested; X-Dedupe says complete, partial (the rest would have taken too long to compare) or none"
           },
           {
             "name": "subtype",
@@ -843,6 +954,9 @@
               "application/xml": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -860,6 +974,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -971,7 +1091,7 @@
             }
           },
           "503": {
-            "description": "The server is busy or a newer version arrived during the download. Retry later.",
+            "description": "The server is busy or a newer version arrived during the download. Retry later.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1139,9 +1259,9 @@
             "schema": {
               "type": "string",
               "enum": ["0", "1"],
-              "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate"
+              "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; X-Dedupe says complete, or partial where the rest would have taken too long to compare"
             },
-            "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate"
+            "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; X-Dedupe says complete, or partial where the rest would have taken too long to compare"
           },
           {
             "name": "subtype",
@@ -1162,6 +1282,9 @@
               "application/xml": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1179,6 +1302,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1300,9 +1429,9 @@
             "schema": {
               "type": "string",
               "enum": ["0", "1"],
-              "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate"
+              "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; X-Dedupe says complete, or partial where the rest would have taken too long to compare"
             },
-            "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate"
+            "description": "1 conservatively folds compatible reports across the complete feed; unknown or incomplete reports remain separate; X-Dedupe says complete, or partial where the rest would have taken too long to compare"
           },
           {
             "name": "subtype",
@@ -1322,6 +1451,9 @@
             "content": {
               "application/json": {}
             }
+          },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
           },
           "400": {
             "description": "Invalid request"
@@ -1343,6 +1475,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -1350,7 +1488,7 @@
     "/datex2/situations.xml": {
       "get": {
         "operationId": "listSituationsDatex",
-        "summary": "Live situations as a DATEX II v3 SituationPublication, one record per effect, one keyset page; `Link: rel=\"next\"` names the next. Not SRTI-profile-conformant.",
+        "summary": "Live situations as a DATEX II v3 SituationPublication, one record per effect, one page; `Link: rel=\"next\"` names the next. Not SRTI-profile-conformant.",
         "parameters": [
           {
             "name": "bbox",
@@ -1461,9 +1599,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -1483,9 +1621,9 @@
             "schema": {
               "type": "string",
               "enum": ["0", "1"],
-              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+              "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
             },
-            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. Request every record in one page (a large enough limit) for a complete fold"
+            "description": "1 conservatively folds reports of one phenomenon from different sources (compatible typed effects, direction, location and validity, or one measure by its dates and place), within one page only: the page is ordered by id, so reports of one phenomenon on different pages are each returned. Unknown or incomplete reports remain separate. Folding is disabled when simplify is requested. X-Dedupe says what came of it: complete, partial where the rest would have taken too long to compare and is returned as it is, or none. Request every record in one page (a large enough limit) for a complete fold"
           },
           {
             "name": "subtype",
@@ -1532,6 +1670,28 @@
               "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
             },
             "description": "simplify each returned geometry with this tolerance in degrees (topology preserved), written with 6 decimals; the bbox filter reads the stored geometry"
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["display", "alerts", "routing"],
+              "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+            },
+            "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [{}],
@@ -1542,6 +1702,9 @@
               "application/xml": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1551,8 +1714,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1563,7 +1738,7 @@
     "/stream": {
       "get": {
         "operationId": "streamSituations",
-        "summary": "Server-sent events: up to 20,000 live matching public situations, then changes (`event: situation`) and removals (`event: remove`). Polls run 15 s after the preceding read/write cycle. Each connection starts a new replacement view; clients must clear that subscription on every successful open, including reconnects. Last-Event-ID is ignored; event IDs identify records, not replay cursors. No initial-completion marker or durable replay; the cap can truncate large results.",
+        "summary": "Server-sent events: the live matching public situations, then changes (`event: situation`) and removals (`event: remove`). A selection of more than 20,000 situations, or of more than the server's memory for streams, answers 413. One that grows past either later ends with `event: limit` and the reason; nothing is removed for it. Polls run 15 s after the preceding read/write cycle. Each connection starts a new replacement view; clients must clear that subscription on every successful open, including reconnects. Last-Event-ID is ignored; event IDs identify records, not replay cursors. No initial-completion marker or durable replay.",
         "parameters": [
           {
             "name": "bbox",
@@ -1672,6 +1847,12 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "More than 20,000 situations match, or more than the live streams may hold; ask for a smaller bbox, fewer kinds or one source",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
             "content": {
@@ -1679,7 +1860,7 @@
             }
           },
           "503": {
-            "description": "The instance serves as many live streams as it allows; `Retry-After` says when to retry",
+            "description": "The instance serves as many live streams as it allows, has no memory left for another, or cannot read the situations at the moment; `Retry-After` says when to retry. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1690,7 +1871,7 @@
     "/situations/{id}": {
       "get": {
         "operationId": "getSituation",
-        "summary": "One situation, tombstoned or not (one past its `freshness.expiresAt` at `at` answers 404), with its evidence, the graph binding of its place (`binding`) and of each effect with a place or a direction of its own and of each ramp closure (`effectBindings`, by effect id). A binding is `{ status, confidence, directionMode, reason, boundAt }`; routing reads only `exact` and `likely`. `reason` (null when there is none) says why a location was not bound or was kept off routing, e.g. `no_candidates`, `conflicting_direction` (the stated direction contradicts the location; nothing bound) `direction_undecided` (one direction is stated but the geometry cannot tell which carriageway) or `no_slip_road` (a ramp closure whose path has no slip road; nothing bound).",
+        "summary": "One situation, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its evidence, the graph binding of its place (`binding`) and of each effect with a place or a direction of its own and of each ramp closure (`effectBindings`, by effect id). A binding is `{ status, confidence, directionMode, reason, boundAt }`; routing reads only `exact` and `likely`. `reason` (null when there is none) says why a location was not bound or was kept off routing, e.g. `no_candidates`, `conflicting_direction` (the stated direction contradicts the location; nothing bound) `direction_undecided` (one direction is stated but the geometry cannot tell which carriageway) or `no_slip_road` (a ramp closure whose path has no slip road; nothing bound).",
         "parameters": [
           {
             "name": "id",
@@ -1727,6 +1908,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1739,8 +1923,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1751,7 +1947,7 @@
     "/features": {
       "get": {
         "operationId": "listFeatures",
-        "summary": "Live features as records, one keyset page ordered by id (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline` or `missing_configuration`. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. A partial answer is not cached. A read without `bbox`, or for a past `at`, never fetches; `source` limits the sources fetched.",
+        "summary": "Live features as records, one page (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. Queries without `bbox` or with `cursor` or `since` never fetch. The `source` result filter can narrow acquisition. The allowlist never filters stored results. Coverage reports only sources that took part in the search.",
         "parameters": [
           {
             "name": "bbox",
@@ -1852,9 +2048,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -1866,6 +2062,28 @@
               "minimum": 1,
               "maximum": 5000
             }
+          },
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
           }
         ],
         "security": [
@@ -1881,6 +2099,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1890,8 +2111,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1902,7 +2135,7 @@
     "/features.geojson": {
       "get": {
         "operationId": "listFeaturesGeoJson",
-        "summary": "Live features as a GeoJSON FeatureCollection, one keyset page. `expand` takes components only: latest and offers are ignored.",
+        "summary": "Live features as a GeoJSON FeatureCollection, one page. `expand` takes components only: latest and offers are ignored.",
         "parameters": [
           {
             "name": "bbox",
@@ -2003,9 +2236,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2027,6 +2260,9 @@
               "application/geo+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2036,8 +2272,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2048,7 +2296,7 @@
     "/features.jsonld": {
       "get": {
         "operationId": "listFeaturesJsonLd",
-        "summary": "Live features as GeoJSON-LD (schema.org and SOSA context), one keyset page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`. `expand` takes components only: latest and offers are ignored.",
+        "summary": "Live features as GeoJSON-LD (schema.org and SOSA context), one page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`. `expand` takes components only: latest and offers are ignored.",
         "parameters": [
           {
             "name": "bbox",
@@ -2149,9 +2397,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2173,6 +2421,9 @@
               "application/ld+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2182,8 +2433,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2194,7 +2457,7 @@
     "/features/{id}": {
       "get": {
         "operationId": "getFeature",
-        "summary": "One feature, tombstoned or not (one past its `freshness.expiresAt` at `at` answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. An expired on-demand record the read would serve is first fetched again from its own source's grid cell, within that source's request limits and the read-through deadline; a read for a past `at` fetches nothing. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
+        "summary": "One feature, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive lookup can refresh each expired on-demand member from its own source and cell within one search budget. When present, `coverage` reports the result even on a 404. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
         "parameters": [
           {
             "name": "id",
@@ -2206,6 +2469,28 @@
               "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
             },
             "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
+          },
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
           },
           {
             "name": "at",
@@ -2243,6 +2528,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2255,8 +2543,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2267,8 +2567,30 @@
     "/offers": {
       "get": {
         "operationId": "listOffers",
-        "summary": "Live offers (tariffs) as records, one keyset page ordered by id. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline` or `missing_configuration`. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. A partial answer is not cached. A read without `bbox`, or for a past `at`, never fetches; `source` limits the sources fetched.",
+        "summary": "Live offers (tariffs) as records, one page. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. Queries without `bbox` or with `cursor` or `since` never fetch. The `source` result filter can narrow acquisition. The allowlist never filters stored results. Coverage reports only sources that took part in the search.",
         "parameters": [
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
+          },
           {
             "name": "bbox",
             "in": "query",
@@ -2359,9 +2681,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2388,6 +2710,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2397,8 +2722,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2409,7 +2746,7 @@
     "/offers/{id}": {
       "get": {
         "operationId": "getOffer",
-        "summary": "One offer, tombstoned or not; one past its `freshness.expiresAt` answers 404.",
+        "summary": "One offer, tombstoned or not; one that was erased, or is past its `freshness.expiresAt`, answers 404.",
         "parameters": [
           {
             "name": "id",
@@ -2436,6 +2773,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2448,8 +2788,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2460,8 +2812,30 @@
     "/observations/latest": {
       "get": {
         "operationId": "listLatestObservations",
-        "summary": "The reading in effect of every matching series, one keyset page ordered by series (the cursor is a series id); `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline` or `missing_configuration`. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. A partial answer is not cached. A read without `bbox`, or for a past `at`, never fetches; `source` limits the sources fetched.",
+        "summary": "The reading in effect of every matching series, one page; `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. Queries without `bbox` or with `cursor` or `since` never fetch. The `source` result filter can narrow acquisition. The allowlist never filters stored results. Coverage reports only sources that took part in the search.",
         "parameters": [
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
+          },
           {
             "name": "bbox",
             "in": "query",
@@ -2565,10 +2939,10 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^\\d+$",
-              "description": "the `next` of the previous page: a series id"
+              "minLength": 1,
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page: a series id"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2595,6 +2969,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2604,8 +2981,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2698,6 +3087,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2707,8 +3099,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2719,7 +3123,7 @@
     "/observations": {
       "get": {
         "operationId": "getSeries",
-        "summary": "One series over a range: raw readings within the property's raw retention, hourly or daily rollups beyond it (or as `resolution` asks), oldest first, one page. Raw records carry their own immutable historical provenance. Each rollup includes `provenance` (the distinct captured publisher/rights snapshots of its samples) and `lineageComplete`; incomplete or non-public buckets are withheld from public scope. `X-Data-License` lists only licences of returned records/buckets, including stated upstream licences. A series that keeps no history (a lane's or a vehicle class's) answers 400: its reading in effect is at `/observations/latest`.",
+        "summary": "One series over a range: raw readings within the property's raw retention, hourly or daily rollups beyond it (or as `resolution` asks), oldest first, one page. Raw records carry their own immutable historical provenance. Each rollup includes `provenance` (the distinct captured publisher/rights snapshots of its samples) and `lineageComplete`; incomplete or non-public buckets are withheld from public scope. With rollups, `through` is the instant up to which periods are summarised: a later one is not there yet. `X-Data-License` lists only licences of returned records/buckets, including stated upstream licences. A series that keeps no history (a lane's or a vehicle class's) answers 400: its reading in effect is at `/observations/latest`.",
         "parameters": [
           {
             "name": "subject",
@@ -2817,9 +3221,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2846,6 +3250,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2858,8 +3265,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2906,6 +3325,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2918,8 +3340,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2953,6 +3387,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3007,6 +3447,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -3014,7 +3460,7 @@
     "/coverage": {
       "get": {
         "operationId": "getCoverage",
-        "summary": "Live records (not tombstoned, not past their expiry) per country, subdivision, class, kind and access mode, and live series per property, with the sources behind them. The public scope neither counts nor names a restricted source.",
+        "summary": "Live records per country, subdivision, class, kind and access mode, counted as the list of each class gives them by default (none that ended, was cancelled or expired), and live series per property, with the sources behind them. Requests of a scope share one count for up to half a minute, made at `generatedAt`; a change to what the instance may show begins a new one. The public scope neither counts nor names a restricted source.",
         "parameters": [],
         "security": [
           {},
@@ -3029,14 +3475,29 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
             "content": {
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3062,6 +3523,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
             "content": {
@@ -3070,6 +3534,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3106,6 +3576,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -3113,7 +3589,7 @@
     "/feeds/status": {
       "get": {
         "operationId": "getFeedStatus",
-        "summary": "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, selection?, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingEnv`), `selectionState`, cadence, freshness window and rights, its durable poll status, and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. `acquisition` says whether this instance may contact the feed's publisher: `approved`, `review_required` (selected, and its review is missing or outdated), `not_selected`, `disabled` or `unavailable`. `worker` marks a feed another ingest process polls, with the credential status that process recorded; `hasCredentials` and `missingEnv` are the primary's. For operators, `review` on a selected feed, and on each feed the `review` parameter names, holds what an approval covers, the `required` entry that gives it and the `changes` since the last one, and the top-level `selection` the selected feeds with the value to configure. Also for operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility. Where the operator opted in to routing on travel times, `travelTimeCoverage` reports what became of each route of a travel-time feed: supplying a routing speed (`routing`, `publicRouting`) or `withheld` by reason.",
+        "summary": "The feeds of the catalogue with their operational status: `{ schemaVersion, instanceId, collectedAt, graph, selection?, feeds }`. `graph` is the road graph's `{ generation, status, regions }` (`status` one of `ready`, `partial`, `missing`, `unknown`). Each feed has its id, name, domain, credential flags (`hasCredentials`, `missingCredentials` by name, never a value), `selectionState`, cadence, freshness window and rights, its durable poll status (`lastError`, the text of the last failure, for operators only), `endpoints` with one entry for each of its endpoints once it was polled (`acceptedAt`, when all it says of the feed was last accepted, `standsUntil`, when the first part of what it vouches for lapses, and `nextRequestAt`, from when it may be asked again, which an instant in the past says is due), and `binding` metrics where its events bind to the road graph; discovered catalogue children and disabled feeds (`state: disabled`, `disabledReason`) are listed too. `acquisition` says whether this instance may contact the feed's publisher: `approved`, `paused` (approved, and standing still by the operator's decision), `withdrawn` (approved, and standing still since the publisher of its importer withdrew that), `recovering` (approved, and standing still until the restored instance is resumed), `unused` (approved, and standing still since what is selected of it serves nothing it is collected for), `received` (approved, and standing still since the feed is read from a peer), `review_required` (selected, and its review is missing or outdated), `not_selected`, `disabled` or `unavailable`. `worker` marks a feed another ingest process polls, with the credential status that process recorded; `hasCredentials` and `missingCredentials` are the primary's. For operators, `review` on a selected feed, and on each feed the `review` parameter names, holds what an approval covers, the `required` review that gives it and the `changes` since the last one, and the top-level `selection` the selected feeds with those that wait for a review (`waiting`), have a use held back (`held`), stand still (`blocked`) or cannot be had (`unavailable`), and `instance` the committed revision with what each process took up, runs and could not. Also for operators, `speedCoverage` reports distinct flow stations at the last speed refresh, including reasons for unusable speeds (`notFresh`) and match failures (`unmatched`), selected speeds and public and operator routing eligibility. Where the operator opted in to routing on travel times, `travelTimeCoverage` reports what became of each route of a travel-time feed: supplying a routing speed (`routing`, `publicRouting`) or `withheld` by reason.",
         "parameters": [
           {
             "name": "review",
@@ -3153,6 +3629,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -3160,7 +3642,7 @@
     "/valhalla/exclusions.json": {
       "get": {
         "operationId": "getValhallaExclusions",
-        "summary": "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. `Cache-Control` lasts until the earliest freshness, expiry, validity end or transition of a served condition, at most 90 s. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. Valhalla takes few points, so at most 45 are given: each closure gets one before any gets a second, and `omitted_closures` names the conditions left without. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "bbox",
@@ -3196,6 +3678,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3205,8 +3690,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3217,7 +3714,7 @@
     "/segments.geojson": {
       "get": {
         "operationId": "listSegmentsGeoJson",
-        "summary": "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, with a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. In the public scope a speed any restricted source contributed to is withheld: the segment keeps its geometry without speed properties. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The directed road segments inside `bbox` as a GeoJSON FeatureCollection, those with a speed first. It holds at most 20,000 and says `truncated: true` if the box has more. There is a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "bbox",
@@ -3243,6 +3740,9 @@
               "application/geo+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3252,8 +3752,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3264,7 +3776,7 @@
     "/segments/speed-ways.csv": {
       "get": {
         "operationId": "getSegmentSpeedWays",
-        "summary": "OSM way IDs of matched speed links and opted-in travel-time routes, including those without a usable speed. The single column way_id holds up to 250,000 distinct IDs. Public requests exclude restricted inputs. Use only for indexing, never as evidence of a current speed. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "OSM way IDs of matched speed links and opted-in travel-time routes, including those without a usable speed. The single column way_id holds up to 250,000 distinct IDs. Public requests exclude restricted inputs. Use only for indexing, never as evidence of a current speed. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [],
         "security": [
           {},
@@ -3285,6 +3797,12 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
             "content": {
@@ -3292,7 +3810,7 @@
             }
           },
           "503": {
-            "description": "The inventory exceeds 250,000 way IDs. No partial list is served.",
+            "description": "The inventory exceeds 250,000 way IDs. No partial list is served.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3303,18 +3821,18 @@
     "/segments/speed.csv": {
       "get": {
         "operationId": "getSegmentSpeedCsv",
-        "summary": "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. Where the operator opted in, speeds derived from travel times follow the measured ones on ways without a measured link. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. Where the operator opted in, speeds derived from travel times follow the measured ones on ways without a measured link. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "coverage",
             "in": "query",
             "required": false,
             "schema": {
-              "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB.",
+              "description": "Request valid_until_ms and speed_sites. Each measured or derived speed expires at valid_until_ms in Unix milliseconds. The speed_sites field gives the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence.",
               "type": "string",
               "const": "1"
             },
-            "description": "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB."
+            "description": "Request valid_until_ms and speed_sites. Each measured or derived speed expires at valid_until_ms in Unix milliseconds. The speed_sites field gives the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence."
           }
         ],
         "security": [
@@ -3330,6 +3848,9 @@
               "text/csv": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3339,8 +3860,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The complete speed CSV exceeds 32 MiB or the router geometry limits. No partial feed is served.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3351,7 +3884,7 @@
     "/segments/profiles.json": {
       "get": {
         "operationId": "getSegmentProfiles",
-        "summary": "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. In the public scope a stretch is left out whole when any of its buckets was built from a restricted source or from no recorded source. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. A stretch is left out whole when any of its buckets was built from a source withheld from the scope or, in the public scope, from no recorded source. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "coverage",
@@ -3378,6 +3911,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3387,8 +3923,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The complete profiles JSON exceeds 64 MiB, 65,536 profiles or the router geometry or structure limits. No partial feed is served.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3399,7 +3947,7 @@
     "/segments/conditions.json": {
       "get": {
         "operationId": "getSegmentConditions",
-        "summary": "The bound effects in effect at `at`, optionally inside `bbox`, one row per effect keyed by directed OSM way spans, with each row's routing evidence (source, licence, attribution, rights, freshness and validity). Only `exact` and `likely` bindings are read. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The bound effects in effect at `at`, optionally inside `bbox`, one row per effect keyed by directed OSM way spans, with each row's routing evidence (source, licence, attribution, rights, freshness and validity). Only `exact` and `likely` bindings are read. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "bbox",
@@ -3446,6 +3994,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3455,8 +4006,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }

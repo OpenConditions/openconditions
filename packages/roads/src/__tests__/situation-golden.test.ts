@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RoadFeed } from "../feed-schema.js";
-import { parseEvents } from "../parse.js";
 import { json, sealGolden } from "./helpers/golden.js";
+import { parseEvents } from "./helpers/readers.js";
 import { testFeed } from "./helpers/test-feeds.js";
 
 /**

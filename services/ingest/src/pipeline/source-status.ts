@@ -1,97 +1,65 @@
+import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type { SkipCounts } from "@openconditions/ingest-framework";
-import { clearShrink, journalSourceLiveness } from "@openconditions/storage";
+import { clearShrink, settleShrink } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { FeedSchedule } from "../acquisition/execution.js";
+import type { RoleOwner } from "../authority/lease.js";
+import { type AttemptTerminal, guardRole } from "../authority/permit.js";
+import { spentBy } from "../authority/spent.js";
+import type { Work } from "../authority/work.js";
+import type { HoldReason } from "../capacity/reservations.js";
 import { scrubFeedMessage } from "../feed-error.js";
-import { inScope, type SourceScope } from "../ingest-role.js";
+import type { Heard } from "./heard.js";
+import { type Part, standsSec } from "./roles.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
-export type SourcePollOutcome =
-  | "changed"
-  | "validated_unchanged"
-  | "complete_empty"
-  | "partial"
-  | "failed"
-  | "skipped_overlap"
-  | "missing_configuration";
+export const POLL_OUTCOMES = [
+  "changed",
+  "validated_unchanged",
+  "complete_empty",
+  "partial",
+  "failed",
+  "skipped_overlap",
+  "missing_configuration",
+  /** The instance has no room for it: nothing was written, and what is stored goes stale. */
+  "held",
+] as const;
+export type SourcePollOutcome = (typeof POLL_OUTCOMES)[number];
 
-interface PublicationFacts {
+export interface PublicationFacts {
+  /** The parts it wrote: what the sweep ended of them is back for each endpoint it read (`Heard.read`). */
+  wrote: readonly Part[];
   activeEvents: number;
-  /** Legacy retained-row stock (events + measurements); keeps last_row_count semantics. */
-  rowCount?: number;
+  /** Every record the source publishes now, its sites as well as its events. */
+  rowCount: number;
   inserted: number;
   updated: number;
   deleted: number;
   rejected: number;
 }
 
+/** The parts of a source the sweep can end as a whole: its records, and its offers. */
+export type SweptParts = Partial<Record<"records" | "offers", boolean>>;
+
 export interface SourceStatusUpdate {
   freshnessWindowSec: number;
-  outcome: SourcePollOutcome | "success" | "error";
+  outcome: SourcePollOutcome | "error";
   attemptAt?: string;
+  /** What a poll of the outcome `held` waits for. */
+  held?: HoldReason;
   networkValidated?: boolean;
-  /** False when transport validation cannot renew publisher freshness. Legacy polls default to true. */
-  publicationFresh?: boolean;
   publication?: PublicationFacts;
   skipped?: SkipCounts;
+  /** The sources left out for their licence; absent from a poll that read no licences, which leaves the last ones standing. */
+  unlicensedSources?: readonly UnlicensedSource[];
   durationMs?: number;
   error?: string;
   partitions?: { succeeded: number; failed: number; total: number };
   /** sha256 of each decoded response the attempt received; absent when nothing was downloaded. */
   payloadHashes?: readonly string[];
-  /** The attempt this poll opened ({@link openPollAttempt}); absent, a new attempt row is written. */
-  attemptId?: number;
-  /** Compatibility input used by callers predating explicit publication facts. */
-  rowCount?: number;
-}
-
-/**
- * Opens a poll's attempt row before anything is fetched, so its id can name
- * the raw payloads the poll archives (the fetch id). `upsertSourceStatus`
- * with `attemptId` closes it.
- */
-export async function openPollAttempt(
-  sql: Sql,
-  sourceId: string,
-  attemptedAt: string,
-): Promise<number> {
-  const [row] = await sql<{ id: string }[]>`
-    INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated)
-    VALUES (${sourceId}, ${attemptedAt}, 'running', false)
-    RETURNING id`;
-  if (row === undefined) {
-    throw new Error(`openPollAttempt: INSERT RETURNING yielded no row for ${sourceId}`);
-  }
-  return Number(row.id);
-}
-
-/**
- * Recover this assignment's unfinished attempts before scheduling. A
- * promoted primary can already have live on-demand requests. Snapshot the
- * candidates before reading their live IDs so later inserts are safe too.
- */
-export async function closeAbandonedPollAttempts(
-  sql: Sql,
-  scope?: SourceScope,
-  activeAttempts?: () => Promise<Set<number>>,
-): Promise<number> {
-  let condition = inScope(sql, "source", scope);
-  if (activeAttempts) {
-    const candidates = await sql<{ id: string }[]>`
-      SELECT id FROM conditions.source_poll_attempt WHERE outcome = 'running' AND ${condition}`;
-    if (!candidates.length) return 0;
-    const active = await activeAttempts();
-    const ids = candidates.map(({ id }) => id).filter((id) => !active.has(Number(id)));
-    if (!ids.length) return 0;
-    condition = sql`id = ANY(${ids}::bigint[])`;
-  }
-  const rows = await sql`
-    UPDATE conditions.source_poll_attempt
-       SET outcome = 'failed', finished_at = now(),
-           error = 'abandoned: the ingest service stopped during the poll'
-     WHERE outcome = 'running' AND ${condition}
-    RETURNING id`;
-  return rows.length;
+  /** What the poll accepted of its endpoints; absent, nothing: it failed, was refused or left out. */
+  heard?: Heard;
 }
 
 export interface SourceOperationalStatus {
@@ -102,12 +70,16 @@ export interface SourceOperationalStatus {
   lastPublicationAt?: string;
   publicationRevision: number;
   lastOutcome?: SourcePollOutcome;
+  /** What it waits for, where the last poll was `held`. */
+  heldReason?: HoldReason;
   activeEvents?: number;
   lastInserted?: number;
   lastUpdated?: number;
   lastDeleted?: number;
   lastRejected?: number;
   lastSkipped?: SkipCounts;
+  /** Sources of an aggregator whose records are left out for the licence they state, or for stating none. */
+  unlicensedSources?: UnlicensedSource[];
   lastDurationMs?: number;
   consecutiveFailures: number;
   lastError?: string;
@@ -116,94 +88,81 @@ export interface SourceOperationalStatus {
 
 export type SourceStatusReader = () => Promise<Map<string, SourceOperationalStatus>>;
 
-function normalizedOutcome(update: SourceStatusUpdate): SourcePollOutcome {
-  if (update.outcome === "success") return update.publication ? "changed" : "validated_unchanged";
-  if (update.outcome === "error") return "failed";
-  return update.outcome;
-}
-
 const iso = (value: Date | string | null): string | undefined =>
   value == null ? undefined : new Date(value).toISOString();
 
-/** Persist one poll fact and update the source's durable current state. Network
- * validation and publication advance independently; a local skip renews neither. */
+/**
+ * Updates the source's durable current state with what one attempt came to, and
+ * returns how that attempt closes: the caller's transaction ends with it
+ * (`guardEffects`), and the account of its endpoints with that. Network
+ * validation and publication advance independently; a local skip renews neither.
+ *
+ * What the poll heard decides, never a count: a record that was skipped or rejected
+ * says nothing of the others, and the one it was to replace lapses by itself
+ * (`carriedUntil`). The source is fresh by the last poll that heard how things stand, or,
+ * while no such poll of it was ever accepted, by the last success. That is for no longer
+ * than its records are served.
+ *
+ * Of a source that is read on demand it says how the last cell went, and no record goes by
+ * it: each stands until its own expiry, whatever became of the other cells.
+ */
 export async function upsertSourceStatus(
   sql: Sql,
   sourceId: string,
   update: SourceStatusUpdate,
-): Promise<void> {
+  schedule?: FeedSchedule,
+): Promise<AttemptTerminal> {
   const attemptedAt = update.attemptAt ?? new Date().toISOString();
-  const outcome = normalizedOutcome(update);
-  const networkValidated =
-    update.networkValidated ?? (update.outcome === "success" || outcome === "validated_unchanged");
-  const fresh = networkValidated && update.publicationFresh !== false;
-  const publication =
-    update.publication ??
-    (update.rowCount != null
-      ? { activeEvents: update.rowCount, inserted: 0, updated: 0, deleted: 0, rejected: 0 }
-      : undefined);
-  const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
+  const outcome = update.outcome === "error" ? "failed" : update.outcome;
+  const networkValidated = update.networkValidated ?? outcome === "validated_unchanged";
+  const { publication, heard } = update;
+  const fresh = networkValidated && heard?.states === "heard";
+  const confirmed = fresh && heard.parts.readings.length > 0;
+  const unchanged = outcome === "validated_unchanged";
+  // What is held back is no longer in doubt once the endpoints it was an answer of gave one
+  // that is believed: one that was published, or one that is unchanged since. Until then it
+  // is said beside what the others answer.
+  const doubt =
+    heard !== undefined && (publication !== undefined || unchanged)
+      ? await settleShrink(sql, sourceId, "records", heard.said)
+      : undefined;
+  // A publication of live states has judged them itself.
+  if (unchanged && heard?.parts.readings.some((role) => heard.answered.includes(role)))
+    await clearShrink(sql, sourceId, "series");
+  const message = [update.error, doubt].filter((text) => text !== undefined).join(". ");
+  const error = message === "" ? undefined : scrubFeedMessage(message).slice(0, 1_000);
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
-  const p = update.partitions;
   const skipped =
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
-
-  const hashes = update.payloadHashes ? [...update.payloadHashes] : null;
-  if (update.attemptId !== undefined) {
-    // The attempt was opened when the poll began; close it with what happened.
-    // It finishes now, not when its transaction began: a publication's
-    // readings hold from here (`withPolledValidity`).
-    await sql`
-      UPDATE conditions.source_poll_attempt SET
-        finished_at = clock_timestamp(), outcome = ${outcome}, network_validated = ${networkValidated},
-        published = ${publication != null},
-        active_event_count = ${publication?.activeEvents ?? null},
-        inserted = ${publication?.inserted ?? null}, updated = ${publication?.updated ?? null},
-        deleted = ${publication?.deleted ?? null}, rejected = ${publication?.rejected ?? null},
-        duration_ms = ${durationMs}, partitions_succeeded = ${p?.succeeded ?? null},
-        partitions_failed = ${p?.failed ?? null}, partitions_total = ${p?.total ?? null},
-        error = ${error ?? null}, payload_hashes = ${hashes}::text[]
-      WHERE id = ${update.attemptId}`;
-  } else {
-    await sql`
-      INSERT INTO conditions.source_poll_attempt (
-        source, attempted_at, finished_at, outcome, network_validated, published,
-        active_event_count, inserted, updated, deleted, rejected, duration_ms,
-        partitions_succeeded, partitions_failed, partitions_total, error, payload_hashes
-      ) VALUES (
-        ${sourceId}, ${attemptedAt}, clock_timestamp(), ${outcome}, ${networkValidated}, ${publication != null},
-        ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
-        ${publication?.updated ?? null}, ${publication?.deleted ?? null},
-        ${publication?.rejected ?? null}, ${durationMs}, ${p?.succeeded ?? null},
-        ${p?.failed ?? null}, ${p?.total ?? null}, ${error ?? null}, ${hashes}::text[]
-      )
-    `;
-  }
-
+  const freshSec = Math.min(
+    update.freshnessWindowSec,
+    schedule ? standsSec("records", schedule.renewal.records) : Infinity,
+  );
   await sql`
     INSERT INTO conditions.source_status (
       source, last_attempt_at, last_success_at, last_network_success_at,
-      freshness_deadline, last_publication_at, publication_revision, last_outcome,
-      freshness_window_sec, last_row_count, active_event_count,
-      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
-      consecutive_failures, last_error, last_error_at, updated_at
+      freshness_deadline, last_publication_at, publication_revision, last_outcome, held_reason,
+      last_row_count, active_event_count,
+      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, unlicensed_sources,
+      last_duration_ms, consecutive_failures, last_error, last_error_at, updated_at
     ) VALUES (
       ${sourceId}, ${attemptedAt}, ${fresh ? attemptedAt : null},
       ${networkValidated ? attemptedAt : null},
-      ${fresh ? attemptedAt : null}::timestamptz + (${update.freshnessWindowSec} * interval '1 second'),
-      ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome},
-      ${update.freshnessWindowSec}, ${publication?.rowCount ?? publication?.activeEvents ?? null},
+      ${fresh ? attemptedAt : null}::timestamptz + (${freshSec} * interval '1 second'),
+      ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome}, ${update.held ?? null},
+      ${publication?.rowCount ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
-      ${publication?.rejected ?? null}, ${skipped}, ${durationMs}, ${outcome === "failed" ? 1 : 0},
+      ${publication?.rejected ?? null}, ${skipped},
+      ${update.unlicensedSources ? sql.json(update.unlicensedSources as never) : null}, ${durationMs}, ${outcome === "failed" ? 1 : 0},
       ${error ?? null}, ${error ? attemptedAt : null}, now()
     )
     ON CONFLICT (source) DO UPDATE SET
       last_attempt_at = GREATEST(conditions.source_status.last_attempt_at, excluded.last_attempt_at),
       last_outcome = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
         THEN excluded.last_outcome ELSE conditions.source_status.last_outcome END,
-      freshness_window_sec = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
-        THEN excluded.freshness_window_sec ELSE conditions.source_status.freshness_window_sec END,
+      held_reason = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
+        THEN excluded.held_reason ELSE conditions.source_status.held_reason END,
       last_duration_ms = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
         THEN excluded.last_duration_ms ELSE conditions.source_status.last_duration_ms END,
       last_network_success_at = CASE WHEN excluded.last_network_success_at IS NOT NULL
@@ -215,6 +174,9 @@ export async function upsertSourceStatus(
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.last_success_at ELSE conditions.source_status.last_success_at END,
       freshness_deadline = CASE WHEN excluded.last_success_at IS NOT NULL
+        AND (${confirmed} OR NOT EXISTS (
+          SELECT 1 FROM conditions.source_endpoint
+           WHERE source_id = excluded.source AND fresh_until > 'epoch'))
         AND (conditions.source_status.last_network_success_at IS NULL
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.freshness_deadline ELSE conditions.source_status.freshness_deadline END,
@@ -252,6 +214,10 @@ export async function upsertSourceStatus(
         AND (conditions.source_status.last_network_success_at IS NULL
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.last_skipped ELSE conditions.source_status.last_skipped END,
+      unlicensed_sources = CASE WHEN excluded.unlicensed_sources IS NOT NULL
+        AND (conditions.source_status.last_attempt_at IS NULL
+          OR excluded.last_attempt_at >= conditions.source_status.last_attempt_at)
+        THEN excluded.unlicensed_sources ELSE conditions.source_status.unlicensed_sources END,
       consecutive_failures = CASE
         WHEN excluded.last_attempt_at < conditions.source_status.last_attempt_at THEN conditions.source_status.consecutive_failures
         WHEN excluded.last_outcome = 'failed' THEN conditions.source_status.consecutive_failures + 1
@@ -269,16 +235,102 @@ export async function upsertSourceStatus(
         ELSE conditions.source_status.last_error_at END,
       updated_at = now()
   `;
-  // A publication is the shrink tripwire's new baseline: a shrink pending
-  // against the last one no longer stands. A not-modified answer restates
-  // the last accepted one, which a poll stating a shrink never is.
-  if (publication || outcome === "validated_unchanged") {
-    await clearShrink(sql, sourceId, "records");
-  }
-  if (outcome === "validated_unchanged") await clearShrink(sql, sourceId, "series");
-  // After the poll's changes, in its transaction when it published: a peer
-  // takes the source as polled only once it has what the poll wrote.
-  if (networkValidated) await journalSourceLiveness(sql, sourceId);
+  return {
+    outcome,
+    ...(heard ? { heard } : {}),
+    // An empty answer that was read whole says that there is nothing to write.
+    wrote: publication?.wrote ?? (outcome === "complete_empty" ? ["offers", "records"] : []),
+    networkValidated,
+    published: publication != null,
+    activeEvents: publication?.activeEvents ?? null,
+    inserted: publication?.inserted ?? null,
+    updated: publication?.updated ?? null,
+    deleted: publication?.deleted ?? null,
+    rejected: publication?.rejected ?? null,
+    durationMs,
+    partitions: update.partitions ?? null,
+    error: error ?? null,
+    payloadHashes: update.payloadHashes ?? null,
+  };
+}
+
+/**
+ * Which parts of a source the sweep ended since they were last published. Waits
+ * for a sweep that is ending them, so a poll whose attempt is open knows before
+ * it asks for anything; a later one finds that attempt.
+ */
+export async function sweptParts(sql: postgres.Sql, sourceId: string): Promise<SweptParts> {
+  const rows = await sql<{ ended: (keyof SweptParts)[] }[]>`
+    SELECT ended FROM conditions.source_endpoint WHERE source_id = ${sourceId}
+     ORDER BY role FOR SHARE`;
+  return Object.fromEntries(rows.flatMap(({ ended }) => ended.map((part) => [part, true])));
+}
+
+/**
+ * Closes admitted work that published nothing with what it came to: a
+ * not-modified answer, an empty or partial one, a failure. One transaction, which
+ * commits only while the work's authority holds, as a publication's does.
+ */
+export async function recordAttempt(
+  { permit, close }: Pick<Work, "permit" | "close">,
+  update: SourceStatusUpdate,
+): Promise<void> {
+  await close(async (tx) => {
+    const spent = spentBy(permit);
+    const measure =
+      spent.storage &&
+      (update.outcome === "validated_unchanged" || update.outcome === "complete_empty");
+    // A failed fetch still writes its status. Preserve an earlier publication's WAL on rollback.
+    if (spent.storage && (measure || spent.requests > 0) && spent.walFrom === null) {
+      const [row] = await tx<{ lsn: string }[]>`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
+      spent.walFrom = row?.lsn ?? null;
+    }
+    if (measure) await spent.storage?.hold(tx);
+    const terminal = await upsertSourceStatus(tx, permit.sourceId, update, permit.schedule);
+    if (measure) {
+      await spent.storage?.finish(
+        tx,
+        terminal,
+        update.heard?.states === "heard" && terminal.error === null,
+      );
+    }
+    return terminal;
+  });
+}
+
+/**
+ * Records a fact about a feed's tick that began no work: it was skipped, or lacks
+ * a credential. It leaves a closed attempt of its own, and commits only while
+ * the process holds its role. A tick that met a running poll leaves the source's
+ * status to that poll, which began before it and would count as the older word.
+ */
+export async function recordUnpolled(
+  sql: postgres.Sql,
+  owner: RoleOwner,
+  sourceId: string,
+  update: SourceStatusUpdate & {
+    outcome: "skipped_overlap" | "missing_configuration" | "held";
+  },
+): Promise<void> {
+  const at = update.attemptAt ?? new Date().toISOString();
+  await sql.begin(async (tx) => {
+    const error =
+      update.outcome === "skipped_overlap"
+        ? null
+        : (
+            await upsertSourceStatus(tx, sourceId, {
+              ...update,
+              attemptAt: at,
+              networkValidated: false,
+            })
+          ).error;
+    await tx`
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, finished_at, outcome, network_validated, role, incarnation, error)
+      VALUES (${sourceId}, ${at}, clock_timestamp(), ${update.outcome}, false, ${owner.role},
+              ${owner.incarnation}, ${error})`;
+    await guardRole(tx, owner);
+  });
 }
 
 /**
@@ -292,7 +344,7 @@ const POLL_ATTEMPT_RETENTION_DAYS = 31;
 /** Prune one bounded batch independently of source publication transactions.
  * Skip locked rows so concurrent maintenance workers never wait on each other. */
 export async function pruneSourcePollAttempts(
-  sql: Sql,
+  sql: postgres.Sql,
   options: { now?: string; batchSize?: number } = {},
 ): Promise<{ deleted: number }> {
   const batchSize = options.batchSize ?? 10_000;
@@ -301,7 +353,8 @@ export async function pruneSourcePollAttempts(
   }
   const now = new Date(options.now ?? new Date().toISOString());
   const cutoff = new Date(now.getTime() - POLL_ATTEMPT_RETENTION_DAYS * 86_400_000).toISOString();
-  const rows = await sql<{ id: string }[]>`
+  const rows = await sql.begin(
+    (tx) => tx<{ id: string }[]>`
     WITH expired AS (
       SELECT id FROM conditions.source_poll_attempt
       WHERE attempted_at < ${cutoff}::timestamptz
@@ -312,15 +365,16 @@ export async function pruneSourcePollAttempts(
     DELETE FROM conditions.source_poll_attempt attempt
     USING expired WHERE attempt.id = expired.id
     RETURNING attempt.id
-  `;
+  `,
+  );
   return { deleted: rows.length };
 }
 
-export async function getLastRowCount(sql: Sql, sourceId: string): Promise<number | null> {
-  const rows = await sql<{ last_row_count: number | null }[]>`
-    SELECT last_row_count FROM conditions.source_status WHERE source = ${sourceId}
-  `;
-  return rows[0]?.last_row_count ?? null;
+/** How many records the last publication left. Failed and withheld attempts do not change it. */
+export async function lastRowCount(sql: Sql, sourceId: string): Promise<number> {
+  const [row] = await sql<{ last_row_count: number | null }[]>`
+    SELECT last_row_count FROM conditions.source_status WHERE source = ${sourceId}`;
+  return row?.last_row_count ?? 0;
 }
 
 export async function readSourceOperationalStatus(
@@ -335,12 +389,14 @@ export async function readSourceOperationalStatus(
       last_publication_at: Date | string | null;
       publication_revision: number | string;
       last_outcome: SourcePollOutcome | null;
+      held_reason: HoldReason | null;
       active_event_count: number | null;
       last_inserted: number | null;
       last_updated: number | null;
       last_deleted: number | null;
       last_rejected: number | null;
       last_skipped: SkipCounts | null;
+      unlicensed_sources: UnlicensedSource[] | null;
       last_duration_ms: number | null;
       consecutive_failures: number;
       last_error: string | null;
@@ -348,9 +404,9 @@ export async function readSourceOperationalStatus(
     }[]
   >`
     SELECT source, last_attempt_at, last_network_success_at, freshness_deadline,
-      last_publication_at, publication_revision, last_outcome, active_event_count,
-      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
-      consecutive_failures, last_error, last_error_at FROM conditions.source_status
+      last_publication_at, publication_revision, last_outcome, held_reason, active_event_count,
+      last_inserted, last_updated, last_deleted, last_rejected, last_skipped, unlicensed_sources,
+      last_duration_ms, consecutive_failures, last_error, last_error_at FROM conditions.source_status
   `;
   return new Map(
     rows.map((row) => [
@@ -367,12 +423,14 @@ export async function readSourceOperationalStatus(
           : {}),
         publicationRevision: Number(row.publication_revision),
         ...(row.last_outcome ? { lastOutcome: row.last_outcome } : {}),
+        ...(row.held_reason ? { heldReason: row.held_reason } : {}),
         ...(row.active_event_count != null ? { activeEvents: row.active_event_count } : {}),
         ...(row.last_inserted != null ? { lastInserted: row.last_inserted } : {}),
         ...(row.last_updated != null ? { lastUpdated: row.last_updated } : {}),
         ...(row.last_deleted != null ? { lastDeleted: row.last_deleted } : {}),
         ...(row.last_rejected != null ? { lastRejected: row.last_rejected } : {}),
         ...(row.last_skipped ? { lastSkipped: row.last_skipped } : {}),
+        ...(row.unlicensed_sources?.length ? { unlicensedSources: row.unlicensed_sources } : {}),
         ...(row.last_duration_ms != null ? { lastDurationMs: row.last_duration_ms } : {}),
         consecutiveFailures: row.consecutive_failures,
         ...(row.last_error ? { lastError: row.last_error } : {}),

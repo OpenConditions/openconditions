@@ -1,5 +1,5 @@
-import { type DatexPublication, datexPublications } from "./publication.js";
-import { type DatexDecodeOptions, skipped } from "./skips.js";
+import { publicationsOfType } from "./publication.js";
+import { type DatexDecodeOptions, skipped, skippedRecord } from "./skips.js";
 import {
   elementType,
   localAttribute,
@@ -145,6 +145,12 @@ export interface DatexEnergySite {
   entrance?: [number, number];
   /** The vehicle types the site serves (`car`, `bicycle`), when it says. */
   vehicleTypes?: string[];
+  /** The largest vehicle the site takes, in metres and tonnes, where it states one for all it serves. */
+  maxVehicle?: { weight?: number; height?: number; length?: number; width?: number };
+  /** `serviceFacilityType:*` and `equipmentType:*` beside the chargers, and the `facilityType:*` the site belongs to. */
+  facilities?: string[];
+  /** The spaces of the car park the site belongs to. */
+  carParkingCapacity?: number;
   openingHours?: DatexEnergyOpeningHours;
   lastUpdated?: string;
   stations: DatexEnergyStation[];
@@ -367,7 +373,7 @@ function ratesOf(point: XmlObject, options: DatexDecodeOptions): DatexEnergyRate
       const relative = xmlBoolean(localChildText(collection, "relativeTimes")) === true;
       for (const line of localChildren(collection, "rateLine")) {
         const type = localChildText(line, "rateLineType");
-        const value = amount(localChildText(line, "value"));
+        const value = priceOf(localChildText(line, "value"));
         if (type === undefined || value === undefined) {
           unreadable = true;
           continue;
@@ -463,6 +469,12 @@ function amount(raw: string | undefined): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
+/** A rate line's amount. A negative one has no offer, and without it the rest is a wrong price. */
+function priceOf(raw: string | undefined): number | undefined {
+  const value = amount(raw);
+  return value !== undefined && value >= 0 ? value : undefined;
+}
+
 /** A missing endpoint is open. An unreadable restriction invalidates the entire rate. */
 function applicabilityBounds(price: XmlObject): Partial<DatexEnergyRateLine> | undefined {
   const bounds: Partial<DatexEnergyRateLine> = {};
@@ -498,7 +510,7 @@ function energyRateOf(rate: XmlObject): DatexEnergyRate | undefined {
   const lines: DatexEnergyRateLine[] = [];
   for (const price of localChildren(rate, "energyPrice")) {
     const type = localChildText(price, "priceType");
-    const value = amount(localChildText(price, "value"));
+    const value = priceOf(localChildText(price, "value"));
     if (type === undefined || value === undefined) return undefined;
     const bounds = applicabilityBounds(price);
     if (!bounds) return undefined;
@@ -607,10 +619,34 @@ function stationOf(
   };
 }
 
+/** Each measure of a vehicle: the characteristic stating its limit, and the element of its value. */
+const VEHICLE_LIMITS = {
+  weight: ["grossWeightCharacteristic", "grossVehicleWeight"],
+  height: ["heightCharacteristic", "vehicleHeight"],
+  length: ["lengthCharacteristic", "vehicleLength"],
+  width: ["widthCharacteristic", "vehicleWidth"],
+} as const;
+
+/** The upper limits of one `applicableForVehicles`; one with another comparison is no such limit. */
+function maxVehicleOf(vehicles: XmlObject): NonNullable<DatexEnergySite["maxVehicle"]> {
+  return Object.fromEntries(
+    Object.entries(VEHICLE_LIMITS).flatMap(([measure, [characteristic, element]]) => {
+      const stated = localChildren(vehicles, characteristic);
+      const [limit] = stated;
+      const value = positive(localChildText(limit, element));
+      return stated.length !== 1 ||
+        value === undefined ||
+        localChildText(limit, "comparisonOperator") !== "lessThanOrEqualTo"
+        ? []
+        : [[measure, value]];
+    }),
+  );
+}
+
 function siteOf(site: XmlObject, options: DatexDecodeOptions): DatexEnergySite | undefined {
   const id = present(localAttribute(site, "id"));
   if (id === undefined) {
-    skipped(options, "malformed");
+    skippedRecord(options, "malformed");
     return undefined;
   }
   const version = present(localAttribute(site, "version"));
@@ -625,6 +661,26 @@ function siteOf(site: XmlObject, options: DatexDecodeOptions): DatexEnergySite |
       ),
     ),
   ];
+  // Limits of several kinds of vehicle are none of the site as a whole.
+  const vehicles = localChildren(site, "applicableForVehicles");
+  const [served] = vehicles;
+  const maxVehicle = vehicles.length === 1 && served !== undefined ? maxVehicleOf(served) : {};
+  const supplemental = localChildren(site, "supplementalFacility");
+  const associated = localChildren(site, "associatedFacility");
+  const facilities = [
+    ...new Set([
+      ...supplemental.flatMap((f) => [
+        ...localChildTexts(f, "serviceFacilityType").map((code) => `serviceFacilityType:${code}`),
+        ...localChildTexts(f, "equipmentType").map((code) => `equipmentType:${code}`),
+      ]),
+      ...associated.flatMap((f) =>
+        localChildTexts(f, "type").map((code) => `facilityType:${code}`),
+      ),
+    ]),
+  ];
+  const capacities = associated.flatMap(
+    (f) => positive(localChildText(f, "carParkingCapacity")) ?? [],
+  );
   const openingHours = openingHoursOf(site);
   const lastUpdated = localChildText(site, "lastUpdated");
   const brand = firstText(localChild(site, "brand"));
@@ -640,6 +696,9 @@ function siteOf(site: XmlObject, options: DatexDecodeOptions): DatexEnergySite |
     ...(brand === undefined ? {} : { brand }),
     ...(entrance === undefined ? {} : { entrance }),
     ...(vehicleTypes.length === 0 ? {} : { vehicleTypes }),
+    ...(Object.keys(maxVehicle).length === 0 ? {} : { maxVehicle }),
+    ...(facilities.length === 0 ? {} : { facilities }),
+    ...(capacities[0] === undefined ? {} : { carParkingCapacity: capacities[0] }),
     ...(openingHours === undefined ? {} : { openingHours }),
     ...(lastUpdated === undefined ? {} : { lastUpdated }),
     stations: localChildren(site, "energyInfrastructureStation")
@@ -648,16 +707,12 @@ function siteOf(site: XmlObject, options: DatexDecodeOptions): DatexEnergySite |
   };
 }
 
-const isEnergyPublication = (p: DatexPublication, type: string): boolean =>
-  p.type === type || p.type === "";
-
 /** Every site in the document's energy infrastructure table publications. */
 export function parseDatexEnergyTable(
   doc: XmlObject,
   options: DatexDecodeOptions = {},
 ): DatexEnergySite[] {
-  return datexPublications(doc)
-    .filter((p) => isEnergyPublication(p, "EnergyInfrastructureTablePublication"))
+  return publicationsOfType(doc, "EnergyInfrastructureTablePublication")
     .flatMap((p) => localChildren(p.body, "energyInfrastructureTable"))
     .flatMap((table) => localChildren(table, "energyInfrastructureSite"))
     .map((s) => siteOf(s, options))
@@ -704,9 +759,7 @@ export function parseDatexEnergyStatus(
   options: DatexDecodeOptions = {},
 ): DatexEnergyStatus[] {
   const out: DatexEnergyStatus[] = [];
-  const publications = datexPublications(doc).filter((p) =>
-    isEnergyPublication(p, "EnergyInfrastructureStatusPublication"),
-  );
+  const publications = publicationsOfType(doc, "EnergyInfrastructureStatusPublication");
   for (const { site, publishedAt } of publications.flatMap((p) =>
     localChildren(p.body, "energyInfrastructureSiteStatus").map((site) => ({
       site,

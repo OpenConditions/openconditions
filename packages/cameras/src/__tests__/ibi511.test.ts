@@ -5,9 +5,9 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, fixture, parseContext, value, viewDetails } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -19,7 +19,7 @@ const idahoFeed = () => catalogFeed("us-id-511-cameras");
 const louisianaFeed = () => catalogFeed("us-la-511-cameras");
 
 const parse = (feed: CamerasCatalogFeed, name: string): ParseOutput =>
-  camerasDomain.formats["ibi511"]!.parse(feed, { main: [fixture(name)] }, parseContext(FETCHED));
+  camerasReaders["ibi511"]!.parse(feed, { main: [fixture(name)] }, parseContext(FETCHED));
 
 const camera = (out: ParseOutput, feedId: string, id: string) =>
   out.features.find((f) => f["id"] === `oc:feature:${feedId}:${id}`);
@@ -107,7 +107,7 @@ describe("ibi511", () => {
         },
       ]),
     );
-    const out = camerasDomain.formats["ibi511"]!.parse(
+    const out = camerasReaders["ibi511"]!.parse(
       georgiaFeed(),
       { main: [body] },
       parseContext(FETCHED),
@@ -155,7 +155,7 @@ describe("ibi511", () => {
         },
       ]),
     );
-    const out = camerasDomain.formats["ibi511"]!.parse(
+    const out = camerasReaders["ibi511"]!.parse(
       georgiaFeed(),
       { main: [body] },
       parseContext(FETCHED),
@@ -205,7 +205,7 @@ describe("ibi511", () => {
     const body = Buffer.from(
       JSON.stringify([{ Id: 9, Location: "Nowhere", Views: [] }, { Location: "No id" }]),
     );
-    const out = camerasDomain.formats["ibi511"]!.parse(
+    const out = camerasReaders["ibi511"]!.parse(
       georgiaFeed(),
       { main: [body] },
       parseContext(FETCHED),
@@ -227,7 +227,7 @@ describe("ibi511", () => {
         },
       ]),
     );
-    const out = camerasDomain.formats["ibi511"]!.parse(
+    const out = camerasReaders["ibi511"]!.parse(
       georgiaFeed(),
       { main: [body] },
       parseContext(FETCHED),
@@ -251,7 +251,7 @@ describe("ibi511", () => {
         },
       ]),
     );
-    const out = camerasDomain.formats["ibi511"]!.parse(
+    const out = camerasReaders["ibi511"]!.parse(
       georgiaFeed(),
       { main: [body] },
       parseContext(FETCHED),

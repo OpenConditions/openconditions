@@ -1,5 +1,5 @@
 export * from "./camera.js";
-export * from "./domain.js";
+export * from "./descriptor.js";
 export * from "./feed-schema.js";
 export * from "./formats/cars-cctv.js";
 export * from "./formats/datex2.js";
@@ -21,3 +21,4 @@ export {
   cameraKey,
   utcInstant,
 } from "./records.js";
+export * from "./vocabulary.js";

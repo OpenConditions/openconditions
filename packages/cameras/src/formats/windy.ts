@@ -1,20 +1,16 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  instantMs,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import {
-  type CameraStatus,
-  type CameraType,
-  cameraDraft,
-  type DraftContext,
-  imageReading,
-  imageRedistributionOf,
-} from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
-import { entryOf, isRecord, jsonOf, lonLat, positionSkip, textOf } from "../records.js";
+} from "@openconditions/ingest-framework/importer";
+import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
+import { entryOf, isRecord, lonLat, positionSkip, textOf } from "../records.js";
+import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** An active webcam renews its image at least daily; one that did not is stale. */
 const ACTIVE_WITHIN_MS = 24 * 3600 * 1000;
@@ -46,7 +42,7 @@ const TYPES: Readonly<Record<string, CameraType>> = {
  * known one; `other` without one, and a webcam filed under categories none
  * of which is known has its categories skipped as an unknown value.
  */
-function typeOf(feed: CamerasCatalogFeed, categories: unknown): CameraType {
+function typeOf(feed: CamerasReaderFeed, categories: unknown): CameraType {
   const list = Array.isArray(categories) ? categories : [];
   for (const category of list) {
     const type = isRecord(category) ? entryOf(TYPES, textOf(category["id"])) : undefined;
@@ -71,8 +67,8 @@ function statusOf(
 ): CameraStatus | undefined {
   if (status === "inactive" || status === "disabled") return "offline";
   if (status !== "active") return undefined;
-  const at = updated === undefined ? Number.NaN : Date.parse(updated);
-  if (!Number.isFinite(at)) return "unknown";
+  const at = updated === undefined ? undefined : instantMs(updated);
+  if (at === undefined) return "unknown";
   return Date.parse(fetchedAt) - at <= ACTIVE_WITHIN_MS ? "online" : "stale";
 }
 
@@ -93,7 +89,7 @@ const inCell = (point: readonly [number, number], cell: NonNullable<ParseContext
  * the terms let it be shown only linked to Windy's page or player.
  */
 export function parseWindy(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -101,11 +97,7 @@ export function parseWindy(
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
   const seen = new Set<string>();
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the webcam list");
-    if (!isRecord(doc) || !Array.isArray(doc["webcams"])) {
-      throw new Error("the webcam list carries no webcams");
-    }
-    for (const record of doc["webcams"]) {
+    for (const record of readList(body, "the webcam list", "webcams")) {
       const webcam = isRecord(record) ? record : {};
       const cameraId = textOf(webcam["webcamId"]);
       const updated = textOf(webcam["lastUpdatedOn"]);

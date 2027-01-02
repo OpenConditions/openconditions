@@ -1,8 +1,14 @@
 import { FUSED_PUBLIC_SOURCE_ID, FUSED_SOURCE_ID, isFusedSourceId } from "@openconditions/model";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  acceptSource,
+  createTestDatabase,
+  storedPolicy,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type LatestReading, latestOfFeatures, offersOfFeatures } from "../feature-expand.js";
+import { listOffers } from "../offers.js";
 import type { QueryRunner } from "../query-runner.js";
 
 type Rec = Record<string, unknown>;
@@ -59,6 +65,7 @@ async function insertReading(r: Reading): Promise<void> {
     ...(r.componentKey === undefined ? {} : { componentKey: r.componentKey }),
   };
   const template = {
+    namespace: "test.local",
     class: "observation",
     kind: "observation",
     property: "fuel.price",
@@ -86,12 +93,15 @@ async function insertReading(r: Reading): Promise<void> {
     ...(r.validUntil === undefined ? {} : { validUntil: r.validUntil }),
   };
   const subjectKey = `feature:${r.featureId}${r.componentKey === undefined ? "" : `#${r.componentKey}`}`;
+  // No source publishes a fused reading, so it has no version.
+  const version = r.source.startsWith("@") ? null : 1;
   await sql`
     INSERT INTO conditions.observation_latest
-      (subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
+      (publication_version, selection_version, deadline_version,
+        subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
        template, template_hash, access_mode, result_type, effective_from, since_at, fused_sources,
        fused_public, fused_location_source, expires_at)
-    VALUES (${subjectKey}, 'fuel.price', ${r.source}, 'feature', ${r.featureId},
+    VALUES (${version}, ${version}, ${version}, ${subjectKey}, 'fuel.price', ${r.source}, 'feature', ${r.featureId},
             ${r.componentKey ?? null}, ${sql.json(reading)}, ${sql.json(template)}, ${r.id}, 'bulk',
             'money', '2026-09-22T11:00:00Z', '2026-09-22T11:00:00Z', ${r.fusedSources ?? null},
             ${r.fusedPublic ?? null}, ${r.fusedPublic ? PUBLIC : null}, ${r.expiresAt ?? null})`;
@@ -103,6 +113,7 @@ async function insertOffer(o: {
   subjectId: string;
   componentKey?: string;
   validTo?: string;
+  origin?: "feed" | "derived";
 }): Promise<void> {
   const record = {
     id: o.id,
@@ -116,11 +127,12 @@ async function insertOffer(o: {
   };
   await sql`
     INSERT INTO conditions.offer
-      (id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
+      (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
        access_mode, privacy_class, instance_id, revision, recorded_at, content_hash, fetched_at,
        subject_class, subject_id, component_key, currency, valid_to)
-    VALUES (${o.id}, ${sql.json(record)}, ${o.id}, 'fuel_tariff', 'facilities', 'static',
-            ${o.source}, ${o.id}, 'feed', 'bulk', 'authoritative', 'test.local', 1,
+    VALUES (1, 1, 1, ${o.id}, ${sql.json(record)}, ${o.id}, 'fuel_tariff', 'facilities', 'static',
+            ${o.source}, ${o.id}, ${o.origin ?? "feed"}, 'bulk', 'authoritative', 'test.local', 1,
             '2026-09-22T11:00:00Z', ${o.id}, '2026-09-22T11:00:00Z', 'feature', ${o.subjectId},
             ${o.componentKey ?? null}, 'EUR', ${o.validTo ?? null})`;
 }
@@ -144,9 +156,9 @@ beforeAll(async () => {
     await sql`
       INSERT INTO conditions.source
         (id, domain, format, product, access_mode, tier, operator, license, attribution,
-         restricted, cadence_sec, freshness_window_sec)
+         effective_policy, cadence_sec, freshness_window_sec)
       VALUES (${id}, 'fuel', 'test', 'fuel', 'bulk', 'authoritative', ${id}, 'CC-BY-4.0', ${id},
-              ${restricted}, 300, 900)`;
+              ${sql.json(storedPolicy({ redistribute: restricted ? "no" : "yes" }))}, 300, 900)`;
   }
   await sql`
     INSERT INTO conditions.feature_canonical
@@ -265,9 +277,10 @@ describe("latestOfFeatures", () => {
     // The station stopped selling E5, but its series remains. The twin has no feature row.
     await sql`
       INSERT INTO conditions.feature
-        (id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
+        (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
          access_mode, privacy_class, instance_id, revision, recorded_at, content_hash, fetched_at, lifecycle)
-      VALUES (${STATION}, ${sql.json({ id: STATION, components: [{ key: "diesel" }] })}, ${STATION},
+      VALUES (1, 1, 1, ${STATION}, ${sql.json({ id: STATION, components: [{ key: "diesel" }] })}, ${STATION},
               'fuel_station', 'fuel', 'static', ${PUBLIC}, '1', 'feed', 'bulk', 'authoritative',
               'test.local', 1, now(), 'h', now(), 'operational')`;
     try {
@@ -286,7 +299,7 @@ describe("latestOfFeatures", () => {
     }
   });
 
-  test("returns each feature's latest readings, component keys included, in one query", async () => {
+  test("returns each feature's latest readings, component keys included, in two queries", async () => {
     calls = 0;
     const latest = await latestOfFeatures(runner, {
       registry,
@@ -295,7 +308,8 @@ describe("latestOfFeatures", () => {
       scope: "operator",
       at: AT,
     });
-    expect(calls).toBe(1);
+    // This instance's readings, then those received from peers.
+    expect(calls).toBe(2);
     const station = byKey(latest.get(STATION));
     expect(Object.keys(station).sort()).toEqual(["diesel", "e5"]);
     expect(station["diesel"]).toEqual({
@@ -322,8 +336,8 @@ describe("latestOfFeatures", () => {
       scope: "operator",
       at: AT,
     });
-    // The canonical components, then the readings.
-    expect(calls).toBe(2);
+    // The canonical components, then the readings, its own and those received.
+    expect(calls).toBe(3);
     const readings = latest.get(CANONICAL)!;
     expect(readings).toHaveLength(2);
     expect(byKey(readings)["e5"]).toMatchObject({
@@ -353,7 +367,8 @@ describe("latestOfFeatures", () => {
       scope: "operator",
       at: AT,
     });
-    expect(calls).toBe(1);
+    // This instance's readings, then those received from peers.
+    expect(calls).toBe(2);
     expect(byKey(latest.get(CANONICAL))["gasoil"]).toMatchObject({ source: PUBLIC });
   });
 
@@ -366,7 +381,7 @@ describe("latestOfFeatures", () => {
       scope: "public",
       at: AT,
     });
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     const e5 = (latest.get(CANONICAL) ?? []).filter((r) => r.componentKey === "e5");
     expect(e5).toEqual([
       {
@@ -467,9 +482,7 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
            cadence_sec, freshness_window_sec)
         VALUES (${id}, 'fuel', 'test', 'fuel', 'bulk', 'authoritative', ${id}, 'CC-BY-4.0', ${id},
                 300, 900)`;
-      await sql`
-        INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-        VALUES (${id}, ${lastSuccess}, 900)`;
+      await acceptSource(sql, id, lastSuccess, { cadenceSec: 300 });
     }
     await sql`
       INSERT INTO conditions.feature_canonical
@@ -536,20 +549,15 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
     });
     // A reading that states its own validity keeps it.
     expect(site["diesel"]?.validUntil).toBe("2026-09-22T18:00:00.000Z");
-    // A source whose last success aged past the window reads stale.
-    const idle = byKey(latest.get(IDLE))["e5"]!;
-    expect(Date.parse(idle.validUntil!)).toBeLessThan(AT.getTime());
-    expect(idle.validUntil).toBe(new Date(AT.getTime() - 7200_000 + 1800_000).toISOString());
+    // A source whose last success is past the limit has no current reading.
+    expect(latest.get(IDLE) ?? []).toEqual([]);
   });
 
   test("a poll that ran long is dated by when it finished, not when it began", async () => {
     // The status poll began 40 minutes back and committed a minute ago.
+    await acceptSource(sql, POLLED, ago(60));
     await sql`UPDATE conditions.source_status SET last_success_at = ${ago(2400)}
       WHERE source = ${POLLED}`;
-    await sql`
-      INSERT INTO conditions.source_poll_attempt
-        (source, attempted_at, finished_at, outcome, network_validated, published)
-      VALUES (${POLLED}, ${ago(2400)}, ${ago(60)}, 'changed', true, true)`;
     try {
       const latest = await latestOfFeatures(runner, {
         registry,
@@ -562,67 +570,41 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
         new Date(AT.getTime() - 60_000 + 1800_000).toISOString(),
       );
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${POLLED}`;
-      await sql`UPDATE conditions.source_status SET last_success_at = ${ago(120)}
-        WHERE source = ${POLLED}`;
+      await acceptSource(sql, POLLED, ago(120));
     }
   });
 
-  test("a peer's reading holds from when this instance last received its source from that peer", async () => {
-    const PEER_SITE = `oc:feature:${POLLED}:peer`;
-    const STALE_PEER_SITE = `oc:feature:${STOPPED}:peer`;
-    const peerReading = async (source: string, featureId: string) => {
-      const template = {
-        class: "observation",
-        kind: "observation",
-        property: "fuel.price",
-        subject: { kind: "feature", featureId, componentKey: "e5" },
-        provenance: {
-          origin: "feed",
-          sourceId: source,
-          accessMode: "bulk",
-          instanceId: "peer.example",
-          originChain: [{ instanceId: "peer.example", receivedAt: ago(60) }],
-          attribution: { provider: source, license: "CC-BY-4.0" },
-        },
-      };
-      const reading = {
-        id: `oc:observation:${source}:peer-e5`,
-        result: price("1.710"),
-        phenomenonTime: { instant: ago(THREE_DAYS) },
-      };
-      await sql`
-        INSERT INTO conditions.observation_latest
-          (subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
-           template, template_hash, access_mode, result_type, effective_from, since_at)
-        VALUES (${`feature:${featureId}#e5`}, 'fuel.price', ${source}, 'feature', ${featureId}, 'e5',
-                ${sql.json(reading)}, ${sql.json(template)}, ${`peer-${source}`}, 'bulk', 'money',
-                ${ago(THREE_DAYS)}, ${ago(THREE_DAYS)})`;
-    };
-    await peerReading(POLLED, PEER_SITE);
-    await peerReading(STOPPED, STALE_PEER_SITE);
-    // POLLED is also polled here, two minutes ago: that is not the peer's polling.
-    await sql`
-      INSERT INTO conditions.federation_source_receipt (peer_instance_id, source_id, last_received_at)
-      VALUES ('peer.example', ${POLLED}, ${ago(600)}), ('peer.example', ${STOPPED}, ${ago(7200)})`;
+  test("a reading holds for the interval its poll was accepted at, not for one edited since", async () => {
+    const validUntil = async () =>
+      byKey(
+        (
+          await latestOfFeatures(runner, {
+            registry,
+            features: [{ id: SITE }],
+            canonical: false,
+            scope: "operator",
+            at: AT,
+          })
+        ).get(SITE),
+      )["e5"]?.validUntil;
+    const accepted = (cadenceSec: number) => acceptSource(sql, POLLED, ago(120), { cadenceSec });
+    const heldFor = (sec: number) => new Date(AT.getTime() - 120_000 + sec * 1000).toISOString();
     try {
-      const latest = await latestOfFeatures(runner, {
-        registry,
-        features: [{ id: PEER_SITE }, { id: STALE_PEER_SITE }],
-        canonical: false,
-        scope: "operator",
-        at: AT,
-      });
-      expect(byKey(latest.get(PEER_SITE))["e5"]?.validUntil).toBe(
-        new Date(AT.getTime() - 600_000 + 1800_000).toISOString(),
-      );
-      expect(byKey(latest.get(STALE_PEER_SITE))["e5"]?.validUntil).toBe(
-        new Date(AT.getTime() - 7200_000 + 1800_000).toISOString(),
-      );
+      // The catalogue now says half an hour; the poll was accepted at ten minutes, then at fifteen.
+      await sql`UPDATE conditions.source SET cadence_sec = 1800 WHERE id = ${POLLED}`;
+      await accepted(600);
+      expect(await validUntil()).toBe(heldFor(1800));
+      await accepted(900);
+      expect(await validUntil()).toBe(heldFor(1800));
+      // The first success at the new interval is what makes it count.
+      await accepted(1800);
+      expect(await validUntil()).toBe(heldFor(3600));
+      // Edited back, the last success still promised an hour.
+      await sql`UPDATE conditions.source SET cadence_sec = 300 WHERE id = ${POLLED}`;
+      expect(await validUntil()).toBe(heldFor(3600));
     } finally {
-      await sql`DELETE FROM conditions.federation_source_receipt`;
-      await sql`DELETE FROM conditions.observation_latest
-        WHERE feature_id IN (${PEER_SITE}, ${STALE_PEER_SITE})`;
+      await sql`UPDATE conditions.source SET cadence_sec = 300 WHERE id = ${POLLED}`;
+      await accepted(300);
     }
   });
 
@@ -674,5 +656,47 @@ describe("offersOfFeatures", () => {
       `oc:offer:${PUBLIC}:e5-card`,
       `oc:offer:${PUBLIC}:wash`,
     ]);
+  });
+
+  test("gives no offer worked out of a source that may not be worked into products, as the list of offers", async () => {
+    const source = "es-no-products";
+    const shown = async () => {
+      const q = { scope: "public" as const, at: AT };
+      const operator = { scope: "operator" as const, at: AT };
+      const of = (read: typeof q | typeof operator) =>
+        offersOfFeatures(runner, { features: [{ id: LONE }], ...read });
+      const listed = (read: typeof q | typeof operator) =>
+        listOffers(runner, { ...read, sources: [source], limit: 10 });
+      return {
+        expanded: [ids((await of(q)).get(LONE)), ids((await of(operator)).get(LONE))],
+        listed: [ids((await listed(q)).records), ids((await listed(operator)).records)],
+      };
+    };
+    const policy = (derive: "yes" | "no") =>
+      sql`
+        INSERT INTO conditions.source
+          (id, domain, format, product, access_mode, tier, operator, license, attribution,
+           effective_policy, cadence_sec, freshness_window_sec)
+        VALUES (${source}, 'fuel', 'test', 'fuel', 'bulk', 'authoritative', ${source}, 'CC-BY-4.0',
+                ${source}, ${sql.json(storedPolicy({ derive }))}, 300, 900)
+        ON CONFLICT (id) DO UPDATE SET effective_policy = excluded.effective_policy`;
+    await policy("no");
+    await insertOffer({ id: `oc:offer:${source}:stated`, source, subjectId: LONE });
+    await insertOffer({
+      id: `oc:offer:${source}:worked-out`,
+      source,
+      subjectId: LONE,
+      origin: "derived",
+    });
+    try {
+      const stated = [`oc:offer:${source}:stated`];
+      expect(await shown()).toEqual({ expanded: [stated, stated], listed: [stated, stated] });
+      await policy("yes");
+      const both = [...stated, `oc:offer:${source}:worked-out`];
+      expect(await shown()).toEqual({ expanded: [both, both], listed: [both, both] });
+    } finally {
+      await sql`DELETE FROM conditions.offer WHERE source_id = ${source}`;
+      await sql`DELETE FROM conditions.source WHERE id = ${source}`;
+    }
   });
 });

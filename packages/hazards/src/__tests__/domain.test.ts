@@ -5,24 +5,44 @@ import {
   regionFileSchema,
 } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { HAZARDS_PRODUCTS, hazardsDomain } from "../domain.js";
+import { HAZARDS_PRODUCTS, hazardsDomain } from "../descriptor.js";
 import { hazardsFeedShape } from "../feed-schema.js";
 import { dwdFeed, ecccFeed, hazardsCatalogue } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 
 test("hazardsDomain registers the cap format over its alerts, index and areas roles", () => {
   expect(hazardsDomain.id).toBe("hazards");
   expect(hazardsDomain.products).toEqual(["alerts", "fires", "smoke", "quakes", "events"]);
   expect(HAZARDS_PRODUCTS).toEqual(hazardsDomain.products);
   expect(hazardsDomain.feedShape).toBe(hazardsFeedShape);
-  expect(hazardsDomain.resolvers).toEqual([]);
-  const cap = hazardsDomain.formats["cap"]!;
+  const cap = hazardsDomain.slots["cap"]!;
   expect(cap).toMatchObject({ id: "cap", kind: "situations", products: ["alerts"] });
-  expect(cap.endpoints).toEqual({
+  expect(cap.roles).toEqual({
     alerts: { required: true },
     index: { required: false },
-    areas: { required: false },
+    areas: { required: false, beside: true },
   });
-  for (const [code, format] of Object.entries(hazardsDomain.formats)) expect(format.id).toBe(code);
+  for (const [code, format] of Object.entries(hazardsDomain.slots)) expect(format.id).toBe(code);
+});
+
+test("the formats that keep a state are planned, never archived with uncleared rights, and end nothing an answer leaves out", () => {
+  const stateful = Object.values(hazardsDomain.slots).filter((slot) => slot.state);
+  expect(stateful.map(({ id }) => id)).toEqual(["jma-xml", "geonet"]);
+  for (const slot of stateful) {
+    // JMA's records are restated from its state whole, GeoNet's are what changed.
+    const absence = slot.id === "geonet" ? "kept" : "ends";
+    expect(slot, slot.id).toMatchObject({ completeness: { absence }, modes: ["full"] });
+    expect(Object.keys(slot.operations!).length, slot.id).toBeGreaterThan(0);
+  }
+  expect(hazardsDomain.slots["jma-xml"]).toMatchObject({
+    retention: { raw: "never" },
+    acquisition: { sharedBudget: true, answerBytes: 8_000_000, totalBytes: 16_000_000 },
+    state: { maxBytes: 32_000_000 },
+  });
+  expect(hazardsDomain.slots["nsw-rfs"]).toMatchObject({
+    completeness: { absence: "kept" },
+    ordersReports: true,
+  });
 });
 
 test("the feed shape adds the explicit RFS snapshot qualification control", () => {
@@ -66,16 +86,12 @@ test("the domain renders its catalogue JSON Schema", () => {
 
 test("a format without a payload parses to nothing, and a situations format says so in its accounting", () => {
   const ctx = { fetchedAt: "2026-10-08T22:00:00Z", cadenceSec: 300, reference: {} };
-  for (const format of Object.values(hazardsDomain.formats)) {
-    if (format.id === "jma-xml") {
-      expect(() => format.parse(dwdFeed(), {}, ctx)).toThrow("durable worker reconciliation");
+  for (const [id, format] of Object.entries(hazardsReaders)) {
+    if (hazardsDomain.slots[id]?.state) {
+      expect(() => format.parse(dwdFeed(), {}, ctx), id).toThrow(/acquisition|answers/);
       continue;
     }
-    if (format.id === "geonet") {
-      expect(() => format.parse(dwdFeed(), {}, ctx)).toThrow("reconciled acquisition");
-      continue;
-    }
-    if (format.id === "nsw-rfs") {
+    if (id === "nsw-rfs") {
       expect(() => format.parse(dwdFeed(), {}, ctx)).toThrow(/distribution/);
 
       continue;
@@ -85,8 +101,8 @@ test("a format without a payload parses to nothing, and a situations format says
     expect(out.features).toEqual([]);
     expect(out.observations).toEqual([]);
     expect(out.offers).toEqual([]);
-    if (format.kind === "situations") {
-      expect(out.records, format.id).toMatchObject({ inputCount: 0, accepted: 0, terminal: 0 });
+    if (hazardsDomain.slots[id]?.kind === "situations") {
+      expect(out.records, id).toMatchObject({ inputCount: 0, accepted: 0, terminal: 0 });
     }
   }
 });

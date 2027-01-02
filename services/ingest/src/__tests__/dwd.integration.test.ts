@@ -14,7 +14,8 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 
 const registry = buildRegistry(productionModules);
@@ -151,7 +152,6 @@ afterAll(async () => {
 });
 
 test("national acquisition declares cumulative bounds", () => {
-  expect(weatherDomain.formats["dwd-cdc-10min"]!.acquisitionBlockedReason).toBeUndefined();
   expect(feed.acquisitionLimits).toEqual({ requests: 3000, bytes: 16777216, deadlineSec: 1200 });
 });
 test("real worker publishes public station channels, canonical units and credit, retains failed polls and same-clock corrections", async () => {
@@ -234,6 +234,8 @@ async function publicationSnapshot() {
 }
 
 async function resetPublication() {
+  // The suite's clock is its own: a request an earlier poll cut off is not waited for here.
+  await db.sql`DELETE FROM conditions.dispatch_reservation`;
   metadataMode = "normal";
   correction = failing = missingWind = restricted = missingTu = badZip = overflow = false;
   roles = createRoleState();
@@ -370,7 +372,7 @@ test.each(["absent", "ended", "restricted"])(
     roles = createRoleState();
     now = "2026-11-07T23:07:00Z";
     const result = await tick();
-    expect(result.error).toMatch(/DWD incoherent retained observation/);
+    expect(result.error).toMatch(/incoherent retained observation/);
     expect(await publicAir()).toEqual(air);
     expect(await publicStations()).toEqual(stations);
     expect((await app.inject({ url: individualUrl })).json()).toEqual(individual.json());
@@ -379,10 +381,11 @@ test.each(["absent", "ended", "restricted"])(
     expect(station.components.map((c: { key: string }) => c.key)).toContain(
       air[0].subject.componentKey,
     );
-    // The failed generation's accepted listing validator must not replace "good".
+    // The failed generation's listing was not accepted, and the one that was is not held since
+    // the state was lost: it is asked for as a whole, by neither's validator.
     now = "2026-11-07T23:08:00Z";
-    expect((await tick()).error).toMatch(/DWD incoherent retained observation/);
-    expect(validators.at(-1)).toBe("good");
+    expect((await tick()).error).toMatch(/incoherent retained observation/);
+    expect(validators.at(-1)).toBeNull();
     if (mode === "restricted") {
       missingTu = false;
       roles = createRoleState();

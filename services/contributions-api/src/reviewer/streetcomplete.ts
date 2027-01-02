@@ -30,6 +30,7 @@ export async function flagOntoOpenFlagged(
   if (rules?.matchMetres === undefined) return false;
   const nearby = await nearbySituations(sql, target, rules.matchMetres, {
     origins: ["feed", "crowd", "federation", "derived"],
+    now,
   });
   const disputed = nearby.some(
     (s) => s.flaggedAt !== null && situationsAgree(registry, agreeing(target), agreeing(s)),

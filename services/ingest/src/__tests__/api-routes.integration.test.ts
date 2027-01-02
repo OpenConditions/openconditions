@@ -1,13 +1,13 @@
-import { fileURLToPath } from "node:url";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { recordRouterOptions, registerApiRoutes } from "../api/routes.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -32,7 +32,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
-    conditions.binding_queue, conditions.source_status CASCADE`;
+    conditions.binding_queue, conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 
 /** A point situation `local` of `source` at `[lon, lat]`; `over` replaces top-level fields. */
@@ -195,7 +195,8 @@ describe("GET /situations", () => {
     await writeSituations(sql, "de-autobahn-events", [at("a", 6.81, 51.2)]);
     await writeSituations(sql, "de-other", [at("b", 6.8102, 51.2001, {}, "de-other")]);
     expect(ids((await get(`/situations?${AT}`)).body)).toHaveLength(2);
-    const { body } = await get(`/situations?${AT}&dedupe=1`);
+    const { res, body } = await get(`/situations?${AT}&dedupe=1`);
+    expect(res.headers["x-dedupe"]).toBe("complete");
     const [merged] = body["records"] as Rec[];
     expect(body["records"]).toHaveLength(1);
     expect((merged!["provenance"] as Rec)["mergedSources"]).toEqual([
@@ -300,6 +301,7 @@ describe("GET /situations", () => {
     await writeSituations(sql, "de-other", [b]);
     const { res, body } = await get(`/situations?${AT}&simplify=0.001&dedupe=1`);
     expect(res.statusCode).toBe(200);
+    expect(res.headers["x-dedupe"]).toBe("none");
     expect(ids(body)).toEqual([a["id"], b["id"]]);
     expect((body["records"] as Rec[]).map((r) => (r["location"] as Rec)["geometry"])).toEqual([
       {
@@ -385,6 +387,66 @@ describe("GET /traff.xml and /datex2/situations.xml", () => {
 });
 
 describe("GET /stream", () => {
+  it("refuses more than it may follow, and ends one that grows past it without taking anything back", async () => {
+    const streaming = Fastify();
+    registerApiRoutes(streaming, sql, { registry, streamPollMs: 50, streamMaxSituations: 2 });
+    const address = await streaming.listen({ port: 0, host: "127.0.0.1" });
+    const box = "bbox=6.7,51.1,6.9,51.3";
+    try {
+      const write = (...locals: string[]) =>
+        writeSituations(
+          sql,
+          "de-autobahn-events",
+          locals.map((local) => at(local, 6.81, 51.2)),
+        );
+      await write("cap1", "cap2");
+      const res = await fetch(`${address}/stream?${box}`, { signal: AbortSignal.timeout(10_000) });
+      expect(res.headers.get("content-type")).toBe("text/event-stream");
+      const text = res.text();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await write("cap0", "cap1", "cap2");
+      // The connection ends by itself, or this would not.
+      const said = await text;
+      expect(said.match(/^event: \w+/gm)).toEqual([
+        "event: situation",
+        "event: situation",
+        "event: limit",
+      ]);
+      const refused = await fetch(`${address}/stream?${box}`);
+      expect([refused.status, await refused.json()]).toEqual([
+        413,
+        { error: expect.stringContaining("too many situations match") },
+      ]);
+    } finally {
+      await writeSituations(sql, "de-autobahn-events", []);
+      await streaming.close();
+    }
+  }, 15_000);
+
+  it("answers 503 where its first read fails, as often as a client asks", async () => {
+    const away = new Proxy(sql, {
+      get: (target, key) =>
+        key === "begin"
+          ? () => Promise.reject(new Error("the database is away"))
+          : Reflect.get(target, key),
+    });
+    const streaming = Fastify();
+    registerApiRoutes(streaming, away, { registry, streamPollMs: 50 });
+    try {
+      // More often than one client may have streams at once.
+      for (let i = 0; i < 6; i++) {
+        const res = await streaming.inject({ url: "/stream" });
+        expect([res.statusCode, res.headers["retry-after"], res.json()]).toEqual([
+          503,
+          "30",
+          { error: "the situations cannot be read at the moment" },
+        ]);
+      }
+    } finally {
+      await streaming.close();
+    }
+  }, 15_000);
+
   it("sends the live situations, then what changed and what went", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("s1", 6.81, 51.2), at("s2", 6.82, 51.2)]);
     const streaming = Fastify();
@@ -728,8 +790,8 @@ describe("registry and coverage routes", () => {
 
   it("counts live situations per country, kind and access mode with their sources", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("c1", 6.81, 51.2), at("c2", 6.82, 51.2)]);
-    await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-autobahn-events', ${NOW}, 900)`;
+    const polledAt = new Date().toISOString();
+    await succeededAt(sql, "de-autobahn-events", polledAt);
     const { body } = await get("/coverage");
     expect(body["coverage"]).toEqual([
       {
@@ -740,7 +802,7 @@ describe("registry and coverage routes", () => {
         accessMode: "bulk",
         records: 2,
         sources: ["de-autobahn-events"],
-        lastSuccessAt: NOW,
+        lastSuccessAt: polledAt,
         freshUntil: null,
       },
     ]);
@@ -753,11 +815,14 @@ describe("registry and coverage routes", () => {
 
 describe("GET /feeds/status", () => {
   it("disabled feeds show in the status endpoint", async () => {
-    const catalog = await loadIngestCatalog({
-      OPENCONDITIONS_FEEDS_DIR: fileURLToPath(
-        new URL("./fixtures/catalog-disabled", import.meta.url),
-      ),
-    });
+    const known = loadCheckoutCatalog();
+    const reason = "fixture: upstream retired the endpoint";
+    const retired = {
+      ...known.feeds[0]!,
+      id: "lu-fixture-events",
+      disabled: { reason, since: "2026-09-01" },
+    };
+    const catalog = { ...known, disabled: [retired] };
     const status = Fastify();
     registerPublishRoutes(status, sql, new FeedStatusStore(), catalog);
     await status.ready();

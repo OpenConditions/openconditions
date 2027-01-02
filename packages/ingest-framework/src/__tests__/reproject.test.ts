@@ -18,15 +18,17 @@ describe("reproject", () => {
     expect(proj4).toHaveBeenCalledTimes(2);
   });
 
-  it("strips each German zone prefix on every call without mixing zones", () => {
+  it("strips the German zone prefix on every call", () => {
     vi.mocked(proj4).mockClear();
-    const zone32 = reprojectorFor("EPSG:5652")!;
     const zone33 = reprojectorFor("EPSG:5650")!;
-    expect(zone32([32_500_000, 5_650_000])).toEqual([9, 51.0015747]);
     expect(zone33([33_500_000, 5_650_000])).toEqual([15, 51.0015747]);
-    expect(zone32([32_342_865.123, 5_987_654.321])).toEqual([6.6018312, 54.013222]);
     expect(zone33([33_342_865.123, 5_987_654.321])).toEqual([12.6018312, 54.013222]);
-    expect(proj4).toHaveBeenCalledTimes(2);
+    expect(proj4).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read a grid whose axes it would swap", () => {
+    // ETRS89 / UTM zone 32N (N-zE): the northing comes first.
+    expect(reprojectorFor("EPSG:5652")).toBeNull();
   });
 
   it("picks up changes to an externally registered CRS", () => {

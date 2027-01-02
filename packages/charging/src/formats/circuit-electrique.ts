@@ -1,14 +1,16 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { compareIds, lookup } from "../records.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { compareIds, lookup, siteId } from "../records.js";
 import { type EvseInput, evseKey, parsePowerKw, siteDraft } from "../site.js";
 import { tariffDraft } from "../tariff.js";
 import { type DelimitedRow, readDelimited } from "./delimited.js";
@@ -75,14 +77,6 @@ function streetOf(value: string | undefined): { street?: string; houseNumber?: s
   const m = value?.match(HOUSE_NUMBER);
   if (m?.[1] !== undefined && m[2] !== undefined) return { houseNumber: m[1], street: m[2] };
   return value === undefined ? {} : { street: value };
-}
-
-/** Whether a body is the list: its first line names every column. */
-function isList(body: Buffer): boolean {
-  const end = body.indexOf("\n");
-  const line = body.toString("utf8", 0, end < 0 ? body.length : end);
-  const header = line.split(",").map((name) => name.replace(/["\uFEFF]/g, "").trim());
-  return COLUMNS.every((column) => header.includes(column));
 }
 
 interface Point {
@@ -157,7 +151,7 @@ function shared<T>(values: readonly (T | undefined)[]): T | undefined {
  * site name, or listed again at its site, is malformed.
  */
 export function parseCircuitElectrique(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -165,9 +159,7 @@ export function parseCircuitElectrique(
   const unread = () => recordSkipped(feed.id, "unknown_value");
   const sites = new Map<string, Map<string, Point>>();
   for (const body of payloads["main"] ?? []) {
-    // An error page read as an empty list would withdraw every site.
-    if (!isList(body)) throw new Error("not the station list of Circuit électrique");
-    readDelimited(body, { delimiter: ",", columns: COLUMNS }, (row) => {
+    readDelimited(body, { delimiter: ",", columns: COLUMNS, requiredColumns: COLUMNS }, (row) => {
       const key = text(row[POINT]);
       const name = text(row[SITE]);
       const area = text(row[POSTAL_CODE])?.replace(/\s+/g, "").toUpperCase() ?? text(row[CITY]);
@@ -175,15 +167,19 @@ export function parseCircuitElectrique(
         recordSkipped(feed.id, "malformed");
         return;
       }
+      const stationId = `${name}, ${area}`;
       const at = placeFromText(row[LATITUDE], row[LONGITUDE]);
       if (at === undefined) {
-        recordSkipped(feed.id, unplacedReason(row[LATITUDE], row[LONGITUDE]));
+        recordUnread(
+          feed.id,
+          unplacedReason(row[LATITUDE], row[LONGITUDE]),
+          siteId(feed, stationId),
+        );
         return;
       }
-      const stationId = `${name}, ${area}`;
       const points = sites.get(stationId) ?? new Map<string, Point>();
       sites.set(stationId, points);
-      if (points.has(evseKey(key))) recordSkipped(feed.id, "malformed");
+      if (points.has(evseKey(key))) countSkipped(feed.id, "malformed");
       else points.set(evseKey(key), { key, at, row });
     });
   }

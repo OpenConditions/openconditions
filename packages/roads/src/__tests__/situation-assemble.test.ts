@@ -197,7 +197,8 @@ describe("situationDrafts — DATEX situations", () => {
     expect(effects(d!)).toEqual([
       expect.objectContaining({
         id: "R2/lane_restriction",
-        sourceRecordRef: "R2",
+        // The slash ends the id, also where the record states no version.
+        sourceRecordRef: "R2/",
         lanesTotal: 3,
         lanesClosed: 1,
         vehicleImpact: "some_lanes_closed",
@@ -230,7 +231,10 @@ describe("situationDrafts — DATEX situations", () => {
     expect(listed[0]!["location"]).toMatchObject({
       geometry: { type: "Point", coordinates: [-5.6313, 36.5565] },
     });
-    expect(effects(listed[0]!).map((e) => e["sourceRecordRef"])).toEqual(["28493712", "28493713"]);
+    expect(effects(listed[0]!).map((e) => e["sourceRecordRef"])).toEqual([
+      "28493712/",
+      "28493713/",
+    ]);
     expect((listed[0]!["relations"] as { ref: { id: string } }[]).map((r) => r.ref.id)).toEqual([
       "oc:situation:nl-ndw-events:S9.1",
       "oc:situation:nl-ndw-events:S9.3",
@@ -238,14 +242,42 @@ describe("situationDrafts — DATEX situations", () => {
   });
 
   it("splits records of different natures and links them by groupId", () => {
-    const drafts = assemble([
-      event("R1", { situationId: "S2", situation: cls("incident", "accident") }),
-      event("R2", { situationId: "S2", type: "hazard", situation: cls("incident", "fire") }),
-    ]);
-    expect(drafts.map((d) => [d["id"], d["type"], d["groupId"]])).toEqual([
-      ["oc:situation:nl-ndw-events:R1", "accident", "S2"],
+    const accident = event("R1", { situationId: "S2", situation: cls("incident", "accident") });
+    const fire = event("R2", {
+      situationId: "S2",
+      type: "hazard",
+      situation: cls("incident", "fire"),
+    });
+    const split = (...records: RoadEvent[]) =>
+      assemble(records).map((d) => [d["id"], d["type"], d["groupId"]]);
+    const both = [
+      ["oc:situation:nl-ndw-events:S2", "accident", "S2"],
       ["oc:situation:nl-ndw-events:R2", "fire", "S2"],
-    ]);
+    ];
+    expect(split(accident, fire)).toEqual(both);
+    expect(split(fire, accident)).toEqual(both);
+    // The accident was published under the situation's id before the fire joined it.
+    expect(split(accident)).toEqual([["oc:situation:nl-ndw-events:S2", "accident", undefined]]);
+  });
+
+  it("gives a split situation's id to the part with the record of that name", () => {
+    const works = event("R0", {
+      situationId: "S1",
+      type: "roadworks",
+      situation: cls("roadworks", "works"),
+    });
+    const accident = event("S1", { situationId: "S1", situation: cls("incident", "accident") });
+    const ids = (...records: RoadEvent[]) => assemble(records).map((d) => [d["id"], d["type"]]);
+    for (const listed of [
+      [works, accident],
+      [accident, works],
+    ]) {
+      expect(ids(...listed)).toEqual([
+        ["oc:situation:nl-ndw-events:R0", "works"],
+        ["oc:situation:nl-ndw-events:S1", "accident"],
+      ]);
+    }
+    expect(ids(accident)).toEqual([["oc:situation:nl-ndw-events:S1", "accident"]]);
   });
 
   it("names a situation of management records alone by its most restrictive record", () => {
@@ -371,34 +403,6 @@ describe("situationDrafts — detours", () => {
     expect(d).toMatchObject({ kind: "closure", type: "closure" });
     expect((d!["provenance"] as { origin: string }).origin).toBe("derived");
     expect(effects(d!).map((e) => e["kind"])).toEqual(["detour"]);
-  });
-});
-
-describe("situationDrafts — flow-derived congestion", () => {
-  it("marks congestion computed from a site's readings as derived from that site", () => {
-    const [d] = assemble([
-      event("S4:congestion", {
-        type: "congestion",
-        category: "conditions",
-        headline: "Traffic congestion (S4)",
-        situation: {
-          classification: { kind: "congestion", type: "congestion", subtype: "stationary" },
-          headlineFromSource: false,
-          derivedFromSite: "S4",
-        },
-      }),
-    ]);
-    const site = { class: "feature", id: "oc:feature:nl-ndw-events:S4" };
-    expect(d!["headline"]).toBeUndefined();
-    expect(d!["provenance"]).toMatchObject({
-      origin: "derived",
-      derivedFrom: { records: [site], method: "los_threshold", version: "1" },
-    });
-    expect(d!["details"]).toMatchObject({
-      kind: "congestion",
-      los: "stationary",
-      derivedFrom: site,
-    });
   });
 });
 

@@ -1,40 +1,42 @@
 import { fileURLToPath } from "node:url";
-import { defineIngestDomain, type FeedFormat, type IngestDomain } from "../../catalog/domain.js";
+import type { SlotDescriptor } from "@openconditions/importer-contract";
+import { defineDomain, type IngestDomain, withResolvers } from "../../catalog/domain.js";
 import type { CatalogResolver } from "../../catalog/resolvers.js";
 import { feedBaseShape } from "../../catalog/schema.js";
-import { emptyParseOutput } from "../../parse-output.js";
 
-const datex2 = (products: string[]): FeedFormat => ({
+const datex2 = (products: string[]): SlotDescriptor => ({
   id: "datex2",
+  family: "datex2",
   kind: "situations",
   products,
-  endpoints: {
+  modes: ["full"],
+  roles: {
     main: { required: true },
     sites: { required: false, decoders: ["datex2-sites"] },
   },
-  parse: () => emptyParseOutput(),
 });
 
 /** A roads-shaped domain for catalogue tests: three products, one format. */
 export function testDomainWith(resolvers: readonly CatalogResolver[] = []): IngestDomain {
-  return defineIngestDomain({
-    id: "roads",
-    products: ["events", "conditions", "flow"],
-    feedShape: feedBaseShape,
-    formats: { datex2: datex2(["events", "flow"]) },
+  return withResolvers(
+    defineDomain({
+      id: "roads",
+      products: ["events", "conditions", "flow"],
+      feedShape: feedBaseShape,
+      slots: [datex2(["events", "flow"])],
+    }),
     resolvers,
-  });
+  );
 }
 
 export const testDomain = testDomainWith();
 
 /** A second domain, to show ids are unique across domains. */
-export const otherDomain = defineIngestDomain({
+export const otherDomain = defineDomain({
   id: "other",
   products: ["events"],
   feedShape: feedBaseShape,
-  formats: { datex2: datex2(["events"]) },
-  resolvers: [],
+  slots: [datex2(["events"])],
 });
 
 /** A fixture tree under `__tests__/fixtures/catalog/`. */

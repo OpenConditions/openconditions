@@ -1,5 +1,7 @@
 import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NoRoom, StorageGuard } from "../capacity/guard.js";
+import { jobPlan } from "../capacity/jobs.js";
 import { activateRoadGraph, beginRoadGraphRebuild } from "../pipeline/graph-state.js";
 import { importOsmRoads, type OsmRegion } from "../pipeline/osm-import.js";
 import { runSegmentRebuild } from "../pipeline/segment-rebuild.js";
@@ -97,6 +99,48 @@ afterEach(async () => {
 });
 
 describe("runSegmentRebuild", () => {
+  it("keeps the active generation on a refused staged import and activates the complete retry", async () => {
+    const deps = { fetch: fetchFn, now: () => NOW, overpassUrl: OVERPASS };
+    const guard = new StorageGuard(async () => ({
+      scratch: { free: 64 * 2 ** 20, reserve: 2 ** 20 },
+    }));
+    const scratch = await guard.admit("scratch", "scratch", 16 * 2 ** 20);
+    const state = async () =>
+      (await sql`SELECT generation, status FROM conditions.road_graph_state WHERE singleton`)[0];
+    try {
+      expect((await runSegmentRebuild(sql, deps)).graphReady).toBe(true);
+      const active = await state();
+      expect(active?.status).toBe("ready");
+      let staged = 0;
+      const recheck = async (incoming?: number) => {
+        if (incoming === undefined) return;
+        expect(await state()).toEqual(active);
+        const plan = await jobPlan(sql, "graph", incoming);
+        expect(plan.total).toBeGreaterThan(incoming);
+        staged = incoming;
+      };
+      await expect(
+        runSegmentRebuild(sql, {
+          ...deps,
+          scratch,
+          recheck: async (bytes) => {
+            await recheck(bytes);
+            throw new NoRoom("no_room", "replacement cannot fit");
+          },
+        }),
+      ).rejects.toThrow(NoRoom);
+      expect(staged).toBeGreaterThan(0);
+      expect(await state()).toEqual(active);
+      const rebuilt = await runSegmentRebuild(sql, { ...deps, scratch, recheck });
+      expect(rebuilt).toMatchObject({ graphReady: true, imported: 1, built: 1 });
+      const next = await state();
+      expect(next?.status).toBe("ready");
+      expect(next?.generation).not.toBe(active?.generation);
+    } finally {
+      await scratch!.release();
+    }
+  }, 60000);
+
   it("runs import -> build -> encode -> match -> rebind in order and is idempotent", async () => {
     await seedFlowSensor();
     await seedClosureSituation();

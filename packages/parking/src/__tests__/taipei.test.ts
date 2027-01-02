@@ -1,5 +1,6 @@
+import { drainSkipped, drainUnread } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
-import { parkingDomain } from "../domain.js";
+import { parkingDomain } from "../descriptor.js";
 import { parseTaipei, taipeiTime, twd97ToWgs84 } from "../formats/taipei.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/parking-feed.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -29,12 +30,47 @@ describe("Taipei XML", () => {
       statesComplete: false,
     });
   });
+  it("publishes the charging bays as an area and counts the sockets' states", () => {
+    drainSkipped("tw-tpe-pma-parking");
+    const out = parseTaipei(feed(), payloads(), parseContext(now));
+    const bays = (id: string) => {
+      const site = out.features.find((f) => String(f["id"]).endsWith(`:${id}`));
+      const components = (site?.["components"] ?? []) as { details: Record<string, unknown> }[];
+      return components.find((c) => c.details["userGroup"] === "ev_charging")?.details["capacity"];
+    };
+    expect(["TPE0001", "TPE0002", "TPE0006", "TPE0201U03", "TPE0004"].map(bays)).toEqual([
+      0, 7, 10, 3, 1,
+    ]);
+    // Ten sockets at one site and three at another, charging or on standby.
+    expect(drainSkipped("tw-tpe-pma-parking")).toEqual({ unknown_value: 13 });
+    expect(JSON.stringify(out.observations)).not.toContain("ev_charging");
+    // The summary as the register writes it, without a code of its own before it.
+    expect(out.features[0]?.["description"]).toEqual([
+      { lang: "zh-Hant", text: expect.stringMatching(/^\u5927\u578b\u8eca:0\u683c/) },
+    ]);
+  });
   it("uses a strict Taipei clock independent of process timezone", () => {
     expect(taipeiTime("Sat Nov 07 16:10:00 CST 2026")).toBe("2026-11-07T08:10:00.000Z");
     for (const bad of ["Sat Feb 30 16:10:00 CST 2026", "Sat Nov 07 16:10:00 UTC 2026", "garbage"])
       expect(() => taipeiTime(bad)).toThrow();
     for (const at of ["2026-11-07T09:00:00Z", "2026-11-07T07:00:00Z"])
       expect(() => parseTaipei(feed(), payloads(), parseContext(at))).toThrow();
+  });
+  it("takes a list written shortly after the poll began", () => {
+    const began = "2026-11-07T08:08:00Z";
+    expect(parseTaipei(feed(), payloads(), parseContext(began)).observations).not.toHaveLength(0);
+  });
+  it("leaves out a car park whose place cannot be read, and that alone", () => {
+    const p = payloads();
+    const all = parseTaipei(feed(), p, parseContext(now));
+    const sites = p.sites[0]!.toString().replace(/(<tw97x>)[^<]*/i, "$1?");
+    const out = parseTaipei(feed(), { ...p, sites: [Buffer.from(sites)] }, parseContext(now));
+    const [lost, ...others] = all.features.map((f) => String(f["id"]));
+    expect(out.features.map((f) => f["id"])).toEqual(others);
+    expect(
+      out.observations.some((o) => (o["subject"] as { featureId: string }).featureId === lost),
+    ).toBe(false);
+    expect(drainUnread(feed().id)).toMatchObject({ ids: [lost], unnamed: 0 });
   });
   it("checks the EPSG:3826 control point and rejects metre and zero points", () => {
     const [lon, lat] = twd97ToWgs84(302864.7812, 2771988.958);
@@ -146,7 +182,7 @@ it("interprets CST under other process timezones", () => {
   }
 });
 
-it("maps all five categories and overlapping reserved counts exactly", () => {
+it("maps all five counted categories, the charging bays and overlapping reserved counts exactly", () => {
   const p = payloads();
   const tags = ["TOTALCAR", "TOTALMOTOR", "TOTALBUS", "Pregnancy_First", "Handicap_First"];
   let xml = p.sites[0]!.toString();
@@ -170,6 +206,7 @@ it("maps all five categories and overlapping reserved counts exactly", () => {
     ["bus", "any", 20],
     ["any", "disabled", 20],
     ["any", "family", 20],
+    ["any", "ev_charging", 0],
   ]);
   expect(out.observations.map((o) => o["result"])).toEqual(
     [17, 4, 3, 2, 1].map((value) => ({ type: "count", value })),

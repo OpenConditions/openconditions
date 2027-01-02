@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { type FileHandle, lstat, open } from "node:fs/promises";
 import { coreLog } from "@openconditions/core";
+import type { AuxiliaryDescriptor } from "@openconditions/importer-contract";
 import { guardedFetch } from "../egress.js";
 import type { IngestDomain } from "./domain.js";
 import { deriveFeedId } from "./ids.js";
@@ -21,13 +22,21 @@ export type ChildFeed = Partial<FeedDefinition> & {
   selectionState: "approved" | "discovered";
 };
 
+/** Has an importer read a registry's answer into the entries its operation declares. */
+export type InterpretRegistry = <T>(
+  operation: AuxiliaryDescriptor<T>,
+  body: Buffer,
+) => Promise<T[]>;
+
 /**
  * Expands a catalogue (a registry of feeds) into concrete children. Fetches the
- * registry only through the injected `fetch` (so the egress guard applies) and
- * returns pure-data children, so the resolved set is serialisable into the
- * snapshot it falls back to.
+ * registry only through the injected `fetch` (so the egress guard applies),
+ * has an importer read the answer, and returns pure-data children, so the
+ * resolved set is serialisable into the snapshot it falls back to.
  */
 export interface CatalogResolver {
+  /** The importer family that reads the registry. */
+  family: string;
   id: string;
   /** Absolute path to the vendored snapshot; a live success refreshes it where the file exists. */
   snapshotPath: string;
@@ -39,7 +48,11 @@ export interface CatalogResolver {
    */
   snapshot: readonly ChildFeed[];
   /** The children of the registry `parent` names (see {@link registryUrl}). */
-  resolve(parent: CatalogParent, fetchFn: FetchFn): Promise<ChildFeed[]>;
+  resolve(
+    parent: CatalogParent,
+    fetchFn: FetchFn,
+    interpret: InterpretRegistry,
+  ): Promise<ChildFeed[]>;
 }
 
 /** What a resolver reads of the catalogue parent it resolves for. */
@@ -61,6 +74,36 @@ export function registryUrl(parent: CatalogParent, resolverId: string): string {
     throw new Error(`${resolverId}: ${url} is not a usable registry URL`);
   }
   return url;
+}
+
+/**
+ * A resolver of a registry answered in one document. The importer only says
+ * what the document lists: `children` makes the feeds of it, so which URLs
+ * they ask, under which terms and whether they are approved is decided here,
+ * and no answer can say otherwise. It throws on an entry it cannot admit.
+ */
+export function registryResolver<T>(definition: {
+  id: string;
+  snapshotPath: string;
+  snapshot: readonly ChildFeed[];
+  operation: AuxiliaryDescriptor<T>;
+  children(registry: string, entries: readonly T[]): ChildFeed[];
+}): CatalogResolver {
+  const { operation, children, ...resolver } = definition;
+  return {
+    ...resolver,
+    family: operation.family,
+    async resolve(parent, fetchFn, interpret) {
+      const registry = registryUrl(parent, resolver.id);
+      const res = await fetchFn(registry);
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        throw new Error(`HTTP ${res.status} fetching the registry of ${resolver.id}`);
+      }
+      const body = Buffer.from(await res.arrayBuffer());
+      return children(registry, await interpret(operation, body));
+    },
+  };
 }
 
 /** The resolver a catalogue parent names, from its own domain; throws when there is none. */
@@ -133,7 +176,7 @@ export function materializeCatalogChildren(
     }
     const domain = domains.find((d) => d.id === parent.domain);
     if (!domain) throw new Error(`feed ${parent.id}: unknown domain ${parent.domain}`);
-    const resolver = catalogResolverFor(parent, domain.resolvers);
+    const resolver = catalogResolverFor(parent, domain.resolvers ?? []);
     const byId = new Map<string, CatalogFeed>();
     for (const child of resolver.snapshot) {
       try {
@@ -227,10 +270,11 @@ async function refreshSnapshotFile(path: string, children: ChildFeed[]): Promise
 export async function resolveWithSnapshot(
   resolver: CatalogResolver,
   parent: CatalogParent,
+  interpret: InterpretRegistry,
   fetchFn: FetchFn = guardedFetch(),
 ): Promise<ChildFeed[]> {
   try {
-    const children = await resolver.resolve(parent, fetchFn);
+    const children = await resolver.resolve(parent, fetchFn, interpret);
     try {
       await refreshSnapshotFile(resolver.snapshotPath, children);
     } catch (writeErr) {

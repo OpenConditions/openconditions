@@ -18,6 +18,7 @@
             "skipParam": "resultOffset",
             "pageSize": 2000,
             "recordsPath": "features",
+            "idPath": "id",
             "maxPages": 20,
           },
         },

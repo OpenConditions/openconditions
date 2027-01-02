@@ -1,16 +1,11 @@
-import {
-  type CatalogFeed,
-  defineIngestDomain,
-  type FeedDefinition,
-  type IngestDomain,
-  type LookupFn,
-} from "@openconditions/ingest-framework";
+import type { CatalogFeed, FeedDefinition, LookupFn } from "@openconditions/ingest-framework";
 import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import type { ReadThroughDeps } from "../../on-demand/read-through.js";
 import { permittedFeed } from "./catalog.js";
 import { withFuelDomain } from "./fuel-domain.js";
 import { fuelStations } from "./fuel-stations.js";
+import { defineStubDomain, type StubFormat, stubImporters } from "./stub-importers.js";
 
 /**
  * A test-only on-demand source: an upstream answering one fuel station per
@@ -19,30 +14,40 @@ import { fuelStations } from "./fuel-stations.js";
  */
 
 const FORMAT = "cell-stations";
+/** The same stations, read as one whole list by a scheduled poll. */
+export const LIST_FORMAT = "listed-stations";
+
+const stations = (format: string) =>
+  ({
+    kind: "features",
+    products: ["fuel"],
+    produces: { kinds: ["fuel_station", "energy_tariff"], properties: ["fuel.price"] },
+    roles: { main: { required: true } },
+    parse: (feed, payloads, ctx) =>
+      fuelStations(feed, payloads, {
+        format,
+        fetchedAt: ctx.fetchedAt,
+        productsComplete: false,
+        isCapped: (station) => station.capped === true,
+      }),
+  }) satisfies StubFormat;
+
+/** An operator search with explicit consent to contact just these sources. */
+export const interactive = (...feeds: Pick<CatalogFeed, "id">[]) => ({
+  scope: "operator" as const,
+  acquisition: "interactive" as const,
+  acquireSource: feeds.map((feed) => feed.id),
+});
 
 export const START = new Date("2026-10-03T10:00:00.000Z");
 
-export const testDomain: IngestDomain = defineIngestDomain({
+export const testDomain = defineStubDomain({
   id: "fuel",
   products: ["fuel"],
-  feedShape: {},
   formats: {
-    [FORMAT]: {
-      id: FORMAT,
-      kind: "features",
-      products: ["fuel"],
-      produces: { kinds: ["fuel_station", "energy_tariff"], properties: ["fuel.price"] },
-      endpoints: { main: { required: true } },
-      parse: (feed, payloads, ctx) =>
-        fuelStations(feed, payloads, {
-          format: FORMAT,
-          fetchedAt: ctx.fetchedAt,
-          productsComplete: false,
-          isCapped: (station) => station.capped === true,
-        }),
-    },
+    [FORMAT]: { ...stations(FORMAT), cell: true },
+    [LIST_FORMAT]: stations(LIST_FORMAT),
   },
-  resolvers: [],
 });
 
 export const registry: Registry = buildRegistry(productionModules);
@@ -148,11 +153,14 @@ export async function mockOnDemandDomain(importOriginal: <T>() => Promise<T>) {
   return withFuelDomain(original, () => testDomain);
 }
 
+/** The readers of {@link testDomain} in place of the process's runner. */
+export const mockOnDemandImporters = async () => ({ importers: () => stubImporters(testDomain) });
+
 export function readThroughDeps(
   fetch: typeof globalThis.fetch,
   deadlineMs: number,
-  options: Pick<Partial<ReadThroughDeps>, "now" | "env"> = {},
-): ReadThroughDeps {
+  options: Pick<Partial<ReadThroughDeps>, "now" | "credentialSource" | "unprovided"> = {},
+): Omit<ReadThroughDeps, "authority" | "demand"> {
   return {
     fetch,
     deadlineMs,

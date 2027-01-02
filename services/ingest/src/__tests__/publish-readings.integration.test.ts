@@ -9,8 +9,8 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { publishReadings } from "../pipeline/publish.js";
-import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
+import { publishFeatures, publishFlows, publishReadings } from "../pipeline/publish.js";
+import { pollOf, recordPoll } from "./helpers/authority.js";
 
 const source = { id: "nl-ndw-flow", freshnessWindowSec: 300 };
 const model = { registry: productionRegistry(), instanceId: "test.local" };
@@ -53,9 +53,9 @@ beforeEach(async () => {
   observing = false;
   classScans.length = 0;
   liveCounts = 0;
-  await sql`TRUNCATE conditions.observation_latest, conditions.feature, conditions.source_status,
+  await sql`TRUNCATE conditions.observation_latest, conditions.observation_turnover, conditions.feature, conditions.source_status, conditions.source_endpoint,
     conditions.source_poll_attempt CASCADE`;
-  await sql`TRUNCATE conditions.observation`;
+  await sql`TRUNCATE conditions.observation, conditions.observation_rollup_progress`;
 });
 
 const provenance = {
@@ -106,13 +106,14 @@ function reading(value: number, at: string): RecordDraft {
 }
 
 async function publish(observations: RecordDraft[], at: string, rejected = 0) {
-  const id = await openPollAttempt(sql, source.id, at);
+  const poll = await pollOf(sql, source, at);
   observing = true;
   try {
     return await publishReadings(sql, source, {
       observations,
+      statesComplete: false,
       rejected,
-      poll: { id, at, payloadHashes: ["fixture-hash"] },
+      poll: { ...poll, payloadHashes: ["fixture-hash"] },
       now: at,
       model,
       durationMs: 25,
@@ -142,13 +143,23 @@ async function status() {
 const counts = { activeEvents: 1, rowCount: 1, inserted: 0, updated: 1, deleted: 0, rejected: 2 };
 
 describe("publishReadings", () => {
+  it("accepts an answer whose every reading is of an hour already summarised", async () => {
+    await seedFeatures("s1");
+    await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
+      VALUES ('hourly', ${new Date(Date.parse(T2) + 3_600_000).toISOString()})
+      ON CONFLICT (period) DO UPDATE SET finalized_before = excluded.finalized_before`;
+    const { summary } = await publish([reading(70, T2)], T2);
+    expect(summary.observations).toMatchObject({ latest: 1, history: 0, pastRollup: 1 });
+    expect(await status()).toMatchObject({ last_outcome: "changed", last_error: null });
+  });
+
   it("publishes observations atomically with success status and the live feature count without metadata scans", async () => {
     await seedFeatures("s1", "withdrawn");
     await seedFeatures("s1");
     const metadata = await sql`SELECT id, record FROM conditions.feature ORDER BY id`;
     const history =
       await sql`SELECT feature_id, revision FROM conditions.feature_revision ORDER BY feature_id, revision`;
-    await upsertSourceStatus(sql, source.id, {
+    await recordPoll(sql, source, {
       freshnessWindowSec: 300,
       outcome: "failed",
       attemptAt: T1,
@@ -240,14 +251,15 @@ describe("publishReadings", () => {
     await publish([reading(70, T1)], T1);
     await publish([], T1);
     const before = await status();
-    const id = await openPollAttempt(sql, source.id, T2);
+    const poll = await pollOf(sql, source, T2);
     await sql`ALTER TABLE conditions.source_status ADD CONSTRAINT reject_readings_update CHECK (last_updated <> 1)`;
     try {
       await expect(
         publishReadings(sql, source, {
           observations: [reading(50, T2)],
+          statesComplete: false,
           rejected: 0,
-          poll: { id, at: T2 },
+          poll,
           now: T2,
           model,
           durationMs: 25,
@@ -262,7 +274,146 @@ describe("publishReadings", () => {
     ]);
     expect(await sql`SELECT value_num FROM conditions.observation`).toEqual([{ value_num: 70 }]);
     expect(
-      await sql`SELECT outcome, published FROM conditions.source_poll_attempt WHERE id = ${id}`,
+      await sql`SELECT outcome, published FROM conditions.source_poll_attempt WHERE id = ${poll.id}`,
     ).toEqual([{ outcome: "running", published: false }]);
   });
+});
+
+describe("sites that came with what nobody can store", () => {
+  /** One answer of a single endpoint, which speaks for everything the source has. */
+  const publishSites = async (
+    at: string,
+    { observations = [], offers = [] }: { observations?: RecordDraft[]; offers?: RecordDraft[] },
+  ) => {
+    const poll = await pollOf(sql, source, at);
+    const { outcome } = await publishFeatures(sql, source, {
+      output: { features: [feature("s1")], observations, offers },
+      whole: { features: true, offers: false, states: false },
+      rejected: 0,
+      poll,
+      now: at,
+      model,
+      durationMs: 25,
+    });
+    const [until] = await sql<{ readings: Date; offers: Date; records: Date }[]>`
+      SELECT readings_until AS readings, offers_until AS offers, records_until AS records
+        FROM conditions.source_evidence WHERE source = ${source.id}`;
+    return { outcome, until: until!, error: (await status())?.["last_error"] };
+  };
+  const unreadable = (at: string): RecordDraft => ({
+    ...reading(70, at),
+    result: { type: "quantity", value: 70, unit: "furlong" },
+  });
+  const price = {
+    class: "offer",
+    id: `oc:offer:${source.id}:p1`,
+    provenance: { ...provenance, recordId: "p1" },
+  };
+
+  it("keep their own part, and confirm neither states nor prices", async () => {
+    const first = await publishSites(T1, { observations: [reading(60, T1)] });
+    expect(first).toMatchObject({ outcome: "changed", error: null });
+    const states = await publishSites(T2, { observations: [unreadable(T2)] });
+    expect(states).toMatchObject({
+      outcome: "changed",
+      error: expect.stringMatching(/^every observation of the answer was refused \(1\)/),
+    });
+    expect(states.until.records.getTime()).toBeGreaterThan(first.until.records.getTime());
+    expect(states.until.readings).toEqual(first.until.readings);
+    const prices = await publishSites(T3, {
+      observations: [reading(61, T3)],
+      offers: [price],
+    });
+    expect(prices.error).toMatch(/^every offer of the answer was refused \(1\)/);
+    expect(prices.until.offers).toEqual(states.until.offers);
+    expect(prices.until.records.getTime()).toBeGreaterThan(states.until.records.getTime());
+    expect(prices.until.readings.getTime()).toBeGreaterThan(first.until.readings.getTime());
+  });
+
+  it("leave prices ended that the sweep ended and nobody could store since", async () => {
+    await publishSites(T1, { observations: [reading(60, T1)] });
+    const ended = async () =>
+      (await sql`SELECT ended FROM conditions.source_endpoint WHERE source_id = ${source.id}`)[0]?.[
+        "ended"
+      ];
+    await sql`UPDATE conditions.source_endpoint SET ended = '{records,offers}'
+      WHERE source_id = ${source.id}`;
+    await publishSites(T2, { observations: [reading(61, T2)], offers: [price] });
+    expect(await ended()).toEqual(["offers"]);
+    // Without a price there is nothing that could not be stored.
+    await publishSites(T3, { observations: [reading(62, T3)] });
+    expect(await ended()).toEqual([]);
+  });
+
+  it("confirm both where one of several can be stored", async () => {
+    const other = unreadable(T2);
+    const { until } = await publishSites(T1, { observations: [reading(60, T1)] });
+    const mixed = await publishSites(T2, {
+      observations: [reading(65, T2), { ...other, id: `${String(other["id"])}x` }],
+    });
+    expect(mixed.error).toBeNull();
+    expect(mixed.until.readings.getTime()).toBeGreaterThan(until.readings.getTime());
+  });
+});
+
+it("quarantines repeated same-size station renames before replacing the publication", async () => {
+  const flow = async (sites: string[], at: string, stableSeries = true, provider = "Stable") => {
+    const poll = await pollOf(sql, source, at);
+    const observations = sites.map((site) => {
+      const draft = reading(80, at);
+      draft["subject"] = { kind: "feature", featureId: `oc:feature:${source.id}:${site}` };
+      draft["provenance"] = {
+        ...provenance,
+        recordId: site,
+        attribution: { provider, license: "CC0-1.0" },
+      };
+      draft["id"] = observationId(source.id, draft as Parameters<typeof observationId>[1]);
+      return draft;
+    });
+    return publishFlows(sql, source, {
+      model,
+      poll,
+      now: at,
+      durationMs: 25,
+      rejected: 0,
+      output: { features: sites.map(feature), observations, situations: [] },
+      featuresComplete: true,
+      situationsComplete: true,
+      stableSeries,
+    });
+  };
+  const initial = await flow(["a", "b"], T1);
+  expect(initial.summary.observations.turnover).toMatchObject({
+    births: 2,
+    overlap: 0,
+    receipts: 1,
+    descriptors: 2,
+  });
+  expect(initial.summary.observations.turnover?.bytes).toBeGreaterThan(0);
+  const restated = await flow(["a", "b"], T2);
+  expect(restated.summary.observations.turnover).toMatchObject({
+    births: 0,
+    overlap: 2,
+    receipts: 0,
+    descriptors: 0,
+    bytes: 0,
+  });
+  const changed = await flow(["a", "b"], T3, true, "Revised");
+  expect(changed.summary.observations.turnover).toMatchObject({
+    births: 0,
+    overlap: 2,
+    receipts: 1,
+    descriptors: 2,
+  });
+  const before = await status();
+  for (const at of ["2026-10-01T10:03:05.000Z", "2026-10-01T10:04:05.000Z"]) {
+    await expect(flow(["c", "d"], at)).rejects.toThrow(/traffic.speed.*2 new.*0 of the 2 known/);
+  }
+  expect((await status())?.last_publication_at).toEqual(before?.last_publication_at);
+  expect(await sql`SELECT id FROM conditions.feature WHERE tombstoned_at IS NOT NULL`).toHaveLength(
+    0,
+  );
+  expect(await sql`SELECT series_id FROM conditions.observation_latest`).toHaveLength(2);
+  const renewed = await flow(["c", "d"], "2026-10-01T10:05:05.000Z", false);
+  expect(renewed.summary.observations.turnover?.births).toBe(2);
 });

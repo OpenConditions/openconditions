@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseEvents, parseFlows } from "../parse.js";
+import { UNREADABLE } from "./flow-fixtures.js";
+import { parseEvents, parseFlows } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const ndw = readFileSync(new URL("./fixtures/ndw/restrictions-v3.xml", import.meta.url), "utf8");
@@ -30,7 +31,8 @@ describe("parseEvents", () => {
     expect(
       out.situations.every((s) => String(s["id"]).startsWith("oc:situation:nl-ndw-events:")),
     ).toBe(true);
-    expect(out.records).toMatchObject({ unlocatable: 0, unlocatableSituations: [], duplicates: 0 });
+    expect(out.records).toMatchObject({ unlocatable: 0, duplicates: 0 });
+    expect(out.unread).toBeUndefined();
     expect(out.records!.accepted).toBe(out.records!.uniqueCount);
   });
 
@@ -52,11 +54,9 @@ describe("parseEvents", () => {
     );
     const out = parseEvents(ndwFeed, [Buffer.from(ndw.replace(record, unplaced))]);
     expect(out.records?.unlocatable).toBe(1);
-    expect(out.records?.unlocatableSituations).toContain(
-      "oc:situation:nl-ndw-events:RWS01_SM1080891_D2_WWA",
-    );
+    expect(out.unread?.ids).toContain("oc:situation:nl-ndw-events:RWS01_SM1080891_D2_WWA");
     const id = record.match(/\bid="([^"]+)"/)![1]!;
-    expect(out.records?.unlocatableRecords).toEqual([id]);
+    expect(out.unread?.parts).toEqual([id]);
   });
 
   it("keeps a DATEX comment in every language the publisher wrote it in, in its order", () => {
@@ -114,6 +114,6 @@ describe("parseFlows", () => {
     });
     expect(() =>
       parseFlows(feed, "not xml", undefined, { now: "2026-09-18T10:00:00Z", cadenceSec: 60 }),
-    ).toThrow("hard parse failure");
+    ).toThrow(UNREADABLE);
   });
 });

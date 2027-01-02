@@ -1,5 +1,5 @@
-import { type DatexPublication, datexPublications } from "./publication.js";
-import { type DatexDecodeOptions, skipped } from "./skips.js";
+import { publicationsOfType } from "./publication.js";
+import { type DatexDecodeOptions, skipped, skippedRecord } from "./skips.js";
 import {
   elementType,
   localAttribute,
@@ -83,7 +83,6 @@ export interface DatexOpeningTimes {
 export interface DatexParkingContact {
   name?: string;
   phone?: string;
-  email?: string;
   url?: string;
 }
 
@@ -253,9 +252,10 @@ function facilitiesOf(rec: XmlObject): string[] {
 }
 
 /**
- * The first contact of these elements. Its telephone, e-mail and web page
- * are a contact's details, published only where its `publishingAgreement`
- * is explicitly true: absent, false or unreadable, they are left out. An
+ * The first contact of these elements. Its telephone and web page are a
+ * contact's details, published only where its `publishingAgreement` is
+ * explicitly true: absent, false or unreadable, they are left out. Its e-mail
+ * address, which may be a person's, is never read. An
  * operator's organisation name is the operator's, not a contact's, and is
  * kept; an owner may be a private person, so an owner's name, too, needs
  * the agreement.
@@ -270,12 +270,10 @@ function contactOf(
   const organisation = firstText(localChild(contact, "contactOrganisationName"));
   const name = role === "operator" || published ? organisation : undefined;
   const phone = published ? localChildText(contact, "contactDetailsTelephoneNumber") : undefined;
-  const email = published ? localChildText(contact, "contactDetailsEMail") : undefined;
   const url = published ? localChildText(contact, "urlLinkAddress") : undefined;
   const out = {
     ...(name === undefined ? {} : { name }),
     ...(phone === undefined ? {} : { phone }),
-    ...(email === undefined ? {} : { email }),
     ...(url === undefined ? {} : { url }),
   };
   return Object.keys(out).length === 0 ? undefined : out;
@@ -396,7 +394,7 @@ function parkingRecord(
 ): DatexParkingRecord | undefined {
   const id = localAttribute(rec, "id");
   if (!id) {
-    skipped(options, "malformed");
+    skippedRecord(options, "malformed");
     return undefined;
   }
   const version = localAttribute(rec, "version");
@@ -463,24 +461,15 @@ function parkingRecord(
   };
 }
 
-/**
- * Whether a publication is of this class. A publication that declares no class
- * (the schema requires one; some exports omit it) is read by its content, so
- * it is taken as either and the readers find what is there.
- */
-function isPublication(p: DatexPublication, type: string): boolean {
-  return p.type === type || p.type === "";
-}
-
 /** Every parking record in the document's parking table publications, v2 or v3. */
 export function parseDatexParkingTable(
   doc: XmlObject,
   options: DatexDecodeOptions = {},
 ): DatexParkingRecord[] {
-  const tables = datexPublications(doc)
-    .filter((p) => isPublication(p, "ParkingTablePublication"))
-    .flatMap((p) => localChildren(p.body, "parkingTable"));
-  skipped(
+  const tables = publicationsOfType(doc, "ParkingTablePublication").flatMap((p) =>
+    localChildren(p.body, "parkingTable"),
+  );
+  skippedRecord(
     options,
     "unsupported_version",
     tables.reduce((n, table) => n + localChildren(table, "hierarchyElementGeneral").length, 0),
@@ -614,12 +603,10 @@ export function parseDatexParkingStatus(
   doc: XmlObject,
   options: DatexDecodeOptions = {},
 ): DatexParkingStatus[] {
-  return datexPublications(doc)
-    .filter((p) => isPublication(p, "ParkingStatusPublication"))
-    .flatMap((p) => [
-      ...localChildren(p.body, "parkingRecordStatus")
-        .map((s) => recordStatus(s, p.version, options))
-        .filter((s): s is DatexParkingStatus => s !== undefined),
-      ...mergeStatusInformation(localChildren(p.body, "parkingStatusInformation"), options),
-    ]);
+  return publicationsOfType(doc, "ParkingStatusPublication").flatMap((p) => [
+    ...localChildren(p.body, "parkingRecordStatus")
+      .map((s) => recordStatus(s, p.version, options))
+      .filter((s): s is DatexParkingStatus => s !== undefined),
+    ...mergeStatusInformation(localChildren(p.body, "parkingStatusInformation"), options),
+  ]);
 }

@@ -1,13 +1,14 @@
 import { coreLog } from "@openconditions/core";
 import type { Cell } from "./catalog/cells.js";
-import type { Env } from "./catalog/credentials.js";
+import type { CredentialValues } from "./catalog/credentials.js";
 import { feedEndpoint, referencesCredential, resolveFeedTemplate } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import { digestPayload, type PayloadDigest } from "./digest.js";
 import { boundedGunzip, maxFeedBytes } from "./egress.js";
+import { statedMore } from "./fetch-stated.js";
 import type { FetchState, ItemsFetch, Pacer } from "./fetch-types.js";
 import { decodedFromGzip, heldBuffer, holdPayload } from "./held.js";
 import { utcInstant } from "./instants.js";
-import { digestPayload, type PayloadDigest } from "./payload.js";
 import { redactUrl } from "./redact.js";
 
 const GZIP_MAGIC_0 = 0x1f;
@@ -103,8 +104,10 @@ export function pacedFetch(
         pacer.starts = pacer.starts.filter((t) => t > Date.now() - MINUTE_MS);
       };
       prune();
-      if (pacer.starts.length >= perMinute) {
-        const delay = Math.max(0, (pacer.starts[0] ?? 0) + MINUTE_MS - Date.now());
+      // A lower limit may need several starts under the old rate to expire.
+      while (pacer.starts.length >= perMinute) {
+        const oldest = pacer.starts[pacer.starts.length - perMinute] ?? 0;
+        const delay = Math.max(0, oldest + MINUTE_MS - Date.now());
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           await abortable(
@@ -392,7 +395,7 @@ async function fetchOrDefer(
 export function requestInit(
   feed: CatalogFeed,
   role: string,
-  env: Env,
+  credentials: CredentialValues,
   cell?: Cell,
   at?: number,
 ): RequestInit | undefined {
@@ -401,7 +404,7 @@ export function requestInit(
     ? Object.fromEntries(
         Object.entries(endpoint.headers).map(([k, v]) => [
           k,
-          resolveFeedTemplate(feed, v, env, cell, at),
+          resolveFeedTemplate(feed, v, credentials, cell, at),
         ]),
       )
     : undefined;
@@ -410,7 +413,7 @@ export function requestInit(
     method: "POST",
     body:
       endpoint.body !== undefined
-        ? resolveFeedTemplate(feed, endpoint.body, env, cell, at)
+        ? resolveFeedTemplate(feed, endpoint.body, credentials, cell, at)
         : undefined,
     headers,
   };
@@ -424,13 +427,13 @@ export function requestInit(
 export function followedInit(
   feed: CatalogFeed,
   role: string,
-  env: Env,
+  credentials: CredentialValues,
   cell?: Cell,
   at?: number,
 ): RequestInit | undefined {
   const entries = Object.entries(feedEndpoint(feed, role).headers ?? {})
     .filter(([, template]) => !referencesCredential(template))
-    .map(([name, template]) => [name, resolveFeedTemplate(feed, template, env, cell, at)]);
+    .map(([name, template]) => [name, resolveFeedTemplate(feed, template, credentials, cell, at)]);
   return entries.length > 0 ? { headers: Object.fromEntries(entries) } : undefined;
 }
 
@@ -491,16 +494,27 @@ export async function fetchFanout(
   const out: Buffer[] = [];
   const answered: string[] = [];
   const payloads: PayloadDigest[] = [];
+  const doubts = new Set<string>();
   const failed = new Set<string>();
+  const absent: string[] = [];
   let failures = 0;
   await forEachUrl(
     urls,
     async (url) => {
       try {
-        const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
+        const { buffer, payload, headers } = await fetchOne(
+          url,
+          fetchFn,
+          init,
+          undefined,
+          false,
+          redact,
+        );
         if (!html && looksLikeHtml(buffer)) {
           throw new Error("returned an HTML page, not feed data");
         }
+        const more = statedMore(url, buffer, headers);
+        if (more !== undefined) doubts.add(more);
         out.push(buffer);
         answered.push(url);
         payloads.push(payload);
@@ -508,6 +522,7 @@ export async function fetchFanout(
         init?.signal?.throwIfAborted();
         failures++;
         failed.add(url);
+        if (err instanceof HttpStatusError && [404, 410].includes(err.status)) absent.push(url);
         coreLog.warn(
           `[ingest] sub-feed fetch failed (${redact(redactUrl(url))}):`,
           redact(fetchErrorText(err)),
@@ -522,13 +537,14 @@ export async function fetchFanout(
     throw new Error(`all ${urls.length} sub-feeds failed (${failures} failures)`);
   }
   return {
-    bodyFreshness: "acquired",
     buffers: out,
     urls: answered,
     payloads,
     failures,
     total: urls.length,
+    ...(doubts.size > 0 ? { incomplete: [...doubts].join("; ") } : {}),
     ...(failures > 0 ? { failedUrls: urls.filter((url) => failed.has(url)) } : {}),
+    ...(absent.length > 0 ? { absentUrls: absent } : {}),
   };
 }
 
@@ -537,7 +553,8 @@ export async function fetchFanout(
  * conditional-GET `state` through each request. Unlike the tolerant catalog
  * fan-out, a single failure rejects the whole batch (matching the prior
  * Promise.all semantics for static feed URL sets). Returns an empty array
- * when every URL replied 304, or one answer per URL for a full parse.
+ * when every URL replied 304, or one answer per URL for a full parse;
+ * with `deliverHeld`, the held bodies of an unchanged set as well.
  */
 export async function fetchAllBounded(
   urls: string[],
@@ -547,7 +564,8 @@ export async function fetchAllBounded(
   cacheBody: boolean,
   redact: (s: string) => string = (s) => s,
   callerSignal = init?.signal,
-): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }[]> {
+  deliverHeld = false,
+): Promise<FetchAnswer[]> {
   const batch = urls.length > 1 ? new AbortController() : undefined;
   const signal =
     batch && callerSignal
@@ -573,8 +591,8 @@ export async function fetchAllBounded(
       signal,
       batch,
     );
-    if (cached.length === urls.length) return [];
-    // Only a mixed batch needs the held bodies. Bound inflations just like requests.
+    if (cached.length === urls.length && !deliverHeld) return [];
+    // Only a mixed batch, or another reader, needs the held bodies. Bound inflations just like requests.
     for (let start = 0; start < cached.length; start += FANOUT_CONCURRENCY) {
       signal?.throwIfAborted();
       await Promise.all(

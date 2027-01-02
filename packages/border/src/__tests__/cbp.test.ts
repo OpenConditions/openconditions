@@ -440,7 +440,7 @@ describe("parseCbp", () => {
   });
 
   it("fails on an answer that is not a list of ports", () => {
-    expect(() => parse('{"error":"maintenance"}')).toThrow(/not a list of ports/);
+    expect(() => parse('{"error":"maintenance"}')).toThrow(/is no list/);
   });
 });
 

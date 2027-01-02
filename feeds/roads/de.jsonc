@@ -114,6 +114,8 @@
           "Gefahr": "hazard",
         },
         "defaultType": "other",
+        // A Fahrtrichtungssperrung closes one way of the street alone.
+        "closed": [{ "field": "severity", "include": ["Vollsperrung"] }],
         "headlineField": "content",
         // Where on the street, and which way: "in beiden Richtungen zwischen
         // Luisenstraße und Albrechtstraße", "Richtung Fennstraße in Höhe …".
@@ -336,6 +338,9 @@
           "Elektrotankstellen": "roadworks.works.construction",
         },
         "defaultType": "roadworks",
+        "closed": [
+          { "field": "symbol", "include": ["Vollsperrung - aktuell", "Vollsperrung - zukünftig"] },
+        ],
         "headlineField": "name",
         "descriptionField": "einschraen",
         "roadField": "strassen",
@@ -403,6 +408,7 @@
       "geojson": {
         "idField": "OBJECTID",
         "defaultType": "roadworks",
+        "closed": [{ "field": "art_sperru", "include": ["Vollsperrung"] }],
         "headlineField": "art_leistu",
         "descriptionField": "hinweis1",
         "roadField": "baustelle",
@@ -591,6 +597,7 @@
           "geänderte Verkehrsführung im Zuge von Baumaßnahmen": "roadworks",
         },
         "defaultType": "roadworks",
+        "closed": [{ "field": "sperrung", "include": ["mit Vollsperrung"] }],
         "headlineField": "lage",
         "descriptionField": "zusatzinfo",
         "severityField": "sperrung",
@@ -656,6 +663,7 @@
           "Sondernutzung allgemein": "roadworks",
         },
         "defaultType": "roadworks",
+        "closed": [{ "field": "SPERR_ART", "include": ["13", "23"] }],
         "headlineField": "ART_ARB",
         "descriptionField": "ART_VB",
         "roadField": "STRASSE",
@@ -900,6 +908,8 @@
       "geojson": {
         "idField": "messageid",
         "defaultType": "roadworks",
+        // 12 is a closure of the street or of one direction alike, so it closes none for certain.
+        "closed": [{ "field": "art", "include": ["22"] }],
         "headlineField": "name",
         "descriptionField": "textshort",
         "roadField": "name",
@@ -980,6 +990,14 @@
           "Sport": "public_event",
         },
         "defaultType": "roadworks",
+        // A list that names a half closure as well is of works in stages.
+        "closed": [
+          {
+            "field": "verkehrsbeeintraechtigungen",
+            "includeMatching": ["(?:^|, )Vollsperrung(?:,|$)"],
+            "excludeMatching": ["halbseitige Sperrung"],
+          },
+        ],
         "headlineField": "baumassnahme",
         "descriptionField": "verkehrsbeeintraechtigungen",
         "roadField": "strasse_name",
@@ -1070,6 +1088,14 @@
       "geojson": {
         "idFields": ["NUMSTR", "X", "Y"],
         "defaultType": "roadworks",
+        // A list that names a half or partial closure as well is of works in stages.
+        "closed": [
+          {
+            "field": "BEEINTRAEC",
+            "includeMatching": ["(?:^|, )Vollsperrung Fahrbahn(?:,|$)"],
+            "excludeMatching": ["(?:halbseitige|teilweise) Sperrung Fahrbahn"],
+          },
+        ],
         "headlineField": "MERKMAL",
         "descriptionField": "BEEINTRAEC",
         "roadField": "STANDORT",
@@ -1199,6 +1225,14 @@
       "geojson": {
         "idFields": ["art_der_baumassnahme", "von", "bis"],
         "defaultType": "roadworks",
+        // A full closure after the "//", and no half or staged one, nor one of a footway.
+        "closed": [
+          {
+            "field": "art_der_baumassnahme",
+            "includeMatching": ["//.*(?:\\bVollsperr|\\bVollsperung|\\bVSP\\b)"],
+            "excludeMatching": ["//.*(?:halbs|teil|einbahn|gehw|fu(?:ß|ss)|radw)"],
+          },
+        ],
         "headlineField": "art_der_baumassnahme",
         "descriptionField": "auftraggeber",
         "validFromField": "von",
@@ -1326,6 +1360,13 @@
       "geojson": {
         "idFields": ["strasse", "massnahme", "beginn"],
         "defaultType": "roadworks",
+        // "Teil/Vollsperrung" is closed in full in one of its stages only.
+        "closed": [
+          {
+            "field": "einschr",
+            "include": ["Vollsperrung", "Vollsperrung Fahrbahn", "Vollsperrung Fahrbahn/Gehweg"],
+          },
+        ],
         "headlineField": "massnahme",
         "descriptionField": "einschr",
         "roadField": "strasse",
@@ -1403,6 +1444,7 @@
       "geojson": {
         "featureId": true,
         "defaultType": "roadworks",
+        "closed": [{ "field": "art_der_arbeiten", "include": ["Vollsperrung"] }],
         "headlineField": "art_der_arbeiten",
         "descriptionField": "beschreibung",
         "roadField": "strasse",
@@ -1475,6 +1517,7 @@
       "geojson": {
         "idField": "BaustelleID",
         "defaultType": "roadworks",
+        "closed": [{ "field": "Legende", "include": ["Voll_Aktuell", "Voll_Zukunft"] }],
         "headlineField": "Grund",
         "descriptionField": "Auswirkung",
         "roadField": "Strasse",
@@ -1565,6 +1608,7 @@
           "-": "roadworks",
         },
         "defaultType": "roadworks",
+        "closed": [{ "field": "Stbl_Ausd", "include": ["Vollsperrung"] }],
         "headlineField": "Sbod_Art_Arb",
         "descriptionField": "Sbod_Art_Vb",
         "roadField": "Strasse",
@@ -1642,6 +1686,14 @@
       "geojson": {
         "idFields": ["AKZ", "STRASSE"],
         "defaultType": "roadworks",
+        // SPERRUNG says what of the street it is: a footway or car park may be closed in full too.
+        "closed": [
+          { "field": "SPUR", "include": ["Vollsperrung"] },
+          {
+            "field": "SPERRUNG",
+            "excludeMatching": ["^(?!.*(?:Fahrbahn|Straße)).*(?:Geh|Fuß|Park|weg|Treppe)"],
+          },
+        ],
         "headlineField": "GRUND",
         "descriptionField": "SPERRUNG",
         "roadField": "STRASSE",
@@ -1747,6 +1799,7 @@
       "geojson": {
         "idFields": ["typ", "datum_von", "datum_bis", "sperrgrund_format", "staid", "sta_id"],
         "defaultType": "roadworks",
+        "closed": [{ "field": "typ", "include": ["Vollsperrung"] }],
         "headlineField": "sperrgrund_format",
         "descriptionField": "typ",
         "severityField": "typ",
@@ -1839,6 +1892,7 @@
           "Sonstiges": "roadworks",
         },
         "defaultType": "roadworks",
+        "closed": [{ "field": "sperrart", "include": ["Vollsperrung"] }],
         "headlineField": "sparte",
         "descriptionField": "meldung",
         "roadField": "adresse",
@@ -1916,6 +1970,7 @@
           "V": "public_event",
         },
         "defaultType": "roadworks",
+        "closed": [{ "field": "Sperrung_Art_Klartext", "include": ["Vollsperrung"] }],
         "headlineField": "Sperrung_Grund",
         "descriptionField": "Ort",
         "roadField": "Strasse",

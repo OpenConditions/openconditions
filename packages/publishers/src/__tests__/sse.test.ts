@@ -1,6 +1,6 @@
 import { createParser, type EventSourceMessage } from "eventsource-parser";
 import { describe, expect, it } from "vitest";
-import { diffRecords, recordSignature, type SseMessage, sseFrame } from "../sse.js";
+import { diffById, recordSignature, type SseMessage, sseFrame } from "../sse.js";
 
 type Rec = Record<string, unknown>;
 
@@ -112,7 +112,12 @@ describe("sseFrame against an independent text/event-stream parser", () => {
   });
 });
 
-describe("diffRecords", () => {
+describe("diffById of records by their signature", () => {
+  const diffRecords = (
+    prev: ReadonlyMap<string, string>,
+    records: readonly Record<string, unknown>[],
+  ) => diffById(prev, records, (r) => String(r["id"]), recordSignature);
+
   it("treats everything as changed on the first pass", () => {
     const { changed, removed, next } = diffRecords(new Map(), [record("a"), record("b")]);
     expect(changed.map((r) => r["id"])).toEqual(["a", "b"]);
@@ -142,6 +147,28 @@ describe("diffRecords", () => {
     const second = diffRecords(first.next, [record("b")]);
     expect(second.removed).toEqual(["a"]);
     expect(first.next).toEqual(before);
+  });
+
+  it("sends a record again when what the hash leaves out of it changed: its deadline, its origin, its credits", () => {
+    const held = {
+      ...record("a"),
+      revision: 1,
+      freshness: { fetchedAt: "2026-10-01T12:00:00Z", expiresAt: "2026-10-01T12:00:00Z" },
+      provenance: { sourceId: "s", instanceId: "one.example.org" },
+    };
+    const { next } = diffRecords(new Map(), [held]);
+    expect(diffRecords(next, [structuredClone(held)]).changed).toEqual([]);
+    const from = (over: Rec) => ({ ...held, provenance: { ...held.provenance, ...over } });
+    for (const changed of [
+      { ...held, freshness: { ...held.freshness, expiresAt: "2026-10-01T12:02:00Z" } },
+      from({ instanceId: "two.example.org" }),
+      from({
+        originChain: [{ instanceId: "two.example.org", receivedAt: "2026-10-01T12:00:00Z" }],
+      }),
+      from({ mergedSources: [{ source: "t" }] }),
+    ]) {
+      expect(diffRecords(next, [changed]).changed).toEqual([changed]);
+    }
   });
 
   it("signs a record by its content hash and evidence summary", () => {

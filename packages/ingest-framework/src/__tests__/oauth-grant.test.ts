@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { makeAuthorizedFetch } from "../auth.js";
 import type { CatalogFeed } from "../catalog/types.js";
+import { type DispatchGate, guardedFetch } from "../egress.js";
 import {
   type AuthorizationCodeAuth,
   authorizationUrl,
@@ -35,6 +36,7 @@ const AUTH: AuthorizationCodeAuth = {
  */
 function memoryStore(initial: Record<string, StoredGrant> = {}) {
   const rows = new Map(Object.entries(initial));
+  const reservations: string[] = [];
   const queues = new Map<string, Promise<unknown>>();
   let reads = 0;
   const store: OAuthGrantStore = {
@@ -47,9 +49,16 @@ function memoryStore(initial: Record<string, StoredGrant> = {}) {
       const run = (queues.get(key) ?? Promise.resolve()).then(async () => {
         let pending: StoredGrant | undefined;
         const current = rows.get(key);
-        const result = await fn(current ? { ...current } : undefined, async (next) => {
-          pending = { ...next };
-        });
+        const result = await fn(
+          current ? { ...current } : undefined,
+          async (next) => {
+            pending = { ...next };
+          },
+          {
+            reserve: async () => void reservations.push("reserved"),
+            release: async () => void reservations.push("released"),
+          },
+        );
         if (pending) rows.set(key, pending);
         return result;
       });
@@ -60,7 +69,7 @@ function memoryStore(initial: Record<string, StoredGrant> = {}) {
       return run;
     },
   };
-  return { store, rows, reads: () => reads };
+  return { store, rows, reservations, reads: () => reads };
 }
 
 const grant = (over: Partial<StoredGrant> = {}): StoredGrant => ({
@@ -102,11 +111,20 @@ function tokenEndpoint(answer: { status?: number; body?: unknown } = {}) {
   return { fn, requests };
 }
 
-const request = (fetchFn: typeof fetch): GrantRequest => ({
+/** `fn` as the egress guard sends by it, every host at a public address. */
+const guarded = (fn: typeof fetch, dispatch?: DispatchGate): typeof fetch =>
+  guardedFetch(
+    fn,
+    { maxBytes: 10_000, timeoutMs: 5_000, maxRedirects: 2, ...(dispatch ? { dispatch } : {}) },
+    {},
+    async () => [{ address: "93.184.216.34", family: 4 }],
+  );
+
+const request = (fetchFn: typeof fetch, dispatch?: DispatchGate): GrantRequest => ({
   key: "acme",
   auth: AUTH,
   clientId: "public-client",
-  fetch: fetchFn,
+  fetch: guarded(fetchFn, dispatch),
 });
 
 const grants = (store: OAuthGrantStore, now = () => NOW) =>
@@ -222,6 +240,19 @@ describe("OAuthGrants.accessToken", () => {
     expect(endpoint.requests).toHaveLength(1);
   });
 
+  it("leaves a grant intact when the endpoint is refused before a reservation", async () => {
+    const current = grant({ accessExpiresAt: NOW - 1 });
+    const memory = memoryStore({ acme: current });
+    const endpoint = tokenEndpoint();
+    const insecure = {
+      ...request(endpoint.fn),
+      auth: { ...AUTH, tokenUrl: "http://login.example/token" },
+    };
+    await expect(grants(memory.store).accessToken(insecure)).rejects.toThrow(/HTTPS/);
+    expect(memory.rows.get("acme")).toEqual(current);
+    expect(endpoint.requests).toHaveLength(0);
+  });
+
   it("keeps the grant on a failure that may pass, and tries again at the next request", async () => {
     const memory = memoryStore({ acme: grant({ accessExpiresAt: NOW - 1 }) });
     const endpoint = tokenEndpoint({ status: 503 });
@@ -236,6 +267,126 @@ describe("OAuthGrants.accessToken", () => {
     });
     await expect(holder.accessToken(request(endpoint.fn))).rejects.toThrow("HTTP 503");
     expect(endpoint.requests).toHaveLength(2);
+  });
+});
+
+describe("a refresh that was not sent", () => {
+  const due = () => memoryStore({ acme: grant({ accessExpiresAt: NOW - 1 }) });
+
+  it("leaves the grant as it was where its request is refused, and is sent by the next one", async () => {
+    const memory = due();
+    const endpoint = tokenEndpoint();
+    const paused = new Error("not asked: the host is to be left alone");
+    const holder = grants(memory.store);
+    const refused = request(endpoint.fn, () => Promise.reject(paused));
+    await expect(holder.accessToken(refused)).rejects.toBe(paused);
+    expect(memory.rows.get("acme")).toEqual(grant({ accessExpiresAt: NOW - 1 }));
+    expect(endpoint.requests).toEqual([]);
+    expect(memory.reservations).not.toContain("reserved");
+    expect(await holder.accessToken(request(endpoint.fn))).toBe("access-2");
+  });
+
+  it("gives its reservation back where the caller ends it while that is being taken", async () => {
+    const memory = due();
+    const endpoint = tokenEndpoint();
+    const caller = new AbortController();
+    const reason = new Error("the feed was paused");
+    const slow: OAuthGrantStore = {
+      ...memory.store,
+      locked: (key, fn, signal) =>
+        memory.store.locked(
+          key,
+          (current, write, reservation) =>
+            fn(current, write, {
+              ...reservation,
+              async reserve() {
+                caller.abort(reason);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                await reservation.reserve();
+              },
+            }),
+          signal,
+        ),
+    };
+    await expect(grants(slow).accessToken(request(endpoint.fn), caller.signal)).rejects.toBe(
+      reason,
+    );
+    expect(memory.reservations).toEqual(["reserved", "released"]);
+    expect(memory.rows.get("acme")?.rejectedAt).toBeNull();
+    expect(endpoint.requests).toEqual([]);
+  });
+
+  it("is told by what kept it from being reserved", async () => {
+    const memory = due();
+    const endpoint = tokenEndpoint();
+    const taken = new Error("another process reserved this grant");
+    const lost: OAuthGrantStore = {
+      ...memory.store,
+      locked: (key, fn) =>
+        memory.store.locked(key, (current, write, reservation) =>
+          fn(current, write, { ...reservation, reserve: () => Promise.reject(taken) }),
+        ),
+    };
+    await expect(grants(lost).accessToken(request(endpoint.fn))).rejects.toBe(taken);
+    expect(endpoint.requests).toEqual([]);
+  });
+});
+
+describe("a refresh that was sent", () => {
+  it("is carried to its end although its caller gave up, and its answer is stored", async () => {
+    const memory = memoryStore({ acme: grant({ accessExpiresAt: NOW - 1 }) });
+    const endpoint = tokenEndpoint();
+    const caller = new AbortController();
+    const asking = request((input, init) => {
+      const answer = endpoint.fn(input, init);
+      caller.abort(new Error("another request of the batch failed"));
+      return answer;
+    });
+    expect(await grants(memory.store).accessToken(asking, caller.signal)).toBe("access-2");
+    expect(memory.rows.get("acme")?.refreshToken).toBe("refresh-2");
+  });
+
+  it("stops the grant where nobody can say what became of it", async () => {
+    const memory = memoryStore({ acme: grant({ accessExpiresAt: NOW - 1 }) });
+    const cut = request(() => Promise.reject(new TypeError("terminated")));
+    await expect(grants(memory.store).accessToken(cut)).rejects.toThrow("refresh outcome unknown");
+    expect(memory.rows.get("acme")?.rejectedAt).toBe(NOW);
+    expect(memory.reservations).toEqual(["reserved"]);
+  });
+
+  it("is refused through a fetch that cannot say when it sends", async () => {
+    const memory = memoryStore({ acme: grant({ accessExpiresAt: NOW - 1 }) });
+    const bare = { ...request(fetch), fetch: tokenEndpoint().fn };
+    await expect(grants(memory.store).accessToken(bare)).rejects.toThrow(
+      "does not end at the egress guard",
+    );
+  });
+
+  it("is asked for by one request at a time", async () => {
+    const memory = memoryStore({ acme: grant({ accessExpiresAt: NOW - 1 }) });
+    const endpoint = tokenEndpoint();
+    let asked = 0;
+    const free: OAuthGrantStore = {
+      read: memory.store.read,
+      locked: async (key, fn) => {
+        const row = memory.rows.get(key);
+        let next: StoredGrant | undefined;
+        const write = async (grant: StoredGrant) => {
+          next = grant;
+        };
+        const result = await fn(row, write, { reserve: async () => {}, release: async () => {} });
+        if (next) memory.rows.set(key, next);
+        return result;
+      },
+    };
+    const gate: DispatchGate = async () => {
+      asked++;
+      return () => {};
+    };
+    const holder = grants(free);
+    const all = Array.from({ length: 4 }, () => holder.accessToken(request(endpoint.fn, gate)));
+    expect(await Promise.all(all)).toEqual(Array(4).fill("access-2"));
+    expect(asked).toBe(1);
   });
 });
 
@@ -294,11 +445,20 @@ describe("a feed reading an OAuth2 grant", () => {
       }
       return new Response("data", { status: 200 });
     }) as typeof fetch;
-    const authed = makeAuthorizedFetch(feed, fn, {}, () => NOW, grants(memory.store));
+    const authed = makeAuthorizedFetch(feed, guarded(fn), {}, () => NOW, grants(memory.store));
     const res = await authed("https://api.example/data");
     expect(res.status).toBe(200);
     expect(sent).toEqual(["Bearer access-1", "Bearer access-2"]);
     expect(memory.rows.get("acme")?.refreshToken).toBe("refresh-2");
+  });
+
+  it("sends no token over plain HTTP, though its client is public", async () => {
+    const shared = { acme: { client_id: { title: "Client", default: "public-client" } } };
+    const open = catalogFeed({ auth: feed.auth }, shared);
+    expect(open.settingRefs).toEqual(["@acme.client_id"]);
+    const endpoint = tokenEndpoint();
+    const authed = makeAuthorizedFetch(open, endpoint.fn, {});
+    await expect(authed("http://api.example/data")).rejects.toThrow(/over HTTPS only/);
   });
 
   it("fails where no grants are held", async () => {

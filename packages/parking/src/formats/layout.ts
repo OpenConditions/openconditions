@@ -12,12 +12,13 @@ import {
   type RecordSkipReason,
   readField as read,
   recordSkipped,
+  recordUnread,
   scalarText,
   fieldText as text,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import type { ParkingStatus } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed, ParkingMapping } from "../feed-schema.js";
+import type { ParkingLayoutFormat, ParkingMapping, ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   instantIn,
@@ -27,15 +28,11 @@ import {
   rateDraft,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
   trendDraft,
   utcInstant,
 } from "../site.js";
-
-/** The generic layouts a parking feed may be written in. */
-export const PARKING_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
-
-export type ParkingLayoutFormat = (typeof PARKING_LAYOUT_FORMATS)[number];
 
 /** A number from a number or numeric text; a decimal comma is read as a point. */
 function numberOf(value: unknown): number | undefined {
@@ -159,6 +156,7 @@ function siteInput(
       lookup(f, mapping.layout, mapping.defaultLayout === undefined ? unknown : undefined) ??
         mapping.defaultLayout,
     ),
+    ...optional("lifecycle", lookup(f, mapping.lifecycle, unknown)),
     ...optional("operator", text(f, mapping.operator)),
     ...optional("website", text(f, mapping.website)),
     ...optional("address", address),
@@ -207,7 +205,7 @@ function statusOf(
  * counts as unknown.
  */
 export function parseLayout(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -216,17 +214,21 @@ export function parseLayout(
   if (bodies.length === 0) return out;
   const mapping = feed.parking;
   if (mapping === undefined) throw new Error(`feed ${feed.id} has no parking mapping`);
-  const kind = feed.format as (typeof PARKING_LAYOUT_FORMATS)[number];
+  const kind = feed.format as ParkingLayoutFormat;
   const skip = (reason: RecordSkipReason) => recordSkipped(feed.id, reason);
   const unknown = () => recordSkipped(feed.id, "unknown_value");
   for (const body of bodies) {
     for (const row of decodeLayout(kind, body, feed.layout ?? {}, skip)) {
       if (!matchesFilters(row.fields, mapping.filter)) continue;
+      const stationId = fieldId(row.fields, mapping.id);
       if (row.point === undefined) {
-        skip(row.unplaced ?? "no_geometry");
+        recordUnread(
+          feed.id,
+          row.unplaced ?? "no_geometry",
+          stationId === undefined ? undefined : siteId(feed, stationId),
+        );
         continue;
       }
-      const stationId = fieldId(row.fields, mapping.id);
       if (stationId === undefined) {
         skip("malformed");
         continue;

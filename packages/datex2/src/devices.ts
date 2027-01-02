@@ -1,5 +1,5 @@
-import { type DatexPublication, datexPublications } from "./publication.js";
-import { type DatexDecodeOptions, skipped } from "./skips.js";
+import { type DatexPublication, publicationsOfType } from "./publication.js";
+import { type DatexDecodeOptions, skipped, skippedRecord } from "./skips.js";
 import { localAttribute, localChild, localChildren, localChildText, pointOf } from "./values.js";
 import { isXmlObject, type XmlObject } from "./xml.js";
 
@@ -51,10 +51,6 @@ const DIRECTION_ROAD: Readonly<Record<string, DatexCameraDevice["directionRoad"]
   unknown: null,
 };
 
-function isDevicePublication(p: DatexPublication): boolean {
-  return p.type === "DevicePublication" || p.type === "";
-}
-
 /** Read a direct child first, then search descendants in document order. */
 function descendant<T>(
   node: unknown,
@@ -81,10 +77,15 @@ function device(
   country: string | undefined,
   options: DatexDecodeOptions,
 ): DatexCameraDevice | undefined {
-  if (localChildText(node, "typeOfDevice") !== "camera") return undefined;
+  const type = localChildText(node, "typeOfDevice");
+  if (type !== "camera") {
+    // One that does not say what it is may be a camera.
+    if (type === undefined) skippedRecord(options, "malformed");
+    return undefined;
+  }
   const id = localAttribute(node, "id");
   if (id === undefined || id === "") {
-    skipped(options, "malformed");
+    skippedRecord(options, "malformed");
     return undefined;
   }
 
@@ -136,8 +137,7 @@ export function parseDatexCameraDevices(
   doc: XmlObject,
   options: DatexDecodeOptions = {},
 ): DatexCameraDevice[] {
-  return datexPublications(doc)
-    .filter(isDevicePublication)
+  return publicationsOfType(doc, "DevicePublication")
     .flatMap((p) => {
       const country = creatorCountry(p);
       return localChildren(p.body, "device").map((d) => device(d, country, options));

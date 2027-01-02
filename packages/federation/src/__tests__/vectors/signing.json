@@ -1,7 +1,7 @@
 {
   "ietfNotice": "OpenConditions material in this file is licensed under Apache-2.0. The following notice covers only the test key and its encodings (RFC 9421 Appendix B.1.4). Copyright (c) 2024 IETF Trust and the persons identified as authors of the code. All rights reserved. Redistribution and use in source and binary forms, with or without modification, is permitted pursuant to, and subject to the license terms contained in, the Revised BSD License set forth in Section 4.c of the IETF Trust’s Legal Provisions Relating to IETF Documents (https://trustee.ietf.org/license-info).",
-  "description": "A signed GET of the outbox and the signed page that answers it, bound to that request. The key is the RFC 9421 Appendix B.1.4 test-key-ed25519, a published test key: never use it for anything else.",
-  "protocolVersion": "0.3",
+  "description": "A signed request for what a publisher offers and the signed page that answers it, bound to that request. The key is the RFC 9421 Appendix B.1.4 test-key-ed25519, a published test key: never use it for anything else.",
+  "protocolVersion": "0.4",
   "key": {
     "source": "RFC 9421 Appendix B.1.4 test-key-ed25519",
     "privateKeyPkcs8Base64": "MC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF",
@@ -11,25 +11,28 @@
   "created": 1767225600,
   "expires": 1767225660,
   "request": {
-    "method": "GET",
-    "url": "https://publisher.example/peer/outbox?after=0.0&limit=100",
+    "method": "POST",
+    "url": "https://publisher.example/peer/products",
     "nonce": "c0ffee00-0000-4000-8000-000000000001",
-    "signatureBase": "\"@method\": GET\n\"@target-uri\": https://publisher.example/peer/outbox?after=0.0&limit=100\n\"@signature-params\": (\"@method\" \"@target-uri\");created=1767225600;expires=1767225660;keyid=\"z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG\";nonce=\"c0ffee00-0000-4000-8000-000000000001\";tag=\"openconditions-federation\"",
+    "body": "{\"type\":\"ProductsRequest\",\"protocol\":\"0.4\",\"origin\":\"publisher.example\",\"audience\":\"subscriber.example\"}",
+    "signatureBase": "\"@method\": POST\n\"@target-uri\": https://publisher.example/peer/products\n\"content-type\": application/json\n\"content-digest\": sha-256=:k2S0N3fdK2BTfgLlNA9KRji5pvLcdBhzGUGs5LxnrGI=:\n\"@signature-params\": (\"@method\" \"@target-uri\" \"content-type\" \"content-digest\");created=1767225600;expires=1767225660;keyid=\"z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG\";nonce=\"c0ffee00-0000-4000-8000-000000000001\";tag=\"openconditions-federation\"",
     "headers": {
-      "Signature-Input": "oc=(\"@method\" \"@target-uri\");created=1767225600;expires=1767225660;keyid=\"z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG\";nonce=\"c0ffee00-0000-4000-8000-000000000001\";tag=\"openconditions-federation\"",
-      "Signature": "oc=:P1GH0Q735zfXe81nSbKWIZP3DKzX28Bd8d3MC8Y18KxEb2tW3JCf+ZzQEPfDI2dxzY+CL1EO+Wb7t3g8yXz9AQ==:"
+      "content-type": "application/json",
+      "Content-Digest": "sha-256=:k2S0N3fdK2BTfgLlNA9KRji5pvLcdBhzGUGs5LxnrGI=:",
+      "Signature-Input": "oc=(\"@method\" \"@target-uri\" \"content-type\" \"content-digest\");created=1767225600;expires=1767225660;keyid=\"z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG\";nonce=\"c0ffee00-0000-4000-8000-000000000001\";tag=\"openconditions-federation\"",
+      "Signature": "oc=:DIe05MAZXH4vdTyN77oW2f19MThvzb1APCL/c81tQDpsNOD0MMKVEZDy453WSw/qldc/0GuSg2Owwb9dW1kLBQ==:"
     }
   },
   "response": {
     "status": 200,
     "nonce": "c0ffee00-0000-4000-8000-000000000002",
-    "body": "{\"type\":\"OrderedCollectionPage\",\"partOf\":\"https://publisher.example/peer/outbox\",\"highWaterMark\":\"0.0\",\"epoch\":\"3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93\",\"orderedItems\":[]}",
-    "signatureBase": "\"@status\": 200\n\"@method\";req: GET\n\"@target-uri\";req: https://publisher.example/peer/outbox?after=0.0&limit=100\n\"signature\";req: oc=:P1GH0Q735zfXe81nSbKWIZP3DKzX28Bd8d3MC8Y18KxEb2tW3JCf+ZzQEPfDI2dxzY+CL1EO+Wb7t3g8yXz9AQ==:\n\"content-type\": application/json\n\"content-digest\": sha-256=:Unf3/MSI/ga0n5zrpmXyX5R95lN6ocXOTICS8YaBW0c=:\n\"@signature-params\": (\"@status\" \"@method\";req \"@target-uri\";req \"signature\";req \"content-type\" \"content-digest\");created=1767225600;expires=1767225660;keyid=\"z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG\";nonce=\"c0ffee00-0000-4000-8000-000000000002\";tag=\"openconditions-federation\"",
+    "body": "{\"type\":\"ProductsPage\",\"protocol\":\"0.4\",\"origin\":\"publisher.example\",\"audience\":\"subscriber.example\",\"history\":{\"epoch\":\"3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93\",\"startedAt\":\"2026-01-01T00:00:00.000Z\"},\"products\":[]}",
+    "signatureBase": "\"@status\": 200\n\"@method\";req: POST\n\"@target-uri\";req: https://publisher.example/peer/products\n\"signature\";req: oc=:DIe05MAZXH4vdTyN77oW2f19MThvzb1APCL/c81tQDpsNOD0MMKVEZDy453WSw/qldc/0GuSg2Owwb9dW1kLBQ==:\n\"content-type\": application/json\n\"content-digest\": sha-256=:fNkN0LcL/i74k4u+q9e0q08k21nnEcEfrqE0jT5bYdY=:\n\"@signature-params\": (\"@status\" \"@method\";req \"@target-uri\";req \"signature\";req \"content-type\" \"content-digest\");created=1767225600;expires=1767225660;keyid=\"z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG\";nonce=\"c0ffee00-0000-4000-8000-000000000002\";tag=\"openconditions-federation\"",
     "headers": {
       "content-type": "application/json",
-      "Content-Digest": "sha-256=:Unf3/MSI/ga0n5zrpmXyX5R95lN6ocXOTICS8YaBW0c=:",
+      "Content-Digest": "sha-256=:fNkN0LcL/i74k4u+q9e0q08k21nnEcEfrqE0jT5bYdY=:",
       "Signature-Input": "oc=(\"@status\" \"@method\";req \"@target-uri\";req \"signature\";req \"content-type\" \"content-digest\");created=1767225600;expires=1767225660;keyid=\"z6Mkh4LmfP1ev9MNPGr7JbEbtD6BD4fsu1duEj83PMCs3xHG\";nonce=\"c0ffee00-0000-4000-8000-000000000002\";tag=\"openconditions-federation\"",
-      "Signature": "oc=:KUv1erk4HYxAe38Ev3G+MkUOa6TzTCp/R5M9u2yvOy4NeD41Z17lfRJSSkMYpnTrjB2Tzp+KlI1aqUacdmKzDg==:"
+      "Signature": "oc=:P4bxhaDYE3aBybf1JLSWBhM2lW/QmH7rQh0U3CUs2AoFDb+bTpdSEbf8fJlfwfJ+XCsz4sw3Chj+EgP/575sBg==:"
     }
   }
 }

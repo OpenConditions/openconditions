@@ -8,15 +8,15 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { readNwsAlerts } from "../formats/nws.js";
 import { fixture, nwsFeed, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
 const FETCHED = "2026-10-08T21:10:00Z";
-const nws = hazardsDomain.formats["nws"]!;
+const nws = hazardsReaders["nws"]!;
 const feed = nwsFeed();
 const parse = (payloads: FeedPayloads, at = FETCHED): ParseOutput =>
   nws.parse(feed, payloads, parseContext(at, 120));
@@ -51,6 +51,7 @@ const locationOf = (s: RecordDraft) =>
     geometry: { type: string; coordinates: number[][][] | number[][][][] } | null;
     geometryOrigin: string;
     extent: string;
+    fuzziness: string;
     admin?: { country: string; geocodes: { scheme: string; code: string }[] };
   };
 const kind = (s: RecordDraft) => [s["type"], s["subtype"]].filter(Boolean).join(".");
@@ -371,11 +372,13 @@ describe("the nws format: zone shapes", () => {
     expect(polygons[1]![0]![0]).toEqual(zoneRing("nws-zone-county-FLC079.json")[0]);
   });
 
-  test("with the county zone missing it holds the forecast zone only", () => {
+  test("with the county zone missing it holds the forecast zone only, as part of the area", () => {
     const { c } = watch();
+    expect(place(c, zones()).location.fuzziness).toBe("exact");
     const { location } = place(c, [fixture("nws-zone-forecast-FLZ019.json")]);
     expect(location.geometryOrigin).toBe("derived");
     expect(location.geometry!.type).toBe("Polygon");
+    expect(location.fuzziness).toBe("extent_unknown");
   });
 
   test("a zone that answered 404 contributes nothing and does not fail the poll", () => {
@@ -570,7 +573,7 @@ describe("the nws format: records and errors", () => {
     const problem = Buffer.from(
       JSON.stringify({ title: "Unexpected Problem", status: 500, detail: "try again" }),
     );
-    expect(() => parse({ alerts: [problem] })).toThrow(/no alert collection: Unexpected Problem/);
+    expect(() => parse({ alerts: [problem] })).toThrow(/Unexpected Problem.*no list at features/);
     expect(() => parse({ alerts: [Buffer.from("<html>busy</html>")] })).toThrow();
   });
 

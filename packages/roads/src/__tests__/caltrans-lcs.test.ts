@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { effectStateOnlyAt, situationEffects, type Validity } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { roadsDomain } from "../domain.js";
+import { roadsReaders } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const feed = roadFeed({
@@ -15,7 +15,7 @@ const row = () =>
   JSON.parse(readFileSync(new URL("./fixtures/caltrans-lcs/d04.json", import.meta.url), "utf8"))
     .data[0].lcs;
 function parse(rows: unknown[], fetchedAt = at) {
-  return roadsDomain.formats["caltrans-lcs"]!.parse(
+  return roadsReaders["caltrans-lcs"]!.parse(
     feed,
     { main: [Buffer.from(JSON.stringify({ data: rows.map((lcs) => ({ lcs })) }))] },
     { fetchedAt, cadenceSec: 300, reference: {} },
@@ -173,18 +173,56 @@ describe("Caltrans LCS", () => {
     });
     expect(parse([rows[2]], "2026-07-31T15:00:00Z").records).toMatchObject({ terminal: 1 });
   });
-  it("fails closed on ambiguous identities, wrong district, invalid flags or dates and stale data", () => {
+  it("leaves a row that cannot be read as it was, and reads the others", () => {
+    const good = { ...row(), index: "good" };
+    const id = (index: string) => `oc:situation:${feed.id}:${index}`;
+    const { index } = row();
+    type Row = ReturnType<typeof row>;
+    for (const [change, ids, settled = []] of [
+      [(x: Row) => (x.closure.code1022.isCode1022 = "maybe"), [index]],
+      [(x: Row) => (x.closure.closureTimestamp.closureEndEpoch = ""), [index]],
+      [(x: Row) => (x.closure.closureTimestamp.closureEndEpoch = "1700000000"), [index]],
+      [(x: Row) => (x.closure.code1097.isCode1097 = "true"), [index]],
+      [(x: Row) => (x.location = { form: x.location }), [index]],
+      [(x: Row) => (x.recordTimestamp = null), [index]],
+      [(x: Row) => (x.index = ""), []],
+      [(x: Row) => (x.index = "   "), []],
+      // Done is done, whatever else of it cannot be read.
+      [
+        (x: Row) =>
+          Object.assign(x, { location: null, closure: { code1098: { isCode1098: "true" } } }),
+        [],
+        [index],
+      ],
+    ] as [(x: Row) => unknown, string[], string[]?][]) {
+      const bad = row();
+      change(bad);
+      const out = parse([bad, good]);
+      expect(out.situations.map((s) => s["id"])).toEqual([id("good")]);
+      if (settled.length > 0) {
+        expect(out.unread).toBeUndefined();
+        expect(out.records).toMatchObject({ terminal: 1, accepted: 1 });
+        continue;
+      }
+      expect(out.unread).toMatchObject({
+        entries: 1,
+        ids: ids.map(id),
+        unnamed: 1 - ids.length,
+        // It lasts as long as the rows beside it.
+        expiresAt: "2026-07-31T12:15:00.000Z",
+      });
+      expect(out.situationsComplete).toBe(true);
+    }
+  });
+  it("fails closed on ambiguous identities, wrong district and stale data", () => {
     const r = row();
     expect(() =>
       parse([r, { ...row(), closure: { ...r.closure, facility: "Mainline" } }]),
     ).toThrow();
     for (const change of [
       (x: typeof r) => (x.location.begin.beginDistrict = "3"),
-      (x: typeof r) => (x.closure.code1022.isCode1022 = "maybe"),
-      (x: typeof r) => (x.closure.closureTimestamp.closureEndEpoch = ""),
-      (x: typeof r) => (x.index = ""),
-      (x: typeof r) => (x.index = "   "),
-      (x: typeof r) => (x.closure.code1097.isCode1097 = "true"),
+      // Nothing gives the time of the file.
+      (x: typeof r) => (x.recordTimestamp.recordEpoch = "soon"),
     ]) {
       const bad = row();
       change(bad);

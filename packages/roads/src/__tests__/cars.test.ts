@@ -29,7 +29,9 @@ describe("CARS events with values of the wrong shape", () => {
     const report = parseCarsSnapshot(JSON.stringify(doc), SRC, { fetchedAt: FETCHED });
     expect(report.inputCount).toBe(7);
     expect(report.records).toHaveLength(6);
-    expect(report.errors).toEqual([{ code: "malformed_record", id: null, sourcePath: "$[1]" }]);
+    expect(report.errors).toMatchObject([
+      { code: "malformed_record", id: expect.stringMatching(/:TEST-1002$/), sourcePath: "$[1]" },
+    ]);
   });
 
   it("reads a route designator only as text, and never as an inherited key", () => {

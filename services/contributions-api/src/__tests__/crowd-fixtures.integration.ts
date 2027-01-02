@@ -1,7 +1,7 @@
 /**
  * Shared fixtures for the crowd suites: situation claims, landing a signed
- * report straight through the landing seam, and seeding the feed and peer
- * situations crowd reports are matched against.
+ * report straight through the landing seam, and seeding the feed
+ * situations crowd reports are matched against and the peers' that never are.
  * Test-only: no runtime module imports this file.
  */
 import {
@@ -18,7 +18,13 @@ import {
   sealRecord,
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { writeRecord } from "@openconditions/storage";
+import {
+  CROWD_SOURCE_ID,
+  publishSources,
+  tombstoneRecords,
+  writeRecord,
+} from "@openconditions/storage";
+import { trustedClock } from "@openconditions/test-database";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type postgres from "postgres";
 import { recomputeEvidence } from "../evidence/recompute.js";
@@ -28,7 +34,7 @@ type Rec = Record<string, unknown>;
 
 export const registry = productionRegistry();
 export const INSTANCE = "maps.example.org";
-export const PEER = "peer.example.net";
+const PEER = "peer.example.net";
 const CROWD_ATTRIBUTION: Attribution = {
   provider: `OpenConditions contributors at ${INSTANCE}`,
   license: "ODbL-1.0",
@@ -164,54 +170,87 @@ export async function seedFeedSituation(
 }
 
 /**
- * A record a peer sealed and federated here: its provenance names the peer,
- * carries no reporter, and its origin chain records the receipt.
+ * Shows a situation a peer sent, where a pull lands it: under a current grant
+ * of the peer, chosen as the origin of a feed's source. Returns its id.
  */
-export function peerRecord(
+async function receiveFromPeer(
+  sql: postgres.Sql,
   draft: Rec,
-  revision = 1,
-  recordedAt = "2026-07-12T07:00:00Z",
-  instanceId = PEER,
-): Rec {
-  const sealed = sealRecord(registry, draft, { instanceId, revision, recordedAt });
+  now = "2026-07-12T08:00:00.000Z",
+): Promise<string> {
+  const sealed = sealRecord(registry, draft, { instanceId: PEER, revision: 1, recordedAt: now });
   if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
-  const record = sealed.value as Rec;
-  const { reporter: _reporter, ...provenance } = record["provenance"] as Rec;
-  return {
-    ...record,
-    provenance: {
-      ...provenance,
-      originChain: [{ instanceId, viaPeer: instanceId, receivedAt: recordedAt }],
-    },
-  };
+  const record = sealed.value as Rec & { id: string; location: { geometry: object } };
+  const provenance = record["provenance"] as { origin: string; sourceId: string };
+  const source = provenance.sourceId;
+  if (source !== CROWD_SOURCE_ID) {
+    await sql`
+      INSERT INTO conditions.source_authority
+        (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+      VALUES (${source}, ${source}, ${PEER}, ${PEER}, 1, ${now}, 'test') ON CONFLICT DO NOTHING`;
+  }
+  // The grant is of the test's own time.
+  await trustedClock(sql);
+  const geom = sql`ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(record.location.geometry)}), 4326)`;
+  await sql`
+    WITH grants AS (
+      INSERT INTO conditions.peer_grant
+        (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
+         authority_generation, state, base, base_version, base_at, polled_at, cadence_sec,
+         readings_until, offers_until, records_until, expires_at, shown_until)
+      VALUES (${PEER}, ${source}, '{}', ${record.id}, gen_random_uuid(), 1, gen_random_uuid(), '{}',
+              1, 'current', 'base', 1, ${now}, ${now}, 60, ${now}::timestamptz + interval '30 minutes',
+              ${now}::timestamptz + interval '1 hour', ${now}::timestamptz + interval '1 hour',
+              ${now}::timestamptz + interval '7 days', ${now}::timestamptz + interval '7 days')
+      RETURNING ref, epoch
+    ), records AS (
+      INSERT INTO conditions.peer_record
+        (class, origin, source_id, projection, record_id, epoch, version, digest, received_at,
+         kind, type, domain, record_origin, geom, reach, record)
+      SELECT 'situation', ${PEER}, ${source}, 'test', ${record.id}, epoch, 1, 'digest', ${now},
+             ${record["kind"] as string}, ${record["type"] as string},
+             ${record["domain"] as string}, ${provenance.origin}, ${geom}, ${geom},
+             ${sql.json(record as never)}
+        FROM grants
+      RETURNING ref
+    )
+    INSERT INTO conditions.peer_member (grant_ref, item, position, baseline, body_version, shared_version, class)
+    SELECT grants.ref, records.ref, 1, 1, 1, 1, 'situation' FROM grants, records`;
+  const shown = await sql`
+    SELECT 1 FROM conditions.peer_situations(${now}::timestamptz) WHERE id = ${record.id}`;
+  if (shown.length !== 1) throw new Error(`${record.id} is not shown`);
+  return record.id;
 }
 
-/** A peer's crowd report of an obstruction, as it arrives here. */
-export function peerCrowdReport(local: string, over: Rec = {}): Rec {
-  return peerRecord({
-    ...feedSituationDraft(local, {
-      id: `oc:situation:${PEER}:${local}`,
-      certainty: "observed",
-      severity: { label: "unknown" },
-      validity: { status: "active", start: "2026-07-12T07:59:00.000Z" },
-      location: {
-        geometry: { type: "Point", coordinates: [8.4, 49] },
-        extent: "point",
-        geometryOrigin: "crowd_device",
-        fuzziness: "exact",
+/** A crowd report of an obstruction that names no reporter, as `instance` publishes it. */
+function keylessCrowdDraft(
+  instance: string,
+  local: string,
+  coordinates: [number, number] = [8.4, 49],
+): Rec {
+  return feedSituationDraft(local, {
+    id: `oc:situation:${instance}:${local}`,
+    severity: { label: "unknown" },
+    validity: { status: "active", start: "2026-07-12T07:59:00.000Z" },
+    location: {
+      geometry: { type: "Point", coordinates },
+      extent: "point",
+      geometryOrigin: "crowd_device",
+      fuzziness: "exact",
+    },
+    provenance: {
+      origin: "crowd",
+      sourceId: CROWD_SOURCE_ID,
+      sourceFormat: "crowd",
+      accessMode: "bulk",
+      recordId: local,
+      attribution: {
+        provider: `OpenConditions contributors at ${instance}`,
+        license: "ODbL-1.0",
       },
-      provenance: {
-        origin: "crowd",
-        sourceId: "crowd",
-        sourceFormat: "crowd",
-        accessMode: "bulk",
-        recordId: local,
-        attribution: { provider: `OpenConditions contributors at ${PEER}`, license: "ODbL-1.0" },
-        privacy: { class: "crowd_pseudonym" },
-      },
-      freshness: { fetchedAt: "2026-07-12T08:00:00.000Z", expiresAt: "2026-07-12T12:00:00.000Z" },
-    }),
-    ...over,
+      privacy: { class: "crowd_pseudonym" },
+    },
+    freshness: { fetchedAt: "2026-07-12T08:00:00.000Z", expiresAt: "2026-07-12T12:00:00.000Z" },
   });
 }
 
@@ -240,40 +279,44 @@ export async function enrolledKey(sql: postgres.Sql, now: string): Promise<Repor
   return key;
 }
 
-/**
- * Stores a peer's crowd report at a point as the federation inbox lands it:
- * the record, a keyless `report` evidence row from the peer, and its evidence.
- */
-export async function seedPeerCrowdReport(
+/** Shows a peer's crowd report of an obstruction at a point. */
+export const seedPeerCrowdReport = (
   sql: postgres.Sql,
   local: string,
-  coordinates: [number, number] = [8.4, 49],
+  coordinates?: [number, number],
+  now?: string,
+) => receiveFromPeer(sql, keylessCrowdDraft(PEER, local, coordinates), now);
+
+/** Stores a report of this instance's whose reporter deleted their key: its evidence names nobody. */
+export async function seedKeylessReport(
+  sql: postgres.Sql,
+  local: string,
+  coordinates?: [number, number],
   now = "2026-07-12T08:00:00.000Z",
 ): Promise<string> {
-  const record = peerCrowdReport(local, {
-    location: {
-      geometry: { type: "Point", coordinates },
-      extent: "point",
-      geometryOrigin: "crowd_device",
-      fuzziness: "exact",
-    },
-  });
-  const written = await writeRecord(
-    sql,
-    { stored: record },
-    { registry, instanceId: INSTANCE, now },
-  );
+  const draft = keylessCrowdDraft(INSTANCE, local, coordinates);
+  const written = await writeRecord(sql, { draft }, { registry, instanceId: INSTANCE, now });
   if (written.status === "rejected") throw new Error(JSON.stringify(written.issues));
-  const id = record["id"] as string;
-  const reportedAt = (record["validity"] as { start: string }).start;
+  const id = draft["id"] as string;
   await sql`
     INSERT INTO conditions.report_evidence
       (record_class, record_id, evidence_kind, actor_key_id, source_id, occurred_at, details)
-    VALUES ('situation', ${id}, 'report', NULL, ${PEER}, ${now},
-            ${sql.json({ via: "federation", peer: PEER, reportedAt })})`;
-  await recomputeEvidence(sql, registry, id, now);
+    VALUES ('situation', ${id}, 'report', NULL, ${CROWD_SOURCE_ID}, ${now}, '{}')`;
+  await recompute(sql, id, now);
   return id;
 }
+
+/** Recomputes a report's evidence in a publication of its own. */
+export const recompute = (sql: postgres.Sql, id: string, now: string) =>
+  publishSources(sql, [CROWD_SOURCE_ID], (publication) =>
+    recomputeEvidence(publication, registry, id, now),
+  );
+
+/** Ends a crowd report for `reason` in a publication of its own. */
+export const endReport = (sql: postgres.Sql, id: string, reason: string, now: string) =>
+  publishSources(sql, [CROWD_SOURCE_ID], (publication) =>
+    tombstoneRecords(publication, CROWD_SOURCE_ID, "situation", [id], reason, { registry, now }),
+  );
 
 /** A local crowd report of an obstruction at the base point, by a fresh reporter. */
 export async function seedCrowdReport(
@@ -285,22 +328,9 @@ export async function seedCrowdReport(
   return { id: landed.record.id, reporter };
 }
 
-/** A feed situation a peer federated here (it carries an origin-chain hop). */
-export async function seedFederatedFeed(
-  sql: postgres.Sql,
-  local: string,
-  location: Rec,
-  now: string,
-): Promise<string> {
-  const record = peerRecord(feedSituationDraft(local, { location }));
-  const written = await writeRecord(
-    sql,
-    { stored: record },
-    { registry, instanceId: INSTANCE, now },
-  );
-  if (written.status === "rejected") throw new Error(JSON.stringify(written.issues));
-  return record["id"] as string;
-}
+/** Shows a feed situation read from a peer. */
+export const seedFederatedFeed = (sql: postgres.Sql, local: string, location: Rec, now: string) =>
+  receiveFromPeer(sql, feedSituationDraft(local, { location }), now);
 
 export async function readPosterior(sql: postgres.Sql, keyId: string) {
   const [row] = await sql<{ alpha: number; beta: number }[]>`
@@ -308,14 +338,6 @@ export async function readPosterior(sql: postgres.Sql, keyId: string) {
     FROM conditions.reporter WHERE key_id = ${keyId}`;
   if (!row) throw new Error(`no reporter ${keyId}`);
   return row;
-}
-
-/** A stable snapshot of every reporter's trainable columns, to assert nobody was trained. */
-export async function reporterSnapshot(sql: postgres.Sql): Promise<string> {
-  const rows = await sql<{ key_id: string; a: number; b: number; c: number }[]>`
-    SELECT key_id, reputation_alpha AS a, reputation_beta AS b, corroborated_count AS c
-    FROM conditions.reporter ORDER BY key_id`;
-  return JSON.stringify(rows);
 }
 
 export async function externalEvidenceCount(sql: postgres.Sql, id: string): Promise<number> {

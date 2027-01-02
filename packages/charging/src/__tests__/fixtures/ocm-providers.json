@@ -1,0 +1,537 @@
+[
+  {
+    "ID": 1,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0)"
+  },
+  {
+    "ID": 2,
+    "IsOpenDataLicensed": true,
+    "License": "This data is provided by the National Renewable Energy Laboratory (\"NREL\"), which is operated by the Alliance for Sustainable Energy, LLC (\"Alliance\"), for the U.S. Department of Energy (\"DOE\"), and may be used for any purpose whatsoever."
+  },
+  {
+    "ID": 7,
+    "IsOpenDataLicensed": true,
+    "License": "Public Data redistributed by agreement"
+  },
+  {
+    "ID": 15,
+    "IsOpenDataLicensed": false,
+    "License": null
+  },
+  {
+    "ID": 18,
+    "IsOpenDataLicensed": true,
+    "License": "Contains public sector information licensed under the Open Government Licence v2.0."
+  },
+  {
+    "ID": 19,
+    "IsOpenDataLicensed": true,
+    "License": "NOBIL by Enova is licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) License."
+  },
+  {
+    "ID": 22,
+    "IsOpenDataLicensed": false,
+    "License": null
+  },
+  {
+    "ID": 23,
+    "IsOpenDataLicensed": false,
+    "License": null
+  },
+  {
+    "ID": 24,
+    "IsOpenDataLicensed": true,
+    "License": "http://creativecommons.org/licenses/by/3.0"
+  },
+  {
+    "ID": 25,
+    "IsOpenDataLicensed": true,
+    "License": "General public data"
+  },
+  {
+    "ID": 26,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under Attribution-NonCommercial-ShareAlike 3.0 : http://creativecommons.org/licenses/by-nc-sa/3.0/"
+  },
+  {
+    "ID": 27,
+    "IsOpenDataLicensed": false,
+    "License": null
+  },
+  {
+    "ID": 28,
+    "IsOpenDataLicensed": true,
+    "License": "Open License: https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf"
+  },
+  {
+    "ID": 29,
+    "IsOpenDataLicensed": true,
+    "License": "Provided by Bundesnetzagentur.de under the CC-BY 4.0 license"
+  },
+  {
+    "ID": 30,
+    "IsOpenDataLicensed": true,
+    "License": "CC-BY"
+  },
+  {
+    "ID": 31,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 32,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0)"
+  },
+  {
+    "ID": 33,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 34,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0  by data sharing agreement"
+  },
+  {
+    "ID": 35,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 36,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0  by data sharing agreement"
+  },
+  {
+    "ID": 37,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0  by data sharing agreement"
+  },
+  {
+    "ID": 38,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 39,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 40,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 41,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 42,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 43,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 45,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 46,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 47,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 48,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 53,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 54,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 55,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 57,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 61,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 62,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 66,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 67,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 68,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 69,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 72,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 74,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 96,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 97,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 98,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 100,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 103,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 105,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 108,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 110,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 111,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 113,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 114,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 115,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 116,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 117,
+    "IsOpenDataLicensed": false,
+    "License": "CC0"
+  },
+  {
+    "ID": 118,
+    "IsOpenDataLicensed": false,
+    "License": "CC0"
+  },
+  {
+    "ID": 119,
+    "IsOpenDataLicensed": false,
+    "License": "CC0"
+  },
+  {
+    "ID": 120,
+    "IsOpenDataLicensed": false,
+    "License": "CC0"
+  },
+  {
+    "ID": 121,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 122,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 123,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 124,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 125,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 126,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 127,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 128,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 129,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 130,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 131,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 132,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 133,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 134,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 135,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 136,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 137,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 138,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 139,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 140,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 141,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 142,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 143,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 144,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 145,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 146,
+    "IsOpenDataLicensed": false,
+    "License": "CC-0"
+  },
+  {
+    "ID": 147,
+    "IsOpenDataLicensed": false,
+    "License": "CC-BY"
+  },
+  {
+    "ID": 148,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 149,
+    "IsOpenDataLicensed": false,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 150,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 151,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 152,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 153,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 154,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 155,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 156,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 157,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 158,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 159,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 160,
+    "IsOpenDataLicensed": true,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 162,
+    "IsOpenDataLicensed": false,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 163,
+    "IsOpenDataLicensed": false,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 164,
+    "IsOpenDataLicensed": false,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 165,
+    "IsOpenDataLicensed": false,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 166,
+    "IsOpenDataLicensed": false,
+    "License": "Licensed under CC0 by data sharing agreement"
+  },
+  {
+    "ID": 167,
+    "IsOpenDataLicensed": false,
+    "License": "Licensed under CC0 by data sharing agreement"
+  }
+]

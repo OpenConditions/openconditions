@@ -3,6 +3,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { relinkFeatures } from "../canonical-view.js";
+import { publishSources } from "../publication.js";
 import { nodesOf, type PlanNode } from "./explain-plan.js";
 
 /**
@@ -27,10 +28,11 @@ beforeAll(async () => {
     ["parking_site", "parking", PARKING],
   ] as const) {
     await db.sql`
-      INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+      INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, lifecycle, geom)
-      SELECT 'oc:feature:reg:' || ${kind}::text || ':' || n,
+      SELECT 1, 1, 1, 'oc:feature:reg:' || ${kind}::text || ':' || n,
              jsonb_build_object('id', 'oc:feature:reg:' || ${kind}::text || ':' || n, 'kind', ${kind}::text,
                'provenance', jsonb_build_object('sourceId', 'reg', 'sourceFormat', 'ocpi'),
                'externalIds', jsonb_build_array(jsonb_build_object('scheme', 'ocm', 'id', ${kind}::text || n))),
@@ -125,8 +127,8 @@ describe("the pair search of a register's poll", () => {
       (_, i) => `oc:feature:reg:charging_site:${i + 1}`,
     );
     statements.length = 0;
-    await traced.begin((tx) =>
-      relinkFeatures(tx, productionRegistry(), {
+    await publishSources(traced, ["reg"], (publication) =>
+      relinkFeatures(publication, productionRegistry(), {
         featureIds: polled,
         instanceId: "local",
         now: new Date().toISOString(),

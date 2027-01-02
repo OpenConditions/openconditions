@@ -1,13 +1,15 @@
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import {
-  __resetSkips,
   type CatalogFeed,
-  drainSkipped,
   type FeedDefinition,
-  type FeedFormat,
+  NO_CREDENTIALS,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import { beforeEach, describe, expect, it } from "vitest";
-import { INGEST_DOMAINS } from "../domains.js";
+import { afterAll, describe, expect, it } from "vitest";
+import { decode } from "../importers/decode.js";
+import { SLOTS } from "../importers/registry.js";
+import { endpointUrls, plainPayloads } from "../pipeline/facts.js";
+import { compileTable, testImporters } from "./helpers/importers.js";
 import * as border from "./skip-reasons/border.js";
 import * as cameras from "./skip-reasons/cameras.js";
 import * as charging from "./skip-reasons/charging.js";
@@ -62,19 +64,13 @@ function merged<T>(parts: readonly Readonly<Record<string, T>>[]): Record<string
 const SAMPLES: SkipSamples = merged([...GROUPS.map((g) => g.SAMPLES), others.SAMPLES]);
 const EXEMPT: SkipExemptions = merged(GROUPS.map((g) => g.EXEMPT));
 
-/** Every format of the registry, keyed `<domain>/<format>`. */
-const FORMATS = new Map<string, FeedFormat>(
-  INGEST_DOMAINS.flatMap((domain) =>
-    Object.values(domain.formats).map(
-      (format) => [`${domain.id}/${format.id}`, format as FeedFormat] as const,
-    ),
-  ),
-);
+const importers = testImporters();
+afterAll(() => importers.close());
 
 const FETCHED_AT = "2026-07-31T12:00:00Z";
 
 /** A feed of the format as the loader resolves one, with the sample's own fields. */
-function feedOf(key: string, format: FeedFormat, sample: SkipSample): CatalogFeed {
+function feedOf(key: string, format: SlotDescriptor, sample: SkipSample): CatalogFeed {
   const [domain] = key.split("/") as [string];
   const definition = {
     operator: "skipgate",
@@ -84,7 +80,7 @@ function feedOf(key: string, format: FeedFormat, sample: SkipSample): CatalogFee
     format: format.id,
     tier: "authoritative",
     endpoints: Object.fromEntries(
-      Object.keys(format.endpoints).map((role) => [
+      Object.keys(format.roles).map((role) => [
         role,
         { url: `https://example.test/${role}`, cadenceSec: 300 },
       ]),
@@ -104,42 +100,64 @@ function feedOf(key: string, format: FeedFormat, sample: SkipSample): CatalogFee
   return { ...feed, ...sample.feed, id: `skipgate-${key.replace("/", "-")}` } as CatalogFeed;
 }
 
-function parseSample(key: string, sample: SkipSample) {
-  const format = FORMATS.get(key)!;
-  const feed = feedOf(key, format, sample);
+/** Every place on earth, for a format read by cell. */
+const EVERYWHERE = { id: "1/0/0", west: -180, south: -90, east: 180, north: 90 };
+
+/** The sample decoded by its format's installed reader, as a poll or a cell read decodes it. */
+async function parseSample(key: string, sample: SkipSample) {
+  const slot = SLOTS.get(key)!;
+  const feed = feedOf(key, slot, sample);
   const payloads = Object.fromEntries(
     Object.entries(sample.payloads).map(([role, bodies]) => [
       role,
       (typeof bodies === "string" ? [bodies] : bodies).map((b) => Buffer.from(b)),
     ]),
   );
-  const output = format.parse(feed, payloads, {
-    fetchedAt: FETCHED_AT,
-    cadenceSec: 300,
-    reference: sample.reference ?? {},
+  const { digest } = await importers.artifact(`${feed.domain}/${slot.family}`);
+  const [document] = payloads["main"] ?? [];
+  const mode = (["full", "cell", "stream"] as const).find((m) => slot.modes.includes(m));
+  if (mode === undefined) throw new Error(`${key} has no decode of a sample`);
+  const { output, skipped } = await decode(importers, {
+    feed,
+    mode,
+    facts: {
+      fetchedAt: FETCHED_AT,
+      cadenceSec: 300,
+      cell: EVERYWHERE,
+      endpointUrls: endpointUrls(feed, NO_CREDENTIALS),
+      payloadEvidence: {},
+    },
+    ...(mode === "stream" && document !== undefined
+      ? { document: { body: document, gzip: false, url: "https://example.test/main" } }
+      : { payloads: plainPayloads(payloads) }),
+    reference: Object.fromEntries(
+      Object.entries(sample.reference ?? {}).map(([role, table]) => [
+        role,
+        { decoder: slot.roles[role]!.decoders![0]!, table: compileTable(table, digest) },
+      ]),
+    ),
   });
-  return { output, skipped: drainSkipped(feed.id) };
+  return { output, skipped };
 }
 
-describe("every format reports its skips by reason", () => {
-  beforeEach(() => __resetSkips());
-
+// The first sample of a family builds and starts its reader.
+describe("every format reports its skips by reason", { timeout: 60_000 }, () => {
   it("every format has a sample or an exemption", () => {
-    const missing = [...FORMATS.keys()].filter((key) => !(key in SAMPLES) && !(key in EXEMPT));
+    const missing = [...SLOTS.keys()].filter((key) => !(key in SAMPLES) && !(key in EXEMPT));
     expect(missing, `add a sample or a written exemption for: ${missing.join(", ")}`).toEqual([]);
   });
 
   it("names only formats the registry holds, each in one list", () => {
     const listed = [...Object.keys(SAMPLES), ...Object.keys(EXEMPT)];
-    expect(listed.filter((key) => !FORMATS.has(key))).toEqual([]);
+    expect(listed.filter((key) => !SLOTS.has(key))).toEqual([]);
     expect(listed.filter((key, i) => listed.indexOf(key) !== i)).toEqual([]);
   });
 
-  it.each(Object.keys(SAMPLES).filter((key) => FORMATS.has(key)))(
+  it.each(Object.keys(SAMPLES).filter((key) => SLOTS.has(key)))(
     "%s reports exactly its sample's skip",
-    (key) => {
+    async (key) => {
       const sample = SAMPLES[key]!;
-      const { output, skipped } = parseSample(key, sample);
+      const { output, skipped } = await parseSample(key, sample);
       expect(skipped, `${key} should report one ${sample.reason} skip`).toEqual({
         [sample.reason]: 1,
       });

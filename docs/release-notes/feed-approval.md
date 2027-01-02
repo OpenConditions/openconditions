@@ -1,11 +1,11 @@
 # Approve feeds before the server contacts a publisher
 
-An empty `OPENCONDITIONS_INGEST_FEEDS` now selects no feed. It used to select every bulk feed that needed no key. On-demand feeds and the nightly Fintraffic requests follow the same selection. The nightly Overpass speed limit lookup is off unless `OPENCONDITIONS_OSM_MAXSPEED_FALLBACK=true`.
+A new instance selects no feed and contacts no publisher. It used to poll every bulk feed that needed no key. On-demand feeds and the nightly Fintraffic requests follow the same selection. The nightly Overpass speed limit lookup is off unless `OPENCONDITIONS_OSM_MAXSPEED_FALLBACK=true`.
 
-- Each entry names one feed and the review of its terms and requests. [`feed-review`](../feeds.md#approve-feeds) shows them and prints the value. Plain IDs only ask for a review and patterns are refused.
-- `OPENCONDITIONS_INGEST_WORKER_FEEDS` replaces `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE`, and `OPENCONDITIONS_HEAVY_FEEDS` in Compose. Set it to the same list on both ingest processes, together with the same approved feeds. In the OpenMapX extension it is `ingestWorkerFeeds`.
+- The instance keeps its feeds, their settings and the installed importers in its database. The [`instance` command](../feeds.md#approve-feeds) previews a change and applies exactly what it showed, without a restart.
+- `OPENCONDITIONS_INGEST_FEEDS`, `OPENCONDITIONS_INGEST_FEEDS_EXCLUDE`, `OPENCONDITIONS_HEAVY_FEEDS`, `OPENCONDITIONS_FEEDS_DIR`, `OPENCONDITIONS_FEEDS_REMOTE_URL` and `OPENCONDITIONS_FEEDS_REMOTE_ENABLED` have no effect. Remove them. [Assign feeds to the second process](../ingest.md#assign-the-feeds) and [define feeds of your own](../configuration.md#catalogue-overrides) with the same command. The OpenMapX extension has no setting for feeds.
+- Every image carries an [importer release](../importer-releases.md) with its catalogue and installs it. Newer releases can be installed without a new image once the project publishes them.
 - `ca-eccc-alerts` is disabled. Ingest refuses to search Canadian Datamart directory listings under any feed ID. There is no live Canadian alerts source for now.
-- A fresh database stores feed approvals in `conditions.source_approval`.
-- The kernel schema is 2.0. `provenance.sourceFormat` accepts any well-formed label, so an instance can hold records whose parser it lacks. Federation refuses peers on kernel 1. Upgrade both sides. The protocol stays at 0.3.
+- The kernel schema is 2.0. `provenance.sourceFormat` accepts any well-formed label, so an instance can hold records whose parser it lacks. Federation refuses peers on kernel 1. Upgrade both sides.
 
-OpenMapX’s install check uses the workflow’s `instanceId`. When running the acceptance program by hand, pass `--settings --instance-id <id>` to get the approvals for that instance.
+OpenMapX’s install check has to apply the feeds the acceptance program needs. Pass `--configuration --instance-id <id>` to the program and apply the file it prints with `instance preview --file` and `instance apply` in the ingest container.

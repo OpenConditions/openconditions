@@ -73,36 +73,22 @@ describe("history raw references", () => {
   });
 });
 
-function legacyReading() {
-  return structuredClone({
-    ...compact,
-    id: record.id,
-    canonicalId: record.canonicalId,
-    revision,
-    aggregation,
-    temporality,
-  });
-}
-
 describe("latest observation codec", () => {
   it("expands a compact reading to the original complete record", () => {
     expect(recordOf({ ...shared, revision, aggregation, temporality }, compact)).toEqual(record);
-  });
-
-  it("continues reading the original full identity and per-reading metadata", () => {
-    expect(recordOf(shared, legacyReading())).toEqual(record);
   });
 
   it("round trips every field while reducing repeated reading metadata", () => {
     const reading = readingOf(record);
     expect(recordOf(templateOf(record), reading)).toEqual(record);
     expect(Buffer.byteLength(JSON.stringify(reading))).toBeLessThan(
-      Buffer.byteLength(JSON.stringify(legacyReading())) * 0.8,
+      Buffer.byteLength(JSON.stringify(record)) * 0.8,
     );
   });
 
-  it("retains a nonstandard stored identity losslessly", () => {
+  it("stores no record under an id other than its sealed one", () => {
     const custom = { ...record, id: "oc:observation:publisher.test:custom:record" };
-    expect(recordOf(templateOf(custom), readingOf(custom))).toEqual(custom);
+    expect(() => readingOf(custom)).toThrow("is not the id of a sealed observation");
+    expect(() => readingOf({ ...record, canonicalId: "0".repeat(64) })).toThrow("not the id");
   });
 });

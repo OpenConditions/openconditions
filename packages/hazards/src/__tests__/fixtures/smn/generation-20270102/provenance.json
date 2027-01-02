@@ -1,0 +1,41 @@
+{
+  "license": "LicenseRef-CC-BY-2.5-AR",
+  "attribution": "Fuente: Servicio Meteorológico Nacional (SMN), República Argentina",
+  "captures": [
+    {
+      "file": "ar.xml",
+      "url": "https://ssl.smn.gob.ar/CAP/AR.php",
+      "retrievedAt": "2027-01-02T02:01:24Z",
+      "reduction": "Index items only: the 9 beside CAP/xml_generados and the first 3 of the 91 in it. Nothing else was changed.",
+      "originalSha256": "c78376dcdfb795b2115f3f5dad3fd703fd3baea12a38bae4acac9498de051694",
+      "originalItems": 100
+    },
+    {
+      "file": "short-term.xml",
+      "url": "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2027_01_02_0127_cap_es.xml",
+      "sha256": "10bdd621e8094f5f846dcf69a239ec6cea3d890dc74b9feb9e633b3a9ca0beda",
+      "headers": {
+        "Date": "Sat, 02 Jan 2027 02:01:30 GMT",
+        "Last-Modified": "Sat, 02 Jan 2027 01:28:30 GMT"
+      }
+    },
+    {
+      "file": "heat.xml",
+      "url": "https://ssl.smn.gob.ar/feeds/CAP/oladecalor/87637_cap_es.xml",
+      "sha256": "df190915c051b9672a63e11591ce6a19af9477ef63724fdd2e44b0c8e0645983",
+      "headers": {
+        "Date": "Sat, 02 Jan 2027 02:02:16 GMT",
+        "Last-Modified": "Fri, 01 Jan 2027 21:38:12 GMT"
+      }
+    },
+    {
+      "file": "heat-without-area.xml",
+      "url": "https://ssl.smn.gob.ar/feeds/CAP/oladecalor/87679_cap_es.xml",
+      "sha256": "5980aea11b7d48239840febc303d5e345e8745b01be362be14b5bfc02b3c4566",
+      "headers": {
+        "Date": "Sat, 02 Jan 2027 02:02:16 GMT",
+        "Last-Modified": "Fri, 01 Jan 2027 21:38:12 GMT"
+      }
+    }
+  ]
+}

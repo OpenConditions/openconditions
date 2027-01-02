@@ -40,6 +40,8 @@ GATES = [
     *[f"test ({part}/3)" for part in (1, 2, 3)],
     "python lint / test (openlr-resolver)",
     "interop (libtraff, python-tuf)",
+    *[f"native importers ({cpu})" for cpu in ("x64", "arm64")],
+    "native importers are reproducible",
     "production dependency audit",
     *[f"image ({role})" for role in Q.IMAGES],
     "container image qualification",

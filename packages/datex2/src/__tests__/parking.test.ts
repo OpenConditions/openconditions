@@ -16,9 +16,9 @@ describe("parseDatexParkingTable", () => {
   }
 
   test.for([" true ", "1"])(
-    "a contact's details are published where the agreement is %j",
+    "a contact's telephone and web page are published where the agreement is %j",
     (agreement) => {
-      const full = { phone: "+31 1", email: "a@example.org", url: "https://example.org" };
+      const full = { phone: "+31 1", url: "https://example.org" };
       expect(contacts(agreement)).toEqual({
         operator: { name: "Parking BV", ...full },
         owner: { name: "J. Jansen", ...full },
@@ -93,8 +93,8 @@ describe("parseDatexParkingTable", () => {
       "equipmentType:toilet",
       "equipmentType:shower",
     ]);
-    // NDW agrees to publish an operator's e-mail, which comes without its name.
-    expect(records[1]!.operatorContact).toEqual({ email: "hverberne@nobis.nl" });
+    // The one detail of an operator's contact is a person's e-mail address.
+    expect(records[1]!.operatorContact).toBeUndefined();
     expect(records[1]!.tariffs).toEqual([]);
     expect(records[1]!.freeOfCharge).toBeUndefined();
   });
@@ -221,8 +221,10 @@ describe("parseDatexParkingTable", () => {
     ]);
   });
 
-  test("a status publication has no table records", () => {
-    expect(parseDatexParkingTable(parseXmlDocument(fixture("ndw-truck-status.xml")))).toEqual([]);
+  test("a status publication is no table without records", () => {
+    expect(() => parseDatexParkingTable(parseXmlDocument(fixture("ndw-truck-status.xml")))).toThrow(
+      "no ParkingTablePublication",
+    );
   });
 });
 

@@ -1,10 +1,6 @@
 import path from "node:path";
-import {
-  type CatalogParent,
-  type CatalogResolver,
-  type ChildFeed,
-  registryUrl,
-} from "@openconditions/ingest-framework";
+import { type ChildFeed, registryResolver } from "@openconditions/ingest-framework";
+import { AUTOBAHN_INDEX, type AutobahnRoad } from "../auxiliary.js";
 import { roadChildren } from "./child-schema.js";
 import autobahnSnapshot from "./snapshots/autobahn-index.json" with { type: "json" };
 
@@ -23,10 +19,6 @@ const AUTOBAHN_SERVICES = [
   { name: "roadworks", cadenceSec: 900 },
 ] as const;
 
-interface AutobahnIndex {
-  roads?: unknown;
-}
-
 function slug(s: string): string {
   return s
     .toLowerCase()
@@ -35,56 +27,38 @@ function slug(s: string): string {
 }
 
 /**
- * Pulls the Autobahn road index the parent names and emits one child per
- * (road × service), named `<road>-<service>` (e.g. `a1-warning`), each road's
- * services under the index URL. Road names are trimmed (the upstream list
- * contains stray whitespace, e.g. `"A60 "`) and deduped before enumeration.
+ * One child per (road × service), named `<road>-<service>` (e.g.
+ * `a1-warning`), each road's services under the index the parent names.
  * Children state no licence of their own, so each inherits the parent's
- * licence and its reviewed terms.
+ * licence and its reviewed terms, and with them its approval: that covers the
+ * parent's own API alone, so a road that would lead out of it is refused.
  */
-async function resolve(parent: CatalogParent, fetchFn: typeof fetch): Promise<ChildFeed[]> {
-  const index = registryUrl(parent, RESOLVER_ID);
-  const res = await fetchFn(index);
+function children(index: string, roads: readonly AutobahnRoad[]): ChildFeed[] {
   // Each road sits under the index path, written with or without its trailing slash.
   const base = new URL(index);
   if (!base.pathname.endsWith("/")) base.pathname += "/";
-  if (!res.ok) {
-    void res.body?.cancel().catch(() => {});
-    throw new Error(`HTTP ${res.status} fetching the Autobahn road index`);
-  }
-
-  const data = (await res.json()) as AutobahnIndex;
-  const rawRoads = Array.isArray(data.roads) ? data.roads : [];
-
-  const roads = new Set<string>();
-  for (const raw of rawRoads) {
-    if (typeof raw !== "string") continue;
-    const road = raw.trim();
-    if (road) roads.add(road);
-  }
-
-  const children: ChildFeed[] = [];
-  for (const road of roads) {
-    for (const service of AUTOBAHN_SERVICES) {
-      children.push({
+  const found = roads.flatMap(({ road }) =>
+    AUTOBAHN_SERVICES.map((service): ChildFeed => {
+      const path = `${encodeURIComponent(road)}/services/${service.name}`;
+      const url = new URL(path, base);
+      if (url.origin !== base.origin || url.pathname !== `${base.pathname}${path}`) {
+        throw new Error(`${RESOLVER_ID}: ${JSON.stringify(road)} is no road under ${index}`);
+      }
+      return {
         qualifier: `${slug(road)}-${service.name}`,
         name: `Autobahn ${road} — ${service.name}`,
-        endpoints: {
-          main: {
-            url: new URL(`${encodeURIComponent(road)}/services/${service.name}`, base).href,
-            cadenceSec: service.cadenceSec,
-          },
-        },
+        endpoints: { main: { url: url.href, cadenceSec: service.cadenceSec } },
         selectionState: "approved",
-      });
-    }
-  }
-  return roadChildren(children);
+      };
+    }),
+  );
+  return roadChildren(found);
 }
 
-export const autobahnIndexResolver: CatalogResolver = {
+export const autobahnIndexResolver = registryResolver({
   id: RESOLVER_ID,
   snapshotPath: path.resolve(import.meta.dirname, "snapshots/autobahn-index.json"),
   snapshot: roadChildren(autobahnSnapshot),
-  resolve,
-};
+  operation: AUTOBAHN_INDEX,
+  children,
+});

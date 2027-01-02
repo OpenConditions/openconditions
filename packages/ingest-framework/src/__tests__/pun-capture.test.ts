@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { setTimeout as realDelay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { createFetchState } from "../fetch.js";
-import { acquirePun, PUN_BUDGET, punManifest } from "../pun.js";
+import { acquirePun, PUN_BUDGET, PUN_ROOT } from "../pun.js";
+import { readIndex } from "./helpers/generation.js";
 
 // Local-byte replay only. Persistent coordination is separately tested with real filesystem clients.
 vi.mock("../pun-coordination.js", () => ({
@@ -39,23 +40,28 @@ it.skipIf(!directory)(
     );
     const cache = join(root, "capture");
     const first = readFileSync(join(cache, "manifest-before.json"));
-    const manifest = punManifest(first);
+    const manifest = JSON.parse(first.toString()).sources.pun as { files: { key: string }[] };
     const state = createFetchState();
     let calls = 0;
     let manifests = 0;
     vi.useFakeTimers();
     try {
-      const pending = acquirePun(async (input) => {
-        calls++;
-        const path = new URL(String(input)).pathname.replace("/data/", "");
-        return new Response(
-          path === "manifest.json"
-            ? readFileSync(
-                join(cache, manifests++ === 0 ? "manifest-before.json" : "manifest-after.json"),
-              )
-            : readFileSync(join(cache, path.replace("/", "_"))),
-        );
-      }, state);
+      const pending = acquirePun(
+        async (input) => {
+          calls++;
+          const path = new URL(String(input)).pathname.replace("/data/", "");
+          return new Response(
+            path === "manifest.json"
+              ? readFileSync(
+                  join(cache, manifests++ === 0 ? "manifest-before.json" : "manifest-after.json"),
+                )
+              : readFileSync(join(cache, path.replace("/", "_"))),
+          );
+        },
+        `${PUN_ROOT}manifest.json`,
+        readIndex,
+        state,
+      );
       const result = await replay(pending);
       expect(result.status).toBe("fetched");
       expect(calls).toBe(manifest.files.length + 2);
@@ -83,11 +89,16 @@ it.skipIf(!directory)(
         result.accept();
         expect(state.conditional.size).toBe(manifest.files.length);
         let cachedCalls = 0;
-        const cached = acquirePun(async (input) => {
-          expect(String(input)).toContain("manifest.json");
-          cachedCalls++;
-          return new Response(first);
-        }, state);
+        const cached = acquirePun(
+          async (input) => {
+            expect(String(input)).toContain("manifest.json");
+            cachedCalls++;
+            return new Response(first);
+          },
+          `${PUN_ROOT}manifest.json`,
+          readIndex,
+          state,
+        );
         expect((await replay(cached)).status).toBe("fetched");
         expect(cachedCalls).toBe(2);
         writeFileSync(

@@ -67,6 +67,25 @@ describe("evidenceRowsToLedger — kind mapping", () => {
     }
   });
 
+  it("takes the official confirmations before a withdrawal away, and nothing else", () => {
+    const at = (minute: number) => `2026-07-11T11:${minute}:00.000Z`;
+    const official = (id: number, outcome: string) =>
+      row({ id, evidenceKind: "official_match", occurredAt: at(10 + id), details: { outcome } });
+    const rows = [
+      row({ id: 1, occurredAt: at(10) }),
+      row({ id: 2, evidenceKind: "confirm", actorKeyId: "key-b", occurredAt: at(11) }),
+      official(3, "confirmed"),
+      row({ id: 4, evidenceKind: "reviewer_accept", occurredAt: at(14) }),
+      official(5, "withdrawn"),
+    ];
+    const ids = (now: string, more: ReportEvidenceRow[] = []) =>
+      evidenceRowsToLedger([...rows, ...more], now).entries.map(({ id }) => id);
+    expect(ids(NOW)).toEqual(["1", "2", "4"]);
+    // As it was before, and after another official situation confirmed the report.
+    expect(ids(at(14))).toEqual(["1", "2", "3", "4"]);
+    expect(ids(NOW, [official(6, "confirmed")])).toEqual(["1", "2", "4", "6"]);
+  });
+
   it("throws TypeError on a PRESENT but unrecognized official_match outcome (never coerce to confirmed)", () => {
     for (const outcome of ["REJECTED", "reject", "", 0, true]) {
       expect(() =>

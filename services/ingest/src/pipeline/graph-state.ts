@@ -1,12 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { OSM_WAY_VERSION } from "@openconditions/road-network";
 import { isLockTimeout } from "@openconditions/storage";
 import type postgres from "postgres";
 import { loadHighwayClasses } from "./highway-classes.js";
-import {
-  loadOsmRegions,
-  OSM_WAY_DIRECTION_VERSION,
-  osmRegionImportFingerprint,
-} from "./osm-import.js";
+import { loadOsmRegions, osmRegionImportFingerprint } from "./osm-import.js";
 
 type Sql = postgres.Sql;
 
@@ -56,7 +53,7 @@ async function graphWide(
 /** Makes old bindings ineligible before any mutable graph table changes. */
 export async function beginRoadGraphRebuild(sql: Sql): Promise<void> {
   await graphWide(sql, async (tx) => {
-    await tx`UPDATE conditions.road_graph_state SET status='rebuilding' WHERE singleton`;
+    await tx`UPDATE conditions.road_graph_state SET status='rebuilding', profile_generation=NULL WHERE singleton`;
     await tx`UPDATE conditions.record_binding SET status='obsolete'`;
     await enqueueLiveSituations(tx);
   });
@@ -87,14 +84,14 @@ export async function activateRoadGraph(
     );
   }
   // The builder also visits retained rows outside current coverage. They must
-  // not regain graph authority with direction defaults from a legacy import.
-  const legacy = await sql<{ region: string }[]>`
+  // not regain graph authority with ways read under another version.
+  const unread = await sql<{ region: string }[]>`
     SELECT DISTINCT region FROM conditions.osm_road
-    WHERE import_provenance->>'way_direction_version' IS DISTINCT FROM ${String(OSM_WAY_DIRECTION_VERSION)}
+    WHERE import_provenance->>'way_version' IS DISTINCT FROM ${String(OSM_WAY_VERSION)}
     ORDER BY region`;
-  if (legacy.length > 0) {
+  if (unread.length > 0) {
     throw new Error(
-      `road graph preflight: legacy direction imports: ${legacy.map((row) => row.region).join(", ")}; reacquire retained regions or explicitly retire obsolete coverage`,
+      `road graph preflight: imports of another way version: ${unread.map((row) => row.region).join(", ")}; reacquire retained regions or explicitly retire obsolete coverage`,
     );
   }
   const [importedRow] = await sql<{ imported_at: Date | string | null }[]>`
@@ -121,7 +118,7 @@ export async function activateRoadGraph(
       VALUES (true, ${generation}, 'ready', ${tx.json(regions as unknown as postgres.JSONValue)}, ${tx.json(highwayClasses)},
               ${tx.json(pbfProvenance)}, ${imported_at}, ${activatedAt})
       ON CONFLICT (singleton) DO UPDATE SET
-        generation = excluded.generation, status = 'ready',
+        generation = excluded.generation, status = 'ready', profile_generation = NULL,
         regions = excluded.regions,
         highway_classes = excluded.highway_classes,
         pbf_provenance = excluded.pbf_provenance,

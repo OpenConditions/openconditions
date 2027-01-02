@@ -32,18 +32,20 @@ beforeAll(async () => {
     ["bonn", "POINT(7.1 50.73)"],
   ] as const) {
     await sql`
-      INSERT INTO conditions.situation (id, record, canonical_id, kind, domain, temporality,
+      INSERT INTO conditions.situation (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, severity, certainty, planned, validity_status, geom)
-      VALUES (${`oc:situation:test:${id}`}, ${sql.json({ id: `oc:situation:test:${id}` })},
+      VALUES (1, 1, 1, ${`oc:situation:test:${id}`}, ${sql.json({ id: `oc:situation:test:${id}` })},
         ${`oc:situation:test:${id}`}, 'alert', 'hazards', 'live', 'test', ${id}, 'feed', 'bulk',
         'authoritative', 'local', 1, now(), 'h', now(), 'moderate', 'observed', false, 'active',
         ST_GeomFromText(${wkt}, 4326))`;
     await sql`
-      INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+      INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, lifecycle, geom)
-      VALUES (${`oc:feature:test:${id}`}, ${sql.json({ id: `oc:feature:test:${id}` })},
+      VALUES (1, 1, 1, ${`oc:feature:test:${id}`}, ${sql.json({ id: `oc:feature:test:${id}` })},
         ${`oc:feature:test:${id}`}, 'zone', 'hazards', 'static', 'test', ${id}, 'feed', 'bulk',
         'authoritative', 'local', 1, now(), 'h', now(), 'operational', ST_GeomFromText(${wkt}, 4326))`;
   }

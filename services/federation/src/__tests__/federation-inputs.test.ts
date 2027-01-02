@@ -8,7 +8,7 @@ import { stubSql } from "@openconditions/test-database/openapi";
 import { describe, expect, it, vi } from "vitest";
 import { resolveFederationSettings } from "../config.js";
 import { federationPoolOptions } from "../db.js";
-import { OutboxQueryError, parseOutboxQuery, parseStateQuery } from "../outbox-query.js";
+import { OutboxQueryError, parseOutboxQuery } from "../outbox-query.js";
 import { PeerBook } from "../peer-book.js";
 import { build } from "../server.js";
 import { peerSettingsEnv } from "./actor-fixtures.js";
@@ -18,6 +18,8 @@ vi.mock("@openconditions/federation", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@openconditions/federation")>();
   return {
     ...actual,
+    // The stubbed database keeps nothing.
+    databaseNonceStore: () => new actual.InMemoryNonceStore(),
     loadActivePublicKeys: async () => [await actual.generateInstanceKey(new Date().toISOString())],
   };
 });
@@ -42,12 +44,30 @@ describe("federation startup", () => {
     expect(() => proxies(`127.0.0.1, ${subnet}`)).toThrow(/TRUSTED_PROXIES: entry #2/);
   });
 
-  it("keeps configured networks including an explicit zero prefix", () => {
+  it("keeps the configured networks, and none that names everyone", () => {
     const list = proxies("192.0.2.0/24, fd00::/8");
     expect(isTrustedProxy(list, "::ffff:192.0.2.7")).toBe(true);
     expect(isTrustedProxy(list, "198.51.100.1")).toBe(false);
     expect(isTrustedProxy(list, "fd12::1")).toBe(true);
-    expect(isTrustedProxy(proxies("0.0.0.0/0"), "198.51.100.1")).toBe(true);
+    for (const everyone of ["0.0.0.0/0", "::/0", "0.0.0.0/1, 128.0.0.0/1"]) {
+      expect(() => proxies(everyone)).toThrow(/TRUSTED_PROXIES: .*trust every address/);
+    }
+  });
+
+  it("takes a certificate from a header only with the proxy named that sets it", () => {
+    const env = {
+      ...enabled,
+      OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER: "X-Client-Cert-Sha256",
+    };
+    for (const none of [undefined, "", " , "]) {
+      expect(() =>
+        resolveFederationSettings({ ...env, OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: none }),
+      ).toThrow(/CLIENT_CERT_HEADER needs OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES/);
+    }
+    expect(
+      resolveFederationSettings({ ...env, OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: "10.0.0.2" })
+        .clientCertHeader,
+    ).toBe("x-client-cert-sha256");
   });
 
   it("names the pool setting before an impossible array length reaches postgres", () => {
@@ -73,6 +93,7 @@ describe("federation startup", () => {
     try {
       const response = await app.inject({ method: "GET", url: ACTOR_WELL_KNOWN_PATH });
       expect(response.json()).toMatchObject({ outbox: "https://me.example.org/peer/outbox" });
+      expect(app.server.requestTimeout).toBe(30_000);
     } finally {
       await app.close();
     }
@@ -82,20 +103,29 @@ describe("federation startup", () => {
   });
 });
 
-describe("journal and state bounding boxes", () => {
+describe("the outbox bounding box", () => {
   it.each([",50,6,54", "4,  ,6,54", "4,50,\t,54", "4,50,6,"])(
     "rejects a blank coordinate in %s",
     (bbox) => {
       expect(() => parseOutboxQuery({ bbox })).toThrow(OutboxQueryError);
-      expect(() => parseStateQuery({ class: "situation", bbox })).toThrow(OutboxQueryError);
     },
   );
+  it.each(["-181,50,6,54", "4,50,181,54", "4,-91,6,54", "4,50,6,91", "6,50,4,54", "4,54,6,50"])(
+    "refuses %s, which is no box on the map",
+    (bbox) => {
+      expect(() => parseOutboxQuery({ bbox })).toThrow(OutboxQueryError);
+    },
+  );
+  it("takes the whole map and a single point", () => {
+    for (const bbox of ["-180,-90,180,90", "4,50,4,50"])
+      expect(parseOutboxQuery({ bbox }).filter?.bbox).toEqual(bbox.split(",").map(Number));
+  });
   it("accepts a literal zero", () => {
     expect(parseOutboxQuery({ bbox: "0,50,6,54" }).filter?.bbox).toEqual([0, 50, 6, 54]);
   });
 });
 
-it("debits one shared read per signed request and retains each route's 429 response", async () => {
+it("debits pages and controls apart, one a signed request, and says when to come back", async () => {
   const now = "2026-07-01T10:00:00Z";
   const key = await generateInstanceKey(now);
   const peers = new PeerBook([
@@ -113,25 +143,24 @@ it("debits one shared read per signed request and retains each route's 429 respo
     logger: false,
     now: () => now,
     rateLimiter: createInMemoryRateLimiter({
-      policyForTier: (tier) => ({ inboxPerMin: 100, backfillPerMin: tier === 1 ? 3 : 1 }),
+      policyForTier: (tier) => ({
+        read: tier === 1 ? 2 : 1,
+        walk: 1,
+        control: tier === 1 ? 2 : 1,
+      }),
     }),
   });
   const requests = [
-    { method: "GET", url: "/peer/backfill?limit=0", error: "backfill rate limit exceeded" },
-    { method: "GET", url: "/peer/state", error: "journal read rate limit exceeded" },
-    { method: "POST", url: "/peer/records", error: "journal read rate limit exceeded" },
+    { url: "/peer/current", error: "read rate limit exceeded" },
+    { url: "/peer/events", error: "read rate limit exceeded" },
+    { url: "/peer/controls", error: "control rate limit exceeded" },
+    { url: "/peer/checks", error: "control rate limit exceeded" },
   ] as const;
-  const read = async ({ method, url }: (typeof requests)[number]) =>
+  const read = async ({ url }: (typeof requests)[number]) =>
     app.inject({
-      method,
+      method: "POST",
       url,
-      ...(await signed(
-        key,
-        method,
-        url,
-        method === "POST" ? {} : undefined,
-        "https://me.example.org",
-      )),
+      ...(await signed(key, "POST", url, {}, "https://me.example.org", now)),
     });
   try {
     // These signed malformed reads reach validation after one debit each.

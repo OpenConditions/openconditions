@@ -12,13 +12,16 @@ import {
   type XmlObject,
 } from "@openconditions/datex2";
 import {
+  accountFor,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import type { MappingTarget } from "@openconditions/model";
 import {
   DATEX2_PARKING_ACCESS,
@@ -37,7 +40,7 @@ import {
   type ParkingVehicleType,
   parkingCrosswalk,
 } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   areaKey,
@@ -50,6 +53,7 @@ import {
   rateDraft,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
   trendDraft,
   zonedInstant,
@@ -443,7 +447,6 @@ function siteInput(
       : {
           ...(c.url === undefined ? {} : { website: c.url }),
           ...(c.phone === undefined ? {} : { phone: c.phone }),
-          ...(c.email === undefined ? {} : { email: c.email }),
         };
   const supervision = entryOf(DATEX2_PARKING_SUPERVISION, record.supervision);
   return {
@@ -514,7 +517,7 @@ function siteInput(
  * currency that is no ISO 4217 code gives no rate, counted as unknown.
  */
 function rateOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: TableSite,
   lang: string | undefined,
   fetchedAt: string,
@@ -582,7 +585,7 @@ function groupSpaces(record: DatexParkingRecord): number | undefined {
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: TableSite,
   status: DatexParkingStatus,
   target: Target,
@@ -595,16 +598,14 @@ function readingsOf(
   // Without a stated total, the groups' spaces bound the free count: a count
   // above them is impossible. They only bound it; nothing is derived from them.
   const bound = capacity === undefined ? groupSpaces(site.record) : undefined;
-  const vacant =
-    bound !== undefined && status.vacant !== undefined && status.vacant > bound
-      ? undefined
-      : status.vacant;
+  const impossible = bound !== undefined && status.vacant !== undefined && status.vacant > bound;
+  if (impossible) recordSkipped(feed.id, "unknown_value");
   const out: (RecordDraft | undefined)[] = [
     ...occupancyDrafts(
       feed,
       reading,
       {
-        available: vacant,
+        available: impossible ? undefined : status.vacant,
         occupied: status.occupied,
         capacity,
       },
@@ -661,7 +662,7 @@ function readingsOf(
  * `no_geometry`; a code DATEX does not define as `unknown_value`.
  */
 export function parseDatex2(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -675,14 +676,16 @@ export function parseDatex2(
     const doc = parseXmlDocument(body);
     const target = targetOf(versionOf(doc));
     const publisher = publisherOf(doc);
-    for (const record of parseDatexParkingTable(doc, options)) {
+    const records = parseDatexParkingTable(doc, options);
+    accountFor(body);
+    for (const record of records) {
       if (record.type === "GroupOfParkingSites") {
         groupsOfSites.add(record.id);
         continue;
       }
       unknown += unknownRecordCodes(record);
       if (record.point === undefined) {
-        unplaced++;
+        recordUnread(feed.id, "no_geometry", siteId(feed, record.id));
         continue;
       }
       const groups = groupAreas(record);
@@ -697,7 +700,9 @@ export function parseDatex2(
   for (const body of payloads["status"] ?? []) {
     const doc = parseXmlDocument(body);
     const target = targetOf(versionOf(doc));
-    for (const status of parseDatexParkingStatus(doc, options)) {
+    const statuses = parseDatexParkingStatus(doc, options);
+    accountFor(body);
+    for (const status of statuses) {
       if (groupsOfSites.has(status.recordId)) continue;
       unknown +=
         unknownCodes(status.statusCodes) +
@@ -710,7 +715,7 @@ export function parseDatex2(
       out.observations.push(...readingsOf(feed, site, status, target, ctx));
     }
   }
-  recordSkipped(feed.id, "no_geometry", unplaced);
+  countSkipped(feed.id, "no_geometry", unplaced);
   recordSkipped(feed.id, "unknown_value", unknown);
   return out;
 }

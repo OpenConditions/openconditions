@@ -1,13 +1,17 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  listAt,
   type ParseContext,
   type ParseOutput,
+  readAnswer,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+  statedId,
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { own, siteId } from "../records.js";
 import {
   type ChargingMode,
   type ConnectorInput,
@@ -268,8 +272,9 @@ const KILOWATTS = /(?<!\d)(\d+(?:[.,]\d+)?)\s*kW/i;
 /**
  * "22 kW - 400V 3-phase max 32A", "50 kW - 500VDC max 100A", "30 kW DC" and
  * "230V 3-phase max 16A": the kilowatts when written, else derived from the
- * rating. 230 V three-phase is Norway's IT grid, 230 V between the phases,
- * so its power is √3 times volts times amps; one phase is volts times amps.
+ * rating. A three-phase voltage is the one between the phases, 400 V or the
+ * 230 V of Norway's IT grid, so its power is √3 times volts times amps, as in
+ * the labels that write both; one phase is volts times amps.
  */
 function capacityOf(label: string | undefined): Capacity {
   if (label === undefined) return {};
@@ -287,7 +292,7 @@ function capacityOf(label: string | undefined): Capacity {
         ? "AC_3_PHASE"
         : undefined;
   const written = kw === undefined ? undefined : Number(kw.replace(",", "."));
-  const factor = phases === 3 ? (volts === 230 ? Math.sqrt(3) : 3) : 1;
+  const factor = phases === 3 ? Math.sqrt(3) : 1;
   const derived =
     volts !== undefined && amps !== undefined
       ? Math.round(volts * amps * factor) / 1000
@@ -463,7 +468,7 @@ function siteOf(
  * `unknown_value`.
  */
 export function parseNobil(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -471,24 +476,23 @@ export function parseNobil(
   const seen = new Set<string>();
   const unread = () => recordSkipped(feed.id, "unknown_value");
   for (const body of payloads["main"] ?? []) {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    const docs = Array.isArray(doc) ? doc : [doc];
-    const stations = docs.flatMap((d) =>
-      isRecord(d) && Array.isArray(d["chargerstations"]) ? d["chargerstations"] : [],
+    const stations = readAnswer(body, "the NOBIL dump", (doc) =>
+      [doc].flat().flatMap((d) => listAt(d, "the NOBIL dump", "chargerstations")),
     );
     for (const station of stations) {
       const csmd = isRecord(station) && isRecord(station["csmd"]) ? station["csmd"] : undefined;
-      const id = text(csmd?.["International_id"]) ?? text(csmd?.["id"]);
+      const id = statedId(csmd?.["International_id"], csmd?.["id"]);
+      const site = id === undefined ? undefined : siteId(feed, id);
       if (csmd === undefined || id === undefined || seen.has(id)) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", site);
         continue;
       }
       const point = pointOf(csmd["Position"]);
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedOf(csmd["Position"]));
+        recordUnread(feed.id, unplacedOf(csmd["Position"]), site);
         continue;
       }
-      const attr = isRecord(station["attr"]) ? station["attr"] : {};
+      const attr = isRecord(station) && isRecord(station["attr"]) ? station["attr"] : {};
       seen.add(id);
       out.features.push(siteDraft(feed, siteOf(csmd, attr, id, point, unread), ctx.fetchedAt));
     }

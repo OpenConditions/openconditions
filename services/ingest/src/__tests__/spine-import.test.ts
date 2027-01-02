@@ -1,4 +1,4 @@
-import type { SpineSegment } from "@openconditions/roads";
+import type { SpineSegment } from "@openconditions/road-network";
 import { expect, it } from "vitest";
 import { spineToWays } from "../ops/smoke-road-restrictions-database.integration.js";
 

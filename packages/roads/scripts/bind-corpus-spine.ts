@@ -8,9 +8,13 @@
  * them, so a case replays offline against the shape the database would hold.
  */
 
-import { polylineLengthM } from "../src/bind/geo.js";
-import type { SpineSegment } from "../src/bind/types.js";
-import { parseOverpassWays, segmentsForWay } from "../src/index.js";
+import {
+  type OsmWay,
+  polylineLengthM,
+  type SpineSegment,
+  segmentsForWay,
+} from "@openconditions/road-network";
+import { overpassWays } from "../src/osm/overpass.js";
 
 const [w, s, e, n] = process.argv.slice(2, 6).map(Number);
 if ([w, s, e, n].some((v) => !Number.isFinite(v))) {
@@ -37,7 +41,9 @@ if (!res.ok) {
   console.error(`overpass ${res.status}`);
   process.exit(1);
 }
-const ways = parseOverpassWays(await res.text());
+const reader = overpassWays();
+const ways = reader.write(Buffer.from(await res.arrayBuffer())) as OsmWay[];
+reader.close();
 const segments: SpineSegment[] = [];
 for (const way of ways) {
   for (const dir of segmentsForWay(way)) {

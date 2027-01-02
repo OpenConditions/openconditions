@@ -6,12 +6,12 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 let db: TestDatabase;
-const child = createParseProcess({ minBytes: 0 });
+const child = testImporters();
 beforeAll(async () => {
   db = await createTestDatabase();
 });
@@ -53,7 +53,7 @@ const now = () => new Date(Date.parse("2026-11-07T12:00:00Z") + minute * 60_000)
 async function run(src: CatalogFeed, rows: unknown[], status = 200) {
   return runSource(src, {
     sql: db.sql,
-    parseProcess: child,
+    importers: child,
     now,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     fetch: (async () =>
@@ -65,7 +65,7 @@ async function run(src: CatalogFeed, rows: unknown[], status = 200) {
 function runNonWithdrawing(src: CatalogFeed, data: unknown[]) {
   return runSource(src, {
     sql: db.sql,
-    parseProcess: child,
+    importers: child,
     now,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     fetch: (async (input: RequestInfo | URL) =>
@@ -220,7 +220,7 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     ]);
     data = [b];
     minute++;
-    expect((await go()).error).toMatch(/retained EVSE/);
+    expect((await go()).error).toMatch(/retained ownership/);
     expect(await read()).toEqual(original);
     // Both observed owners can replace the old assertion with suppressed components.
     data = [a, b];
@@ -240,16 +240,20 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     expect((await go()).outcome).toBe("changed");
     data = [b];
     minute++;
-    expect((await go()).error).toMatch(/retained EVSE/);
+    expect((await go()).error).toMatch(/retained ownership/);
     minute += 2880;
     expect((await go()).outcome).toBe("changed");
     expect(await read()).toHaveLength(1);
     expect((await read())[0].components.length).toBeGreaterThan(0);
     await db.sql`truncate conditions.feature cascade`;
     minute++;
+    // Of two polls at once one is not admitted; run after the other, it meets what that one kept.
     const racing = await Promise.all([go([a]), go([b])]);
-    expect(racing.filter((r) => r.error === undefined)).toHaveLength(1);
-    expect(racing.filter((r) => r.error?.includes("retained EVSE"))).toHaveLength(1);
+    expect(racing.filter((r) => r.refused?.reason === "busy")).toHaveLength(1);
+    expect(racing.filter((r) => r.outcome === "changed")).toHaveLength(1);
+    expect(await read()).toHaveLength(1);
+    minute++;
+    expect((await go(racing[0]!.refused ? [a] : [b])).error).toMatch(/retained ownership/);
     expect(await read()).toHaveLength(1);
   } finally {
     await app.close();

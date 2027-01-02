@@ -1,10 +1,13 @@
 import { latestOfFeatures } from "@openconditions/core";
 import { FUSED_SOURCE_ID, landClaim } from "@openconditions/model";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { rekeyCrowdSeries } from "../canonical-view.js";
-import { seedFederation } from "../federation-reconcile.js";
 import {
   type CanonicalRow,
   LOCK_SPACES,
@@ -14,6 +17,7 @@ import {
   refreshOutdatedFusions,
 } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
 import { goldenFacilities, polled, registry, seedSources } from "./facility-fixtures.js";
@@ -47,8 +51,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await sql`TRUNCATE conditions.feature, conditions.feature_canonical, conditions.observation_latest,
-    conditions.observation, conditions.source, conditions.source_status, conditions.federation_outbox,
-    conditions.report_evidence, conditions.sub_claim, conditions.federation_subscription CASCADE`;
+    conditions.observation, conditions.source, conditions.source_status, conditions.source_endpoint, conditions.federation_outbox,
+    conditions.report_evidence, conditions.sub_claim CASCADE`;
   await seedSources(sql, { [source]: "authoritative" });
   const result = await writeSnapshot(sql, source, drafts, ctx);
   expect(result.rejected).toEqual([]);
@@ -127,7 +131,9 @@ it.each([true, false])(
     const [kept] = await sql`SELECT series_id FROM conditions.observation_latest
     WHERE source_id='crowd' AND component_key = ${winner}`;
     const next = { ...old, components: [{ kind: "fuel_product", key: "e5", members: [a, b] }] };
-    const counts = await sql.begin((tx) => rekeyCrowdSeries(tx, registry, [old], [next], ctx));
+    const counts = await publishSources(sql, ["crowd"], (publication) =>
+      rekeyCrowdSeries(publication, registry, [old], [next], ctx),
+    );
     expect(counts).toEqual({ moved: moverNewer ? 1 : 0, dropped: 1 });
     const rows = await sql`SELECT l.series_id, l.component_key, e.actor_key_id, v.id AS vote
     FROM conditions.observation_latest l
@@ -150,7 +156,11 @@ it("moves both sets of votes when two crowd components swap keys at the same ins
       { kind: "fuel_product", key: "other", members: [a] },
     ],
   };
-  expect(await sql.begin((tx) => rekeyCrowdSeries(tx, registry, [old], [next], ctx))).toEqual({
+  expect(
+    await publishSources(sql, ["crowd"], (publication) =>
+      rekeyCrowdSeries(publication, registry, [old], [next], ctx),
+    ),
+  ).toEqual({
     moved: 2,
     dropped: 0,
   });
@@ -168,7 +178,7 @@ it("moves both sets of votes when two crowd components swap keys at the same ins
 it("recovers after a partially committed refresh and a reversal to the previous restriction", async () => {
   const opts = { registry, instanceId: ctx.instanceId, now: () => ctx.now, batchSize: 1 };
   const restrict = (value: boolean) =>
-    sql`UPDATE conditions.source SET restricted=${value} WHERE id=${source}`;
+    setPermissions(sql, source, { redistribute: value ? "no" : "yes" });
   await restrict(true);
   await refreshOutdatedFusions(sql, opts);
   await restrict(false);
@@ -205,7 +215,7 @@ it("withholds a crowd price as soon as the source providing its location becomes
   expect(await read("public")).toMatchObject([
     { source: FUSED_SOURCE_ID, contributors: ["crowd"] },
   ]);
-  await sql`UPDATE conditions.source SET restricted=true WHERE id=${source}`;
+  await setPermissions(sql, source, { redistribute: "no" });
   expect(await read("public")).toEqual([]);
   expect(await read("operator")).toMatchObject([
     { source: FUSED_SOURCE_ID, contributors: ["crowd"] },
@@ -222,9 +232,10 @@ it("switches from a feed to a crowd price at the exact end of the freshness wind
     refreshFused(tx, registry, [{ featureId: canonical }], { ...ctx, now: from }),
   );
   expect(await contributors()).toEqual([{ fused_sources: [source] }]);
-  expect(
-    await refreshFlippedFusions(sql, registry, { from, to: ctx.now, instanceId: ctx.instanceId }),
-  ).toBe(1);
+  const flips = (now: string) =>
+    refreshFlippedFusions(sql, registry, { now, instanceId: ctx.instanceId });
+  expect(await flips(from)).toBe(0);
+  expect(await flips(ctx.now)).toBe(1);
   expect(await contributors()).toEqual([{ fused_sources: ["crowd"] }]);
 });
 
@@ -260,26 +271,4 @@ it("rechecks membership after waiting for a relink, and refreshes the new cluste
     await sql`SELECT DISTINCT feature_id FROM conditions.observation_latest WHERE source_id=${FUSED_SOURCE_ID}
     AND feature_id IN (${canonical},${replacement})`;
   expect(ids).toEqual([{ feature_id: replacement }]);
-});
-
-it("counts a committed seed page if the next transaction times out", async () => {
-  await sql`INSERT INTO conditions.federation_subscription(id,peer_id,filter,delivery_mode,created_at,updated_at)
-    VALUES ('all','peer-all','{}','pull',now(),now())`;
-  let started = 0;
-  const interrupted = new Proxy(sql, {
-    get(target, key, receiver) {
-      if (key !== "begin") return Reflect.get(target, key, receiver);
-      return (fn: (tx: postgres.TransactionSql) => Promise<unknown>) =>
-        target.begin(async (tx) => {
-          if (++started === 2) await tx`DO $$ BEGIN RAISE lock_not_available; END $$`;
-          return fn(tx);
-        });
-    },
-  });
-  expect(await seedFederation(interrupted, { batchSize: 1 })).toEqual({
-    journalled: 1,
-    busy: [source],
-  });
-  expect(await sql`SELECT 1 FROM conditions.federation_outbox`).toHaveLength(1);
-  expect(await seedFederation(sql, { batchSize: 1 })).toEqual({ journalled: 1, busy: [] });
 });

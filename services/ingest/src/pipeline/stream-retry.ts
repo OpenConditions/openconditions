@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { coreLog } from "@openconditions/core/server";
 
 /** Transient undici/socket error codes + messages that a re-fetch usually clears. */
@@ -34,12 +35,11 @@ export function isTransientSocketError(err: unknown): boolean {
   return false;
 }
 
-const sleep = (ms: number): Promise<void> =>
-  ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
-
 interface RetryOpts {
   retries?: number;
   baseDelayMs?: number;
+  /** Ends the retries and the wait between them. */
+  signal?: AbortSignal | undefined;
 }
 
 /**
@@ -53,19 +53,19 @@ interface RetryOpts {
 export async function withStreamRetry<T>(
   fn: () => Promise<T>,
   label: string,
-  { retries = 2, baseDelayMs = 250 }: RetryOpts = {},
+  { retries = 2, baseDelayMs = 250, signal }: RetryOpts = {},
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
     } catch (err) {
-      if (attempt >= retries || !isTransientSocketError(err)) throw err;
+      if (attempt >= retries || signal?.aborted || !isTransientSocketError(err)) throw err;
       const delayMs = baseDelayMs * 2 ** attempt;
       coreLog.warn(
         `[ingest] ${label}: transient stream error on attempt ${attempt + 1}/${retries + 1}, retrying in ${delayMs}ms:`,
         err instanceof Error ? err.message : err,
       );
-      await sleep(delayMs);
+      await sleep(delayMs, undefined, { signal });
     }
   }
 }

@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
+import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveFederationSettings } from "../config.js";
 import { peerFetch } from "../peer-egress.js";
@@ -188,6 +189,40 @@ describe("a request to a peer", () => {
       await expect(
         peerFetch(resolveFederationSettings(enabled), opts, serverCa)(`https://localhost:${port}/`),
       ).rejects.toThrow();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("undoes a content coding before it counts the bytes", async () => {
+    const body = JSON.stringify({ items: Array.from({ length: 5_000 }, (_, i) => ({ at: i })) });
+    const coded = gzipSync(body);
+    const server = createServer(
+      { key: readFileSync(file("server.key")), cert: readFileSync(file("server.pem")) },
+      (req, res) => {
+        const accepts = String(req.headers["accept-encoding"]).includes("gzip");
+        if (accepts) res.setHeader("content-encoding", "gzip");
+        res.end(accepts ? coded : body);
+      },
+    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const ask = (maxBytes: number) =>
+      peerFetch(
+        resolveFederationSettings({
+          ...enabled,
+          OPENCONDITIONS_FEDERATION_CLIENT_CERT_FILE: file("client.pem"),
+          OPENCONDITIONS_FEDERATION_CLIENT_KEY_FILE: file("client.key"),
+        }),
+        { maxBytes, timeoutMs: 5_000, maxRedirects: 0, allowedHosts: new Set(["localhost"]) },
+        readFileSync(file("server.pem"), "utf8"),
+      )(`https://localhost:${port}/`);
+    try {
+      const answer = await ask(body.length);
+      expect(answer.headers.get("content-encoding")).toBe("gzip");
+      expect(await answer.text()).toBe(body);
+      expect(coded.length).toBeLessThan(body.length / 2);
+      await expect(ask(coded.length).then((res) => res.text())).rejects.toThrow();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

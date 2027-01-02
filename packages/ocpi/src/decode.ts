@@ -1,4 +1,4 @@
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import type {
   OcpiAdditionalGeoLocation,
   OcpiBusinessDetails,
@@ -106,6 +106,12 @@ function stringEnd(bytes: Buffer, from: number): number {
   throw notJson("unterminated string");
 }
 
+const BYTE_ORDER_MARK = Buffer.from("\uFEFF");
+
+/** Where a body's JSON starts: after the byte order mark some publishers write, which is none of it. */
+export const startOf = (bytes: Buffer): number =>
+  bytes.subarray(0, BYTE_ORDER_MARK.length).equals(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.length : 0;
+
 /**
  * The end of the value that starts at `from`. It only balances brackets
  * outside strings: `JSON.parse` of the span then says whether it is JSON.
@@ -212,13 +218,13 @@ export function* ocpiListEntries<T>(
   payload: Buffer,
   lists: readonly string[] = ["data", "items"],
 ): Generator<OcpiListEntry<T>, void> {
-  const open = skipSpace(payload, 0);
+  const open = skipSpace(payload, startOf(payload));
   if (payload[open] === OPEN_LIST) {
     expectEnd(payload, yield* listEntries<T>(payload, open));
     return;
   }
   if (payload[open] !== OPEN_OBJECT) {
-    parseSpan(payload, 0, payload.length);
+    parseSpan(payload, open, payload.length);
     throw new OcpiDecodeError("the body is neither a list nor an envelope");
   }
   const members = envelopeMembers(payload, open);
@@ -514,6 +520,9 @@ export function normaliseLocation(raw: unknown): OcpiLocation {
   if (position === undefined) {
     throw new OcpiDecodeError(`location ${id} has no usable coordinates`, "no_geometry");
   }
+  // Read without them, it would have no charge point left.
+  if (raw.evses != null && !Array.isArray(raw.evses))
+    throw new OcpiDecodeError(`the evses of location ${id} are no list`);
   return drop({
     country_code: text(raw.country_code)?.toUpperCase(),
     party_id: text(raw.party_id)?.toUpperCase(),

@@ -6,14 +6,14 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { fixture, gdacsFeed, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
 const FETCHED = "2026-10-09T01:15:00Z";
-const gdacs = hazardsDomain.formats["gdacs"]!;
+const gdacs = hazardsReaders["gdacs"]!;
 const feed = gdacsFeed();
 const parse = (payloads: FeedPayloads): ParseOutput =>
   gdacs.parse(feed, payloads, parseContext(FETCHED, 600));
@@ -52,6 +52,16 @@ describe("the gdacs format over the live captures", () => {
       terminal: 2,
     });
     expect(sealFailures(out.situations)).toEqual([]);
+  });
+
+  test("a feed cut after any of its events is refused, not read as the others having ended", () => {
+    const whole = fixture("gdacs-rss.xml");
+    let end = -1;
+    for (let n = 0; n < 11; n++) {
+      end = whole.indexOf("</item>", end + 1);
+      const cut = whole.subarray(0, end + "</item>".length);
+      expect(() => parse({ events: [cut] }), `${n + 1} events`).toThrow("no well-formed XML");
+    }
   });
 
   test("the population is read by its unit: a flood's is its deaths and displaced, a drought's area its severity", () => {

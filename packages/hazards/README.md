@@ -1,6 +1,6 @@
 # @openconditions/hazards
 
-The [hazards domain](src/domain.ts) builds alert and natural hazard situations and `fire.frp` readings. Check the [provider limits](../../docs/provider-coverage.md) before treating an area without records as clear. Keep [licence and source evidence](../../docs/adding-feeds.md#licences-and-terms) for the observation and any geometry added separately.
+The [hazards domain](src/descriptor.ts) builds alert and natural hazard situations and `fire.frp` readings. Check the [provider limits](../../docs/provider-coverage.md) before treating an area without records as clear. Keep [licence and source evidence](../../docs/adding-feeds.md#licences-and-terms) for the observation and any geometry added separately.
 
 ## Alerts
 
@@ -17,6 +17,6 @@ MeteoAlarm resolves EMMA codes through its region file and other codes through a
 
 NASA FIRMS and EUMETSAT SLSTR supply transient fire radiative power readings per pixel. A detection cannot establish the extent of a fire. WFIGS combines incidents and available perimeters by IRWIN ID. EFFIS provides burnt areas and NOAA HMS supplies smoke polygons by density.
 
-USGS combines recent and windowed GeoJSON by shared identity. [GeoNet](../../docs/provider-coverage.md#geonet-earthquakes) combines history and preferred QuakeML solutions. For a rejected revision, compare the event, preferred origin and preferred magnitude clocks with [the worker's acquisition checks](../../services/ingest/src/pipeline/geonet.ts). An unselected magnitude cannot advance a solution. The worker preserves the previous records and cursor on conflict.
+USGS combines recent and windowed GeoJSON by shared identity. [GeoNet](../../docs/provider-coverage.md#geonet-earthquakes) combines history and preferred QuakeML solutions. For a rejected revision, compare the event, preferred origin and preferred magnitude clocks with [the worker's acquisition checks](../../services/ingest/src/pipeline/geonet-checks.ts). An unselected magnitude cannot advance a solution. The worker preserves the previous records and cursor on conflict.
 
 EONET and GDACS omit categories supplied by direct sources. Check the [format implementations](src/formats/) before adding a second copy of the same event.

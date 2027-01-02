@@ -1,25 +1,28 @@
-import { emptyParseOutput, recordSkipped } from "@openconditions/ingest-framework";
+import { emptyParseOutput, type SkipCounts } from "@openconditions/ingest-framework";
 import { expect, test, vi } from "vitest";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
+import { heardWhole } from "../pipeline/heard.js";
 import { PollSteps } from "../pipeline/poll-steps.js";
 import { finishPoll } from "../pipeline/run-finish.js";
 import type { PollContext } from "../pipeline/run-types.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { stubAttempt, stubAuthority, stubPermit } from "./helpers/stub-authority.js";
 
 const AT = "2026-12-28T10:00:00Z";
 const src = repoFeed("be-vlg-mow-charging");
 
-function finishEmpty() {
+function finishEmpty(skipped: SkipCounts = {}) {
   const recordStatus = vi.fn<PollContext["recordStatus"]>(async () => {});
-  const identity = { at: AT, id: 1 };
+  const identity = { at: AT, id: 1, permit: stubPermit(src.id), heard: () => heardWhole(src) };
   const result = finishPoll(
     {
       src,
       identity,
       start: Date.now(),
       steps: new PollSteps(Date.now()),
-      attempt: { ...identity, closed: false },
+      attempt: stubAttempt(identity),
       deps: {
+        authority: stubAuthority(),
         sql: vi.fn() as never,
         now: () => AT,
         fetch: vi.fn(),
@@ -27,19 +30,19 @@ function finishEmpty() {
       },
       recordStatus,
       statesComplete: true,
+      states: { confirmed: true, standIn: false },
       offersLeftOut: false,
       atomicCandidate: false,
     },
-    formatOf(src),
+    slotOf(src),
     emptyParseOutput(),
-    { heldPayload: true },
+    { heldPayload: true, skipped },
   );
   return { result, recordStatus };
 }
 
 test("a payload whose every record was skipped fails with the reasons", async () => {
-  recordSkipped(src.id, "malformed", 12);
-  const { result, recordStatus } = finishEmpty();
+  const { result, recordStatus } = finishEmpty({ malformed: 12 });
   expect(await result).toMatchObject({
     outcome: "failed",
     rejected: 12,

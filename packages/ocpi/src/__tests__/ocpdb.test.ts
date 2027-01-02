@@ -139,15 +139,23 @@ describe("OCPDB associations", () => {
 });
 
 describe("OCPDB sources", () => {
-  test("names, licences and contributors are mapped by uid", () => {
+  test("names, licences, their pages and contributors are mapped by uid", () => {
     const sources = ocpdbSources(fixture("ocpdb-sources.json"));
-    expect([...sources.keys()]).toEqual(["bnetza_api", "datex2_enbw", "opendata_swiss"]);
-    expect(sources.get("bnetza_api")).toEqual({ name: "Bundesnetzagentur", license: "CC BY 4.0" });
+    expect(sources.size).toBe(17);
+    const ccBy = {
+      license: "cc-by/4.0",
+      licenseUrl: "http://dcat-ap.de/def/licenses/cc-by/4.0",
+    };
+    expect(sources.get("bnetza_api")).toEqual({ name: "Bundesnetzagentur", ...ccBy });
     expect(sources.get("datex2_enbw")).toEqual({
       name: "EnBW Datex II",
-      license: "CC BY 4.0",
+      ...ccBy,
       contributor: "EnBW AG",
     });
-    expect(sources.get("opendata_swiss")?.license).toBeUndefined();
+    // Naming no licence is not the same as not saying whether there is one.
+    expect(sources.get("opendata_swiss")).toMatchObject({ license: null });
+    // One without a name is listed all the same.
+    const unnamed = Buffer.from(JSON.stringify({ items: [{ uid: "new" }, { name: "No uid" }] }));
+    expect([...ocpdbSources(unnamed)]).toEqual([["new", { name: "new" }]]);
   });
 });

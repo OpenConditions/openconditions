@@ -1,7 +1,8 @@
-import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import { acceptSource } from "@openconditions/test-database";
 import postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
+import { syncSources } from "../sources.js";
 import { REPORTER_RETENTION_MONTHS, type SweepOptions, sweepRecords } from "../sweep.js";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
@@ -24,7 +25,7 @@ const T0 = "2026-10-01T10:00:05.000Z";
 const LATER = "2026-10-01T12:00:00.000Z";
 const write = { registry, instanceId: "test.local", now: T0 };
 const sweep = (now: string, over: Partial<SweepOptions> = {}) =>
-  sweepRecords(sql, { ...write, now, maxAgeSec: 3600, historyDays: 90, ...over });
+  sweepRecords(sql, { ...write, now, historyDays: 90, ...over });
 
 useStorageDatabase(registry, T0, (db) => {
   sql = db.sql;
@@ -33,7 +34,7 @@ useStorageDatabase(registry, T0, (db) => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer, conditions.observation_latest,
-    conditions.source_status, conditions.reporter, conditions.report_evidence,
+    conditions.source_status, conditions.source_endpoint, conditions.reporter, conditions.report_evidence,
     conditions.spent_token, conditions.federation_tombstone CASCADE`;
 });
 
@@ -45,9 +46,8 @@ async function reporterActive(key: string, at: string, entitledFor = "1 day") {
 }
 
 /** The source polled successfully at `at`. */
-async function polled(source: string, at: string) {
-  await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-    VALUES (${source}, ${at}, 900)`;
+async function polled(source: string, at: string, slowestCadenceSec = 60) {
+  await acceptSource(sql, source, at, { cadenceSec: 60, slowestSec: slowestCadenceSec });
 }
 
 async function state(id: string) {
@@ -100,48 +100,7 @@ describe("sweepRecords", () => {
     expect(revision).toEqual({ change_kinds: ["tombstoned"] });
   });
 
-  it("expires local and peer records together, advancing only the local revision", async () => {
-    const draft = situationDraft("peer-exp", {
-      freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-01T11:00:00Z" },
-    });
-    const sealed = sealRecord(registry, draft, {
-      instanceId: "peer.example",
-      revision: 4,
-      recordedAt: FETCHED_AT,
-    });
-    if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
-    const copy = {
-      ...sealed.value,
-      provenance: {
-        ...(sealed.value["provenance"] as object),
-        originChain: [
-          { instanceId: "peer.example", viaPeer: "peer.example", receivedAt: FETCHED_AT },
-        ],
-      },
-    };
-    expect((await writeRecord(sql, { stored: copy }, write)).status).toBe("created");
-    const local = situationDraft("local-exp", { freshness: draft["freshness"] });
-    expect((await writeRecord(sql, { draft: local }, write)).status).toBe("created");
-    expect(await sweep(LATER)).toMatchObject({ expired: 2 });
-    expect(await state(local["id"] as string)).toEqual({
-      tombstone_reason: "expired",
-      revision: 2,
-    });
-    const [row] = await sql`
-      SELECT tombstone_reason, revision, recorded_at, record ->> 'revision' AS stated
-        FROM conditions.situation WHERE id = ${draft["id"] as string}`;
-    expect(row).toEqual({
-      tombstone_reason: "expired",
-      revision: 4,
-      recorded_at: new Date(FETCHED_AT),
-      stated: "4",
-    });
-    const history = await sql`SELECT revision FROM conditions.situation_revision
-      WHERE situation_id = ${draft["id"] as string}`;
-    expect(history).toEqual([{ revision: 4 }]);
-  });
-
-  it("tombstones the feed records of a source that stopped polling, not crowd or peer records", async () => {
+  it("tombstones the feed records of a source that stopped polling, not crowd records", async () => {
     await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
     await writeSnapshot(
       sql,
@@ -180,7 +139,6 @@ describe("sweepRecords", () => {
     expect(await sweep(LATER)).toEqual({
       expired: 0,
       orphaned: 0,
-      lapsed: 0,
       purged: 0,
       dropped: 0,
       crowdExpired: 0,
@@ -194,7 +152,7 @@ describe("sweepRecords", () => {
   });
 
   it("keeps the records of a source whose poll is still running, however long it runs", async () => {
-    await sql`TRUNCATE conditions.source_poll_attempt`;
+    await sql`TRUNCATE conditions.source_poll_attempt, conditions.ingest_role_lease`;
     await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
     await writeSnapshot(
       sql,
@@ -202,10 +160,19 @@ describe("sweepRecords", () => {
       { situations: [situationDraft("publishing")] },
       { ...write, complete: true },
     );
+    await sql`
+      INSERT INTO conditions.ingest_role_lease
+        (role, incarnation, holder, compatibility, acquired_at, expires_at)
+      VALUES ('primary', 1, 'test', 'test', now(), now() + interval '1 hour')`;
+    await sql`
+      INSERT INTO conditions.source_approval (source_id, review, reviewed, execution, schedule)
+      VALUES ('nl-ndw-events', 'test', '{}', 'test', 'test')`;
     // A first publish that has been writing since 10:30.
     const [attempt] = await sql<{ id: string }[]>`
-      INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated)
-      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false) RETURNING id`;
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, outcome, network_validated, role, incarnation, approval_epoch)
+      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false, 'primary', 1, 0)
+      RETURNING id`;
     expect(await sweep(LATER)).toMatchObject({ orphaned: 0 });
     expect(await state("oc:situation:nl-ndw-events:publishing")).toMatchObject({
       tombstone_reason: null,
@@ -214,6 +181,89 @@ describe("sweepRecords", () => {
     await sql`UPDATE conditions.source_poll_attempt SET outcome = 'failed', finished_at = now()
       WHERE id = ${attempt!.id}`;
     expect(await sweep(LATER)).toMatchObject({ orphaned: 1 });
+  });
+
+  it("does not take the open attempt of a process that is gone for a running poll", async () => {
+    await sql`TRUNCATE conditions.source_poll_attempt, conditions.ingest_role_lease`;
+    await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
+    await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [situationDraft("abandoned")] },
+      { ...write, complete: true },
+    );
+    await sql`
+      INSERT INTO conditions.ingest_role_lease
+        (role, incarnation, holder, compatibility, acquired_at, expires_at)
+      VALUES ('primary', 2, 'successor', 'test', now(), now() + interval '1 hour')`;
+    await sql`
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, outcome, network_validated, role, incarnation)
+      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false, 'primary', 1)`;
+    expect(await sweep(LATER)).toMatchObject({ orphaned: 1 });
+  });
+
+  it("keeps a source's records for twice the slowest interval its last success was accepted at", async () => {
+    await sql`TRUNCATE conditions.source_poll_attempt`;
+    // A daily snapshot beside a role polled every minute; the source is in no catalogue any more.
+    await polled("nl-ndw-events", "2026-10-01T09:00:00Z", 86_400);
+    await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [situationDraft("daily")] },
+      { ...write, complete: true },
+    );
+    // A later failure under a longer window moves nothing: only a success does.
+    await sql`
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, finished_at, outcome, network_validated, cadence_sec,
+         freshness_window_sec)
+      VALUES ('nl-ndw-events', '2026-10-01T11:30:00Z', now(), 'failed', false, 604800, 604800)`;
+    expect(await sweep("2026-10-03T08:59:00Z")).toMatchObject({ orphaned: 0 });
+    expect(await sweep("2026-10-03T09:01:00Z")).toMatchObject({ orphaned: 1 });
+  });
+
+  it("does not hold an on-demand record to the polls of its source, nor a polled one to its cells", async () => {
+    const source = {
+      id: "nl-ndw-events",
+      domain: "roads",
+      format: "test",
+      product: "events",
+      accessMode: "on_demand" as const,
+      tier: "authoritative" as const,
+      country: "NL",
+      operator: "ndw",
+      license: "CC0-1.0",
+      attribution: "NDW",
+      restricted: false,
+      cadenceSec: 60,
+      freshnessWindowSec: 600,
+    };
+    await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
+    const asked = {
+      ...onDemand(situationDraft("asked")),
+      freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-02T10:00:00Z" },
+    };
+    await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [asked, situationDraft("polled")] },
+      { ...write, complete: false },
+    );
+    await syncSources(sql, [source]);
+    try {
+      // The source was polled until it came to be read on demand: a cell answered since.
+      await polled("nl-ndw-events", LATER);
+      expect(await sweep(LATER)).toMatchObject({ orphaned: 1, expired: 0, dropped: 0 });
+      expect(await state("oc:situation:nl-ndw-events:polled")).toMatchObject({
+        tombstone_reason: "expired",
+      });
+      expect(await state("oc:situation:nl-ndw-events:asked")).toMatchObject({
+        tombstone_reason: null,
+      });
+    } finally {
+      await sql`DELETE FROM conditions.source WHERE id = ${source.id}`;
+    }
   });
 
   it("deletes on-demand rows at expiry, records and series alike", async () => {
@@ -249,10 +299,11 @@ describe("sweepRecords", () => {
 
   it("uses both partial indexes on a quiet register and scans it once on mass expiry", async () => {
     await polled("reg", LATER);
-    await sql`INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+    await sql`INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, lifecycle)
-      SELECT 'f' || n, '{}', 'f' || n, 'parking_site', 'parking', 'static',
+      SELECT 1, 1, 1, 'f' || n, '{}', 'f' || n, 'parking_site', 'parking', 'static',
              'reg', n::text, 'feed', 'bulk', 'authoritative', ${write.instanceId}, 1,
              ${T0}, 'h', ${T0}, 'operational' FROM generate_series(1, 4096) n`;
     await sql`ANALYZE conditions.feature`;
@@ -263,7 +314,7 @@ describe("sweepRecords", () => {
       debug: (_, query) => queries.push(query),
     });
     try {
-      await sweepRecords(traced, { ...write, now: LATER, maxAgeSec: 3600, historyDays: 90 });
+      await sweepRecords(traced, { ...write, now: LATER, historyDays: 90 });
     } finally {
       await traced.end();
     }
@@ -304,7 +355,6 @@ describe("sweepRecords", () => {
       const busy = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(busy).toMatchObject({ dropped: 0, busy: 1 });
@@ -382,8 +432,8 @@ describe("sweepRecords", () => {
       { situations: [] },
       { ...write, now: LATER, complete: true },
     );
-    expect(await sweep("2026-11-01T00:00:00Z", { maxAgeSec: 1e9 })).toMatchObject({ purged: 0 });
-    expect(await sweep("2027-01-05T00:00:00Z", { maxAgeSec: 1e9 })).toMatchObject({ purged: 1 });
+    expect(await sweep("2026-11-01T00:00:00Z")).toMatchObject({ purged: 0 });
+    expect(await sweep("2027-01-05T00:00:00Z")).toMatchObject({ purged: 1 });
     const [revisionsRow] =
       await sql`SELECT count(*)::int AS revisions FROM conditions.situation_revision`;
     expect(revisionsRow?.["revisions"]).toBe(0);
@@ -498,7 +548,6 @@ describe("sweepRecords", () => {
       const busy = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(busy).toMatchObject({ expired: 0, busy: 1 });
@@ -598,11 +647,11 @@ describe("sweepRecords retention", () => {
       VALUES ('gone', 'report:-:2026-09-01', '2026-09-01T00:00:00Z', '2026-09-30T11:59:59Z'),
              ('kept', 'report:-:2026-09-01', '2026-09-01T00:00:00Z', '2026-09-30T12:00:00Z')`;
     await sql`INSERT INTO conditions.federation_tombstone
-        (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
-      VALUES ('gone', '', 'rights_revoked', '2026-08-01T00:00:00Z', '2026-08-31T00:00:00Z'),
-             ('gone', 'peer.example', 'rights_revoked', '2026-08-01T00:00:00Z', '2026-08-31T00:00:00Z'),
-             ('kept', '', 'rights_revoked', '2026-09-30T00:00:00Z', '2026-10-30T00:00:00Z')`;
-    expect(await sweep(LATER)).toMatchObject({ spentTokens: 1, federationTombstones: 2 });
+        (record_id_hash, peer_instance_id, namespace, reason, tombstoned_at, expires_at)
+      VALUES ('kept', '', 'feed', 'rights_revoked', '2016-08-01T00:00:00Z', 'infinity'),
+             ('gone', 'peer.example', 'feed', 'rights_revoked', '2026-08-01T00:00:00Z', '2026-08-31T00:00:00Z')`;
+    expect(await sweep(LATER)).toMatchObject({ spentTokens: 1, federationTombstones: 1 });
+    // This operator's own stands until it is lifted.
     expect(await sql`SELECT token_hash FROM conditions.spent_token`).toEqual([
       { token_hash: "kept" },
     ]);
@@ -649,7 +698,6 @@ describe("sweepRecords retention", () => {
       const counts = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(counts).toMatchObject({ reporters: 1, busy: 0 });
@@ -659,7 +707,7 @@ describe("sweepRecords retention", () => {
       expect(deletion).toBeGreaterThanOrEqual(3);
       expect(statements.slice(deletion - 3, deletion + 2)).toEqual([
         expect.stringMatching(/^begin$/i),
-        "SELECT pg_advisory_xact_lock(hashtext('crowd'))",
+        expect.stringMatching(/^SELECT pg_advisory_xact_lock\(s\.key\) FROM/),
         expect.stringMatching(/^SELECT key_id FROM conditions\.reporter .*FOR UPDATE SKIP LOCKED$/),
         expect.stringMatching(/^DELETE FROM conditions\.reporter WHERE key_id = ANY/),
         expect.stringMatching(/^commit$/i),
@@ -706,7 +754,6 @@ describe("sweepRecords retention", () => {
       const busy = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(busy).toMatchObject({ reporters: 0 });

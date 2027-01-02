@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "it-turin-flow";
 const feed = flowFeed(FEED);
@@ -43,7 +43,7 @@ describe("Turin FDT", () => {
     });
   });
 
-  it("refuses an unreadable body as a hard parse failure", () => {
-    expect(() => flows(feed, "not xml <")).toThrow("hard parse failure");
+  it("refuses an unreadable body", () => {
+    expect(() => flows(feed, "not xml <")).toThrow(UNREADABLE);
   });
 });

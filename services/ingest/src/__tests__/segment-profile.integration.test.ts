@@ -1,8 +1,17 @@
-import { SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
+import { productionRegistry } from "@openconditions/model-registry";
+import { rollupObservations, SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
 import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
-import { bindSite, seedSpeedHour, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import {
+  bindSite,
+  seedFlowSource,
+  seedProfileGraph,
+  seedSpeedHour,
+  siteKey,
+  writeSiteReadings,
+} from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -50,12 +59,13 @@ async function seedSpeedSamples(
   await bindSite(sql, siteKey("src", site), segmentId, NOW, 0, 1);
 }
 
-beforeEach(() =>
+beforeEach(async () => {
   vi.stubEnv(
     "SEGMENT_REGIONS",
     JSON.stringify([{ id: "nl", bbox: [3.31, 50.75, 7.09, 53.51], tz: "Europe/Amsterdam" }]),
-  ),
-);
+  );
+  await seedProfileGraph(sql);
+});
 afterEach(() => vi.unstubAllEnvs());
 
 useTestSql(
@@ -212,4 +222,207 @@ it("does not move the old weekly speeds when a sensor changes location", async (
     WHERE l.subject_key=ss.subject_key AND ss.segment_id='123:f'`;
   await deriveSegmentProfiles(sql, () => now, { minSamples: 5 });
   expect(await sql`SELECT * FROM conditions.segment_profile WHERE segment_id='123:f'`).toEqual([]);
+});
+
+it("trains only on the current location, independent of delivery order and corrections", async () => {
+  const hour = 3_600_000;
+  const start = Math.floor(Date.now() / hour) * hour - 11 * hour;
+  const at = (h: number, second = 0) => new Date(start + h * hour + second * 1000).toISOString();
+  const a = { type: "Point" as const, coordinates: [5, 52] };
+  const b = { type: "Point" as const, coordinates: [6, 52] };
+  const cases = ["mixed", "reverse", "corrected", "return"] as const;
+  for (const [i, site] of cases.entries()) {
+    const segmentId = `${201 + i}:f`;
+    await seedChain({ wayId: 201 + i, segmentId, region: "nl" });
+    const samples = (h: number, geometry: typeof a, speed: number) =>
+      Array.from({ length: 30 }, (_, n) => ({ site, geometry, speed, at: at(h, n) }));
+    const first = samples(0, a, 100);
+    const latest = { site, at: at(1, 1800), geometry: b, speed: 40 };
+    const acquire = (readings: Parameters<typeof writeSiteReadings>[2]) =>
+      writeSiteReadings(sql, "src", readings, at(3));
+    if (site === "reverse") {
+      await acquire([latest]);
+      await acquire(first);
+    } else {
+      await acquire([...first, ...samples(1, a, 100), latest]);
+      if (site === "corrected") await acquire(samples(1, b, 40));
+      if (site === "return") {
+        // Record the return at the hour boundary. A single batch ending at
+        // :00:29 would conservatively exclude the entire move hour.
+        const returned = samples(2, a, 60);
+        await acquire(returned.slice(0, 1));
+        await acquire(returned.slice(1));
+      }
+    }
+    await bindSite(sql, siteKey("src", site), segmentId, at(3), 0, 1);
+  }
+  await rollupObservations(sql, {
+    registry: productionRegistry(),
+    period: "hourly",
+    now: new Date(),
+  });
+  // All sites retain the thirty original reports in the API histogram,
+  // even where none of them may supply the road where the sensor now stands.
+  const history = await sql`SELECT sample_count,mean FROM conditions.observation_rollup_hourly h
+    JOIN conditions.observation_latest l USING(series_id)
+    WHERE h.hour_utc=${at(0)} AND l.subject_key=ANY(${cases.map((site) => siteKey("src", site))})`;
+  expect(history).toHaveLength(4);
+  for (const row of history) expect(row).toMatchObject({ sample_count: 30, mean: 100 });
+  await deriveBaselines(sql);
+  await deriveSegmentProfiles(sql, () => at(3));
+  expect(
+    await sql`SELECT subject_key,sample_count,free_flow_kph FROM conditions.sensor_baseline
+    WHERE subject_key=ANY(${cases.map((site) => siteKey("src", site))}) ORDER BY subject_key`,
+  ).toEqual([
+    { subject_key: siteKey("src", "corrected"), sample_count: 31, free_flow_kph: 41 },
+    { subject_key: siteKey("src", "return"), sample_count: 30, free_flow_kph: 61 },
+  ]);
+  expect(
+    await sql`SELECT segment_id,sample_count,speed_kph FROM conditions.segment_profile
+    WHERE segment_id IN ('201:f','202:f','203:f','204:f') ORDER BY segment_id`,
+  ).toEqual([
+    { segment_id: "203:f", sample_count: 31, speed_kph: 41 },
+    { segment_id: "204:f", sample_count: 30, speed_kph: 61 },
+  ]);
+});
+
+// An independent elapsed-time reference. Each observation represents only
+// its stated interval, never a gap before the next observation. This is a
+// comparison for qualification, not an alternative production estimator.
+function durationPercentile(samples: { kph: number; seconds: number }[], fraction: number) {
+  const seconds = samples.reduce((sum, s) => sum + s.seconds, 0);
+  let cumulative = 0;
+  for (const sample of [...samples].sort((a, b) => a.kph - b.kph)) {
+    cumulative += sample.seconds;
+    if (cumulative >= seconds * fraction) return { kph: sample.kph, seconds };
+  }
+  throw new Error("No timed samples");
+}
+
+it("keeps each acquired sample's weight across a cadence edit and a gap in reporting", async () => {
+  const site = "changed-cadence";
+  const segmentId = "301:f";
+  await seedChain({ wayId: 301, region: "nl", segmentId });
+  const timed = (count: number, kph: number, seconds: number) =>
+    Array.from({ length: count }, () => ({ kph, seconds }));
+  const fast = timed(12, 101, 300);
+  const slow = timed(4, 41, 900);
+  const publish = async (day: number, samples: typeof fast) => {
+    await seedSpeedSamples(
+      segmentId,
+      site,
+      samples.map((s) => s.kph),
+      new Date(Date.UTC(2024, 6, day, 6)),
+    );
+  };
+  await seedFlowSource(sql, "src");
+  await sql`UPDATE conditions.source SET cadence_sec=300 WHERE id='src'`;
+  await publish(1, fast);
+  await sql`UPDATE conditions.source SET cadence_sec=900 WHERE id='src'`;
+  await publish(8, slow);
+  // No observations on July 15. Never carry the previous four through it.
+  await publish(22, slow);
+  const profile = async () => {
+    await deriveSegmentProfiles(sql, () => NOW, { windowDays: 3650 });
+    return sql`SELECT dow,tod_hour,sample_count,speed_kph FROM conditions.segment_profile WHERE segment_id=${segmentId}`;
+  };
+  expect(durationPercentile([...fast, ...slow, ...slow], 0.5)).toEqual({
+    kph: 41,
+    seconds: 10_800,
+  });
+  expect(await profile()).toEqual([{ dow: 1, tod_hour: 8, sample_count: 20, speed_kph: 101 }]);
+  // Change the source back: the earlier buckets keep their weight.
+  await sql`UPDATE conditions.source SET cadence_sec=300 WHERE id='src'`;
+  expect(await profile()).toEqual([{ dow: 1, tod_hour: 8, sample_count: 20, speed_kph: 101 }]);
+  await publish(1, timed(11, 101, 300));
+  expect(await profile()).toEqual([]);
+  // One short day alone can pass the minimum. The sample threshold
+  // promises neither a minimum duration nor distinct reporting dates.
+  const brief = timed(20, 61, 1);
+  expect(durationPercentile(brief, 0.5)).toEqual({ kph: 61, seconds: 20 });
+  await publish(2, brief);
+  expect(await profile()).toEqual([{ dow: 2, tod_hour: 8, sample_count: 20, speed_kph: 61 }]);
+});
+
+it("counts each UTC hour through the Amsterdam spring gap and autumn repeat", async () => {
+  const segmentId = "302:f";
+  await seedChain({ wayId: 302, region: "nl", segmentId });
+  const repeated: { kph: number; seconds: number }[] = [];
+  for (const [at, count, kph] of [
+    ["2024-03-31T00:00Z", 20, 21],
+    ["2024-03-31T01:00Z", 20, 61],
+    ["2024-10-27T00:00Z", 12, 41],
+    ["2024-10-27T01:00Z", 8, 81],
+  ] as const) {
+    if (at.startsWith("2024-10-27"))
+      repeated.push(...Array.from({ length: count }, () => ({ kph, seconds: 3600 / count })));
+    await seedSpeedSamples(segmentId, "clock-change", Array(count).fill(kph), new Date(at));
+  }
+  expect(durationPercentile(repeated, 0.5)).toEqual({ kph: 41, seconds: 7200 });
+  await deriveSegmentProfiles(sql, () => NOW, { windowDays: 3650 });
+  expect(
+    await sql`SELECT dow,tod_hour,sample_count,speed_kph FROM conditions.segment_profile
+    WHERE segment_id=${segmentId} ORDER BY tod_hour`,
+  ).toEqual([
+    { dow: 0, tod_hour: 1, sample_count: 20, speed_kph: 21 },
+    { dow: 0, tod_hour: 2, sample_count: 20, speed_kph: 41 },
+    { dow: 0, tod_hour: 3, sample_count: 20, speed_kph: 61 },
+  ]);
+});
+
+it("uses thirty moving reports for p85 even when shorter intervals change the result", async () => {
+  const base = utcHour6Base(2);
+  const site = "short-fast";
+  const slow = Array.from({ length: 24 }, () => ({ kph: 41, seconds: 600 }));
+  const fast = Array.from({ length: 6 }, () => ({ kph: 101, seconds: 60 }));
+  for (let i = 0; i < 4; i++)
+    await seedSpeedHour(
+      sql,
+      "src",
+      site,
+      Array(6).fill(41),
+      new Date(base.getTime() + i * 3_600_000),
+    );
+  const last = new Date(base.getTime() + 4 * 3_600_000);
+  const key = await seedSpeedHour(
+    sql,
+    "src",
+    site,
+    fast.map((s) => s.kph),
+    last,
+  );
+  const baseline = async () => {
+    await deriveBaselines(sql);
+    return sql`SELECT free_flow_kph,sample_count FROM conditions.sensor_baseline WHERE subject_key=${key}`;
+  };
+  expect(durationPercentile([...slow, ...fast], 0.85)).toEqual({ kph: 41, seconds: 14_760 });
+  expect(await baseline()).toEqual([{ free_flow_kph: 101, sample_count: 30 }]);
+  await seedSpeedHour(sql, "src", site, [101, 101, 101, 101, 101, 0], last);
+  expect(await baseline()).toEqual([]);
+});
+
+it("rolls back earlier profile retirements when a later batch loses its room", async () => {
+  await sql`INSERT INTO conditions.segment_profile
+    (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at)
+    SELECT 'absent-'||i,0,1,1,1,50,20,now() FROM generate_series(1,513) AS t(i)`;
+  let batches = 0;
+  await expect(
+    deriveSegmentProfiles(sql, () => NOW, {
+      beforeBatch: async (tx) => {
+        if (++batches === 2) {
+          const [row] =
+            await tx`SELECT count(*)::int AS n FROM conditions.segment_profile WHERE segment_id LIKE 'absent-%'`;
+          expect(row!.n).toBeLessThan(513);
+          throw new Error("storage withdrawn");
+        }
+      },
+    }),
+  ).rejects.toThrow("storage withdrawn");
+  expect(
+    await sql`SELECT 1 FROM conditions.segment_profile WHERE segment_id LIKE 'absent-%'`,
+  ).toHaveLength(513);
+  await deriveSegmentProfiles(sql, () => NOW);
+  expect(
+    await sql`SELECT 1 FROM conditions.segment_profile WHERE segment_id LIKE 'absent-%'`,
+  ).toHaveLength(0);
 });

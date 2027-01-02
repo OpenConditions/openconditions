@@ -48,8 +48,13 @@ describe("segment_profile schema", () => {
 
   it("reads by segment through the primary key alone", async () => {
     const idx =
-      await sql`SELECT indexname FROM pg_indexes WHERE schemaname='conditions' AND tablename='segment_profile'`;
-    expect(idx).toHaveLength(1);
+      await sql`SELECT indexname FROM pg_indexes WHERE schemaname='conditions' AND tablename='segment_profile' ORDER BY indexname`;
+    // Receipt lookups for erasure are orthogonal to the segment lookup.
+    expect(idx.map((row) => row.indexname)).toEqual([
+      "segment_profile_multiple_receipts_idx",
+      "segment_profile_pkey",
+      "segment_profile_single_receipt_idx",
+    ]);
   }, 30_000);
 
   it("rejects omitted or empty coverage", async () => {

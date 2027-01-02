@@ -1,3 +1,4 @@
+import { jsonOf } from "@openconditions/ingest-framework/importer";
 import type { FlowSite, FlowSites } from "./flow-output.js";
 
 interface Site {
@@ -16,7 +17,7 @@ export function parseWebtrisSites(input: string | Buffer): FlowSites {
   const map = new Map<string, FlowSite>();
   let payload: { sites?: unknown };
   try {
-    payload = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
+    payload = jsonOf(input, "the site list") as typeof payload;
   } catch {
     return map;
   }

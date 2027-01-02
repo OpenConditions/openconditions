@@ -152,7 +152,7 @@ const TEST_FEEDS: Record<string, TestFeed> = {
     region: "ca",
     product: "events",
     format: "open511",
-    timezone: "America/Vancouver",
+    timezone: "UTC",
     attribution:
       "Contains information licensed under the Open Government Licence – British Columbia",
     license: "LicenseRef-OGL-BC",

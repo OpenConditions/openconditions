@@ -1,34 +1,25 @@
 import type { RevisionedClass } from "@openconditions/core/server";
 import { REPORT_ADMISSION_WINDOW_MS, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
+import { ATTEMPT_AUTHORIZED } from "./attempt-authority.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { isLockTimeout } from "./db-timeouts.js";
-import { PEER_LAPSED, PEER_LIVENESS_LAPSE_SEC, recordLapsedCopies } from "./federation-lapse.js";
 import { refreshFused } from "./fused-rows.js";
+import {
+  CROWD_SOURCE_ID,
+  openSourcePublication,
+  publishSources,
+  type SourcePublication,
+} from "./publication.js";
+import { removeRows } from "./published-rows.js";
 import { tombstoneRecords } from "./write-records.js";
 
 export interface SweepOptions {
   registry: Registry;
-  /** This instance's id: only its own feed records depend on its polling. */
   instanceId: string;
   now: string;
-  /**
-   * A feed record is expired once its source has had no successful poll for
-   * this long. Must comfortably exceed the slowest feed's cadence.
-   */
-  maxAgeSec: number;
-  /**
-   * A longer max age per source: a feed whose snapshot is fetched once a day
-   * keeps its records while that snapshot holds, however its faster roles fare.
-   */
-  sourceMaxAgeSec?: Readonly<Record<string, number>>;
   /** How long a tombstoned record and its revisions are kept for the history API (see `pruneRevisions` for a live one's). */
   historyDays: number;
-  /**
-   * How long a peer that sends liveness may stay silent about a source before
-   * its copies of the source end (default {@link PEER_LIVENESS_LAPSE_SEC}).
-   */
-  peerLapseSec?: number;
 }
 
 export interface SweepCounts {
@@ -36,8 +27,6 @@ export interface SweepCounts {
   expired: number;
   /** Feed records tombstoned because their source stopped polling. */
   orphaned: number;
-  /** Peers' copies tombstoned because the peer fell silent about their source. */
-  lapsed: number;
   /** Tombstoned records purged, with their revisions. */
   purged: number;
   /** On-demand rows (records and series) deleted at expiry. */
@@ -84,34 +73,48 @@ const CLASSES: readonly RevisionedClass[] = ["situation", "feature", "offer"];
 const EXPIRED = `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.expires_at < $1`;
 
 /**
- * A live record of this instance's feeds whose source has had no successful
- * poll for the max age and is not polling now: a national register's first
- * publish may run past the max age, and its source is not gone while it does.
- * ($1 = now, $2 = instance id, $3 = max age in seconds, $4 = max age by
- * source, a JSON object)
+ * A live record of a feed that its source's polls carry no longer
+ * (`conditions.source_evidence`), and that is not polling now: a
+ * national register's first publish may run longer, and its source is not gone
+ * while it does. A poll that lost its authority publishes nothing, so it holds
+ * nothing up. What a read asked for is carried by no poll, and ends with the answer
+ * it came in. Nor do the answers to reads carry what was polled of a source before it
+ * came to be read on demand: each speaks for its own cell. ($1 = now)
  */
-const ORPHANED = `r.tombstoned_at IS NULL AND r.instance_id = $2 AND r.origin IN ('feed', 'derived')
+const orphaned = (
+  cls: RevisionedClass,
+) => `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.origin IN ('feed', 'derived')
   AND NOT EXISTS (
-    SELECT 1 FROM conditions.source_status ss
-     WHERE ss.source = r.source_id
-       AND ss.last_success_at >= $1::timestamptz - make_interval(
-             secs => COALESCE(($4::text::jsonb ->> r.source_id)::int, $3)))
+    SELECT 1 FROM conditions.source_evidence e
+     WHERE e.source = r.source_id
+       AND e.${cls === "offer" ? "offers_until" : "records_until"} >= $1::timestamptz
+       AND NOT EXISTS (SELECT 1 FROM conditions.source s
+                        WHERE s.id = e.source AND s.access_mode = 'on_demand'))
   AND NOT EXISTS (
-    SELECT 1 FROM conditions.source_poll_attempt pa
-     WHERE pa.source = r.source_id AND pa.outcome = 'running')`;
+    SELECT 1 FROM conditions.source_poll_attempt a
+     WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;
+
+/**
+ * Takes the account of a source's endpoints, in the one order everybody does, until the
+ * transaction ends. A poll renews what stands there, without the source's lock where its
+ * answer was unchanged: the sweep that judges it under this either sees the poll, or the
+ * poll finds it ended.
+ */
+export const holdEndpoints = async (tx: postgres.TransactionSql, sourceId: string) => {
+  await tx`
+    SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${sourceId}
+     ORDER BY role FOR NO KEY UPDATE`;
+};
 
 /**
  * Ends what should no longer be served, without losing its history:
  *  - a record whose `freshness.expiresAt` has passed is tombstoned `expired`
  *    (a crowd report's lifetime, a feed's own expiry);
- *  - a feed record of this instance whose source has had no successful poll
- *    for `maxAgeSec` (its own `sourceMaxAgeSec` when longer), and is not
- *    polling now, is tombstoned `expired` — a still-polling source ends
- *    its records itself, by leaving them out of its snapshot;
- *  - a peer's copy without an expiry, of a peer that sends liveness of its
- *    source but has been silent about it past the lapse window, is
- *    tombstoned `expired` at the peer's revision and noted, so the peer's
- *    returning liveness brings it back ({@link restoreLapsedCopies});
+ *  - a feed record that its source's polls carry no longer, as every reader
+ *    takes it, is tombstoned `expired` unless the source is polling now — a
+ *    still-polling source ends its records itself, by leaving them out of its
+ *    snapshot. Its endpoints' account says so (`ended`), or an unchanged
+ *    answer would renew what is gone;
  *  - a record tombstoned more than `historyDays` ago is purged with its
  *    revisions, effects, components, bindings, crowd evidence and votes;
  *  - an on-demand row is deleted at expiry: it was a cache, with no history;
@@ -137,7 +140,6 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
   const counts: SweepCounts = {
     expired: 0,
     orphaned: 0,
-    lapsed: 0,
     purged: 0,
     dropped: 0,
     crowdExpired: 0,
@@ -149,34 +151,43 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     busy: 0,
   };
   const busy = () => counts.busy++;
-  const params = [
-    opts.now,
-    opts.instanceId,
-    opts.maxAgeSec,
-    JSON.stringify(opts.sourceMaxAgeSec ?? {}),
-  ];
-  const relink = (tx: postgres.TransactionSql, sourceId: string, featureIds: string[]) =>
-    updateCanonicalView(tx, opts.registry, { sourceId, featureIds, observations: [] }, opts);
+  const relink = (publication: SourcePublication, sourceId: string, featureIds: string[]) =>
+    updateCanonicalView(
+      publication,
+      opts.registry,
+      { sourceId, featureIds, observations: [] },
+      opts,
+    );
   const tombstone =
     (cls: RevisionedClass) =>
-    async (tx: postgres.TransactionSql, ids: string[], sourceId: string) => {
-      await tombstoneRecords(tx, cls, ids, "expired", opts);
-      if (cls === "feature") await relink(tx, sourceId, ids);
+    async (publication: SourcePublication, ids: string[], sourceId: string) => {
+      await tombstoneRecords(publication, sourceId, cls, ids, "expired", opts);
+      if (cls === "feature") await relink(publication, sourceId, ids);
     };
-  const remove =
-    (table: string, key: string, type = "text") =>
-    (tx: postgres.TransactionSql, ids: string[]) =>
-      tx.unsafe(`DELETE FROM conditions.${table} WHERE ${key} = ANY($1::${type}[])`, [ids]);
+  const tombstoneOrphaned =
+    (cls: RevisionedClass) =>
+    async (publication: SourcePublication, ids: string[], sourceId: string) => {
+      await tombstone(cls)(publication, ids, sourceId);
+      const { tx } = publication;
+      const part = cls === "offer" ? "offers" : "records";
+      await tx`
+        UPDATE conditions.source_endpoint SET ended = ended || ${part}::text
+         WHERE source_id = ${sourceId} AND ${tx(`${part}_until`)} IS NOT NULL
+           AND NOT (${part} = ANY(ended))`;
+    };
+  const removeSeries = (publication: SourcePublication, ids: string[], sourceId: string) =>
+    removeRows(publication, sourceId, "observation_latest", ids, { ended: true });
   // A record's graph bindings, crowd evidence and votes have no foreign key
   // to it: they go with it.
   const removeRecords =
-    (cls: RevisionedClass) => async (tx: postgres.TransactionSql, ids: string[]) => {
+    (cls: RevisionedClass) =>
+    async (publication: SourcePublication, ids: string[], sourceId: string) => {
+      const { tx } = publication;
       for (const table of [
         "record_segment",
         "record_binding",
         "binding_queue",
         "report_evidence",
-        "federation_lapsed_copy",
       ]) {
         await tx.unsafe(
           `DELETE FROM conditions.${table} WHERE record_class = $1 AND record_id = ANY($2::text[])`,
@@ -187,68 +198,40 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
         `DELETE FROM conditions.sub_claim WHERE subject_class = $1 AND subject_id = ANY($2::text[])`,
         [cls, ids],
       );
-      await remove(cls, "id")(tx, ids);
+      await removeRows(publication, sourceId, cls, ids, { ended: true });
     };
   const dropOnDemand =
     (cls: RevisionedClass) =>
-    async (tx: postgres.TransactionSql, ids: string[], sourceId: string) => {
-      await removeRecords(cls)(tx, ids);
-      if (cls === "feature") await relink(tx, sourceId, ids);
+    async (publication: SourcePublication, ids: string[], sourceId: string) => {
+      await removeRecords(cls)(publication, ids, sourceId);
+      if (cls === "feature") await relink(publication, sourceId, ids);
     };
+  const end = (
+    rows: { table: string; key: string },
+    where: string,
+    values: Parameters<typeof perSource>[4],
+    act: Parameters<typeof perSource>[5],
+    options?: Parameters<typeof perSource>[6],
+  ) => perSource(sql, busy, rows, where, values, act, options);
   for (const cls of CLASSES) {
     const rows = { table: cls, key: "id" };
-    counts.dropped += await perSource(
-      sql,
-      busy,
-      rows,
-      ON_DEMAND_EXPIRED,
-      [opts.now],
-      dropOnDemand(cls),
-    );
-    counts.expired += await perSource(sql, busy, rows, EXPIRED, [opts.now], tombstone(cls));
-    counts.orphaned += await perSource(sql, busy, rows, ORPHANED, params, tombstone(cls));
-    counts.lapsed += await perSource(
-      sql,
-      busy,
-      rows,
-      PEER_LAPSED,
-      [opts.now, opts.instanceId, opts.peerLapseSec ?? PEER_LIVENESS_LAPSE_SEC],
-      async (tx, ids, sourceId) => {
-        await tombstone(cls)(tx, ids, sourceId);
-        await recordLapsedCopies(tx, cls, ids, opts.now);
-      },
-    );
-    counts.purged += await perSource(
-      sql,
-      busy,
-      rows,
-      PURGEABLE,
-      [opts.now, opts.historyDays],
-      removeRecords(cls),
-    );
+    counts.dropped += await end(rows, ON_DEMAND_EXPIRED, [opts.now], dropOnDemand(cls));
+    counts.expired += await end(rows, EXPIRED, [opts.now], tombstone(cls));
+    counts.orphaned += await end(rows, orphaned(cls), [opts.now], tombstoneOrphaned(cls), {
+      hold: holdEndpoints,
+    });
+    counts.purged += await end(rows, PURGEABLE, [opts.now, opts.historyDays], removeRecords(cls));
   }
-  counts.dropped += await perSource(
-    sql,
-    busy,
-    { table: "observation_latest", key: "series_id" },
-    ON_DEMAND_EXPIRED,
-    [opts.now],
-    remove("observation_latest", "series_id", "bigint"),
-  );
+  const series = { table: "observation_latest", key: "series_id" };
+  counts.dropped += await end(series, ON_DEMAND_EXPIRED, [opts.now], removeSeries);
   const transient = opts.registry
     .properties()
     .filter((p) => p.transient)
     .map((p) => p.code);
   if (transient.length > 0) {
-    counts.transient = await perSource(
-      sql,
-      busy,
-      { table: "observation_latest", key: "series_id" },
-      TRANSIENT_EXPIRED,
-      [opts.now, transient],
-      remove("observation_latest", "series_id", "bigint"),
-      TRANSIENT_BATCH,
-    );
+    counts.transient = await end(series, TRANSIENT_EXPIRED, [opts.now, transient], removeSeries, {
+      batch: TRANSIENT_BATCH,
+    });
   }
   try {
     counts.crowdExpired = await expireCrowdObservations(sql, opts);
@@ -395,11 +378,8 @@ async function crowdBatches(
 ): Promise<number> {
   return retentionBatches(
     busy,
-    () =>
-      sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
-        return batch(tx);
-      }) as Promise<number>,
+    // What a batch removes was over, or never shown: it changes nothing a reader sees.
+    () => publishSources(sql, [CROWD_SOURCE_ID], ({ tx }) => batch(tx)),
   );
 }
 
@@ -433,11 +413,13 @@ async function deleteInBatches(
 ): Promise<number> {
   const cols = key.join(", ");
   return retentionBatches(busy, async () => {
-    const rows = await sql.unsafe(
-      `DELETE FROM conditions.${table} WHERE (${cols}) IN (
+    const rows = await sql.begin((tx) =>
+      tx.unsafe(
+        `DELETE FROM conditions.${table} WHERE (${cols}) IN (
          SELECT ${cols} FROM conditions.${table} WHERE ${where}
           LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED)`,
-      [...params],
+        [...params],
+      ),
     );
     return rows.count;
   });
@@ -449,13 +431,18 @@ async function deleteInBatches(
  * report stays negated: that is the stronger statement.
  */
 async function expireCrowdObservations(sql: postgres.Sql, opts: SweepOptions): Promise<number> {
-  return (await sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
-    const rows = await tx<{ feature_id: string | null; property: string }[]>`
-      UPDATE conditions.observation_latest SET evidence_state = 'expired'
-       WHERE source_id = 'crowd' AND expires_at < ${opts.now}
+  return publishSources(sql, [CROWD_SOURCE_ID], async (publication) => {
+    const { tx } = publication;
+    const rows = await publication.write(
+      CROWD_SOURCE_ID,
+      (version) => tx<{ feature_id: string | null; property: string }[]>`
+      UPDATE conditions.observation_latest
+         SET evidence_state = 'expired', publication_version = ${version},
+             selection_version = ${version}
+       WHERE source_id = ${CROWD_SOURCE_ID} AND expires_at < ${opts.now}
          AND evidence_state IS DISTINCT FROM 'expired' AND evidence_state IS DISTINCT FROM 'negated'
-      RETURNING feature_id, property`;
+      RETURNING feature_id, property`,
+    );
     await refreshFused(
       tx,
       opts.registry,
@@ -465,7 +452,7 @@ async function expireCrowdObservations(sql: postgres.Sql, opts: SweepOptions): P
       opts,
     );
     return rows.length;
-  })) as number;
+  });
 }
 
 /** An on-demand row past its expiry. ($1 = now) */
@@ -485,9 +472,10 @@ const TRANSIENT_BATCH = 5000;
 const PURGEABLE = `r.tombstoned_at < $1::timestamptz - make_interval(days => $2)`;
 
 /**
- * Runs `act` on the rows of `table` matching `where`, one transaction per
- * source under its advisory lock, on the rows that still match once the lock
- * is held — so a poll writing in between is never undone. With `batch`, a
+ * Runs `act` on the rows of `table` matching `where`, one publication per
+ * source, on the rows that still match once the lock
+ * is held — so a poll writing in between is never undone. `hold` takes what
+ * else they are judged by before they are. With `batch`, a
  * source's rows are taken at most that many per transaction, until none is
  * left. A source whose lock is held past `lock_timeout` (a long publication)
  * is left to the next sweep and counted by `busy`. Returns how many rows it
@@ -499,8 +487,14 @@ async function perSource(
   { table, key }: { table: string; key: string },
   where: string,
   params: readonly (string | number | readonly string[])[],
-  act: (tx: postgres.TransactionSql, ids: string[], sourceId: string) => Promise<unknown>,
-  batch?: number,
+  act: (publication: SourcePublication, ids: string[], sourceId: string) => Promise<unknown>,
+  {
+    batch,
+    hold,
+  }: {
+    batch?: number;
+    hold?: (tx: postgres.TransactionSql, sourceId: string) => Promise<unknown>;
+  } = {},
 ): Promise<number> {
   // Both tombstone states qualify. Naming the two partial index predicates lets
   // PostgreSQL combine their bitmaps or scan once on mass expiry. The explicit
@@ -521,7 +515,8 @@ async function perSource(
     do {
       try {
         taken = (await sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtext(${source_id}))`;
+          const publication = await openSourcePublication(tx, [source_id]);
+          await hold?.(tx, source_id);
           const rows = await tx.unsafe<{ id: string }[]>(
             `SELECT r.${key} AS id FROM conditions.${table} r
               WHERE ${where} AND r.source_id = $${params.length + 1} ${limit}`,
@@ -529,7 +524,7 @@ async function perSource(
           );
           if (rows.length === 0) return 0;
           await act(
-            tx,
+            publication,
             rows.map((r) => String(r.id)),
             source_id,
           );

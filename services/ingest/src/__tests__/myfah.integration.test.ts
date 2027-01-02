@@ -9,7 +9,8 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 interface Answer {
@@ -227,20 +228,39 @@ describe("Greece's national feed in storage", () => {
     expect(await stored()).toEqual(before);
   });
 
-  it("keeps the sites, states and prices while the status file fails, also after a restart", async () => {
-    const { down, poll, restart } = harness();
-    await poll(0);
-    const stored = async () => [await live("feature"), await live("offer"), await latest()];
-    const before = await stored();
-    down.add("dynamic");
-    // The locations are read again, with the status file held.
-    await poll(360);
-    expect(await stored()).toEqual(before);
-    restart();
-    await poll(370, "HTTP 500");
-    expect(await stored()).toEqual(before);
-    down.clear();
-    await poll(380);
-    expect(await stored()).toEqual(before);
-  });
+  it.each([200, 304])(
+    "keeps the sites, states and prices through a status outage and restart (locations HTTP %i)",
+    async (status) => {
+      const { answers, down, poll, restart, unchanged } = harness();
+      await poll(0);
+      const stored = async () => [await live("feature"), await live("offer"), await latest()];
+      const deadline = async () => {
+        const [row] = await db.sql<{ freshness_deadline: Date }[]>`
+          SELECT freshness_deadline FROM conditions.source_status WHERE source = ${feed.id}`;
+        return row!.freshness_deadline;
+      };
+      const before = await stored();
+      const freshUntil = await deadline();
+      expect(freshUntil).toEqual(new Date(START + 60 * 60_000));
+      down.add("dynamic");
+      // Reordered locations can be published with held states. A 304 alone
+      // has nothing to publish. Neither answer confirms the old states.
+      if (status === 200) answers.static.Locations.reverse();
+      expect(await poll(360, status === 304 ? "status: HTTP 500" : undefined)).toEqual([
+        "dynamic",
+        "static",
+      ]);
+      expect(unchanged).toEqual(status === 304 ? ["static"] : []);
+      expect(await stored()).toEqual(before);
+      expect(await deadline()).toEqual(freshUntil);
+      restart();
+      await poll(370, "HTTP 500");
+      expect(await stored()).toEqual(before);
+      expect(await deadline()).toEqual(freshUntil);
+      down.clear();
+      await poll(380);
+      expect(await stored()).toEqual(before);
+      expect(await deadline()).toEqual(new Date(START + (380 + 60) * 60_000));
+    },
+  );
 });

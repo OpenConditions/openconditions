@@ -1,7 +1,13 @@
 import { historyRowOf, templateHash, templateOf, validWhilePolled } from "@openconditions/core";
-import { historyEligible, jcs, type ValidationResult } from "@openconditions/model";
-import { insertRows, type Sql, updateRows, upsertClause } from "./bulk.js";
+import {
+  historyEligible,
+  jcs,
+  type PropertyEntry,
+  type ValidationResult,
+} from "@openconditions/model";
+import { insertRows, upsertClause } from "./bulk.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
+import { pinDescriptors } from "./observation-descriptors.js";
 import { cachedUnchanged, type LatestLookup, loadLatest } from "./observation-latest-lookup.js";
 import { partitionCoverage, retentionDaysOf } from "./observation-partitions.js";
 import {
@@ -17,6 +23,7 @@ import {
   HISTORY_KEY,
   historyRowKey,
   instantKey,
+  type Latest,
   type ObservationCounts,
   type ObservationWriteContext,
   type PendingSeries,
@@ -31,8 +38,12 @@ import {
   seriesRowOf,
   startOf,
 } from "./observation-rows.js";
+import { noteNews, populationFor, productOf } from "./observation-turnover.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import type { SourcePublication } from "./publication.js";
+import { moveDeadlines, updateSeries, upsertSeries } from "./published-rows.js";
 import { expiryOf } from "./record-rows.js";
+import { carriedUntil, earlierDeadline, isBulk } from "./unconfirmed.js";
 import type { Rejection } from "./write-records.js";
 
 /**
@@ -44,7 +55,8 @@ export const SERIES_PER_SLICE = 1000;
 
 /** What one write of a source's series uses throughout. */
 export interface SeriesWrite {
-  tx: Sql;
+  publication: SourcePublication;
+  sourceId: string;
   ctx: ObservationWriteContext;
   rejected: Rejection[];
   seal: Seal;
@@ -53,11 +65,12 @@ export interface SeriesWrite {
   /** What earlier polls left in the series' rows, when the write keeps such a cache. */
   cache: LatestCacheWrite | undefined;
   restates: RestatesDigest;
-  frontiers: Map<string, number>;
   counts: ObservationCounts;
   /** Ends the stage under way (`readings/<stage>`). */
   lap: (stage: string) => void;
   receipts: ReceiptCache;
+  /** From when on a property's readings are kept as history: what began before is rolled up. */
+  historyFrom: (property: PropertyEntry) => number;
 }
 
 /** Writes the readings of a slice of a write's series, keyed as `keyString` keys them. */
@@ -65,9 +78,11 @@ export async function writeSeries(
   write: SeriesWrite,
   slice: readonly (readonly [string, PendingSeries])[],
 ): Promise<void> {
-  const { tx, ctx, rejected, seal, hash: hashOf, cache, frontiers, counts, lap, receipts } = write;
+  const { publication, sourceId, ctx, rejected, seal, cache, counts, lap } = write;
+  const { hash: hashOf, receipts } = write;
+  const { tx } = publication;
   const now = Date.parse(ctx.now);
-  const covers = partitionCoverage(now);
+  const covers = partitionCoverage(ctx.registry, now);
   const hashes = new Map<Rec, string>();
   let cached = new Set<string>();
   if (cache !== undefined) {
@@ -115,8 +130,8 @@ export async function writeSeries(
   const latest = await loadLatest(tx, lookups);
   lap("readings/lookup");
   const bySeries = new Map<string, Rec[]>();
-  const legacyAcquisitions: ReceiptAcquisition[] = [];
-  const expiryMoved = new Map<number, unknown>();
+  const expiryMoved = new Map<number, string | null>();
+  const unconfirmed: Latest[] = [];
   let handled = 0;
   for (const [k, { drafts: series }] of looked) {
     const held = latest.get(k);
@@ -140,6 +155,9 @@ export async function writeSeries(
     let inEffectAt = renewed ? -Infinity : (held?.effective_from.getTime() ?? -Infinity);
     let inEffectProvenance = renewed ? null : (held?.credit_provenance ?? null);
     let inEffectBaseline = renewed ? null : (held?.baseline ?? null);
+    // Whether any draft of the series could be read, and whether one could not.
+    let confirmed = false;
+    let refused = false;
     for (const draft of series) {
       if (++handled % RECORDS_PER_TURN === 0) await pause();
       let hash: string;
@@ -151,6 +169,7 @@ export async function writeSeries(
           id: typeof draft["id"] === "string" ? draft["id"] : undefined,
           issues: [{ path: [], code: "custom", message: (error as Error).message }],
         });
+        refused = true;
         continue;
       }
       // A peer's record that states a validity ends its series there: a change.
@@ -166,19 +185,13 @@ export async function writeSeries(
         sameResult(inEffectProvenance, creditProvenance(draft));
       const superseded =
         polled && held !== undefined && !renewed && startOf(draft) < held.effective_from.getTime();
-      if ((!polled && identical) || restated || superseded) {
+      if (
+        (!polled && identical && sameResult(inEffectProvenance, creditProvenance(draft))) ||
+        restated ||
+        superseded
+      ) {
         counts.unchanged++;
-        if (
-          ctx.captureEvidence === "acquired" &&
-          held !== undefined &&
-          held.contributor_receipt_id === null &&
-          !superseded
-        ) {
-          legacyAcquisitions.push({
-            row: { series_id: held.series_id, content_hash: held.content_hash },
-            provenance: draft["provenance"] as Rec,
-          });
-        }
+        confirmed ||= !superseded;
         // A reading fetched again keeps its row; only the expiry its source now states moves.
         if (
           held !== undefined &&
@@ -188,7 +201,7 @@ export async function writeSeries(
         ) {
           expiryMoved.set(
             held.series_id,
-            (draft["freshness"] as Rec | undefined)?.["expiresAt"] ?? null,
+            ((draft["freshness"] as Rec | undefined)?.["expiresAt"] as string | undefined) ?? null,
           );
         }
         continue;
@@ -196,8 +209,10 @@ export async function writeSeries(
       const sealed = prepared.get(draft) ?? seal(draft, hash);
       if (!sealed.ok) {
         rejected.push({ class: "observation", id: draft["id"] as string, issues: sealed.issues });
+        refused = true;
         continue;
       }
+      confirmed = true;
       // An older quantity reading belongs in history but cannot replace the
       // state in effect. Equal instants are corrections, in incoming order.
       if (startOf(draft) >= inEffectAt) {
@@ -211,34 +226,23 @@ export async function writeSeries(
       records.push(sealed.value);
       bySeries.set(k, records);
     }
+    if (refused && !confirmed && held !== undefined && isBulk(first)) unconfirmed.push(held);
   }
   lap("readings/compare");
 
-  await captureContributorReceipts(tx, legacyAcquisitions, ctx.now, receipts);
-  if (legacyAcquisitions.length > 0)
-    await tx.unsafe(
-      `UPDATE conditions.observation_latest l SET contributor_receipt_id=r.contributor_receipt_id
-       FROM jsonb_to_recordset($1::text::jsonb) AS r(series_id bigint,content_hash text,contributor_receipt_id text)
-       WHERE l.series_id=r.series_id AND l.contributor_receipt_id IS NULL AND l.reading->>'contentHash'=r.content_hash`,
-      [JSON.stringify(legacyAcquisitions.map((a) => a.row))],
-    );
+  const until =
+    unconfirmed.length > 0 ? await carriedUntil(tx, sourceId, "observation") : undefined;
+  if (until !== undefined)
+    for (const held of unconfirmed)
+      expiryMoved.set(held.series_id, earlierDeadline(held.expires_at, until));
 
-  if (expiryMoved.size > 0) {
-    await tx.unsafe(
-      `UPDATE conditions.observation_latest l
-          SET expires_at = n.expires_at::timestamptz,
-              reading = CASE WHEN n.expires_at IS NULL
-                THEN l.reading #- '{freshness,expiresAt}'
-                ELSE jsonb_set(l.reading, '{freshness,expiresAt}', to_jsonb(n.expires_at)) END
-         FROM jsonb_to_recordset($1::text::jsonb) AS n(series_id bigint, expires_at text)
-        WHERE l.series_id = n.series_id`,
-      [
-        JSON.stringify(
-          [...expiryMoved].map(([series_id, expires_at]) => ({ series_id, expires_at })),
-        ),
-      ],
-    );
-  }
+  await moveDeadlines(
+    publication,
+    sourceId,
+    "observation_latest",
+    [...expiryMoved].map(([key, expiresAt]) => ({ key, expiresAt })),
+    ctx.now,
+  );
   lap("readings/restated");
 
   const acquisitions: ReceiptAcquisition[] = [];
@@ -246,7 +250,7 @@ export async function writeSeries(
   const readingRows: Rec[] = [];
   // The whole row of a series written by its reading alone, should its row have gone.
   const wholeRowOf = new Map<number, () => Rec>();
-  const history: { key: string; row: Rec }[] = [];
+  const history: { key: string; row: Rec; record: Rec }[] = [];
   // The history row of the reading each series' latest row takes, if it has one.
   const newestHistoryOf = new Map<string, Rec>();
   // The reading each series' latest row takes.
@@ -269,11 +273,9 @@ export async function writeSeries(
     // carries the history, at a fraction of the rows.
     const component = (firstRecord["subject"] as Rec)["componentKey"] !== undefined;
     const retentionDays =
-      component && property.retention?.componentHistory === false
+      ctx.keepsHistory === false || (component && property.retention?.componentHistory === false)
         ? undefined
         : retentionDaysOf(property);
-    const rollupPeriod = property.retention?.rollup?.period;
-    const frontier = rollupPeriod === undefined ? undefined : frontiers.get(rollupPeriod);
     for (const record of records) {
       const effective = effectiveFrom(record);
       const current = prev === undefined || Date.parse(effective) >= prev.effective_from.getTime();
@@ -296,15 +298,17 @@ export async function writeSeries(
         historyEligible(record as unknown as Parameters<typeof historyEligible>[0]) &&
         (changed || creditChanged || !property.retention?.changeOnly)
       ) {
-        if (covers(retentionDays, startOf(record))) {
-          if (frontier !== undefined && startOf(record) < frontier) counts.pastRollup++;
+        // A forecast is no measurement: no rollup counts it.
+        if (record["forecast"] === undefined && startOf(record) < write.historyFrom(property)) {
+          counts.pastRollup++;
+        } else if (covers(retentionDays, startOf(record))) {
           const row = {
             retention_days: retentionDays,
             // Poll attempts outlive finite history only; a keep-everything row
             // keeps its payload hash itself.
             ...historyRowOf(record, property.result, retentionDays > 0 ? ctx : {}),
           };
-          history.push({ key: k, row });
+          history.push({ key: k, row, record });
           if (current) newestHistoryOf.set(k, row);
           acquisitions.push({ row, provenance: record["provenance"] as Rec, history: true });
         } else {
@@ -337,31 +341,29 @@ export async function writeSeries(
   lap("readings/receipts");
 
   const returning = "series_id, subject_key, property, qualifier_key, source_id";
-  type Written = { series_id: number } & Record<
+  type Written = { series_id: number; bytes?: number } & Record<
     "subject_key" | "property" | "qualifier_key" | "source_id",
     string
   >;
-  const upsert = (rows: readonly Rec[]) =>
-    insertRows<Written>(
-      tx,
-      "observation_latest",
-      SERIES_COLUMNS,
-      rows,
-      // A moved speed site keeps its series ID and history. Fence the
-      // previous location out of new road profiles without deleting history.
-      // Reading-only updates never write the template or this boundary.
-      `${upsertClause(SERIES_KEY, SERIES_COLUMNS)},
-        location_changed_at = CASE WHEN excluded.property='traffic.speed'
+  const upsert = async (rows: readonly Rec[]) =>
+    (
+      await upsertSeries<Written>(publication, sourceId, SERIES_KEY, SERIES_COLUMNS, rows, {
+        // A moved speed site keeps its series ID and history. Fence the
+        // previous location out of new road profiles without deleting history.
+        // Reading-only updates never write the template or this boundary.
+        set: `location_changed_at = CASE WHEN excluded.property='traffic.speed'
           AND (observation_latest.template->'location') IS DISTINCT FROM (excluded.template->'location')
           THEN GREATEST(observation_latest.location_changed_at,excluded.effective_from)
           ELSE observation_latest.location_changed_at END`,
-      returning,
-    );
+        returning: counts.turnover
+          ? `${returning}, pg_column_size(observation_latest) AS bytes`
+          : returning,
+      })
+    ).rows;
   // A series whose template did not change: only its reading moves.
-  const moved = await updateRows<Written>(
-    tx,
-    "observation_latest",
-    { name: "series_id", type: "bigint" },
+  const { rows: moved } = await updateSeries<Written>(
+    publication,
+    sourceId,
     READING_COLUMNS_OF_LATEST,
     readingRows,
     returning,
@@ -381,11 +383,66 @@ export async function writeSeries(
   lap("readings/latest");
   const ids = new Map([...latest].map(([k, l]) => [k, l.series_id]));
   const writtenIds = new Map<string, number>();
+  const revised = new Set<string>();
   for (const w of written) {
     const k = seriesRowKey(w, w.source_id);
     ids.set(k, Number(w.series_id));
     writtenIds.set(k, Number(w.series_id));
+    if (counts.turnover && w.bytes !== undefined) {
+      const { news } = counts.turnover;
+      counts.turnover.bytes += w.bytes;
+      if (latest.has(k)) {
+        revised.add(k);
+        noteNews(news, `${k}\u0000${newestOf.get(k)?.templateHash ?? ""}`);
+      } else noteNews(news, k);
+    }
   }
+  if (counts.turnover) {
+    // Use the full series key already compared in this slice. Count a
+    // repeated instant once, and include warm-cache hits in the overlap.
+    for (const [k, { key, drafts }] of slice) {
+      const first = newestOf.get(k)?.record ?? drafts[0];
+      if (
+        !first ||
+        first["forecast"] ||
+        (first["subject"] as Rec | undefined)?.["kind"] !== "feature" ||
+        (first["provenance"] as Rec | undefined)?.["origin"] !== "feed" ||
+        (first["provenance"] as Rec)["accessMode"] !== "bulk"
+      )
+        continue;
+      const prior = latest.get(k);
+      const held = cached.has(k) || (prior && (prior.expires_at?.getTime() ?? Infinity) > now);
+      if (!held && !writtenIds.has(k) && !(prior && expiryMoved.has(prior.series_id))) continue;
+      const product = productOf(
+        key.property,
+        (first["subject"] as Rec)["componentKey"] !== undefined,
+      );
+      const tally = populationFor(counts.turnover.products, product);
+      // A series that had expired has its row still. Its return adds none.
+      const known = cached.has(k) || prior !== undefined;
+      if (!known) tally.before--;
+      if (
+        (expiryOf(first) ?? Infinity) <= now ||
+        (typeof first["validUntil"] === "string" && Date.parse(first["validUntil"]) <= now)
+      )
+        continue;
+      if (revised.has(k)) tally.revisions++;
+      const field = known ? "overlap" : "births";
+      tally[field]++;
+      counts.turnover[field]++;
+    }
+  }
+  await pinDescriptors(
+    tx,
+    history.map(({ key, row, record }) => ({
+      row,
+      record,
+      seriesId: Number(ids.get(key)),
+      latest: latest.get(key),
+      hash: newestHistoryOf.get(key) === row ? newestOf.get(key)?.templateHash : undefined,
+    })),
+    counts.turnover,
+  );
   // One statement may not touch a row twice: a reading repeated in one poll
   // keeps its last copy, however its source spelled the instants.
   const rows = new Map(
@@ -430,16 +487,12 @@ export async function writeSeries(
         cache.set(k, {
           seriesId: id,
           contentHash: newest["contentHash"] as string,
-          ...(polled
-            ? {
-                templateHash: writtenRow.templateHash,
-                restates: write.restates(
-                  newest["result"],
-                  creditProvenance(newest),
-                  newest["baseline"] ?? null,
-                ),
-              }
-            : {}),
+          templateHash: writtenRow.templateHash,
+          restates: write.restates(
+            newest["result"],
+            creditProvenance(newest),
+            newest["baseline"] ?? null,
+          ),
           effectiveFrom: startOf(newest),
           expiresAt: expiryOf(newest),
           ended: newest["validUntil"] !== undefined,
@@ -450,19 +503,15 @@ export async function writeSeries(
       cache.set(k, {
         seriesId: Number(held.series_id),
         contentHash: held.content_hash,
-        ...(polled
-          ? {
-              templateHash: held.template_hash,
-              restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null),
-            }
-          : {}),
+        templateHash: held.template_hash,
+        restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null),
         effectiveFrom: held.effective_from.getTime(),
         expiresAt:
           movedTo === undefined
             ? (held.expires_at?.getTime() ?? null)
             : movedTo === null
               ? null
-              : Date.parse(movedTo as string),
+              : Date.parse(movedTo),
         ended: held.ended,
       });
     } else if (cache.get(k) !== undefined) {

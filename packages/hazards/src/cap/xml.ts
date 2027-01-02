@@ -1,5 +1,5 @@
-import type { RecordSkipReason } from "@openconditions/ingest-framework";
-import { XMLParser } from "fast-xml-parser";
+import type { RecordSkipReason } from "@openconditions/ingest-framework/importer";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { isRecord } from "../records.js";
 import { isRepeatableCap } from "./repeatable.js";
 import type { CapAlert } from "./types.js";
@@ -128,7 +128,8 @@ function decode(body: Buffer): string {
  * that declares XML entities (CAP needs none, and an internal entity is the
  * billion-laughs amplification vector), on one whose root is not `alert`,
  * which is no CAP message but a publisher's error or index page, and on a
- * message of an earlier CAP version (`unsupported_version`). A root `alert`
+ * message of an earlier CAP version (`unsupported_version`), and on one that is
+ * not well-formed, such as one cut short. A root `alert`
  * that declares no namespace at all is read as CAP 1.2. The text is decoded
  * as its XML declaration says ({@link decode}).
  */
@@ -148,6 +149,10 @@ export function readCapXml(body: Buffer, requireNamespace = false): CapAlert {
       "malformed",
     );
   }
+  // The parser closes whatever a cut document left open, and a warning cut after
+  // its first area would be one for that area alone.
+  if (XMLValidator.validate(text) !== true)
+    throw new CapReadError("CAP: the alert is no well-formed XML", "malformed");
   const namespace = rootNamespace(text, alert);
   if (requireNamespace && namespace === undefined)
     throw new CapReadError("CAP: missing CAP 1.2 namespace", "malformed");

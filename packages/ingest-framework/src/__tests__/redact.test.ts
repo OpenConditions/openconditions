@@ -8,6 +8,21 @@ describe("redactUrl", () => {
     expect(out).toBe("https://h.test/a?client_id=***&client_secret=***");
   });
 
+  it("blanks a login and a fragment", () => {
+    for (const login of ["alice:SuperSecret99", "alice", ":SuperSecret99"]) {
+      expect(redactUrl(`https://${login}@h.test/a?k=abc#access_token=Fragment99`)).toBe(
+        "https://***@h.test/a?k=***#***",
+      );
+    }
+    expect(redactUrl("https://h.test/a")).toBe("https://h.test/a");
+  });
+
+  it("blanks them of an address that cannot be read as well", () => {
+    expect(redactUrl("https://alice:SuperSecret99@h test/a#token")).toBe("https://***@h test/a");
+    expect(redactUrl("https://alice:p/w@h test/a?k=abc")).toBe("https://***@h test/a");
+    expect(redactUrl("/a/b?k=abc")).toBe("/a/b");
+  });
+
   it("is path-blind: a secret duplicated into the URL PATH survives (Mobilithek shape)", () => {
     const out = redactUrl(
       "https://mobilithek.info:8443/mobilithek/api/v1.0/subscription/999999secretid/clientPullService?subscriptionID=999999secretid",
@@ -53,6 +68,23 @@ describe("redactSecrets", () => {
     expect(out).toBe("url?token=***&x=1");
   });
 
+  it("finds a secret as an address spells it", () => {
+    const secret = "AbCd+EfGh/IjKl= 99é";
+    for (const spelt of [
+      encodeURIComponent(secret),
+      encodeURI(secret),
+      new URLSearchParams({ k: secret }).toString().slice(2),
+      new URL(`https://h.test/?${secret}`).search.slice(1),
+    ]) {
+      expect(redactSecrets(`https://h.test/v1/${spelt}/data`, [secret])).toBe(
+        "https://h.test/v1/***/data",
+      );
+    }
+    expect(redactSecrets("k=secret\ud800", ["secret\ud800"])).toBe("k=***");
+    // Longer by its spelling alone, it is still as short as it is.
+    expect(redactSecrets("a%2Fb%2Fc", ["a/b/c"])).toBe("a%2Fb%2Fc");
+  });
+
   it("leaves text with no matching secret unchanged", () => {
     expect(redactSecrets("https://h.test/x", ["unrelated-longer-value"])).toBe("https://h.test/x");
   });
@@ -87,9 +119,9 @@ describe("feedSecretValues", () => {
 
   it("collects resolved values of the feed's credentials, filtered by length", () => {
     const values = feedSecretValues(keyed, {
-      XX_TEST_EVENTS_TOKEN: "longenoughtoken",
-      XX_TEST_EVENTS_SUB_ID: "999999secretid",
-      XX_TEST_EVENTS_SHORT: "ab",
+      "xx-test-events.token": "longenoughtoken",
+      "xx-test-events.sub_id": "999999secretid",
+      "xx-test-events.short": "ab",
     });
     expect(values.sort()).toEqual(["999999secretid", "longenoughtoken"].sort());
   });
@@ -105,12 +137,12 @@ describe("feedSecretValues", () => {
         },
       },
     });
-    const env = { XX_TEST_EVENTS_SUBSCRIPTION_ID: "648508602333433856, 648512079906336768" };
-    expect(feedSecretValues(fanned, env).sort()).toEqual(
+    const values = { "xx-test-events.subscription_id": "648508602333433856, 648512079906336768" };
+    expect(feedSecretValues(fanned, values).sort()).toEqual(
       ["648508602333433856, 648512079906336768", "648508602333433856", "648512079906336768"].sort(),
     );
     const message = "HTTP 403 fetching https://m/subscription/648512079906336768/pull";
-    expect(redactSecrets(message, feedSecretValues(fanned, env))).toBe(
+    expect(redactSecrets(message, feedSecretValues(fanned, values))).toBe(
       "HTTP 403 fetching https://m/subscription/***/pull",
     );
   });

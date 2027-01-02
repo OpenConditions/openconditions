@@ -4,6 +4,7 @@ import {
   type ManagedScheduler,
 } from "@openconditions/core/server";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { costOf } from "./api/bounds.js";
 import { scopeOf } from "./api/scope.js";
 
 /**
@@ -25,21 +26,18 @@ export interface RateLimiterOptions {
   max: number;
   /** Window over which a full `max` tokens regenerate, in milliseconds. */
   windowMs: number;
-  /** Client key; defaults to forwarded IP + TCP peer (XFF-rotation resistant). */
+  /** Client key; default {@link clientKey}. */
   keyFn?: (req: FastifyRequest) => string;
   /** Injectable clock — defaults to Date.now (tests pass a controllable one). */
   now?: () => number;
 }
 
 /**
- * Composite key of the proxy-derived IP and the real TCP peer. Behind Traefik
- * `req.ip` is the forwarded client; the peer pins direct-exposure clients so a
- * spoofed X-Forwarded-For can't mint a fresh bucket per request.
+ * Who a request counts for: the address that connected, or the client a proxy
+ * the operator named forwards it for ({@link createTrustProxy}). Everything a
+ * client may only do so much of goes by this one key.
  */
-function defaultKeyFn(req: FastifyRequest): string {
-  const peer = req.socket?.remoteAddress ?? "unknown";
-  return `${clientAddressKey(req.ip)}|${peer}`;
-}
+export const clientKey = (req: FastifyRequest): string => clientAddressKey(req.ip);
 
 export class RateLimiter {
   private readonly buckets = new Map<string, Bucket>();
@@ -52,7 +50,7 @@ export class RateLimiter {
   constructor(opts: RateLimiterOptions) {
     this.max = opts.max;
     this.windowMs = opts.windowMs;
-    this.keyFn = opts.keyFn ?? defaultKeyFn;
+    this.keyFn = opts.keyFn ?? clientKey;
     this.now = opts.now ?? Date.now;
     // Only sweep stale buckets under the real clock; tests inject `now` and
     // drive time manually, so they neither need nor want a background timer.
@@ -64,8 +62,26 @@ export class RateLimiter {
     }
   }
 
-  /** Token-bucket decision for one key. */
-  consume(key: string): { allowed: boolean; retryAfterSec: number } {
+  /** Token-bucket decision for one key; a request that costs more than there ever is takes it all. */
+  consume(key: string, cost = 1): { allowed: boolean; retryAfterSec: number } {
+    const needed = Math.min(cost, this.max);
+    const bucket = this.filled(key);
+    if (bucket.tokens < needed) {
+      const missing = needed - bucket.tokens;
+      const retryAfterSec = Math.ceil(((missing / this.max) * this.windowMs) / 1000);
+      return { allowed: false, retryAfterSec: Math.max(1, retryAfterSec) };
+    }
+    bucket.tokens -= needed;
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  /** Takes what a request turned out to cost, if need be from what is still to come: at most a window's worth. */
+  charge(key: string, cost: number): void {
+    const bucket = this.filled(key);
+    bucket.tokens = Math.max(-this.max, bucket.tokens - cost);
+  }
+
+  private filled(key: string): Bucket {
     const now = this.now();
     let bucket = this.buckets.get(key);
     if (!bucket) {
@@ -75,19 +91,14 @@ export class RateLimiter {
     const elapsed = now - bucket.lastRefill;
     bucket.tokens = Math.min(this.max, bucket.tokens + (elapsed / this.windowMs) * this.max);
     bucket.lastRefill = now;
-
-    if (bucket.tokens < 1) {
-      const retryAfterSec = Math.ceil((((1 - bucket.tokens) / this.max) * this.windowMs) / 1000);
-      return { allowed: false, retryAfterSec: Math.max(1, retryAfterSec) };
-    }
-    bucket.tokens -= 1;
-    return { allowed: true, retryAfterSec: 0 };
+    return bucket;
   }
 
   /** Fastify `onRequest`/`preHandler` hook applying the limit, keyed per client. */
   hook() {
     return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> => {
-      const { allowed, retryAfterSec } = this.consume(this.keyFn(req));
+      const cost = costOf(req.routeOptions?.url, req.query);
+      const { allowed, retryAfterSec } = this.consume(this.keyFn(req), cost);
       if (!allowed) {
         reply.header("Retry-After", String(retryAfterSec));
         return reply.status(429).send({ error: "Too many requests", retryAfter: retryAfterSec });
@@ -99,6 +110,7 @@ export class RateLimiter {
   private cleanup(): void {
     const now = this.now();
     for (const [key, bucket] of this.buckets) {
+      // A debt of a window and a full bucket after it: nothing is forgiven by forgetting.
       if (now - bucket.lastRefill > this.windowMs * 2) this.buckets.delete(key);
     }
   }
@@ -110,22 +122,30 @@ export class RateLimiter {
   }
 }
 
-// Internal callers (the container healthcheck, a co-located CLI) reach us over
-// the loopback peer and skip the limiter entirely.
-const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+/** How often a forwarding header nobody vouches for is said to be ignored. */
+const FORWARDED_WARNING_MS = 10 * 60_000;
 
 /**
- * Applies `limiter` to every request but the health probe (`/status`),
- * loopback peers and the operator. Register it after `registerScope`, whose
- * hook decides the scope this one reads.
+ * Applies `limiter` to every request but the health probe (`/status`) and the
+ * operator's. A loopback peer is limited like any other: a proxy on the same host
+ * connects from there. Register it after `registerScope`, whose hook decides the
+ * scope this one reads.
  */
 export function registerRateLimit(app: FastifyInstance, limiter: RateLimiter): void {
   const rateLimit = limiter.hook();
+  let warnedAt = Number.NEGATIVE_INFINITY;
   app.addHook("onRequest", async (req, reply) => {
+    const ignored =
+      req.headers["x-forwarded-for"] !== undefined && req.ip === req.socket.remoteAddress;
+    if (ignored && Date.now() - warnedAt >= FORWARDED_WARNING_MS) {
+      warnedAt = Date.now();
+      // Without the address: a client can send the header itself.
+      req.log.warn(
+        "an X-Forwarded-For was ignored, since TRUST_PROXY_CIDRS does not name who sent it: if that is your reverse proxy, name it, or all clients behind it share one limit",
+      );
+    }
     if (req.url === "/status" || req.url.startsWith("/status?")) return;
     if (scopeOf(req) === "operator") return;
-    const peer = req.socket?.remoteAddress;
-    if (peer && LOOPBACK.has(peer)) return;
     return rateLimit(req, reply);
   });
 }

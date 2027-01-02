@@ -21,6 +21,7 @@ import {
 import { type SQL, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  bigint,
   boolean,
   check,
   doublePrecision,
@@ -32,15 +33,39 @@ import {
   primaryKey,
   smallint,
   text,
+  unique,
 } from "drizzle-orm/pg-core";
 import { conditionsSchema, geometry, geometryPoint, tstz } from "./columns.js";
 
 /** The record classes that keep a row and revisions per record; observations are series. */
-export type RevisionedClass = "situation" | "feature" | "offer";
+export const REVISIONED_CLASSES = ["situation", "feature", "offer"] as const;
+export type RevisionedClass = (typeof REVISIONED_CLASSES)[number];
 
 /** A CHECK body that also lets the column be null. */
 const nullableEnum = (column: string, values: readonly string[]): SQL =>
   sql.raw(`${column} IS NULL OR ${enumCheckSql(column, values)}`);
+
+/**
+ * The source versions a row was last changed at (`source_publication`). None
+ * is indexed: a source's rows are walked in insertion order and the versions
+ * read on the way, so stamping a row costs no index entry. They have no
+ * default: a row stored outside a publication is refused.
+ */
+function publicationColumns() {
+  return {
+    /** The last change of anything a reader sees, except a deadline that was only extended. */
+    publicationVersion: bigint("publication_version", { mode: "number" }).notNull(),
+    /**
+     * The last change of what decides who may see the row: whether it stands,
+     * where it is, what it is, whose it is and under what terms. A row that
+     * fails a filter now and has not changed here since a reader's version
+     * failed it then too.
+     */
+    selectionVersion: bigint("selection_version", { mode: "number" }).notNull(),
+    /** The last time its deadline moved while the rest of the row stood. */
+    deadlineVersion: bigint("deadline_version", { mode: "number" }).notNull(),
+  };
+}
 
 /**
  * The kernel columns every class table promotes from its `record`: identity,
@@ -77,9 +102,16 @@ function kernelColumns() {
     tombstonedAt: tstz("tombstoned_at"),
     /**
      * When this instance first stored the record, by the database clock that
-     * also stamps a source's `restricted_since`; never rewritten.
+     * also stamps a source's `copy_withheld_since`; never rewritten.
      */
     createdAt: tstz("created_at").notNull().defaultNow(),
+    ...publicationColumns(),
+    /**
+     * Where the row stands among its source's rows: taken when it is inserted
+     * and never changed or given out again, so a walk by position meets every
+     * row inserted since it began after all those it began with.
+     */
+    position: bigint("position", { mode: "number" }).notNull().generatedByDefaultAsIdentity(),
   };
 }
 
@@ -169,7 +201,8 @@ export const situation = conditionsSchema.table(
     check("situation_evidence_state_check", nullableEnum("evidence_state", EVIDENCE_STATES)),
     index("situation_geom_idx").using("gist", t.geom),
     index("situation_kind_type_idx").on(t.kind, t.type),
-    // A source's records, paged by id (the federation reconcile).
+    // A source's records, walked in the order they were inserted.
+    unique("situation_source_id_position_key").on(t.sourceId, t.position),
     index("situation_source_id_id_idx").on(t.sourceId, t.id),
     index("situation_canonical_id_idx").on(t.canonicalId),
     index("situation_valid_to_idx").on(t.validTo),
@@ -248,6 +281,7 @@ export const feature = conditionsSchema.table(
     check("feature_lifecycle_check", sql.raw(enumCheckSql("lifecycle", LIFECYCLES))),
     index("feature_geom_idx").using("gist", t.geom),
     index("feature_kind_type_idx").on(t.kind, t.type),
+    unique("feature_source_id_position_key").on(t.sourceId, t.position),
     index("feature_source_id_id_idx").on(t.sourceId, t.id),
     index("feature_canonical_id_idx").on(t.canonicalId),
     index("feature_kind_lifecycle_idx").on(t.kind, t.lifecycle),
@@ -366,6 +400,7 @@ export const offer = conditionsSchema.table(
     index("offer_subject_id_component_key_idx").on(t.subjectId, t.componentKey),
     index("offer_kind_valid_to_idx").on(t.kind, t.validTo),
     index("offer_geom_idx").using("gist", t.geom),
+    unique("offer_source_id_position_key").on(t.sourceId, t.position),
     index("offer_source_id_id_idx").on(t.sourceId, t.id),
     index("offer_canonical_id_idx").on(t.canonicalId),
     ...sweepIndexes("offer", t),

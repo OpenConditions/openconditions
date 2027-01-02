@@ -8,7 +8,8 @@ import type { LayoutRow } from "./row.js";
 /**
  * Decode a payload into rows. A row with no placeable point carries none but
  * says why; the domain decides whether to skip it. An item that is no record
- * at all is left out and reported to `onSkip` with the reason.
+ * at all is left out and reported to `onSkip` with the reason. Throws on a
+ * payload without the list or the columns the block reads.
  */
 export function decodeLayout(
   kind: "geojson" | "json" | "csv",
@@ -17,6 +18,5 @@ export function decodeLayout(
   onSkip?: (reason: RecordSkipReason) => void,
 ): LayoutRow[] {
   if (kind === "csv") return decodeCsv(payload, block);
-  const text = payload.toString("utf8");
-  return kind === "geojson" ? decodeGeoJson(text, block) : decodeJson(text, block, onSkip);
+  return kind === "geojson" ? decodeGeoJson(payload, block) : decodeJson(payload, block, onSkip);
 }

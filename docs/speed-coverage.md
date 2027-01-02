@@ -20,6 +20,8 @@ curl -fsS "$base/segments.geojson?bbox=4.40,51.90,4.52,51.98" |
 
 An empty collection can mean there are no imported roads in the box. If roads have no measurements, check that sensors matched those roads, that the readings are fresh and that all contributing publishers permit public use. A sensor can have a [current reading](api.md#find-facilities-and-readings) without a matching road segment.
 
+If the response contains `"truncated": true`, the box holds more segments than one response carries. Segments with a speed come first. Ask for smaller boxes to get the rest.
+
 Look at the feature geometry as well as the speed. A counter produces a point on the matched road. A measured link follows the part of the road it covers. Several features can share a `segment_id`. Use `from_fraction` and `to_fraction` to distinguish them. They run from 0 to 1 in the direction of travel along the graph line in longitude and latitude. Equal values identify a point.
 
 Where links overlap, the service splits the line at their endpoints and averages readings from the same source only where they overlap. A nearby counter keeps its own reading. Only measurements covering a whole directed way can supply an estimate for a neighbouring way.
@@ -28,7 +30,11 @@ Where links overlap, the service splits the line at their endpoints and averages
 
 By default the primary derives profiles after the [scheduled road rebuild](configuration.md). Use `GET /segments/profiles.json?coverage=1` for historical speeds on measured stretches. The plain URL returns whole directed ways. The coverage view requires a positive free-flow speed. It adds `from_fraction`, `to_fraction` and `geometry` to partial profiles. The geometry is a list of longitude and latitude pairs in travel order. Match that line to the routing graph before applying the profile. A way ID alone can cover several edges.
 
-Read `hourly` from Sunday at midnight in the region's local time. Each of the 168 entries gives the median speed in km/h for that hour of the week. A null means there were fewer than 20 samples. The service keeps samples and contributor permissions separate for each stretch. A restricted hour withholds that stretch from the public response. When a site moves, the next derivation drops the history before the move and any hour shared by both locations. Point counters and reconstructed journey times do not supply historical speeds.
+If the response is empty, check that the graph is ready and that the primary finished deriving profiles for that graph. Both URLs withhold profiles while the graph is rebuilding or if `SEGMENT_REGIONS` differs from the active graph, including a change to a region's time zone.
+
+Read `hourly` from Sunday at midnight in the region's local time. Each of the 168 entries gives the median speed in km/h for that hour of the week. A null means there were fewer than 20 samples. The service keeps samples and contributor permissions separate for each stretch. A restricted hour withholds that stretch from the public response. When a site moves, the next derivation drops the history before the move and any hour shared by both locations. An hour also drops out if any sample came from a different location or lacks a recorded location. Point counters and reconstructed journey times do not supply historical speeds.
+
+Each sample counts once. For example, one hour with 12 fast readings outweighs two hours with four slow readings each. A change in polling interval can shift the median. Gaps contribute no samples and both occurrences of a repeated local hour count together. The minimum can come from a single day, even if the readings cover only part of an hour.
 
 ### Read speeds for routing
 
@@ -87,7 +93,11 @@ If `fresh` exceeds `matched`, start with the largest count in `unmatched`.
 - For `ambiguous`, `direction`, `road_reference` or `carriageway`, compare the [site and road](#why-a-site-can-have-a-speed-but-no-segment).
 - For `no_nearby_road`, check graph coverage. For `geometry`, check for unusable coordinates or a link too short to establish a heading. For `no_continuous_path`, look for gaps along the link. A `search_limit` means the matcher found too many candidate roads or paths to verify a unique match.
 
-For a router that requests `/segments/speed.csv?coverage=1`, the optional last column `speed_sites` identifies the source, refresh time in Unix milliseconds and station numbers. For example, `nl-ndw-flow:1767225600000:1;2` means two stations supplied this speed. Count each number once within that response only. The field stays empty without station evidence. The server omits the column if adding it would take the feed above 32 MiB.
+If every speed is missing at once, check the active road graph and the primary ingest log for `segment-speed refresh failed`. Speeds disappear if the graph is still building, the refresh used a different graph or the last completed refresh is at least 15 minutes old. Individual speeds can expire earlier when an input expires.
+
+Request `/segments/speed.csv?coverage=1` to see when each speed expires. Stop using each measured or derived speed by `valid_until_ms`, a Unix timestamp in milliseconds. The last column `speed_sites` identifies the source, refresh time in Unix milliseconds and station numbers. For example, `nl-ndw-flow:1767225600000:1;2` means two stations supplied this speed. Count each number once within that response only. The field stays empty without station evidence.
+
+The router accepts up to 32 MiB of speed CSV and 64 MiB of profile JSON, with at most 65,536 profiles. A clipped path can have at most 2,048 vertices and the speed CSV can contain at most 350,000 vertices in total. If the requested feed exceeds these limits or the profile reader's JSON structure limits, the server returns HTTP 503 with an error message. Treat this as a failed refresh. Keep observing the expiry times of any speeds you already have.
 
 Compare the same refresh and scope with the router's own counts. A short link may cover no complete routing edge.
 
@@ -99,7 +109,7 @@ Set `TRAVEL_TIME_ROUTING=true` on primary ingest, select a travel time feed such
 
 The Dutch travel time poll starts 62 seconds before each scheduled speed refresh. A poll that finishes late can miss that refresh. Check the feed's last successful poll and the `asOf` time of the speed counts if readings lag.
 
-Speeds from travel times follow measured speeds in `/segments/speed.csv`. The plain CSV keeps the same eight columns. With `?coverage=1`, a response containing travel times adds `valid_until_ms` before `speed_sites`. Stop using each derived speed by that Unix millisecond timestamp. A combined row expires with its first expiring part. The field is empty for measured links. Read the header on each response.
+Speeds from travel times follow measured speeds in `/segments/speed.csv`. The plain CSV keeps the same eight columns. With `?coverage=1`, the deadline for a combined row is the first expiry of any of its parts.
 
 To compare the same refresh with and without the Dutch travel times, remove the rows that name their feed.
 
@@ -143,6 +153,7 @@ The counts are of the last speed refresh. If a later poll withdraws a time, move
 
 | Reason                                                                                          | What it means                                                                                      |
 | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `not_permitted`                                                                                 | The source's policy denies building products from its data.                                        |
 | `not_attempted`                                                                                 | Not matched yet since the route, the graph or the rules changed. Wait a few rounds.                |
 | `missing_length`, `missing_geometry`, `too_short`, `too_long`, `carriageway`, `length_mismatch` | The published definition does not qualify.                                                         |
 | `no_nearby_road`, `no_continuous_path`, `ambiguous`, `search_limit`, `geometry`, `direction`    | No single path on the graph fits. Without a graph for the area, most routes have `no_nearby_road`. |
@@ -157,7 +168,7 @@ To stop, unset the variable and restart. The rows leave the routing feed at once
 
 A speed of 40 km/h might be normal for a city street and a queue on a motorway. The service compares the current speed with a free-flow speed for the same site. It uses a publisher's reference speed first, then an estimate from the site's own history, then a nearby OpenStreetMap speed limit if [fallback lookups](configuration.md#roads-and-crowd-reports) are enabled.
 
-The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. This gives one baseline per site. The separate weekly segment profiles describe typical speeds by local time.
+The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. A site needs at least 30 moving samples. Each counts once, with no minimum duration or number of days. When a site moves, the estimate excludes earlier hours and any hour that spans the move. Every sample in an eligible hour must have the site's current location. The service stops using the estimate when the site changes location or fewer than 30 training samples remain in the window. The separate weekly segment profiles describe typical speeds by local time.
 
 A publisher's declared traffic level takes precedence. Otherwise the ratio of measured to free-flow speed gives the level.
 

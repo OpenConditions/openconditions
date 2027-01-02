@@ -2,7 +2,7 @@ import type { CameraProvider } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
 import type { SiteProviderOptions } from "../evidence/read.js";
 import { createFeatureReader, excludedBy } from "../features/read.js";
-import type { MediaSources } from "../sources.js";
+import { currentCameraSources, type MediaSources } from "../sources.js";
 import { recordToCamera } from "./map.js";
 
 const PROVIDER_ID = "cameras-openconditions";
@@ -19,10 +19,9 @@ const EXPAND = "components,latest";
  * A `cameras` provider backed by the OpenConditions feature API: canonical
  * `camera` features (read by kind; their records sit in the roads domain)
  * with their views and current stills. A camera OpenConditions linked across
- * sources lists every member's views. On-demand sources (OpenStreetMap,
- * Windy) are fetched by OpenConditions as the read asks for them, and their
- * records expire, so a searched camera is opened from a fresh read of the box
- * around it.
+ * sources lists every member's views.
+ * When stored records expire, a camera's cluster can change. Reopen
+ * a searched camera by reading the stored features around its last position.
  *
  * It fails closed on the live source list (`sources`), as the other place
  * providers do: until the first list arrives it serves no camera, and after
@@ -35,7 +34,7 @@ const EXPAND = "components,latest";
 export function createCameraProvider(
   client: OpenConditionsClient,
   sources: MediaSources,
-  options: SiteProviderOptions = {},
+  options: SiteProviderOptions & { publicOnly?: boolean } = {},
 ): CameraProvider {
   const now = options.now ?? (() => new Date());
   const evidence = options.evidence;
@@ -54,17 +53,17 @@ export function createCameraProvider(
     id: PROVIDER_ID,
     async searchCameras(bbox, q) {
       if (!sources.ready) return { cameras: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
-        bbox,
-        excludedBy(sources, q?.excludedSourceIds),
-      );
+      const { items, ...rest } = await reader.search(bbox, sources, q?.excludedSourceIds);
       const types = q?.types && q.types.length > 0 ? new Set(q.types) : undefined;
       const cameras = types ? items.filter((camera) => types.has(camera.type)) : items;
-      return partArea ? { cameras, partial: "area" } : { cameras };
+      return { cameras, ...rest };
     },
     async getCamera(id, q) {
       if (!sources.ready) return null;
-      return reader.open(id, excludedBy(sources, q?.excludedSourceIds));
+      const current = await currentCameraSources(client, sources, options.publicOnly ?? false);
+      if (!current.size) return null;
+      const excluded = excludedBy(sources, q?.excludedSourceIds);
+      return reader.open(id, (feed) => !current.has(feed) || excluded(feed));
     },
     ...(evidence ? { getOperationalEvidence: () => evidence.read("cameras") } : {}),
   };

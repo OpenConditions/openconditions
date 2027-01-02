@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { guardedFetch } from "@openconditions/ingest-framework";
-import { type IrveReport, qualifyIrve } from "../services/ingest/src/ops/qualify-irve.js";
+import { withCommandWork } from "../services/ingest/src/ops/command-work.js";
+import { type IrveReport, irveFeed, qualifyIrve } from "../services/ingest/src/ops/qualify-irve.js";
 
 /** Checks the French charging feed's files before a change of them: docs/feed-liveness.md. */
 const USAGE =
@@ -20,7 +20,10 @@ const baseline =
   values.baseline === undefined
     ? undefined
     : (JSON.parse(readFileSync(values.baseline, "utf8")) as IrveReport);
-const report = await qualifyIrve(guardedFetch(), baseline);
+const feed = irveFeed();
+const report = await withCommandWork("qualify-irve", (work) =>
+  work(feed, ({ fetch }) => qualifyIrve(fetch, baseline)),
+);
 const text = `${JSON.stringify(report, null, 2)}\n`;
 if (values.out !== undefined) writeFileSync(values.out, text);
 process.stdout.write(text);

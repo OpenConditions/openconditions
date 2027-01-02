@@ -5,8 +5,8 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -14,7 +14,7 @@ const FETCHED = "2026-10-08T07:00:00Z";
 const hkFeed = () => catalogFeed("hk-td-cameras");
 
 const parse = (payloads: FeedPayloads): ParseOutput =>
-  camerasDomain.formats["hk-td"]!.parse(hkFeed(), payloads, parseContext(FETCHED, 86400));
+  camerasReaders["hk-td"]!.parse(hkFeed(), payloads, parseContext(FETCHED, 86400));
 
 const camera = (out: ParseOutput, id: string) =>
   out.features.find((f) => f["id"] === `oc:feature:hk-td-cameras:${id}`);

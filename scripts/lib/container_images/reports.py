@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime
+import sys
+from datetime import datetime, timedelta
 
 from .archive import inspect_archive
 from .common import (
@@ -17,6 +18,12 @@ from .common import (
     regular,
     sha,
 )
+
+# Trivy's publisher renews the DB every six hours and calls it outdated after a
+# day. Its updates can stand still for longer (they were switched off on 31
+# December 2026), which must not stop every change here at once. Findings
+# published since the DB was made are missed until it is renewed.
+MAX_SCANNER_DB_AGE = timedelta(days=3)
 
 
 def execution():
@@ -76,16 +83,22 @@ def verify_reports(directory, image, source, expected_execution):
         if not isinstance(vulns, list) or vulns:
             fail("image vulnerability finding or malformed scanner result")
     db = data["scanner-db.json"]
-    stamps = [
+    updated, scanned, outdated = stamps = [
         datetime.fromisoformat(value)
         for value in (db["UpdatedAt"], scan["CreatedAt"], db["NextUpdate"])
     ]
     if (
         db.get("Version") != 2
         or any(stamp.utcoffset() is None for stamp in stamps)
-        or not stamps[0] <= stamps[1] <= stamps[2]
+        or not updated <= scanned <= updated + MAX_SCANNER_DB_AGE
     ):
-        fail("scanner DB was not current at scan time")
+        fail(f"scanner DB was older than {MAX_SCANNER_DB_AGE.days} days at scan time")
+    if scanned > outdated:
+        print(
+            f"::warning::{image} was scanned with a vulnerability DB of {updated.isoformat()}: "
+            "its publisher has not renewed it, and later findings are missed",
+            file=sys.stderr,
+        )
     sbom = data["sbom.cdx.json"]
     properties = sbom.get("metadata", {}).get("component", {}).get("properties", [])
     ids = [p.get("value") for p in properties if p.get("name") == "aquasecurity:trivy:ImageID"]

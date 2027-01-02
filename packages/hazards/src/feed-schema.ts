@@ -1,4 +1,8 @@
-import { type CatalogFeed, feedBaseShape } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  feedBaseShape,
+  type ReaderFeed,
+} from "@openconditions/ingest-framework/importer";
 import { z } from "zod";
 
 /**
@@ -17,3 +21,6 @@ export const hazardsFeedShape = {
 
 /** A loaded hazards feed. */
 export type HazardsCatalogFeed = CatalogFeed & { rfsCurrentSnapshotQualified?: boolean };
+
+/** The same feed as its reader sees it. */
+export type HazardsReaderFeed = ReaderFeed & { rfsCurrentSnapshotQualified?: boolean };

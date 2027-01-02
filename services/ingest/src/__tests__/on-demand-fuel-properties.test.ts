@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { fakeLookup, registry, START, upstream } from "./helpers/on-demand.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 test.each([
   ["osm-fuel", "fuel.price", "fuel.product_available"],
@@ -22,20 +23,22 @@ test.each([
           properties: [property],
           sources: [source],
           scope: "operator",
+          acquisition: "interactive",
+          acquireSource: [source],
         },
         {
+          authority: stubAuthority(),
           fetch: up.fetch,
           now: () => START,
           deadlineMs: 3000,
           registry,
           instanceId: "test.local",
           lookup: fakeLookup,
-          env: {},
         },
       );
     expect(await read(supported)).toEqual({
       partial: true,
-      sources: [{ id: source, complete: false, reason: "too_many_cells" }],
+      sources: [{ id: source, complete: false, reason: "too_many_cells", action: "smaller_area" }],
     });
     expect(await read(unsupported)).toBeUndefined();
     expect(sql).not.toHaveBeenCalled();

@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { registerScope } from "../api/scope.js";
 import { RateLimiter, registerRateLimit } from "../rate-limit.js";
+import { createTrustProxy } from "../trust-proxy.js";
 
 /** A controllable clock so the token-bucket math is tested without real time. */
 function clock(start = 0) {
@@ -63,8 +64,8 @@ describe("RateLimiter.consume", () => {
 describe("registerRateLimit", () => {
   const TOKEN = "operator-token-of-the-limiter-suite-0123456789";
 
-  async function server() {
-    const app = Fastify();
+  async function server(proxies?: string) {
+    const app = Fastify({ trustProxy: createTrustProxy(proxies) });
     registerScope(app, TOKEN);
     registerRateLimit(app, new RateLimiter({ max: 1, windowMs: 60_000, now: () => 0 }));
     app.get("/situations", async () => ({ records: [] }));
@@ -106,12 +107,39 @@ describe("registerRateLimit", () => {
     await app.close();
   });
 
-  it("exempts the health probe and loopback peers", async () => {
+  it("exempts the health probe, and no address", async () => {
     const { app, get } = await server();
-    for (let i = 0; i < 3; i++) {
-      expect((await get("/status")).statusCode).toBe(200);
-      expect((await get("/situations", {}, "127.0.0.1")).statusCode).toBe(200);
+    for (let i = 0; i < 3; i++) expect((await get("/status")).statusCode).toBe(200);
+    for (const peer of ["127.0.0.1", "::1", "172.18.0.2"]) {
+      expect((await get("/situations", {}, peer)).statusCode).toBe(200);
+      expect((await get("/situations", {}, peer)).statusCode).toBe(429);
     }
+    await app.close();
+  });
+
+  it.each(["127.0.0.1", "10.1.2.3", "172.18.0.9", "203.0.113.9", "fd00::9"])(
+    "lets a client at %s choose no address to be limited by",
+    async (peer) => {
+      const { app, get } = await server(undefined);
+      const codes = [];
+      for (const claimed of ["192.0.2.1", "192.0.2.2", "192.0.2.3, 10.0.0.1"]) {
+        codes.push((await get("/situations", { "x-forwarded-for": claimed }, peer)).statusCode);
+      }
+      expect(codes).toEqual([200, 429, 429]);
+      await app.close();
+    },
+  );
+
+  it("limits the clients behind a named proxy each by themselves, IPv6 ones by network", async () => {
+    const { app, get } = await server("172.18.0.2");
+    const from = async (client: string) =>
+      (await get("/situations", { "x-forwarded-for": client }, "172.18.0.2")).statusCode;
+    expect(await from("192.0.2.1")).toBe(200);
+    expect(await from("192.0.2.2")).toBe(200);
+    expect(await from("192.0.2.1")).toBe(429);
+    expect(await from("2001:db8::1")).toBe(200);
+    expect(await from("2001:db8::ffff:2")).toBe(429);
+    expect(await from("2001:db8:0:1::1")).toBe(200);
     await app.close();
   });
 });

@@ -1,13 +1,16 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
 import { colocateSites } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
-import { lookup } from "../records.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
+import { lookup, siteId } from "../records.js";
 import { type ConnectorInput, type EvseInput, evseKey, parsePowerKw, siteDraft } from "../site.js";
 import { isRecord, placeFromText, positiveInteger, type Raw, text, unplacedReason } from "./raw.js";
 
@@ -26,12 +29,8 @@ const listOf = (value: unknown): string[] =>
 /** The rows of a layer's or a table's GeoJSON answer, whose table rows have no geometry. */
 function rowsOf(bodies: readonly Buffer[] | undefined, malformed: () => void): Raw[] {
   return (bodies ?? []).flatMap((body) => {
-    const doc = JSON.parse(body.toString("utf8")) as unknown;
-    // ArcGIS reports an error with status 200: read as empty, it would withdraw every site.
-    if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-      throw new Error("not a feature collection of the DIMENC register");
-    }
-    return doc["features"].flatMap((feature: unknown) => {
+    // ArcGIS reports an error with status 200, as an object without features.
+    return readList(body, "the DIMENC register", "features").flatMap((feature) => {
       if (isRecord(feature) && isRecord(feature["properties"])) return [feature];
       malformed();
       return [];
@@ -129,15 +128,17 @@ function openingOf(points: readonly Raw[]) {
  * the free or paid box, which some of those prices contradict.
  */
 export function parseDimenc(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
   const malformed = () => recordSkipped(feed.id, "malformed");
+  // A point belongs to a station, which is listed by itself.
+  const part = () => countSkipped(feed.id, "malformed");
   const unread = () => recordSkipped(feed.id, "unknown_value");
   const stations = rowsOf(payloads["main"], malformed);
-  const table = rowsOf(payloads["points"], malformed);
+  const table = rowsOf(payloads["points"], part);
 
   const points = new Map<string, Map<string, Raw>>();
   for (const { properties } of table) {
@@ -146,7 +147,7 @@ export function parseDimenc(
     const stationId = key?.match(POINT_ID)?.[1];
     const held = stationId === undefined ? undefined : (points.get(stationId) ?? new Map());
     if (key === undefined || stationId === undefined || held?.has(key) !== false) {
-      malformed();
+      part();
       continue;
     }
     points.set(stationId, held.set(key, point));
@@ -164,7 +165,11 @@ export function parseDimenc(
     const row = feature["properties"] as Raw;
     const stationId = text(row["ID_STATION"]);
     if (stationId === undefined || seen.has(stationId)) {
-      malformed();
+      recordUnread(
+        feed.id,
+        "malformed",
+        stationId === undefined ? undefined : siteId(feed, stationId),
+      );
       continue;
     }
     seen.add(stationId);
@@ -174,7 +179,7 @@ export function parseDimenc(
     const [lon, lat] = Array.isArray(geometry["coordinates"]) ? geometry["coordinates"] : [];
     const at = placeFromText(lat, lon);
     if (at === undefined) {
-      recordSkipped(feed.id, unplacedReason(lat, lon));
+      recordUnread(feed.id, unplacedReason(lat, lon), siteId(feed, stationId));
       continue;
     }
     const evses = [...declared].map(
@@ -217,6 +222,6 @@ export function parseDimenc(
       ),
     );
   }
-  for (const orphans of points.values()) for (const _ of orphans) malformed();
+  for (const orphans of points.values()) for (const _ of orphans) part();
   return colocateSites(out);
 }

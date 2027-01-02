@@ -1,8 +1,13 @@
-/** One poll's cumulative wire budget, shared by every role and fan-out request. */
+/**
+ * One poll's cumulative wire budget, shared by every role and fan-out request.
+ * `metered` goes to the egress guard, which lays it over whichever client sends. A request
+ * the guard keeps once it let it go is refused where the budget is used up, and from there
+ * on only counted: until it goes, `signal` ends it as its caller's.
+ */
 export function acquisitionBudget(
   limits: { requests: number; bytes: number; deadlineSec: number },
-  fetch: typeof globalThis.fetch,
   parent?: AbortSignal,
+  progress?: (bytes: number) => Promise<void>,
 ) {
   const controller = new AbortController();
   let requests = 0;
@@ -20,27 +25,44 @@ export function acquisitionBudget(
     controller.abort(new Error(message));
     throw controller.signal.reason;
   };
-  const bounded: typeof globalThis.fetch = async (input, init) => {
+  const count = async (received: number) => {
+    bytes += received;
+    if (bytes > limits.bytes) fail("acquisition byte budget exceeded");
+    if (progress)
+      await progress(bytes).catch((error) => {
+        controller.abort(error);
+        throw error;
+      });
+    check();
+  };
+  const bounded = async (
+    send: typeof fetch,
+    kept: boolean,
+    ...[input, init]: Parameters<typeof fetch>
+  ) => {
     check();
     if (++requests > limits.requests) fail("acquisition request budget exceeded");
-    const signal = init?.signal
-      ? AbortSignal.any([controller.signal, init.signal])
-      : controller.signal;
-    const response = await fetch(input, { ...init, signal });
-    check();
+    const own = init?.signal;
+    const ends = own ? AbortSignal.any([controller.signal, own]) : controller.signal;
+    const response = await send(input, kept ? init : { ...init, signal: ends });
+    if (!kept && controller.signal.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw controller.signal.reason;
+    }
     if (!response.body) return response;
     const reader = response.body.getReader();
     const body = new ReadableStream<Uint8Array>({
       async pull(target) {
         try {
-          check();
+          if (!kept) check();
           const next = await reader.read();
           if (next.done) {
             target.close();
             return;
           }
-          bytes += next.value.byteLength;
-          if (bytes > limits.bytes) fail("acquisition byte budget exceeded");
+          const counted = count(next.value.byteLength);
+          // Over the budget, the work has ended: nothing else is asked or read.
+          await (kept ? counted.catch(() => {}) : counted);
           target.enqueue(next.value);
         } catch (error) {
           await reader.cancel(error).catch(() => {});
@@ -56,7 +78,10 @@ export function acquisitionBudget(
     });
   };
   return {
-    fetch: bounded,
+    metered:
+      (send: typeof fetch, kept = false): typeof fetch =>
+      (input, init) =>
+        bounded(send, kept, input, init),
     signal: controller.signal,
     check,
     close() {

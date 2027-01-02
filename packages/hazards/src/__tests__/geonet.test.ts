@@ -1,16 +1,20 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { drainSkipped } from "@openconditions/ingest-framework";
+import type { AnsweredRequest } from "@openconditions/ingest-framework/importer";
 import { describe, expect, it } from "vitest";
 import {
   GEONET_ID,
   geonetAddSolution,
   geonetDraft,
   geonetFeatures,
+  geonetLines,
   geonetRevision,
   geonetSelect,
   geonetSolutions,
-  parseGeonet,
 } from "../formats/geonet.js";
+import { GEONET_ACQUISITION } from "../geonet/operations.js";
+import { parseGeonet } from "../geonet/reader.js";
 import { catalogFeed } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -191,6 +195,15 @@ describe("GeoNet exact authority and preferred solutions", () => {
     f["geometry"] = null;
     expect(geonetDraft(feed(), f, undefined, AT)).toBeNull();
   });
+  it("ends a deleted event whose last solution is older, and none on an older word", () => {
+    const solution = geonetSolutions(body("event.xml"))[0]!;
+    const f = newest();
+    props(f)["quality"] = "deleted";
+    props(f)["modificationTime"] = "2026-11-06T21:00:00.000Z";
+    expect(geonetDraft(feed(), f, solution, AT)).toBeNull();
+    props(f)["modificationTime"] = "2026-11-06T20:05:00.000Z";
+    expect(() => geonetDraft(feed(), f, solution, AT)).toThrow("revision conflict");
+  });
   it("refuses malformed geometry, missing identity/time and mismatched enrichment", () => {
     const f = newest();
     f["geometry"] = { type: "Point", coordinates: [200, -38] };
@@ -202,15 +215,160 @@ describe("GeoNet exact authority and preferred solutions", () => {
       geonetDraft(feed(), newest(), { ...geonetSolutions(body("event.xml"))[0]!, id: "12345" }, AT),
     ).toThrow();
   });
-  it("fails closed for an unacquired recent list and malformed XML", () => {
-    expect(() =>
+  it("fails closed for malformed XML, and publishes no detail without its history", () => {
+    expect(() => geonetSolutions(Buffer.from("<quakeml>"))).toThrow();
+    const detail = {
+      operation: "detail",
+      arguments: { item: "2026p837394" },
+      status: 200,
+      fetchedAt: AT,
+      body: Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [newest()] })),
+    };
+    const out = parseGeonet(feed(), {}, { fetchedAt: AT, reference: {}, answers: [detail] });
+    expect(out).toMatchObject({ situations: [], ended: [] });
+    expect(drainSkipped("nz-geonet-quakes")).toEqual({ malformed: 1 });
+  });
+});
+
+describe("the catalogue's list", () => {
+  it("has a line for each of the captured events, with what the header names", () => {
+    const lines = geonetLines(body("catalogue.txt"))!;
+    expect(lines).toHaveLength(184);
+    expect(lines.every(({ time, magnitude }) => time && magnitude !== undefined)).toBe(true);
+    expect(new Set(lines.map(({ type }) => type))).toEqual(
+      new Set(["earthquake", "outside of network interest", "volcano-tectonic"]),
+    );
+    expect(lines.find(({ id }) => id === "2027p003425")).toMatchObject({
+      id: "2027p003425",
+      time: "2027-01-02T06:25:17Z",
+      magnitude: 2.6,
+      type: "earthquake",
+    });
+    const all = new Set(lines.map(({ text }) => text));
+    const updated = geonetLines(body("catalogue-updated.txt"))!;
+    expect(updated).toHaveLength(14);
+    expect(updated.every(({ text }) => all.has(text))).toBe(true);
+  });
+});
+
+describe("GeoNet's plan", () => {
+  const ctx = { fetchedAt: AT, reference: {}, retained: [] };
+  const answer = (
+    operation: string,
+    status: number,
+    body?: string,
+    item?: string,
+  ): AnsweredRequest => ({
+    operation,
+    arguments: item === undefined ? {} : { item },
+    status,
+    fetchedAt: AT,
+    ...(body === undefined ? {} : { body: Buffer.from(body) }),
+  });
+  const empty = '{"type":"FeatureCollection","features":[]}';
+  it("takes an empty answer for no statement: a followed event it says nothing of stays", () => {
+    const retained = ["2026p837394"];
+    const out = parseGeonet(
+      feed(),
+      {},
+      {
+        ...ctx,
+        retained,
+        answers: [
+          answer("recent", 200, empty),
+          answer("window", 204),
+          answer("detail", 204, undefined, "2026p837394"),
+        ],
+      },
+    );
+    expect(out.ended).toEqual([]);
+    expect(out.situations).toEqual([]);
+    expect(out.situationsComplete).toBe(false);
+  });
+
+  it("reports a quake the service has not classified yet by what its own API says of it", () => {
+    const item = "2026p837394";
+    const unclassified = body("event.xml").toString().replace("<type>earthquake</type>", "");
+    expect(unclassified).not.toContain("<type>earthquake</type>");
+    const detail = JSON.stringify({ type: "FeatureCollection", features: [newest()] });
+    const answers = [
+      answer("recent", 200, detail),
+      answer("window", 200, unclassified),
+      answer("detail", 200, detail, item),
+      answer("history", 200, body("history.geojson").toString(), item),
+      answer("solution", 200, unclassified, item),
+    ];
+    const out = parseGeonet(feed(), {}, { ...ctx, answers });
+    expect(out.ended).toEqual([]);
+    expect(out.situations).toMatchObject([{ id: `oc:situation:nz-geonet-quakes:${item}` }]);
+    expect(out.situations[0]).not.toHaveProperty("details.magnitude");
+    // The next poll finds it classified.
+    const later = parseGeonet(feed(), {}, {
+      ...ctx,
+      state: out.state,
+      answers: answers.map((a) =>
+        a.arguments["item"] && a.operation === "solution"
+          ? answer("solution", 200, body("event.xml").toString(), item)
+          : a,
+      ),
+    } as never);
+    expect(later.situations).toMatchObject([{ details: { magnitude: { scale: "MLv" } } }]);
+  });
+
+  it("takes a quake revised while the poll still asks, and none of another day", () => {
+    const item = "2026p837394";
+    const detail = JSON.stringify({ type: "FeatureCollection", features: [newest()] });
+    // The poll began nine minutes before the revision, and came to this quake ten minutes in.
+    const began = "2026-11-06T19:57:22.536Z";
+    const poll = (askedAt: string) =>
       parseGeonet(
         feed(),
-        { recent: [body("history.geojson")] },
-        { fetchedAt: AT, cadenceSec: 600, reference: {} },
-      ),
-    ).toThrow();
-    expect(() => geonetSolutions(Buffer.from("<quakeml>"))).toThrow();
+        {},
+        {
+          ...ctx,
+          fetchedAt: began,
+          answers: [
+            answer("detail", 200, detail, item),
+            answer("history", 200, body("history.geojson").toString(), item),
+            answer("solution", 200, body("event.xml").toString(), item),
+          ].map((a) => ({ ...a, fetchedAt: askedAt })),
+        },
+      );
+    expect(poll("2026-11-06T20:07:22.536Z").situations).toHaveLength(1);
+    drainSkipped("nz-geonet-quakes");
+    expect(poll(began).situations).toEqual([]);
+    expect(drainSkipped("nz-geonet-quakes")).toEqual({ malformed: 1 });
+  });
+
+  it("names the event and what is wrong with it", () => {
+    const xml = body("event.xml").toString();
+    const nowhere = xml.replace(/<latitude>[\s\S]*?<\/latitude>/g, "");
+    expect(() => geonetSolutions(Buffer.from(nowhere))).toThrow(
+      "Malformed GeoNet origin of 2026p837394 (latitude)",
+    );
+  });
+
+  it("keeps an absent source clock absent where the history holds none", () => {
+    const f = newest();
+    delete props(f)["modificationTime"];
+    const body = JSON.stringify({ type: "FeatureCollection", features: [f] });
+    const item = "2026p837394";
+    const out = parseGeonet(
+      feed(),
+      {},
+      {
+        ...ctx,
+        answers: [
+          answer("detail", 200, body, item),
+          answer("history", 200, empty, item),
+          answer("solution", 204, undefined, item),
+        ],
+      },
+    );
+    expect(out.situations).toHaveLength(1);
+    expect(out.ended).toEqual([]);
+    expect(out.situations[0]).not.toHaveProperty("provenance.sourceUpdatedAt");
+    expect(out.situations[0]).not.toHaveProperty("details.magnitude");
   });
 });
 
@@ -305,6 +463,66 @@ it("omits a magnitude with absent type but rejects a supplied invalid type", () 
   expect(() =>
     geonetSolutions(Buffer.from(xml.replaceAll("<type>MLv</type>", "<type/>"))),
   ).toThrow();
+});
+
+it("compares origin instants without discarding submillisecond disagreements", () => {
+  const detail = newest();
+  const copy = newest();
+  props(copy)["time"] = "2026-11-06T20:03:41.541000Z";
+  expect(geonetRevision(detail, [copy], AT)).toEqual(detail);
+  props(copy)["time"] = "2026-11-06T20:03:41.541001Z";
+  expect(() => geonetRevision(detail, [copy], AT)).toThrow("Conflicting GeoNet history clock");
+});
+
+describe("GeoNet magnitude updates in the same API millisecond", () => {
+  const undated = () => {
+    const detail = newest();
+    delete props(detail)["modificationTime"];
+    return detail;
+  };
+  const alternative = () => {
+    const row = newest();
+    Object.assign(props(row), { magnitude: 2.7, mmi: 4 });
+    return row;
+  };
+  const exact = geonetSolutions(body("event.xml"))[0]!;
+
+  it("requires independent detail and exact confirmation in either history order", () => {
+    const other = alternative();
+    const matching = newest();
+    const detail = undated();
+    for (const rows of [
+      [matching, other],
+      [other, matching],
+    ]) {
+      expect(geonetRevision(detail, rows, AT, { exact })).toBe(matching);
+      expect(() => geonetRevision(detail, rows, AT)).toThrow("Conflicting");
+      expect(() => geonetRevision(detail, rows, AT, { prior: alternative(), exact })).toThrow(
+        "Conflicting",
+      );
+      expect(() =>
+        geonetRevision(detail, rows, AT, {
+          exact: { ...exact, magnitude: { value: 2.7, scale: "MLv" } },
+        }),
+      ).toThrow("Conflicting");
+    }
+    expect(() => geonetRevision(detail, [other], AT, { exact })).toThrow("detail/history conflict");
+  });
+
+  it.each([
+    ["magnitude", props(newest())["magnitude"]],
+    ["magnitude", Number(props(newest())["magnitude"]) + 1e-8],
+    ["magnitude", null],
+    ["quality", "deleted"],
+    ["depth", 10],
+    ["modificationTime", "2026-11-06T20:06:22.536000Z"],
+  ] as const)("refuses ambiguous or unrelated changes to %s (%s)", (key, value) => {
+    const other = alternative();
+    props(other)[key] = value;
+    expect(() => geonetRevision(undated(), [newest(), other], AT, { exact })).toThrow(
+      "Conflicting",
+    );
+  });
 });
 
 it("rejects conflicting history ties with equivalent clock spellings", () => {
@@ -402,4 +620,8 @@ it("ignores clocks of an unselected magnitude and rejects a missing selected clo
   expect(geonetDraft(feed(), current, solution, COMPONENT_AT)).not.toBeNull();
   solution.clocks.magnitude = {};
   expect(() => geonetDraft(feed(), current, solution, COMPONENT_AT)).toThrow("revision conflict");
+});
+
+it("leaves a poll five minutes and 441 requests, retries included", () => {
+  expect(GEONET_ACQUISITION).toMatchObject({ timeoutSec: 300, requests: 441, retries: 2 });
 });

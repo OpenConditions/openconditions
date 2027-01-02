@@ -97,8 +97,11 @@ describe("constant-time MAC comparison", () => {
 describe("resolveGrantSecret", () => {
   it("uses the configured secret when set", () => {
     const warn = vi.fn();
-    const secret = resolveGrantSecret({ OPENCONDITIONS_GRANT_SECRET: "configured-secret" }, warn);
-    expect(new TextDecoder().decode(secret)).toBe("configured-secret");
+    const secret = resolveGrantSecret(
+      { OPENCONDITIONS_GRANT_SECRET: "configured-secret-of-32-characters-and-more" },
+      warn,
+    );
+    expect(new TextDecoder().decode(secret)).toBe("configured-secret-of-32-characters-and-more");
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -119,7 +122,10 @@ describe("resolveGrantSecret", () => {
 
   it("never includes the secret value in the warning", () => {
     const warn = vi.fn();
-    resolveGrantSecret({ OPENCONDITIONS_GRANT_SECRET: "hunter2-secret-value" }, warn);
+    resolveGrantSecret(
+      { OPENCONDITIONS_GRANT_SECRET: "hunter2-secret-value-of-32-characters-and-more" },
+      warn,
+    );
     const secret = resolveGrantSecret({}, warn);
     const warned = warn.mock.calls.map((c) => String(c[0])).join("\n");
     expect(warned).not.toContain("hunter2-secret-value");

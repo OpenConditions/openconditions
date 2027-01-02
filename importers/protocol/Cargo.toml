@@ -1,0 +1,32 @@
+[package]
+name = "oc-importer-protocol"
+description = "The child's side of the OpenConditions importer protocol, and the containment it runs under"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The host's side of an exchange, for tests that stand in for a host.
+host = []
+
+[dependencies]
+flate2.workspace = true
+ryu-js.workspace = true
+sha2.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+libc.workspace = true
+seccompiler.workspace = true
+
+[dev-dependencies]
+oc-importer-protocol = { path = ".", features = ["host"] }
+
+# It starts itself as the contained process, which a test harness's threads would not allow.
+[[test]]
+name = "contain"
+harness = false
+
+[lints]
+workspace = true

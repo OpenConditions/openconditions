@@ -1,33 +1,28 @@
 /**
- * The federation outbox journal read (`conditions.federation_outbox`). The
- * journal is written by the database triggers on the record tables
- * (migration `record_outbox_capture`) in each change's own transaction, and
- * by the boot's reconcile of a source whose `restricted` flag flipped
- * (`reconcileFederation`), in the same shape; a peer pages it with a
- * COMPOSITE `(txid, seq)` cursor.
+ * The federation outbox journal read (`conditions.federation_outbox`): the
+ * events of the records this instance publishes, each written with its change
+ * by the publishing transaction (`SourcePublication` in the storage package),
+ * and by the reconcile of a source that was withheld from copies or opened again. A
+ * reading has none, so a page never carries one.
  *
- * Each entry is one record change: its class, id, kind, domain and property
- * as columns, and the stored record (with a crowd report's evidence) as the
- * snapshot. A page carries what the outbox may carry of each
- * (`federatedSnapshot`: the reporter stripped, extras only from a source that
- * federates them; nothing of a source now restricted) and only what the
- * subscriber's filter keeps (`applyRecordFilter`). Delete entries carry the
- * reason and the revision the record ended at, and no record. A liveness entry says a source was polled
- * successfully (`journalSourceLiveness`); only a subscriber that asks for
- * them is served these, and none of a source now restricted.
+ * An entry holds the record as the public could see it at that change. It is
+ * checked again when it is read, against what the instance may tell now:
+ * extras only from a source that federates them, nothing of a source now
+ * withheld from copies or read from a peer, only public licences, and only what
+ * the subscriber's filter keeps (`applyRecordFilter`). Delete entries carry the
+ * reason and the revision the record ended at, and no record. An erasure takes
+ * every entry of its record out of the journal and leaves one that names the
+ * place they told of: who read one of them knows which record it was.
  *
- * WHY A COMPOSITE CURSOR (the gap-free ordering authority). `seq` (identity)
- * advances PER ROW, but `txid` (`pg_current_xact_id()`) is assigned at a
- * transaction's FIRST write and shared by all its rows. So an earlier-txid
- * multi-row write can hold HIGHER interleaved seqs than a later-txid concurrent
- * writer — e.g. R1 (txid 1000) writes seqs 10,12,14 and R2 (txid 1001) writes
- * 11,13. A bare `seq` cursor, even fenced by xmin, would serve R1's 10,12,14,
- * advance the reader to 14, and then permanently skip R2's 11,13 (both < 14)
- * once R2 commits. Ordering by `(txid, seq)` instead makes the cursor advance
- * in transaction order: no in-flight (higher-or-equal-txid) transaction's rows
- * can sort below the cursor's txid, so a later-committing row is always beyond
- * the composite cursor and is delivered on the next poll — never skipped.
- * Delivery order is `(txid, seq)`; only WITHIN one transaction is it seq order.
+ * Who reads it: anyone, the last day of it (`GET /peer/outbox`). What a peer
+ * pulls it pulls under a grant, one source at a time and in that source's own
+ * order (publish/events.ts).
+ *
+ * The cursor spans sources. A publication takes a transaction fence under
+ * its source lock, at least its writer's xid and at least the previous
+ * publication's fence. Equal fences are ordered by the entry sequence
+ * allocated under that same lock. Thus (txid, seq) preserves (version,
+ * ordinal) within a source. No order is promised between sources.
  *
  * A cursor belongs to one database history, which the journal's epoch names
  * (journal.ts); every page states it, and a page for a cursor this history has
@@ -36,25 +31,31 @@
  *
  * A page also stays within a byte budget ({@link OUTBOX_PAGE_MAX_ENTRY_BYTES})
  * a receiver accepts: it ends early, with `next`, before the entry that would
- * take it over, and an entry too large for any page is withheld (left out, the
- * cursor moving past it) and reported to the caller, never sent.
+ * take it over. An entry too large for any page ends one with a gap. The records
+ * are read a few at a time once the rest of their entries says they may be
+ * sent, so a page reads little more than it carries.
  */
 import { createHash } from "node:crypto";
+import { recordWithheld } from "@openconditions/core";
+import { federatedSnapshot } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
+import type { PriorSelectionFacts, SelectionFacts } from "@openconditions/storage";
 import type postgres from "postgres";
+import { EVIDENCE_TIERS } from "./contract/selection.js";
+import { loadPublishedSources, mayIdentify, type PublishedSource } from "./publish/grants.js";
 import {
   applyRecordFilter,
   type FederatedRecord,
-  federatedSnapshot,
+  matchedBefore,
   type OutboxEntry,
   type RecordFilter,
 } from "./record-filter.js";
 import { sortedKeys } from "./sorted-keys.js";
 
-export type OutboxOperation = "create" | "update" | "delete";
+export type OutboxOperation = "create" | "update" | "delete" | "exit" | "erase";
 
 /**
- * The composite journal cursor. `txid` is the row's creating transaction id
+ * The composite journal cursor. `txid` is the publication's transaction fence
  * (`xid8`, kept as a decimal string — it is 64-bit and monotonic but not a
  * safe JS integer over a long-lived DB); `seq` is the per-row identity. The
  * ordering authority is `(txid, seq)` ascending.
@@ -111,25 +112,14 @@ export interface OutboxQuery {
    *  (e.g. a prior page's `highWaterMark` replayed straight back). */
   after?: OutboxCursor | string;
   filter?: RecordFilter;
-  /**
-   * The PUSH-CHANNEL restriction: when set, the SQL scan returns ONLY priority
-   * entries (a situation that closes a road or all its lanes, or an incident)
-   * plus every delete — a retraction always propagates. The frontier
-   * ({@link OutboxPage.highWaterMark}) is then computed over the priority
-   * subsequence, so a webhook/SSE channel's cursor advances ONLY across
-   * priority entries and can never be advanced past a non-priority (but
-   * subscriber-filter-matching) one — that entry simply is not part of the push
-   * channel. Completeness is the PEER's independent pull's job, never the push
-   * channel's. Applied at SQL, not post-filter, so a run of >`limit`
-   * non-priority entries cannot starve the channel.
-   */
-  priorityOnly?: boolean;
+  /** Bind the publication permit to the source state used for this page. */
+  observeSource?: (source: PublishedSource) => void;
   /**
    * A LOWER TIME FLOOR (ISO 8601): when set, only entries whose `created_at` is
    * `>=` this instant are scanned — composed as an ADDITIONAL `WHERE` alongside
    * the composite cursor and the xmin fence, so gap-freeness within the floor is
    * preserved (pre-floor entries are simply never scanned, never counted against
-   * the limit). Used by tier-bounded backfill; the live pull never sets it.
+   * the limit).
    */
   minCreatedAt?: string;
   /** Page size; default {@link OUTBOX_DEFAULT_LIMIT}, capped at {@link OUTBOX_MAX_LIMIT}. */
@@ -156,13 +146,6 @@ export interface OutboxPage {
    */
   highWaterMark: string;
   /**
-   * Set (true) ONLY on a `priorityOnly` PUSH page: a self-describing hint that
-   * this page carries the priority subsequence, not every matching entry — the
-   * receiving peer must run an independent `/peer/outbox` pull for completeness.
-   * The pull response is complete and NEVER sets this.
-   */
-  priorityRestricted?: boolean;
-  /**
    * The journal's epoch: which database history the cursors belong to. A
    * subscriber whose stored epoch differs reads the journal again from the
    * start.
@@ -175,6 +158,11 @@ export interface OutboxPage {
    * `highWaterMark` echoes the cursor; the subscriber reads from the start.
    */
   cursorAhead?: true;
+  /** A missing transition at the end of the page. Reset before acknowledging this cursor. */
+  gap?: {
+    reason: "restricted" | "oversize" | "unproven";
+    reset: true;
+  };
   /** Surviving entries in `(txid, seq)` order; filtered-out entries leave gaps. */
   orderedItems: OutboxEntry[];
 }
@@ -216,73 +204,140 @@ export function entryBytes(entry: unknown): number {
   return Buffer.byteLength(JSON.stringify(entry), "utf8");
 }
 
+/** What an entry says without its record. */
 interface JournalRow {
   seq: string;
   txid: string;
-  operation: OutboxOperation | "liveness";
-  record_class: RecordClass;
-  record_id: string;
+  source_id: string;
+  version: string;
+  ordinal: number;
+  position: string;
+  operation: Exclude<OutboxOperation, "exit">;
+  record_class: Exclude<RecordClass, "observation">;
+  /** Null on an erasure, with everything else that says which record it was. */
+  record_id: string | null;
   canonical_id: string | null;
-  kind: string;
-  domain: string;
-  property: string | null;
-  snapshot: FederatedRecord | { sourceId: string; polledAt: string; cadenceSec?: number } | null;
+  kind: string | null;
+  domain: string | null;
+  before: PriorSelectionFacts | null;
+  after: SelectionFacts | null;
   tombstone_reason: string | null;
   revision: number | null;
   created_at: Date;
-  extras_federate: boolean | null;
-  restricted: boolean | null;
 }
 
+/** Records read at once. */
+const SNAPSHOTS_AT_ONCE = 32;
+
+/** Whether an entry ends its record for whoever was told of it. */
+const endsRecord = ({ operation }: JournalRow) => operation === "delete" || operation === "erase";
+
 /**
- * The wire entry of a journal row; undefined for a record the outbox never
- * carries. A change of a source restricted since it was journalled is
- * withheld, as is its liveness; its delete still goes out, so a subscriber
- * ends its copy.
+ * Whether the new body could match, before loading a snapshot. Retractions
+ * are evaluated separately using only the facts of the previous body.
  */
-function rowToEntry(row: JournalRow): OutboxEntry | undefined {
-  if (row.operation === "liveness") {
-    const stated = row.snapshot as { sourceId: string; polledAt: string; cadenceSec?: number };
-    return row.restricted === false
-      ? {
-          seq: Number(row.seq),
-          txid: row.txid,
-          operation: "liveness",
-          sourceId: row.record_id,
-          domain: row.domain,
-          polledAt: new Date(stated.polledAt).toISOString(),
-          ...(typeof stated.cadenceSec === "number" ? { cadenceSec: stated.cadenceSec } : {}),
-          createdAt: row.created_at.toISOString(),
-        }
-      : undefined;
-  }
-  const base = {
+function maySend(row: JournalRow, { filter }: OutboxQuery): boolean {
+  if (endsRecord(row)) return false;
+  if (filter?.classes !== undefined && !filter.classes.includes(row.record_class)) return false;
+  if (filter?.kinds !== undefined && !filter.kinds.includes(row.kind ?? "")) return false;
+  if (filter?.domains !== undefined && !filter.domains.includes(row.domain ?? "")) return false;
+  if (filter?.bbox === undefined) return true;
+  const box = row.after?.bbox ?? null;
+  if (box === null) return false;
+  const [west, south, east, north] = filter.bbox;
+  return box[2] >= west && box[0] <= east && box[3] >= south && box[1] <= north;
+}
+
+type GapReason = NonNullable<OutboxPage["gap"]>["reason"];
+
+/** A disabled class can still retract or erase a record. No hold delays an erasure. */
+function mayPublish(row: JournalRow, source: PublishedSource): boolean {
+  if (row.operation === "erase") return true;
+  if (!source.own || !source.open || source.rebuilding) return false;
+  if (row.operation === "delete") return true;
+  // A class re-enabled after a silent interval must not replay old positives as current.
+  return (
+    source.journalled.includes(row.record_class) &&
+    Number(row.version) >= (source.eventsSince[row.record_class] ?? 0)
+  );
+}
+
+/** A proven miss costs no wire entry. Anything a former holder might need to undo costs a reset. */
+function projectEntry(
+  row: JournalRow,
+  source: PublishedSource | undefined,
+  snapshot: FederatedRecord | undefined,
+  q: OutboxQuery,
+  now: string,
+): OutboxEntry | GapReason | undefined {
+  const prior = row.before;
+  const matched = matchedBefore(prior, row.record_class, q.filter, now);
+  const possible = maySend(row, q);
+  if (!possible && !matched && !endsRecord(row)) return undefined;
+  if (row.operation === "delete" && !matched && prior) return undefined;
+  if (!source || !mayPublish(row, source)) return "restricted";
+  const place = {
     seq: Number(row.seq),
     txid: row.txid,
+    sourceId: row.source_id,
+    sourceEpoch: source.epoch ?? "",
+    version: Number(row.version),
+    ordinal: row.ordinal,
     recordClass: row.record_class,
-    recordId: row.record_id,
-    canonicalId: row.canonical_id,
-    kind: row.kind,
-    domain: row.domain,
-    ...(row.property === null ? {} : { property: row.property }),
+    position: Number(row.position),
     createdAt: row.created_at.toISOString(),
   };
-  if (row.operation === "delete") {
-    return {
-      ...base,
-      operation: "delete",
-      tombstone: true,
-      ...(row.tombstone_reason === null ? {} : { reason: row.tombstone_reason }),
-      ...(row.revision === null ? {} : { revision: row.revision }),
-    };
+  if (row.operation === "erase") return { ...place, operation: "erase" };
+  if (!row.record_id) return "unproven";
+  const recordId = row.record_id;
+  const deniedBefore = matched && !mayIdentify(source, prior?.origin);
+  if (possible) {
+    if (!snapshot) return "unproven";
+    if (recordWithheld(source.withheld, snapshot.provenance.origin, "copy")) return "restricted";
+    const record = federatedSnapshot(snapshot, { federateExtras: source.extrasFederate });
+    if (!record) return "unproven";
+    const [visible] = applyRecordFilter(
+      [
+        {
+          ...place,
+          recordId,
+          record,
+          operation: matched && !deniedBefore ? "update" : "create",
+          canonicalId: row.canonical_id,
+          kind: row.kind ?? "",
+          domain: row.domain ?? "",
+        },
+      ],
+      q.filter,
+      now,
+    );
+    if (visible) return visible;
   }
-  const record =
-    row.snapshot === null || row.restricted === true
-      ? undefined
-      : federatedSnapshot(row.snapshot as FederatedRecord, {
-          federateExtras: row.extras_federate === true,
-        });
-  return record === undefined ? undefined : { ...base, operation: row.operation, record };
+  if (deniedBefore) return "restricted";
+  if (!prior) return row.operation === "delete" ? "unproven" : undefined;
+  if (!matched) return undefined;
+  // Leaving a filter says nothing about whether a wider grant still covers the record.
+  // Never identify the replacement or disclose its new kind or canonical id.
+  const end = {
+    ...place,
+    recordId,
+    kind: prior.kind,
+    domain: prior.domain,
+    ...(row.revision === null ? {} : { revision: row.revision }),
+  };
+  const evidence = row.after?.evidence;
+  const withdrawn =
+    prior.origin === "crowd" &&
+    evidence !== undefined &&
+    !EVIDENCE_TIERS.some((tier) => tier === evidence);
+  if (row.operation !== "delete" && !withdrawn) return { ...end, operation: "exit" };
+  return {
+    ...end,
+    operation: "delete",
+    tombstone: true,
+    canonicalId: row.operation === "delete" ? row.canonical_id : null,
+    reason: row.tombstone_reason ?? (evidence === "expired" ? "expired" : "withdrawn"),
+  };
 }
 
 /** Where a cursor stands against the journal: its epoch, and whether the cursor is ahead of it. */
@@ -315,27 +370,21 @@ export async function readCursorStanding(
  * cursor, in `(txid, seq)` order, `limit` rows scanned at most, with the
  * subscriber's filter applied at source.
  *
- * TWO defences, both load-bearing and both required:
- *  - the `(txid, seq)` composite cursor + `ORDER BY txid, seq` makes the cursor
- *    advance in TRANSACTION order, so a later-committing transaction whose rows
- *    interleave BELOW an earlier transaction's seqs is still beyond the cursor
- *    (its txid is higher) and delivered later;
- *  - the xmin fence (`txid < pg_snapshot_xmin(pg_current_snapshot())`) refuses
- *    to serve any row whose creating transaction — or any older one — could
- *    still be in flight, so the cursor never advances past a txid that has not
- *    fully settled. Together: no skip under arbitrary interleaving, at the cost
- *    of a bounded delivery delay while a long writer transaction is open.
+ * Only entries with txid below the snapshot's xmin are settled. Every
+ * writer's fence covers at least its own xid, including when another source
+ * interleaves lower sequence numbers. No open writer can add a row behind
+ * this cursor. Sequence numbers alone would skip such rows.
  *
  * `highWaterMark` is the composite cursor of the last SCANNED row (so an
  * all-filtered page still advances the subscriber), wire-encoded, and equals
- * the request `after` when nothing stable is new. Re-reading the same cursor is
- * idempotent — the journal is append-only.
+ * the request `after` when nothing stable is new. A retry applies current
+ * rights again and can therefore return a reset in place of a record.
  *
  * The page's entries stay within {@link OUTBOX_PAGE_MAX_ENTRY_BYTES}: the
  * scanned rows are walked in order, and the first kept entry that would take
  * the page over ends it before that row, with `next` set and the frontier at
- * the row before. An entry over the budget on its own is withheld: left out
- * and stepped over like one the filter drops, and listed in `withheld`.
+ * the row before. An entry over the budget on its own ends the page with
+ * a gap. Only the publisher sees its identity in `withheld`.
  *
  * Every page carries the journal's epoch, and says `cursorAhead` for a cursor
  * this journal never handed out ({@link readCursorStanding}).
@@ -347,56 +396,72 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   const now = q.now ?? new Date().toISOString();
 
   const journal = await readCursorStanding(sql, after);
-
-  // The push-channel restriction, applied AT SQL so the frontier is over the
-  // priority subsequence (a delete always stays in the channel).
-  const priorityClause = q.priorityOnly ? sql`AND (o.operation = 'delete' OR o.priority)` : sql``;
-
-  // The tier-bounded backfill floor: only entries at or after this instant are
-  // scanned. Composed with the cursor + fence, so within-floor gap-freeness holds.
+  // Only entries at or after this instant are scanned. Composed with the cursor
+  // + fence, so within-floor gap-freeness holds.
   const floorClause =
     q.minCreatedAt !== undefined ? sql`AND o.created_at >= ${q.minCreatedAt}::timestamptz` : sql``;
 
   const rows = await sql<JournalRow[]>`
-    SELECT o.seq::text AS seq, o.txid::text AS txid, o.operation, o.record_class, o.record_id,
-           o.canonical_id, o.kind, o.domain, o.property, o.snapshot, o.tombstone_reason,
-           o.revision, o.created_at, src.extras_federate, src.restricted
+    SELECT o.seq::text AS seq, o.txid::text AS txid, o.source_id, o.version::text AS version,
+           o.ordinal, o.position::text AS position, o.operation, o.record_class, o.record_id,
+           o.canonical_id, o.kind, o.domain, o.before, o.after, o.tombstone_reason, o.revision, o.created_at
     FROM conditions.federation_outbox o
-    LEFT JOIN conditions.source src ON src.id = CASE o.operation
-      WHEN 'liveness' THEN o.record_id ELSE o.snapshot #>> '{provenance,sourceId}' END
     WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
-      ${priorityClause}
       ${floorClause}
     ORDER BY o.txid ASC, o.seq ASC
     LIMIT ${limit}`;
 
-  // What the filter keeps, by the cursor of the row each entry came from (the
-  // filter may turn an entry into another, a withdrawn report into a delete).
-  const entries = rows.map(rowToEntry).filter((e): e is OutboxEntry => e !== undefined);
-  const kept = new Map<string, OutboxEntry>(
-    applyRecordFilter(entries, q.filter, now).map((e) => [`${e.txid}.${e.seq}`, e]),
-  );
+  const sources = await loadPublishedSources(sql, [...new Set(rows.map((row) => row.source_id))]);
+  const waiting = rows.filter((row) => {
+    const source = sources.get(row.source_id);
+    return source && mayPublish(row, source) && maySend(row, q);
+  });
+  const snapshots = new Map<string, FederatedRecord>();
+  const snapshotOf = async (row: JournalRow): Promise<FederatedRecord | undefined> => {
+    const at = waiting.indexOf(row);
+    if (at >= 0) {
+      const batch = waiting.splice(0, at + SNAPSHOTS_AT_ONCE).slice(at);
+      snapshots.clear();
+      const read = await sql<{ seq: string; snapshot: FederatedRecord }[]>`
+        SELECT seq::text AS seq, snapshot FROM conditions.federation_outbox
+         WHERE seq = ANY(${batch.map((r) => r.seq)}::bigint[]) AND snapshot IS NOT NULL`;
+      for (const { seq, snapshot } of read) snapshots.set(seq, snapshot);
+    }
+    return snapshots.get(row.seq);
+  };
 
   let frontier: OutboxCursor = after;
   let bytes = 0;
   let cut = false;
   const orderedItems: OutboxEntry[] = [];
   const withheld: WithheldEntry[] = [];
+  let gap: OutboxPage["gap"];
   for (const row of rows) {
-    const entry = kept.get(`${row.txid}.${row.seq}`);
-    if (entry !== undefined) {
+    const source = sources.get(row.source_id);
+    const entry = projectEntry(row, source, await snapshotOf(row), q, now);
+    // End at the reset itself. Even a filtered miss after it would change
+    // the reset cursor on retry without a new withdrawal.
+    if (gap && entry !== gap.reason) {
+      cut = true;
+      break;
+    }
+    if (typeof entry === "string") {
+      gap = { reason: entry, reset: true };
+    } else if (entry !== undefined) {
       const size = entryBytes(entry);
       if (size > OUTBOX_PAGE_MAX_ENTRY_BYTES) {
+        gap = { reason: "oversize", reset: true };
         withheld.push({
-          recordClass: entry.operation === "liveness" ? "source" : entry.recordClass,
-          recordId: entry.operation === "liveness" ? entry.sourceId : entry.recordId,
+          recordClass: entry.recordClass,
+          recordId: entry.recordId ?? "",
           bytes: size,
         });
       } else if (bytes + size > OUTBOX_PAGE_MAX_ENTRY_BYTES) {
         cut = true;
         break;
       } else {
+        if (source && entry.operation !== "erase") q.observeSource?.(source);
         orderedItems.push(entry);
         bytes += size;
       }
@@ -413,7 +478,7 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     orderedItems,
     withheld,
   };
-  if (q.priorityOnly) page.priorityRestricted = true;
+  if (gap) page.gap = gap;
   if (journal.cursorAhead) page.cursorAhead = true;
   if (cut || rows.length === limit) {
     const params = q.nextParams ? `&${q.nextParams}` : "";
@@ -424,21 +489,19 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
 
 /**
  * The strong ETag for a page. Supply the serialized response body for
- * conditional requests: a record can age out of the filter without moving
- * the frontier. The height is the fenced page's own composite frontier
- * ({@link OutboxPage.highWaterMark}, the encoded `(txid, seq)`) — deriving it
+ * conditional requests: a record can age out of the filter without moving the
+ * frontier. The height is the fenced page's own composite frontier
+ * ({@link OutboxPage.highWaterMark}, the encoded `(txid, seq)`): deriving it
  * from the same query that built the body makes the ETag and the body one
  * consistent snapshot (a row landing between two queries cannot make the body
- * outrun the ETag height). It advances exactly when this representation's
- * stable content changes; the composite `after`, `limit`, and the filter are
- * all folded in so two requests that differ in any of them never share a strong
- * ETag (a different `limit` is a different representation, not a false 304). The
- * requester's tier is folded in too: an anonymous (Tier-0) and an authenticated
- * (Tier-1/2) request see a different time-floored window at the same cursor and
- * must never collide on one ETag. So is the night of the archive a page names,
- * which moves the floor and the archive the page states, and the journal's
- * epoch: an empty page of a new epoch at the same cursor is a different
- * representation, and a conditional request must not get a 304 for it.
+ * outrun the ETag height). It advances exactly when this representation's stable content
+ * changes; the composite `after`, `limit`, and the filter are all folded in so
+ * two requests that differ in any of them never share a strong ETag (a
+ * different `limit` is a different representation, not a false 304). So is the
+ * night of the archive a page names, which moves the floor and the archive the
+ * page states, and the journal's epoch: an empty page of a new epoch at the
+ * same cursor is a different representation, and a conditional request must not
+ * get a 304 for it.
  */
 export function outboxEtag(
   height: string,
@@ -446,7 +509,6 @@ export function outboxEtag(
   after: OutboxCursor,
   limit: number,
   filter: RecordFilter | undefined,
-  tier?: 0 | 1 | 2,
   archiveBuiltAt?: string,
   body?: Uint8Array,
 ): string {
@@ -456,7 +518,6 @@ export function outboxEtag(
       after: encodeOutboxCursor(after),
       limit,
       filter: filter ?? null,
-      tier: tier ?? null,
       archive: archiveBuiltAt ?? null,
     }),
   );

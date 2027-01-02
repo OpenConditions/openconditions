@@ -19,10 +19,13 @@ export interface ReportEvidenceRow {
  * Reads `details.outcome` off an unknown JSONB blob. "confirmed" is the default
  * ONLY when the outcome is genuinely absent (no details object, or a missing/
  * undefined `outcome` key). Any PRESENT value that is not exactly
- * "confirmed"/"rejected" is a corrupt ledger and throws — a mangled rejection
- * must never silently coerce into an official confirmation.
+ * "confirmed"/"rejected"/"withdrawn" is a corrupt ledger and throws — a mangled
+ * rejection must never silently coerce into an official confirmation.
  */
-function outcomeFromDetails(details: unknown, rowId: string | number): "confirmed" | "rejected" {
+function outcomeFromDetails(
+  details: unknown,
+  rowId: string | number,
+): "confirmed" | "rejected" | "withdrawn" {
   const outcome =
     details !== null && typeof details === "object"
       ? (details as { outcome?: unknown }).outcome
@@ -30,7 +33,7 @@ function outcomeFromDetails(details: unknown, rowId: string | number): "confirme
   if (outcome === undefined) {
     return "confirmed";
   }
-  if (outcome === "confirmed" || outcome === "rejected") {
+  if (outcome === "confirmed" || outcome === "rejected" || outcome === "withdrawn") {
     return outcome;
   }
   throw new TypeError(
@@ -57,7 +60,8 @@ function reportedAt(row: ReportEvidenceRow): string {
 }
 
 /**
- * Map the stored `report_evidence` rows for one record into core's
+ * Map the stored `report_evidence` rows for one record, in the order they were
+ * written, into core's
  * {@link EvidenceLedger}, the input to `evaluateEvidence`. The raw ledger stays
  * authoritative — this is a pure, deterministic projection, so re-running it on
  * the same rows always yields the same ledger.
@@ -65,7 +69,9 @@ function reportedAt(row: ReportEvidenceRow): string {
  * Mapping (fixed):
  * - `report`/`confirm`/`negate` map straight to the same core kind;
  * - `official_match` → external `{ source: "official" }`, its outcome read from
- *   `details.outcome` ("confirmed" when absent; any other present value throws);
+ *   `details.outcome` ("confirmed" when absent; any other present value throws).
+ *   One "withdrawn" by `now` is no entry: it takes the official confirmations
+ *   before it away, since what they matched stands no longer;
  * - `reviewer_accept` → external `{ source: "reviewer", outcome: "confirmed" }`;
  * - `reviewer_reject` → external `{ source: "reviewer", outcome: "rejected" }`.
  *
@@ -77,7 +83,7 @@ function reportedAt(row: ReportEvidenceRow): string {
  *   fail loudly rather than silently drop or coerce evidence.
  */
 export function evidenceRowsToLedger(rows: ReportEvidenceRow[], now: string): EvidenceLedger {
-  const entries: EvidenceEntry[] = [];
+  let entries: EvidenceEntry[] = [];
   for (const row of rows) {
     const base = {
       id: String(row.id),
@@ -92,13 +98,17 @@ export function evidenceRowsToLedger(rows: ReportEvidenceRow[], now: string): Ev
       case "negate":
         entries.push({ ...base, kind: row.evidenceKind });
         break;
-      case "official_match":
-        entries.push({
-          ...base,
-          kind: "external",
-          external: { source: "official", outcome: outcomeFromDetails(row.details, row.id) },
-        });
+      case "official_match": {
+        const outcome = outcomeFromDetails(row.details, row.id);
+        if (outcome !== "withdrawn") {
+          entries.push({ ...base, kind: "external", external: { source: "official", outcome } });
+        } else if (Date.parse(row.occurredAt) <= Date.parse(now)) {
+          entries = entries.filter(
+            ({ external: e }) => e?.source !== "official" || e.outcome !== "confirmed",
+          );
+        }
         break;
+      }
       case "reviewer_accept":
       case "reviewer_reject":
         entries.push({

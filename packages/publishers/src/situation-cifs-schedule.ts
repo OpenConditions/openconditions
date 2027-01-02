@@ -6,7 +6,7 @@ import {
   type Validity,
   zonedWallClockToInstant,
 } from "@openconditions/model";
-import { fmtHhMm, scheduleWindowCrossesDst } from "@openconditions/roads";
+import { fmtHhMm, scheduleWindowCrossesDst } from "@openconditions/road-network";
 import type { CifsSchedule } from "./situation-cifs-types.js";
 
 const SCHEDULE_DAY_KEYS = [

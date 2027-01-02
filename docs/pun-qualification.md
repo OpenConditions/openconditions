@@ -11,9 +11,9 @@ The feed provides charge point IDs, coordinates, addresses, operators and one re
 
 ## Operating budget and coordination
 
-Before [approving the feed](feeds.md#approve-feeds), check what else uses the same public IP. [Cruscotto Italia's limits](https://cruscotto-italia.dati.gov.it/api.html#condizioni) cover all clients behind that address. Allow for two municipal requests per second and eight concurrent data connections. Exceeding 3,000 requests in ten minutes triggers a 24-hour block. Repeated blocks can last up to four weeks. Verify the current terms when planning a deployment.
+Before [approving the feed](feeds.md#approve-feeds), [declare a database limit](capacity.md#qualify-a-high-volume-feed) and check what else uses the same public IP. [Cruscotto Italia's limits](https://cruscotto-italia.dati.gov.it/api.html#condizioni) cover all clients behind that address. Allow for two municipal requests per second and eight concurrent data connections. Exceeding 3,000 requests in ten minutes triggers a 24-hour block. Repeated blocks can last up to four weeks. Verify the current terms when planning a deployment.
 
-OpenConditions serializes requests, including retries, at most once per second. It respects `Retry-After` across restarts. Clients can coordinate only if they use the same persistent writable directory. Account separately for unrelated traffic.
+OpenConditions serializes requests, including retries, at most once per second. It respects `Retry-After` across restarts. The database also counts what all passes that begin within a day may spend, 30,006 requests and 384 MiB, so a restart in the middle of a pass starts no new budget. Other clients can coordinate only if they use the same persistent writable directory. Account separately for unrelated traffic.
 
 - By default the worker uses `cruscotto-italia-client` under `OPENCONDITIONS_STATE_DIR`, or `~/.cache/openconditions/cruscotto-italia-client` when unset.
 - Set `PUN_COORDINATION_DIR` to select a shared directory. Mount the same storage in every participating container or host. The two [Compose workers](ingest.md#a-second-ingest-process) have separate `/data` volumes by default. Identical paths alone do not share the budget.
@@ -23,7 +23,7 @@ OpenConditions serializes requests, including retries, at most once per second. 
 
 Use [feed status](feeds.md#check-the-result) and `/features?source=it-agid-pun-charging&limit=1`. The [live feed checker](feed-liveness.md) deliberately skips PUN. A first pass needs every listed file. Ingest checks sizes and digests against the manifest and reads the manifest again before accepting the set.
 
-The default four-hour timeout includes queueing and cooldowns. Set `OPENCONDITIONS_PUN_TIMEOUT_MS` in the worker environment for a slower connection, up to 86,400,000 milliseconds. The request and byte limits still apply. A failed or mixed download leaves the last publication intact. On the next pass the same process can reuse verified files that still match. A restart loses this progress.
+The default four-hour timeout includes queueing and cooldowns. Set `OPENCONDITIONS_PUN_TIMEOUT_MS` in the worker environment for a slower connection, up to 86,400,000 milliseconds. The request and byte limits still apply. A failed or mixed download leaves the last publication intact. If the first trial ends without a measurement, [the next one begins by itself](capacity.md#qualify-a-high-volume-feed). On the next pass the same process can reuse verified files that still match. A restart loses this progress.
 
 ## Recover a stalled worker
 

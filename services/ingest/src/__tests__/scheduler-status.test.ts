@@ -1,20 +1,22 @@
-import { missingCredentials } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
+import { scheduleFeed } from "../feed-job.js";
+import { createBindingDrain, runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { saveAcquisitionCache } from "../pipeline/acquisition-cache.js";
-import { upsertSourceStatus } from "../pipeline/source-status.js";
-import { createBindingDrain, runFeedOnce, scheduleFeed } from "../scheduler.js";
+import { recordUnpolled } from "../pipeline/source-status.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { heldFor } from "./helpers/credentials.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pipeline/source-status.js")>()),
-  upsertSourceStatus: vi.fn(async () => {}),
+  recordUnpolled: vi.fn(async () => {}),
 }));
 
 vi.mock("../pipeline/acquisition-cache.js", () => ({
   loadAcquisitionCache: vi.fn(async () => undefined),
-  saveAcquisitionCache: vi.fn(async () => {}),
+  saveAcquisitionCache: vi.fn(async () => 0),
 }));
 
 const feed = testFeed({ id: "demo" });
@@ -22,19 +24,30 @@ const feed = testFeed({ id: "demo" });
 describe("scheduleFeed", () => {
   it("tracks the DWD cache save through shutdown", async () => {
     let finish!: () => void;
-    const writing = new Promise<void>((resolve) => {
-      finish = resolve;
+    const writing = new Promise<number>((resolve) => {
+      finish = () => resolve(0);
     });
     vi.mocked(saveAcquisitionCache).mockReturnValueOnce(writing);
-    const sql = {} as never;
+    // Nothing forbids to keep what the source sent: the save runs within that answer.
+    const tx = Object.assign(
+      async (query: TemplateStringsArray) =>
+        query.join("").includes("instance_recovery")
+          ? []
+          : [{ generation: null, cacheGeneration: null }],
+      { unsafe: () => "" },
+    );
+    const sql = { begin: (work: (tx: unknown) => unknown) => work(tx) } as never;
     const inFlight = new InFlight();
-    const job = scheduleFeed(testFeed({ id: "test-dwd", format: "dwd-cdc-10min" }), {
-      sql,
-      statusStore: new FeedStatusStore(),
-      inFlight,
-      deps: { sql, fetch, now: () => new Date().toISOString() },
-      runSource: async () => ({ count: 0, durationMs: 1 }),
-    });
+    const job = scheduleFeed(
+      testFeed({ id: "test-dwd", domain: "weather", format: "dwd-cdc-10min" }),
+      {
+        sql,
+        statusStore: new FeedStatusStore(),
+        inFlight,
+        deps: { authority: stubAuthority(), sql, fetch, now: () => new Date().toISOString() },
+        runSource: async () => ({ count: 0, durationMs: 1 }),
+      },
+    );
     try {
       const run = job!.trigger();
       await vi.waitFor(() => expect(saveAcquisitionCache).toHaveBeenCalledOnce());
@@ -58,7 +71,7 @@ describe("scheduleFeed", () => {
     const context = {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch, now: () => "2026-11-09T02:00:00Z" },
+      deps: { authority: stubAuthority(), sql, fetch, now: () => "2026-11-09T02:00:00Z" },
       env: {},
     };
     const job = scheduleFeed(feed, context);
@@ -75,25 +88,30 @@ describe("scheduleFeed", () => {
     ).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
   });
-  it("a feed without its credential is skipped with the env var named", async () => {
+  it("a feed without its credential is skipped, and its status names it", async () => {
     const ohgo = repoFeed("us-oh-ohgo-flow");
     const fetchSpy = vi.fn();
     const sql = {} as never;
     const job = scheduleFeed(ohgo, {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: fetchSpy, now: () => "2026-10-03T00:00:00.000Z" },
-      env: {},
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: fetchSpy,
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
+      unprovided: heldFor([ohgo], {}).unprovided,
     });
 
     expect(job).toBeUndefined();
-    expect(missingCredentials(ohgo, {})).toEqual(["US_OH_OHGO_API_KEY"]);
-    expect(upsertSourceStatus).toHaveBeenCalledWith(
+    expect(recordUnpolled).toHaveBeenCalledWith(
       sql,
+      stubAuthority().owner,
       "us-oh-ohgo-flow",
       expect.objectContaining({
         outcome: "missing_configuration",
-        error: "missing required configuration: US_OH_OHGO_API_KEY",
+        error: "missing credentials: us-oh-ohgo.api_key",
       }),
     );
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -105,7 +123,12 @@ describe("scheduleFeed", () => {
     const job = scheduleFeed(repoFeed("osm-fuel"), {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: fetchSpy, now: () => "2026-10-03T00:00:00.000Z" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: fetchSpy,
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
       env: {},
     });
     expect(job).toBeUndefined();
@@ -117,8 +140,13 @@ describe("scheduleFeed", () => {
     const job = scheduleFeed(repoFeed("us-oh-ohgo-flow"), {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: vi.fn(), now: () => "2026-10-03T00:00:00.000Z" },
-      env: { US_OH_OHGO_API_KEY: "key" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: vi.fn(),
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
+      unprovided: new Map(),
     });
     try {
       expect(job).toBeDefined();
@@ -134,8 +162,13 @@ describe("scheduleFeed", () => {
     const job = scheduleFeed(repoFeed("us-oh-ohgo-flow"), {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: vi.fn(), now: () => "2026-10-03T00:00:00.000Z" },
-      env: { US_OH_OHGO_API_KEY: "key" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: vi.fn(),
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
+      unprovided: new Map(),
       inFlight,
     });
     try {
@@ -154,7 +187,12 @@ describe("runFeedOnce", () => {
     const runSource = vi.fn(async () => ({ count: 7, durationMs: 500 }));
     await runFeedOnce(
       feed,
-      { sql: {} as never, fetch, now: () => "2026-07-01T00:00:00.000Z" },
+      {
+        authority: stubAuthority(),
+        sql: {} as never,
+        fetch,
+        now: () => "2026-07-01T00:00:00.000Z",
+      },
       store,
       {
         runSource,
@@ -171,11 +209,16 @@ describe("runFeedOnce", () => {
   it("records nothing when no endpoint was due, success or otherwise", async () => {
     const store = new FeedStatusStore();
     const bindingDrain = { request: vi.fn() };
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource: vi.fn(async () => ({ count: 0, durationMs: 0, notDue: true as const })),
-      bindingDrain,
-      now: () => "2026-07-01T00:00:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource: vi.fn(async () => ({ count: 0, durationMs: 0, notDue: true as const })),
+        bindingDrain,
+        now: () => "2026-07-01T00:00:00.000Z",
+      },
+    );
     expect(store.get("demo")).toBeUndefined();
     expect(bindingDrain.request).not.toHaveBeenCalled();
   });
@@ -185,10 +228,15 @@ describe("runFeedOnce", () => {
     const runSource = vi.fn(async () => {
       throw new Error("boom");
     });
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource,
-      now: () => "2026-07-01T00:05:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource,
+        now: () => "2026-07-01T00:05:00.000Z",
+      },
+    );
     expect(store.get("demo")).toMatchObject({
       lastError: "boom",
       lastErrorAt: "2026-07-01T00:05:00.000Z",
@@ -199,17 +247,22 @@ describe("runFeedOnce", () => {
   it("records an error when the run swallows a genuine failure (result.error set)", async () => {
     const store = new FeedStatusStore();
     const runSource = vi.fn(async () => ({ count: 0, durationMs: 100, error: "HTTP 503" }));
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource,
-      now: () => "2026-07-01T00:10:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource,
+        now: () => "2026-07-01T00:10:00.000Z",
+      },
+    );
     expect(store.get("demo")?.lastError).toBe("HTTP 503");
     expect(store.get("demo")?.lastSuccessAt).toBeUndefined();
   });
 
   it("records per-source skip counts and clears them when the next run drops nothing", async () => {
     const store = new FeedStatusStore();
-    const deps = { sql: {} as never, fetch, now: () => "x" };
+    const deps = { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" };
     await runFeedOnce(feed, deps, store, {
       runSource: vi.fn(async () => ({
         count: 40,
@@ -229,15 +282,20 @@ describe("runFeedOnce", () => {
   it("asks for the binding queue's drain after a validated unchanged event poll", async () => {
     const store = new FeedStatusStore();
     const bindingDrain = { request: vi.fn() };
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource: vi.fn(async () => ({
-        count: 0,
-        durationMs: 8,
-        outcome: "validated_unchanged" as const,
-      })),
-      bindingDrain,
-      now: () => "2026-09-11T10:00:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource: vi.fn(async () => ({
+          count: 0,
+          durationMs: 8,
+          outcome: "validated_unchanged" as const,
+        })),
+        bindingDrain,
+        now: () => "2026-09-11T10:00:00.000Z",
+      },
+    );
     expect(bindingDrain.request).toHaveBeenCalledOnce();
   });
 });
