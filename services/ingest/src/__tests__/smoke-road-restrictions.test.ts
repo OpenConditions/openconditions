@@ -288,7 +288,7 @@ describe("runRestrictionSmoke", () => {
         { sourceId: "fi-digitraffic-events", outputDir },
         { fetch: serve(malformed), lookup: fakeLookup, now: () => CHECKED_AT },
       ),
-    ).rejects.toThrow(/missing_identity/);
+    ).rejects.toThrow(/1 of \d+ records cannot be read/);
   });
 
   it("rejects an unsupported source and a missing output directory", async () => {

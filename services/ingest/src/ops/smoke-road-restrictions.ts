@@ -225,6 +225,12 @@ export async function runRestrictionSmoke(
   if (!inspection?.complete) throw new Error("smoke: source declares no complete snapshot");
   const accounting = parsed.records;
   if (!accounting) throw new Error("source lacks complete road snapshot reporting");
+  // A poll publishes what it can read. Here every entry has to be, or the numbers say too little.
+  const unread =
+    accounting.uniqueCount - accounting.accepted - accounting.terminal - accounting.unlocatable;
+  if (unread > 0) {
+    throw new Error(`smoke: ${unread} of ${accounting.uniqueCount} records cannot be read`);
+  }
 
   // No OpenLR client in smoke mode: unresolved references are reported as
   // unlocatable, never as successfully placed.
