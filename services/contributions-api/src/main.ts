@@ -27,6 +27,7 @@ import {
   singleFlight,
   sweepCrossValidate,
   sweepCrossValidateObservations,
+  withdrawLapsedMatches,
 } from "./evidence/crossValidateSweep.js";
 import { resolveRelayTrust } from "./relay.js";
 import { build } from "./server.js";
@@ -106,6 +107,17 @@ async function boot() {
   // still-unresolved crowd reports so an official feed that lands AFTER a crowd
   // report retroactively routes it. Opt out with OPENCONDITIONS_CROSS_VALIDATE_SWEEP=off.
   const scheduler = createManagedScheduler();
+  // A report can also be matched as it lands, so this goes on without the sweep.
+  const withdraw = singleFlight(async () => {
+    const log = (msg: string) => coreLog.info(msg);
+    try {
+      const n = await withdrawLapsedMatches(sql, registry, new Date().toISOString(), { log });
+      if (n > 0) log(`[contributions-api] took back ${n} official match(es) that no longer stand`);
+    } catch (err) {
+      coreLog.error("[contributions-api] taking back official matches failed:", err);
+    }
+  });
+  scheduler.every("lapsed-official-matches", CROSS_VALIDATE_SWEEP_MS, withdraw);
   if (isCrossValidateSweepEnabled(process.env)) {
     // Each sweep gets a fresh clock and an independent failure boundary.
     const run = async (

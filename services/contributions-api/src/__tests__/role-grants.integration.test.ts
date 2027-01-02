@@ -36,6 +36,7 @@ import { crossValidateObservation } from "../evidence/crossValidateObservation.j
 import {
   sweepCrossValidate,
   sweepCrossValidateObservations,
+  withdrawLapsedMatches,
 } from "../evidence/crossValidateSweep.js";
 import { type PublicContext, redemptionContext, reportEpoch } from "../issuer/context.js";
 import { DEFAULT_ISSUER_NAME } from "../issuer/keys.js";
@@ -321,7 +322,13 @@ describe("the contributions service as its own role", () => {
 
   it("lands crowd situations, corroborates them and cross-validates one against a feed", async () => {
     // Where the feed's obstruction is: cross-validated against it.
-    ok(await report(await reporter(), { geometry: point(8.4, 49) }));
+    const matched = ok(await report(await reporter(), { geometry: point(8.4, 49) })).id!;
+    await db.sql`UPDATE conditions.situation SET validity_status = 'ended' WHERE origin = 'feed'`;
+    expect(await withdrawLapsedMatches(contributions, registry, clock.now, sweepLog)).toBe(1);
+    await db.sql`UPDATE conditions.situation SET validity_status = 'active' WHERE origin = 'feed'`;
+    expect(
+      await crossValidateAgainstFeeds(contributions, registry, matched, clock.now),
+    ).not.toBeNull();
     // Two independent reports of one phenomenon corroborate each other.
     ok(await report(await reporter(), { geometry: point(9.0, 44.0) }));
     ok(await report(await reporter(), { geometry: point(9.0, 44.0) }));

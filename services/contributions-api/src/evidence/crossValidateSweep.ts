@@ -4,11 +4,14 @@
  * minutes later would never validate it. The sweep re-runs
  * {@link crossValidateAgainstFeeds} for every live, not yet routing-eligible
  * crowd report on a schedule, bounded per cycle so a burst of reports cannot
- * starve the service.
+ * starve the service. {@link withdrawLapsedMatches} is the way back: a report
+ * rests on an official situation for no longer than that one stands.
  */
 
 import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
+import { confirmingClauses } from "../crowd.js";
+import { applyExternalResolution } from "../reputation/resolve.js";
 import { crossValidateAgainstFeeds as defaultCrossValidate } from "./crossValidate.js";
 import { crossValidateObservation as defaultCrossValidateObservation } from "./crossValidateObservation.js";
 
@@ -110,6 +113,54 @@ export async function sweepCrossValidate(
     }
   }
   return { scanned, routed };
+}
+
+/**
+ * Takes the official confirmation back from this instance's live reports whose
+ * official situation ended, was cancelled or is no longer carried by its source.
+ * What else speaks for the report stays, a reviewer's word and other reporters
+ * with the lifetime they give it. Returns how many it took back.
+ */
+export async function withdrawLapsedMatches(
+  sql: Sql,
+  registry: Registry,
+  now: string,
+  { log = () => {} }: { log?: (message: string) => void } = {},
+): Promise<number> {
+  const lapsed = await sql.unsafe<{ report: string; id: string; sourceId: string }[]>(
+    `SELECT r.id AS report, match.id, match."sourceId"
+       FROM conditions.situation r
+      CROSS JOIN LATERAL (
+        SELECT e.details #>> '{matchedRecord,id}' AS id, e.source_id AS "sourceId",
+               e.details ->> 'outcome' AS outcome
+          FROM conditions.report_evidence e
+         WHERE e.record_class = 'situation' AND e.record_id = r.id
+           AND e.evidence_kind = 'official_match'
+         ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1) match
+      WHERE r.origin = 'crowd' AND r.routing_eligible AND r.tombstoned_at IS NULL
+        AND r.expires_at > $1::timestamptz AND match.outcome = 'confirmed'
+        AND NOT EXISTS (SELECT 1 FROM conditions.situation s
+                         WHERE s.id = match.id AND ${confirmingClauses("s", "$1").join(" AND ")})
+      ORDER BY r.id LIMIT ${DEFAULT_SWEEP_MAX_BATCH}`,
+    [now],
+  );
+  let withdrawn = 0;
+  for (const { report, id, sourceId } of lapsed) {
+    const matchedRecord = { class: "situation", id, sourceId };
+    try {
+      await applyExternalResolution(
+        sql,
+        registry,
+        report,
+        { source: "official", outcome: "withdrawn", matchedRecord },
+        now,
+      );
+      withdrawn += 1;
+    } catch (err) {
+      log(`[cross-validate-sweep] withdrawal from ${report} failed: ${String(err)}`);
+    }
+  }
+  return withdrawn;
 }
 
 export interface SweepObservationDeps {

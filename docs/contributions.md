@@ -87,7 +87,7 @@ Send the following JavaScript objects as JSON using `Content-Type: application/j
 
 1. Call `POST /contrib/enroll` with `{pubJwk: key.publicJwk, proof: {keyId: key.keyId}}`. Save the returned `reportingGrant`. It lasts 24 hours and applies to this key on this instance. Never upload the private key.
 2. Sign the claim and call `POST /contrib/reports` with `{report, reportingGrant}`. Reuse the same signed report on a network retry. A new report needs a new nonce.
-3. Keep the returned `record.class` and `record.id`. A response includes `evidenceState` and, for situations, `routingEligible`. This is the state at submission. A matching feed can confirm a report immediately. If reports merge, the later one ends as `superseded`. The service retries feed matches every three minutes unless `OPENCONDITIONS_CROSS_VALIDATE_SWEEP=off`.
+3. Keep the returned `record.class` and `record.id`. A response includes `evidenceState` and, for situations, `routingEligible`. This is the state at submission. A matching feed can confirm a report immediately. If reports merge, the later one ends as `superseded`. The service retries feed matches every three minutes unless `OPENCONDITIONS_CROSS_VALIDATE_SWEEP=off`. In the same interval it takes back a match whose feed situation is over, whatever that setting says.
 
 For a **reading**, sign an `observation` claim about an existing feature or component. Either a source feature ID or its canonical ID works. For a place, the instance must already have the corresponding feed series. Include the property, any qualifiers, the result and the reporter's position. Someone else submitting the same value at the same instant confirms the reading. A different value for that instant returns `409 conflicting_report`.
 

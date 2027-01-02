@@ -10,7 +10,8 @@ type Sql = postgres.Sql;
 /** An external resolution of a crowd report's truth. */
 export interface ExternalResolution {
   source: "official" | "reviewer" | "objective";
-  outcome: "confirmed" | "rejected";
+  /** `withdrawn` takes an official confirmation back: what it matched stands no longer. */
+  outcome: "confirmed" | "rejected" | "withdrawn";
   /**
    * The record that justified this resolution — for an `official`
    * cross-validation, the agreeing FEED situation. External resolution is the
@@ -47,8 +48,8 @@ function evidenceKindFor(
  * reputation is trained. Everything runs in a single transaction under the
  * crowd lock, holding FOR UPDATE on the situation:
  *
- * 1. Append the external `report_evidence` row, guarded by NOT EXISTS on the
- *    same (situation, source, outcome) so a double resolution is a no-op.
+ * 1. Append the external `report_evidence` row, unless the last one of the same
+ *    source says the same, so a double resolution is a no-op.
  * 2. Recompute the situation's evidence in-tx: a confirmation makes it
  *    `externally_resolved` (the only routing-eligible state); a rejection
  *    negates.
@@ -59,7 +60,8 @@ function evidenceKindFor(
  *    resolution). A confirm that postdates the first resolution earned no
  *    honest signal and is never trained. Confirmed → +α, rejected → +β.
  *    Pre-cutoff confirmers also get `corroborated_count + 1` on a confirmed
- *    resolution.
+ *    resolution. A withdrawal trains nobody, and neither does the official
+ *    match that follows one: it is the same event, already learned from.
  *
  * BINDING: only these externally RESOLVED outcomes touch any posterior.
  * Crowd corroboration alone changes evidence state but never reputation, so
@@ -69,7 +71,8 @@ function evidenceKindFor(
  * transaction (e.g. a reviewer reject that resolves then tombstones); with a
  * pool it runs in one of its own.
  *
- * Returns null for a missing record or an official match on a disputed or ended situation.
+ * Returns null for a missing record, an official match on a disputed or ended
+ * situation and a withdrawal on an ended one.
  */
 export async function applyExternalResolution(
   db: Sql | SourcePublication,
@@ -107,7 +110,8 @@ async function resolveWithin(
       ? await tx<{ evidence_state: EvidenceState; routing_eligible: boolean }[]>`
           SELECT evidence_state, routing_eligible FROM conditions.situation
           WHERE id = ${situationId}
-            AND (${resolution.source !== "official"} OR (flagged_at IS NULL AND tombstoned_at IS NULL))
+            AND (${resolution.source !== "official"} OR (tombstoned_at IS NULL
+                 AND (${resolution.outcome === "withdrawn"} OR flagged_at IS NULL)))
           FOR UPDATE
         `
       : await tx<{ evidence_state: EvidenceState; routing_eligible: boolean }[]>`
@@ -124,39 +128,44 @@ async function resolveWithin(
     ...(matched === undefined ? {} : { matchedRecord: { class: matched.class, id: matched.id } }),
   };
 
-  const [prior] = await tx<{ first_external: Date | null }[]>`
-    SELECT MIN(occurred_at) AS first_external FROM conditions.report_evidence
-    WHERE record_class = ${recordClass} AND record_id = ${situationId}
-      AND evidence_kind IN ('official_match', 'reviewer_accept', 'reviewer_reject')
+  const [prior] = await tx<
+    { first_external: Date | null; said: string | null; learned: boolean | null }[]
+  >`
+    SELECT MIN(occurred_at) AS first_external,
+           (array_agg(details->>'outcome' ORDER BY occurred_at DESC, id DESC)
+             FILTER (WHERE details->>'source' = ${resolution.source}))[1] AS said,
+           bool_or(details->>'source' = ${resolution.source}
+             AND details->>'outcome' = ${resolution.outcome}) AS learned
+      FROM conditions.report_evidence
+     WHERE record_class = ${recordClass} AND record_id = ${situationId}
+       AND evidence_kind IN ('official_match', 'reviewer_accept', 'reviewer_reject')
   `;
   const cutoffIso =
     prior?.first_external == null ? now : new Date(prior.first_external).toISOString();
 
-  const inserted = await tx<{ id: string }[]>`
-    INSERT INTO conditions.report_evidence
-      (record_class, record_id, evidence_kind, actor_key_id, source_id, occurred_at, details)
-    SELECT ${recordClass}, ${situationId}, ${kind}, NULL, ${matched?.sourceId ?? null}, ${now},
-           ${tx.json(details)}
-    WHERE NOT EXISTS (
-      SELECT 1 FROM conditions.report_evidence
-      WHERE record_class = ${recordClass} AND record_id = ${situationId}
-        AND evidence_kind = ${kind}
-        AND details->>'source' = ${resolution.source}
-        AND details->>'outcome' = ${resolution.outcome}
-    )
-    RETURNING id
-  `;
-  if (inserted.length === 0) {
+  if (prior?.said === resolution.outcome) {
     return {
       evidenceState: situation.evidence_state,
       routingEligible: situation.routing_eligible,
     };
   }
+  await tx`
+    INSERT INTO conditions.report_evidence
+      (record_class, record_id, evidence_kind, actor_key_id, source_id, occurred_at, details)
+    VALUES (${recordClass}, ${situationId}, ${kind}, NULL, ${matched?.sourceId ?? null}, ${now},
+            ${tx.json(details)})
+  `;
 
   const result =
     recordClass === "situation"
       ? await recomputeEvidence(publication, registry, situationId, now)
       : await recomputeObservationEvidence(publication, registry, situationId, now);
+  const resolved: ResolutionResult = {
+    evidenceState: result?.state ?? situation.evidence_state,
+    routingEligible: result?.routingEligible ?? situation.routing_eligible,
+  };
+  const { outcome } = resolution;
+  if (outcome === "withdrawn" || prior?.learned) return resolved;
 
   const [originator] = await tx<{ actor_key_id: string | null }[]>`
     SELECT actor_key_id FROM conditions.report_evidence
@@ -193,7 +202,7 @@ async function resolveWithin(
     const updates = reporters.map((reporter) => {
       const posterior = updateReliability(
         { alpha: reporter.reputation_alpha, beta: reporter.reputation_beta },
-        resolution.outcome,
+        outcome,
       );
       return {
         key_id: reporter.key_id,
@@ -222,7 +231,7 @@ async function resolveWithin(
       );
     }
   }
-  if (resolution.outcome === "confirmed" && confirmerKeys.length > 0) {
+  if (outcome === "confirmed" && confirmerKeys.length > 0) {
     await tx`
       UPDATE conditions.reporter
       SET corroborated_count = corroborated_count + 1
@@ -230,8 +239,5 @@ async function resolveWithin(
     `;
   }
 
-  return {
-    evidenceState: result?.state ?? situation.evidence_state,
-    routingEligible: result?.routingEligible ?? situation.routing_eligible,
-  };
+  return resolved;
 }
