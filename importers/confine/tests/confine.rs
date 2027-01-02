@@ -24,6 +24,24 @@ fn signals_itself_and_nobody_else() {
 }
 
 #[test]
+fn slows_nobody_down() {
+    // By group and by user, 0 is its own: this test's as well, and the service's.
+    for change in [
+        "renice -n 1 -p $$",
+        "renice -n 1 -g 0",
+        "renice -n 1 -u 0",
+        "ionice -c 3 -p $$",
+        "ionice -c 3 -P 0",
+        "ionice -c 3 -u 0",
+    ] {
+        let output = confined(change);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success(), "{change}: {output:?}");
+        assert!(said.contains("not permitted"), "{change}: {said}");
+    }
+}
+
+#[test]
 fn opens_no_socket() {
     let output = confined("exec 3<>/dev/udp/127.0.0.1/9");
     let said = String::from_utf8_lossy(&output.stderr).into_owned();

@@ -93,13 +93,14 @@ mod linux {
             (libc::SYS_ptrace, vec![]),
             (libc::SYS_process_vm_readv, vec![]),
             (libc::SYS_process_vm_writev, vec![]),
+            // Both can name a whole group or user, and no runtime needs either.
+            (libc::SYS_setpriority, vec![]),
+            (libc::SYS_ioprio_set, vec![]),
             (libc::SYS_prlimit64, vec![neither(0)?]),
-            (libc::SYS_setpriority, vec![neither(1)?]),
             (libc::SYS_sched_setaffinity, vec![neither(0)?]),
             (libc::SYS_sched_setattr, vec![neither(0)?]),
             (libc::SYS_sched_setparam, vec![neither(0)?]),
             (libc::SYS_sched_setscheduler, vec![neither(0)?]),
-            (libc::SYS_ioprio_set, vec![neither(1)?]),
             (libc::SYS_socket, vec![]),
             // It would make the same calls out of the filter's sight.
             (libc::SYS_io_uring_setup, vec![]),
