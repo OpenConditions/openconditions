@@ -49,7 +49,7 @@ Give the primary any credentials that only the worker's deployment provides. The
 
 A running worker evicts files from its own volume even after a feed moves. Once you stop it, the remaining files stay there. Keep that volume if you need to replay them. If you permanently discard files, [reconcile the raw index](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) for just the affected sources. Do not mark files missing while a volume is temporarily unavailable.
 
-The worker also deletes from its own volume the raw files that may no longer be kept, for example after you deny a feed or [erase a record](federation-gdpr.md). Once it has stopped, nobody else can. Run [`purge`](#raw-payloads) on the primary to see what is left. If it names the heavy volume, run `purge` once more in a container of the worker that mounts it. If you have deleted the volume with all its copies, run `purge --volume-destroyed heavy` instead.
+The worker also deletes from its own volume the raw files that may no longer be kept, for example after you deny a feed or [erase a record](federation-gdpr.md). Once it has stopped, nobody else can. Run [`purge`](#raw-payloads) on the primary to see what is left. If it names the heavy volume, run `purge` once more in a container of the worker that mounts it. If you have deleted the volume with all its copies, run `purge --volume-destroyed heavy` instead. An instance that was [restored from its setup](backup-restore-upgrade.md#restore-the-setup) asks for the volume of its earlier worker in the same way. If no worker ever ran, there is nothing to confirm.
 
 ## Rolling deployments
 

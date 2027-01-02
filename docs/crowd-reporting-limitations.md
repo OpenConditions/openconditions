@@ -61,4 +61,4 @@ DELETE FROM conditions.reporter WHERE key_id = :'reporter_id';
 
 Check for `DELETE 1` before issuing `COMMIT;`. On an unexpected result, use `ROLLBACK;` and investigate. Record the decision securely outside the database so you can [reapply it after a restore](backup-restore-upgrade.md).
 
-Peers don't receive the key. A local block keeps its key ID as long as the block stands. Check backups and logs separately. If the **content** itself must go, follow [record erasure and peer notification](federation-gdpr.md) too.
+Peers don't receive the key. A local block keeps its key ID as long as the block stands. Check backups and logs separately. If the **content** itself must go, follow [record erasure and peer notification](federation-gdpr.md) too. Erasing a site or a report also deletes the evidence and votes on it.

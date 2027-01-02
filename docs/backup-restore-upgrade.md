@@ -209,7 +209,7 @@ SELECT conditions.grant_consumer_roles();
 docker compose run --rm --no-deps federation node dist/admin.js blocked
 ```
 
-Replace `blocked` with `block <instanceId>`, `unblock <instanceId>` or `erase <situation|feature|offer> <recordId>` for each decision. Check `blocked` again. Each [erasure](federation-gdpr.md#erase-and-verify) answers what was deleted, or that nothing was held and the record is kept out from now on. Replay each `lift <recordId>` too. Choose the [origin of a source](federation-onboarding.md#choose-or-switch-the-origin-of-a-source) again if it changed after the backup. Check the ID against the log when nothing was held.
+Replace `blocked` with `block <instanceId>`, `unblock <instanceId>` or `erase <situation|feature|offer> <recordId>` for each decision. Check `blocked` again. Each [erasure](federation-gdpr.md#erase-and-verify) answers what was deleted, or that nothing was held and the record is kept out from now on. Without the federation image, use `node dist/instance.js setup erased <recordId> --reason "<why>"` in a one-off ingest container. It takes several IDs, and erases all of them or none. Replay each `lift <recordId>` too. Choose the [origin of a source](federation-onboarding.md#choose-or-switch-the-origin-of-a-source) again if it changed after the backup. Check the ID against the log when nothing was held.
 
 **Reporter keys.** Repeat [manual reporter deletions](crowd-reporting-limitations.md#retention-and-deletion) separately. Deleting a reporter leaves any block in place. To replay a block or unblock, enter `\prompt 'Reporter key ID: ' reporter_id` in interactive `psql` and supply the verified key ID. Repeat this for each decision.
 
@@ -281,7 +281,7 @@ node dist/raw.js forget-missing nl-ndw-events --apply
 
 #### Restore peer trust and reset the journal epoch
 
-Restore the latest trusted registry cache or [re-establish trust](federation-onboarding.md#restoring-or-moving-the-database). After a physical rollback, run `DELETE FROM conditions.federation_journal;` on the restored database before starting federation to request a new epoch. A logical restore to a fresh database normally triggers `database-replaced` automatically. If you cannot rely on detection, request the new epoch explicitly. Keep the outbox, including its deletes.
+Restore the latest trusted registry cache or [re-establish trust](federation-onboarding.md#restoring-or-moving-the-database). Holding the instance already requested a new journal epoch, also after a rollback in place. Federation begins it at its next start. Until then it answers no peer, so restart a federation service that ran through the restore. Keep the outbox, including its deletes.
 
 If you set a [peer delivery budget](capacity.md), federation data delivery waits until midnight UTC after a restore. The backup cannot tell you how many bytes the original instance sent after the snapshot. Checks and erasure controls can still go through.
 
@@ -296,6 +296,8 @@ Check in `instance status` that every later denial, revocation, erasure and bloc
 ```bash
 instance setup resume --previous-stopped --restrictions-current --reason "checked against the log"
 ```
+
+Before it lifts the hold, the command removes whatever the restored data holds of erased records, so that nobody can read them for a moment either. On a large database this takes some minutes. If it fails, it names the cause and the instance stays held. Fix the cause and run it again.
 
 Polling starts a few minutes later. `instance setup status` shows which feeds were read since the restore.
 
@@ -326,7 +328,7 @@ Take the steps in this order. Until you resume the instance, it contacts no publ
    Restore checks the workload against your limits and tries the required importers on this host, including those assigned to the heavy process. If the setup was restored but the release could not be installed, leave the instance on hold. Restarting primary ingest preserves the pin. Check the release number and digest in `instance status`. [Install the pinned release](importer-releases.md#install-it) if it is still trusted, or review and apply a replacement. Check that the release you chose is installed before resuming.
 
 4. **Start primary ingest.** `GET /status` answers with `"recovery": "held"` and every other request with HTTP 503. Contributions and federation wait and report no health yet.
-5. **Reconcile the log with the restored setup.** Start at the replay time printed by `setup verify`, including that instant. Check earlier requests still in progress at that time, even if they carry an older timestamp. If you cannot establish when a decision took effect or the clocks disagree, check the full log. Work in commit order and compare the final restrictions with the restored state before repeating missing actions. Keep the instance on hold if any decision is uncertain. Use `instance deny <feed> --reason "<why>"` and `instance credentials revoke <account> --reason "<why>"`. For each erased record run `instance setup erased <record id> --reason "<why>"`, which keeps it out whether a feed or a peer brings it. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
+5. **Reconcile the log with the restored setup.** Start at the replay time printed by `setup verify`, including that instant. Check earlier requests still in progress at that time, even if they carry an older timestamp. If you cannot establish when a decision took effect or the clocks disagree, check the full log. Work in commit order and compare the final restrictions with the restored state before repeating missing actions. Keep the instance on hold if any decision is uncertain. Use `instance deny <feed> --reason "<why>"` and `instance credentials revoke <account> --reason "<why>"`. For each erased record run `instance setup erased <record id> --reason "<why>"`, which keeps it out whether a feed or a peer brings it. If the earlier instance had a [second ingest process](ingest.md#a-second-ingest-process), its volume can still hold raw files that may be kept no longer. `node dist/raw.js purge` lists them until that process has deleted them or you [confirm that the volume is gone](ingest.md#retire-the-worker). Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
 6. **Supply what the export could not hold.** Log in to the accounts it listed and set the deployment's credentials, tokens and federation peers again.
 7. **Resume.** The two options are your confirmation of steps 1 and 5, which nothing else can check.
 
