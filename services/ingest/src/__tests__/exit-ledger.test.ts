@@ -152,6 +152,7 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/pipeline/travel-time-match.ts":
     "where a route lies on the graph; the speeds check",
   "services/ingest/src/pipeline/travel-time-speed.ts": EXIT,
+  "services/ingest/src/pipeline/unread-parts.ts": "the source's own stored records",
   "services/ingest/src/pipeline/unread-records.ts": "the source's own stored records",
   "services/ingest/src/pipeline/unstated-records.ts": "the source's own stored records",
   "services/ingest/src/publish-routes.ts": EXIT,
