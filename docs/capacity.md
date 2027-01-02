@@ -115,6 +115,8 @@ These times come from a laptop that ran both databases. A server with a slow dis
 | 500 situations, 20 change, with history | 150               | 3.5 GB        |
 | 5,000 readings, all new                 | 400               | 425 GB        |
 
+For the last row, a laptop that also runs the database answers all 50 peers within about 15 seconds of each poll, with the default number of connections. Every minute this takes about 7 seconds of processor time in the federation service and 15 in the database. A slower machine takes longer in proportion. If it needs more time than there is between two polls, your subscribers fall behind, so offer them smaller selections.
+
 [Compression at the proxy](federation-onboarding.md#openmapx-network-and-archive) makes readings about eight times smaller. Pages are made a few at a time, so with many subscribers also [raise the number of connections](federation-onboarding.md#database-connections). To stay within a limit, offer each peer [only an area](federation-onboarding.md#select-a-source).
 
 1. Set `properties` to what you use, such as `["traffic.speed"]`, and `area` to the region your users travel in.
