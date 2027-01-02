@@ -241,6 +241,13 @@ export async function advanceJournalSeenXid(sql: postgres.Sql): Promise<void> {
      WHERE seen_xid < s.xmax`;
 }
 
+/** Whether the journal was ended since this process began or confirmed it, as a restore does (`conditions.after_restore`). */
+export async function journalIsGone(sql: postgres.Sql): Promise<boolean> {
+  const [row] = await sql<{ gone: boolean }[]>`
+    SELECT NOT EXISTS (SELECT FROM conditions.federation_journal) AS gone`;
+  return row?.gone === true;
+}
+
 export interface JournalLag {
   epoch: string;
   /** When the oldest committed entry the fence still holds back was journalled; null when none is. */

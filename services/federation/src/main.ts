@@ -26,6 +26,7 @@ import {
   ensureJournalEpoch,
   InMemoryNonceStore,
   type JournalLagWatch,
+  journalIsGone,
   journalLagNotice,
   KEY_PUBLICATION_LEAD_DAYS,
   loadSigningKey,
@@ -81,6 +82,9 @@ const RECLAIM_CYCLE_MS = 5 * 60 * 1000;
 /** How often the journal's fence lag is checked, and how long it may be before it is warned about. */
 const LAG_CYCLE_MS = 60_000;
 const LAG_BOUND_SEC = 300;
+
+/** How often it is looked whether the database was restored under this process. */
+const RESTORED_CYCLE_MS = 10_000;
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
@@ -577,6 +581,15 @@ async function boot() {
     await sql.end({ timeout: 5 });
     await lock.release();
   };
+  // What this process knows of the peers, its grants and its places in their histories is
+  // of the database before the restore. So it ends and is started again like any other,
+  // which waits until the instance is released and begins another history.
+  scheduler.every("restored", RESTORED_CYCLE_MS, async () => {
+    if (!(await journalIsGone(sql))) return;
+    coreLog.warn("[federation-api] the database was restored meanwhile: ending to start anew");
+    await close();
+    process.exit(1);
+  });
   process.on("SIGTERM", close);
   process.on("SIGINT", close);
 

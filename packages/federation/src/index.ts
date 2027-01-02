@@ -59,6 +59,7 @@ export {
   ensureJournalEpoch,
   JOURNAL_EPOCH_ATTEMPTS,
   JOURNAL_LAG_REWARN_MS,
+  journalIsGone,
   journalLagNotice,
   readFenceHolder,
   readJournalLag,

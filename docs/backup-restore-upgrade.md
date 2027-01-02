@@ -281,7 +281,7 @@ node dist/raw.js forget-missing nl-ndw-events --apply
 
 #### Restore peer trust and reset the journal epoch
 
-Restore the latest trusted registry cache or [re-establish trust](federation-onboarding.md#restoring-or-moving-the-database). Holding the instance already requested a new journal epoch, also after a rollback in place. Federation begins it at its next start. Until then it answers no peer, so restart a federation service that ran through the restore. Keep the outbox, including its deletes.
+Restore the latest trusted registry cache or [re-establish trust](federation-onboarding.md#restoring-or-moving-the-database). Holding the instance already requested a new journal epoch, also after a rollback in place. Federation begins it at its next start. A federation service that ran through the restore ends by itself within seconds, and its container starts it again. Keep the outbox, including its deletes.
 
 If you set a [peer delivery budget](capacity.md), federation data delivery waits until midnight UTC after a restore. The backup cannot tell you how many bytes the original instance sent after the snapshot. Checks and erasure controls can still go through.
 

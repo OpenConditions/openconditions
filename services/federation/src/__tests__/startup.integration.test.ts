@@ -47,6 +47,49 @@ const connections = async () =>
        ORDER BY 1`
   ).map(({ name }) => name.replace("openconditions-federation-", ""));
 
+/** The built service with one peer, from which it receives `receive`. */
+async function running(receive: readonly object[]) {
+  const port = await freePort();
+  const { keyId } = await generateInstanceKey(new Date().toISOString());
+  const peer = {
+    instanceId: "peer.example.net",
+    // An address the egress guard refuses before anything is sent.
+    actorUrl: "https://127.0.0.1:1/.well-known/openconditions/actor.json",
+    trustTier: 1,
+    pinnedKeys: [keyId],
+    receive,
+  };
+  const child = spawn(process.execPath, [resolve(serviceDir, "dist/main.js")], {
+    cwd: serviceDir,
+    stdio: ["ignore", "ignore", "pipe"],
+    env: {
+      PATH: process.env["PATH"] ?? "",
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      DATABASE_URL: db.url,
+      OPENCONDITIONS_INSTANCE_ID: routeActor().instanceId,
+      OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+      OPENCONDITIONS_FEDERATION_ENABLED: "true",
+      OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify(routeActor()),
+      OPENCONDITIONS_FEDERATION_PEERS: JSON.stringify([peer]),
+    },
+  });
+  let said = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    said += chunk.toString();
+  });
+  const status = async () => {
+    for (let i = 0; i < 100 && child.exitCode === null; i += 1) {
+      const res = await fetch(`http://127.0.0.1:${port}/status`).catch(() => undefined);
+      if (res !== undefined) return res.json();
+      await delay(100);
+    }
+    throw new Error(`the service did not start: ${said}`);
+  };
+  service = child;
+  return { child, status, said: () => said };
+}
+
 it.each([
   ["nothing of", [], ["api", "lock"]],
   [
@@ -57,51 +100,32 @@ it.each([
 ])(
   "serves with a peer it receives %s, and ends when asked to",
   async (_what, receive, held) => {
-    const port = await freePort();
-    const { keyId } = await generateInstanceKey(new Date().toISOString());
-    const peer = {
-      instanceId: "peer.example.net",
-      // An address the egress guard refuses before anything is sent.
-      actorUrl: "https://127.0.0.1:1/.well-known/openconditions/actor.json",
-      trustTier: 1,
-      pinnedKeys: [keyId],
-      receive,
-    };
-    service = spawn(process.execPath, [resolve(serviceDir, "dist/main.js")], {
-      cwd: serviceDir,
-      stdio: ["ignore", "ignore", "pipe"],
-      env: {
-        PATH: process.env["PATH"] ?? "",
-        HOST: "127.0.0.1",
-        PORT: String(port),
-        DATABASE_URL: db.url,
-        OPENCONDITIONS_INSTANCE_ID: routeActor().instanceId,
-        OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
-        OPENCONDITIONS_FEDERATION_ENABLED: "true",
-        OPENCONDITIONS_FEDERATION_ACTOR: JSON.stringify(routeActor()),
-        OPENCONDITIONS_FEDERATION_PEERS: JSON.stringify([peer]),
-      },
-    });
-    let said = "";
-    service.stderr?.on("data", (chunk: Buffer) => {
-      said += chunk.toString();
-    });
-    const status = async () => {
-      for (let i = 0; i < 100 && service?.exitCode === null; i += 1) {
-        const res = await fetch(`http://127.0.0.1:${port}/status`).catch(() => undefined);
-        if (res !== undefined) return res.json();
-        await delay(100);
-      }
-      throw new Error(`the service did not start: ${said}`);
-    };
+    const { child, status } = await running(receive);
     expect(await status()).toMatchObject({ status: "ok", federation: true });
     // A turn of every timer that runs each second.
     await delay(1500);
     expect(await connections()).toEqual(held);
-    const ended = once(service, "exit");
-    service.kill("SIGTERM");
+    const ended = once(child, "exit");
+    child.kill("SIGTERM");
     expect(await ended).toEqual([0, null]);
     expect(await connections()).toEqual([]);
   },
   30_000,
 );
+
+it("ends itself when its database was restored under it, and begins another history once it is back", async () => {
+  const first = await running([]);
+  await first.status();
+  const epoch = async () =>
+    (await db.sql`SELECT epoch FROM conditions.federation_journal`)[0]?.["epoch"];
+  const before = await epoch();
+  expect(before).toBeDefined();
+  // As a host does in place, without stopping this service.
+  await db.sql`SELECT conditions.after_restore('snapshot', now())`;
+  const [code] = (await once(first.child, "exit")) as [number | null];
+  expect(code, first.said()).toBe(1);
+  await db.sql`UPDATE conditions.instance_recovery SET resumed_at = now()`;
+  const again = await running([]);
+  expect(await again.status()).toMatchObject({ status: "ok" });
+  expect(await epoch()).not.toBe(before);
+}, 60_000);
