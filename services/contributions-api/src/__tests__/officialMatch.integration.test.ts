@@ -1,5 +1,5 @@
 import type { ReporterKey } from "@openconditions/contrib-core";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { acceptSource, createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { autoCorroborateOnLanding } from "../evidence/autoCorroborate.js";
@@ -39,7 +39,7 @@ afterAll(async () => {
 }, 30_000);
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.report_evidence, conditions.reporter,
-    conditions.source_status CASCADE`;
+    conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 
 /** What takes the official situation out of the lists, each with what brings it back. */
@@ -73,12 +73,8 @@ const lapses: [string, (id: string) => Promise<unknown>, (id: string) => Promise
   ],
   [
     "is of a source that went silent",
-    () => sql`
-      INSERT INTO conditions.source_status (source, accepted_finished_at,
-        accepted_cadence_sec, accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-      VALUES (${SOURCE}, '2026-07-12T00:00:00Z', 60, 60, 900)`,
-    () => sql`UPDATE conditions.source_status SET accepted_finished_at = ${T_BACK}
-               WHERE source = ${SOURCE}`,
+    () => acceptSource(sql, SOURCE, "2026-07-12T00:00:00Z", { cadenceSec: 60 }),
+    () => acceptSource(sql, SOURCE, T_BACK),
   ],
 ];
 
