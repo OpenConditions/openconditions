@@ -547,6 +547,73 @@ describe("a situation of several records of which one cannot be read", () => {
     expect(await stored()).toEqual({});
   });
 
+  it("is as severe as what is left of it", async () => {
+    const { poll, stored } = await situations("parts-lowered");
+    const severity = async () => (await stored())["S"]!["severity"];
+    const lane: Part = { id: "A", does: "laneClosures" };
+    await poll(0, lane);
+    const alone = await severity();
+    await poll(5, lane, { ...LANE, does: "roadClosed" });
+    expect(await severity()).toEqual({ label: "major", source: "derived" });
+    await poll(10, lost(lane));
+    expect(await severity()).toEqual(alone);
+    expect(alone).not.toMatchObject({ label: "major" });
+  });
+
+  it.each([
+    ["has ended", "parts-lead-over", true],
+    ["is gone", "parts-lead-gone", false],
+  ])("says nothing of its first record once that %s", async (_, name, listed) => {
+    const { poll, stored } = await situations(name);
+    const accident: Part = {
+      id: "A",
+      type: "Accident",
+      text: "Collision",
+      until: "2026-06-26T10:00:00Z",
+    };
+    // One effect has the time and the place of the accident, and one its own.
+    const same: Part = { ...accident, id: "C", type: undefined, text: undefined };
+    const closed: Part = { ...same, does: "roadClosed" };
+    await poll(0, accident, LANE, closed);
+    const before = (await stored())["S"]!;
+    expect(before.effects["C/closure"]).not.toHaveProperty("location");
+
+    const ended = listed ? [{ ...accident, over: true as const }] : [];
+    await poll(5, ...ended, lost(LANE), lost(closed));
+    const after = (await stored())["S"]!;
+    expect(after).toMatchObject({
+      kind: "other",
+      type: "other",
+      severity: { label: "major", source: "derived" },
+      validity: before.effects["B/lane_restriction"]!["validity"],
+      location: before.effects["B/lane_restriction"]!["location"],
+      provenance: { recordId: "S", recordVersion: "B/1" },
+      effects: {
+        "C/closure": { validity: before["validity"], location: before["location"] },
+      },
+    });
+    expect(after.effects["B/lane_restriction"]).not.toHaveProperty("location");
+    expect(after.effects["B/lane_restriction"]).not.toHaveProperty("validity");
+    expect(after).not.toHaveProperty("headline");
+    expect(after["provenance"]).not.toHaveProperty("sourceUpdatedAt");
+
+    // It stands like that, and is led by what can be read of it again.
+    expect(await poll(10, ...ended, lost(LANE), lost(closed))).toMatchObject({
+      updated: 0,
+      deleted: 0,
+    });
+    await poll(15, lost(LANE));
+    expect((await stored())["S"]).toMatchObject({
+      kind: "other",
+      severity: { label: "moderate" },
+      validity: { end: LANE.until },
+    });
+    await poll(20, LANE);
+    expect((await stored())["S"]).toMatchObject({ kind: "closure", subtype: "lane" });
+    await poll(25);
+    expect(await stored()).toEqual({});
+  });
+
   it("is in force no longer than it says itself", async () => {
     const { poll, stored } = await situations("parts-past");
     const today: Part = { ...CLOSED, until: "2026-06-25T18:00:00Z" };

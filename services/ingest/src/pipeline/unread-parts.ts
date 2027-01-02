@@ -77,11 +77,60 @@ function severityOf(
     ...(draft["subtype"] === undefined ? {} : { subtype: String(draft["subtype"]) }),
     effects: effects as unknown as SeverityRuleInput["effects"],
   });
-  if (severity["source"] === "declared" || derived === undefined) return severity;
+  if (severity["source"] === "declared") return severity;
+  if (derived === undefined) {
+    const { source: _, ...stated } = severity;
+    return before ? { ...stated, label: "unknown" } : severity;
+  }
   const rank = (label: unknown) => (SEVERITY_LABELS as readonly unknown[]).indexOf(label);
   return before || severity["label"] === "unknown" || rank(severity["label"]) < rank(derived)
     ? { ...severity, label: derived, source: "derived" }
     : severity;
+}
+
+/**
+ * What is left of a situation once its leading record has ended: `effects` of records that
+ * nobody can read. It is where and when the first of them is, and the others keep theirs. What
+ * the former said of it as a whole, its nature and its words, is of none of them, and only
+ * their effects say what they are.
+ */
+function withoutLead(
+  record: RecordDraft,
+  effects: readonly Effect[],
+  registry: Registry,
+): RecordDraft {
+  const [first] = effects as [Effect, ...Effect[]];
+  const { validity, location } = moved(first, record, {});
+  const {
+    sourceUpdatedAt: _,
+    informationSource: __,
+    recordVersion: ___,
+    ...provenance
+  } = field(contentOf(record), "provenance");
+  const scheduled = field({ validity }, "validity")["status"] === "planned";
+  const rest: RecordDraft = {
+    id: record["id"],
+    class: record["class"],
+    kind: "other",
+    type: "other",
+    temporality: scheduled ? "scheduled" : "live",
+    planned: scheduled,
+    certainty: "unknown",
+    severity: { label: "unknown" },
+    validity,
+    location,
+    details: { kind: "other", v: 1 },
+    ...(record["groupId"] === undefined ? {} : { groupId: record["groupId"] }),
+    ...(record["externalIds"] === undefined ? {} : { externalIds: record["externalIds"] }),
+    provenance: { ...provenance, recordVersion: first["sourceRecordRef"] },
+  };
+  const own = effects.map((effect) => {
+    const one = moved(effect, record, rest);
+    for (const name of ["validity", "location"])
+      if (jcs(one[name]) === jcs(rest[name])) delete one[name];
+    return one;
+  });
+  return { ...rest, effects: own, severity: severityOf(rest, own, registry, true) };
 }
 
 const natureOf = (draft: RecordDraft) => `${draft["kind"]}.${draft["type"]}`;
@@ -159,11 +208,18 @@ export async function besideUnreadParts(
     if (draft === undefined) {
       // A part of an answer does not say of what it lacks that it has ended.
       const effects = whole ? kept : effectsOf(record).filter((e) => !over(recordOf(e)));
-      if (effects.length === effectsOf(record).length && !split.has(id)) continue;
-      const expiresAt = laterOf(until, unread.expiresAt);
+      const led = whole ? stands(lead) : !over(lead);
+      const all = effects.length === effectsOf(record).length;
+      if (led && all && !split.has(id)) continue;
+      const expiresAt = led ? laterOf(until, unread.expiresAt) : unread.expiresAt;
       byId.set(id, {
-        ...contentOf(record),
-        effects,
+        ...(led
+          ? {
+              ...contentOf(record),
+              effects,
+              severity: all ? record["severity"] : severityOf(record, effects, registry, true),
+            }
+          : withoutLead(record, effects, registry)),
         ...(split.has(id) ? { groupId: nativeId(record) } : {}),
         freshness: {
           fetchedAt: field(record, "freshness")["fetchedAt"],
