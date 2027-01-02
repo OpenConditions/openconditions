@@ -79,7 +79,7 @@ it("publishes a rename of all its places with the poll that confirms it", async 
   expect((await poll(at(1), stations(130, "r"))).error).toContain(
     "states 0 of the 120 stored features",
   );
-  expect((await poll(at(6), stations(130, "r"))).error).toContain("2 poll(s) in a row");
+  expect((await poll(at(6), stations(130, "r"))).error).toContain("2 answer(s) in a row agree");
   expect((await poll(at(12), stations(130, "r"))).outcome).toBe("changed");
   expect(await count("r")).toBe(130);
 }, 60_000);
