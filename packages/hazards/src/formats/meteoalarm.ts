@@ -20,12 +20,11 @@ import hrCountySnapshot from "./snapshots/hr-counties.json" with { type: "json" 
 import aliasSnapshot from "./snapshots/meteoalarm-aliases.json" with { type: "json" };
 
 /**
- * How long after a poll a MeteoAlarm warning may be shown. MeteoAlarm's terms
- * allow a redistributor ten minutes behind its site; OC's share of that is
- * five minutes: a country's held answer stands in for up to two (the feed's
- * `maxPayloadAgeSec`) and a warning lives three past the poll that read it.
+ * How long a MeteoAlarm warning may be shown after the answer that stated it. MeteoAlarm's
+ * terms allow a redistributor ten minutes behind its site, and OC's share of that is five.
+ * With a poll every two minutes that outlasts one that failed.
  */
-const SERVE_WINDOW_MS = 180_000;
+const SERVE_WINDOW_MS = 300_000;
 
 /**
  * The country of a MeteoAlarm warning from the ISO 3166 numeric code its
@@ -170,10 +169,11 @@ function croatianCounty(value: string): Geometry | null {
  * A message of awareness level green warns of nothing and is none of the
  * situations; it ends the warning it updates.
  *
- * A warning is served for at most three minutes after the poll that read it
+ * A warning is served for at most five minutes after its country's answer
  * (`freshness.expiresAt` is the earlier of its `expires` and that), because
  * MeteoAlarm's terms bar showing its data later than ten minutes behind its
- * site. A country payload that is no envelope, and an entry of one that
+ * site. An earlier answer that stands in for a country which fails now counts
+ * from when it came, so reading it again makes nothing last longer. A country payload that is no envelope, and an entry of one that
  * holds no alert, is skipped as `malformed`; that country's warnings have not
  * ended for it, so the situations are then not complete. The parse fails only
  * when no payload is an envelope.
@@ -185,6 +185,7 @@ export function parseMeteoAlarm(
 ): ParseOutput {
   const bodies = payloads["alerts"] ?? [];
   const alerts: CapAlert[] = [];
+  const earlier = new Map<CapAlert, string>();
   let unreadable = 0;
   let unreadablePayloads = 0;
   let firstError: unknown;
@@ -192,6 +193,8 @@ export function parseMeteoAlarm(
     try {
       const decoded = decodeMeteoAlarm(body);
       alerts.push(...decoded.alerts);
+      const at = ctx.answeredAt?.(body);
+      if (at !== undefined) for (const alert of decoded.alerts) earlier.set(alert, at);
       unreadable += decoded.unreadable;
     } catch (error) {
       unreadablePayloads++;
@@ -237,8 +240,8 @@ export function parseMeteoAlarm(
         };
   };
 
-  const horizon = Date.parse(ctx.fetchedAt) + SERVE_WINDOW_MS;
-  const expiresAt = (expires: string | undefined): string => {
+  const expiresAt = (expires: string | undefined, fetchedAt: string): string => {
+    const horizon = Date.parse(fetchedAt) + SERVE_WINDOW_MS;
     const at = expires === undefined ? Number.NaN : Date.parse(expires);
     return expires !== undefined && at < horizon ? expires : utcInstant(new Date(horizon));
   };
@@ -248,6 +251,7 @@ export function parseMeteoAlarm(
     undecoded: { malformed: unreadable + unreadablePayloads },
     geometryOf,
     expiresAt,
+    answeredAt: (alert) => earlier.get(alert),
     countryOf,
     warns,
   });

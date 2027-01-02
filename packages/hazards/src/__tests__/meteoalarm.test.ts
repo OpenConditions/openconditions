@@ -331,18 +331,18 @@ describe("the meteoalarm format: serving window", () => {
     ["meteoalarm-czechia.json", NOW],
   ] as const;
 
-  test.each(warnings)("%s: freshness.expiresAt is min(expires, fetchedAt + 180 s)", (name, at) => {
+  test.each(warnings)("%s: freshness.expiresAt is min(expires, fetchedAt + 300 s)", (name, at) => {
     const out = parse({ alerts: [fixture(name)], geocodes: geocodes() }, at);
     expect(out.situations.length).toBeGreaterThan(0);
     for (const s of out.situations) {
       const expires = (s["validity"] as { end: string }).end;
       const freshness = s["freshness"] as { fetchedAt: string; expiresAt: string };
       expect(freshness.fetchedAt).toBe(at);
-      expect(instant(freshness.expiresAt)).toBe(Math.min(instant(expires), instant(at) + 180_000));
+      expect(instant(freshness.expiresAt)).toBe(Math.min(instant(expires), instant(at) + 300_000));
     }
   });
 
-  test("a warning that expires within the window keeps its own expiry; a longer one is cut to three minutes", () => {
+  test("a warning that expires within the window keeps its own expiry; a longer one is cut to five minutes", () => {
     const france = json("meteoalarm-france.json") as { warnings: { alert: CapAlert }[] };
     const [first] = france.warnings as [{ alert: CapAlert }];
     const expires = first.alert.info![0]!.expires!;
@@ -352,8 +352,34 @@ describe("the meteoalarm format: serving window", () => {
     expect((soon["freshness"] as { expiresAt: string }).expiresAt).toBe(expires);
     const early = parse({ alerts: [fixture("meteoalarm-france.json")] }, NOW);
     expect((early.situations[0]!["freshness"] as { expiresAt: string }).expiresAt).toBe(
-      "2026-10-08T15:03:00Z",
+      "2026-10-08T15:05:00Z",
     );
+  });
+
+  test("a country's earlier answer counts from when it was given, beside those of this poll", () => {
+    const [austria, france] = [
+      fixture("meteoalarm-austria.json"),
+      fixture("meteoalarm-france.json"),
+    ];
+    const earlier = "2026-10-08T14:58:00.000Z";
+    const out = meteoalarm.parse(
+      feed,
+      { alerts: [austria, france] },
+      {
+        ...parseContext(NOW, 120),
+        answeredAt: (body) => (body === france ? earlier : undefined),
+      },
+    );
+    const freshness = (country: string) =>
+      out.situations
+        .filter((s) => locationOf(s).admin?.country === country)
+        .map((s) => s["freshness"] as { fetchedAt: string; expiresAt: string });
+    expect(freshness("FR").length).toBeGreaterThan(0);
+    for (const fr of freshness("FR")) {
+      expect(fr.fetchedAt).toBe(earlier);
+      expect(instant(fr.expiresAt)).toBe(instant(earlier) + 300_000);
+    }
+    for (const at of freshness("AT")) expect(at.fetchedAt).toBe(NOW);
   });
 
   test("a warning with no expiry is served for the window alone", () => {
@@ -361,7 +387,7 @@ describe("the meteoalarm format: serving window", () => {
     for (const info of ireland.warnings[0]!.alert.info!) delete info.expires;
     const out = parse({ alerts: [buffer(ireland)] }, NOW);
     expect((out.situations[0]!["freshness"] as { expiresAt: string }).expiresAt).toBe(
-      "2026-10-08T15:03:00Z",
+      "2026-10-08T15:05:00Z",
     );
   });
 });

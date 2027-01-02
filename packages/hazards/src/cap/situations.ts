@@ -64,8 +64,8 @@ export interface CapSituationOptions {
    * next expected issuance, until the hazard `ends`.
    */
   endOf?: (info: CapInfo) => string | undefined;
-  /** When a situation stops being current, from the end its hazard is in force until; that end itself by default. */
-  expiresAt?: (end: string | undefined) => string | undefined;
+  /** When a situation stops being current, by the end its hazard is in force until and by when it was fetched; that end itself by default. */
+  expiresAt?: (end: string | undefined, fetchedAt: string) => string | undefined;
   /** The country a message warns in, for a feed that spans several; the message's own OID and the feed's country otherwise. */
   countryOf?: (alert: CapAlert) => string | undefined;
 }
@@ -651,7 +651,7 @@ export function capDrafts(
       vtecEnding(vtec.events) ?? (responseType.includes("all_clear") ? "source_ended" : undefined);
     const validity = capValidity(alert, info, ending, end);
     const onset = capInstant(info.onset);
-    const expiresAt = opts.expiresAt === undefined ? end : opts.expiresAt(end);
+    const expiresAt = opts.expiresAt === undefined ? end : opts.expiresAt(end, opts.fetchedAt);
     const eventCodes = pairs(info.eventCode);
     const headline = text(infos, (i) => i.headline);
     const description = text(infos, (i) => i.description);

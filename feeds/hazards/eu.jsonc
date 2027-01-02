@@ -21,10 +21,10 @@
       // Licence, which the hazards package also carries; each such location
       // credits it in `locationTable`. MeteoAlarm's terms allow a
       // redistributor at most ten minutes behind its site. The budget, end to
-      // end: the warnings are polled every two minutes, a country's held
-      // answer stands in for at most two, and a warning expires three minutes
-      // after the poll that read it, so OC serves nothing more than 300 s
-      // behind; OpenMapX adds at most 60 s of route cache and clears its layer
+      // end: the warnings are polled every two minutes, and a warning
+      // expires five minutes after the answer of its country that stated it,
+      // also where that answer is read once more because the country failed
+      // since, so OC serves nothing more than 300 s behind; OpenMapX adds at most 60 s of route cache and clears its layer
       // 240 s after its last successful load: 600 s in all. The geocode file
       // is kept at any age.
       "endpoints": {

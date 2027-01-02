@@ -681,6 +681,7 @@ async function runAttempt(
     facts,
     reread: fetched.reread,
     stoodIn: fetched.stoodIn,
+    answeredAt: fetched.answeredAt,
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
     ...(fetched.bulletinLacks !== undefined ? { bulletinLacks: fetched.bulletinLacks } : {}),
     buildPollContext: (decodedBy, window) =>

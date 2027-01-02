@@ -22,6 +22,8 @@ export type CapOutputOptions = Omit<CapSituationOptions, "groupId"> & {
    * none of whose blocks does still supersedes what it refers to.
    */
   warns?: (info: CapInfo) => boolean;
+  /** When a message was fetched that is not of this poll, for a feed that reads earlier answers again. */
+  answeredAt?: (alert: CapAlert) => string | undefined;
   /**
    * Payloads or entries that did not decode into a message, by the reason
    * each is skipped: input records, each one message.
@@ -107,6 +109,7 @@ export function capOutput(
     reportSkips = true,
     rejectMalformed = false,
     warns = () => true,
+    answeredAt = () => undefined,
     ...situationOpts
   } = opts;
   const out = emptyParseOutput();
@@ -172,7 +175,11 @@ export function capOutput(
       continue;
     }
     const groupId = groupOf(alert.identifier);
-    const drafts = capDrafts({ ...alert, info }, feed, { ...situationOpts, groupId });
+    const drafts = capDrafts({ ...alert, info }, feed, {
+      ...situationOpts,
+      fetchedAt: answeredAt(alert) ?? opts.fetchedAt,
+      groupId,
+    });
     for (const draft of drafts.drafts) {
       claim(alert.identifier, String(draft["id"]));
       out.situations.push(draft);

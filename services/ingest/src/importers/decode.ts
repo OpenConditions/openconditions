@@ -63,6 +63,8 @@ export interface DecodeRequest {
   facts: Facts;
   /** Each role's payloads; none for a decode that reads a `document`. */
   payloads?: Readonly<Record<string, readonly HeldPayload[]>>;
+  /** When the publisher gave those of a role, in the same order, where it was at an earlier poll. */
+  answeredAt?: Readonly<Record<string, readonly (string | undefined)[]>>;
   /** The document of a `stream` or `reference` decode. */
   document?: StreamedDocument;
   /** The role and decoder of a `reference` decode. */
@@ -208,6 +210,7 @@ export async function decode(
       decoder?: string;
       digest?: string;
       decodedBytes?: number;
+      fetchedAt?: string;
     },
   ) => {
     inputs.push({ digest: sha256(data), ...input, delivery: "held", bytes: data.length });
@@ -222,13 +225,15 @@ export async function decode(
       hold(body, { role, use: "payload", encoding: "identity", decodedBytes: body.length });
     });
   for (const [role, payloads] of Object.entries(request.payloads ?? {})) {
-    for (const payload of payloads) {
+    for (const [i, payload] of payloads.entries()) {
       bytes += payload.bytes;
+      const fetchedAt = request.answeredAt?.[role]?.[i];
       hold(payload.data, {
         role,
         use: "payload",
         encoding: payload.gzipped ? "gzip" : "identity",
         decodedBytes: payload.bytes,
+        ...(fetchedAt === undefined ? {} : { fetchedAt }),
       });
     }
   }

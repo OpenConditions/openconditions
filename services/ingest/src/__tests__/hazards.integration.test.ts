@@ -660,32 +660,61 @@ describe("hazards alerts through the pipeline", () => {
     expect(gone.deleted).toBeGreaterThan(0);
     expect(await served()).toEqual(["CH"]);
     expect((await meteoalarm.poll(later(T, 360))).error).toBeUndefined();
-    // France's last warnings, read at T + 120 s, expired at T + 300 s at the latest.
     clock = later(T, 400);
     expect(await served()).toEqual(["CH"]);
     expect((await meteoalarm.live()).every((id) => country(id) === "CH")).toBe(true);
   }, 60_000);
 
-  it("eu-meteoalarm-alerts: every country down stands in per country, never with an older country's answer", async () => {
+  it("eu-meteoalarm-alerts: an answer read once more makes no warning last longer, of one country or of all", async () => {
     const meteoalarm = meteoAlarmHarness();
-    const countries = async () => [...new Set((await meteoalarm.live()).map(country))].sort();
     const T = "2026-10-08T15:00:00.000Z";
+    /** Until when the warnings of a country are served, in seconds from T; each runs out long after. */
+    const until = async () => {
+      const rows = await sql<{ id: string; at: Date }[]>`
+        SELECT id, expires_at AS at FROM conditions.situation
+         WHERE source_id = ${meteoalarm.feed.id} AND tombstoned_at IS NULL`;
+      const ends = new Map<string, number>();
+      for (const { id, at } of rows) {
+        const sec = (at.getTime() - Date.parse(T)) / 1000;
+        ends.set(country(id), Math.max(ends.get(country(id)) ?? 0, sec));
+      }
+      return Object.fromEntries(ends);
+    };
+    const deadline = async () =>
+      (
+        await sql<{ records: string }[]>`
+          SELECT records_until::text AS records FROM conditions.source_evidence
+           WHERE source = ${meteoalarm.feed.id}`
+      )[0]!.records;
     expect((await meteoalarm.poll(T)).error).toBeUndefined();
-    expect(await countries()).toEqual(["CH", "FR"]);
+    expect(await until()).toEqual({ CH: 300, FR: 300 });
 
-    // France's answer of T stands in at T + 120 s.
+    // France's answer of T stands in, and goes on from when it was given.
     meteoalarm.outage.france = true;
     expect((await meteoalarm.poll(later(T, 120))).error).toBeUndefined();
-    expect(await countries()).toEqual(["CH", "FR"]);
+    expect(await until()).toEqual({ CH: 420, FR: 300 });
 
-    // Every country fails while the geocode file falls due, so the poll still
-    // publishes: Switzerland's answer of T + 120 s stands in, France's of T is
-    // too old to.
+    // A poll that fetches the shapes of the areas alone reads the warnings again.
+    const stood = await deadline();
+    delete meteoalarm.roles.lastFetchedAt["geocodes"];
+    expect((await meteoalarm.poll(later(T, 180))).outcome).toBe("changed");
+    expect(await until()).toEqual({ CH: 420, FR: 300 });
+    expect(await deadline()).toBe(stood);
+
+    // Every country fails while the shapes are fetched anew: that says nothing of any warning.
     meteoalarm.outage.all = true;
     delete meteoalarm.roles.lastFetchedAt["geocodes"];
     const outage = await meteoalarm.poll(later(T, 240));
-    expect(outage.error).toBeUndefined();
-    expect(await countries()).toEqual(["CH"]);
+    expect(outage).toMatchObject({ outcome: "failed", error: expect.stringMatching(/^alerts: /) });
+    expect(await until()).toEqual({ CH: 420, FR: 300 });
+    expect(await deadline()).toBe(stood);
+    // Nor does the next poll take the old answers for ones that came since.
+    expect(Object.keys(meteoalarm.roles.unaccepted)).toEqual(["geocodes"]);
+
+    meteoalarm.outage.all = false;
+    meteoalarm.outage.france = false;
+    expect((await meteoalarm.poll(later(T, 360))).error).toBeUndefined();
+    expect(await until()).toEqual({ CH: 660, FR: 660 });
   }, 60_000);
 });
 

@@ -52,6 +52,8 @@ export interface ParseRolesInput {
   reread?: boolean;
   /** The roles of which a URL did not answer this poll. */
   stoodIn: ReadonlySet<string>;
+  /** When the payloads were given that are of an earlier poll, by role and in their order. */
+  answeredAt: NonNullable<DecodeRequest["answeredAt"]>;
   bulletin?: readonly BulletinMessage[];
   bulletinLacks?: string;
   /** The context of the poll's last stages, its payloads decoded by the reader of that digest. */
@@ -90,6 +92,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     facts,
     reread,
     stoodIn,
+    answeredAt,
     bulletin,
     bulletinLacks,
     buildPollContext,
@@ -132,6 +135,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
         mode: "status",
         facts,
         payloads: latest(fetched),
+        answeredAt,
         statusIndex: index,
         turn,
         ...(deps.signal ? { signal: deps.signal } : {}),
@@ -200,6 +204,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
       mode: "full",
       facts,
       payloads,
+      answeredAt,
       reference,
       turn,
       ...(deps.signal ? { signal: deps.signal } : {}),

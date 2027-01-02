@@ -87,6 +87,8 @@ interface FetchedRoles {
   statesComplete: boolean;
   /** The roles of which a URL did not answer, its held answer standing in for it or not. */
   stoodIn: ReadonlySet<string>;
+  /** When each payload the poll decodes was given, by role and in their order, where it was at an earlier poll. */
+  answeredAt: Readonly<Record<string, readonly (string | undefined)[]>>;
   /** What it heard of what is current. */
   states: StatesAsked;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
@@ -126,6 +128,31 @@ function retainedInputs(src: CatalogFeed, roles: RoleState | undefined, polledAt
   };
 
   return { keptRoles, holdsPayload };
+}
+
+/**
+ * When each payload a poll decodes was given, where that was before it: of a role that failed
+ * or was not asked, and of a URL that failed while others of its role answered. Changes that
+ * add up and details kept item by item have no one time.
+ */
+function earlierAnswers(
+  src: CatalogFeed,
+  slot: SlotDescriptor,
+  roles: RoleState | undefined,
+  fresh: Readonly<Record<string, readonly string[]>>,
+  polledAt: number,
+): FetchedRoles["answeredAt"] {
+  const earlier = (role: string) =>
+    (fresh[role] ?? roles?.urls[role] ?? []).map((url) => {
+      const at = roles?.answers[role]?.[url]?.at ?? roles?.lastFetchedAt[role];
+      return at === undefined || at >= polledAt ? undefined : new Date(at).toISOString();
+    });
+  return Object.fromEntries(
+    dataRoles(src)
+      .filter((role) => !slot.roles[role]?.accumulatesSince && !src.endpoints[role]?.each)
+      .map((role) => [role, earlier(role)] as const)
+      .filter(([, times]) => times.some((at) => at !== undefined)),
+  );
 }
 
 const missing = (askedFrom: number | undefined) =>
@@ -219,6 +246,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   };
   /** The lists of several URLs of which not every one answered this poll. */
   const stoodIn = new Set<string>();
+  /** What is still held of a role of which no URL answered: it stands in, and is no answer of this poll. */
+  const heldByUrl = new Map<string, { buffers: readonly Buffer[]; urls: readonly string[] }>();
   let statesComplete = true;
   let bulletin: readonly BulletinMessage[] | undefined;
   let bulletinLacks: string | undefined;
@@ -437,8 +466,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           Object.keys(deps.roles?.answers[role] ?? {}),
         );
         if (byUrl !== undefined && byUrl.buffers.length > 0) {
-          fresh[role] = byUrl.buffers;
-          freshUrls[role] = byUrl.urls;
+          heldByUrl.set(role, byUrl);
           fallBack(role, reason);
           continue;
         }
@@ -572,6 +600,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       if (result.status === "not-modified") {
         // It is the accepted answer that still stands, whatever came after it and failed.
         if (keptRoles?.unaccepted[role]) returnToAccepted(keptRoles, role);
+        // Its publisher said so now, of each address it was given at.
+        const answers = deps.roles?.answers[role] ?? {};
+        for (const [url, held] of Object.entries(answers)) answers[url] = { ...held, at: polledAt };
         if (result.unread) {
           unread = true;
           accepts.set(role, result.unread.accept);
@@ -760,10 +791,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       };
     }
 
+    // The others of the poll go on with it, but for an address whose answer is too old by now.
+    for (const [role, { buffers, urls }] of heldByUrl) {
+      if (!keptRoles) continue;
+      keptRoles.payloads[role] = await holdAll(buffers);
+      keptRoles.urls[role] = urls;
+    }
     const asked = confirmingRoles(src).filter((role) => due.includes(role));
     const states: StatesAsked = {
       confirmed: asked.length > 0 && asked.every((role) => renewed.has(role)),
-      // Answers held address by address stand in only for as long as each of them may.
       standIn: asked.some(
         (role) =>
           failed.has(role) &&
@@ -834,6 +870,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       ...(doubts.length > 0 ? { incomplete: doubts.join("; ") } : {}),
       statesComplete,
       stoodIn,
+      answeredAt: earlierAnswers(src, slot, deps.roles, freshUrls, polledAt),
       states,
       offersLeftOut,
       reread,

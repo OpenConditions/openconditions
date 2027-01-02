@@ -21,6 +21,12 @@ export interface ParseContext extends Facts {
   /** Every answer of the plan that acquired the payloads, in the order asked. */
   answers?: readonly AnsweredRequest[];
   /**
+   * When the publisher gave a payload that is not of this poll: its address failed, or was
+   * not asked, and its last answer is read again. What such a body leaves undated is as old
+   * as that, and not as `fetchedAt`. Undefined for an answer of this poll.
+   */
+  answeredAt?(body: Buffer): string | undefined;
+  /**
    * Reports that the payload names something the reference data of `role` does
    * not hold, such as a newer revision of a site. The data is then loaded
    * again before its cadence is up, though not on every poll.

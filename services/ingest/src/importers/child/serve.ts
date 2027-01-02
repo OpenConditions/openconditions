@@ -633,12 +633,14 @@ class Service {
     );
     let inspection: SnapshotInspection | undefined;
     const answered = new Map<number, Buffer>();
+    const earlier = new Map<Buffer, string>();
     await asInput(async () => {
       for (const { input, index } of inputs.of("payload")) {
         const bodies = payloads[input.role] ?? [];
         payloads[input.role] = bodies;
         const body = await inputs.body(index);
         bodies.push(body);
+        if (input.fetchedAt !== undefined) earlier.set(body, input.fetchedAt);
         if (invoke.receipts !== undefined) answered.set(index, body);
       }
       // zlib holds its output chunks, a second copy of the bodies, until the
@@ -649,6 +651,7 @@ class Service {
       }
     });
     const ctx = await this.#context(invoke, inputs);
+    ctx.answeredAt = (body) => earlier.get(body);
     if (invoke.receipts !== undefined) {
       ctx.answers = invoke.receipts.map((receipt) => {
         const body = receipt.input === undefined ? undefined : answered.get(receipt.input);
