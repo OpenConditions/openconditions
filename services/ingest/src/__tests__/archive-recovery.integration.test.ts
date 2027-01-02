@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { holdRestored, releaseHold, sealInstanceId } from "@openconditions/core/server";
+import { ensureJournalEpoch } from "@openconditions/federation";
 import { archiveBuild, readRecordArchive } from "@openconditions/publishers";
 import { acceptSource } from "@openconditions/test-database";
 import type { FastifyInstance } from "fastify";
@@ -28,9 +29,11 @@ async function publicOutbox() {
   await sealInstanceId(sql, env.OPENCONDITIONS_INSTANCE_ID);
   const app: FastifyInstance = await build({ sql, env, logger: false });
   onTestFinished(() => app.close());
-  // A pruned journal position puts the first anonymous page beyond its live window.
-  await sql`UPDATE conditions.federation_journal SET pruned_xid = '3'::xid8, pruned_seq = 1`;
   return async () => {
+    // A restore ends the history peers read. The service begins another as it starts.
+    await ensureJournalEpoch(sql, { now: new Date().toISOString() });
+    // A pruned journal position puts the first anonymous page beyond its live window.
+    await sql`UPDATE conditions.federation_journal SET pruned_xid = '3'::xid8, pruned_seq = 1`;
     const res = await app.inject({ method: "GET", url: "/peer/outbox" });
     expect(res.statusCode, res.body).toBe(200);
     const page = res.json();
