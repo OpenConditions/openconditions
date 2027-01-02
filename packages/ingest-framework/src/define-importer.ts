@@ -9,6 +9,7 @@ import {
 } from "@openconditions/importer-contract";
 import { accountedDecode } from "./answers.js";
 import type { Cell } from "./catalog/cells.js";
+import { withoutAddresses } from "./free-text.js";
 import type {
   AnsweredRequest,
   FeedPayloads,
@@ -112,27 +113,39 @@ export interface Importer {
 }
 
 /**
- * A slot's decodes, each refusing a result that leaves a body it was handed out
- * of account. A reader with a plan reads the plan's answers instead, and nothing
- * of its format ends by being absent.
+ * A slot's decodes, each without the e-mail addresses in its publisher's texts,
+ * and refusing a result that leaves a body it was handed out of account. A reader
+ * with a plan reads the plan's answers instead, and nothing of its format ends by
+ * being absent.
  */
-function accountable<F extends ReaderFeed>(slot: string, reader: SlotReader<F>): SlotReader<F> {
-  const { full, cell, status } = reader;
+function held<F extends ReaderFeed>(slot: string, reader: SlotReader<F>): SlotReader<F> {
+  const { full, cell, status, stream } = reader;
   return {
     ...reader,
     ...(full && {
       full: (feed, payloads, ctx) =>
-        ctx.answers === undefined
-          ? accountedDecode(slot, payloads, () => full(feed, payloads, ctx))
-          : full(feed, payloads, ctx),
+        withoutAddresses(
+          ctx.answers === undefined
+            ? accountedDecode(slot, payloads, () => full(feed, payloads, ctx))
+            : full(feed, payloads, ctx),
+        ),
     }),
     ...(cell && {
       cell: (feed, payloads, ctx) =>
-        accountedDecode(slot, payloads, () => cell(feed, payloads, ctx)),
+        withoutAddresses(accountedDecode(slot, payloads, () => cell(feed, payloads, ctx))),
     }),
     ...(status && {
       status: (feed, payloads, ctx, index) =>
-        accountedDecode(slot, payloads, () => status(feed, payloads, ctx, index)),
+        withoutAddresses(accountedDecode(slot, payloads, () => status(feed, payloads, ctx, index))),
+    }),
+    ...(stream && {
+      stream: (feed, ctx) => {
+        const document = stream(feed, ctx);
+        return {
+          write: (chunk) => document.write(chunk),
+          close: () => withoutAddresses(document.close()),
+        };
+      },
     }),
   };
 }
@@ -155,11 +168,11 @@ export function defineImporter<F extends ReaderFeed>(definition: {
     if (Object.keys(reader).length === 0) throw new Error(`${family}: ${slot} binds no decoder`);
   }
   for (const key of Object.keys(auxiliary)) slotKeySchema.parse(key);
-  const held = Object.fromEntries(
-    Object.entries(slots).map(([slot, reader]) => [slot, accountable(slot, reader)]),
+  const bound = Object.fromEntries(
+    Object.entries(slots).map(([slot, reader]) => [slot, held(slot, reader)]),
   );
   // A domain's readers take its own feed type, whose extra fields its feed shape checked.
-  return { family, slots: held as Importer["slots"], auxiliary, drainSkips: drainSkipped };
+  return { family, slots: bound as Importer["slots"], auxiliary, drainSkips: drainSkipped };
 }
 
 const READER_MODES = ["full", "status", "cell", "stream"] as const satisfies readonly DecodeMode[];
