@@ -263,6 +263,8 @@ pub struct MeasuredData<'t> {
     declared: Vec<(u64, usize)>,
     /// The sites opened so far, which numbers them from 1.
     sites: u64,
+    /// The sites that said something, whether or not it can be.
+    said: usize,
 }
 
 fn plausible_speed(value: f64) -> Option<f64> {
@@ -306,6 +308,7 @@ impl<'t> MeasuredData<'t> {
             seen: vec![(0, 0); table.keys.list.len()],
             declared: vec![(0, 0); table.keys.list.len()],
             sites: 0,
+            said: 0,
         }
     }
 
@@ -398,6 +401,7 @@ impl<'t> MeasuredData<'t> {
         let (mut speeds, mut flows, mut occupancies) = (Speeds::default(), Vec::new(), Vec::new());
         let mut period = Period::None;
         let mut value_specs = Vec::new();
+        let mut stated_values = 0;
         for value in &site.values {
             let declared = declared_of(value.key);
             let period_sec = declared
@@ -405,6 +409,7 @@ impl<'t> MeasuredData<'t> {
                 .or(value.period_sec);
             let mut add = |property, amount, sample_count| {
                 let spec = spec(value.key, declared, property);
+                stated_values += 1;
                 // The table can call a value something it cannot be.
                 if plausible(spec.property, amount) {
                     self.readings.values.push(Value {
@@ -464,12 +469,23 @@ impl<'t> MeasuredData<'t> {
             self.readings.values.truncate(first_value);
         }
 
-        let speed = speeds.of_site();
-        let speed_kph = speed.map(|(speed, _)| speed);
         let status = site.traffic_status.as_deref();
         let stated = status.map_or(Los::Unknown, Los::of_status);
-        // A glitch says nothing of the site, nor does what it would be compared with.
-        let free_flow_kph = site.free_flow_kph.and_then(plausible_speed);
+        // What was averaged or added up can be a glitch although no part of it was
+        // one. It says nothing of the site, nor does what it would be compared with.
+        let (speed, volume, occupancy) =
+            (speeds.of_site(), volume_of_site(&flows), mean(&occupancies));
+        let said = speed.is_some()
+            || stated != Los::Unknown
+            || volume.is_some()
+            || occupancy.is_some()
+            || (keep && stated_values > 0);
+        let kept = speed.filter(|(speed, _)| plausible(Property::Speed, *speed));
+        let speed_kph = kept.map(|(speed, _)| speed);
+        let free_flow_kph = site
+            .free_flow_kph
+            .and_then(plausible_speed)
+            .filter(|_| speed.is_some() == kept.is_some());
         let speed_ratio = match (speed_kph, free_flow_kph) {
             (Some(speed), Some(free_flow)) => Some(speed / free_flow),
             _ => None,
@@ -479,7 +495,8 @@ impl<'t> MeasuredData<'t> {
             Some(_) => site.time_position.or(self.conventions.time_position),
             None => None,
         };
-        let position = self.readings.list.len();
+        let position = self.said;
+        self.said += usize::from(said);
         let reading = Reading {
             site: site
                 .id
@@ -493,15 +510,15 @@ impl<'t> MeasuredData<'t> {
                 _ => None,
             },
             speed_kph,
-            sample_count: speed.and_then(|(_, count)| count),
+            sample_count: kept.and_then(|(_, count)| count),
             los: speed_ratio
                 .filter(|_| los_derived)
                 .map_or(stated, Los::of_ratio),
             los_derived,
             free_flow_kph,
             speed_ratio,
-            volume: volume_of_site(&flows),
-            occupancy: mean(&occupancies),
+            volume: volume.filter(|volume| plausible(Property::Volume, *volume)),
+            occupancy: occupancy.filter(|share| plausible(Property::Occupancy, *share)),
             specs: first_spec..self.readings.specs.len(),
             values: first_value..self.readings.values.len(),
         };
@@ -514,17 +531,19 @@ impl<'t> MeasuredData<'t> {
             || reading.volume.is_some()
             || reading.occupancy.is_some()
             || !reading.values.is_empty();
-        if says_something {
-            self.readings.list.push(reading);
+        if said {
             self.skips
                 .add("unknown_value", unread + u64::from(unread_status));
+        }
+        if says_something {
+            self.readings.list.push(reading);
             return;
         }
         self.readings.specs.truncate(first_spec);
         self.readings.values.truncate(first_value);
-        if unread > 0 {
+        if unread > 0 && !said {
             self.skips.add("unknown_type", 1);
-        } else if unread_status {
+        } else if said || unread_status {
             self.skips.add("malformed", 1);
         }
     }
