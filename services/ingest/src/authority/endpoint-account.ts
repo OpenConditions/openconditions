@@ -55,7 +55,10 @@ export async function alignEndpoints(tx: Tx, feed: CatalogFeed): Promise<void> {
  * when it ended before, neither sooner nor later. An endpoint that is new to a part takes
  * over its present end, whether the sweep ended it, and the acceptance behind it, or the
  * epoch where nothing stands. Where one leaves a part that it may have been the first to
- * end, the others take its end until they are accepted again. Another request starts anew.
+ * end, the others take its end, and its acceptance, until they are accepted again. So an
+ * endpoint goes by the earliest of its own acceptance and those of what it took over, and by
+ * none where one is missing: the source was accepted since an instant exactly if it was
+ * before (`conditions.accepted_since`). Another request starts anew.
  */
 export async function alignRows(
   tx: Tx,
@@ -77,6 +80,12 @@ export async function alignRows(
       COALESCE(bool_or(h.${until} IS NOT NULL AND w.${tx(part)} IS NOT TRUE), false)
         AS ${tx(`${part}_left`)}`;
   };
+  /** Whether `b` stated a part until now that an endpoint takes over, from it or beside it. */
+  const taken = (part: Part) => tx`
+    (w.${tx(part)} AND (h.${tx(`${part}_until`)} IS NULL OR p.${tx(`${part}_left`)})
+      AND b.${tx(`${part}_until`)} IS NOT NULL)`;
+  /** Whether nothing was ever read for a part until now. */
+  const unsaid = (part: Part) => tx`(w.${tx(part)} AND p.${tx(`${part}_until`)} IS NULL)`;
   await tx`
     WITH w AS (
       SELECT * FROM jsonb_to_recordset(${tx.json(
@@ -113,22 +122,28 @@ export async function alignRows(
            ARRAY(SELECT part FROM (VALUES ('offers', w.offers AND p.offers_ended),
                                           ('records', w.records AND p.records_ended)) m (part, ended)
                   WHERE m.ended),
-           a.accepted_at, a.accepted_attempt, a.cadence_sec
+           CASE WHEN a.whole THEN a.accepted_at END,
+           CASE WHEN a.whole THEN a.accepted_attempt END, a.cadence_sec
       FROM w CROSS JOIN p LEFT JOIN h USING (role)
-      LEFT JOIN LATERAL (
-        SELECT b.* FROM h b
-         WHERE CASE WHEN h.role IS NOT NULL THEN b.role = w.role
-                    ELSE b.cadence_sec IS NOT NULL
-                     AND ((w.readings AND b.readings_until = p.readings_until)
-                       OR (w.offers AND b.offers_until = p.offers_until)
-                       OR (w.records AND b.records_until = p.records_until)) END
-         ORDER BY b.accepted_at LIMIT 1) a ON true
+     CROSS JOIN LATERAL (
+        SELECT COALESCE(bool_and(b.accepted_at IS NOT NULL), false)
+                 AND NOT (${unsaid("readings")} OR ${unsaid("offers")} OR ${unsaid("records")}) AS whole,
+               min(b.accepted_at) AS accepted_at,
+               (array_agg(b.accepted_attempt ORDER BY b.accepted_at))[1] AS accepted_attempt,
+               (array_agg(b.cadence_sec ORDER BY b.accepted_at) FILTER (WHERE b.cadence_sec IS NOT NULL))[1]
+                 AS cadence_sec
+          FROM h b
+         WHERE (w.readings OR w.offers OR w.records)
+           AND ((b.role = w.role AND num_nonnulls(b.readings_until, b.offers_until, b.records_until) > 0)
+             OR ${taken("readings")} OR ${taken("offers")} OR ${taken("records")})) a
     ON CONFLICT (source_id, role) DO UPDATE SET
       request = excluded.request, requested_at = excluded.requested_at,
       failures = excluded.failures, answer_attempt = excluded.answer_attempt,
       confirms = excluded.confirms, readings_until = excluded.readings_until,
       offers_until = excluded.offers_until, records_until = excluded.records_until,
-      fresh_until = excluded.fresh_until, ended = excluded.ended
+      fresh_until = excluded.fresh_until, ended = excluded.ended,
+      accepted_at = excluded.accepted_at, accepted_attempt = excluded.accepted_attempt,
+      cadence_sec = excluded.cadence_sec
       WHERE e.role IN (SELECT role FROM h)`;
 }
 

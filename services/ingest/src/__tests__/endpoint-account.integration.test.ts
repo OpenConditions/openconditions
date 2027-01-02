@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 import { readAs, scheduleOf } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
-import { settleEndpoints } from "../authority/endpoint-account.js";
+import { alignRows, settleEndpoints } from "../authority/endpoint-account.js";
 import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
 import { readEndpointStatus } from "../endpoint-status.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
@@ -183,6 +183,115 @@ describe("the rows of a feed's endpoints", () => {
     await admitted(IRVE);
     expect(await stands()).toEqual(before);
     expect(await rows()).toMatchObject({ main: { ended: [] }, tariffs: { ended: ["offers"] } });
+  });
+
+  /** Whether everything a source is read from was accepted since an instant. */
+  const acceptedSince = async (since: Date, id = IRVE.id) =>
+    (await db.sql`SELECT conditions.accepted_since(${id}, ${since}) AS yes`)[0]!["yes"];
+  const sitesAndStates = { readings: ["status"], offers: [], records: ["main"] };
+
+  it("do not count a part as accepted that nobody accepted, for the endpoint that takes it over", async () => {
+    const cut = new Date(Date.now() - 60_000);
+    await settle(IRVE, { parts: sitesAndStates });
+    expect((await rows())["tariffs"]).toMatchObject({ offers_until: never });
+    expect(await acceptedSince(cut)).toBe(false);
+    // The register speaks for the prices from now on, and has said nothing of them yet.
+    await admitted(withoutPrices);
+    expect((await rows())["main"]).toMatchObject({ offers_until: never, accepted_attempt: null });
+    expect(await acceptedSince(cut)).toBe(false);
+    await settle(withoutPrices, { parts: { readings: ["status"], offers: [], records: ["main"] } });
+    expect(await acceptedSince(cut)).toBe(false);
+    await accept(withoutPrices);
+    expect(await acceptedSince(cut)).toBe(true);
+  });
+
+  it("go by the earlier acceptance where an endpoint takes a part over", async () => {
+    const first = await accept(IRVE);
+    await db.sql`UPDATE conditions.source_endpoint SET accepted_at = accepted_at - interval '1 hour'`;
+    const cut = new Date(Date.now() - 60_000);
+    await settle(IRVE, { parts: sitesAndStates });
+    expect(await acceptedSince(cut)).toBe(false);
+    await admitted(withoutPrices);
+    expect((await rows())["main"]).toMatchObject({ accepted_attempt: String(first) });
+    expect(await acceptedSince(cut)).toBe(false);
+    await accept(withoutPrices);
+    expect(await acceptedSince(cut)).toBe(true);
+    // Both parts stand by an acceptance since, so nobody waits for another after this.
+    await admitted(IRVE);
+    await admitted(withoutPrices);
+    expect(await acceptedSince(cut)).toBe(true);
+  });
+
+  it("do not forget that an endpoint which leaves was never accepted for what the others state too", async () => {
+    const cut = new Date(Date.now() - 60_000);
+    const { id } = mobidata;
+    const { offers, ...others } = heardWhole(mobidata).parts;
+    expect(offers).toEqual(["tariffs", "associations"]);
+    await settle(mobidata, { parts: { ...others, offers: ["associations"] } });
+    expect(await acceptedSince(cut, id)).toBe(false);
+    const { tariffs: _, ...endpoints } = mobidata.endpoints;
+    const left = permitAcquisition({ ...mobidata, endpoints } as typeof mobidata);
+    await admitted(left);
+    expect((await rows(id))["associations"]).toMatchObject({ offers_until: never });
+    expect(await acceptedSince(cut, id)).toBe(false);
+    await accept(left);
+    expect(await acceptedSince(cut, id)).toBe(true);
+  });
+
+  it("give a new endpoint the acceptance of everything it takes over", async () => {
+    const align = (wanted: [role: string, ...vouches: Part[]][]) =>
+      db.sql.begin((tx) =>
+        alignRows(
+          tx,
+          "moved",
+          wanted.map(([role, ...vouches]) => ({ role, request: role, confirms: true, vouches })),
+        ),
+      );
+    const now = new Date();
+    const taken = async () => {
+      const [row] = await db.sql`SELECT accepted_at, accepted_attempt, cadence_sec
+        FROM conditions.source_endpoint WHERE source_id = 'moved' AND role = 'all'`;
+      return row;
+    };
+    const until = (part: Part, at: Date | string) => ({ [`${part}_until`]: at });
+    const accepted = (attempt: number, at: Date) => ({
+      accepted_at: at,
+      accepted_attempt: attempt,
+      cadence_sec: 300,
+    });
+    const hourAgo = new Date(now.getTime() - 3_600_000);
+    await align([
+      ["sites", "records"],
+      ["prices", "offers"],
+      ["states", "readings"],
+    ]);
+    await set("sites", { ...accepted(1, now), ...until("records", "2030-01-01") });
+    await set("states", { ...accepted(2, hourAgo), ...until("readings", "2030-01-02") });
+    await align([["all", "records", "offers", "readings"]]);
+    // Nobody accepted the prices. That something was accepted is known all the same.
+    expect(await taken()).toEqual({ accepted_at: null, accepted_attempt: null, cadence_sec: 300 });
+
+    await db.sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'moved'`;
+    await align([
+      ["sites", "records"],
+      ["prices", "offers"],
+      ["states", "readings"],
+    ]);
+    await set("sites", { ...accepted(1, now), ...until("records", "2030-01-01") });
+    await set("prices", { ...accepted(3, now), ...until("offers", "2030-01-01") });
+    await set("states", { ...accepted(2, hourAgo), ...until("readings", "2030-01-02") });
+    await align([["all", "records", "offers", "readings"]]);
+    expect(await taken()).toEqual({
+      accepted_at: hourAgo,
+      accepted_attempt: "2",
+      cadence_sec: 300,
+    });
+    // One that said nothing before brings no acceptance of its own that could be missing.
+    await align([["all", "records", "offers", "readings"], ["beside"]]);
+    await align([["beside", "records", "offers", "readings"]]);
+    expect(
+      await db.sql`SELECT role, accepted_at FROM conditions.source_endpoint WHERE source_id = 'moved'`,
+    ).toEqual([{ role: "beside", accepted_at: hourAgo }]);
   });
 
   it("start the asking anew where something else is asked, and keep what stands", async () => {
