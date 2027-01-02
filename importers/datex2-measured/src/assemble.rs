@@ -405,13 +405,17 @@ impl<'a> Assembly<'a> {
     fn write_location(&self, m: &mut Members, station: &Station) {
         let first = &self.readings.list[station.readings[0]];
         m.object("location", |m| {
-            match station.places.as_slice() {
-                [place] => place.write(m),
-                places => {
+            // Its lines where it has any, else the first of its points.
+            let is_line = |place: &&Place| matches!(place, Place::Line(_));
+            let lines: Vec<&Place> = station.places.iter().filter(is_line).collect();
+            match lines.as_slice() {
+                [] => station.places[0].write(m),
+                [line] => line.write(m),
+                lines => {
                     m.object("geometry", |m| {
                         m.text("type", "MultiLineString");
-                        m.list("coordinates", places, |out, place| {
-                            place.write_coordinates(out)
+                        m.list("coordinates", lines.iter(), |out, line| {
+                            line.write_coordinates(out)
                         });
                     });
                     m.text("extent", "linear");
@@ -760,7 +764,7 @@ impl<'a> Assembly<'a> {
         });
         m.object("details", |m| {
             m.text("kind", "congestion").count("v", 1);
-            m.text("los", subtype.unwrap_or("unknown"));
+            m.text("los", reading.los.name());
             m.object("derivedFrom", site);
             if reading.free_flow_kph.is_some() {
                 m.text("freeFlowSource", "native");

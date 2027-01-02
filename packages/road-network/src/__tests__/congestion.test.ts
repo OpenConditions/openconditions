@@ -51,10 +51,10 @@ describe("congestionDrafts", () => {
     expect(d["details"]).toMatchObject({ derivedFrom: site });
   });
 
-  it("states no level it has no subtype for", () => {
+  it("keeps the level of a blocked road, which has no subtype", () => {
     const d = draft({ los: "blocked" });
     expect(d).not.toHaveProperty("subtype");
-    expect(d["details"]).toMatchObject({ los: "unknown" });
+    expect(d["details"]).toMatchObject({ los: "blocked" });
   });
 
   it("holds for the readings' freshness window", () => {

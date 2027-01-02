@@ -69,7 +69,7 @@ export function congestionDrafts(
       details: {
         kind: "congestion",
         v: 1,
-        los: subtype ?? "unknown",
+        los: b.los,
         derivedFrom: site,
         ...(b.freeFlowSource !== undefined ? { freeFlowSource: b.freeFlowSource } : {}),
       },

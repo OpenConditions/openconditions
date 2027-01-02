@@ -96,7 +96,7 @@ describe("congestion from a measurement site", () => {
       expect(out.situations[0]).toMatchObject({
         kind: "congestion",
         severity: { source: "derived", label: "moderate" },
-        details: { los: status === "blocked" ? "unknown" : status },
+        details: { los: status },
       });
       expect(out.situations[0]?.["subtype"]).toBe(status === "blocked" ? undefined : status);
     },

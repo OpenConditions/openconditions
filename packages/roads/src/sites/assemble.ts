@@ -12,7 +12,7 @@ import {
   SPEED,
   VOLUME,
 } from "@openconditions/road-network";
-import type { LineString, MultiLineString, Point } from "geojson";
+import type { LineString, Point } from "geojson";
 import type { TimePosition } from "../feed-schema.js";
 import type { FlowContext } from "../flow-output.js";
 import {
@@ -88,24 +88,25 @@ function phenomenonTime(
 interface Site {
   id: string;
   first: FlowReading;
-  lines: (Point | LineString)[];
-  /** Each of `lines` as JSON: a line another reading repeats is known by it. */
-  lineKeys: Set<string>;
+  places: (Point | LineString)[];
+  /** Each of `places` as JSON: one another reading repeats is known by it. */
+  placeKeys: Set<string>;
   channels: Map<string, ChannelSpec>;
 }
 
-function linesOf(g: FlowGeometry): (Point | LineString)[] {
+function placesOf(g: FlowGeometry): (Point | LineString)[] {
   return g.type === "MultiLineString"
     ? g.coordinates.map((coordinates) => ({ type: "LineString", coordinates }) as LineString)
     : [g];
 }
 
-function geometryOf(lines: readonly (Point | LineString)[]): Point | LineString | MultiLineString {
-  if (lines.length === 1 && lines[0] !== undefined) return lines[0];
-  return {
-    type: "MultiLineString",
-    coordinates: lines.map((l) => (l as LineString).coordinates),
-  };
+/** Where a site is: its lines where it has any, else the first of its points. */
+function geometryOf(places: readonly (Point | LineString)[]): FlowGeometry {
+  const lines = places.filter((place): place is LineString => place.type === "LineString");
+  const [only] = lines.length > 0 ? lines : places;
+  return only !== undefined && lines.length < 2
+    ? only
+    : { type: "MultiLineString", coordinates: lines.map(({ coordinates }) => coordinates) };
 }
 
 const featureIdOf = (source: SourceDescriptor, site: string) =>
@@ -176,16 +177,16 @@ export function flowOutput(
     const site: Site = sites.get(r.site) ?? {
       id: r.site,
       first: r,
-      lines: [],
-      lineKeys: new Set(),
+      places: [],
+      placeKeys: new Set(),
       channels: new Map(),
     };
     sites.set(r.site, site);
-    for (const line of linesOf(r.geometry)) {
-      const key = JSON.stringify(line);
-      if (site.lineKeys.has(key)) continue;
-      site.lineKeys.add(key);
-      site.lines.push(line);
+    for (const place of placesOf(r.geometry)) {
+      const key = JSON.stringify(place);
+      if (site.placeKeys.has(key)) continue;
+      site.placeKeys.add(key);
+      site.places.push(place);
     }
     for (const spec of [...(r.declaredChannels ?? []), ...(r.channels ?? [])]) {
       if (!site.channels.has(spec.key)) {
@@ -204,7 +205,7 @@ export function flowOutput(
   const locations = new Map<string, Draft>();
   for (const site of sites.values()) {
     const { first } = site;
-    const geometry = geometryOf(site.lines);
+    const geometry = geometryOf(site.places);
     const direction = first.directionRef ?? directionFromText(first.direction, !!format.alertC);
     const location = {
       geometry,
