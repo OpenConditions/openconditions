@@ -1,10 +1,9 @@
 import { coreLog, sourceTimestamp } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Los } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParse, FlowReading } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -61,12 +60,10 @@ export function parseBonnFlow(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const doc = parseJson(input);
-  const features = (doc as { features?: unknown })?.features;
-  if (!Array.isArray(features)) return { readings: [], failed: true };
+  const features = readList(input, "the GeoJSON answer", "features") as BonnFeature[];
 
   const readings: FlowReading[] = [];
-  for (const raw of features as BonnFeature[]) {
+  for (const raw of features) {
     try {
       const geometry = raw?.geometry;
       const props = raw?.properties ?? {};

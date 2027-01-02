@@ -29,12 +29,7 @@ function measuredDataDocument(feed: RoadReaderFeed, parseCtx: ParseContext): Doc
     close() {
       const tail = decoder.decode();
       if (tail !== "") parser.write(tail);
-      const { readings, failed } = parser.close();
-      if (failed) {
-        throw new Error(
-          `streaming parse failed for source ${feed.id} (partial/truncated document)`,
-        );
-      }
+      const { readings } = parser.close();
       return flowParseOutput(flowOutput(readings, { source, format: feed.format, ctx }));
     },
   };

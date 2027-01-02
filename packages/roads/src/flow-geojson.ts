@@ -1,9 +1,9 @@
 import { coreLog } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { FlowGeometry } from "@openconditions/road-network";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, measuredReading, unreadStatus } from "./flow-reading.js";
-import { num, parseJson } from "./reader-fields.js";
+import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** The geometry types {@link toFlowGeometry} reads a position from. */
@@ -66,13 +66,9 @@ export function parseGeojsonFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const mapping = src.flowMap;
-  if (!mapping) return { readings: [], failed: true };
+  if (!mapping) throw new Error(`${src.id}: a flow feed in GeoJSON names its fields`);
 
-  const payload = parseJson(input);
-  const features = (payload as { features?: unknown })?.features;
-  // A hard failure (error page, wrong shape) has no features array at all; a
-  // well-formed FeatureCollection with zero features is a legitimate empty cycle.
-  if (!Array.isArray(features)) return { readings: [], failed: true };
+  const features = readList(input, "the GeoJSON answer", "features");
 
   const readings: FlowReading[] = [];
   for (const feature of features) {

@@ -88,7 +88,6 @@ export function parseMivFlow(
     nestedArrays: ["meetdata"],
     ignoreAttributes: false,
   });
-  if (!root) return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   for (const mp of getXmlChildren(root, "meetpunt")) {

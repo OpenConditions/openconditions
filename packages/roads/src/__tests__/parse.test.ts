@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { UNREADABLE } from "./flow-fixtures.js";
 import { parseEvents, parseFlows } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
@@ -114,6 +115,6 @@ describe("parseFlows", () => {
     });
     expect(() =>
       parseFlows(feed, "not xml", undefined, { now: "2026-09-18T10:00:00Z", cadenceSec: 60 }),
-    ).toThrow("hard parse failure");
+    ).toThrow(UNREADABLE);
   });
 });

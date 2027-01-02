@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FlowSites } from "../flow-output.js";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "fi-fintraffic-flow";
 const feed = flowFeed(FEED);
@@ -63,9 +63,9 @@ describe("Fintraffic TMS flow", () => {
   });
 
   it("refuses unreadable JSON or a payload without stations", () => {
-    expect(() => flows(feed, "not json", sites)).toThrow("hard parse failure");
+    expect(() => flows(feed, "not json", sites)).toThrow(UNREADABLE);
     expect(() => flows(feed, JSON.stringify({ dataUpdatedTime: "now" }), sites)).toThrow(
-      "hard parse failure",
+      UNREADABLE,
     );
   });
 });

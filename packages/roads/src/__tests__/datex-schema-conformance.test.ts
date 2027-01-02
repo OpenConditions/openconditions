@@ -425,8 +425,7 @@ describe("the parsers cope with the publishers' deviations", () => {
       ["datex-measured-data/measured_data.xml", undefined],
     ] as const) {
       const sites = table === undefined ? undefined : parseDatexSiteTable(read(table));
-      const { readings, failed } = parseDatexMeasuredData(read(path), SOURCE, sites, ctx);
-      expect(failed, path).toBeUndefined();
+      const { readings } = parseDatexMeasuredData(read(path), SOURCE, sites, ctx);
       expect(readings.length, path).toBeGreaterThan(0);
     }
   });

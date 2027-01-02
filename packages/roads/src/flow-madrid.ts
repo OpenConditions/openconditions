@@ -49,7 +49,6 @@ export function parseMadridFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const root = readFlowXml(input, { wrapper: "pms", record: "pm", ignoreAttributes: true });
-  if (!root) return { readings: [], failed: true };
 
   const toWgs = reprojectorFor("EPSG:25830");
   const readings: FlowReading[] = [];

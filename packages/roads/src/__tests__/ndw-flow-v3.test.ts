@@ -79,7 +79,6 @@ describe("NDW DATEX II v3 flow migration", () => {
 
   it("preserves measured times, counts and all-vehicle totals without counting length bands twice", () => {
     const out = parse();
-    expect(out.failed).toBeUndefined();
     expect(out.readings).toHaveLength(2);
     expect(out.readings[0]).toMatchObject({
       site: GAD,
@@ -386,7 +385,7 @@ describe("NDW DATEX II v3 flow migration", () => {
     expect(reader.close()).toEqual(parse());
   });
 
-  it("marks truncated v3 measurements failed rather than publishing a partial snapshot", () => {
-    expect(parse(measurements.slice(0, -300)).failed).toBe(true);
+  it("refuses truncated v3 measurements rather than publishing a partial snapshot", () => {
+    expect(() => parse(measurements.slice(0, -300))).toThrow("truncated");
   });
 });

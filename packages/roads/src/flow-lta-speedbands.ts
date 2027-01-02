@@ -1,9 +1,9 @@
 import { coreLog } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
-import { num, parseJson } from "./reader-fields.js";
+import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 interface SpeedBandRow {
@@ -42,13 +42,11 @@ export function parseLtaSpeedBands(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const doc = parseJson(input);
-  const rows = (doc as { value?: unknown })?.value;
-  if (!Array.isArray(rows)) return { readings: [], failed: true };
+  const rows = readList(input, "the speed band list", "value") as SpeedBandRow[];
 
   const readings: FlowReading[] = [];
 
-  for (const raw of rows as SpeedBandRow[]) {
+  for (const raw of rows) {
     try {
       const linkId = raw?.LinkID != null ? String(raw.LinkID) : null;
       if (!linkId) {

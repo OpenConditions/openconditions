@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 /** Rennes-style mapping: measured speed + native free-flow + DATEX status. */
 const RENNES = "fr-rennesmetropole-flow";
@@ -151,8 +151,8 @@ describe("GeoJSON flow", () => {
     expect(out.situations).toHaveLength(1);
   });
 
-  it("refuses non-JSON and a non-collection as a hard parse failure", () => {
-    expect(() => flows(rennes, "not json <")).toThrow("hard parse failure");
-    expect(() => flows(rennes, JSON.stringify({ foo: 1 }))).toThrow("hard parse failure");
+  it("refuses non-JSON and a non-collection", () => {
+    expect(() => flows(rennes, "not json <")).toThrow(UNREADABLE);
+    expect(() => flows(rennes, JSON.stringify({ foo: 1 }))).toThrow(UNREADABLE);
   });
 });

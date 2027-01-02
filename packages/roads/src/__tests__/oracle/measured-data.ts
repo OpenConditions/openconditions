@@ -149,9 +149,8 @@ function xsiType(attrs: Record<string, string>): string | undefined {
 /**
  * Creates a streaming DATEX MeasuredData parser. The returned object accepts
  * decoded XML in arbitrary chunks (which may split mid-element) and, on
- * `close()`, returns the readings. Malformed input is tolerated: a SAX error
- * stops further accumulation and `close()` reports the parse `failed` with
- * whatever resolved before the error.
+ * `close()`, returns the readings. A SAX error stops further accumulation, and
+ * `close()` throws after one or where the document held no publication.
  */
 export function createMeasuredDataParser(
   src: SourceDescriptor,
@@ -486,8 +485,9 @@ export function createMeasuredDataParser(
       }
       // A SAX error, or a document that never entered the publication (an
       // error page or a wrong-shape body), is a hard failure, never "no readings".
-      const failed = parseError || !sawPublication;
-      return { readings, ...(failed ? { failed: true } : {}) };
+      if (parseError || !sawPublication)
+        throw new Error("streaming parse failed (partial/truncated document)");
+      return { readings };
     },
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseBcnTramsStations } from "../stations-bcn.js";
-import { flowFeed, flows, readings, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "es-bcn-ajuntament-flow";
 const feed = flowFeed(FEED);
@@ -53,8 +53,8 @@ describe("Barcelona TRAMS flow", () => {
     expect(out.situations).toEqual([]);
   });
 
-  it("refuses an empty or garbage body as a hard parse failure", () => {
-    expect(() => flows(feed, "", sites)).toThrow("hard parse failure");
-    expect(() => flows(feed, "<html>error</html>", sites)).toThrow("hard parse failure");
+  it("refuses an empty or garbage body", () => {
+    expect(() => flows(feed, "", sites)).toThrow(UNREADABLE);
+    expect(() => flows(feed, "<html>error</html>", sites)).toThrow(UNREADABLE);
   });
 });

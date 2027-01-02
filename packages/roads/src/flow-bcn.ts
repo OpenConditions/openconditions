@@ -49,7 +49,6 @@ export function parseBcnTramsFlow(
   _ctx: FlowContext,
 ): FlowParse {
   const text = Buffer.isBuffer(input) ? input.toString("utf8") : input;
-  if (typeof text !== "string" || text.trim() === "") return { readings: [], failed: true };
 
   const readings: FlowReading[] = [];
   // Recorded once the body proves to be a feed: an error page skips nothing.
@@ -97,7 +96,7 @@ export function parseBcnTramsFlow(
 
   // A body that parsed to zero recognizable rows is a hard failure (error page),
   // not a legitimately empty cycle — every real fetch carries ~530 segments.
-  if (!sawRow) return { readings: [], failed: true };
+  if (!sawRow) throw new Error("the segment list has no row of a segment");
   accountForTable(input, text, COLUMNS, rows);
   recordSkipped(src.id, "malformed", skipped.malformed ?? 0);
   recordSkipped(src.id, "no_geometry", skipped.no_geometry ?? 0);

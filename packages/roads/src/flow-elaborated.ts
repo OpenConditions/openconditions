@@ -15,7 +15,6 @@
  * is left out.
  */
 
-import { coreLog } from "@openconditions/core";
 import {
   getXmlChild,
   getXmlChildText,
@@ -158,20 +157,13 @@ export function parseElaboratedFlow(
   sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      removeNSPrefix: true,
-      ignoreAttributes: false,
-      isArray: (n) => n === "elaboratedData" || n === "basicData",
-    });
-  } catch (err) {
-    coreLog.warn("[datex2-elaborated] failed to parse XML:", err);
-    return { readings: [], failed: true };
-  }
-
+  const doc = parseXmlDocument(input, {
+    removeNSPrefix: true,
+    ignoreAttributes: false,
+    isArray: (n) => n === "elaboratedData" || n === "basicData",
+  });
   const publication = findElaboratedPublication(doc);
-  if (!publication) return { readings: [], failed: true };
+  if (!publication) throw new Error("the document has no publication of elaborated data");
 
   const items = xmlNodeToArray(publication["elaboratedData"]);
   const acc = new Map<string, SiteAcc>();

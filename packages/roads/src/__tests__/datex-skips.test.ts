@@ -198,11 +198,10 @@ describe.each(["v2", "v3"] as const)("DATEX %s measured-data skips", (version) =
   });
 
   it("drops every site of a model version it does not read", () => {
-    const { readings, failed, skipped } = parseMeasured(version, [SPEED], {
+    const { readings, skipped } = parseMeasured(version, [SPEED], {
       modelBaseVersion: "4",
     });
     expect(readings).toEqual([]);
-    expect(failed).toBeUndefined();
     expect(skipped).toEqual({ unsupported_version: 1 });
   });
 

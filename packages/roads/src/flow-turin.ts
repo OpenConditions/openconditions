@@ -33,7 +33,6 @@ export function parseTurinFlow(
     record: "FDT_data",
     ignoreAttributes: false,
   });
-  if (!root) return { readings: [], failed: true };
 
   const genTime = xmlText(root["@_generation_time"]);
   const readings: FlowReading[] = [];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, NOW, value } from "./flow-fixtures.js";
+import { flowFeed, flows, NOW, UNREADABLE, value } from "./flow-fixtures.js";
 import { roadsReaders } from "./helpers/readers.js";
 
 describe("flow publication boundaries", () => {
@@ -14,14 +14,14 @@ describe("flow publication boundaries", () => {
     const feed = flowFeed("test-flow", format);
     expect(flows(feed, empty)).toEqual({ features: [], observations: [], situations: [] });
     for (const body of ["{}", "{", "null"]) {
-      expect(() => flows(feed, body)).toThrow("hard parse failure");
+      expect(() => flows(feed, body)).toThrow(UNREADABLE);
     }
   });
 
   it("rejects a Trafikverket error among result sets", () => {
     const feed = flowFeed("test-flow", "trafikverket-flow");
     expect(() => flows(feed, '{"RESPONSE":{"RESULT":[{"TrafficFlow":[]},{"ERROR":{}}]}}')).toThrow(
-      "hard parse failure",
+      UNREADABLE,
     );
   });
 
@@ -38,8 +38,8 @@ describe("flow publication boundaries", () => {
     );
     const broken = Buffer.from("{");
     expect(poll(valid, Buffer.from("[]")).observations).toHaveLength(1);
-    expect(() => poll(valid, broken)).toThrow("hard parse failure");
-    expect(() => poll(broken, valid)).toThrow("hard parse failure");
+    expect(() => poll(valid, broken)).toThrow(UNREADABLE);
+    expect(() => poll(broken, valid)).toThrow(UNREADABLE);
   });
 
   const period =
@@ -71,7 +71,7 @@ describe("flow publication boundaries", () => {
       ]);
       expect(flows(feed, `<${wrapper}/>`, sites).observations).toEqual([]);
       expect(flows(feed, bare, sites).observations.length).toBeGreaterThan(0);
-      expect(() => flows(feed, "<error/>", sites)).toThrow("hard parse failure");
+      expect(() => flows(feed, "<error/>", sites)).toThrow(UNREADABLE);
     },
   );
 });

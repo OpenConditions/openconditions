@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseMivConfig } from "../miv.js";
-import { flowFeed, flows, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "be-miv-flow";
 const feed = flowFeed(FEED);
@@ -74,7 +74,7 @@ describe("MIV traffic data", () => {
     expect(flows(feed, DATA, new Map()).features).toEqual([]);
   });
 
-  it("refuses an unreadable body as a hard parse failure", () => {
-    expect(() => flows(feed, "not xml <", new Map())).toThrow("hard parse failure");
+  it("refuses an unreadable body", () => {
+    expect(() => flows(feed, "not xml <", new Map())).toThrow(UNREADABLE);
   });
 });

@@ -94,7 +94,6 @@ export function parseHkRawFlow(
     nestedArrays: ["detector", "lane"],
     ignoreAttributes: true,
   });
-  if (!root) return { readings: [], failed: true };
 
   const periods = getXmlChildren(getXmlChild(root, "periods") ?? root, "period");
   const period = periods[periods.length - 1];

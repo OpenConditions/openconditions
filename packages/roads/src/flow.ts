@@ -5,13 +5,12 @@
  * derived congestion situations from.
  */
 
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import type { Los } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import type { FlowContext } from "./flow-output.js";
 import type { FlowParse, FlowReading } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -60,11 +59,7 @@ export function parseDigitrafficFlow(
   _sites: unknown,
   _ctx: FlowContext,
 ): FlowParse {
-  const payload = parseJson(input);
-  // An unreadable body or a non-object is an error page, not an empty feed.
-  if (!payload || typeof payload !== "object") return { readings: [], failed: true };
-  const features = (payload as Record<string, unknown>)["features"];
-  if (!Array.isArray(features)) return { readings: [], failed: true };
+  const features = readList(input, "the GeoJSON answer", "features");
 
   const readings: FlowReading[] = [];
   for (const rawFeature of features) {

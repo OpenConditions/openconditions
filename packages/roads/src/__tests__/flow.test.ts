@@ -9,6 +9,7 @@ import {
   site,
   siteIds,
   text,
+  UNREADABLE,
   value,
 } from "./flow-fixtures.js";
 import { measuredDataReader } from "./helpers/readers.js";
@@ -91,8 +92,8 @@ describe("Digitraffic traffic measurements", () => {
     });
   });
 
-  it("refuses an unreadable body as a hard parse failure", () => {
-    expect(() => digitraffic("not json {{{")).toThrow("hard parse failure");
+  it("refuses an unreadable body", () => {
+    expect(() => digitraffic("not json {{{")).toThrow(UNREADABLE);
   });
 
   it("derives a congestion situation only at queuing or worse, pointing at its site", () => {
@@ -213,10 +214,8 @@ describe("DATEX measured data", () => {
   });
 
   it("refuses a document without a measured-data publication, or unreadable XML", () => {
-    expect(() => flows(dirFeed, "<D2LogicalModel/>")).toThrow("hard parse failure");
-    expect(() => flows(dirFeed, "<D2LogicalModel><payloadPublication")).toThrow(
-      "hard parse failure",
-    );
+    expect(() => flows(dirFeed, "<D2LogicalModel/>")).toThrow(UNREADABLE);
+    expect(() => flows(dirFeed, "<D2LogicalModel><payloadPublication")).toThrow(UNREADABLE);
   });
 
   it("reads a publication without measurements as a legitimate empty cycle", () => {

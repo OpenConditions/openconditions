@@ -8,6 +8,10 @@ import { roadFeed } from "./helpers/road-feed.js";
 import { hasTestFeed, testFeed } from "./helpers/test-feeds.js";
 
 /** The poll instant flow tests parse at. */
+/** How a flow reader refuses a body it finds no publication in. */
+export const UNREADABLE =
+  /is not JSON|is no list|holds no list|Invalid XML|has neither|has no |parse failed/;
+
 export const NOW = "2026-09-18T10:00:00.000Z";
 export const CTX: FlowContext = { now: NOW, cadenceSec: 60 };
 

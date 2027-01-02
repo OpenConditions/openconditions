@@ -1,8 +1,7 @@
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 const MPH_TO_KPH = 1.609344;
@@ -45,14 +44,13 @@ export function parseWebtrisFlow(
   sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const payload = parseJson(input) as { Rows?: unknown } | undefined;
-  if (!Array.isArray(payload?.Rows)) return { readings: [], failed: true };
+  const rows = readList(input, "the daily report", "Rows") as Row[];
 
   const latest = new Map<
     string,
     { speedKph?: number; volume?: number; at: string | undefined; sort: string }
   >();
-  for (const row of payload.Rows as Row[]) {
+  for (const row of rows) {
     const token = siteToken(row["Site Name"]);
     if (!token) {
       recordSkipped(src.id, "malformed");

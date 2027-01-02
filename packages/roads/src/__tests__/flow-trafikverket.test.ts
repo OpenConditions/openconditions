@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { flowFeed, flows, readings, site, siteIds, text, value } from "./flow-fixtures.js";
+import {
+  flowFeed,
+  flows,
+  readings,
+  site,
+  siteIds,
+  text,
+  UNREADABLE,
+  value,
+} from "./flow-fixtures.js";
 
 const FEED = "se-trafikverket-flow";
 const feed = flowFeed(FEED);
@@ -23,7 +32,7 @@ describe("Trafikverket TrafficFlow", () => {
     expect(siteIds(flows(feed, payload), FEED)).toEqual(["TMS-1", "TMS-3"]);
   });
 
-  it("refuses unreadable JSON as a hard parse failure", () => {
-    expect(() => flows(feed, "x")).toThrow("hard parse failure");
+  it("refuses unreadable JSON", () => {
+    expect(() => flows(feed, "x")).toThrow(UNREADABLE);
   });
 });

@@ -83,17 +83,15 @@ export interface FlowReading {
   equipment?: string;
 }
 
-/** One payload of a flow feed, read. */
+/** One payload of a flow feed, read: a well-formed document may have no readings this cycle. */
 export interface FlowParse {
   readings: FlowReading[];
-  /**
-   * Set when the document could not be read at all (an unreadable body, or no
-   * recognisable publication), as opposed to a well-formed document with no
-   * readings this cycle. A failed parse must never read as "no readings".
-   */
-  failed?: boolean;
 }
 
+/**
+ * Throws where the document cannot be read or holds no recognisable
+ * publication, which must never read as "no readings".
+ */
 export type FlowParser = (
   input: string | Buffer,
   src: SourceDescriptor,

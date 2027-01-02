@@ -87,7 +87,7 @@ describe("flow parsers record their skips", () => {
   });
 
   it("bcn-trams: an error page skips nothing", () => {
-    expect(parseBcnTramsFlow("<html>error</html>", src, sites("1"), CTX).failed).toBe(true);
+    expect(() => parseBcnTramsFlow("<html>error</html>", src, sites("1"), CTX)).toThrow();
     expect(drainSkipped(ID)).toEqual({});
   });
 

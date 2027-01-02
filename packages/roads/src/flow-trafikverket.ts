@@ -1,8 +1,7 @@
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { listAt, readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParse, FlowReading } from "./flow-reading.js";
-import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 interface Flow {
@@ -39,14 +38,15 @@ export function parseTrafikverketFlow(
   _sites: FlowSites | undefined,
   _ctx: FlowContext,
 ): FlowParse {
-  const payload = parseJson(input) as { RESPONSE?: { RESULT?: unknown } } | undefined;
-  const results = payload?.RESPONSE?.RESULT;
-  if (!Array.isArray(results)) return { readings: [], failed: true };
+  const what = "the object API answer";
+  // A query the API refuses has an ERROR where its TrafficFlow list would be.
+  const results = readAnswer(input, what, (doc) =>
+    listAt(doc, what, "RESPONSE.RESULT").map((result) => listAt(result, what, "TrafficFlow")),
+  ) as Flow[][];
 
   const readings: FlowReading[] = [];
-  for (const result of results as { TrafficFlow?: unknown }[]) {
-    if (!Array.isArray(result?.TrafficFlow)) return { readings: [], failed: true };
-    for (const item of result.TrafficFlow as Flow[]) {
+  for (const flows of results) {
+    for (const item of flows) {
       const siteId = item?.SiteId != null ? String(item.SiteId) : null;
       if (!siteId) {
         recordSkipped(src.id, "malformed");

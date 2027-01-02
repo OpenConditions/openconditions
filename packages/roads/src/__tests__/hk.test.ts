@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseHkDetectors } from "../hk.js";
-import { flowFeed, flows, readings, site, siteIds, value } from "./flow-fixtures.js";
+import { flowFeed, flows, readings, site, siteIds, UNREADABLE, value } from "./flow-fixtures.js";
 
 const FEED = "hk-td-flow";
 const feed = flowFeed(FEED);
@@ -64,7 +64,7 @@ describe("HK TD raw speed and volume", () => {
     expect(flows(feed, XML, new Map()).features).toEqual([]);
   });
 
-  it("refuses an unreadable body as a hard parse failure", () => {
-    expect(() => flows(feed, "nope <", new Map())).toThrow("hard parse failure");
+  it("refuses an unreadable body", () => {
+    expect(() => flows(feed, "nope <", new Map())).toThrow(UNREADABLE);
   });
 });
