@@ -22,6 +22,7 @@ const relation =
  * {@link grantedUse} of the exit they take.
  */
 export const receivedRelation = {
+  any: relation("peer_records"),
   situation: relation("peer_situations"),
   feature: relation("peer_features"),
   offer: relation("peer_offers"),

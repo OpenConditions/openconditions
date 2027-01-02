@@ -44,13 +44,20 @@ export async function readCoverage(
   opts: { scope: Scope; at?: Date },
 ): Promise<CoverageRow[]> {
   const scoped = recordScopeClauses("r", opts.scope);
+  const received = receivedRelation.any("$1", readExit(opts.scope));
   const records = (["situation", "feature", "offer"] as const).flatMap((cls) => [
     `SELECT r.country, r.subdivision, '${cls}' AS class, r.kind, NULL::text AS property,
             r.access_mode, r.source_id, r.source_id AS polled
        FROM conditions.${cls} r WHERE ${[...liveClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
+    // What a received record is counted by is read as it came. Building each as
+    // it is shown to read that from would take longer than all the rest.
     `SELECT r.record #>> '{location,admin,country}', r.record #>> '{location,admin,subdivision}',
             '${cls}', r.kind, NULL, 'bulk', r.source_id, NULL
-       FROM ${receivedRelation[cls]("$1", readExit(opts.scope))} r
+       FROM (SELECT held.kind, held.source_id, held.origin, came.record,
+                    (came.record #>> '{validity,end}')::timestamptz AS valid_to,
+                    came.record #>> '{validity,status}' AS validity_status
+               FROM ${received} held JOIN conditions.peer_record came ON came.ref = held.ref
+              WHERE held.class = '${cls}') r
       WHERE ${[...validityClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
   ]);
   const currentReadings = [
