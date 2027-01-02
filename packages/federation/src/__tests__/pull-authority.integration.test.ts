@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch, readOutbox } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
-import { readProducts, requestGrants } from "../publish/index.js";
+import { readCurrentPage, readProducts, requestGrants } from "../publish/index.js";
 import {
   reclaimReceived,
   suspectedOverlaps,
@@ -717,7 +717,10 @@ describe("the grant", () => {
       refusal: { status: "ended", reason: "withdrawn" },
     });
     if (two.answer.ok) {
-      expect((await exchange.fetchPage(EVENTS)).answer).toMatchObject({ ok: false });
+      // The first refusal may have ended the grant here, so the publisher is asked as it was before.
+      expect(await readCurrentPage(exchange.publisher, B, two.request)).toMatchObject({
+        ok: false,
+      });
     }
     await exchange.round();
     expect(await exchange.grants()).toEqual([]);
