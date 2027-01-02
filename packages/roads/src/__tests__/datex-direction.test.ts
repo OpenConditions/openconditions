@@ -74,7 +74,20 @@ describe.each(["v2", "v3"] as const)("DATEX %s location direction", (version) =>
       coded("positive"),
     ],
     ["no bearing where it is 0", point("0"), undefined],
+    ["a bearing of 360 as the north it is", point("360"), bearing(0)],
     ["nothing outside the circle's degrees", point("-1"), undefined],
+    ["nothing beyond the circle's degrees", point("361"), undefined],
+    ["no bearing where it is a sign for none", point("999"), undefined],
+    [
+      "no direction where the affected one is a word nobody knows",
+      point("76") + alertC("alertCPoint", "positive", "_extended"),
+      coded("unknown"),
+    ],
+    [
+      "both ways where that is all that is stated",
+      point("76") + alertC("alertCPoint", "", "both"),
+      coded("both"),
+    ],
     [
       "the direction the locations of an itinerary agree on",
       itinerary(line, alertC("alertCLinear", "negative"), alertC("alertCLinear", "negative")),
@@ -128,5 +141,16 @@ describe.each(["v2", "v3"] as const)("DATEX %s location direction", (version) =>
     expect(along("negative")).toEqual({ value: "negative", basis: "road_reference" });
     expect(along("both")).toEqual({ value: "both", basis: "road_reference" });
     expect(along("unknown")).toBeUndefined();
+  });
+
+  it("reads no direction along the road where a part of the itinerary states none", () => {
+    const along = (value: string) =>
+      tpeg(
+        `<:_tpegLinearLocationExtension><:extendedTpegLinearLocation><:tpegDirectionRoad>${value}</:tpegDirectionRoad></:extendedTpegLinearLocation></:_tpegLinearLocationExtension>`,
+      );
+    expect(eventAt(itinerary(along("positive"), along("unknown"))).directionRef).toEqual({
+      value: "unknown",
+      basis: "road_reference",
+    });
   });
 });

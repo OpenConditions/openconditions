@@ -22,7 +22,7 @@ import {
   text,
 } from "./datex-xml.js";
 import type { RoadEvent, RoadRef } from "./model.js";
-import { entryOf, UNDETERMINED } from "./situation/location.js";
+import { bearingIn, entryOf, UNDETERMINED } from "./situation/location.js";
 import { resolveAlertC, tmcTables } from "./tmc/index.js";
 import { resolveVild, type VildReference } from "./tmc/vild.js";
 
@@ -34,7 +34,15 @@ const AXIS_DIRECTIONS: Record<string, "positive" | "negative" | "both"> = {
   bothWays: "both",
 };
 
-const OPPOSITE = { positive: "negative", negative: "positive" } as const;
+const OPPOSITE = { positive: "negative", negative: "positive", both: "both" } as const;
+
+/** What `alertCAffectedDirection` makes of the coded direction. Any other word says nobody knows what. */
+const AFFECTED_DIRECTIONS: Record<string, "coded" | "opposite" | "both"> = {
+  aligned: "coded",
+  unknown: "coded",
+  opposite: "opposite",
+  both: "both",
+};
 
 /**
  * One Alert-C reference block found in a location: the way of the road it
@@ -44,6 +52,8 @@ interface AlertCDirectionRef {
   value: "positive" | "negative" | "both" | "unknown";
   directionCoded: string | null;
   affectedDirection: string | null;
+  /** Whether another direction than the coded one is affected, or one nobody can tell. */
+  isOther: boolean;
   refs: Record<string, unknown>;
 }
 
@@ -78,7 +88,7 @@ function alertCDirectionIn(location: XmlObject): AlertCDirectionRef | null {
   if (!block) return null;
   const direction = getXmlChild(block, "alertCDirection");
   // An empty element states no direction.
-  const filled = (value: string | undefined) => (value?.trim() ? value : null);
+  const filled = (value: string | undefined) => value?.trim() || null;
   const directionCoded = filled(getXmlChildText(direction, "alertCDirectionCoded"));
   const affectedDirection = filled(getXmlChildText(direction, "alertCAffectedDirection"));
   const refs: Record<string, unknown> = { scheme: "alert_c" };
@@ -107,21 +117,29 @@ function alertCDirectionIn(location: XmlObject): AlertCDirectionRef | null {
   if (directionCoded !== null) refs["directionCoded"] = directionCoded;
   if (affectedDirection !== null) refs["affectedDirection"] = affectedDirection;
   const coded = directionCoded === null ? undefined : entryOf(AXIS_DIRECTIONS, directionCoded);
+  const affected =
+    affectedDirection === null ? undefined : entryOf(AFFECTED_DIRECTIONS, affectedDirection);
   return {
     value:
-      affectedDirection === "both"
-        ? "both"
-        : affectedDirection === "opposite" && coded !== undefined && coded !== "both"
-          ? OPPOSITE[coded]
-          : (coded ?? "unknown"),
+      affectedDirection === null || affected === "coded"
+        ? (coded ?? "unknown")
+        : affected === "both"
+          ? "both"
+          : affected === "opposite" && coded !== undefined
+            ? OPPOSITE[coded]
+            : "unknown",
     directionCoded,
     affectedDirection,
+    isOther: affectedDirection !== null && affected !== "coded",
     refs,
   };
 }
 
 const alertCDirectionsOf = (locations: readonly XmlObject[]) =>
   locations.map(alertCDirectionIn).filter((entry) => entry !== null);
+
+const statesDirection = ({ directionCoded, isOther }: AlertCDirectionRef) =>
+  directionCoded !== null || isOther;
 
 /** The one value several locations agree on. */
 const agreed = <T>(values: readonly T[]): T | undefined =>
@@ -141,17 +159,17 @@ const agreed = <T>(values: readonly T[]): T | undefined =>
  */
 export function directionOf(rec: XmlObject): DirectionRef | undefined {
   const locations = locationsOf(rec);
-  const coded = alertCDirectionsOf(locations).filter((entry) => entry.directionCoded !== null);
+  const coded = alertCDirectionsOf(locations).filter(statesDirection);
   const alertC = agreed(coded.map((entry) => entry.value));
-  const opposite = coded.some((entry) => entry.affectedDirection === "opposite");
-  if (coded.length > 0 && (alertC === undefined || alertC === "both" || opposite)) {
+  const isOther = coded.some((entry) => entry.isOther);
+  if (coded.length > 0 && (alertC === undefined || alertC === "both" || isOther)) {
     return { value: alertC ?? "unknown", basis: "alert_c" };
   }
 
   const bearings = locations.flatMap((location) => {
     const raw = text(getXmlChild(location, "pointByCoordinates")?.["bearing"])?.trim() ?? "";
     // NDW writes 0 where it has no bearing, on roads that run any way.
-    return /^\d+(?:\.\d+)?$/.test(raw) && Number(raw) > 0 ? [Number(raw) % 360] : [];
+    return Number(raw) === 0 ? [] : (bearingIn(raw) ?? []);
   });
   const bearingDeg = agreed(bearings);
   if (bearingDeg !== undefined) return { value: "unknown", basis: "bearing", bearingDeg };
@@ -159,8 +177,10 @@ export function directionOf(rec: XmlObject): DirectionRef | undefined {
 
   const road = locations
     .flatMap((location) => collectLeaf(location, "tpegDirectionRoad"))
-    .flatMap((value) => entryOf(AXIS_DIRECTIONS, value) ?? []);
-  if (road.length > 0) return { value: agreed(road) ?? "unknown", basis: "road_reference" };
+    .filter((value) => value.trim() !== "")
+    .map((value) => entryOf(AXIS_DIRECTIONS, value) ?? "unknown");
+  if (road.some((value) => value !== "unknown"))
+    return { value: agreed(road) ?? "unknown", basis: "road_reference" };
   return bearings.length > 0 ? { value: "unknown", basis: "bearing" } : undefined;
 }
 
@@ -189,7 +209,7 @@ export function restrictionDirectionOf(rec: XmlObject): {
   }
 
   const refs = firstFound.refs;
-  const declared = found.filter((entry) => entry.directionCoded !== null);
+  const declared = found.filter(statesDirection);
   const distinct = new Set(declared.map((entry) => entry.value));
   if (distinct.size > 1) {
     return {

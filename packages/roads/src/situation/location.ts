@@ -138,6 +138,10 @@ export function directionOf(event: RoadEvent): DirectionRef | undefined {
   return directionFromText(event.direction, alertC) ?? directionFromText(agreed, alertC);
 }
 
+/** A bearing in degrees from north. More than a circle is a sign for none. */
+export const bearingIn = (text: string): number | undefined =>
+  /^\d+(?:\.\d+)?$/.test(text) && Number(text) <= 360 ? Number(text) % 360 : undefined;
+
 /**
  * A free-text direction as a DirectionRef; `alertC` says the record is placed
  * by TMC location codes, whose direction has an axis.
@@ -153,8 +157,10 @@ export function directionFromText(
     return { value: lower, basis: "alert_c" };
   }
   if (/^\d+(?:\.\d+)?$/.test(raw)) {
-    const bearingDeg = Number(raw) % 360;
-    return { value: "unknown", basis: "bearing", bearingDeg };
+    const bearingDeg = bearingIn(raw);
+    return bearingDeg === undefined
+      ? undefined
+      : { value: "unknown", basis: "bearing", bearingDeg };
   }
   const compass = entryOf(COMPASS, headingKey(lower));
   if (compass) return { value: "unknown", basis: "compass", compass, text: raw };
