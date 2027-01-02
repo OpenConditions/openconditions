@@ -92,11 +92,11 @@ You can give OpenMapX access to a private HTTPS endpoint while keeping the inges
 1. Generate a separate bearer token for this OpenMapX installation. Store it in the proxy’s secret store. Never use `OPENCONDITIONS_OPERATOR_TOKEN` here. That token grants access to restricted records.
 2. Require the token on each request, before any cache lookup. Return HTTP 401 or 403 for a missing or incorrect token. Disable redirects, interactive sign-in, request header logging and shared caching on this route.
 3. After successful authentication, remove the `Authorization` header before forwarding to ingest. For example, in the authenticated Nginx location use `proxy_set_header Authorization "";`. This directive only removes the header. Configure authentication separately. Keep the [forwarding headers](#proxy-configurations) and [rate limits](#one-proxy) in place.
-4. Save the same proxy token in **Admin → Settings → Data use → Remote extension operations** on a compatible [OpenMapX host](openmapx.md). Keep it out of the endpoint URL, JSON declaration and extension settings. Review the destination, addresses, paths and purposes before granting access.
+4. On the [OpenMapX host](openmapx.md), enter `Bearer` followed by a space and the token under **Admin → Integrations → OpenConditions → Credentials → Endpoint authorization**. OpenMapX encrypts it and sends it only to the host and port of the endpoint. Keep it out of the endpoint URL.
 
 Check that direct access to ingest is blocked from the OpenMapX network. Requests to the proxy without a token and with an incorrect token should both fail. With the correct token, check that `/sources` reports `"scope": "public"`. It can list metadata for sources marked `restricted`. Check that their observations are absent from public reads. Forwarding a bearer token directly to ingest cannot enforce this policy. Ingest rejects an unknown bearer when an operator token is configured and serves public reads when none is configured.
 
-To rotate the token, configure the replacement at the proxy, replace it in OpenMapX, review the new approvals and remove the old token at the proxy. Revoke a compromised token at the proxy immediately.
+To rotate the token, configure the replacement at the proxy, replace it in OpenMapX, check **Health** there and remove the old token at the proxy. Revoke a compromised token at the proxy immediately.
 
 ## Proxy configurations
 

@@ -84,8 +84,8 @@ openmapx ext install openconditions \
 ```
 
 1. Turn off `crowd-reports` in **Admin → Integrations** if you skipped contributions. Reports always need a local contributions API.
-2. Follow [OpenMapX's remote operation setup](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/guides/openconditions.md#declare-the-remote-operations) in **Admin → Settings → Data use**. Use the installed extension version. Approve discovery, review sources, then approve queries and health checks separately.
-3. Check a known observation against the remote server. [Proxy authentication](reverse-proxies.md#protect-remote-reads-from-openmapx) requires a host that supports authenticated remote operations.
+2. If the server asks for a token, enter it in OpenMapX under **Admin → Integrations → OpenConditions → Credentials → Endpoint authorization**, as `Bearer` followed by a space and the token. Its operator gives you one that is [only for these reads](reverse-proxies.md#protect-remote-reads-from-openmapx).
+3. Check **Health** in **Admin → Integrations → OpenConditions**, then a known observation against the remote server. Map areas, filters and record IDs go to that server, so name its operator in your [public service details](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/administration/data-subject-requests.md#initial-setup).
 
 Remote reads don't supply local traffic feeds to Data Manager, Martin tiles or federation.
 
