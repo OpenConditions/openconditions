@@ -110,6 +110,7 @@ export function memoryStore(
   const kept = new Map<string, JmaDownload>();
   return {
     kept,
+    claim: async () => {},
     hold: async (url) => kept.get(url),
     save: async (url, value) => void kept.set(url, value),
     release: async () => {},

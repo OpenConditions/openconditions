@@ -24,6 +24,8 @@ export interface JmaDownload {
 
 /** The documents and the daily budget all workers share. */
 export interface JmaDownloadStore {
+  /** Keeps every other worker from asking for these URLs until {@link release}. */
+  claim(urls: readonly string[]): Promise<void>;
   /** The document kept of a URL, which no other worker asks for until {@link release}. */
   hold(url: string): Promise<JmaDownload | undefined>;
   /** Keeps a document independently of what becomes of the poll. */
@@ -59,6 +61,7 @@ function jmaAnswers(
 ): AnswerStore {
   const held = new Map<string, JmaDownload | undefined>();
   return {
+    claim: (requests) => store.claim(requests.map(({ url }) => url)),
     async hold(request, at) {
       const { url } = request;
       const index = isIndex(request);

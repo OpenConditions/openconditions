@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { coreLog } from "@openconditions/core/server";
 import { RAW_FORBIDDEN } from "@openconditions/storage";
 import type postgres from "postgres";
 import { permitHolds, type WorkPermit, WorkSuperseded } from "../authority/permit.js";
@@ -8,10 +10,44 @@ const MAX_ENTRIES = 25_000;
 const RECEIPTS_KEPT = 8;
 
 const urlLock = (url: string) => `jma-download:${url}`;
-const lock = (session: postgres.ReservedSql, key: string) =>
-  session`SELECT pg_advisory_lock(hashtextextended(${key}, 0))`;
-const unlock = (session: postgres.ReservedSql, key: string) =>
-  session`SELECT pg_advisory_unlock(hashtextextended(${key}, 0))`;
+const CAPACITY_LOCK = "jma-cache-capacity";
+/** How long another worker's round of downloads is waited for, and how often it is looked for. */
+const LOCK_WAIT_MS = 60_000;
+const LOCK_LOOK_MS = 100;
+
+/**
+ * Takes a lock of the session. It is tried again and again instead of waited for
+ * in the database, where the end of the poll could not reach the wait.
+ */
+async function lock(session: postgres.ReservedSql, key: string, signal?: AbortSignal) {
+  const until = performance.now() + LOCK_WAIT_MS;
+  for (;;) {
+    signal?.throwIfAborted();
+    const [row] = await session<{ held: boolean }[]>`
+      SELECT pg_try_advisory_lock(hashtextextended(${key}, 0)) AS held`;
+    if (row?.held === true) return;
+    if (performance.now() >= until) throw new Error(`JMA: another worker keeps ${key}`);
+    await sleep(LOCK_LOOK_MS, undefined, { signal });
+  }
+}
+
+/**
+ * Gives a session back to its pool without any lock of ours. All of them go in one
+ * statement, whichever were taken. Where even that fails, the session itself
+ * is ended and its locks with it: on a connection that goes on, they would
+ * keep every worker from these documents until the process stops.
+ */
+async function giveBack(session: postgres.ReservedSql): Promise<void> {
+  try {
+    await session`SELECT pg_advisory_unlock_all()`;
+  } catch (err) {
+    coreLog.warn("[ingest] JMA: a session did not let go of its locks and is ended:", err);
+    // It never answers: its own connection is the one that closes.
+    await session`SELECT pg_terminate_backend(pg_backend_pid())`.catch(() => {});
+  } finally {
+    session.release();
+  }
+}
 
 /**
  * One database and one egress key must cover every worker sharing the
@@ -20,30 +56,42 @@ const unlock = (session: postgres.ReservedSql, key: string) =>
  *
  * Session locks serialize each URL across workers without keeping a
  * transaction open. The same reserved connection commits a charge before any
- * network I/O, so one connection is enough.
+ * network I/O, so one connection is enough. Those of a round are taken together
+ * and in the order of their URLs, and let go of before the next round, so no two
+ * polls wait for each other. `signal` ends the wait for another worker.
  */
-export function jmaDownloadStore(sql: postgres.Sql, permit: WorkPermit): JmaDownloadStore {
+export function jmaDownloadStore(
+  sql: postgres.Sql,
+  permit: WorkPermit,
+  signal?: AbortSignal,
+): JmaDownloadStore {
   let session: postgres.ReservedSql | undefined;
   const held = new Set<string>();
   const connection = async () => {
     session ??= await sql.reserve();
     return session;
   };
+  const take = async (url: string) => {
+    const own = await connection();
+    if (!held.has(url)) {
+      await lock(own, urlLock(url), signal);
+      held.add(url);
+    }
+    return own;
+  };
   return {
+    async claim(urls) {
+      for (const url of [...new Set(urls)].sort()) await take(url);
+    },
     async hold(url) {
-      const own = await connection();
-      if (!held.has(url)) {
-        await lock(own, urlLock(url));
-        held.add(url);
-      }
+      const own = await take(url);
       const [row] = await own<{ value: JmaDownload }[]>`
         SELECT value FROM conditions.jma_download WHERE url = ${url}`;
       return row?.value;
     },
     async save(url, value) {
       const own = await connection();
-      const capacity = "jma-cache-capacity";
-      await lock(own, capacity);
+      await lock(own, CAPACITY_LOCK, signal);
       try {
         const [count] = await own<{ n: number }[]>`
           SELECT count(*)::int AS n FROM conditions.jma_download WHERE url <> ${url}`;
@@ -59,19 +107,15 @@ export function jmaDownloadStore(sql: postgres.Sql, permit: WorkPermit): JmaDown
           ON CONFLICT (url) DO UPDATE SET source_id = EXCLUDED.source_id, value = EXCLUDED.value`;
         if (kept.count === 0) throw new WorkSuperseded(permit, "its download was not kept");
       } finally {
-        await unlock(own, capacity);
+        await own`SELECT pg_advisory_unlock(hashtextextended(${CAPACITY_LOCK}, 0))`;
       }
     },
     async release() {
       const own = session;
       if (own === undefined) return;
       session = undefined;
-      try {
-        for (const url of held) await unlock(own, urlLock(url));
-      } finally {
-        held.clear();
-        own.release();
-      }
+      held.clear();
+      await giveBack(own);
     },
     async reserve(egress, at, cap) {
       const own = await connection();

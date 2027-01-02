@@ -35,7 +35,7 @@ export const jmaChecks: TrustedChecks = {
   port(poll, signal) {
     const { deps, attempt, acquisition } = poll;
     return jmaPort({
-      store: jmaDownloadStore(deps.sql, attempt.permit),
+      store: jmaDownloadStore(deps.sql, attempt.permit, signal),
       egress: egressOf(poll),
       limits: acquisition,
       now: () => Date.parse(deps.now()),

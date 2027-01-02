@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { openAttempt } from "../../__tests__/helpers/authority.js";
+import { repoFeed } from "../../__tests__/helpers/catalog.js";
 import { testImporters } from "../../__tests__/helpers/importers.js";
 import { JMA_ROOT, jmaPoll, jmaPort, jmaRead } from "../../__tests__/helpers/jma.js";
 import { type WorkPermit, WorkSuperseded } from "../../authority/permit.js";
+import { acquire } from "../../importers/plan.js";
+import type { ImporterRunner } from "../../importers/runner.js";
 import { confirmedIndexes, JMA_DAILY_BYTES } from "../jma-answers.js";
 import { jmaDownloadStore } from "../jma-download-store.js";
 
@@ -211,6 +215,95 @@ test("what is only kept neither validates the network nor changes when a report 
   expect(kept.answers.map(({ fetchedAt }) => fetchedAt)).toEqual(
     first.answers.map(({ fetchedAt }) => fetchedAt),
   );
+});
+
+/** The session locks anybody holds in this database. */
+const locksHeld = async () =>
+  (
+    await db.sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+  ).length;
+
+test.each([1, 2])(
+  "leaves no lock on a connection where %i unlocks in a row fail",
+  async (times) => {
+    const pool = postgres(db.url, { max: 1 });
+    let failing = times;
+    const flaky = new Proxy(pool, {
+      get(target, key) {
+        if (key !== "reserve") return Reflect.get(target, key);
+        return async () =>
+          new Proxy(await target.reserve(), {
+            apply: (own, self, args: [readonly string[], ...unknown[]]) =>
+              args[0].join("").includes("unlock") && failing-- > 0
+                ? Promise.reject(new Error("canceling statement due to statement timeout"))
+                : Reflect.apply(own, self, args),
+          });
+      },
+    });
+    try {
+      const store = jmaDownloadStore(flaky, permit);
+      for (const name of ["one", "two", "three"]) await store.hold(name);
+      expect(await locksHeld()).toBe(3);
+      await store.release().catch(() => {});
+      await expect.poll(locksHeld).toBe(0);
+      // The pool goes on with this connection, or with another one.
+      expect(await pool`SELECT 1 AS one`).toEqual([{ one: 1 }]);
+    } finally {
+      await pool.end();
+    }
+  },
+);
+
+test("two polls that ask for the same reports in opposite order both get them", async () => {
+  const names = [message, "20261106104334_0_VXSE52_010000"];
+  const feed = repoFeed("jp-jma-quakes");
+  let arrived = 0;
+  const poll = (channel: string, order: readonly string[]) => {
+    const steps = [
+      { operations: [{ operation: "index", arguments: { channel } }] },
+      {
+        read: [{ receipt: 0, publishedAt: "2026-11-07T01:00:00Z" }],
+        operations: order.map((name) => ({ operation: "report", arguments: { message: name } })),
+      },
+      { finish: true },
+    ];
+    const runner = {
+      artifact: async (family: string) => ({
+        family,
+        digest: "0".repeat(64),
+        slots: [{ slot: `hazards/${feed.format}`, plan: true }],
+      }),
+      run: async () => ({ done: { plan: steps.shift() }, artifacts: new Map() }),
+    } as unknown as ImporterRunner;
+    const own = port("opposite", async (input) => {
+      if (String(input).includes("/feed/")) return new Response(atom(names.join(" ")));
+      arrived++;
+      // The other poll is at its first report too, unless it has to wait for this one.
+      await vi.waitFor(() => expect(arrived).toBeGreaterThan(1), { timeout: 500 }).catch(() => {});
+      return new Response(body);
+    });
+    return acquire(runner, { feed, facts: { fetchedAt: new Date(at).toISOString() }, port: own });
+  };
+  const both = await Promise.all([poll("eqvol", names), poll("eqvol_l", names.toReversed())]);
+  expect(both.map(({ answers }) => answers.length)).toEqual([3, 3]);
+  // Each was downloaded once, by whoever came first.
+  expect(arrived).toBe(2);
+  expect(await locksHeld()).toBe(0);
+});
+
+test("waits for another poll's document no longer than its own poll lasts", async () => {
+  const [first, ended] = [jmaDownloadStore(db.sql, permit), new AbortController()];
+  await first.hold("taken");
+  const second = jmaDownloadStore(db.sql, permit, ended.signal);
+  const waiting = second.hold("taken");
+  setTimeout(() => ended.abort(new Error("the feed was paused")), 200);
+  const before = performance.now();
+  await expect(waiting).rejects.toThrow();
+  expect(performance.now() - before).toBeLessThan(2_000);
+  await second.release();
+  await first.release();
+  expect(await locksHeld()).toBe(0);
 });
 
 test("one connection is enough, two polls of one index ask once, and no lock is left", async () => {

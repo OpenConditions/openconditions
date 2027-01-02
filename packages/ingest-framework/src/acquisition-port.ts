@@ -45,6 +45,11 @@ export interface PortAnswer {
  */
 export interface AnswerStore {
   /**
+   * Takes all requests of a round that are about to be made. A shared store takes them
+   * in one order for everybody, so that two rounds never wait for each other.
+   */
+  claim?(requests: readonly PortRequest[]): Promise<void>;
+  /**
    * The answer held of a request, which one that `stands` needs no asking for
    * and any other is asked for conditionally. A shared store lets nobody else
    * ask for it until it is released.
@@ -129,6 +134,12 @@ export class AcquisitionPort {
   /** What identifies the body of an answer, its URL scrubbed. */
   payloadOf({ request, body }: PortAnswer): PayloadDigest {
     return digestPayload(this.#label(request), body ?? Buffer.alloc(0));
+  }
+
+  /** Claims a round's requests from a shared store before the first of them is made. */
+  async begin(requests: readonly PortRequest[]): Promise<void> {
+    this.#signal.throwIfAborted();
+    await this.#store?.claim?.(requests);
   }
 
   async perform(request: PortRequest): Promise<PortAnswer> {

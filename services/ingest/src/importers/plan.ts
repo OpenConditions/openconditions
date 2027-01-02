@@ -25,6 +25,11 @@ import type { ImporterRunner } from "./runner.js";
  * credentials, pacing, retries, the budget and what is kept of an answer.
  */
 export interface OperationPort {
+  /**
+   * Told of a whole round before its first request. What the port shares with other polls and
+   * needs for all of them it takes here, at once: one by one, two polls could wait for each other.
+   */
+  begin?(round: readonly PlannedRequest[]): Promise<void>;
   /** Makes one request the plan asked for and {@link Operations} admitted. */
   perform(request: PlannedRequest): Promise<PlannedAnswer>;
   /**
@@ -144,7 +149,9 @@ export async function acquire(runner: ImporterRunner, request: AcquireRequest): 
     }
     round = [];
     // All of the step before any of it: one request too many costs nothing.
-    for (const planned of operations.admit(step.operations)) {
+    const asked = operations.admit(step.operations);
+    await port.begin?.(asked);
+    for (const planned of asked) {
       signal?.throwIfAborted();
       let answer: PlannedAnswer;
       try {
