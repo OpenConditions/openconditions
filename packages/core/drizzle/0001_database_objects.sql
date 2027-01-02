@@ -13,15 +13,25 @@ CREATE FUNCTION "conditions".trusted_now() RETURNS timestamptz LANGUAGE sql STAB
   SELECT now()
 $$;
 --> statement-breakpoint
+-- Whether everything a source is read from was accepted since an instant: each
+-- endpoint that vouches for a part of it, and at least one.
+CREATE FUNCTION conditions.accepted_since(source text, since timestamptz) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT COALESCE(bool_and(COALESCE(e.accepted_at >= since, false)), false)
+    FROM conditions.source_endpoint e
+   WHERE e.source_id = source
+     AND num_nonnulls(e.readings_until, e.offers_until, e.records_until) > 0
+$$;
+--> statement-breakpoint
 -- A setup restore starts with no polls. A database restore brings back
--- previous acceptances. A null part shares the completion time, while a
--- part that has never answered carries the epoch. LEAST skips nulls.
+-- previous acceptances, the last of them perhaps of its very instant.
 CREATE FUNCTION conditions.accepted_after_restore() RETURNS TABLE(source text)
 LANGUAGE sql STABLE AS $$
-  SELECT t.source FROM conditions.source_status t CROSS JOIN conditions.instance_recovery r
-   WHERE r.resumed_at IS NOT NULL AND t.accepted_finished_at IS NOT NULL
-     AND LEAST(t.accepted_finished_at, t.accepted_readings_at, t.accepted_records_at, t.accepted_offers_at)
-       > CASE WHEN r.origin = 'setup' THEN 'epoch'::timestamptz ELSE r.restored_at END
+  SELECT s.source_id FROM conditions.instance_recovery r,
+         (SELECT DISTINCT source_id FROM conditions.source_endpoint) s
+   WHERE r.resumed_at IS NOT NULL
+     AND conditions.accepted_since(s.source_id,
+           CASE WHEN r.origin = 'setup' THEN 'epoch'::timestamptz ELSE r.restored_at + interval '1 microsecond' END)
 $$;
 --> statement-breakpoint
 -- Whether this instance speaks for a source: no peer was chosen for it. Who
@@ -84,15 +94,12 @@ LANGUAGE sql AS $$
        AND CASE WHEN a.origin IS NULL
              THEN NOT EXISTS (
                SELECT 1 FROM "conditions".source_authority s
-                 LEFT JOIN "conditions".source_status p ON p.source = s.source_id
                 WHERE s.logical_id = a.logical_id AND s.origin IS NULL
                   AND (s.source_id = src OR EXISTS (
                     SELECT 1 FROM "conditions".source_approval f
                       JOIN "conditions".source c ON c.id = f.source_id
                      WHERE f.source_id = s.source_id AND f.review IS NOT NULL AND c.access_mode = 'bulk'))
-                  AND (p.accepted_finished_at IS NULL
-                    OR LEAST(p.accepted_finished_at, p.accepted_readings_at, p.accepted_offers_at,
-                             p.accepted_records_at) < s.chosen_at))
+                  AND NOT "conditions".accepted_since(s.source_id, s.chosen_at))
              ELSE (SELECT read_whole FROM grants) END
     RETURNING t.source_id, t.origin, t.generation)
   UPDATE "conditions".peer_grant g
@@ -1076,7 +1083,7 @@ BEGIN
       "conditions"."source_poll_attempt", "conditions"."event_publication",
       "conditions"."secrets_key_check", "conditions"."instance_identity",
       "conditions"."instance_recovery", "conditions"."federation_tombstone", "conditions"."source_authority",
-      "conditions"."source_evidence" TO openconditions_contributions;
+      "conditions"."source_endpoint", "conditions"."source_evidence" TO openconditions_contributions;
     GRANT INSERT ON "conditions"."situation_revision" TO openconditions_contributions;
     GRANT SELECT, INSERT ON "conditions"."issuer_key", "conditions"."spent_token",
       "conditions"."report_evidence", "conditions"."sub_claim", "conditions"."contributor_receipt",
@@ -1096,8 +1103,8 @@ BEGIN
     GRANT SELECT ON conditions.__drizzle_migrations, conditions.instance_identity,
       conditions.secrets_key_check, conditions.archive_file, conditions.source,
       conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress,
-      conditions.event_publication, conditions.instance_recovery, conditions.source_evidence
-      TO openconditions_federation;
+      conditions.event_publication, conditions.instance_recovery, conditions.source_endpoint,
+      conditions.source_evidence TO openconditions_federation;
     -- Lifting a decision preserves the withdrawal against older files.
     GRANT INSERT (namespace, target) ON conditions.archive_withdrawal TO openconditions_federation;
     GRANT EXECUTE ON FUNCTION conditions.request_raw_purges(text[]) TO openconditions_federation;

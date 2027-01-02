@@ -376,7 +376,6 @@ describe("a crowd reading on the canonical car park", () => {
       registry,
       instanceId: INSTANCE,
       now: lapse,
-      maxAgeSec: 10 * 86400,
       historyDays: 90,
     });
     // This report and the register's, which moved with its charge point.

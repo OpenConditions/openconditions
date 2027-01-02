@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isInstanceHeld, recordErasure } from "@openconditions/core/server";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { acceptSource, createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claimRole, releaseRole } from "../authority/lease.js";
 import { createPreflightResponder } from "../instance/adoption.js";
@@ -96,28 +96,25 @@ describe("a database that was restored from a backup", () => {
 
   it("keeps the archive waiting for fresh successes after a database restore", async () => {
     await t.approve(IRVE, GEONET);
-    await t.sql`
-      INSERT INTO conditions.source_status (source, accepted_finished_at, accepted_cadence_sec,
-        accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-      SELECT unnest(${[IRVE, GEONET]}::text[]), now() - interval '30 days', 60, 60, 900`;
+    const before = new Date(Date.now() - 30 * 86_400_000);
+    for (const source of [IRVE, GEONET]) await acceptSource(t.sql, source, before);
     const { ctx, operations, sql } = await backup();
     await start(ctx);
     expect(await archiveReadiness(sql)).toBe("waiting");
     await operations.resume({ ...WHO, ...CONFIRMED });
     expect((await operations.status()).recovery?.state).toBe("rebuilding");
     expect(await archiveReadiness(sql)).toBe("waiting");
-    await sql`UPDATE conditions.source_status SET accepted_finished_at = now() WHERE source = ${IRVE}`;
+    await acceptSource(sql, IRVE, new Date());
     expect(await archiveReadiness(sql)).toBe("waiting");
     await settleInstance(ctx);
     expect(await archiveReadiness(sql)).toBe("waiting");
     await sql`UPDATE conditions.instance_recovery SET restored_at = now() - interval '9 days',
               resumed_at = now() - interval '8 days'`;
     expect(await archiveReadiness(sql)).toBe("partial");
-    await sql`UPDATE conditions.source_status SET accepted_finished_at = now(),
-      accepted_readings_at = accepted_finished_at WHERE source = ${GEONET}`;
+    await acceptSource(sql, GEONET, new Date(), { readings: before });
     expect(await archiveReadiness(sql)).toBe("partial");
     expect((await operations.status()).recovery?.state).toBe("rebuilding");
-    await sql`UPDATE conditions.source_status SET accepted_readings_at = NULL WHERE source = ${GEONET}`;
+    await acceptSource(sql, GEONET, new Date());
     expect(await archiveReadiness(sql)).toBe("ready");
     expect((await operations.status()).recovery?.state).toBe("complete");
   }, 60_000);

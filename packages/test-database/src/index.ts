@@ -238,3 +238,66 @@ async function cloneDatabase(
     },
   };
 }
+
+/** When the polls of a source were accepted, and by which intervals. What is left out stays as it was. */
+export interface Accepted {
+  /** Of one part, where it differs from the rest: null for one that never was. */
+  readings?: string | Date | null;
+  offers?: string | Date | null;
+  records?: string | Date | null;
+  /** The interval its readings are counted by, and the one everything else is. */
+  cadenceSec?: number;
+  slowestSec?: number;
+  /** For how long its readings are fused with others. */
+  windowSec?: number;
+}
+
+/**
+ * Has the polls of a source that a suite never polls accepted at `at`, as far as readers,
+ * the sweep and peers can tell: an endpoint for each part (`conditions.source_endpoint`),
+ * and its last success.
+ */
+export async function acceptSource(
+  sql: postgres.Sql | postgres.TransactionSql,
+  source: string,
+  at: string | Date,
+  given: Accepted = {},
+): Promise<void> {
+  await sql`
+    INSERT INTO conditions.source_status (source, last_success_at, last_network_success_at)
+    VALUES (${source}, ${at}, ${at})
+    ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at,
+      last_network_success_at = excluded.last_network_success_at`;
+  // What an admission made of its own endpoints goes: the suite speaks for all of the source.
+  await sql`DELETE FROM conditions.source_endpoint
+             WHERE source_id = ${source} AND role NOT IN ('live', 'prices', 'register')`;
+  const { cadenceSec, slowestSec = cadenceSec, windowSec } = given;
+  for (const [role, part, leastSec, intervalSec] of [
+    ["live", "readings", 1800, cadenceSec],
+    ["prices", "offers", 3600, slowestSec],
+    ["register", "records", 3600, slowestSec],
+  ] as const) {
+    const until = sql(`${part}_until`);
+    const when = given[part] === undefined ? at : given[part];
+    const [held] = await sql<{ stands: number; fresh: number | null; cadence: number }[]>`
+      SELECT extract(epoch FROM ${until} - accepted_at)::float8 AS stands,
+             extract(epoch FROM fresh_until - accepted_at)::float8 AS fresh, cadence_sec AS cadence
+        FROM conditions.source_endpoint
+       WHERE source_id = ${source} AND role = ${role} AND accepted_at IS NOT NULL`;
+    const stands =
+      intervalSec === undefined ? (held?.stands ?? leastSec) : Math.max(leastSec, 2 * intervalSec);
+    const after = (sec: number) =>
+      when === null
+        ? sql`'epoch'::timestamptz`
+        : sql`${when}::timestamptz + make_interval(secs => ${sec})`;
+    const fresh = part === "readings" ? after(windowSec ?? held?.fresh ?? 900) : sql`NULL`;
+    await sql`
+      INSERT INTO conditions.source_endpoint AS e
+        (source_id, role, request, confirms, ${until}, fresh_until, accepted_at, accepted_attempt, cadence_sec)
+      VALUES (${source}, ${role}, 'test', ${part === "readings"}, ${after(stands)}, ${fresh}, ${when},
+              ${when === null ? null : 0}, ${cadenceSec ?? held?.cadence ?? 300})
+      ON CONFLICT (source_id, role) DO UPDATE SET ${until} = excluded.${until},
+        fresh_until = excluded.fresh_until, accepted_at = excluded.accepted_at,
+        accepted_attempt = excluded.accepted_attempt, cadence_sec = excluded.cadence_sec`;
+  }
+}

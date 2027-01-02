@@ -20,7 +20,7 @@ import {
   publishSources,
   tombstoneRecords,
 } from "@openconditions/storage";
-import { trustedClock } from "@openconditions/test-database";
+import { acceptSource, trustedClock } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
 import { runAdminCommand } from "../ops/admin.js";
@@ -652,9 +652,11 @@ describe("without an answer to its checks", () => {
     // Polled once a day, so that only the silence between the two can hide it.
     await a.sql`UPDATE conditions.source SET cadence_sec = 86400 WHERE id = ${EVENTS}`;
     await a.sql`
-      UPDATE conditions.source_status
-         SET accepted_cadence_sec = 86400, accepted_slowest_cadence_sec = 86400
-       WHERE source = ${EVENTS}`;
+      UPDATE conditions.source_endpoint SET cadence_sec = 86400,
+             readings_until = CASE WHEN readings_until IS NOT NULL THEN accepted_at + interval '2 days' END,
+             offers_until = CASE WHEN offers_until IS NOT NULL THEN accepted_at + interval '2 days' END,
+             records_until = CASE WHEN records_until IS NOT NULL THEN accepted_at + interval '2 days' END
+       WHERE source_id = ${EVENTS}`;
     await b.settle(A, b.pull(A, wanted));
   });
 
@@ -1162,8 +1164,7 @@ it.each([
   // The source goes on being polled and never has anything new.
   const confirm = async () => {
     ahead += CHECK_SEC;
-    await a.sql`UPDATE conditions.source_status SET accepted_finished_at = ${clock.now()}
-      WHERE source = ${EVENTS}`;
+    await acceptSource(a.sql, EVENTS, clock.now());
   };
   const pull = b.pull(A, both);
   await b.settle(A, pull);

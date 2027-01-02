@@ -6,6 +6,7 @@ import {
   readGrid,
 } from "@openconditions/core";
 import { publishSources, writeSnapshotIn } from "@openconditions/storage";
+import { acceptSource } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
@@ -128,16 +129,13 @@ async function accepted(
     );
     await publication.tx`
       INSERT INTO conditions.source_status
-        (source, last_success_at, last_publication_at, accepted_finished_at, accepted_cadence_sec,
-         accepted_slowest_cadence_sec, accepted_freshness_window_sec, updated_at)
-      SELECT ${PARKING}, t.at, t.at, t.at, c.sec, c.sec, 600, t.at
-        FROM (SELECT ${clock.now}::timestamptz AS at) t, (SELECT ${opts.cadenceSec ?? 120}::int AS sec) c
-      ON CONFLICT (source) DO UPDATE
-        SET last_success_at = excluded.last_success_at,
-            last_publication_at = excluded.last_publication_at,
-            accepted_finished_at = excluded.accepted_finished_at,
-            accepted_cadence_sec = excluded.accepted_cadence_sec,
-            accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec`;
+        (source, last_success_at, last_publication_at, updated_at)
+      VALUES (${PARKING}, ${clock.now}, ${clock.now}, ${clock.now})
+      ON CONFLICT (source) DO UPDATE SET last_publication_at = excluded.last_publication_at`;
+    await acceptSource(publication.tx, PARKING, clock.now, {
+      cadenceSec: opts.cadenceSec ?? 120,
+      windowSec: 600,
+    });
     return rejected.length;
   }) as Promise<number>;
 }
@@ -395,9 +393,9 @@ describe("the end a poll gives what it carries", () => {
     );
     // The status poll ran under a longer base interval. Neither instance
     // may use it for the old catalogue, whose original cap is one hour.
-    await a.sql`UPDATE conditions.source_status
-      SET accepted_records_at = ${whole}, accepted_records_cadence_sec = accepted_slowest_cadence_sec,
-          accepted_slowest_cadence_sec = 7200 WHERE source = ${FLOW}`;
+    await a.sql`UPDATE conditions.source_endpoint SET accepted_at = ${whole},
+      records_until = records_until - (accepted_at - ${whole}::timestamptz)
+      WHERE source_id = ${FLOW} AND role = 'register'`;
     await exchange.round();
     const sites = async (instance: Instance, at: string) =>
       (
@@ -439,10 +437,9 @@ it("shows the same situations at every instant up to the publisher's next word",
       { registry, instanceId: A, now: at, complete: true },
     );
     await publication.tx`
-      INSERT INTO conditions.source_status (source, last_success_at, last_publication_at,
-        accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec,
-        accepted_freshness_window_sec, updated_at)
-      VALUES (${EVENTS}, ${at}, ${at}, ${at}, 120, 120, 600, ${at})`;
+      INSERT INTO conditions.source_status (source, last_success_at, last_publication_at, updated_at)
+      VALUES (${EVENTS}, ${at}, ${at}, ${at})`;
+    await acceptSource(publication.tx, EVENTS, at, { cadenceSec: 120, windowSec: 600 });
   });
   await exchange.ask([{ source: EVENTS, coverage: { situation: "current" } }]);
   await exchange.round();

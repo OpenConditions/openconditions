@@ -35,8 +35,6 @@ const DAILY_ROLLUP_CRON = "45 6 * * *";
 const EVENT_PRUNE_CRON = "25 4 * * *";
 /** Raw payloads are evicted by their tiers and the cap every 15 minutes. */
 const RAW_EVICTION_CRON = "*/15 * * * *";
-/** A feed record outlives its source's last success by this much where no poll said how long its polls carry it. */
-export const ORPHAN_MAX_AGE_SEC = 3600;
 
 export interface RecordJobsOptions {
   registry: Registry;
@@ -282,7 +280,6 @@ export function startRecordJobs(
       registry: opts.registry,
       instanceId: opts.instanceId,
       now: now().toISOString(),
-      maxAgeSec: ORPHAN_MAX_AGE_SEC,
       historyDays,
     });
     if (Object.values(counts).some((n) => n > 0)) {

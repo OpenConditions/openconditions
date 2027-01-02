@@ -163,7 +163,6 @@ it("tracks anonymous Digitraffic positions through repeated polls, movement, an 
     registry,
     instanceId: "test.local",
     now: "2026-10-14T23:40:00.000Z",
-    maxAgeSec: 3600,
     historyDays: 90,
   });
   expect(swept.transient).toBe(9);

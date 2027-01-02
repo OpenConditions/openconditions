@@ -121,7 +121,7 @@ export async function age(sql: postgres.Sql, source: string, minutes: number): P
       SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${source} ORDER BY role FOR UPDATE`;
     await tx`
       UPDATE conditions.source_endpoint SET accepted_at = accepted_at - ${past},
-        ${ago("readings_until")}, ${ago("offers_until")}, ${ago("records_until")}
+        ${ago("readings_until")}, ${ago("offers_until")}, ${ago("records_until")}, ${ago("fresh_until")}
        WHERE source_id = ${source}`;
   });
 }
@@ -155,7 +155,6 @@ export const sweepNow = (sql: postgres.Sql) =>
   sweepRecords(sql, {
     ...model,
     now: new Date().toISOString(),
-    maxAgeSec: 3600,
     historyDays: 7,
   });
 

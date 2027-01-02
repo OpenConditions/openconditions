@@ -1,5 +1,10 @@
 import { FUSED_PUBLIC_SOURCE_ID, FUSED_SOURCE_ID, isFusedSourceId } from "@openconditions/model";
-import { createTestDatabase, storedPolicy, type TestDatabase } from "@openconditions/test-database";
+import {
+  acceptSource,
+  createTestDatabase,
+  storedPolicy,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type LatestReading, latestOfFeatures, offersOfFeatures } from "../feature-expand.js";
@@ -475,11 +480,7 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
            cadence_sec, freshness_window_sec)
         VALUES (${id}, 'fuel', 'test', 'fuel', 'bulk', 'authoritative', ${id}, 'CC-BY-4.0', ${id},
                 300, 900)`;
-      await sql`
-        INSERT INTO conditions.source_status
-          (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-           accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-        VALUES (${id}, ${lastSuccess}, ${lastSuccess}, 300, 300, 900)`;
+      await acceptSource(sql, id, lastSuccess, { cadenceSec: 300 });
     }
     await sql`
       INSERT INTO conditions.feature_canonical
@@ -552,8 +553,8 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
 
   test("a poll that ran long is dated by when it finished, not when it began", async () => {
     // The status poll began 40 minutes back and committed a minute ago.
-    await sql`UPDATE conditions.source_status
-      SET last_success_at = ${ago(2400)}, accepted_finished_at = ${ago(60)}
+    await acceptSource(sql, POLLED, ago(60));
+    await sql`UPDATE conditions.source_status SET last_success_at = ${ago(2400)}
       WHERE source = ${POLLED}`;
     try {
       const latest = await latestOfFeatures(runner, {
@@ -567,9 +568,7 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
         new Date(AT.getTime() - 60_000 + 1800_000).toISOString(),
       );
     } finally {
-      await sql`UPDATE conditions.source_status
-        SET last_success_at = ${ago(120)}, accepted_finished_at = ${ago(120)}
-        WHERE source = ${POLLED}`;
+      await acceptSource(sql, POLLED, ago(120));
     }
   });
 
@@ -586,9 +585,7 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
           })
         ).get(SITE),
       )["e5"]?.validUntil;
-    const accepted = (cadence: number) => sql`
-      UPDATE conditions.source_status SET accepted_cadence_sec = ${cadence},
-             accepted_slowest_cadence_sec = ${cadence} WHERE source = ${POLLED}`;
+    const accepted = (cadenceSec: number) => acceptSource(sql, POLLED, ago(120), { cadenceSec });
     const heldFor = (sec: number) => new Date(AT.getTime() - 120_000 + sec * 1000).toISOString();
     try {
       // The catalogue now says half an hour; the poll was accepted at ten minutes, then at fifteen.

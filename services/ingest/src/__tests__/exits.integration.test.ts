@@ -28,6 +28,7 @@ import {
   syncSources,
 } from "@openconditions/storage";
 import {
+  acceptSource,
   createTestDatabase,
   type StoredPermissions,
   setPermissions,
@@ -616,12 +617,12 @@ beforeAll(async () => {
   await seedRoads();
   await writeSituations(sql, EVENTS, [closure("s1", EVENTS)]);
   await sql`INSERT INTO conditions.source_status
-      (source,last_success_at,last_network_success_at,freshness_deadline,updated_at,
-       accepted_finished_at,accepted_cadence_sec,accepted_slowest_cadence_sec,accepted_freshness_window_sec)
-    SELECT id, ${live}, ${live}, now() + interval '1 day', ${live}, ${live}, 60, 60, 86400
+      (source,last_success_at,last_network_success_at,freshness_deadline,updated_at)
+    SELECT id, ${live}, ${live}, now() + interval '1 day', ${live}
       FROM conditions.source WHERE id IN (${EVENTS}, ${FLOW}, ${TIMES}, ${OFFERS})
-    ON CONFLICT (source) DO UPDATE SET accepted_finished_at = excluded.accepted_finished_at,
-      accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
+    ON CONFLICT (source) DO NOTHING`;
+  for (const source of [EVENTS, FLOW, TIMES, OFFERS])
+    await acceptSource(sql, source, live, { cadenceSec: 60, windowSec: 86_400 });
   await bindSituation(sql, RECORD, {
     status: "exact",
     confidence: 0.9,

@@ -24,6 +24,7 @@ import {
   writeSnapshotIn,
 } from "@openconditions/storage";
 import {
+  acceptSource,
   createTestDatabase,
   ensurePostgis,
   TEST_SECRETS_KEY,
@@ -262,17 +263,13 @@ export async function poll(
     if (summary.rejected.length > 0) throw new Error(JSON.stringify(summary.rejected));
     await publication.tx`
       INSERT INTO conditions.source_status
-        (source, last_success_at, last_publication_at, accepted_finished_at, accepted_cadence_sec,
-         accepted_slowest_cadence_sec, accepted_freshness_window_sec, updated_at)
-      SELECT s.id, t.at, t.at, t.at, s.cadence_sec, s.cadence_sec, s.freshness_window_sec, t.at
-        FROM conditions.source s, (SELECT ${at}::timestamptz AS at) t WHERE s.id = ${sourceId}
-      ON CONFLICT (source) DO UPDATE
-        SET last_success_at = excluded.last_success_at,
-            last_publication_at = excluded.last_publication_at,
-            accepted_finished_at = excluded.accepted_finished_at,
-            accepted_cadence_sec = excluded.accepted_cadence_sec,
-            accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec,
-            accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
+        (source, last_success_at, last_publication_at, updated_at)
+      VALUES (${sourceId}, ${at}, ${at}, ${at})
+      ON CONFLICT (source) DO UPDATE SET last_publication_at = excluded.last_publication_at`;
+    const [timing] = await publication.tx<{ cadenceSec: number; windowSec: number }[]>`
+      SELECT cadence_sec AS "cadenceSec", freshness_window_sec AS "windowSec"
+        FROM conditions.source WHERE id = ${sourceId}`;
+    await acceptSource(publication.tx, sourceId, at, timing);
     await publication.tx`SELECT conditions.settle_authority(${sourceId}, ${at})`;
   });
 }

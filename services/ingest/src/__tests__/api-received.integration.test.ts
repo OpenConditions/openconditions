@@ -20,6 +20,7 @@ import {
   writeSnapshotIn,
 } from "@openconditions/storage";
 import {
+  acceptSource,
   createTestDatabase,
   setPermissions,
   TEST_SECRETS_KEY,
@@ -139,11 +140,14 @@ async function poll(db: TestDatabase, instanceId: string, id: string, drafts: Sn
     expect(summary.rejected).toEqual([]);
     await publication.tx`
       INSERT INTO conditions.source_status
-        (source, last_success_at, last_publication_at, accepted_finished_at, accepted_cadence_sec,
-         accepted_slowest_cadence_sec, accepted_freshness_window_sec, updated_at)
-      SELECT s.id, t.at, t.at, t.at, s.cadence_sec, s.cadence_sec, s.freshness_window_sec, t.at
-        FROM conditions.source s, (SELECT ${FETCHED_AT}::timestamptz AS at) t
-       WHERE s.id = ${id} ON CONFLICT DO NOTHING`;
+        (source, last_success_at, last_publication_at, updated_at)
+      VALUES (${id}, ${FETCHED_AT}, ${FETCHED_AT}, ${FETCHED_AT}) ON CONFLICT DO NOTHING`;
+    const [known] = await publication.tx`
+      SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${id}`;
+    const [timing] = await publication.tx<{ cadenceSec: number; windowSec: number }[]>`
+      SELECT cadence_sec AS "cadenceSec", freshness_window_sec AS "windowSec"
+        FROM conditions.source WHERE id = ${id}`;
+    if (!known) await acceptSource(publication.tx, id, FETCHED_AT, timing);
   });
 }
 
@@ -466,7 +470,7 @@ it("shows this instance's own again once the operator said so and it was collect
   // What the peer sent stays until the source has been collected here again.
   expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("n1"), events("n2")]);
   now = "2026-09-06T10:02:00.000Z";
-  await ours.sql`UPDATE conditions.source_status SET accepted_finished_at = ${now} WHERE source = ${EVENTS}`;
+  await acceptSource(ours.sql, EVENTS, now);
   const before = await duringList(`/situations?source=${EVENTS}`, async () => {
     await ours.sql`SELECT conditions.settle_authority(${EVENTS}, ${now})`;
   });
@@ -498,7 +502,7 @@ it("keeps a stream refresh on one origin even when the new origin shares an id",
   await poll(ours, INSTANCE, EVENTS, {
     situations: [situationDraft("mine", {}, EVENTS), situationDraft("n1", {}, EVENTS)],
   });
-  await ours.sql`UPDATE conditions.source_status SET accepted_finished_at = ${now} WHERE source = ${EVENTS}`;
+  await acceptSource(ours.sql, EVENTS, now);
   // Capture the route's actual poll. Keep networking out of the barrier.
   let read: StreamRequest["read"] | undefined;
   const open = vi.spyOn(RecordStreams.prototype, "open").mockImplementation((request) => {

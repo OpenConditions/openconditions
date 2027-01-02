@@ -73,7 +73,6 @@ it("retires every journal position even when ordinary cleanup already removed th
     now: clock.advance(8 * 86400),
     registry,
     instanceId: A,
-    maxAgeSec: 86400,
     historyDays: 7,
   });
   expect(await a.sql`SELECT 1 FROM conditions.situation WHERE id=${id}`).toEqual([]);

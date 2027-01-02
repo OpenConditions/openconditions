@@ -1,4 +1,5 @@
 import { productionRegistry } from "@openconditions/model-registry";
+import { acceptSource } from "@openconditions/test-database";
 import postgres from "postgres";
 import { beforeEach, expect, it } from "vitest";
 import { sweepRecords } from "../sweep.js";
@@ -25,21 +26,17 @@ beforeEach(async () => {
     conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 
-const sweep = (client = sql) =>
-  sweepRecords(client, { ...write, now: LATER, maxAgeSec: 3600, historyDays: 90 });
+const sweep = (client = sql) => sweepRecords(client, { ...write, now: LATER, historyDays: 90 });
 
 /** The polls of a source carry what is stored of it for an hour from this instant. */
-const accepted = (source: string, at: string) => sql`
-  INSERT INTO conditions.source_status
-    (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-     accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-  VALUES (${source}, ${at}, ${at}, 60, 60, 900)`;
+const accepted = (source: string, at: string) => acceptSource(sql, source, at, { cadenceSec: 60 });
 
 const marks = async (source: string) =>
   (
-    await sql`SELECT records_swept_at AS records, offers_swept_at AS offers
-                FROM conditions.source_status WHERE source = ${source}`
-  )[0];
+    await sql<{ part: string }[]>`
+      SELECT DISTINCT unnest(ended) AS part FROM conditions.source_endpoint
+       WHERE source_id = ${source} ORDER BY part`
+  ).map(({ part }) => part);
 
 const ends = async () =>
   (
@@ -56,8 +53,8 @@ it("marks the part of a source whose records no poll carries any more", async ()
   await writeSnapshot(sql, EVENTS, { situations: [situationDraft("old")] }, write);
   await writeSnapshot(sql, PRICES, { offers: [offerDraft("old")] }, write);
   expect(await sweep()).toMatchObject({ orphaned: 2 });
-  expect(await marks(EVENTS)).toEqual({ records: new Date(LATER), offers: null });
-  expect(await marks(PRICES)).toEqual({ records: null, offers: new Date(LATER) });
+  expect(await marks(EVENTS)).toEqual(["records"]);
+  expect(await marks(PRICES)).toEqual(["offers"]);
 });
 
 it("says nothing of a source whose records ended by their own deadline", async () => {
@@ -65,7 +62,7 @@ it("says nothing of a source whose records ended by their own deadline", async (
   const situations = [situationDraft("own", expiring("2026-10-01T11:00:00Z"))];
   await writeSnapshot(sql, EVENTS, { situations }, write);
   expect(await sweep()).toMatchObject({ expired: 1, orphaned: 0 });
-  expect(await marks(EVENTS)).toEqual({ records: null, offers: null });
+  expect(await marks(EVENTS)).toEqual([]);
 });
 
 it("waits for a poll that is renewing the records, and then leaves them", async () => {
@@ -76,15 +73,15 @@ it("waits for a poll that is renewing the records, and then leaves them", async 
   try {
     // An unchanged answer commits its status alone, without the source's lock.
     await poll`BEGIN`;
-    await poll`UPDATE conditions.source_status SET accepted_finished_at = ${LATER}
-                WHERE source = ${EVENTS}`;
+    await poll`UPDATE conditions.source_endpoint SET records_until = ${LATER}
+                WHERE source_id = ${EVENTS} AND role = 'register'`;
     const swept = sweep(maintenance);
     await expect
       .poll(
         async () =>
           (
             await sql`SELECT 1 FROM pg_stat_activity
-                       WHERE wait_event_type = 'Lock' AND query LIKE '%source_status%FOR NO KEY UPDATE%'
+                       WHERE wait_event_type = 'Lock' AND query LIKE '%source_endpoint%FOR NO KEY UPDATE%'
                          AND datname = current_database()`
           ).length,
         { timeout: 10_000 },
@@ -97,7 +94,7 @@ it("waits for a poll that is renewing the records, and then leaves them", async 
     await maintenance.end();
   }
   expect(await ends()).toEqual([["live", null]]);
-  expect(await marks(EVENTS)).toEqual({ records: null, offers: null });
+  expect(await marks(EVENTS)).toEqual([]);
 });
 
 it("brings back what is read again, but for a record whose own deadline passed", async () => {

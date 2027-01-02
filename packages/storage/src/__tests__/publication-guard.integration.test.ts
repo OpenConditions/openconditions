@@ -63,7 +63,7 @@ const situations = (drafts: Rec[], c = ctx(T1)) => snapshot(EVENTS, { situations
 const readings = (observations: Rec[], c = ctx(T1, { complete: false })) =>
   snapshot(FLOW, { observations }, c);
 const sweep = (now = LATER, historyDays = 90) =>
-  sweepRecords(sql, { registry, instanceId: "test.local", now, maxAgeSec: 3600, historyDays });
+  sweepRecords(sql, { registry, instanceId: "test.local", now, historyDays });
 
 /** A crowd reading of a site's component, as a landed report leaves it. */
 async function crowdReading(key: string, at = "2026-10-01T10:00:00.000Z") {

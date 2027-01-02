@@ -166,9 +166,9 @@ it("publishes all independent current captured variants as partial scope with lo
     expect(status[0]!.last_outcome).toBe("partial");
     expect(await archiveReadiness(sql)).toBe("ready");
     const acceptedWindow = () =>
-      sql`SELECT accepted_attempt_id FROM conditions.source_status WHERE source=${feed.id}`;
+      sql`SELECT accepted_attempt FROM conditions.source_endpoint WHERE source_id=${feed.id}`;
     const firstWindow = await acceptedWindow();
-    expect(firstWindow[0]?.accepted_attempt_id).toBeTruthy();
+    expect(firstWindow[0]?.accepted_attempt).toBeTruthy();
     for (const m of messages) {
       const a = readCapXml(m.body, true);
       const r = rows.find((r) => r.id.endsWith(m.capture.sha256));
@@ -382,9 +382,9 @@ for (const order of [
       const beforeCancel = await qualification();
       expect(beforeCancel).toHaveLength(1);
       const accepted = () =>
-        db.sql`SELECT accepted_attempt_id FROM conditions.source_status WHERE source=${feed.id}`;
+        db.sql`SELECT accepted_attempt FROM conditions.source_endpoint WHERE source_id=${feed.id}`;
       const previous = await accepted();
-      expect(previous[0]?.accepted_attempt_id).toBeTruthy();
+      expect(previous[0]?.accepted_attempt).toBeTruthy();
       expect((await tick()).error).toBeUndefined();
       expect(await accepted()).toEqual(previous);
       expect(await qualification()).toEqual(beforeCancel);

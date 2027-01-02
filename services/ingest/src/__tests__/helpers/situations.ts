@@ -157,7 +157,6 @@ export function sweepSituations(sql: postgres.Sql) {
     registry,
     instanceId: "test.local",
     now: new Date().toISOString(),
-    maxAgeSec: 3600,
     historyDays: 7,
   });
 }

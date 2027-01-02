@@ -1,5 +1,6 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import type { TestDatabase } from "@openconditions/test-database";
+import { acceptSource } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rekeyCrowdSeries } from "../canonical-view.js";
@@ -376,7 +377,6 @@ describe("a row's position", () => {
       registry,
       instanceId: "test.local",
       now: "2026-10-20T00:00:00.000Z",
-      maxAgeSec: 3600,
       historyDays: 7,
     });
     expect(await sql`SELECT 1 FROM conditions.situation`).toEqual([]);
@@ -418,13 +418,11 @@ describe("a cleanup of many sources", () => {
         instanceId: "test.local",
         now: "2026-10-20T00:00:00.000Z",
         // Only the purge has anything to do: both sources count as polled.
-        maxAgeSec: 90 * 86_400,
         historyDays: 7,
       });
     try {
       for (const src of [EVENTS, "de-events"]) {
-        await sql`INSERT INTO conditions.source_status (source, last_success_at)
-          VALUES (${src}, ${T2})`;
+        await acceptSource(sql, src, T2, { slowestSec: 90 * 86_400 });
       }
       await holder`SELECT pg_advisory_lock(hashtext('de-events'))`;
       expect(await sweep()).toMatchObject({ purged: 1, busy: 1 });

@@ -133,7 +133,12 @@ const stored = async (feed: CatalogFeed) =>
        ORDER BY id`
   ).map((r) => r.id.slice(r.id.lastIndexOf(":") + 1));
 const statusOf = async (feed: Pick<CatalogFeed, "id">) =>
-  (await sql`SELECT * FROM conditions.source_status WHERE source = ${feed.id}`)[0];
+  (
+    await sql`
+      SELECT s.*, (SELECT max(accepted_attempt) FROM conditions.source_endpoint
+                    WHERE source_id = s.source) AS accepted_attempt
+        FROM conditions.source_status s WHERE source = ${feed.id}`
+  )[0];
 const outcomes = async (source: string) =>
   (
     await sql<{ outcome: string }[]>`
@@ -343,7 +348,7 @@ describe("a poll whose authority ends while it runs", () => {
       const after = await statusOf(feed);
       if (renewed) {
         expect(result.outcome).toBe("validated_unchanged");
-        expect(after!["accepted_attempt_id"]).not.toBe(before!["accepted_attempt_id"]);
+        expect(after!["accepted_attempt"]).not.toBe(before!["accepted_attempt"]);
       } else {
         expect(result).toMatchObject({ superseded: true });
         expect(after).toEqual(before);

@@ -703,7 +703,6 @@ describe("on-demand read-through", () => {
         registry,
         instanceId: "test.local",
         now: at.toISOString(),
-        maxAgeSec: 86_400,
         historyDays: 30,
       });
     await sweep(new Date(START.getTime() + 899_000));

@@ -124,7 +124,7 @@ async function main(): Promise<void> {
       }[]
     >`
       SELECT a.source, a.outcome, a.attempted_at,
-             COALESCE(s.accepted_freshness_window_sec, a.freshness_window_sec, 0) AS freshness_window_sec
+             COALESCE(a.freshness_window_sec, 0) AS freshness_window_sec
       FROM conditions.source_poll_attempt a
       JOIN conditions.source_status s ON s.source = a.source
       WHERE a.attempted_at >= now() - interval '7 days' AND a.purpose = 'poll'

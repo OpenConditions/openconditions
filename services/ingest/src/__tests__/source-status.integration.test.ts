@@ -537,11 +537,12 @@ it("is fresh by its last success while no poll of it was ever accepted", async (
       networkValidated: true,
     });
     const [row] = await sql`
-      SELECT freshness_deadline, accepted_finished_at FROM conditions.source_status
+      SELECT freshness_deadline, polled_at
+        FROM conditions.source_status JOIN conditions.source_evidence USING (source)
        WHERE source = ${source}`;
     expect(row).toEqual({
       freshness_deadline: new Date(Date.parse(`2026-09-11T10:${minute}:00.000Z`) + 900_000),
-      accepted_finished_at: null,
+      polled_at: null,
     });
   }
 });

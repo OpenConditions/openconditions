@@ -238,10 +238,11 @@ describe("ndw record lifecycle against a real database", () => {
     expect(await ids()).toEqual(
       [ROADWORKS_ID, LORRY_POSITIVE_ID, LORRY_NEGATIVE_ID, OBSTRUCTION_ID].sort(),
     );
-    const status = await sql<{ accepted_freshness_window_sec: number | null }[]>`
-      SELECT accepted_freshness_window_sec FROM conditions.source_status WHERE source = ${SOURCE}`;
+    const [window] = await sql<{ sec: number }[]>`
+      SELECT round(extract(epoch FROM fresh_until - accepted_at))::int AS sec
+        FROM conditions.source_endpoint WHERE source_id = ${SOURCE}`;
     // NDW's own 300 seconds, never Finland's inherited 600.
-    expect(status[0]!.accepted_freshness_window_sec).toBe(300);
+    expect(window!.sec).toBe(300);
   }, 180_000);
 
   it("publishes the capture parsed in the child process as it does parsed inline", async () => {
@@ -349,7 +350,6 @@ describe("ndw record lifecycle against a real database", () => {
       sweepRecords(sql, {
         ...MODEL,
         now: new Date(status!.polled_at.getTime() + seconds * 1000).toISOString(),
-        maxAgeSec: 86_400,
         historyDays: 7,
       });
     await sweepAfter(301);

@@ -375,8 +375,9 @@ describe("what one poll makes of a source's parts", () => {
   const accepted = async () =>
     (
       await db.sql`
-        SELECT accepted_attempt_id, accepted_finished_at, last_success_at, freshness_deadline
-          FROM conditions.source_status WHERE source = ${SOURCE}`
+        SELECT e.accepted_attempt, e.accepted_at, s.last_success_at, s.freshness_deadline
+          FROM conditions.source_status s JOIN conditions.source_endpoint e ON e.source_id = s.source
+         WHERE s.source = ${SOURCE} AND e.role = 'status'`
     )[0];
 
   it("counts each endpoint by the interval that accepted it", async () => {

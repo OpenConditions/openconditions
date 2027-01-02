@@ -15,6 +15,7 @@ import {
   writeSnapshot,
 } from "@openconditions/storage";
 import {
+  acceptSource,
   createTestDatabase,
   TEST_SECRETS_KEY,
   type TestDatabase,
@@ -334,11 +335,7 @@ describe("a charge point two sources describe", () => {
       (s) => ((s as Rec)["subject"] as Rec)["componentKey"] === charging,
     )! as Rec;
     expect(await fused()).toEqual([feedStatus["id"]]);
-    await sql`
-      INSERT INTO conditions.source_status
-        (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-         accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', '2026-10-01T05:00:00Z', '2026-10-01T05:00:00Z', 300, 300, 900)`;
+    await acceptSource(sql, "de-bw-mobidata-charging", "2026-10-01T05:00:00Z");
     const { key, grant } = await reporter();
     const res = await post(
       await signReport(
@@ -618,16 +615,10 @@ describe("a charge point the operator reports out of order", () => {
   }, 60_000);
 
   it("does not resolve a driver against a feed that stopped polling hours ago", async () => {
-    const [status] = await sql<{ last_success_at: Date | null; accepted_finished_at: Date }[]>`
-      SELECT last_success_at, accepted_finished_at FROM conditions.source_status
+    const [status] = await sql<{ last_success_at: Date }[]>`
+      SELECT last_success_at FROM conditions.source_status
        WHERE source = 'de-bw-mobidata-charging'`;
-    await sql`
-      INSERT INTO conditions.source_status
-        (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-         accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', '2026-09-22T10:00:00Z', '2026-09-22T10:00:00Z', 300, 300, 900)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,
-        accepted_finished_at = EXCLUDED.accepted_finished_at`;
+    await acceptSource(sql, "de-bw-mobidata-charging", "2026-09-22T10:00:00Z");
     try {
       clock.now = "2026-09-22T12:51:00.000Z";
       const { key, grant } = await reporter();
@@ -648,9 +639,7 @@ describe("a charge point the operator reports out of order", () => {
         await sql`DELETE FROM conditions.source_status WHERE source = 'de-bw-mobidata-charging'`;
         await sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'de-bw-mobidata-charging'`;
       } else {
-        await sql`UPDATE conditions.source_status SET last_success_at = ${status.last_success_at},
-            accepted_finished_at = ${status.accepted_finished_at}
-          WHERE source = 'de-bw-mobidata-charging'`;
+        await acceptSource(sql, "de-bw-mobidata-charging", status.last_success_at);
       }
     }
   }, 60_000);
@@ -1043,14 +1032,10 @@ describe("a crowd reading never takes a restricted source's location", () => {
 
 describe("a deleted reporter's key", () => {
   /** The feeds count as polling, so the sweep ends none of their records. */
-  const feedsPolled = () => sql`
-    INSERT INTO conditions.source_status
-      (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-       accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-    VALUES ('de-bw-mobidata-charging', ${clock.now}, ${clock.now}, 300, 300, 900),
-           ('es-minetur-fuel', ${clock.now}, ${clock.now}, 300, 300, 900)
-    ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,
-      accepted_finished_at = EXCLUDED.accepted_finished_at`;
+  const feedsPolled = async () => {
+    for (const feed of ["de-bw-mobidata-charging", "es-minetur-fuel"])
+      await acceptSource(sql, feed, clock.now);
+  };
 
   const liveSubject = { featureId: live.feature["id"] as string, componentKey: "262397002" };
   const registerSubject = {
@@ -1186,7 +1171,6 @@ describe("a deleted reporter's key", () => {
         registry,
         instanceId: INSTANCE,
         now: clock.now,
-        maxAgeSec: 3600,
         historyDays: 7,
       });
       expect(counts).toMatchObject({ reporters: 1, busy: 0 });
@@ -1220,7 +1204,6 @@ describe("a deleted reporter's key", () => {
         registry,
         instanceId: INSTANCE,
         now: clock.now,
-        maxAgeSec: 3600,
         historyDays: 7,
       });
       expect(counts.busy).toBe(0);

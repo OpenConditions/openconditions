@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { coreLog, SecretsKey } from "@openconditions/core/server";
 import { syncSources } from "@openconditions/storage";
 import {
+  acceptSource,
   createTestDatabase,
   TEST_SECRETS_KEY,
   type TestDatabase,
@@ -88,11 +89,10 @@ async function work() {
   await writeSituations(sql, EVENTS, [], ago(19 * DAY));
   await writeSituations(sql, EVENTS, [situationDraft("new", {}, EVENTS)], ago(18 * DAY));
   await sql`
-    INSERT INTO conditions.source_status (source, last_success_at, last_attempt_at,
-      accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec,
-      accepted_freshness_window_sec, updated_at)
-    VALUES (${EVENTS}, ${ago(17 * DAY)}, ${ago(17 * DAY)}, ${ago(17 * DAY)}, 60, 60, 600, now())
+    INSERT INTO conditions.source_status (source, last_success_at, last_attempt_at, updated_at)
+    VALUES (${EVENTS}, ${ago(17 * DAY)}, ${ago(17 * DAY)}, now())
     ON CONFLICT (source) DO NOTHING`;
+  await acceptSource(sql, EVENTS, ago(17 * DAY), { cadenceSec: 60 });
   await sql`
     INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated)
     VALUES (${EVENTS}, ${ago(40 * DAY)}, 'failed', false), (${EVENTS}, now(), 'running', false)`;

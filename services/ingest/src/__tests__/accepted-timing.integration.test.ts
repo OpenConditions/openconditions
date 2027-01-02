@@ -55,20 +55,22 @@ const failure = (over: ReturnType<typeof timing>, attemptAt = new Date().toISOSt
     over,
   );
 
+/** The last acceptance of the source, and for how many seconds its records stand and count as fresh. */
 async function accepted() {
   const [row] = await sql<
     {
       attempt: string;
       finished: Date;
       cadence: number;
-      slowest: number;
+      stands: number;
       fresh: number;
       since: Date | null;
     }[]
-  >`SELECT accepted_attempt_id AS attempt, accepted_finished_at AS finished,
-           accepted_cadence_sec AS cadence, accepted_slowest_cadence_sec AS slowest,
-           accepted_freshness_window_sec AS fresh, fresh_since AS since
-      FROM conditions.source_status WHERE source = ${SOURCE}`;
+  >`SELECT e.accepted_attempt AS attempt, e.accepted_at AS finished, e.cadence_sec AS cadence,
+           extract(epoch FROM e.records_until - e.accepted_at)::int AS stands,
+           extract(epoch FROM e.fresh_until - e.accepted_at)::int AS fresh, s.fresh_since AS since
+      FROM conditions.source_endpoint e JOIN conditions.source_status s ON s.source = e.source_id
+     WHERE e.source_id = ${SOURCE}`;
   return row!;
 }
 /** Moves the last success into the past, as time passing does. */
@@ -76,7 +78,7 @@ const age = async (seconds: number) => {
   await sql`
     UPDATE conditions.source_endpoint SET accepted_at = accepted_at - t.past,
            readings_until = readings_until - t.past, offers_until = offers_until - t.past,
-           records_until = records_until - t.past
+           records_until = records_until - t.past, fresh_until = fresh_until - t.past
       FROM (SELECT accepted_finished_at - clock_timestamp() + make_interval(secs => ${seconds}) AS past
               FROM conditions.source_status WHERE source = ${SOURCE}) t
      WHERE source_id = ${SOURCE}`;
@@ -180,7 +182,7 @@ describe("what a source's last accepted success promised", () => {
     expect(await accepted()).toMatchObject({
       attempt: String(second),
       cadence: 1800,
-      slowest: 1800,
+      stands: 3600,
       fresh: 3600,
     });
     // One that began before it and ends after it moves nothing.
@@ -377,7 +379,6 @@ describe("a feed of several intervals", () => {
           registry,
           instanceId: "test.local",
           now: new Date().toISOString(),
-          maxAgeSec: 3600,
           historyDays: 90,
         })
       ).orphaned;

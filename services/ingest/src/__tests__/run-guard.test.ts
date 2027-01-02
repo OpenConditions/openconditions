@@ -27,7 +27,10 @@ vi.mock("../pipeline/source-status.js", async (original) => ({
  * the publication. Every statement answers with one row.
  */
 const noSwapSql = Object.assign(
-  ((..._args: unknown[]) => Promise.resolve([{ id: "1" }])) as unknown as Record<string, unknown>,
+  ((..._args: unknown[]) => Promise.resolve([{ id: "1", ended: [] }])) as unknown as Record<
+    string,
+    unknown
+  >,
   {
     unsafe: () => "",
     begin: vi.fn(async () => {

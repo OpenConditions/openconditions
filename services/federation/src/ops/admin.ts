@@ -223,11 +223,9 @@ async function localWaits(sql: postgres.Sql, sources?: string[]): Promise<string
       FROM conditions.source_authority a
       JOIN conditions.source_approval f ON f.source_id = a.source_id AND f.review IS NOT NULL
       JOIN conditions.source s ON s.id = a.source_id AND s.access_mode = 'bulk'
-      LEFT JOIN conditions.source_status p ON p.source = a.source_id
      WHERE a.origin IS NULL AND a.shown_generation < a.generation
        AND (${sources ?? null}::text[] IS NULL OR a.source_id = ANY(${sources ?? null}::text[]))
-       AND (p.accepted_finished_at IS NULL
-         OR LEAST(p.accepted_finished_at,p.accepted_readings_at,p.accepted_offers_at,p.accepted_records_at) < a.chosen_at)
+       AND NOT conditions.accepted_since(a.source_id, a.chosen_at)
      ORDER BY a.logical_id, a.source_id`;
   return waits.map(({ logical_id, source_id, blocked }) => {
     const wait = `${logical_id} awaits a complete local poll of ${source_id}`;

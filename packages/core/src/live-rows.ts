@@ -12,7 +12,7 @@ export const selectionSettled = (t: string): string =>
   `NOT EXISTS (SELECT 1 FROM conditions.source selection
                 WHERE selection.id = ${t}.source_id AND selection.pending_removal IS NOT NULL)`;
 
-/** The instant of `conditions.source_evidence` that ends the rows of each class. */
+/** The end, by each endpoint of a source (`conditions.source_endpoint`), of the rows of each class. */
 const CARRIED_UNTIL = {
   situation: "records_until",
   feature: "records_until",
@@ -23,14 +23,14 @@ const CARRIED_UNTIL = {
 /**
  * Whether the polls of its source still carry the row aliased `t` at `at` (a
  * placeholder of a timestamptz): the limit a receiver of the source is told,
- * and the one the sweep ends records by. An on-demand answer goes by its own
+ * and the one the sweep ends records by (`conditions.source_evidence`). An on-demand answer goes by its own
  * deadline, and so does a crowd report, whose source nobody polls. Written as
- * one plain anti-join, which the planner can estimate: a page of one source
+ * one plain anti-join over the table, which the planner can estimate: a page of one source
  * stops early only if it expects to.
  */
 export const carriedClause = (cls: keyof typeof CARRIED_UNTIL, t: string, at: string): string =>
-  `NOT EXISTS (SELECT 1 FROM conditions.source_evidence carried
-     WHERE carried.source = ${t}.source_id AND ${t}.access_mode = 'bulk'
+  `NOT EXISTS (SELECT 1 FROM conditions.source_endpoint carried
+     WHERE carried.source_id = ${t}.source_id AND ${t}.access_mode = 'bulk'
        AND carried.${CARRIED_UNTIL[cls]} <= ${at}::timestamptz)`;
 
 /**
@@ -121,8 +121,9 @@ export function currentReadingClauses(t: string, at: string, scope: Scope): stri
     carriedClause("observation", t, at),
     `(${t}.fused_sources IS NULL OR EXISTS (
        SELECT 1 FROM unnest(${t}.fused_sources) contributor(id)
-         LEFT JOIN conditions.source_evidence carried ON carried.source = contributor.id
-        WHERE (carried.readings_until > ${at}::timestamptz) IS NOT FALSE))`,
+        WHERE NOT EXISTS (SELECT 1 FROM conditions.source_endpoint carried
+          WHERE carried.source_id = contributor.id
+            AND carried.readings_until <= ${at}::timestamptz)))`,
     `(${t}.evidence_state IS NULL OR ${t}.evidence_state NOT IN ('expired', 'negated'))`,
     ownOriginClause(t),
     `NOT EXISTS (SELECT 1 FROM unnest(${t}.fused_sources) contributor(id)

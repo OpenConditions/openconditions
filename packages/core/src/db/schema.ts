@@ -141,17 +141,13 @@ export const sourceStatus = conditionsSchema.table(
 );
 
 /**
- * How long what is stored of a polled source stands at most, by its last
- * accepted poll and the intervals that was admitted with: its readings for
- * half an hour or two intervals, its offers and everything else for an hour or
- * two, each by the slowest endpoint that states it. The one place it is worked out: the
- * readers and the sweep of this instance go by it, and peers are told it. Each
- * is dated by when every part of the source that states it last answered, so a
- * poll of the live states alone carries no catalogue. A crowd report has its
- * own deadline only. A register stands by its own acceptance, also while
- * nobody ever heard how things are: then the readings have lapsed already. Of a source
- * no poll of which was accepted for anything there is no row, and nothing of it
- * lapses for want of one.
+ * How long what is stored of a polled source stands at most: its readings, its offers and
+ * everything else, each until the first of the endpoints that vouch for it ends
+ * (`conditions.source_endpoint`). The readers and the sweep of this instance go by it, and
+ * peers are told it. `polled_at` is when an endpoint that says how things stand was last
+ * accepted, or any, while none of those ever was, and null before the first. The other two are of
+ * that poll. A crowd report has its own deadline only. A source whose polls were never
+ * admitted has no row, and nothing of it lapses for want of one.
  */
 export const sourceEvidence = conditionsSchema
   .view("source_evidence", {
@@ -164,23 +160,17 @@ export const sourceEvidence = conditionsSchema
     recordsUntil: timestamp("records_until", { withTimezone: true }),
   })
   .as(sql`
-    SELECT s.source,
-           COALESCE(s.accepted_finished_at,
-             GREATEST(s.accepted_records_at, s.accepted_offers_at)) AS polled_at,
+    SELECT e.source_id AS source,
+           COALESCE(max(e.accepted_at) FILTER (WHERE e.confirms), max(e.accepted_at)) AS polled_at,
            (SELECT a.attempted_at FROM conditions.source_poll_attempt a
-             WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,
-           s.accepted_cadence_sec AS cadence_sec,
-           COALESCE(s.accepted_readings_at, s.accepted_finished_at, 'epoch')
-             + make_interval(secs => GREATEST(1800,
-                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec, 0))) AS readings_until,
-           COALESCE(s.accepted_offers_at, s.accepted_finished_at, 'epoch')
-             + make_interval(secs => GREATEST(3600,
-                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS offers_until,
-           COALESCE(s.accepted_records_at, s.accepted_finished_at, 'epoch')
-             + make_interval(secs => GREATEST(3600,
-                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS records_until
-      FROM conditions.source_status s
-     WHERE num_nonnulls(s.accepted_finished_at, s.accepted_records_at, s.accepted_offers_at) > 0`);
+             WHERE a.source = e.source_id AND a.id =
+               (array_agg(e.accepted_attempt ORDER BY e.accepted_at DESC)
+                  FILTER (WHERE e.confirms AND e.accepted_at IS NOT NULL))[1]) AS poll_started_at,
+           (array_agg(e.cadence_sec ORDER BY e.accepted_at DESC)
+              FILTER (WHERE e.confirms AND e.accepted_at IS NOT NULL))[1] AS cadence_sec,
+           min(e.readings_until) AS readings_until, min(e.offers_until) AS offers_until,
+           min(e.records_until) AS records_until
+      FROM conditions.source_endpoint e GROUP BY e.source_id`);
 
 /**
  * A shrink of a source that its complete polls state and that has not yet

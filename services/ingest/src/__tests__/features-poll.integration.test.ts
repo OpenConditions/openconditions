@@ -24,7 +24,6 @@ import { NoRoom } from "../capacity/guard.js";
 import { atOneInterval, type FeedSettings, withSettings } from "../instance/configuration.js";
 import { createRoleState } from "../pipeline/run.js";
 import { rawTierFor } from "../raw/tiers.js";
-import { ORPHAN_MAX_AGE_SEC } from "../record-jobs.js";
 import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import { acceptedAt } from "./helpers/endpoint-account.js";
@@ -573,7 +572,6 @@ describe("features poll with a slow endpoint", () => {
         registry,
         instanceId: "test.local",
         now: at(offsetMs),
-        maxAgeSec: ORPHAN_MAX_AGE_SEC,
         historyDays: 90,
       });
     await h.tick(0);
@@ -709,7 +707,8 @@ describe("features poll with a slow endpoint", () => {
     expect(await h.prices()).toEqual(["1.700"]);
 
     const [base] = await sql<{ finished: Date }[]>`
-      SELECT accepted_finished_at AS finished FROM conditions.source_status WHERE source = ${h.feed.id}`;
+      SELECT accepted_at AS finished FROM conditions.source_endpoint
+       WHERE source_id = ${h.feed.id} AND role = 'sites'`;
     h.answer.sitesFails = true;
     h.answer.price = "1.800";
     h.requested.length = 0;
@@ -895,9 +894,11 @@ describe("what a poll goes on from, and what it confirms", () => {
     const status = async () =>
       (
         await sql`
-          SELECT last_success_at, freshness_deadline, accepted_finished_at, accepted_attempt_id,
-                 last_network_success_at, last_outcome, consecutive_failures, last_error
-            FROM conditions.source_status WHERE source = ${feed.id}`
+          SELECT s.last_success_at, s.freshness_deadline, e.accepted_at, e.accepted_attempt,
+                 s.last_network_success_at, s.last_outcome, s.consecutive_failures, s.last_error
+            FROM conditions.source_status s
+            JOIN conditions.source_endpoint e ON e.source_id = s.source AND e.confirms
+           WHERE s.source = ${feed.id}`
       )[0]!;
     const readings = async () =>
       (
@@ -918,8 +919,8 @@ describe("what a poll goes on from, and what it confirms", () => {
   const confirmation = (row: postgres.Row) => [
     row["last_success_at"],
     row["freshness_deadline"],
-    row["accepted_finished_at"],
-    row["accepted_attempt_id"],
+    row["accepted_at"],
+    row["accepted_attempt"],
   ];
 
   it("reads the register its validator speaks of, whatever came after it and failed", async () => {
@@ -1465,7 +1466,7 @@ describe("status-only polls", () => {
     const { id } = sitesAndStatusFeed("live-changes", LIVE_CHANGES_FORMAT);
     const acceptedAt = async () => {
       const [row] = await sql<{ at: Date }[]>`
-        SELECT accepted_finished_at AS at FROM conditions.source_status WHERE source = ${id}`;
+        SELECT polled_at AS at FROM conditions.source_evidence WHERE source = ${id}`;
       return row!.at.getTime();
     };
     const before = await acceptedAt();

@@ -5,7 +5,7 @@ import {
   landClaim,
   observationId,
 } from "@openconditions/model";
-import { createTestDatabase } from "@openconditions/test-database";
+import { acceptSource, createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { Sql } from "../bulk.js";
@@ -248,18 +248,12 @@ describe("a refresh that finds nothing new", () => {
 
 describe("a contributor's source going stale, or fresh again", () => {
   test("a later catalogue answer cannot carry the stale winning price", async () => {
-    await sql`UPDATE conditions.source_status
-      SET accepted_readings_at = '2026-09-22T11:40:00Z', accepted_readings_cadence_sec = 300,
-          accepted_readings_freshness_window_sec = 900, accepted_freshness_window_sec = 3600
-      WHERE source = ${RESTRICTED}`;
+    await acceptSource(sql, RESTRICTED, LATER, { readings: "2026-09-22T11:40:00Z" });
     try {
       expect(await flips(NOW)).toBe(1);
       expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
     } finally {
-      await sql`UPDATE conditions.source_status
-        SET accepted_readings_at = NULL, accepted_readings_cadence_sec = NULL,
-            accepted_readings_freshness_window_sec = NULL, accepted_freshness_window_sec = 900
-        WHERE source = ${RESTRICTED}`;
+      await acceptSource(sql, RESTRICTED, LATER);
       await flips(LATER);
     }
   });

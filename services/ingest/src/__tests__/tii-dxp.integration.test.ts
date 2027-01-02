@@ -145,7 +145,6 @@ describe("Ireland's national feed in storage", () => {
       registry,
       instanceId: "test.local",
       now: new Date(START + offsetMs).toISOString(),
-      maxAgeSec: 30 * 86_400,
       historyDays: 30,
     });
 

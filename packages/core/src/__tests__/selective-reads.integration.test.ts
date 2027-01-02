@@ -1,5 +1,6 @@
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import {
+  acceptSource,
   createTestDatabase,
   setPermissions,
   type TestDatabase,
@@ -28,10 +29,7 @@ beforeAll(async () => {
     SELECT id, 'roads', 'csv', 'flow', 'bulk', 'authoritative', 'AT', 'Demo', 'CC0-1.0', 'Demo', 300, 900
       FROM (SELECT unnest(ARRAY['feed', 'rare']) UNION ALL
             SELECT 'other-' || n FROM generate_series(1, 300) n) listed(id)`;
-  await sql`
-    INSERT INTO conditions.source_status (source, accepted_finished_at, accepted_cadence_sec,
-      accepted_slowest_cadence_sec, accepted_freshness_window_sec, last_success_at)
-    VALUES ('feed', ${at.toISOString()}, 300, 300, 900, ${at.toISOString()})`;
+  await acceptSource(sql, "feed", at);
   await sql`
     INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
       id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
@@ -57,7 +55,7 @@ beforeAll(async () => {
       FROM generate_series(1, ${N}::int) n`;
   for (const table of [
     "source",
-    "source_status",
+    "source_endpoint",
     "feature",
     "feature_canonical",
     "observation_latest",

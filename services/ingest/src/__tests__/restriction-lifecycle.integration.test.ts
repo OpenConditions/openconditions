@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createBindingMetricsReader } from "../pipeline/binding-metrics.js";
 import { runSource } from "./helpers/authority.js";
 import { testFeed } from "./helpers/catalog.js";
+import { acceptedAgo } from "./helpers/endpoint-account.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { liveSituationIds, storedSituation } from "./helpers/restrictions.js";
 import {
@@ -278,6 +279,7 @@ describe("restriction record lifecycle", () => {
     await sql`UPDATE conditions.source_status
       SET last_success_at = now() - interval '3601 seconds',
           accepted_finished_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
+    await acceptedAgo(sql, SOURCE, 3601);
     await sweepSituations(sql);
     expect(await ids()).toEqual([]);
     expect((await stored(WEIGHT_ID))?.tombstone_reason).toBe("expired");
@@ -298,6 +300,7 @@ describe("restriction record lifecycle", () => {
     await sql`UPDATE conditions.source_status
       SET last_network_success_at = now(), freshness_deadline = now() + interval '2 hours',
           accepted_finished_at = now() - interval '30 minutes' WHERE source = ${SOURCE}`;
+    await acceptedAgo(sql, SOURCE, 1800);
     const freshUntil = async () =>
       (await routed(new Date())).find((c) => c.id === LANES)?.routing_evidence.fresh_until;
     const [carried] = await sql<{ until: Date }[]>`

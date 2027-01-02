@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { holdRestored, releaseHold, sealInstanceId } from "@openconditions/core/server";
 import { archiveBuild, readRecordArchive } from "@openconditions/publishers";
+import { acceptSource } from "@openconditions/test-database";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
 import { expect, it, onTestFinished } from "vitest";
@@ -75,15 +76,14 @@ it("keeps dated partial files and advertises only a new complete build after res
   await holdRestored(sql);
   expect(await archiveReadiness(sql)).toBe("waiting");
   await sql.begin((tx) => releaseHold(tx));
-  await sql`UPDATE conditions.source_status SET accepted_finished_at = now() WHERE source = 'nl-back'`;
+  await acceptSource(sql, "nl-back", new Date());
   expect(await discover()).toBeUndefined();
   await pruneWithdrawnArchives(sql, outputDir);
   await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await night(2)).toBeNull();
   await sql`UPDATE conditions.instance_recovery SET restored_at = now() - interval '9 days',
     resumed_at = now() - interval '8 days'`;
-  await sql`UPDATE conditions.source_status SET accepted_records_at = accepted_finished_at,
-    accepted_finished_at = now() WHERE source = 'nl-missing'`;
+  await acceptSource(sql, "nl-missing", new Date(), { records: "2026-01-01T00:00:00Z" });
   expect(await archiveReadiness(sql)).toBe("partial");
   const partial = (await night(10))!.feature.path;
   expect(await ids(partial)).toEqual([both[0]]);
@@ -91,8 +91,7 @@ it("keeps dated partial files and advertises only a new complete build after res
   expect(await discover()).toBeUndefined();
   await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
 
-  await sql`UPDATE conditions.source_status SET accepted_finished_at = now(), accepted_records_at = NULL
-    WHERE source = 'nl-missing'`;
+  await acceptSource(sql, "nl-missing", new Date());
   expect(await archiveReadiness(sql)).toBe("ready");
   // Neither restarting ingest nor a later poll can make a partial build complete.
   await pruneWithdrawnArchives(sql, outputDir);
@@ -113,7 +112,7 @@ it("keeps dated partial files and advertises only a new complete build after res
   // recovery's complete file is dated history, not this restore's build.
   await holdRestored(sql);
   await sql.begin((tx) => releaseHold(tx));
-  await sql`UPDATE conditions.source_status SET accepted_finished_at = now()`;
+  for (const source of ["nl-back", "nl-missing"]) await acceptSource(sql, source, new Date());
   expect(await archiveReadiness(sql)).toBe("ready");
   await pruneWithdrawnArchives(sql, outputDir);
   expect(await discover()).toBeUndefined();

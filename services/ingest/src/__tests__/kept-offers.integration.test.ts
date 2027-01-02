@@ -391,7 +391,9 @@ test("invalid status responses never establish a shrink or renew the IRVE public
     WHERE source_id = ${src.id} AND NOT (reading ? 'validUntil')`;
   const publication = async () => db.sql`
     SELECT last_success_at, freshness_deadline, last_publication_at, publication_revision,
-           accepted_attempt_id FROM conditions.source_status WHERE source = ${src.id}`;
+           ARRAY(SELECT accepted_attempt FROM conditions.source_endpoint
+                  WHERE source_id = source ORDER BY role) AS accepted
+      FROM conditions.source_status WHERE source = ${src.id}`;
   expect((await run(good)).error).toBeUndefined();
   expect(await live()).toHaveLength(2);
   expect(roles.statusIndexWhole).toBe(true);

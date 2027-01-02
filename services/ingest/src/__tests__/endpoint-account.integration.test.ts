@@ -1,13 +1,26 @@
+import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readAs } from "../acquisition/execution.js";
+import Fastify from "fastify";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { readAs, scheduleOf } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
+import { registerApiRoutes } from "../api/routes.js";
 import { type EndpointsSettled, settleEndpoints } from "../authority/endpoint-account.js";
 import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
+import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { PARTS, type Part } from "../pipeline/part-evidence.js";
 import { partRenewal } from "../pipeline/roles.js";
-import { admitWork, approveFeed, endAttempts, testAuthority } from "./helpers/authority.js";
+import { archiveReadiness } from "../setup/recovery.js";
+import {
+  admitWork,
+  approveFeed,
+  endAttempts,
+  recordPoll,
+  testAuthority,
+} from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { age, exported, sweepNow } from "./helpers/scheduled-worker.js";
+import { registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
 let db: TestDatabase;
 beforeEach(async () => {
@@ -251,6 +264,96 @@ describe("what a poll settles of them", () => {
       answer_attempt: String(first),
       accepted_attempt: String(second),
     });
+  });
+});
+
+/**
+ * A publisher that never lists all there is: each of its polls publishes, and none is accepted.
+ * What it published is shown for the least time there is. Everybody who asks for an
+ * acceptance goes on waiting, and has one with the first poll that is accepted.
+ */
+describe("a source that publishes before anything of it is accepted", () => {
+  // Its records stand for two of its intervals, and ten minutes for a longer poll.
+  const SLOW = permitAcquisition(
+    withSettings(repoFeed("de-autobahn-events"), { ...DEFAULT_SETTINGS, cadence: { main: 7200 } }),
+  );
+  const poll = (outcome: "partial" | "changed") =>
+    recordPoll(
+      db.sql,
+      SLOW,
+      {
+        freshnessWindowSec: SLOW.freshnessWindowSec,
+        outcome,
+        networkValidated: true,
+        renewal: partRenewal(SLOW),
+      },
+      scheduleOf(SLOW),
+    );
+  beforeEach(async () => {
+    const now = new Date();
+    await syncSources(db.sql, [SLOW]);
+    await approveFeed(db.sql, SLOW);
+    const draft = situationDraft("closed", {
+      validity: { status: "active", start: new Date(now.getTime() - 3_600_000).toISOString() },
+      freshness: { fetchedAt: now.toISOString() },
+    });
+    await writeSituations(db.sql, SLOW.id, [draft], now.toISOString(), false);
+    await poll("partial");
+  });
+  /** How many of its records the public reads, and how many the sweep has just ended. */
+  const later = async (minutes: number) => {
+    await age(db.sql, SLOW.id, minutes);
+    const api = Fastify();
+    onTestFinished(() => api.close());
+    registerApiRoutes(api, db.sql, { registry });
+    const response = await api.inject(`/situations?source=${SLOW.id}`);
+    expect(response.statusCode, response.body).toBe(200);
+    const { orphaned } = await sweepNow(db.sql);
+    return { read: response.json().records.length as number, orphaned };
+  };
+
+  it("is swept an hour after its last answer, and by its interval once it is accepted", async () => {
+    expect(await later(59)).toEqual({ read: 1, orphaned: 0 });
+    await poll("partial");
+    expect(await later(59)).toEqual({ read: 1, orphaned: 0 });
+    await poll("changed");
+    expect(await later(249)).toEqual({ read: 1, orphaned: 0 });
+    expect(await later(2)).toEqual({ read: 0, orphaned: 1 });
+  });
+
+  it("is swept where its publisher was not heard again", async () => {
+    await recordPoll(db.sql, SLOW, {
+      freshnessWindowSec: SLOW.freshnessWindowSec,
+      outcome: "failed",
+      error: "down",
+    });
+    expect(await later(61)).toEqual({ read: 0, orphaned: 1 });
+  });
+
+  it("tells a peer no end of its records before there is one", async () => {
+    await expect(exported(db.sql, SLOW.id)).rejects.toThrow("no evidence");
+    await poll("changed");
+    const { recordsUntil } = await exported(db.sql, SLOW.id);
+    expect(Math.round((recordsUntil - Date.now()) / 60_000)).toBe(250);
+  });
+
+  it("keeps a restored archive and a peer's records until then", async () => {
+    const { sql } = db;
+    await sql`INSERT INTO conditions.instance_recovery
+      (origin, exported_at, exported_revision, restored_at, resumed_at)
+      VALUES ('database', now() - interval '1 day', 1, now(), now())`;
+    await sql`INSERT INTO conditions.source_authority
+      (source_id, logical_id, origin, generation, shown_origin, shown_generation, chosen_at, chosen_by)
+      VALUES (${SLOW.id}, ${SLOW.id}, NULL, 2, 'peer', 1, now(), 'test')`;
+    const state = async () => {
+      const [row] = await sql<{ peer: boolean }[]>`
+        SELECT conditions.source_is_received(${SLOW.id}) AS peer`;
+      return { archive: await archiveReadiness(sql), peer: row!.peer };
+    };
+    await poll("partial");
+    expect(await state()).toEqual({ archive: "waiting", peer: true });
+    await poll("changed");
+    expect(await state()).toEqual({ archive: "ready", peer: false });
   });
 });
 

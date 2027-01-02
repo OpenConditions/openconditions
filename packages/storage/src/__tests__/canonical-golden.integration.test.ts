@@ -292,7 +292,6 @@ describe("when an on-demand answer lapses", () => {
       registry,
       instanceId: INSTANCE,
       now: later,
-      maxAgeSec: 30 * 86400,
       historyDays: 90,
     });
     expect(counts.dropped).toBeGreaterThan(0);

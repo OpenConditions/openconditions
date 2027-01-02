@@ -726,7 +726,6 @@ describe("hazards fires, quakes and smoke through the pipeline", () => {
       registry,
       instanceId: "test.local",
       now: "2026-10-10T02:01:00.000Z",
-      maxAgeSec: 3600,
       historyDays: 90,
     });
     expect(swept.transient).toBe(7);
@@ -2007,7 +2006,6 @@ describe("NSW RFS current incidents qualification", () => {
         now: clock,
         registry,
         instanceId: "test.local",
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       const after = await get("/situations?domain=hazards&bbox=140,-38,154,-28&limit=100");
@@ -2174,7 +2172,6 @@ it("retains newer instructions against fresh-window source clock rollback throug
     now: "2026-11-09T11:00:00Z",
     registry,
     instanceId: "test.local",
-    maxAgeSec: 3600,
     historyDays: 90,
   });
   await sql`DELETE FROM conditions.situation WHERE source_id = ${h.feed.id}`;

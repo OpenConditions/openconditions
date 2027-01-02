@@ -122,8 +122,8 @@ const NOTHING = { features: [], offers: [], links: [], publicFeatures: [], publi
 const marks = async () =>
   (
     await db.sql`
-      SELECT records_swept_at IS NOT NULL AS records, offers_swept_at IS NOT NULL AS offers
-        FROM conditions.source_status WHERE source = ${feed.id}`
+      SELECT bool_or('records' = ANY(ended)) AS records, bool_or('offers' = ANY(ended)) AS offers
+        FROM conditions.source_endpoint WHERE source_id = ${feed.id}`
   )[0];
 
 it("publishes an unchanged catalogue again after a sweep between two polls ended it", async () => {

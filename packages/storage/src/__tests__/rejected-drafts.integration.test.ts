@@ -5,6 +5,7 @@ import {
   readCoverage,
 } from "@openconditions/core";
 import { productionRegistry } from "@openconditions/model-registry";
+import { acceptSource } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { beforeEach, expect, it } from "vitest";
 import { LatestCache } from "../latest-cache.js";
@@ -53,13 +54,9 @@ async function poll(
     ...(latestCache ? { latestCache } : {}),
   });
   latestCache?.commit();
-  await sql`
-    INSERT INTO conditions.source_status
-      (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-       accepted_slowest_cadence_sec, accepted_freshness_window_sec, freshness_deadline)
-    VALUES (${source}, ${at(minute)}, ${at(minute)}, 60, 60, 900, ${at(minute + 15)})
-    ON CONFLICT (source) DO UPDATE SET accepted_finished_at = excluded.accepted_finished_at,
-      freshness_deadline = excluded.freshness_deadline`;
+  await acceptSource(sql, source, at(minute), { cadenceSec: 60 });
+  await sql`UPDATE conditions.source_status SET freshness_deadline = ${at(minute + 15)}
+             WHERE source = ${source}`;
   return { counts, rejected: rejected.length };
 }
 const sweep = (minute: number) =>
@@ -67,7 +64,6 @@ const sweep = (minute: number) =>
     registry,
     instanceId: "test.local",
     now: at(minute),
-    maxAgeSec: 3600,
     historyDays: 90,
   });
 const listed = async (minute: number) =>

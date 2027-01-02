@@ -6,7 +6,7 @@ import {
 } from "@openconditions/core";
 import { holdRestored, releaseHold } from "@openconditions/core/server";
 import { advanceInstanceRevision } from "@openconditions/storage";
-import { setPermissions } from "@openconditions/test-database";
+import { acceptSource, setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { PROTOCOL_VERSION, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
@@ -297,11 +297,10 @@ it("keeps a restored publisher pending until every part has answered again", asy
     VALUES ('database', ${start}, 1, ${start}, ${start})`;
   try {
     expect(await page()).toMatchObject(pending);
-    await a.sql`UPDATE conditions.source_status
-       SET accepted_records_at = accepted_finished_at, accepted_finished_at = accepted_finished_at + interval '1 minute'
-     WHERE source = ${EVENTS}`;
+    const since = new Date(Date.parse(start) + 60_000);
+    await acceptSource(a.sql, EVENTS, since, { records: start });
     expect(await page()).toMatchObject(pending);
-    await a.sql`UPDATE conditions.source_status SET accepted_records_at = NULL WHERE source = ${EVENTS}`;
+    await acceptSource(a.sql, EVENTS, since);
     expect(await page()).toMatchObject({ ok: true });
   } finally {
     await a.sql`DELETE FROM conditions.instance_recovery`;
@@ -532,12 +531,10 @@ it.each([
     expect((await page(first.next!)).records.map((r) => r["id"])).toEqual([id]);
 
     // A reply that carried the old records forward does not confirm the event.
-    await b.sql`UPDATE conditions.source_status SET accepted_records_at = accepted_finished_at,
-      accepted_finished_at = ${clock.advance(10)} WHERE source = ${FLOW}`;
+    await acceptSource(b.sql, FLOW, clock.advance(10), { records: start });
     await b.sql`SELECT conditions.settle_authority(${FLOW}, ${clock.now})`;
     expect((await publicList()).map((r) => r["id"])).toEqual([other.id, id]);
 
-    await b.sql`UPDATE conditions.source_status SET accepted_records_at = NULL WHERE source = ${FLOW}`;
     await poll(b, FLOW, clock.advance(10), { situations: [mine] });
     expect((await page(first.next!)).records).toEqual([]);
     expect((await publicList()).map((r) => r["id"])).toEqual([other.id, mine.id]);

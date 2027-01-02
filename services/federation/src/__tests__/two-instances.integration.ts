@@ -337,7 +337,6 @@ export class TwoInstances {
       registry,
       instanceId: instance.id,
       now: this.#clock.now(),
-      maxAgeSec: 3600,
       historyDays: 7,
     });
     this.#note(`${instance.id} is swept`);

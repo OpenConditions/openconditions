@@ -284,21 +284,6 @@ export async function upsertSourceStatus(
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.accepted_freshness_window_sec
         ELSE conditions.source_status.accepted_freshness_window_sec END,
-      fresh_since = CASE WHEN ${accepted !== undefined && parts?.changes.readings.kind !== "held"}
-        AND ${ordered}
-        THEN CASE
-          WHEN conditions.source_status.accepted_finished_at IS NULL THEN NULL
-          WHEN COALESCE(conditions.source_status.accepted_readings_at,
-                        conditions.source_status.accepted_finished_at) + make_interval(
-                 secs => COALESCE(conditions.source_status.accepted_readings_freshness_window_sec,
-                                  conditions.source_status.accepted_freshness_window_sec))
-               >= excluded.accepted_finished_at THEN conditions.source_status.fresh_since
-          -- Endpoints joined to one that has lapsed are no return.
-          WHEN excluded.accepted_readings_at + make_interval(
-                 secs => excluded.accepted_readings_freshness_window_sec)
-               < excluded.accepted_finished_at THEN conditions.source_status.fresh_since
-          ELSE excluded.accepted_finished_at END
-        ELSE conditions.source_status.fresh_since END,
       last_publication_at = CASE WHEN excluded.last_publication_at IS NOT NULL
         AND (conditions.source_status.last_publication_at IS NULL
           OR excluded.last_publication_at >= conditions.source_status.last_publication_at)
@@ -354,15 +339,6 @@ export async function upsertSourceStatus(
         ELSE conditions.source_status.last_error_at END,
       updated_at = now()
   `;
-  // Only a handback needs the group locks. The last accepted poll of any
-  // local alias can finish it for every name, including those only a peer uses.
-  if (timing !== undefined) {
-    await sql`SELECT conditions.settle_authority(a.source_id, clock_timestamp())
-      FROM conditions.source_authority a
-      WHERE a.source_id = ${sourceId} AND a.origin IS NULL AND EXISTS (
-        SELECT FROM conditions.source_authority s
-        WHERE s.logical_id = a.logical_id AND s.shown_generation < s.generation)`;
-  }
   // A publication is the shrink tripwire's new baseline: a shrink pending
   // against the last one no longer stands. A not-modified answer restates
   // the last accepted one, which a poll stating a shrink never is.
@@ -527,10 +503,10 @@ function partChanges(
  * it asks for anything; a later one finds that attempt.
  */
 export async function sweptParts(sql: postgres.Sql, sourceId: string): Promise<SweptParts> {
-  const [row] = await sql<{ records: boolean; offers: boolean }[]>`
-    SELECT records_swept_at IS NOT NULL AS records, offers_swept_at IS NOT NULL AS offers
-      FROM conditions.source_status WHERE source = ${sourceId} FOR SHARE`;
-  return row ?? {};
+  const rows = await sql<{ ended: (keyof SweptParts)[] }[]>`
+    SELECT ended FROM conditions.source_endpoint WHERE source_id = ${sourceId}
+     ORDER BY role FOR SHARE`;
+  return Object.fromEntries(rows.flatMap(({ ended }) => ended.map((part) => [part, true])));
 }
 
 /**

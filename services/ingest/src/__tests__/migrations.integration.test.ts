@@ -111,6 +111,7 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       WHERE n.nspname = 'conditions' ORDER BY 1`;
     expect(functions.map((f) => f.name)).toEqual([
       "accepted_after_restore",
+      "accepted_since",
       "after_restore",
       "discard_forbidden_events",
       "federation_is_own",

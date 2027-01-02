@@ -9,6 +9,7 @@ import { gzipSync } from "node:zlib";
 import { expectedSchemaVersion, recordErasure, SecretsKey } from "@openconditions/core/server";
 import { createFetchState, PUN_HOST } from "@openconditions/ingest-framework";
 import {
+  acceptSource,
   createTestDatabase,
   createTestRole,
   TEST_SECRETS_KEY,
@@ -694,10 +695,7 @@ describe("a restore", () => {
     expect(rebuilding.lost.map(({ what }) => what).join("\n")).toMatch(
       /readings, rollups[\s\S]*crowd reports[\s\S]*do not repeat: nz-geonet-quakes/,
     );
-    await sql`
-      INSERT INTO conditions.source_status (source, accepted_finished_at, accepted_cadence_sec,
-        accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-      SELECT unnest(${[IRVE, GEONET, KEYED_FEED]}::text[]), now(), 60, 60, 900`;
+    for (const feed of [IRVE, GEONET, KEYED_FEED]) await acceptSource(sql, feed, new Date());
     expect((await operations.status()).recovery).toMatchObject({ state: "complete" });
   }, 60_000);
 

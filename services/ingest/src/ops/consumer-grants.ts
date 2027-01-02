@@ -48,6 +48,7 @@ export const CONTRIBUTIONS_GRANTS = [
     "secrets_key_check",
     "source",
     "source_authority",
+    "source_endpoint",
     "source_evidence",
     "source_poll_attempt",
     "source_status",
@@ -86,6 +87,7 @@ export const FEDERATION_GRANTS = [
     "source_poll_attempt",
     "observation_rollup_progress",
     "event_publication",
+    "source_endpoint",
     "source_evidence",
   ].map((table) => `table ${table} SELECT`),
   // Where the publisher's walks end: the last position each class gave out.

@@ -5,12 +5,14 @@
  * same streets) as a parser would hand them to the write seam.
  * Test-only: no runtime module imports this file.
  */
+
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ChargingCatalogFeed } from "@openconditions/charging";
 import { chargingReaders } from "@openconditions/charging/test/readers";
 import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
+import { acceptSource } from "@openconditions/test-database";
 import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
 import { syncSources } from "../sources.js";
@@ -90,13 +92,8 @@ export async function polled(
   at: string,
   freshSince: string | null = null,
 ) {
-  await sql`
-    INSERT INTO conditions.source_status
-      (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-       accepted_slowest_cadence_sec, accepted_freshness_window_sec, fresh_since)
-    VALUES (${sourceId}, ${at}, ${at}, 300, 300, 900, ${freshSince})
-    ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at,
-      accepted_finished_at = excluded.accepted_finished_at, fresh_since = excluded.fresh_since`;
+  await acceptSource(sql, sourceId, at, { cadenceSec: 300 });
+  await sql`UPDATE conditions.source_status SET fresh_since = ${freshSince} WHERE source = ${sourceId}`;
 }
 
 const feed = (

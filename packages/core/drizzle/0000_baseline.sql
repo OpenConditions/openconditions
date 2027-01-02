@@ -87,15 +87,15 @@ CREATE TABLE "conditions"."source_endpoint" (
 	"readings_until" timestamp with time zone,
 	"offers_until" timestamp with time zone,
 	"records_until" timestamp with time zone,
+	"fresh_until" timestamp with time zone,
 	"ended" text[] DEFAULT '{}' NOT NULL,
 	"accepted_at" timestamp with time zone,
 	"accepted_attempt" bigint,
 	"cadence_sec" integer,
-	"window_sec" integer,
 	CONSTRAINT "source_endpoint_pkey" PRIMARY KEY("source_id","role"),
 	CONSTRAINT "source_endpoint_failures_check" CHECK ("conditions"."source_endpoint"."failures" >= 0),
 	CONSTRAINT "source_endpoint_ended_check" CHECK ("conditions"."source_endpoint"."ended" <@ ARRAY['offers', 'records']),
-	CONSTRAINT "source_endpoint_accepted_check" CHECK (num_nulls("conditions"."source_endpoint"."accepted_at", "conditions"."source_endpoint"."accepted_attempt", "conditions"."source_endpoint"."cadence_sec", "conditions"."source_endpoint"."window_sec") IN (0, 4))
+	CONSTRAINT "source_endpoint_accepted_check" CHECK (num_nulls("conditions"."source_endpoint"."accepted_at", "conditions"."source_endpoint"."accepted_attempt") IN (0, 2) AND ("conditions"."source_endpoint"."accepted_at" IS NULL OR "conditions"."source_endpoint"."cadence_sec" IS NOT NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."storage_qualification" (
@@ -1806,20 +1806,14 @@ CREATE INDEX "source_poll_attempt_running_idx" ON "conditions"."source_poll_atte
 CREATE INDEX "spent_token_expires_at_idx" ON "conditions"."spent_token" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld");--> statement-breakpoint
 CREATE VIEW "conditions"."source_evidence" AS (
-    SELECT s.source,
-           COALESCE(s.accepted_finished_at,
-             GREATEST(s.accepted_records_at, s.accepted_offers_at)) AS polled_at,
+    SELECT e.source_id AS source,
+           COALESCE(max(e.accepted_at) FILTER (WHERE e.confirms), max(e.accepted_at)) AS polled_at,
            (SELECT a.attempted_at FROM conditions.source_poll_attempt a
-             WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,
-           s.accepted_cadence_sec AS cadence_sec,
-           COALESCE(s.accepted_readings_at, s.accepted_finished_at, 'epoch')
-             + make_interval(secs => GREATEST(1800,
-                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec, 0))) AS readings_until,
-           COALESCE(s.accepted_offers_at, s.accepted_finished_at, 'epoch')
-             + make_interval(secs => GREATEST(3600,
-                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS offers_until,
-           COALESCE(s.accepted_records_at, s.accepted_finished_at, 'epoch')
-             + make_interval(secs => GREATEST(3600,
-                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS records_until
-      FROM conditions.source_status s
-     WHERE num_nonnulls(s.accepted_finished_at, s.accepted_records_at, s.accepted_offers_at) > 0);
+             WHERE a.source = e.source_id AND a.id =
+               (array_agg(e.accepted_attempt ORDER BY e.accepted_at DESC)
+                  FILTER (WHERE e.confirms AND e.accepted_at IS NOT NULL))[1]) AS poll_started_at,
+           (array_agg(e.cadence_sec ORDER BY e.accepted_at DESC)
+              FILTER (WHERE e.confirms AND e.accepted_at IS NOT NULL))[1] AS cadence_sec,
+           min(e.readings_until) AS readings_until, min(e.offers_until) AS offers_until,
+           min(e.records_until) AS records_until
+      FROM conditions.source_endpoint e GROUP BY e.source_id);

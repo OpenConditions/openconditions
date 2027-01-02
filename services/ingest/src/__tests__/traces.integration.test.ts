@@ -29,6 +29,7 @@ import {
   syncSources,
 } from "@openconditions/storage";
 import {
+  acceptSource,
   createTestDatabase,
   dumpTable,
   federationRoleUrl,
@@ -61,6 +62,7 @@ import { FLOW, flowFeed, flowPoller, MODEL_INSTANCE, type Site } from "./helpers
 import { seedProfileGraph } from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
 import { readWholeOutbox } from "./helpers/read-outbox.js";
+import { age } from "./helpers/scheduled-worker.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
 /**
@@ -188,18 +190,12 @@ class Instance {
       body,
       digestPayload(url, body),
     );
+    // The readings were polled just now. The reports were written by hand, and so is their acceptance.
+    await age(this.sql, FLOW, minutes);
+    await acceptSource(this.sql, EVENTS, at, { cadenceSec: 60 });
     await this.sql`
-      INSERT INTO conditions.source_status
-        (source, last_success_at, last_network_success_at, freshness_deadline, updated_at,
-         accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec,
-         accepted_freshness_window_sec)
-      SELECT id, ${at}, ${at}, now() + interval '1 day', ${at}, ${at}, 60, 60, 86400
-        FROM conditions.source WHERE id IN (${EVENTS}, ${FLOW})
-      ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at,
-        accepted_finished_at = excluded.accepted_finished_at,
-        accepted_cadence_sec = excluded.accepted_cadence_sec,
-        accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec,
-        accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
+      UPDATE conditions.source_status SET freshness_deadline = now() + interval '1 day'
+       WHERE source = ${EVENTS}`;
   }
 
   /** Every job of a primary, in an order that lets each see what the ones before left. */
@@ -226,7 +222,7 @@ class Instance {
     await deriveBaselines(sql, { minSamples: 1 });
     await deriveSegmentProfiles(sql, clock, { minSamples: 1 });
     await drainBindingQueue(sql, { now: clock });
-    await sweepRecords(sql, { ...ctx, now: clock(), maxAgeSec: 3600, historyDays: 7 });
+    await sweepRecords(sql, { ...ctx, now: clock(), historyDays: 7 });
     await pruneRevisions(sql, { now: clock(), historyDays: 7 });
     await pruneOutbox(sql, { now: clock() });
     await reconcileFederation(sql);

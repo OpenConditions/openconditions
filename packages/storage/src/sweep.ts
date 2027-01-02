@@ -18,8 +18,6 @@ export interface SweepOptions {
   registry: Registry;
   instanceId: string;
   now: string;
-  /** How long a feed's records stand after its last success where no poll was accepted with intervals to go by. */
-  maxAgeSec: number;
   /** How long a tombstoned record and its revisions are kept for the history API (see `pruneRevisions` for a live one's). */
   historyDays: number;
 }
@@ -76,31 +74,28 @@ const EXPIRED = `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.expire
 
 /**
  * A live record of a feed that its source's polls carry no longer
- * (`conditions.source_evidence`), or whose source, where no poll of it was ever
- * accepted, has had no success for the max age, and that is not polling now: a
+ * (`conditions.source_evidence`), and that is not polling now: a
  * national register's first publish may run longer, and its source is not gone
  * while it does. A poll that lost its authority publishes nothing, so it holds
- * nothing up. ($1 = now, $2 = max age in seconds)
+ * nothing up. ($1 = now)
  */
 const orphaned = (
   cls: RevisionedClass,
 ) => `r.tombstoned_at IS NULL AND r.origin IN ('feed', 'derived')
   AND NOT EXISTS (
-    SELECT 1 FROM conditions.source_status ss
-      LEFT JOIN conditions.source_evidence e ON e.source = ss.source
-     WHERE ss.source = r.source_id
-       AND COALESCE(e.${cls === "offer" ? "offers_until" : "records_until"},
-                    GREATEST(ss.last_success_at, ss.last_network_success_at) + make_interval(secs => $2::int)) >= $1::timestamptz)
+    SELECT 1 FROM conditions.source_evidence e
+     WHERE e.source = r.source_id
+       AND e.${cls === "offer" ? "offers_until" : "records_until"} >= $1::timestamptz)
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_poll_attempt a
      WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;
 
 /**
- * Holds the source's status while its records are judged. A poll renews them
- * there, without the source's lock where its answer was unchanged: it is either
- * seen here, or finds them swept.
+ * Holds the account of a source's endpoints while its records are judged. A poll renews
+ * them there, without the source's lock where its answer was unchanged: it is either seen
+ * here, or finds them swept.
  */
-const holdStatus = async (tx: postgres.TransactionSql, sourceId: string) => {
+const holdEndpoints = async (tx: postgres.TransactionSql, sourceId: string) => {
   await tx`SELECT 1 FROM conditions.source_status WHERE source = ${sourceId} FOR NO KEY UPDATE`;
   await tx`
     SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${sourceId}
@@ -114,8 +109,8 @@ const holdStatus = async (tx: postgres.TransactionSql, sourceId: string) => {
  *  - a feed record that its source's polls carry no longer, as every reader
  *    takes it, is tombstoned `expired` unless the source is polling now — a
  *    still-polling source ends its records itself, by leaving them out of its
- *    snapshot. The source's status says so (`records_swept_at`,
- *    `offers_swept_at`), or an unchanged answer would renew what is gone;
+ *    snapshot. Its endpoints' account says so (`ended`), or an unchanged
+ *    answer would renew what is gone;
  *  - a record tombstoned more than `historyDays` ago is purged with its
  *    revisions, effects, components, bindings, crowd evidence and votes;
  *  - an on-demand row is deleted at expiry: it was a cache, with no history;
@@ -152,7 +147,6 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     busy: 0,
   };
   const busy = () => counts.busy++;
-  const params = [opts.now, opts.maxAgeSec];
   const relink = (publication: SourcePublication, sourceId: string, featureIds: string[]) =>
     updateCanonicalView(
       publication,
@@ -171,11 +165,10 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     async (publication: SourcePublication, ids: string[], sourceId: string) => {
       await tombstone(cls)(publication, ids, sourceId);
       const { tx } = publication;
-      await tx`
-        UPDATE conditions.source_status
-           SET ${tx(cls === "offer" ? "offers_swept_at" : "records_swept_at")} = ${opts.now}
-         WHERE source = ${sourceId}`;
       const part = cls === "offer" ? "offers" : "records";
+      await tx`
+        UPDATE conditions.source_status SET ${tx(`${part}_swept_at`)} = ${opts.now}
+         WHERE source = ${sourceId}`;
       await tx`
         UPDATE conditions.source_endpoint SET ended = ended || ${part}::text
          WHERE source_id = ${sourceId} AND ${tx(`${part}_until`)} IS NOT NULL
@@ -223,8 +216,8 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     const rows = { table: cls, key: "id" };
     counts.dropped += await end(rows, ON_DEMAND_EXPIRED, [opts.now], dropOnDemand(cls));
     counts.expired += await end(rows, EXPIRED, [opts.now], tombstone(cls));
-    counts.orphaned += await end(rows, orphaned(cls), params, tombstoneOrphaned(cls), {
-      hold: holdStatus,
+    counts.orphaned += await end(rows, orphaned(cls), [opts.now], tombstoneOrphaned(cls), {
+      hold: holdEndpoints,
     });
     counts.purged += await end(rows, PURGEABLE, [opts.now, opts.historyDays], removeRecords(cls));
   }

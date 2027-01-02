@@ -12,7 +12,7 @@ import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { previewLines } from "../ops/instance-text.js";
-import { askedAt } from "./helpers/endpoint-account.js";
+import { askedAt, standsFor } from "./helpers/endpoint-account.js";
 import {
   CATALOGUE,
   GEONET,
@@ -190,9 +190,7 @@ describe("settings", () => {
     expect(previewLines(empty).join("\n")).toContain("no accepted deadline");
     const start = new Date(Date.now() - 3_000);
     const until = new Date(start.getTime() + 1800_000).toISOString();
-    await sql`INSERT INTO conditions.source_status
-       (source, accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec, accepted_freshness_window_sec, accepted_records_at)
-       VALUES (${IRVE}, ${start}, 600, 86400, 3600, now() - interval '3 days')`;
+    await standsFor(sql, feed, start, { readings: 1800, records: -86_400 });
     await askedAt(sql, feed, { status: start });
     const current = async () => {
       const runner = {
@@ -223,7 +221,7 @@ describe("settings", () => {
       expect(previewLines(checked).join("\n")).toContain(until);
       if (seconds === 3600) expect(checked.digest).toBe(empty.digest);
     }
-    await sql`UPDATE conditions.source_status SET accepted_finished_at = accepted_finished_at - interval '1 hour' WHERE source=${IRVE}`;
+    await standsFor(sql, feed, new Date(start.getTime() - 3600_000), { readings: 1800 });
     await askedAt(sql, feed, { status: new Date(start.getTime() - 3600_000) });
     const delayed = await preview(3600);
     expect(delayed.digest).toBe(empty.digest);
@@ -285,9 +283,7 @@ describe("settings", () => {
     await t.approve(id);
     const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find((f) => f.id === id)!;
     const start = new Date(Date.now() - 10_000);
-    await t.sql`INSERT INTO conditions.source_status
-       (source, accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-       VALUES (${id},${start},300,86400,3600)`;
+    await standsFor(t.sql, feed, start, { readings: 1800, offers: 172_800, records: 172_800 });
     await askedAt(t.sql, feed, { status: start, changes: start });
     const check = async () =>
       (

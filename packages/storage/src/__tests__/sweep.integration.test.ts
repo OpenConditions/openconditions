@@ -1,4 +1,5 @@
 import { productionRegistry } from "@openconditions/model-registry";
+import { acceptSource } from "@openconditions/test-database";
 import postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { REPORTER_RETENTION_MONTHS, type SweepOptions, sweepRecords } from "../sweep.js";
@@ -23,7 +24,7 @@ const T0 = "2026-10-01T10:00:05.000Z";
 const LATER = "2026-10-01T12:00:00.000Z";
 const write = { registry, instanceId: "test.local", now: T0 };
 const sweep = (now: string, over: Partial<SweepOptions> = {}) =>
-  sweepRecords(sql, { ...write, now, maxAgeSec: 3600, historyDays: 90, ...over });
+  sweepRecords(sql, { ...write, now, historyDays: 90, ...over });
 
 useStorageDatabase(registry, T0, (db) => {
   sql = db.sql;
@@ -45,10 +46,7 @@ async function reporterActive(key: string, at: string, entitledFor = "1 day") {
 
 /** The source polled successfully at `at`. */
 async function polled(source: string, at: string, slowestCadenceSec = 60) {
-  await sql`INSERT INTO conditions.source_status
-      (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-       accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-    VALUES (${source}, ${at}, ${at}, 60, ${slowestCadenceSec}, 900)`;
+  await acceptSource(sql, source, at, { cadenceSec: 60, slowestSec: slowestCadenceSec });
 }
 
 async function state(id: string) {
@@ -272,7 +270,7 @@ describe("sweepRecords", () => {
       debug: (_, query) => queries.push(query),
     });
     try {
-      await sweepRecords(traced, { ...write, now: LATER, maxAgeSec: 3600, historyDays: 90 });
+      await sweepRecords(traced, { ...write, now: LATER, historyDays: 90 });
     } finally {
       await traced.end();
     }
@@ -313,7 +311,6 @@ describe("sweepRecords", () => {
       const busy = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(busy).toMatchObject({ dropped: 0, busy: 1 });
@@ -391,8 +388,8 @@ describe("sweepRecords", () => {
       { situations: [] },
       { ...write, now: LATER, complete: true },
     );
-    expect(await sweep("2026-11-01T00:00:00Z", { maxAgeSec: 1e9 })).toMatchObject({ purged: 0 });
-    expect(await sweep("2027-01-05T00:00:00Z", { maxAgeSec: 1e9 })).toMatchObject({ purged: 1 });
+    expect(await sweep("2026-11-01T00:00:00Z")).toMatchObject({ purged: 0 });
+    expect(await sweep("2027-01-05T00:00:00Z")).toMatchObject({ purged: 1 });
     const [revisionsRow] =
       await sql`SELECT count(*)::int AS revisions FROM conditions.situation_revision`;
     expect(revisionsRow?.["revisions"]).toBe(0);
@@ -507,7 +504,6 @@ describe("sweepRecords", () => {
       const busy = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(busy).toMatchObject({ expired: 0, busy: 1 });
@@ -658,7 +654,6 @@ describe("sweepRecords retention", () => {
       const counts = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(counts).toMatchObject({ reporters: 1, busy: 0 });
@@ -715,7 +710,6 @@ describe("sweepRecords retention", () => {
       const busy = await sweepRecords(maintenance, {
         ...write,
         now: LATER,
-        maxAgeSec: 3600,
         historyDays: 90,
       });
       expect(busy).toMatchObject({ reporters: 0 });

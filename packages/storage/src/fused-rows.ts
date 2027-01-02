@@ -286,10 +286,8 @@ async function lockCanonical(
 
 /** Whether the readings of the source whose status row is `ss` were last confirmed too long before `now`. */
 const staleAt = (sql: Sql, now: string) => sql`
-  (ss.accepted_finished_at IS NULL
-    OR COALESCE(ss.accepted_readings_at, ss.accepted_finished_at) <= ${now}::timestamptz
-         - make_interval(secs => COALESCE(ss.accepted_readings_freshness_window_sec,
-                                         ss.accepted_freshness_window_sec)))`;
+  COALESCE((SELECT min(fresh_until) FROM conditions.source_endpoint
+             WHERE source_id = ss.source) <= ${now}::timestamptz, true)`;
 
 /** Canonical features {@link refreshFused} reads and writes at a time. */
 const FUSED_SLICE = 500;

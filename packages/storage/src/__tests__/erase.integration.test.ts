@@ -87,7 +87,7 @@ describe("an erased record", () => {
     };
     await keptOut();
     // The row that said it was erased goes with the history window; the erasure does not.
-    const swept = { maxAgeSec: 3600, historyDays: 0 };
+    const swept = { historyDays: 0 };
     await sweepRecords(sql, { ...context("2026-10-01T10:30:00.000Z"), ...swept });
     expect(await sql`SELECT 1 FROM conditions.situation WHERE id = ${id}`).toHaveLength(0);
     await keptOut();
