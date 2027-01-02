@@ -228,6 +228,32 @@ describe("an event the lists do not settle", () => {
     expect(asked).toEqual([1, 7, 13]);
   });
 
+  it("is asked for at once when it goes missing, though the list lagged behind it before", () => {
+    const { service, last, minutes } = settled(10);
+    service.set(idOf(4), {
+      magnitude: 4,
+      clock: clock(minutes + 5),
+      listedAs: { magnitude: 3.5 },
+    });
+    const lagging = pollGeonet(service, at(minutes + 10), last);
+    expect(stateOf(lagging).events[idOf(4)]).toHaveProperty("again");
+    service.set(idOf(4), { quality: "deleted", listed: false, clock: clock(minutes + 15) });
+    const next = pollGeonet(service, at(minutes + 20), lagging);
+    expect(next.out.ended).toEqual([idOf(4)]);
+  });
+
+  it("is asked for once an hour where it is missing and has no detail either", () => {
+    const { service, last, minutes } = settled(10);
+    service.set(idOf(4), { listed: false, detailed: false });
+    const asked: number[] = [];
+    let poll = last;
+    for (let n = 1; n <= 8; n++) {
+      poll = pollGeonet(service, at(minutes + n * 10), poll);
+      if (poll.items.length > 0) asked.push(n);
+    }
+    expect(asked).toEqual([1, 7]);
+  });
+
   it("is settled again with the list that has it back", () => {
     const { service, last, minutes } = settled(10);
     service.set(idOf(4), { listed: false });
@@ -312,6 +338,48 @@ describe("a list that says less than it should", () => {
   it("is told to the operator where it is none", () => {
     expect(answering(() => "<html>maintenance</html>").lacks).toMatch(/could not be read/);
     expect(answering(() => undefined).lacks).toBeUndefined();
+  });
+});
+
+describe("the list of what changed, without that of the whole 72 hours", () => {
+  const without = (service: GeonetService, whole: () => ReturnType<GeonetService["answer"]>) => {
+    const answer = service.answer.bind(service);
+    service.answer = (operation, args, now) =>
+      operation === "window" && args["updated"] === undefined
+        ? whole()
+        : answer(operation, args, now);
+    return () => {
+      service.answer = answer;
+    };
+  };
+  const page = () => ({ status: 200, body: Buffer.from("<html>maintenance</html>") });
+  const none = () => ({ status: 204 });
+
+  it.each([
+    ["which is a page", page],
+    ["which is empty", none],
+  ])("has only the changed event asked for: %s", (_, whole) => {
+    const { service, last, minutes } = settled(20);
+    service.set(idOf(5), { magnitude: 3, clock: clock(minutes + 5) });
+    const restore = without(service, whole);
+    const poll = pollGeonet(service, at(minutes + 10), last);
+    expect(poll.items).toEqual([idOf(5)]);
+    expect(Object.values(stateOf(poll).events).filter(({ again }) => again)).toEqual([]);
+    expect(poll.inForce.size).toBe(20);
+    restore();
+    expect(pollGeonet(service, at(minutes + 20), poll).items).toEqual([]);
+  });
+
+  it("leaves the magnitude below which events are left out as it was, and says so", () => {
+    const service = serviceOf(600);
+    const first = pollGeonet(service, at(0));
+    const { floor } = stateOf(first);
+    expect(floor).toBeGreaterThan(1);
+    service.set(idOf(599), { magnitude: 4, clock: clock(5) });
+    without(service, page);
+    const poll = pollGeonet(service, at(10), first);
+    expect(stateOf(poll).floor).toBe(floor);
+    expect(poll.lacks).toMatch(/^some earthquakes .* could not be read$/);
   });
 });
 

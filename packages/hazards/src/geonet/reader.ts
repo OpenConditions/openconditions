@@ -60,6 +60,8 @@ interface Lists {
   lines: Record<string, GeonetLine>;
   /** Those changed since the last poll. */
   updated: string[];
+  /** Whether the lines are those of the whole coverage, so that one missing tells something. */
+  covered?: true;
   /** Whether the catalogue answered with something that is no list. */
   unreadable?: true;
 }
@@ -122,6 +124,7 @@ function note(lists: Lists, answer: AnsweredRequest): void {
   }
   const lines = geonetLines(bodyOf(answer));
   if (lines === undefined) lists.unreadable = true;
+  if (lines?.length && answer.arguments["updated"] === undefined) lists.covered = true;
   for (const line of lines ?? []) {
     lists.lines[line.id] = line;
     if (answer.arguments["updated"] !== undefined) lists.updated.push(line.id);
@@ -145,7 +148,6 @@ const isQuake = ({ type = "earthquake" }: GeonetLine): boolean => type === "eart
  * left out does not come and go with every poll.
  */
 function floorOf(floor: number | undefined, lines: readonly GeonetLine[]): number | undefined {
-  if (lines.length === 0) return floor;
   const strongest = lines
     .filter(isQuake)
     .flatMap(({ magnitude }) => (magnitude === undefined ? [] : [magnitude]))
@@ -176,8 +178,9 @@ function survey(ctx: ParseContext, lists: Lists): Survey {
   const { events: held, floor: before } = heldOf(ctx);
   const inForce = new Set(ctx.retained);
   const until = Date.parse(ctx.fetchedAt);
+  const { covered = false } = lists;
   const lines = Object.values(lists.lines);
-  const floor = floorOf(before, lines);
+  const floor = covered ? floorOf(before, lines) : before;
   const shown = (time: unknown) =>
     time === undefined || Date.parse(String(time)) + GEONET_COVERAGE_MS > until;
   /** Weaker than the floor by all that is known of it, and nothing says that it ended. */
@@ -187,21 +190,22 @@ function survey(ctx: ParseContext, lists: Lists): Survey {
     const isWeak = (magnitude: unknown) =>
       floor !== undefined && typeof magnitude === "number" && magnitude < floor;
     if (!isWeak(listed) || (prior && !isWeak(magnitudeOf(prior)))) return false;
-    return line ? isQuake(line) : !prior && !(lines.length > 0 && inForce.has(id));
+    return line ? isQuake(line) : !prior && !(covered && inForce.has(id));
   };
   const isDue = (id: string): boolean => {
     const [line, prior, header] = [lists.lines[id], held[id], lists.recent[id]];
     // Of a record in force alone, no answer at all tells nothing.
-    if (prior === undefined) return lines.length > 0 || header !== undefined;
+    if (prior === undefined) return covered || line !== undefined || header !== undefined;
+    const isMissing = covered && line === undefined && !isOver(prior);
     return (
       lists.updated.includes(id) ||
       (header !== undefined &&
         prior.feature !== undefined &&
         !geonetSameReport(header, prior.feature)) ||
       (line !== undefined && line.text !== prior.line) ||
-      (prior.again === undefined
-        ? line === undefined && lines.length > 0 && !isOver(prior)
-        : Date.parse(prior.again) <= until)
+      // Once it was asked for, its line is forgotten, and then it waits for its time.
+      (isMissing && (prior.line !== undefined || prior.again === undefined)) ||
+      (prior.again !== undefined && Date.parse(prior.again) <= until)
     );
   };
   const followed = Object.entries(held).flatMap(([id, { feature, solution }]) =>
@@ -216,8 +220,8 @@ function survey(ctx: ParseContext, lists: Lists): Survey {
   const quakes = lines.filter(({ time }) => shown(time)).filter(isQuake);
   const left = quakes.filter(({ id }) => isLeftOut(id)).length;
   const lacks: string[] = [];
-  if (floor !== undefined && (left > 0 || lines.length === 0)) {
-    const which = lines.length > 0 ? `${left} of ${quakes.length}` : "some";
+  if (floor !== undefined && (left > 0 || !covered)) {
+    const which = covered ? `${left} of ${quakes.length}` : "some";
     lacks.push(
       `${which} earthquakes of the last 72 hours are left out, all below magnitude ` +
         `${floor.toFixed(1)}, for there are too many to follow`,
@@ -473,7 +477,8 @@ export function parseGeonet(
         held.events[id] = { ...(prior?.feature ? { feature: prior.feature } : {}), ...read };
       } else if (prior) {
         // A solution without its report would be half of another revision.
-        held.events[id] = { ...prior, again: line ? at : later };
+        const { line: _, ...known } = prior;
+        held.events[id] = line ? { ...prior, again: at } : { ...known, again: later };
       }
       return;
     }
@@ -483,8 +488,7 @@ export function parseGeonet(
     if (found === undefined && properties(feature)["quality"] !== "deleted")
       throw new Error("GeoNet exact-event incomplete");
     const now = { feature, ...read };
-    const fitting =
-      isOver(now) || (line ? fits(line, solution) : Object.keys(lists.lines).length === 0);
+    const fitting = isOver(now) || (line ? fits(line, solution) : !lists.covered);
     held.events[id] = fitting ? now : { ...now, again: later };
     state(id, feature, solution);
   };
