@@ -7,7 +7,7 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createGunzip } from "node:zlib";
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, buildConnector, fetch as undiciFetch } from "undici";
 import { hostOfUrl, isAddress, isGlobalAddress } from "./addresses.js";
 import { envInt } from "./env-number.js";
 import { GUNZIP_CHUNK_BYTES } from "./held.js";
@@ -311,6 +311,16 @@ export interface GuardedConnectOptions {
    * it is given `https` addresses only, where a host has to prove its name.
    */
   client?: typeof fetch;
+  /**
+   * Awaited for each request once its connection stands, before anything is
+   * written to it, and not at all for one that never comes that far. Rejecting
+   * keeps the request from being sent, and the fetch rejects with the same error.
+   * What it returns is called as the request is handed to the connection: one it
+   * is not called for was certainly not sent, whatever the fetch rejects with.
+   * `signal` ends with the request. A client that does not connect through this
+   * guard may connect at any time, so it is asked before that one is given the request.
+   */
+  connected?: (signal: AbortSignal) => Promise<() => void>;
 }
 
 // `dispatcher` is an undici extension to the standard RequestInit — undici's
@@ -333,6 +343,46 @@ export function withConnection(
     const own = (init as GuardedInit | undefined)?.connect;
     return guarded(input, { ...init, connect: { ...own, ...connect } } as GuardedInit);
   };
+}
+
+type Connected = NonNullable<GuardedConnectOptions["connected"]>;
+
+/** Asks `connected` of a request that is still wanted. */
+async function askConnected(connected: Connected, signal: AbortSignal): Promise<() => void> {
+  signal.throwIfAborted();
+  const sent = await connected(signal);
+  signal.throwIfAborted();
+  return sent;
+}
+
+/** undici's own connector, which hands a connection over only once `connected` has agreed. */
+function connectorAsking(
+  ask: () => Promise<() => void>,
+  options: buildConnector.BuildOptions,
+): buildConnector.connector {
+  const connect = buildConnector(options);
+  return (to, callback) =>
+    // Returned, as undici's own returns it: an attempt is ended by its socket.
+    connect(to, (error, socket) => {
+      if (error) {
+        callback(error, null);
+        return;
+      }
+      ask().then(
+        (sent) => {
+          if (socket.destroyed) {
+            callback(new Error("the connection closed before the request was sent"), null);
+            return;
+          }
+          sent();
+          callback(null, socket);
+        },
+        (cause: unknown) => {
+          socket.destroy();
+          callback(cause instanceof Error ? cause : new Error("not sent", { cause }), null);
+        },
+      );
+    });
 }
 
 /**
@@ -397,6 +447,8 @@ export function guardedFetch(
     let agent: Agent | undefined;
     let settled: DispatchSettled | undefined;
     let answer: Response | undefined;
+    /** Why `connected` kept the request back, which the client wraps in an error of its own. */
+    let refusal: { error: unknown } | undefined;
     // Cut off without an answer, a request may still be at work where it went.
     const settle = (receivedBytes = 0) => {
       if (answer !== undefined || !signal.aborted) settled?.(answer, receivedBytes);
@@ -418,7 +470,7 @@ export function guardedFetch(
         assertPublicUrl(currentUrl, allowedHosts);
         assertProviderMethod(currentUrl, currentInit);
         const destination = new URL(currentUrl);
-        const { client, ...tls } = needs;
+        const { client, connected, ...tls } = needs;
         if (client && destination.protocol !== "https:") {
           throw new Error("Impersonated requests must use https");
         }
@@ -437,6 +489,16 @@ export function guardedFetch(
         signal.throwIfAborted();
         const pinned = addrs.map(({ address, family }) => ({ address, family }));
 
+        const ask =
+          connected &&
+          (() =>
+            askConnected(connected, signal).catch((error: unknown) => {
+              refusal = { error };
+              throw error;
+            }));
+        // Only undici's own fetch goes by the agent below. Any other may connect when it likes.
+        const dials = !client && baseFetch === (undiciFetch as unknown as typeof fetch);
+
         // Per-hop dispatcher that dials only the validated IPs. `connect.lookup`
         // receives the ORIGINAL hostname (so Host/SNI stay correct) but resolves
         // it to the pinned addresses — no second, unchecked DNS resolution
@@ -446,23 +508,31 @@ export function guardedFetch(
         // full while a long parse blocks the event loop (DGT, FIRMS and Bison
         // Futé did, mid-body), where HTTP/1.1 leaves the bytes waiting in TCP.
         if (!client) {
+          const connect = {
+            autoSelectFamily: true,
+            lookup: (
+              _h: string,
+              _o: unknown,
+              cb: (e: Error | null, addrs: LookupAddress[]) => void,
+            ) => cb(null, pinned),
+            ...(tls.cert ? tls : {}),
+          };
           agent = new Agent({
             allowH2: false,
-            connect: {
-              autoSelectFamily: true,
-              lookup: (
-                _h: string,
-                _o: unknown,
-                cb: (e: Error | null, addrs: LookupAddress[]) => void,
-              ) => cb(null, pinned),
-              ...(tls.cert ? tls : {}),
-            },
+            connect: ask && dials ? connectorAsking(ask, { allowH2: false, ...connect }) : connect,
           });
         }
 
         settled = await reserve(opts.dispatch, destination.host, time, signal);
         signal.throwIfAborted();
-        const send = client ?? baseFetch;
+        const transport = client ?? baseFetch;
+        const send: typeof fetch =
+          ask && !dials
+            ? async (to, sending) => {
+                (await ask())();
+                return transport(to, sending);
+              }
+            : transport;
         const res = await withinDeadline(
           (opts.metered?.(send) ?? send)(currentUrl, {
             ...currentInit,
@@ -514,7 +584,10 @@ export function guardedFetch(
               CROSS_HOST_HEADERS.has(k),
             );
             currentInit = { ...currentInit, headers: new Headers(kept) };
-            needs = client ? { client } : {};
+            needs = {
+              ...(client ? { client } : {}),
+              ...(connected ? { connected } : {}),
+            };
           }
           currentUrl = next;
           redirectedBy = host;
@@ -526,7 +599,7 @@ export function guardedFetch(
       throw new Error(`too many redirects (>${opts.maxRedirects}) fetching ${redact(startUrl)}`);
     } catch (error) {
       finish(true);
-      throw error;
+      throw refusal ? refusal.error : error;
     }
   }) as typeof fetch;
 }

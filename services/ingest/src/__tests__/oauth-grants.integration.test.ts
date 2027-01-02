@@ -1,5 +1,10 @@
 import { SecretsKey } from "@openconditions/core/server";
-import type { CatalogFeed, StoredGrant } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  type DispatchGate,
+  guardedFetch,
+  type StoredGrant,
+} from "@openconditions/ingest-framework";
 import {
   createTestDatabase,
   dumpHolds,
@@ -102,11 +107,26 @@ async function storedTokens(store = pgOAuthGrantStore(sql, secrets)) {
 
 const feed = () => repoFeed("eumetsat-slstr-fires") as CatalogFeed;
 
-function grantRequest(fetchFn: typeof fetch) {
+/** A request whose tokens `fetchFn` answers for, sent by the egress guard. */
+function grantRequest(fetchFn: typeof fetch, dispatch?: DispatchGate) {
   const auth = feed().auth;
   if (auth?.kind !== "oauth2-authorization-code") throw new Error("not a grant feed");
-  return { key: KEY, auth, clientId: "api-public-auth-code", fetch: fetchFn };
+  const fetch = guardedFetch(
+    fetchFn,
+    { maxBytes: 10_000, timeoutMs: 20_000, maxRedirects: 0, ...(dispatch ? { dispatch } : {}) },
+    {},
+    async () => [{ address: "93.184.216.34", family: 4 }],
+  );
+  return { key: KEY, auth, clientId: "api-public-auth-code", fetch };
 }
+
+/** What the row says of a refresh under way and of its end. */
+async function standing() {
+  const [row] = await sql`
+    SELECT refresh_started_at, rejected_at, last_error FROM conditions.oauth_grant`;
+  return row;
+}
+const AS_IT_WAS = { refresh_started_at: null, rejected_at: null, last_error: null };
 
 describe("the grants in conditions.oauth_grant", () => {
   it("is refreshed once by two processes that find the access token expired together", async () => {
@@ -208,6 +228,107 @@ describe("the grants in conditions.oauth_grant", () => {
       expect(count).toBe(1);
     },
   );
+
+  it("reserves nothing for a request that is not let go, nor while it is still held back", async () => {
+    await storeGrant({ accessExpiresAt: NOW - 1 });
+    const endpoint = tokenEndpoint();
+    const paused = new Error("not asked: its account is to be left alone");
+    let whileHeld: unknown;
+    const held = grantRequest(endpoint.fn, async () => {
+      // A process that ends here leaves the row like this.
+      whileHeld = await standing();
+      throw paused;
+    });
+    await expect(createOAuthGrants(sql, secrets, () => NOW).accessToken(held)).rejects.toBe(paused);
+    expect(whileHeld).toEqual(AS_IT_WAS);
+    expect(await standing()).toEqual(AS_IT_WAS);
+    const next = createOAuthGrants(other, secrets, () => NOW);
+    expect(await next.accessToken(grantRequest(endpoint.fn))).toBe("access-2");
+    expect(endpoint.requests).toHaveLength(1);
+  });
+
+  it("takes back a reservation that was committed once its caller had given up", async () => {
+    await storeGrant({ accessExpiresAt: NOW - 1 });
+    const endpoint = tokenEndpoint();
+    const caller = new AbortController();
+    const reason = new Error("the process stops");
+    const held = await other.reserve();
+    let refreshing: Promise<unknown>;
+    try {
+      await held`BEGIN`;
+      await held`SELECT 1 FROM conditions.oauth_grant FOR UPDATE`;
+      refreshing = createOAuthGrants(sql, secrets, () => NOW)
+        .accessToken(grantRequest(endpoint.fn), caller.signal)
+        .catch((err: unknown) => err);
+      await expect
+        .poll(async () => {
+          const [waiting] = await held`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          return waiting?.["n"];
+        })
+        .toBe(1);
+      caller.abort(reason);
+    } finally {
+      await held`COMMIT`;
+      held.release();
+    }
+    expect(await refreshing).toBe(reason);
+    expect(await standing()).toEqual(AS_IT_WAS);
+    expect(endpoint.requests).toEqual([]);
+    const next = createOAuthGrants(other, secrets, () => NOW);
+    expect(await next.accessToken(grantRequest(endpoint.fn))).toBe("access-2");
+  });
+
+  it("takes it back later where the database was away", async () => {
+    await storeGrant({ accessExpiresAt: NOW - 1 });
+    const endpoint = tokenEndpoint();
+    const caller = new AbortController();
+    let away = 1;
+    const flaky = new Proxy(sql, {
+      apply(target, self, args: [readonly string[], ...unknown[]]) {
+        if (args[0].join("").includes("refresh_started_at = NULL") && away-- > 0) {
+          return Promise.reject(new Error("the database is away"));
+        }
+        return Reflect.apply(target, self, args);
+      },
+      get(target, key) {
+        if (key !== "begin") return Reflect.get(target, key);
+        return async (...args: Parameters<typeof target.begin>) => {
+          const result = await target.begin(...args);
+          // It is reserved now, and given up before the token goes.
+          caller.abort(new Error("the process stops"));
+          return result;
+        };
+      },
+    });
+    await expect(
+      createOAuthGrants(flaky, secrets, () => NOW).accessToken(
+        grantRequest(endpoint.fn),
+        caller.signal,
+      ),
+    ).rejects.toThrow("the process stops");
+    expect((await standing())?.["refresh_started_at"]).toBeTruthy();
+    await expect.poll(standing, { timeout: 15_000, interval: 250 }).toEqual(AS_IT_WAS);
+    expect(endpoint.requests).toEqual([]);
+  });
+
+  it("leaves another's reservation alone when it loses the race for it", async () => {
+    await storeGrant({ accessExpiresAt: NOW - 1 });
+    const slow = tokenEndpoint();
+    const winner = createOAuthGrants(sql, secrets, () => NOW);
+    const loser = createOAuthGrants(other, secrets, () => NOW);
+    let first: Promise<string> | undefined;
+    const late = grantRequest(slow.fn, async () => {
+      // The other one reserves the same version while this one waits at its gate.
+      first ??= winner.accessToken(grantRequest(slow.fn));
+      await expect.poll(async () => (await standing())?.["refresh_started_at"]).toBeTruthy();
+      return () => {};
+    });
+    expect(await loser.accessToken(late)).toBe("access-2");
+    expect(await first).toBe("access-2");
+    expect(slow.requests).toHaveLength(1);
+  });
 
   it("persists the rotated refresh token sealed, never in clear", async () => {
     await storeGrant({ accessExpiresAt: NOW - 1 });

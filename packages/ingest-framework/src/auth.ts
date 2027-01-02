@@ -226,12 +226,13 @@ function oauthGrantFetch(
     if (!grants) {
       throw new Error(`feed ${feed.id}: no store of OAuth2 grants to read ${request.key} from`);
     }
-    const token = await grants.accessToken(request);
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const token = await grants.accessToken(request, signal);
     const res = await send(token, input, init);
     if (res.status !== 401) return res;
     await res.body?.cancel();
-    await grants.invalidate(request.key, token);
-    return send(await grants.accessToken(request), input, init);
+    await grants.invalidate(request.key, token, signal);
+    return send(await grants.accessToken(request, signal), input, init);
   };
 }
 

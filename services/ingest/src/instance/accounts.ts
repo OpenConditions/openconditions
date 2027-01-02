@@ -655,11 +655,7 @@ async function takeLogin(
   const held = new OAuthGrants({
     read: async () => undefined,
     locked: (_key, fn) =>
-      fn(
-        undefined,
-        async () => {},
-        async () => {},
-      ),
+      fn(undefined, async () => {}, { reserve: async () => {}, release: async () => {} }),
   });
   const work = commandWork(ctx.sql, ctx.instanceId, "login", ctx.fetch);
   const grant = await work(feed, async ({ fetch }) => {

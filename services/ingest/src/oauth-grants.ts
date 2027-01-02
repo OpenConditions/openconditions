@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   assertStoredSecretsOpen,
+  coreLog,
   type SecretPlace,
   type SecretsKey,
   type SecretTable,
@@ -10,6 +11,7 @@ import {
 import {
   type OAuthGrantStore,
   OAuthGrants,
+  type RefreshReservation,
   type StoredGrant,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
@@ -66,10 +68,47 @@ interface GrantRow extends postgres.Row {
   interrupted: boolean | null;
 }
 
+/** How often a database that was away is asked again to take a reservation back. */
+const TAKE_BACK_EVERY_MS = 5_000;
+
+/**
+ * Takes back the reservation `version` names, if it still stands: its token was
+ * not sent. That asks for no permit, since it allows nothing. Nobody else knows that it
+ * is over, so while the database is away it is tried again beside the work, for
+ * as long as the process has its connections.
+ */
+async function takeBack(sql: postgres.Sql, key: string, version: string): Promise<void> {
+  const attempt = () => sql`
+    UPDATE conditions.oauth_grant SET refresh_started_at = NULL
+     WHERE grant_key = ${key} AND version = ${version}`;
+  const again = async () => {
+    for (;;) {
+      await sleep(TAKE_BACK_EVERY_MS, undefined, { ref: false });
+      try {
+        await attempt();
+        return;
+      } catch (err) {
+        if ((err as { code?: unknown }).code === "CONNECTION_ENDED") return;
+      }
+    }
+  };
+  try {
+    await attempt();
+  } catch (err) {
+    coreLog.warn(`[ingest] OAuth2 grant ${key}: a refresh not sent is still reserved:`, err);
+    void again();
+  }
+}
+
 /** Wait outside a transaction for the winning refresh, including on another role. */
-async function available(sql: postgres.Sql, key: string): Promise<GrantRow | undefined> {
+async function available(
+  sql: postgres.Sql,
+  key: string,
+  signal?: AbortSignal,
+): Promise<GrantRow | undefined> {
   const until = performance.now() + WAIT_MS;
   for (let delay = 25; ; delay = Math.min(500, delay * 2)) {
+    signal?.throwIfAborted();
     const [row] = await sql<GrantRow[]>`
       SELECT *, refresh_started_at < now() - ${OVERDUE_REFRESH_SEC} * interval '1 second' AS interrupted
         FROM conditions.oauth_grant WHERE grant_key = ${key}`;
@@ -79,14 +118,18 @@ async function available(sql: postgres.Sql, key: string): Promise<GrantRow | und
         `OAuth2 grant ${key}: refresh still outstanding; if interrupted, ${grantLoginHint(key)}`,
       );
     }
-    await sleep(delay);
+    await sleep(delay, undefined, { signal });
   }
 }
 
 /**
- * Each token version has a single durable reservation. A login replaces the
+ * Each token version has a single durable reservation, taken under a version of
+ * its own: whoever took it ends it and nobody else. A login replaces the
  * version and revocation removes it. Neither waits for the provider. The
- * request itself runs outside both transactions, through the poll's gate.
+ * request itself runs outside both transactions, through the poll's gate. A
+ * process that ends before the token goes out has reserved nothing yet, and one
+ * that ends after that leaves the reservation standing, since the provider may
+ * have replaced the token.
  */
 export function pgOAuthGrantStore(
   sql: postgres.Sql,
@@ -104,7 +147,7 @@ export function pgOAuthGrantStore(
 
   async function complete(
     key: string,
-    before: GrantRow | undefined,
+    before: string | undefined,
     reserved: boolean,
     next: StoredGrant,
   ) {
@@ -116,14 +159,11 @@ export function pgOAuthGrantStore(
         SELECT version, refresh_started_at FROM conditions.oauth_grant
          WHERE grant_key = ${key} FOR UPDATE`;
         if (current?.version === version) return;
-        if (
-          current?.version !== before?.version ||
-          Boolean(current?.refresh_started_at) !== reserved
-        ) {
+        if (current?.version !== before || Boolean(current?.refresh_started_at) !== reserved) {
           throw new Error(`OAuth2 grant ${key} changed during renewal`);
         }
         writing = true;
-        await writeGrant(tx, secrets, key, next, version, !before);
+        await writeGrant(tx, secrets, key, next, version, before === undefined);
       });
     try {
       await save();
@@ -136,24 +176,33 @@ export function pgOAuthGrantStore(
   }
 
   return {
-    async read(key) {
-      const row = await available(sql, key);
+    async read(key, signal) {
+      const row = await available(sql, key, signal);
       return row ? storedGrant(row, secrets) : undefined;
     },
-    async locked(key, fn) {
+    async locked(key, fn, signal) {
       for (;;) {
-        const row = await available(sql, key);
-        let reserved = false;
-        const reserve = async () => {
-          if (!row || reserved) throw new Error("no refresh token to reserve");
-          const won = await change(async (tx) => {
-            const updated = await tx`
-              UPDATE conditions.oauth_grant SET refresh_started_at = clock_timestamp()
-               WHERE grant_key = ${key} AND version = ${row.version} AND refresh_started_at IS NULL`;
-            return updated.count === 1;
-          });
-          if (!won) throw LOST_RESERVATION;
-          reserved = true;
+        const row = await available(sql, key, signal);
+        let reserved: string | undefined;
+        const reservation: RefreshReservation = {
+          async reserve() {
+            if (!row || reserved) throw new Error("no refresh token to reserve");
+            // Noted before it is taken: a commit nobody answered for may stand.
+            const version = randomUUID();
+            reserved = version;
+            const won = await change(async (tx) => {
+              const updated = await tx`
+                UPDATE conditions.oauth_grant
+                   SET refresh_started_at = clock_timestamp(), version = ${version}
+                 WHERE grant_key = ${key} AND version = ${row.version}
+                   AND refresh_started_at IS NULL`;
+              return updated.count === 1;
+            });
+            if (!won) throw LOST_RESERVATION;
+          },
+          async release() {
+            if (reserved !== undefined) await takeBack(sql, key, reserved);
+          },
         };
         let next: StoredGrant | undefined;
         const write = async (grant: StoredGrant) => {
@@ -161,12 +210,14 @@ export function pgOAuthGrantStore(
         };
         let answer: Awaited<ReturnType<typeof fn>>;
         try {
-          answer = await fn(row && storedGrant(row, secrets), write, reserve);
+          answer = await fn(row && storedGrant(row, secrets), write, reservation);
         } catch (error) {
           if (error === LOST_RESERVATION) continue;
           throw error;
         }
-        if (next !== undefined) await complete(key, row, reserved, next);
+        if (next !== undefined) {
+          await complete(key, reserved ?? row?.version, reserved !== undefined, next);
+        }
         return answer;
       }
     },

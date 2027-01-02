@@ -1,12 +1,12 @@
 import { SecretsKey } from "@openconditions/core/server";
-import { feedGrantRequest } from "@openconditions/ingest-framework";
+import { feedGrantRequest, guardedFetch } from "@openconditions/ingest-framework";
 import { StaleRevisionError } from "@openconditions/storage";
 import { dumpHolds, dumpTable } from "@openconditions/test-database";
 import { afterEach, describe, expect, it } from "vitest";
 import { requestDigest } from "../acquisition/execution.js";
 import { reviewableFeeds } from "../acquisition/selection.js";
 import { readApprovals } from "../acquisition/stored.js";
-import { assertPermit, WorkSuperseded } from "../authority/permit.js";
+import { assertPermit, type WorkPermit, WorkSuperseded } from "../authority/permit.js";
 import { credentialSource } from "../credentials/source.js";
 import { readBasis } from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
@@ -495,6 +495,11 @@ describe("a login", () => {
     });
     return asked;
   };
+  /** `fetch` behind the egress guard, which knows when a token leaves. */
+  const guarded = (fetch: typeof globalThis.fetch) =>
+    guardedFetch(fetch, { maxBytes: 10_000, timeoutMs: 20_000, maxRedirects: 0 }, {}, async () => [
+      { address: "93.184.216.34", family: 4 },
+    ]);
   const granted = () =>
     Response.json({
       access_token: TOKENS.access,
@@ -535,7 +540,7 @@ describe("a login", () => {
       await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
       const request = feedGrantRequest(
         await feedOf(LOGGED_IN),
-        t.ctx.fetch!,
+        guarded(t.ctx.fetch!),
         await held(LOGGED_IN),
       )!;
       await createOAuthGrants(t.sql, t.ctx.secretsKey).accessToken(request);
@@ -608,7 +613,7 @@ describe("a login", () => {
       await response;
       return Response.json({ access_token: "late", refresh_token: "old-rotation" });
     };
-    const request = feedGrantRequest(feed, fetch, await held(LOGGED_IN))!;
+    const request = feedGrantRequest(feed, guarded(fetch), await held(LOGGED_IN))!;
     const grants = createOAuthGrants(t.sql, t.ctx.secretsKey, Date.now, permit);
     const result = grants.accessToken(request).catch((err: unknown) => err);
     await Promise.race([
@@ -667,6 +672,52 @@ describe("a login", () => {
     const [row] = await t.sql`SELECT refresh_started_at FROM conditions.oauth_grant`;
     expect(row?.["refresh_started_at"]).toBeTruthy();
   });
+
+  it.each(["denied", "paused by the publisher"])(
+    "stays usable where the poll is %s before its token is sent",
+    async (how) => {
+      t = await keyed();
+      provider(granted);
+      await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "original" });
+      await t.approve(LOGGED_IN);
+      await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
+      const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find(
+        (f) => f.id === LOGGED_IN,
+      )!;
+      const sent: string[] = [];
+      const deps = {
+        sql: t.sql,
+        authority: await testAuthority(t.sql),
+        now: () => new Date().toISOString(),
+        credentialSource: credentialSource(t.sql, t.ctx),
+        grantSession: (permit: WorkPermit) =>
+          createOAuthGrants(t.sql, t.ctx.secretsKey, Date.now, permit),
+        fetch: (async (input) => {
+          sent.push(String(input));
+          return Response.json({});
+        }) as typeof fetch,
+      };
+      await runSource(feed, {
+        ...deps,
+        // Admitted, and not yet asked for its request.
+        async lookup() {
+          if (how === "denied") {
+            await t.operations.deny({ ...WHO, ids: [LOGGED_IN], uses: ["display"] });
+          } else {
+            await t.sql`
+              INSERT INTO conditions.provider_account (key, opened_at, not_before)
+              VALUES (${`host ${new URL(TOKEN_URL).host}`}, now(), now() + interval '1 hour')`;
+          }
+          return [{ address: "93.184.216.34", family: 4 }];
+        },
+      });
+      expect(sent).toEqual([]);
+      const [row] = await t.sql`
+        SELECT refresh_started_at, rejected_at, last_error FROM conditions.oauth_grant`;
+      expect(row).toEqual({ refresh_started_at: null, rejected_at: null, last_error: null });
+      await expect(held(LOGGED_IN)).resolves.toBeDefined();
+    },
+  );
 
   it("does not commit a rotation after loss of the poll's lease", async () => {
     const slow = await refreshing("heavy");
