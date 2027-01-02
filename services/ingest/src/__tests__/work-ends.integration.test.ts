@@ -51,7 +51,9 @@ const gone = () =>
 /** The suite's pool, every statement of which fails while the database is away. */
 const flaky = (): postgres.Sql =>
   new Proxy(sql, {
-    apply: (target, self, args) => (away ? gone() : Reflect.apply(target as never, self, args)),
+    // Called with a name, it only quotes it and asks the database nothing.
+    apply: (target, self, args) =>
+      away && Array.isArray(args[0]?.raw) ? gone() : Reflect.apply(target as never, self, args),
     get: (target, key) =>
       key === "begin"
         ? (...args: unknown[]) => (away ? gone() : Reflect.apply(target.begin, target, args))

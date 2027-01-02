@@ -76,7 +76,14 @@ it("withdraws missing segments only from complete subset and empty snapshots", a
   await seed();
   expect((await poll(document(MEMBERS.slice(0, 1)))).error).toBeUndefined();
   expect(await rows()).toHaveLength(1);
-  expect((await poll(document([]))).error).toBeUndefined();
+  // A drop to nothing has to be said for ten minutes, in three polls.
+  for (const minutes of [5, 10, 15]) {
+    expect(await rows()).toHaveLength(1);
+    const at = new Date(Date.parse(LATER) + minutes * 60_000).toISOString();
+    const { error } = await poll(document([]), feed, at);
+    if (minutes < 15) expect(error).toMatch(/shrank from 1 to 0/);
+    else expect(error).toBeUndefined();
+  }
   expect(await rows()).toHaveLength(0);
 });
 it.each([

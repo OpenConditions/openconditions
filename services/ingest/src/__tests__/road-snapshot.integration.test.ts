@@ -186,15 +186,20 @@ describe("complete road snapshot acceptance", () => {
     expect(await tombstoned("fi-digitraffic-events", "withdrawn")).toEqual([fiId("GUID50465935")]);
   }, 120_000);
 
-  it("clears the source for a valid complete empty snapshot", async () => {
+  it("clears the source for a complete empty snapshot that stands for ten minutes", async () => {
     await seed("2026-09-12T07:14:00.000Z");
-    const empty = await runSource(feed, {
-      sql,
-      fetch: serve(EMPTY),
-      lookup: fakeLookup,
-      now: () => "2026-09-12T07:16:00.000Z",
-    });
-    expect(empty.error).toBeUndefined();
+    const empty = (minute: number) =>
+      runSource(feed, {
+        sql,
+        fetch: serve(EMPTY),
+        lookup: fakeLookup,
+        now: () => `2026-09-12T07:${minute}:00.000Z`,
+      });
+    for (const minute of [16, 21]) {
+      expect((await empty(minute)).error).toMatch(/shrank from 5 to 0/);
+      expect(await idsAndHashes()).toHaveLength(5);
+    }
+    expect((await empty(26)).error).toBeUndefined();
     expect(await idsAndHashes()).toHaveLength(0);
     expect(await tombstoned("fi-digitraffic-events", "withdrawn")).toHaveLength(5);
   }, 120_000);
@@ -480,15 +485,20 @@ describe("complete road snapshot acceptance — NDW", () => {
     });
   }, 120_000);
 
-  it("clears the source for a valid complete empty publication", async () => {
+  it("clears the source for a complete empty publication that stands for ten minutes", async () => {
     await seedNdw("2026-09-12T07:14:00.000Z");
-    const empty = await runSource(ndwFeed, {
-      sql,
-      fetch: serveXml(ndwXml.replace(/<sit:situation\b[\s\S]*<\/sit:situation>/, "")),
-      lookup: fakeLookup,
-      now: () => "2026-09-12T07:16:00.000Z",
-    });
-    expect(empty.error).toBeUndefined();
+    const empty = (minute: number) =>
+      runSource(ndwFeed, {
+        sql,
+        fetch: serveXml(ndwXml.replace(/<sit:situation\b[\s\S]*<\/sit:situation>/, "")),
+        lookup: fakeLookup,
+        now: () => `2026-09-12T07:${minute}:00.000Z`,
+      });
+    for (const minute of [16, 21]) {
+      expect((await empty(minute)).error).toMatch(/to 0 situations/);
+      expect(await ndwRows()).not.toHaveLength(0);
+    }
+    expect((await empty(26)).error).toBeUndefined();
     expect(await ndwRows()).toHaveLength(0);
   }, 120_000);
 

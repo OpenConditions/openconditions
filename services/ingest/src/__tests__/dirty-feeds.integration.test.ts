@@ -329,8 +329,10 @@ describe.each(Object.entries(publishers))("%s", (_name, publisher) => {
       }
       if (away) continue;
       if (troubled) {
-        // It costs a poll, and nothing of what the last one left.
-        expect(failing, polled.error).toBeDefined();
+        // It costs a poll, and nothing of what the last one left. So does a list as short
+        // as this one of which most is gone, beside as many more that nobody can read.
+        const unread = /more that nobody can read/.test(polled.error ?? "");
+        expect(failing !== undefined || unread, polled.error).toBe(true);
         continue;
       }
       const expected = Object.fromEntries(

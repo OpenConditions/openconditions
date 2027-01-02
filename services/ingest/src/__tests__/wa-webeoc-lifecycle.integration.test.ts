@@ -73,9 +73,14 @@ it("allows deliberate complete-snapshot qualification to withdraw subset and emp
   subset.features = subset.features.slice(0, 1);
   expect((await poll(subset, qualified)).error).toBeUndefined();
   expect(await rows()).toHaveLength(1);
-  expect(
-    (await poll({ type: "FeatureCollection", features: [] }, qualified)).error,
-  ).toBeUndefined();
+  // A drop to nothing has to be said for ten minutes, in three polls.
+  for (const minutes of [5, 10, 15]) {
+    expect(await rows()).toHaveLength(1);
+    const at = new Date(Date.parse(LATER) + minutes * 60_000).toISOString();
+    const { error } = await poll({ type: "FeatureCollection", features: [] }, qualified, at);
+    if (minutes < 15) expect(error).toMatch(/shrank from 1 to 0/);
+    else expect(error).toBeUndefined();
+  }
   expect(await rows()).toHaveLength(0);
 });
 
