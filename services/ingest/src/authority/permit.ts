@@ -151,10 +151,11 @@ export const permitHolds = (sql: Sql | postgres.ReservedSql, permit: WorkPermit)
 
 /**
  * Throws {@link WorkSuperseded} once `permit` holds no more, for a change of the process's
- * own memory.
+ * own memory. As in {@link holdPermit}, the process's own clock is asked as well.
  */
 export async function assertPermit(sql: postgres.Sql, permit: WorkPermit): Promise<void> {
   const [row] = await sql<{ holds: boolean }[]>`SELECT ${permitHolds(sql, permit)} AS holds`;
+  assertAssured(permit);
   if (row?.holds !== true) throw new WorkSuperseded(permit, "nothing it read is kept");
 }
 

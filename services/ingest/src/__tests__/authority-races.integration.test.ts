@@ -18,6 +18,8 @@ import { settleDispatch, workGate } from "../authority/dispatch.js";
 import { claimRole, releaseRole, type WorkAuthority } from "../authority/lease.js";
 import {
   admitWorkIn,
+  assertPermit,
+  carriedUnder,
   closeAbandonedAttempts,
   closeSuperseded,
   guardEffects,
@@ -659,6 +661,19 @@ describe("an abandoned poll and its successor", () => {
       workGate(authority, permit).gate({ host: "example.test", timeoutMs: 1000 }),
     ).rejects.toThrow(WorkSuperseded);
   });
+});
+
+it("keeps nothing in memory for a role in doubt, whatever the database's clock says", async () => {
+  const feed = polledFeed("doubt");
+  await approveFeed(sql, feed);
+  const authority = await testAuthority(sql);
+  const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
+  const { permit } = admission as { permit: WorkPermit };
+  const held = { assured: true };
+  carriedUnder(permit, held);
+  await expect(assertPermit(sql, permit)).resolves.toBeUndefined();
+  held.assured = false;
+  await expect(assertPermit(sql, permit)).rejects.toThrow(WorkSuperseded);
 });
 
 it("remembers the end of another cell's request that was noted during an admission", async () => {

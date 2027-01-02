@@ -124,6 +124,7 @@ function requestInit(
  * The table outlives the poll, so it is kept only while `permitted` says that
  * the poll still has its authority. One that lost it on the way rejects with
  * {@link WorkSuperseded}: what it fetched serves neither this poll nor another.
+ * One that `signal` ended rejects with its reason.
  */
 export async function loadReference(
   feed: CatalogFeed,
@@ -204,6 +205,8 @@ export async function loadReference(
     }
   } catch (err) {
     if (!table || err instanceof WorkSuperseded) binding.discard();
+    // The end of the poll is no failure of the download: there is nobody to give another table to.
+    signal?.throwIfAborted();
     if (err instanceof WorkSuperseded) throw err;
     coreLog.warn(
       `[ingest] ${decoder} load failed for ${feed.id} (${role}):`,

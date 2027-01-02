@@ -114,6 +114,26 @@ describe("loadReference — station registries", () => {
     expect(await load(badFetch)).toBeUndefined();
   });
 
+  it("falls back on no table once its poll has ended, and lets the next one ask again", async () => {
+    const warm = await loadReference(feed(), "sites", okFetch);
+    expect(warm).toBeDefined();
+    const ended = new AbortController();
+    const reason = new Error("the feed was paused");
+    const cut = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      ended.abort(reason);
+      init?.signal?.throwIfAborted();
+      return new Response();
+    }) as unknown as typeof fetch;
+    const later = () => Date.now() + 86_400_000;
+    const load = (fetchFn: typeof fetch, signal?: AbortSignal) =>
+      loadReference(
+        ...([feed(), "sites", fetchFn, later] as const),
+        ...([undefined, {}, undefined, undefined, undefined, undefined, signal] as const),
+      );
+    await expect(load(cut, ended.signal)).rejects.toBe(reason);
+    expect(await load(badFetch)).toBe(warm);
+  });
+
   it("shares equivalent public tables but never carries one across an account or approval change", async () => {
     const fetched = vi.fn(okFetch);
     const load = (src: CatalogFeed, fetchFn: typeof fetch = fetched, approvalEpoch = 1) =>

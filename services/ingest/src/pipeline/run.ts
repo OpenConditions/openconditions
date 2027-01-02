@@ -498,19 +498,25 @@ async function runAttempt(
       src.rawRetention !== "none" && src.rights.retention !== false
         ? beginTransfer(spentBy(attempt.permit), src, role)
         : undefined;
-    const table = await loadReference(
-      src,
-      role,
-      fetchFor(role),
-      Date.now,
-      teeFor(referenceCapture),
-      credentials,
-      importers,
-      () => assertPermit(deps.authority.store, attempt.permit),
-      attempt.permit,
-      received,
-      deps.signal,
-    );
+    let table: Compiled | undefined;
+    try {
+      table = await loadReference(
+        src,
+        role,
+        fetchFor(role),
+        Date.now,
+        teeFor(referenceCapture),
+        credentials,
+        importers,
+        () => assertPermit(deps.authority.store, attempt.permit),
+        attempt.permit,
+        received,
+        deps.signal,
+      );
+    } catch (err) {
+      if (!deps.signal?.aborted) throw err;
+      return failAt("fetch")(err);
+    }
     if (table !== undefined) {
       reference[role] = { decoder: endpoint.decoder, table };
       continue;
