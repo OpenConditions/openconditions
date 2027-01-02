@@ -145,8 +145,13 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     full: {
       feed: "nz-nzta-events",
       at: "2027-01-02T02:02:00.000Z",
-      payloads: { main: "roads/nzta-nz/highway-information.geojson" },
-      gives: { situations: 7 },
+      payloads: {
+        main: [
+          "roads/nzta-nz/highway-information.geojson",
+          "roads/nzta-nz/highway-information-areas.geojson",
+        ],
+      },
+      gives: { situations: 12 },
     },
     nothing: { main: json({ type: "FeatureCollection", features: [] }) },
   },

@@ -128,3 +128,52 @@ it("holds back a table that may have been cut at the end of a row until polls co
   expect((await poll(20, () => half)).error).toBeUndefined();
   expect((await live()).length).toBeLessThan(before.length / 2 + 1);
 }, 60_000);
+
+// Two layers, one series of ids: an event in both is one record, as the later layer has it.
+it("shows an event of two layers once, and ends nothing while one layer fails", async () => {
+  const feed = { ...repoFeed("nz-nzta-events"), id: "nz-nzta-layers-events" };
+  const { poll, live } = source(feed, "situation");
+  const points = JSON.parse(fixture("roads/nzta-nz/highway-information.geojson"));
+  const stretches = JSON.parse(fixture("roads/nzta-nz/highway-information-areas.geojson"));
+  const bridge = points.features.find(
+    ({ properties }: { properties: { eventId: number } }) => properties.eventId === 547334,
+  );
+  const both = {
+    ...stretches,
+    features: [
+      ...stretches.features,
+      { ...bridge, geometry: stretches.features[0].geometry as object },
+    ],
+  };
+  const answer =
+    (first: object | string, second: object | string) =>
+    (url: string): string => {
+      const body = url.includes("/FeatureServer/1/") ? second : first;
+      return typeof body === "string" ? body : JSON.stringify(body);
+    };
+  const shape = async () =>
+    (
+      await db.sql<{ id: string; shape: string }[]>`
+        SELECT id, GeometryType(geom) AS shape FROM conditions.situation
+         WHERE source_id = ${feed.id} AND tombstoned_at IS NULL AND id LIKE ${"%:547334"}`
+    ).map((row) => row.shape);
+
+  expect((await poll(0, answer(points, stretches))).error).toBeUndefined();
+  const all = await live();
+  expect(all).toHaveLength(12);
+  expect(await shape()).toEqual(["POINT"]);
+
+  // NZTA now draws the bridge as a stretch too, and for one poll lists it in both layers.
+  expect((await poll(5, answer(points, both))).error).toBeUndefined();
+  expect(await live()).toEqual(all);
+  expect(await shape()).toEqual(["MULTILINESTRING"]);
+  const moved = { ...points, features: points.features.filter((f: unknown) => f !== bridge) };
+  expect((await poll(10, answer(moved, both))).error).toBeUndefined();
+  expect(await live()).toEqual(all);
+  expect(await shape()).toEqual(["MULTILINESTRING"]);
+
+  for (const [i, bodies] of [answer(moved, SIGN_IN), answer("{}", both)].entries()) {
+    expect((await poll(15 + 5 * i, bodies)).error).toBeDefined();
+    expect(await live()).toEqual(all);
+  }
+});

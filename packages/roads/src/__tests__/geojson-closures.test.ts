@@ -297,6 +297,51 @@ describe("New Zealand's Highway Information layer", () => {
     expect(drafts).toHaveLength(7);
   });
 
+  // Layer 1 of the same service, captured half an hour later.
+  it("closes the stretch of road NZTA closed, and no street of which it closed a slip lane", () => {
+    const stretches = read(
+      "nz-nzta-events",
+      capture("highway-information-areas.geojson"),
+      "2027-01-02T02:30:00Z",
+    );
+    const stretch = (id: number) =>
+      stretches.find((d) => d["id"] === `oc:situation:nz-nzta-events:${id}`) as SituationDraft;
+    // "SH26 is closed between East Ridge Grove and Te Ara Hou Village."
+    expect(stretch(541001)).toMatchObject({
+      kind: "roadworks",
+      validity: { status: "active", start: "2026-02-20T00:49:00.000Z" },
+      location: {
+        geometry: { type: "MultiLineString" },
+        roads: [{ name: [{ text: "SH 26" }] }],
+      },
+    });
+    expect(stretch(541001)["location"]).not.toHaveProperty("direction");
+    expect(effects(stretch(541001))).toMatchObject([{ kind: "closure", scope: "road" }]);
+    expect(stretch(567415)).toMatchObject({
+      kind: "public_event",
+      headline: [{ text: "SH N/A Buckle Street, Wellington" }],
+      severity: { label: "major" },
+      location: { geometry: { type: "LineString" } },
+    });
+    expect(effects(stretch(567415))).toEqual([]);
+    // Lanes closed at night, and an off-ramp to be closed later, each with the impact "Caution".
+    expect(stretch(566387)).toMatchObject({ location: { direction: { compass: "N" } } });
+    expect(stretch(571768)).toMatchObject({
+      location: { roads: [{ carriageway: "exit" }], direction: { compass: "S" } },
+    });
+    for (const id of [566387, 571136, 571768]) expect(effects(stretch(id))).toEqual([]);
+    expect(stretch(571917), "resolved").toBeUndefined();
+    expect(stretches).toHaveLength(5);
+  });
+
+  it("closes a road whose text speaks of a slip lane beside it", () => {
+    const closed = (eventComments: string | null) =>
+      closure(situation("nz-nzta-events", { eventId: 1, impact: "Road Closed", eventComments }));
+    expect(closed("SH 1 is closed. Use the slip lane to leave the highway.")).toBeDefined();
+    expect(closed(null)).toBeDefined();
+    expect(closed("The slip lane is closed until Monday.")).toBeUndefined();
+  });
+
   it("says the same of an event whether its dates are epochs or texts", () => {
     const texts = capture("road-events.geojson");
     const layer = JSON.parse(texts) as { features: { properties: Record<string, unknown> }[] };

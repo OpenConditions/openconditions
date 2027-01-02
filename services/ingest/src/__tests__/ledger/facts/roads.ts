@@ -206,6 +206,22 @@ export const facts: SlotFacts = {
       },
     },
     {
+      // "SH26 is closed between East Ridge Grove and Te Ara Hou Village", along the road.
+      record: "541001",
+      expect: {
+        closed: true,
+        kind: "roadworks",
+        "effects.0.scope": "road",
+        "location.geometry.type": "MultiLineString",
+        "location.roads.0.name.0.text": "SH 26",
+        "location.direction": null,
+        // 1771548540000, 13:49 on 20 February in New Zealand.
+        "validity.start": "2026-02-20T00:49:00.000Z",
+        // Its `expectedResolution` of May 2026 is over, and NZTA still lists it as active.
+        "validity.end": null,
+      },
+    },
+    {
       // A slip "until further notice", without an `endDate`.
       record: "558239",
       expect: {

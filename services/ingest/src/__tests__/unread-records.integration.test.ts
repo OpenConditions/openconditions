@@ -45,7 +45,13 @@ async function harness(id: string, cls: "situation" | "feature") {
         sql: db.sql,
         roles,
         credentials: { "au-nsw-tfnsw.api_key": "key" },
-        fetch: async () => Response.json(body),
+        // NZTA's second layer lists nothing here.
+        fetch: async (url) =>
+          Response.json(
+            String(url).includes("/FeatureServer/1/")
+              ? { type: "FeatureCollection", features: [] }
+              : body,
+          ),
         lookup: async () => [{ address: "93.184.216.34", family: 4 }],
         now: () => new Date(START + minute * 60_000).toISOString(),
         model: { registry, instanceId: "test.local" },
