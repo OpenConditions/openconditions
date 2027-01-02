@@ -7,7 +7,7 @@ import {
 } from "@openconditions/ingest-framework/importer";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { endEvent, skipEvent } from "./event-skips.js";
+import { endEntry, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadRef } from "./model.js";
 import { buildLocalSchedule, isoDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
@@ -295,10 +295,9 @@ export function parseOpen511(json: string | Buffer, src: SourceDescriptor): Road
 
   for (const ev of events) {
     const skip = (reason: RecordSkipReason) => {
-      const stated = typeof ev?.id === "string" && ev.id.trim() !== "" ? ev.id : undefined;
-      skipEvent(src.id, reason, stated === undefined ? undefined : localId(stated));
-      if (stated !== undefined && open511Status(ev.status) !== "active")
-        endEvent(src.id, localId(stated));
+      const id = typeof ev?.id === "string" && ev.id.trim() !== "" ? localId(ev.id) : undefined;
+      if (id !== undefined && open511Status(ev.status) !== "active") endEntry(src.id, reason, id);
+      else skipEvent(src.id, reason, id);
     };
     try {
       const geometry = usableGeometry(ev.geography);

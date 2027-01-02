@@ -47,6 +47,17 @@ export interface RoadSnapshotReport {
   errors: RoadSnapshotError[];
 }
 
+/** How one answer is read. */
+export interface ReadOptions {
+  /** When the poll fetched it; default now. */
+  fetchedAt?: string;
+  /**
+   * Whether every record has to account for itself, as those of a complete snapshot do
+   * (the default). One of any other answer is read as far as it can be.
+   */
+  strict?: boolean;
+}
+
 /** The reconciled view across every partition of one source. */
 export interface ReconciledRoadSnapshot {
   inputCount: number;
@@ -205,29 +216,40 @@ export function readableOf(report: RoadSnapshotReport, sourceId: string): RoadSn
   return { inputCount, records, errors: [], ...(errors.length > 0 ? { unread: errors } : {}) };
 }
 
+/** Whether a copy of a record is by its version, or else by its time, older than `other`. */
+function isOlder(copy: Versioned, other: Versioned): boolean {
+  if (copy.version != null && other.version != null && copy.version !== other.version)
+    return copy.version < other.version;
+  return (
+    copy.versionTime != null &&
+    other.versionTime != null &&
+    Date.parse(copy.versionTime) < Date.parse(other.versionTime)
+  );
+}
+
 /**
  * Says which events are over by the publisher's word, whatever else of them cannot be read:
- * those whose newest version says so, and a situation all of whose listed records do. An
- * older version ends nothing. `records` holds the selected version of each.
+ * those whose selected version says so, and a situation all of whose listed records do. A copy
+ * that nobody can read or place outweighs that word unless it is known to be older. `reports`
+ * are all of a poll, and `records` holds the selected version of each.
  */
 export function endSaidOver(
   sourceId: string,
-  reports: readonly Pick<RoadSnapshotReport, "unread">[],
+  reports: readonly Pick<RoadSnapshotReport, "unread" | "records">[],
   records: readonly RoadSnapshotRecord[],
 ): void {
   const unread = reports.flatMap((report) => report.unread ?? []);
-  const newest = new Map<string | null, RoadSnapshotError>();
-  for (const error of unread) {
-    const held = newest.get(error.id);
-    if (held === undefined || compareSnapshotRank(error, held) > 0) newest.set(error.id, error);
-  }
-  const over = records.filter((record) => {
-    const other = newest.get(record.id);
-    return (
+  const unplaced = reports.flatMap((report) =>
+    report.records.filter(({ disposition }) => disposition === "unlocatable"),
+  );
+  const copies = new Map<string | null, Versioned[]>();
+  for (const copy of [...unread, ...unplaced])
+    copies.set(copy.id, [...(copies.get(copy.id) ?? []), copy]);
+  const over = records.filter(
+    (record) =>
       record.disposition === "terminal" &&
-      (other === undefined || compareSnapshotRank(other, record) <= 0)
-    );
-  });
+      (copies.get(record.id) ?? []).every((copy) => isOlder(copy, record)),
+  );
   const ids = new Set<string | null>(over.map(({ id }) => id));
   const listed = new Set(
     [...records, ...unread].flatMap(({ id, situationId }) => (ids.has(id) ? [] : [situationId])),
@@ -243,10 +265,14 @@ export function endSaidOver(
  * by the greater numeric version, then the later valid version timestamp;
  * identical duplicates collapse; equal-ranked records whose content differs
  * throw, because silently picking one would publish an arbitrary half of a
- * contradictory feed. Output order is by id so the result is independent of
- * partition and record order.
+ * contradictory feed. An answer that is not `strict` takes the first listed of
+ * these. Output order is by id so the result is independent of partition and
+ * record order.
  */
-export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): ReconciledRoadSnapshot {
+export function reconcileRoadSnapshots(
+  reports: readonly RoadSnapshotReport[],
+  { strict = true }: ReadOptions = {},
+): ReconciledRoadSnapshot {
   let inputCount = 0;
   const byId = new Map<string, RoadSnapshotRecord>();
   let duplicates = 0;
@@ -282,6 +308,7 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
       }
       if (order < 0) continue;
       if (existing.fingerprint !== record.fingerprint) {
+        if (!strict) continue;
         throw new Error(
           `snapshot version conflict for ${record.id}: equal-ranked records with different content`,
         );
@@ -327,4 +354,26 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
     terminalIds,
     unlocatableIds,
   };
+}
+
+/**
+ * Reads what the bodies of one poll say together: the newest version of every event, in the
+ * order they list them (a group's first record leads it), and which events are over. An entry
+ * that cannot be read is skipped under its id.
+ */
+export function readSnapshots(
+  sourceId: string,
+  bodies: readonly RoadSnapshotReport[],
+  options: ReadOptions = {},
+): { reconciled: ReconciledRoadSnapshot; events: SnapshotEvent[] } {
+  const reports = bodies.map((body) => readableOf(body, sourceId));
+  const reconciled = reconcileRoadSnapshots(reports, options);
+  const position = new Map<string, number>();
+  for (const { id } of reports.flatMap(({ records }) => records))
+    if (!position.has(id)) position.set(id, position.size);
+  const events = [...reconciled.observations].sort(
+    (a, b) => (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity),
+  );
+  endSaidOver(sourceId, reports, reconciled.records);
+  return { reconciled, events };
 }

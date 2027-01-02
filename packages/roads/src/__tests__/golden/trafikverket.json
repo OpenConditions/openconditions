@@ -46,7 +46,7 @@
       "sourceFormat": "trafikverket",
       "accessMode": "bulk",
       "recordId": "SE_STA_TRISSID_1_9000001",
-      "recordVersion": "SE_STA_TRISSID_1_9000001_D1",
+      "recordVersion": "SE_STA_TRISSID_1_9000001_D1/",
       "sourceUpdatedAt": "2026-10-14T04:02:40.000Z",
       "attribution": {
         "provider": "Trafikverket",
@@ -97,7 +97,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "82817bc6c1485522748ef7d4f70f32c63f590b4f1219310e80b145a2df6b6969"
+    "contentHash": "3a7e138d4a3739d757e36ece28ddaa61148d239a7c522bc0ae865383aa0acff9"
   },
   {
     "id": "oc:situation:se-trafikverket-situations-events:SE_STA_TRISSID_1_9000002",
@@ -144,7 +144,7 @@
       "sourceFormat": "trafikverket",
       "accessMode": "bulk",
       "recordId": "SE_STA_TRISSID_1_9000002",
-      "recordVersion": "SE_STA_TRISSID_1_9000002_D2",
+      "recordVersion": "SE_STA_TRISSID_1_9000002_D2/",
       "sourceUpdatedAt": "2026-10-14T05:55:10.000Z",
       "attribution": {
         "provider": "Trafikverket",
@@ -194,7 +194,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "e11566fa0d636af7114afdc924e948cd0d53cad6ad6acfd64e729e9aba4ad460"
+    "contentHash": "565d2c638a219d5fd12dc60702a72f0334b58320ebcc8fecdd9dfe16ca9d39b3"
   },
   {
     "id": "oc:situation:se-trafikverket-situations-events:SE_STA_TRISSID_1_9000003",
@@ -241,7 +241,7 @@
       "sourceFormat": "trafikverket",
       "accessMode": "bulk",
       "recordId": "SE_STA_TRISSID_1_9000003",
-      "recordVersion": "SE_STA_TRISSID_1_9000003_D1",
+      "recordVersion": "SE_STA_TRISSID_1_9000003_D1/",
       "sourceUpdatedAt": "2026-10-01T08:00:00.000Z",
       "attribution": {
         "provider": "Trafikverket",
@@ -285,7 +285,7 @@
     "effects": [
       {
         "id": "SE_STA_TRISSID_1_9000003_D1/dimension_limit",
-        "sourceRecordRef": "SE_STA_TRISSID_1_9000003_D1",
+        "sourceRecordRef": "SE_STA_TRISSID_1_9000003_D1/",
         "applicability": {
           "kind": "all"
         },
@@ -325,7 +325,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "6a114d3d7df55fa18b2e94e1e7261d32c2d110c5301281efd22336ad796a9822"
+    "contentHash": "dba7031258d27b542d9c52d1740c8e9151929fd0ffd56bff7db51941c01efddb"
   },
   {
     "id": "oc:situation:se-trafikverket-situations-events:SE_STA_TRISSID_1_9000004",
@@ -362,7 +362,7 @@
       "sourceFormat": "trafikverket",
       "accessMode": "bulk",
       "recordId": "SE_STA_TRISSID_1_9000004",
-      "recordVersion": "SE_STA_TRISSID_1_9000004_D1",
+      "recordVersion": "SE_STA_TRISSID_1_9000004_D1/",
       "sourceUpdatedAt": "2026-10-14T06:20:00.000Z",
       "attribution": {
         "provider": "Trafikverket",
@@ -410,6 +410,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "e8fddf3fa3bca7bffa2bdf38352c2279ea8e3a261df4a14075376322f46f9972"
+    "contentHash": "f337e7744f5334ae8f15a848567ad8f8b3073bf94bce7043719c8b97a6203a70"
   }
 ]

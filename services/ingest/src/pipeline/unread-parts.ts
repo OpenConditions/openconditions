@@ -31,12 +31,13 @@ const effectsOf = (draft: RecordDraft) => (draft["effects"] ?? []) as Effect[];
 /** The source record an effect is of: its id is that record's with the effect's kind. */
 const recordOf = ({ id }: Effect) => id.slice(0, Math.max(0, id.lastIndexOf("/")));
 
-/** The source record that what a situation says as a whole is of: its version names it, where there are several. */
+/**
+ * The source record that what a situation says as a whole is of. Where the source groups its
+ * records the version names it, as `<id>/<version>`; any other version has no slash.
+ */
 const leadOf = (draft: RecordDraft): string => {
-  const { recordVersion: version } = field(draft, "provenance");
-  return typeof version === "string" && !/^\d+$/.test(version)
-    ? version.replace(/\/\d+$/, "")
-    : nativeId(draft);
+  const version = String(field(draft, "provenance")["recordVersion"] ?? "");
+  return version.includes("/") ? version.replace(/\/\d*$/, "") : nativeId(draft);
 };
 
 /** The later of a record's own deadline and the one what is kept is given; none where it has none. */
@@ -76,11 +77,60 @@ function severityOf(
     ...(draft["subtype"] === undefined ? {} : { subtype: String(draft["subtype"]) }),
     effects: effects as unknown as SeverityRuleInput["effects"],
   });
-  if (severity["source"] === "declared" || derived === undefined) return severity;
+  if (severity["source"] === "declared") return severity;
+  if (derived === undefined) {
+    const { source: _, ...stated } = severity;
+    return before ? { ...stated, label: "unknown" } : severity;
+  }
   const rank = (label: unknown) => (SEVERITY_LABELS as readonly unknown[]).indexOf(label);
   return before || severity["label"] === "unknown" || rank(severity["label"]) < rank(derived)
     ? { ...severity, label: derived, source: "derived" }
     : severity;
+}
+
+/**
+ * What is left of a situation once its leading record has ended: `effects` of records that
+ * nobody can read. It is where and when the first of them is, and the others keep theirs. What
+ * the former said of it as a whole, its nature and its words, is of none of them, and only
+ * their effects say what they are.
+ */
+function withoutLead(
+  record: RecordDraft,
+  effects: readonly Effect[],
+  registry: Registry,
+): RecordDraft {
+  const [first] = effects as [Effect, ...Effect[]];
+  const { validity, location } = moved(first, record, {});
+  const {
+    sourceUpdatedAt: _,
+    informationSource: __,
+    recordVersion: ___,
+    ...provenance
+  } = field(contentOf(record), "provenance");
+  const scheduled = field({ validity }, "validity")["status"] === "planned";
+  const rest: RecordDraft = {
+    id: record["id"],
+    class: record["class"],
+    kind: "other",
+    type: "other",
+    temporality: scheduled ? "scheduled" : "live",
+    planned: scheduled,
+    certainty: "unknown",
+    severity: { label: "unknown" },
+    validity,
+    location,
+    details: { kind: "other", v: 1 },
+    ...(record["groupId"] === undefined ? {} : { groupId: record["groupId"] }),
+    ...(record["externalIds"] === undefined ? {} : { externalIds: record["externalIds"] }),
+    provenance: { ...provenance, recordVersion: first["sourceRecordRef"] },
+  };
+  const own = effects.map((effect) => {
+    const one = moved(effect, record, rest);
+    for (const name of ["validity", "location"])
+      if (jcs(one[name]) === jcs(rest[name])) delete one[name];
+    return one;
+  });
+  return { ...rest, effects: own, severity: severityOf(rest, own, registry, true) };
 }
 
 const natureOf = (draft: RecordDraft) => `${draft["kind"]}.${draft["type"]}`;
@@ -158,11 +208,18 @@ export async function besideUnreadParts(
     if (draft === undefined) {
       // A part of an answer does not say of what it lacks that it has ended.
       const effects = whole ? kept : effectsOf(record).filter((e) => !over(recordOf(e)));
-      if (effects.length === effectsOf(record).length && !split.has(id)) continue;
-      const expiresAt = laterOf(until, unread.expiresAt);
+      const led = whole ? stands(lead) : !over(lead);
+      const all = effects.length === effectsOf(record).length;
+      if (led && all && !split.has(id)) continue;
+      const expiresAt = led ? laterOf(until, unread.expiresAt) : unread.expiresAt;
       byId.set(id, {
-        ...contentOf(record),
-        effects,
+        ...(led
+          ? {
+              ...contentOf(record),
+              effects,
+              severity: all ? record["severity"] : severityOf(record, effects, registry, true),
+            }
+          : withoutLead(record, effects, registry)),
         ...(split.has(id) ? { groupId: nativeId(record) } : {}),
         freshness: {
           fetchedAt: field(record, "freshness")["fetchedAt"],

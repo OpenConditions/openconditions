@@ -117,6 +117,19 @@ describe("digitraffic-weather", () => {
     expect(unread?.settled).toEqual([featureId(second.properties.id)]);
   });
 
+  test("a station that is gone by one of two entries stands for the other, if that has no place", () => {
+    const list = JSON.parse(payloads()["sites"]![0]!.toString("utf8"));
+    const [first] = list.features;
+    first.properties.collectionStatus = "GATHERING";
+    first.geometry = null;
+    const gone = structuredClone(first);
+    gone.properties.collectionStatus = "REMOVED_PERMANENTLY";
+    list.features.push(gone);
+    const { unread } = parse({ ...payloads(), sites: [Buffer.from(JSON.stringify(list))] });
+    expect(unread?.ids).toContain(featureId(first.properties.id));
+    expect(unread?.settled).toEqual([]);
+  });
+
   test("a station off the road network has no road; an unknown region is counted", () => {
     const detail = JSON.parse(
       fixture("fi-digitraffic-weather-station-1001.json").toString("utf8"),

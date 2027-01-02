@@ -162,8 +162,10 @@ export async function keepUnread(
   const missing = new Map<string, { entry: string; since: number }>();
   for (const [id, until] of held) {
     if (accounted.has(id)) continue;
-    // One past its own end is over, whatever its entry says now.
-    if (until !== null && until.getTime() <= at && unread.expiresAt === undefined) continue;
+    // One past its own end is over, whatever its entry says now. Where each answer gives its
+    // records a time of their own, an entry that names one gives it that again.
+    const past = until !== null && until.getTime() <= at;
+    if (past && (unread.expiresAt === undefined || !names(id))) continue;
     if (names(id)) {
       named.add(id);
       continue;

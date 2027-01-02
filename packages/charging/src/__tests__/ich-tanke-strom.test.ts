@@ -120,6 +120,23 @@ describe("ich-tanke-strom", () => {
     });
   });
 
+  test("a location whose EVSEs are gone stands for another copy of it that nobody can read", () => {
+    const out = parse({
+      main: [
+        role<Location>("locations", (locations) => {
+          const gone = evse(locations, "53543", "170787");
+          const at = locations.findIndex(({ evses }) => evses.includes(gone));
+          const unread = { ...structuredClone(locations[at]!), coordinates: { form: null } };
+          gone.status = "REMOVED";
+          locations.push(unread as unknown as Location);
+        }),
+      ],
+    });
+    const { ids = [], settled } = out.unread ?? {};
+    expect(ids).toHaveLength(1);
+    expect(settled).not.toContain(ids[0]);
+  });
+
   test.each([
     ["as listed", (records: Status[]) => records],
     ["the other way round", (records: Status[]) => [...records].reverse()],

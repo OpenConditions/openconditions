@@ -9,7 +9,7 @@ import {
   type RecordDraft,
   readAnswer,
   readList,
-  recordEnded,
+  recordOver,
   recordSkipped,
   recordUnread,
   type StatusIndex,
@@ -167,7 +167,7 @@ function stationsOf(feed: WeatherReaderFeed, body: Buffer, listed: Set<string>):
     listed.add(id);
     const collectionStatus = textOf(props["collectionStatus"]);
     if (collectionStatus === RETIRED) {
-      recordEnded(feed.id, stationFeatureId(feed, id));
+      recordOver(feed.id, stationFeatureId(feed, id));
       return [];
     }
     // The published altitude is always zero, which says nothing.

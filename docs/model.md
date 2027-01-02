@@ -52,7 +52,7 @@ Use the situation's classification for what happened, `causes` for why and `effe
 
 A source can report restricted lanes without saying that any lane is closed. Keep `lanesRestricted` separate from `lanesClosed`. A missing vehicle condition, partial normalization, unsupported measure or requested action can block [routing](routing.md) even though a report remains visible. Preserve the publisher's stated severity, including an explicit rating of no impact. A missing rating may be derived from the effects or remain unknown.
 
-DATEX II records about the same event can become effects with their own `sourceRecordRef`. Distinct events can share a `groupId`. This assembly within a feed differs from [combining reports for display](situation-deduplication.md).
+DATEX II records about the same event can become effects with their own `sourceRecordRef`, the record's id and version as `<id>/<version>`. Without a version nothing follows the slash. Distinct events can share a `groupId`. This assembly within a feed differs from [combining reports for display](situation-deduplication.md).
 
 ### Reported linear distances
 

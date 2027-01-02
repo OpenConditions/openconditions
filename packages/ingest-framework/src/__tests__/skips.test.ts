@@ -6,6 +6,7 @@ import {
   drainUnread,
   keepPart,
   recordEnded,
+  recordOver,
   recordSkipped,
   recordUnread,
   skippedRecords,
@@ -57,5 +58,23 @@ describe("an entry that nobody can read and that is said to have ended", () => {
       parts: ["part"],
       settled: ["over"],
     });
+  });
+
+  it("stands while another entry names it that nobody can read, where neither is the newer", () => {
+    const over = () => recordOver("a", ["over", "gone"], "no_geometry");
+    for (const steps of [
+      [over, unread],
+      [unread, over],
+    ]) {
+      for (const step of steps) step();
+      expect(drainUnread("a")).toMatchObject({
+        entries: 2,
+        ids: ["over", "stands"],
+        unnamed: 0,
+        parts: ["over-part", "part"],
+        settled: ["gone"],
+      });
+    }
+    expect(drainSkipped("a")).toEqual({ no_geometry: 4 });
   });
 });

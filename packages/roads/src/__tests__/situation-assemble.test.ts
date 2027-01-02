@@ -197,7 +197,8 @@ describe("situationDrafts — DATEX situations", () => {
     expect(effects(d!)).toEqual([
       expect.objectContaining({
         id: "R2/lane_restriction",
-        sourceRecordRef: "R2",
+        // The slash ends the id, also where the record states no version.
+        sourceRecordRef: "R2/",
         lanesTotal: 3,
         lanesClosed: 1,
         vehicleImpact: "some_lanes_closed",
@@ -230,7 +231,10 @@ describe("situationDrafts — DATEX situations", () => {
     expect(listed[0]!["location"]).toMatchObject({
       geometry: { type: "Point", coordinates: [-5.6313, 36.5565] },
     });
-    expect(effects(listed[0]!).map((e) => e["sourceRecordRef"])).toEqual(["28493712", "28493713"]);
+    expect(effects(listed[0]!).map((e) => e["sourceRecordRef"])).toEqual([
+      "28493712/",
+      "28493713/",
+    ]);
     expect((listed[0]!["relations"] as { ref: { id: string } }[]).map((r) => r.ref.id)).toEqual([
       "oc:situation:nl-ndw-events:S9.1",
       "oc:situation:nl-ndw-events:S9.3",

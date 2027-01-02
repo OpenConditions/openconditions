@@ -137,15 +137,24 @@ export function capOutput(
   /**
    * Says what a message that cannot be read is stored under, when it gives its id: its own
    * hazards, and as an update of which nothing can be read those of the messages it continues.
-   * It counts as named only where it says how many hazards these are.
+   * It counts as named only where it says how many hazards these are, or has none of its own.
    */
   const keep = (alert: CapAlert, lost = true): 0 | 1 => {
+    if (!reportSkips) return 0;
     const identifier = capToken(alert.identifier);
-    if (identifier === "" || !reportSkips) return 0;
+    const type = capToken(alert.msgType);
+    // One that only speaks of other messages is none of the hazards that are missing.
+    const ofOthers = type === "Cancel" || NO_HAZARD.has(type);
+    if (identifier === "" && !ofOthers) return 0;
     const infos = Array.isArray(alert.info) ? alert.info.length : 1;
-    const own = Array.from({ length: Math.max(1, infos) }, (_, n) => hazardLocalId(identifier, n));
-    const continued = lost ? replacedBy([alert]) : [];
-    const named = Array.isArray(alert.info) && continued.length === 0 ? 1 : 0;
+    // A cancel may itself be stored, as the cancelled hazards it describes.
+    const describes = !ofOthers || (type === "Cancel" && alert.info != null && infos > 0);
+    const own =
+      identifier === "" || !describes
+        ? []
+        : Array.from({ length: Math.max(1, infos) }, (_, n) => hazardLocalId(identifier, n));
+    const continued = lost && !ofOthers ? replacedBy([alert]) : [];
+    const named = ofOthers || (Array.isArray(alert.info) && continued.length === 0) ? 1 : 0;
     const ids = [...own, ...continued].map((id) => situationId(feed, id));
     keepStored(feed.id, ids, named);
     return named;

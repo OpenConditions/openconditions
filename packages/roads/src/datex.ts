@@ -77,10 +77,10 @@ import { coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import {
   canonicalSnapshotValue,
-  compareSnapshotRank,
-  endSaidOver,
+  type ReadOptions,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
+  readSnapshots,
   snapshotFingerprint,
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
@@ -94,23 +94,12 @@ import type { SourceDescriptor } from "./types.js";
  * are returned as UnresolvedRoadEvent (geometry absent, externalRefs.openlr
  * set); the ingest resolve stage will either fill geometry or drop them.
  * Records with neither geometry nor OpenLR are skipped entirely.
- *
- * Unresolved markers bypass deduplication (which requires coordinate geometry)
- * and are appended after the deduped set.
  */
-interface DatexParseResult {
-  withGeom: RoadEvent[];
-  unresolved: UnresolvedRoadEvent[];
-  records: RoadSnapshotRecord[];
-  errors: RoadSnapshotReport["errors"];
-  inputCount: number;
-}
-
 function parseDatexInternal(
   input: string | Buffer,
   src: SourceDescriptor,
   strictMetadata = false,
-): DatexParseResult {
+): RoadSnapshotReport {
   const doc = parseXmlDocument(input, {
     removeNSPrefix: true,
     ignoreAttributes: false,
@@ -126,8 +115,6 @@ function parseDatexInternal(
   const lonFirst = src.posListLonLat ?? false;
 
   const sourceRecords = listSituationRecords(doc);
-  const withGeom: RoadEvent[] = [];
-  const unresolved: UnresolvedRoadEvent[] = [];
   const records: RoadSnapshotRecord[] = [];
   const errors: RoadSnapshotReport["errors"] = [];
 
@@ -140,7 +127,7 @@ function parseDatexInternal(
   if (modelVersion !== undefined && !READ_MODEL_VERSIONS.has(modelVersion)) {
     if (!strictMetadata) throw new Error(`DATEX II ${modelVersion} is not read`);
     errors.push({ code: "unsupported_version", id: null, sourcePath: "modelBaseVersion" });
-    return { withGeom, unresolved, records, errors, inputCount: sourceRecords.length };
+    return { inputCount: sourceRecords.length, records, errors };
   }
   accountFor(input);
 
@@ -172,9 +159,7 @@ function parseDatexInternal(
         : null;
     if (!recordId) {
       const sourcePath = "situationRecord";
-      if (strictMetadata)
-        errors.push({ code: "missing_identity", id: null, sourcePath, situationId });
-      else skipEvent(src.id, "malformed", undefined, situationId);
+      errors.push({ code: "missing_identity", id: null, sourcePath, situationId });
       continue;
     }
 
@@ -434,7 +419,6 @@ function parseDatexInternal(
         ...(locationTable ? { locationTable } : {}),
         ...(locationTable?.ref === "VILD" ? { fuzziness: "low_res" as const } : {}),
       };
-      withGeom.push(located);
       observation = located;
     } else if (openlr !== undefined) {
       const pending: UnresolvedRoadEvent = {
@@ -442,7 +426,6 @@ function parseDatexInternal(
         geometry: undefined,
         externalRefs: { ...externalRefsOf(rec), openlr },
       };
-      unresolved.push(pending);
       observation = pending;
     } else {
       continue;
@@ -462,9 +445,7 @@ function parseDatexInternal(
 
   logGeometryStats(src.id, geometryStats);
 
-  // Unresolved OpenLR markers (no geometry yet) are appended after the located
-  // set and resolved to geometry by the ingest resolve stage.
-  return { withGeom, unresolved, records, errors, inputCount: sourceRecords.length };
+  return { inputCount: sourceRecords.length, records, errors };
 }
 
 /**
@@ -478,58 +459,24 @@ export function parseDatexSituations(
   input: string | Buffer,
   src: SourceDescriptor,
 ): (RoadEvent | UnresolvedRoadEvent)[] {
-  const parsed = parseDatexInternal(input, src);
-  const best = newestOf(parsed.records);
-  endSaidOver(src.id, [], [...best.values()]);
-  return collapseByIdentity<RoadEvent | UnresolvedRoadEvent>(
-    [...parsed.withGeom, ...parsed.unresolved],
-    best,
-  );
-}
-
-/** The highest-ranked record of each source identity. */
-function newestOf(records: readonly RoadSnapshotRecord[]): Map<string, RoadSnapshotRecord> {
-  const best = new Map<string, RoadSnapshotRecord>();
-  for (const record of records) {
-    const existing = best.get(record.id);
-    if (existing === undefined || compareSnapshotRank(record, existing) > 0)
-      best.set(record.id, record);
-  }
-  return best;
-}
-
-/**
- * Keep one event per source identity, preserving first-seen order so existing
- * consumers see a stable sequence. The retained revision is the highest-ranked
- * one the reporting path would also select.
- */
-function collapseByIdentity<T extends { id: string }>(
-  events: T[],
-  best: ReadonlyMap<string, RoadSnapshotRecord>,
-): T[] {
-  const emitted = new Set<string>();
-  const out: T[] = [];
-  for (const event of events) {
-    if (emitted.has(event.id)) continue;
-    const winner = best.get(event.id);
-    emitted.add(event.id);
-    if (winner?.event) out.push(winner.event as unknown as T);
-  }
-  return out;
+  const report = parseDatexSnapshot(input, src, { strict: false });
+  return readSnapshots(src.id, [report], { strict: false }).events;
 }
 
 /**
  * Account for every record of one DATEX partition, reporting rather than
- * suppressing errors.
+ * suppressing errors. One that is not read `strict` throws where the document
+ * cannot be read.
  */
 export function parseDatexSnapshot(
   input: string | Buffer,
   src: SourceDescriptor,
+  { strict = true }: ReadOptions = {},
 ): RoadSnapshotReport {
   try {
-    const parsed = parseDatexInternal(input, src, true);
-    return { inputCount: parsed.inputCount, records: parsed.records, errors: parsed.errors };
+    return parseDatexInternal(input, src, strict);
   } catch (err) {
+    if (!strict) throw err;
     coreLog.warn(`[datex] ${src.id}: unreadable snapshot envelope:`, err);
     return {
       inputCount: 0,

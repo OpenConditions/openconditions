@@ -730,6 +730,13 @@ describe("DATEX II round-trip through the ingest parser", () => {
     );
   });
 
+  it("keeps the whole id of a source record without a version, also one like a version", () => {
+    const s = closure({
+      effects: [effect("c/closure", "closure", { scope: "road", sourceRecordRef: "REC/1/" })],
+    });
+    expect(datexRecordsOf(s, AT).map((r) => r["@_id"])).toEqual(["REC/1"]);
+  });
+
   it("keeps the source record of an effect folded into the nature record", () => {
     const folded = closure({
       effects: [effect("c/closure", "closure", { scope: "road", sourceRecordRef: "C-1/4" })],

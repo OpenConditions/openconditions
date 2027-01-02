@@ -8,30 +8,30 @@ import type { RoadReaderFeed } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
 import { situationDrafts } from "./situation/assemble.js";
 import {
-  endSaidOver,
+  type ReadOptions,
   type RoadSnapshotReport,
-  readableOf,
-  reconcileRoadSnapshots,
+  readSnapshots,
   type SnapshotEvent,
 } from "./snapshot.js";
 import { roadSnapshotAccounting } from "./snapshot-accounting.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** How one situation format reads a payload. */
-export interface EventFormat {
+export type EventFormat = ParsedFormat | ReportedFormat;
+
+interface ParsedFormat {
   /** The records of one payload, each a road event. */
   parse(input: Buffer, source: SourceDescriptor): SnapshotEvent[];
+}
+
+interface ReportedFormat {
   /**
-   * The same records with a disposition for every input record. A source that
-   * declares a complete snapshot is read through it, which reconciles
-   * partitions by source identity and refuses a candidate it cannot fully
-   * account for.
+   * The same records with a disposition for every input record. What a poll
+   * says is decided over all its payloads, by source identity and version. A
+   * source that declares a complete snapshot is read `strict`, which refuses
+   * a candidate it cannot fully account for.
    */
-  report?(
-    input: Buffer,
-    source: SourceDescriptor,
-    opts: { fetchedAt?: string },
-  ): RoadSnapshotReport;
+  report(input: Buffer, source: SourceDescriptor, options: ReadOptions): RoadSnapshotReport;
   /**
    * Set for a source whose answer never proves on its own that an absent
    * record has ended: it is always accounted for, says so until its feed
@@ -55,27 +55,22 @@ function readEvents(
   fetchedAt: string,
 ): ParseOutput {
   const source = feedToSourceDescriptor(feed, new Date(fetchedAt));
-  const complete = feed.snapshot?.completeness === "complete";
-  const { expires } = format;
-  const report = complete || expires !== undefined ? format.report : undefined;
   const out = emptyParseOutput();
-  if (expires !== undefined) out.situationsComplete = complete;
-  if (report === undefined) {
+  if ("parse" in format) {
     const events = buffers.flatMap((b) => format.parse(b, source));
     out.situations = situationDrafts(events, { source, fetchedAt });
     return out;
   }
-  const reports = buffers.map((b) => readableOf(report(b, source, { fetchedAt }), source.id));
-  const reconciled = reconcileRoadSnapshots(reports);
-  // Reconciliation orders by id; the assembler reads document order (a
-  // group's first record leads it), so the selected events go back to it.
-  const position = new Map<string, number>();
-  for (const r of reports.flatMap(({ records }) => records)) {
-    if (!position.has(r.id)) position.set(r.id, position.size);
+  const complete = feed.snapshot?.completeness === "complete";
+  const { expires } = format;
+  if (expires !== undefined) out.situationsComplete = complete;
+  const strict = complete || expires !== undefined;
+  const reports = buffers.map((b) => format.report(b, source, { fetchedAt, strict }));
+  const { reconciled, events } = readSnapshots(source.id, reports, { strict });
+  if (!strict) {
+    out.situations = situationDrafts(events, { source, fetchedAt });
+    return out;
   }
-  const events = [...reconciled.observations].sort(
-    (a, b) => (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity),
-  );
   const members = new Map<string, string[]>();
   out.situations = situationDrafts(events, {
     source,
@@ -94,7 +89,6 @@ function readEvents(
     }
     keptUntil(source.id, until(fetchedAt));
   }
-  endSaidOver(source.id, reports, reconciled.records);
   out.records = roadSnapshotAccounting(reconciled, members);
   return out;
 }

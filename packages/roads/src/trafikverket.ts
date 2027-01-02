@@ -8,7 +8,7 @@ import {
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { endEvent, skipEvent } from "./event-skips.js";
+import { endEntry, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
 import { coarseType } from "./situation/classes.js";
@@ -256,7 +256,7 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
       const sitId = text(sit?.Id);
       // Only a query with includedeletedobjects returns these; a withdrawn situation is no event.
       if (sit?.Deleted === true) {
-        if (sitId) endEvent(src.id, sitId);
+        if (sitId) endEntry(src.id, undefined, sitId);
         continue;
       }
       const deviations = sit?.Deviation;
@@ -265,15 +265,19 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
         if (deviations != null) skipEvent(src.id, "malformed", undefined, sitId);
         continue;
       }
-      // While one of its deviations is not suspended, a situation is not.
+      const leftOut = (raw: unknown) =>
+        excluded.has((text((raw as Deviation | null)?.MessageType) ?? "").toLowerCase());
+      // While one of the deviations it is read for is not suspended, a situation is not.
       const listed = new Set(
-        deviations.every((raw) => (raw as Deviation | null)?.Suspended === true) ? [] : [sitId],
+        deviations.every((raw) => leftOut(raw) || (raw as Deviation | null)?.Suspended === true)
+          ? []
+          : [sitId],
       );
       deviations.forEach((raw: unknown, index) => {
         const skip = (reason: RecordSkipReason, id?: string) => {
-          skipEvent(src.id, reason, id, sitId);
           if (id !== undefined && (raw as Deviation).Suspended === true)
-            endEvent(src.id, id, sitId, listed);
+            endEntry(src.id, reason, id, sitId, listed);
+          else skipEvent(src.id, reason, id, sitId);
         };
         if (raw === null || typeof raw !== "object") {
           skip("malformed");
@@ -281,7 +285,7 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
         }
         const dev = raw as Deviation;
         const rawType = text(dev.MessageType) ?? "";
-        if (excluded.has(rawType.toLowerCase())) return;
+        if (leftOut(raw)) return;
         const localId = text(dev.Id) ?? (sitId ? `${sitId}:${index}` : undefined);
         if (!localId) {
           skip("malformed");

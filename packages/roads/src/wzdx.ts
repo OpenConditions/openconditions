@@ -17,7 +17,7 @@ import {
   wzdxClassification,
 } from "@openconditions/model-roads";
 import { msOf } from "./dedupe.js";
-import { endEvent, skipEvent } from "./event-skips.js";
+import { endEntry, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
   LANE_STATUSES,
@@ -718,16 +718,38 @@ function rawIdOf(feature: WzdxFeature, props: WzdxProperties): string | undefine
   return named(props.core_details?.id) ?? named(feature.id) ?? named(props["road_event_id"]);
 }
 
-/** The id a road event that cannot be read is listed under, if it gives one. */
-function idOfUnread(feature: WzdxFeature | null | undefined): string | undefined {
+/**
+ * The id a road event that cannot be read is listed under, if it gives one. Its data source is
+ * part of that, so in a feed that states them (`ofDataSource`) the event has to as well.
+ */
+function idOfUnread(
+  feature: WzdxFeature | null | undefined,
+  ofDataSource: boolean,
+): string | undefined {
   if (!feature || typeof feature !== "object") return undefined;
   const { properties } = feature;
   const props = properties && typeof properties === "object" ? liftV3Properties(properties) : {};
   const id = statedId(props.core_details?.id, feature.id, props["road_event_id"]);
   const source = props.core_details?.data_source_id;
-  // Its data source is part of its id.
-  if (id === undefined || (source != null && statedId(source) === undefined)) return undefined;
+  if (id === undefined || (source == null ? ofDataSource : statedId(source) === undefined))
+    return undefined;
   return qualified(source, id);
+}
+
+/** Whether a feed states data sources: one that it lists itself, or that of any road event. */
+function statesDataSources(feed: WzdxFeed & { features: readonly WzdxFeature[] }): boolean {
+  const listed = (feed.feed_info ?? feed.road_event_feed_info)?.data_sources;
+  return (
+    (Array.isArray(listed) && listed.some((source) => source?.data_source_id != null)) ||
+    feed.features.some((feature) => {
+      const properties = feature?.properties;
+      return (
+        !!properties &&
+        typeof properties === "object" &&
+        liftV3Properties(properties).core_details?.data_source_id != null
+      );
+    })
+  );
 }
 
 /** A road event's id, qualified by its data source as the parser names events. */
@@ -826,14 +848,15 @@ export function parseWzdx(geojson: string | Buffer, src: SourceDescriptor): Road
   const unread: Unread = { count: 0 };
   let localCounter = 0;
   const index = feedIndexOf(features);
+  const ofDataSource = statesDataSources(feed);
   const sourceLocationMethod = locationMethodsOf(feed);
 
   for (const feature of features) {
     const skip = (reason: RecordSkipReason) => {
-      const id = idOfUnread(feature);
-      skipEvent(src.id, reason, id);
+      const id = idOfUnread(feature, ofDataSource);
       const { status } = lifecycleOf(feature?.properties?.event_status, { count: 0 });
-      if (id !== undefined && status !== "active") endEvent(src.id, id);
+      if (id !== undefined && status !== "active") endEntry(src.id, reason, id);
+      else skipEvent(src.id, reason, id);
     };
     try {
       if (!feature || typeof feature !== "object") {

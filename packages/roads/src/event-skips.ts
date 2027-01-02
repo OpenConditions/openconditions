@@ -3,6 +3,7 @@ import {
   keepStored,
   type RecordSkipReason,
   recordEnded,
+  recordOver,
   recordSkipped,
   recordUnread,
 } from "@openconditions/ingest-framework/importer";
@@ -44,9 +45,20 @@ export function skipEvent(
   keepPart(sourceId, own);
 }
 
+/** What is over with an event: itself, and its source situation unless that is among the `listed`. */
+const overWith = (
+  sourceId: string,
+  eventId: string,
+  situationId: string | undefined,
+  listed: ReadonlySet<string | undefined>,
+): string[] => {
+  const own = localIdOf(sourceId, eventId);
+  return [...new Set([own, situationId ?? own])].filter((id) => !listed.has(id));
+};
+
 /**
- * Says that an event is over by its publisher's word, and with it the source situation it is
- * of, unless that is among the situations `listed` with records that are not.
+ * Says that an event is over by the word of its newest version, and with it the source
+ * situation it is of, unless that is among the situations `listed` with records that are not.
  */
 export function endEvent(
   sourceId: string,
@@ -54,7 +66,25 @@ export function endEvent(
   situationId?: string,
   listed: ReadonlySet<string | undefined> = new Set(),
 ): void {
-  const own = localIdOf(sourceId, eventId);
-  for (const id of new Set([own, situationId ?? own]))
-    if (!listed.has(id)) recordEnded(sourceId, storedAs(sourceId, id), id);
+  for (const id of overWith(sourceId, eventId, situationId, listed))
+    recordEnded(sourceId, storedAs(sourceId, id), id);
+}
+
+/**
+ * The same by the word of one entry of a list whose entries nobody can order, which ends none
+ * that another entry names and nobody can read. `unread` is why the entry itself is left out.
+ */
+export function endEntry(
+  sourceId: string,
+  unread: RecordSkipReason | undefined,
+  eventId: string,
+  situationId?: string,
+  listed: ReadonlySet<string | undefined> = new Set(),
+): void {
+  const over = overWith(sourceId, eventId, situationId, listed);
+  recordOver(
+    sourceId,
+    over.map((id) => storedAs(sourceId, id)),
+    unread,
+  );
 }

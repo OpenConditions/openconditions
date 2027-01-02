@@ -228,6 +228,14 @@ describe("datex2", () => {
       expect(out.unread).toMatchObject({ ids: [id("C")], settled: [id("A"), id("B")] });
     });
 
+    test("a site of removed points stands for another copy of it that nobody can place", () => {
+      const out = si({
+        main: [table([site("A", "46.0", [""]), site("A", "", [])])],
+        status: [status([["A", "0", "removed"]])],
+      });
+      expect(out.unread).toMatchObject({ ids: ["oc:feature:si-nap-charging:A"], settled: [] });
+    });
+
     test("rate offer ids and connector references survive reordering and removal", () => {
       for (const ids of [["A/B", "A_B"], ["A_B", "A/B"], ["A_B"]]) {
         const points = ids.map((id) => rate(id, "pricePerDeliveryUnit", [line("perUnit", "0.39")]));
