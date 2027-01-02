@@ -34,8 +34,16 @@ export type NamingPart =
  * records are of, `$2`, their ids, and, of `traces` alone, `$3`, the keys the
  * readings of these are stored under.
  */
-export interface NamingPlace {
-  part: NamingPart;
+export type NamingPlace = Place & ({ part: Exclude<NamingPart, "past"> } | PastPart);
+
+/** What stays without the reference is written back, so it says which columns its row is found by. */
+interface PastPart {
+  part: "past";
+  /** The id of the record the row is of, and the number of the row among those. */
+  key: readonly [id: string, n: string];
+}
+
+interface Place {
   table: string;
   /** The class, id and source of the record or series a row `r` is of. */
   row?: { class: string; id: string; source: string };
@@ -52,11 +60,11 @@ export interface NamingPlace {
 const ANY_ID = "ANY($2::text[])";
 const relations = (json: string) =>
   `SELECT x.value #>> '{ref,id}' FROM jsonb_array_elements(${json} -> 'relations') x`;
-/** The condition under which the record in `json` refers to one of the ids in the parameter `ids`. */
-export const relatesTo = (json: string, ids = "$2") =>
+/** The condition under which the record in `json` refers to one of the ids in `$2`. */
+const relatesTo = (json: string) =>
   `${json} -> 'relations' @> ANY(ARRAY(
      SELECT jsonb_build_array(jsonb_build_object('ref', jsonb_build_object('id', x)))
-       FROM unnest(${ids}::text[]) x))`;
+       FROM unnest($2::text[]) x))`;
 
 const INPUTS = "'{provenance,derivedFrom,records}'";
 const inputs = (json: string) =>
@@ -113,6 +121,7 @@ const records = REVISIONED_CLASSES.flatMap((cls): NamingPlace[] => {
     { part: "former", ...revisions, names: inputs("r.snapshot"), naming: madeFrom("r.snapshot") },
     {
       part: "past",
+      key: [`${cls}_id`, "revision"],
       ...revisions,
       names: relations("r.snapshot"),
       naming: relatesTo("r.snapshot"),
@@ -120,6 +129,8 @@ const records = REVISIONED_CLASSES.flatMap((cls): NamingPlace[] => {
   ];
 });
 
+/** The journal: what peers are told. */
+export const EVENTS = "federation_outbox";
 const event = { class: "r.record_class", id: "r.record_id", source: "r.source_id" };
 const series = { class: "'observation'", id: "r.series_id::text", source: "r.source_id" };
 /** Fused readings are made anew with the canonical view, and no source publishes them. */
@@ -153,13 +164,13 @@ export const NAMING_PLACES: readonly NamingPlace[] = [
   },
   {
     part: "history",
-    table: "federation_outbox",
+    table: EVENTS,
     row: event,
     ...classed("record_class", "record_id"),
   },
   {
     part: "history",
-    table: "federation_outbox",
+    table: EVENTS,
     row: event,
     where: "r.record_class = 'offer'",
     ...subject,
@@ -167,7 +178,7 @@ export const NAMING_PLACES: readonly NamingPlace[] = [
   { part: "former", table: "offer_revision", ...subject },
   {
     part: "history",
-    table: "federation_outbox",
+    table: EVENTS,
     row: event,
     where: `r.snapshot #> ${INPUTS} IS NOT NULL`,
     names: inputs("r.snapshot"),
@@ -175,7 +186,8 @@ export const NAMING_PLACES: readonly NamingPlace[] = [
   },
   {
     part: "past",
-    table: "federation_outbox",
+    key: ["record_id", "seq"],
+    table: EVENTS,
     ofSources: OF_SOURCES,
     names: relations("r.snapshot"),
     naming: relatesTo("r.snapshot"),
@@ -251,9 +263,12 @@ export const namespacesOf = (ids: readonly string[]) => [
   ...new Set(ids.map((id) => parseRecordId(id)?.namespace ?? "")),
 ];
 
-/** The parameters of a statement on {@link NAMING_PLACES} that looks for `ids`. */
-export const namingValues = (ids: readonly string[]): [string[], string[], string[]] => [
-  namespacesOf(ids),
+/** The parameters of a statement on {@link NAMING_PLACES} that looks for `ids` in what is of `sources`. */
+export const namingValues = (
+  ids: readonly string[],
+  sources: readonly string[] = namespacesOf(ids),
+): [string[], string[], string[]] => [
+  [...sources],
   [...ids],
   ids.map((id) => featureSubjectKey(id)),
 ];

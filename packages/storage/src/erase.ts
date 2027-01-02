@@ -22,12 +22,12 @@ import { removeReportsOf, updateCanonicalView } from "./canonical-view.js";
 import { type RemovalTx, removeDerived, stopDerivations } from "./derivations.js";
 import {
   conditionsOf,
+  EVENTS,
   HELD_ERASED,
   NAMING_PLACES,
   type NamingPart,
   namespacesOf,
   namingValues,
-  relatesTo,
 } from "./erasure-places.js";
 import {
   advanceInstanceRevision,
@@ -202,6 +202,9 @@ async function statementOf(tx: Tx, id: string): Promise<string | null> {
   return (row && statementDigest(row.record)) ?? null;
 }
 
+/** Names every parameter of a statement on a place, whichever of them that one goes by. */
+const GIVEN = "WITH given AS (SELECT $1::text[], $2::text[], $3::text[])";
+
 /** Runs a statement on the rows of each place of one part that name an erased record; says on how many. */
 async function onNaming(
   tx: Tx,
@@ -209,12 +212,10 @@ async function onNaming(
   erased: readonly string[],
   statement: (table: string) => string,
 ): Promise<number> {
-  // Names every parameter, whichever of them a place goes by.
-  const given = "WITH given AS (SELECT $1::text[], $2::text[], $3::text[])";
   let rows = 0;
   for (const place of NAMING_PLACES) {
     if (place.part !== wanted) continue;
-    const text = `${given} ${statement(`conditions.${place.table} r`)} WHERE ${conditionsOf(place)}`;
+    const text = `${GIVEN} ${statement(`conditions.${place.table} r`)} WHERE ${conditionsOf(place)}`;
     rows += (await tx.unsafe(text, namingValues(erased))).count;
   }
   return rows;
@@ -285,41 +286,36 @@ async function dropReferences(
  * its end among it, is told nowhere else.
  */
 async function dropPastReferences(
-  publication: SourcePublication,
+  tx: Tx,
   sources: readonly string[],
   ids: readonly string[],
-): Promise<"none" | "kept" | "told"> {
-  const { tx } = publication;
-  let found: "none" | "kept" | "told" = "none";
-  for (const { table, id, n, source } of [
-    ...REVISIONED_CLASSES.map((cls) => ({
-      table: `${cls}_revision`,
-      id: `${cls}_id`,
-      n: "revision",
-      source: `(SELECT r.source_id FROM conditions.${cls} r WHERE r.id = t.${cls}_id)`,
-    })),
-    { table: "federation_outbox", id: "record_id", n: "seq", source: "t.source_id" },
-  ]) {
+): Promise<{ found: boolean; told: boolean }> {
+  const dropped = { found: false, told: false };
+  for (const place of NAMING_PLACES) {
+    if (place.part !== "past") continue;
+    const [id, n] = place.key;
     const past = await tx.unsafe<{ id: string; n: string; snapshot: Rec }[]>(
-      `SELECT t.${id} AS id, t.${n}::text AS n, t.snapshot FROM conditions.${table} t
-        WHERE ${relatesTo("t.snapshot", "$1")} AND ${source} = ANY($2::text[])`,
-      [ids as string[], sources as string[]],
+      `${GIVEN} SELECT r.${id} AS id, r.${n}::text AS n, r.snapshot
+         FROM conditions.${place.table} r WHERE ${conditionsOf(place)}`,
+      namingValues(ids, sources),
     );
-    if (past.length > 0) found = table === "federation_outbox" ? "told" : "kept";
+    if (past.length === 0) continue;
+    dropped.found = true;
+    if (place.table === EVENTS) dropped.told = true;
     const without = past.map((row) => ({
       ...row,
       snapshot: withoutRelations(row.snapshot, namedIn(ids)),
     }));
     for (const batch of writeBatches(without)) {
       await tx.unsafe(
-        `UPDATE conditions.${table} t SET snapshot = r.snapshot
+        `UPDATE conditions.${place.table} t SET snapshot = r.snapshot
            FROM jsonb_to_recordset($1::text::jsonb) AS r(id text, n bigint, snapshot jsonb)
           WHERE t.${id} = r.id AND t.${n} = r.n`,
         [JSON.stringify(batch)],
       );
     }
   }
-  return found;
+  return dropped;
 }
 
 /** The ids of `rows` that have a row of their own. */
@@ -495,10 +491,10 @@ export async function eraseRecords(
        WHERE source_id = ANY(${[...new Set([...relating, ...sourcesOf(holding)])]}::text[])
        ORDER BY source_id FOR NO KEY UPDATE`;
     const former = await onNaming(tx, "former", erased, deletion);
-    const past = await dropPastReferences(publication, [...new Set(relating)], erased);
-    const held = from.length > 0 || former > 0 || past !== "none" || !isEmpty(holding);
+    const past = await dropPastReferences(tx, [...new Set(relating)], erased);
+    const held = from.length > 0 || former > 0 || past.found || !isEmpty(holding);
     if (held || !stood) {
-      await removeHolding(publication, await stopDerivations(tx), holding, past === "told", ctx);
+      await removeHolding(publication, await stopDerivations(tx), holding, past.told, ctx);
       const sources = namespacesOf(ids);
       // No poll admitted before the decision can replace the documents being cleared.
       await endDirectWork(tx, sources);

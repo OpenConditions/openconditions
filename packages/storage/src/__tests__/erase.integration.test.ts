@@ -507,6 +507,32 @@ describe("what a restored backup brought back of erased records", () => {
     expect(await enforceErasures(sql, enforce)).toBe(0);
   });
 
+  it("is taken out of the past of every class that referred to it", async () => {
+    const relations = [{ ref: { class: "situation", id: ended }, relation: "related" }];
+    const { provenance } = situationDraft("zzsite");
+    const past = async (now: string, over: Rec) => {
+      const site = { id: `oc:feature:${EVENTS}:zzsite`, provenance, ...over };
+      const { rejected } = await poll(
+        EVENTS,
+        {
+          situations: [situationDraft("zzpast", over)],
+          features: [featureDraft("zzsite", 1, site)],
+        },
+        now,
+      );
+      expect(rejected).toEqual([]);
+    };
+    await past(T0, { relations });
+    await past(T1, { relations: undefined });
+    expect(await saying(ended)).toEqual([
+      "feature_revision",
+      "federation_outbox",
+      "situation_revision",
+    ]);
+    await eraseRecord(sql, { class: "situation", id: ended }, context(LATER));
+    expect(await saying(ended)).toEqual([]);
+  });
+
   it("is told by what it said from then on, also under another id", async () => {
     const draft = situationDraft("restored");
     const id = draft["id"] as string;
