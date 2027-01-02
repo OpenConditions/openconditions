@@ -119,7 +119,14 @@ describe.each(COLLECTIONS)("the source list of $feed", (collection) => {
       (await readSourceOperationalStatus(db.sql))
         .get(feed.id)
         ?.unlicensedSources?.map((s) => [s.source, s.license]) ?? [];
-    return { answers, poll, stored, named };
+    /** How many series still have a reading in force. */
+    const live = async () =>
+      (
+        await db.sql<{ live: number }[]>`
+          SELECT count(*)::int AS live FROM conditions.observation_latest
+           WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`
+      )[0]!.live;
+    return { answers, poll, stored, named, live };
   }
   /** Every site's name ends with the day it was answered on. */
   const on = (day: number, sites: Item[]) => sites.map((site) => ({ ...site, name: `day ${day}` }));
@@ -167,6 +174,37 @@ describe.each(COLLECTIONS)("the source list of $feed", (collection) => {
        WHERE id = ${`oc:feature:${feed.id}:${collection.sites[0]!}`}`;
     expect(upstream[0]?.license).toMatch(/^(CC-BY-4\.0|DL-DE-BY-2\.0)$/);
   }, 60_000);
+
+  it.each([
+    ["ends all of it at the next poll under a licence that bars reuse", "cc-by-nc/4.0", {}],
+    ["keeps its sites a while under a licence nobody knows", "Lizenz 5.0", { until: 15 }],
+  ])(
+    "%s, when that is so of every source",
+    async (_, license, left: { until?: number }) => {
+      const { answers, poll, stored, live } = await harness();
+      expect((await poll(0)).error).toBeUndefined();
+      expect(await live()).toBeGreaterThan(0);
+      answers["sources"] = answers["sources"]!.map((source) => ({
+        ...source,
+        attribution_license: license,
+        attribution_url: null,
+      }));
+      // One record in a shape nobody can read says nothing of the others.
+      answers[collection.main] = [...on(1, answers[collection.main]!), { id: 1 }];
+      expect(await poll(1)).toMatchObject({
+        outcome: "changed",
+        skipped: { unlicensed: expect.any(Number) },
+      });
+      const sites = Object.entries(await stored());
+      expect(sites.map(([id]) => id).sort()).toEqual(left.until === undefined ? [] : all);
+      for (const [, { name, until }] of sites) {
+        expect(name).not.toBe("day 1");
+        expect(until).toBe(left.until);
+      }
+      expect(await live()).toBe(0);
+    },
+    60_000,
+  );
 
   it("publishes nothing before the first list", async () => {
     const { answers, poll, stored } = await harness();

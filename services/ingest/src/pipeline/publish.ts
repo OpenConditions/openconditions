@@ -1050,7 +1050,8 @@ export async function publishFeatures(
       deleted: f.withdrawn + o.withdrawn,
       rejected: input.rejected + refusedIn(summary),
     };
-    const outcome = publicationOutcome(input, summary, output.features.length === 0);
+    const listed = output.features.length + (output.unlicensed?.sites.length ?? 0);
+    const outcome = publicationOutcome(input, summary, listed === 0);
     // The sites stand all the same, and confirm no state or price beside them.
     const states =
       input.changesCovered === undefined

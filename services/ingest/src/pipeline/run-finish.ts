@@ -573,10 +573,15 @@ async function finishFeaturePoll(
       "qualified feature snapshot requires successful acquisition of every role",
     );
   }
-  const unusable = (parse.rejected ?? 0) + skippedRecords(skipped);
+  // A site left out for its licence was read all the same.
+  const unusable = (parse.rejected ?? 0) + skippedRecords(skipped) - (skipped.unlicensed ?? 0);
+  const unlicensed = parse.unlicensed?.sites ?? [];
   const saysEmpty =
     parse.qualification === "census" || (byReview && reviewed) || parse.featuresComplete === true;
-  if (parse.features.length === 0 && (unusable > 0 || (heldPayload && !saysEmpty))) {
+  if (
+    parse.features.length + unlicensed.length === 0 &&
+    (unusable > 0 || (heldPayload && !saysEmpty))
+  ) {
     // Records read and refused point at a changed field; none refused, at a
     // changed envelope whose records the parser never found.
     const why = skipNote(skipped) || " (no record recognised or skipped)";
@@ -594,9 +599,9 @@ async function finishFeaturePoll(
   }
   if (whole.features) {
     const why = await heldBack(poll, slot, "feature", "features", parse.features, {
-      unread: unusable - (skipped.unlicensed ?? 0),
-      settled: parse.unlicensed?.sites.length ?? 0,
-      settledIds: parse.unlicensed?.sites ?? [],
+      unread: unusable,
+      settled: unlicensed.length,
+      settledIds: unlicensed,
     });
     if (why !== undefined) return failHeldBack(poll, why);
   }
