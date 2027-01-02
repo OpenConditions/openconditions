@@ -1923,6 +1923,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "429": {
+            "description": "More than 10 requests a minute without the reviewer token from this client address. The token itself is never refused.",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -1998,6 +2004,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "429": {
+            "description": "More than 10 requests a minute without the reviewer token from this client address. The token itself is never refused.",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -2020,6 +2032,12 @@
           },
           "401": {
             "description": "Missing or invalid operator reviewer bearer token",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "More than 10 requests a minute without the reviewer token from this client address. The token itself is never refused.",
             "content": {
               "application/json": {}
             }
@@ -2075,6 +2093,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "429": {
+            "description": "More than 10 requests a minute without the reviewer token from this client address. The token itself is never refused.",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -2109,6 +2133,12 @@
           },
           "401": {
             "description": "Missing or invalid operator reviewer bearer token",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "More than 10 requests a minute without the reviewer token from this client address. The token itself is never refused.",
             "content": {
               "application/json": {}
             }

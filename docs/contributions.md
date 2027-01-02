@@ -28,7 +28,7 @@ Under [OpenMapX](openmapx.md), use the local ingest and contributions services. 
 For [standalone Compose](compose.md), start with a working ingest deployment. Stop the stack with its existing profiles before adding the service. Use the same project and database.
 
 1. Add `contributions` to `COMPOSE_PROFILES`. Set `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL` to the connection URL for `openconditions_contributions`. If you add the role to a running instance, follow the [database setup](database-migrations.md) and restart ingest so it grants access.
-2. In the project's private `.env`, set `OPENCONDITIONS_GRANT_SECRET` and `OPENCONDITIONS_REVIEWER_TOKEN`. Run `openssl rand -hex 32` separately for each. The first signs reporting grants. The second gives a reviewer access to pseudonymous data and the power to remove reports.
+2. In the project's private `.env`, set `OPENCONDITIONS_GRANT_SECRET` and `OPENCONDITIONS_REVIEWER_TOKEN`. Run `openssl rand -hex 32` separately for each. The service refuses to start with fewer than 32 characters. The first signs reporting grants. The second gives a reviewer access to pseudonymous data and the power to remove reports.
 3. Keep the existing `OPENCONDITIONS_INSTANCE_ID` and `OPENCONDITIONS_SECRETS_KEY`. The service waits for ingest to migrate the schema and checks both values against the database. A mismatch stops startup. Restore the original values before retrying.
 4. Choose the [licence and attribution](licensing.md) for contributions. Use the same `OPENCONDITIONS_CROWD_LICENSE` and optional `OPENCONDITIONS_CROWD_SOURCE_URI` in `ingest.env` and `contributions-api.env`. Use a registered licence ID and an HTTP or HTTPS credit link. **The default licence, `ODbL-1.0`, excludes crowd records from public-scope results.** Check `scope` and `crowd` on [GET /sources](api.md#access-and-errors) before treating a missing report as a failed write.
 
@@ -111,7 +111,7 @@ Check the device clock too. A report more than five minutes ahead or 24 hours be
 
 ## Review a flagged situation
 
-Use the contributions API directly, with `Authorization: Bearer <reviewer token>`. Keep this credential separate from the ingest operator token. The OpenMapX crowd relay doesn't forward reviewer requests.
+Use the contributions API directly, with `Authorization: Bearer <reviewer token>`. Keep this credential separate from the ingest operator token. After ten requests a minute without the right token, an address gets `429`. The right token always works. The OpenMapX crowd relay doesn't forward reviewer requests.
 
 1. Read `GET /contrib/reviewer/flagged`. The newest flags come first. The default page has 50 items, with a maximum of 200. Pass `nextBefore` and `nextBeforeId` together as `before` and `beforeId` for the next page. An automatic flag can have zero user flags. Some items have no reporter details.
 2. Check the incident against evidence independent of the reporter. Accepting a crowd situation can make it eligible for routing. If the only evidence is agreement between keys, leave it unresolved.

@@ -6,7 +6,7 @@ This AGPL-3.0-or-later service enrolls reporters, issues blind tokens and handle
 
 Direct starts listen on `HOST` and `PORT` (defaults `0.0.0.0` and `4200`). Use `DATABASE_URL` for the `openconditions_contributions` role. Ingest migrates the database and grants access. This service checks the schema, [secrets key and instance ID](../../docs/identity.md) before listening.
 
-The service accepts `DATABASE_URL`, `OPENCONDITIONS_SECRETS_KEY`, `OPENCONDITIONS_GRANT_SECRET`, `OPENCONDITIONS_REVIEWER_TOKEN` and `OPENCONDITIONS_RELAY_TOKEN` through matching `_FILE` variables. Production requires both the grant secret and reviewer token. Development generates temporary values if omitted, so grants can stop working on restart. The relay token is optional.
+The service accepts `DATABASE_URL`, `OPENCONDITIONS_SECRETS_KEY`, `OPENCONDITIONS_GRANT_SECRET`, `OPENCONDITIONS_REVIEWER_TOKEN` and `OPENCONDITIONS_RELAY_TOKEN` through matching `_FILE` variables. Production requires both the grant secret and reviewer token. These two and the relay token have at least 32 characters. Development generates temporary values if omitted, so grants can stop working on restart. The relay token is optional.
 
 | Setting                                 | Default and effect                                                             |
 | --------------------------------------- | ------------------------------------------------------------------------------ |

@@ -1,5 +1,4 @@
-import { strictCredential } from "@openconditions/core/server";
-import { tokenFromEnv } from "../api/bearer.js";
+import { strictCredential, tokenFromEnv } from "@openconditions/core/server";
 import type { MetricsListener } from "../metrics-server.js";
 
 const PORT = "OPENCONDITIONS_ADMIN_PORT";

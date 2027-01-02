@@ -12,14 +12,16 @@ function secretFile(name: string, value: string): string {
   return file;
 }
 
+const SECRET = "0123456789abcdef0123456789abcdef";
+
 describe("contributions-api secrets", () => {
   test("the grant secret is read from OPENCONDITIONS_GRANT_SECRET_FILE", () => {
     const warn = vi.fn();
     const env = {
       NODE_ENV: "production",
-      OPENCONDITIONS_GRANT_SECRET_FILE: secretFile("OPENCONDITIONS_GRANT_SECRET", "from-file"),
+      OPENCONDITIONS_GRANT_SECRET_FILE: secretFile("OPENCONDITIONS_GRANT_SECRET", SECRET),
     };
-    expect(new TextDecoder().decode(resolveGrantSecret(env, warn))).toBe("from-file");
+    expect(new TextDecoder().decode(resolveGrantSecret(env, warn))).toBe(SECRET);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -27,10 +29,26 @@ describe("contributions-api secrets", () => {
     const warn = vi.fn();
     const env = {
       NODE_ENV: "production",
-      OPENCONDITIONS_REVIEWER_TOKEN_FILE: secretFile("OPENCONDITIONS_REVIEWER_TOKEN", "reviewer"),
+      OPENCONDITIONS_REVIEWER_TOKEN_FILE: secretFile("OPENCONDITIONS_REVIEWER_TOKEN", SECRET),
     };
-    expect(resolveReviewerToken(env, warn)).toBe("reviewer");
+    expect(resolveReviewerToken(env, warn)).toBe(SECRET);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["OPENCONDITIONS_GRANT_SECRET", resolveGrantSecret],
+    ["OPENCONDITIONS_REVIEWER_TOKEN", resolveReviewerToken],
+  ])("a %s short enough to guess is refused, in development as well", (name, resolve) => {
+    const short = SECRET.slice(1);
+    for (const env of [
+      { [name]: short },
+      { [`${name}_FILE`]: secretFile(name, short) },
+      { [name]: short, NODE_ENV: "production" },
+    ]) {
+      const refused = () => resolve(env, vi.fn());
+      expect(refused).toThrow(`${name} must be at least 32 characters`);
+      expect(refused).not.toThrow(short);
+    }
   });
 
   test("a set but unreadable secret file is reported as such, not as a missing secret", () => {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { bearerOf } from "../api/bearer.js";
+import { bearerOf } from "./bearer.js";
 
 it.each([
   ["Bearer abc", "abc"],

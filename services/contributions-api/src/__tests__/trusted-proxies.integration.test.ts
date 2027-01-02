@@ -12,7 +12,7 @@ import { INSTANCE } from "./crowd-fixtures.integration.js";
 /** The client address for enrollment and reputation reads behind reverse proxies. */
 
 const BASE_ENV = {
-  OPENCONDITIONS_GRANT_SECRET: "trusted-proxies-test-secret",
+  OPENCONDITIONS_GRANT_SECRET: "trusted-proxies-test-secret-of-32-characters-and-more",
   OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
   OPENCONDITIONS_INSTANCE_ID: INSTANCE,
 };

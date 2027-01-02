@@ -31,7 +31,7 @@ import {
 } from "./crowd-fixtures.integration.js";
 
 const NOW = "2026-07-12T08:00:00.000Z";
-const GRANT_SECRET_VALUE = "subclaims-route-test-secret";
+const GRANT_SECRET_VALUE = "subclaims-route-test-secret-of-32-characters-and-more";
 const GRANT_SECRET = new TextEncoder().encode(GRANT_SECRET_VALUE);
 
 let db: TestDatabase;

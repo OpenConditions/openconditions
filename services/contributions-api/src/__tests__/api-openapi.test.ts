@@ -25,8 +25,8 @@ const CHECKED_IN = new URL("../../openapi.json", import.meta.url);
 const TEST_ENV: Record<string, string> = {
   OPENCONDITIONS_SECRETS_KEY: "01".repeat(32),
   OPENCONDITIONS_INSTANCE_ID: "oc-openapi-test",
-  OPENCONDITIONS_GRANT_SECRET: "openapi-test-grant-secret",
-  OPENCONDITIONS_REVIEWER_TOKEN: "openapi-test-reviewer-token",
+  OPENCONDITIONS_GRANT_SECRET: "openapi-test-grant-secret-of-32-characters-and-more",
+  OPENCONDITIONS_REVIEWER_TOKEN: "openapi-test-reviewer-token-of-32-characters-and-more",
 };
 
 interface ObjectSchema {
@@ -160,11 +160,18 @@ describe("contributions-api OpenAPI document", () => {
       maximum: 200,
       default: 50,
     });
-    expect(Object.keys(flagged.responses).sort()).toEqual(["200", "400", "401"]);
+    expect(Object.keys(flagged.responses).sort()).toEqual(["200", "400", "401", "429"]);
 
     const decide = getOperation(doc, "POST", "/contrib/reviewer/{class}/{id}/{decision}");
     expect(decide.parameters?.map((p) => p.name)).toEqual(["class", "id", "decision"]);
-    expect(Object.keys(decide.responses).sort()).toEqual(["200", "401", "404", "409", "422"]);
+    expect(Object.keys(decide.responses).sort()).toEqual([
+      "200",
+      "401",
+      "404",
+      "409",
+      "422",
+      "429",
+    ]);
 
     const reports = getOperation(doc, "POST", "/contrib/reports");
     expect(reports.requestBody?.required).toBe(true);

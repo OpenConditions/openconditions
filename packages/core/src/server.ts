@@ -15,6 +15,7 @@ export * from "./diagnostics/coreLog.js";
 export * from "./instance.js";
 export * from "./instance-identity.js";
 export * from "./instance-recovery.js";
+export * from "./server/bearer.js";
 export * from "./server/close-server.js";
 export { parsePoolMax } from "./server/pool.js";
 export * from "./server/proxies.js";

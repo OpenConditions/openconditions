@@ -35,7 +35,7 @@ import { build } from "../server.js";
 const { BlindRSAMode, Client, Origin, TokenResponse } = publicVerif;
 
 const NOW = "2026-07-12T08:00:00.000Z";
-const GRANT_SECRET_VALUE = "attester-issuer-test-secret";
+const GRANT_SECRET_VALUE = "attester-issuer-test-secret-of-32-characters-and-more";
 const GRANT_SECRET = new TextEncoder().encode(GRANT_SECRET_VALUE);
 const secrets = SecretsKey.parse(TEST_SECRETS_KEY);
 const INSTANCE_ID = "contrib.example.org";

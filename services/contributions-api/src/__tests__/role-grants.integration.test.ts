@@ -70,8 +70,8 @@ import {
 type Rec = Record<string, unknown>;
 const { BlindRSAMode, Client, Origin, TokenResponse } = publicVerif;
 
-const GRANT_SECRET_VALUE = "role-grants-test-grant-secret";
-const REVIEWER_TOKEN = "role-grants-test-reviewer-token";
+const GRANT_SECRET_VALUE = "role-grants-test-grant-secret-of-32-characters-and-more";
+const REVIEWER_TOKEN = "role-grants-test-reviewer-token-of-32-characters-and-more";
 const ENV = {
   OPENCONDITIONS_GRANT_SECRET: GRANT_SECRET_VALUE,
   OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,

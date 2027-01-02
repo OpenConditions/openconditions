@@ -1,20 +1,22 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { strictCredential } from "@openconditions/ingest-framework";
+import { type CredentialEnv, strictCredential } from "../credentials.js";
 
-/** The shortest token boot accepts. */
+/** The shortest token or signing secret boot accepts. */
 const MIN_TOKEN_LENGTH = 32;
 
 /**
- * The token `key` (else the file `<key>_FILE` names) holds, trimmed;
- * undefined when neither is set. A token file that is set but unreadable or
- * empty fails boot rather than leaving the token unset unnoticed, and so does
- * a token shorter than `MIN_TOKEN_LENGTH`, which could be guessed.
+ * The token or signing secret `key` (else the file `<key>_FILE` names) holds,
+ * trimmed; undefined when neither is set. A file that is set but unreadable or
+ * empty fails boot rather than leaving it unset unnoticed, and so does
+ * one shorter than `MIN_TOKEN_LENGTH`, which could be guessed.
  */
-export function tokenFromEnv(env: NodeJS.ProcessEnv, key: string): string | undefined {
+export function tokenFromEnv(env: CredentialEnv, key: string): string | undefined {
   const token = strictCredential(env, key);
   if (!token) return undefined;
   if (token.length < MIN_TOKEN_LENGTH) {
-    throw new Error(`${key} must be at least ${MIN_TOKEN_LENGTH} characters`);
+    throw new Error(
+      `${key} must be at least ${MIN_TOKEN_LENGTH} characters; generate it with openssl rand -hex 32`,
+    );
   }
   return token;
 }

@@ -53,7 +53,7 @@ type Rec = Record<string, unknown>;
  * fuel prices (MINETUR, CC BY 4.0), written as a feed would, then reported on
  * by signed claims through `POST /contrib/reports`.
  */
-const GRANT_SECRET_VALUE = "observation-claims-test-secret";
+const GRANT_SECRET_VALUE = "observation-claims-test-secret-of-32-characters-and-more";
 const GRANT_SECRET = new TextEncoder().encode(GRANT_SECRET_VALUE);
 const ENV = {
   OPENCONDITIONS_GRANT_SECRET: GRANT_SECRET_VALUE,

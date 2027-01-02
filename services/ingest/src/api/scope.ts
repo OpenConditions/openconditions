@@ -1,6 +1,6 @@
 import type { Scope } from "@openconditions/core";
+import { bearerOf, tokenFromEnv, tokenVerifier } from "@openconditions/core/server";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { bearerOf, tokenFromEnv, tokenVerifier } from "./bearer.js";
 
 declare module "fastify" {
   interface FastifyRequest {

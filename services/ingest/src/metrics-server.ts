@@ -1,7 +1,11 @@
 import { isIPv4 } from "node:net";
-import { createManagedScheduler } from "@openconditions/core/server";
+import {
+  bearerOf,
+  createManagedScheduler,
+  tokenFromEnv,
+  tokenVerifier,
+} from "@openconditions/core/server";
 import Fastify, { type FastifyInstance } from "fastify";
-import { bearerOf, tokenFromEnv, tokenVerifier } from "./api/bearer.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import type { SourceStatusReader } from "./pipeline/source-status.js";
 import { singleFlight } from "./single-flight.js";

@@ -14,10 +14,10 @@ describe("resolveRelayTrust", () => {
   });
 
   it("takes a token of at least 32 characters with the default enroll limit", () => {
-    expect(resolveRelayTrust({ OPENCONDITIONS_RELAY_TOKEN: TOKEN })).toEqual({
-      token: TOKEN,
-      enrollLimitPerMinute: DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE,
-    });
+    const relay = resolveRelayTrust({ OPENCONDITIONS_RELAY_TOKEN: TOKEN });
+    expect(relay?.isRelay(TOKEN)).toBe(true);
+    expect(relay?.isRelay(TOKEN.slice(1))).toBe(false);
+    expect(relay?.enrollLimitPerMinute).toBe(DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE);
     expect(DEFAULT_RELAY_ENROLL_LIMIT_PER_MINUTE).toBe(600);
   });
 
@@ -46,7 +46,7 @@ describe("resolveRelayTrust", () => {
 });
 
 describe("relayStatus", () => {
-  const relay = { token: TOKEN, enrollLimitPerMinute: 600 };
+  const relay = resolveRelayTrust({ OPENCONDITIONS_RELAY_TOKEN: TOKEN });
 
   it("tells another bearer apart from none, only when a relay is configured", () => {
     expect(relayStatus(request(TOKEN), relay)).toBe("none");
