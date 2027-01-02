@@ -137,6 +137,9 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       id: "firms",
       family: "fires",
       kind: "measurements",
+      // A row of about 80 bytes becomes a reading of more than a kilobyte, and the
+      // world has up to 200,000 a day: far more heap than the size of the file says.
+      lane: "large",
       completeness: { end: "unmarked" },
       products: ["fires"],
       modes: ["full"],
