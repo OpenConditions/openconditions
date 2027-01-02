@@ -1068,17 +1068,22 @@ describe("writeSnapshot", () => {
     expect(b).toEqual({ kind: "incident", tombstone_reason: null });
   });
 
-  it("stores a record a poll repeats once, as its last copy says", async () => {
+  it("stores a record a poll repeats once, as its last copy says, and counts the others", async () => {
     const first = situationDraft("dup", { certainty: "possible" });
     const last = situationDraft("dup", { certainty: "observed" });
     const summary = await writeSnapshot(
       sql,
       "nl-ndw-events",
-      { situations: [first, last] },
+      { situations: [first, situationDraft("once"), last] },
       ctx(T1),
     );
-    expect(summary.counts.situation).toMatchObject({ created: 1 });
-    const rows = await sql`SELECT certainty FROM conditions.situation`;
+    expect(summary.counts.situation).toMatchObject({ created: 2 });
+    expect(summary.rejected).toEqual([]);
+    expect(summary.repeated).toEqual([
+      { class: "situation", id: "oc:situation:nl-ndw-events:dup" },
+    ]);
+    const rows = await sql`SELECT certainty FROM conditions.situation
+      WHERE id = 'oc:situation:nl-ndw-events:dup'`;
     expect(rows).toEqual([{ certainty: "observed" }]);
     expect(await revisions("situation", "oc:situation:nl-ndw-events:dup")).toEqual([
       { revision: 1, change_kinds: ["created"] },

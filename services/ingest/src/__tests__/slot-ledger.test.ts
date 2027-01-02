@@ -186,7 +186,7 @@ async function expectRefusals(
   }
 }
 
-/** Check the identity and catalogue credit of every draft before publication. */
+/** Check the identity, one of its own, and the catalogue credit of every draft before publication. */
 function expectPublishable(
   key: string,
   entry: SlotEntry,
@@ -198,12 +198,18 @@ function expectPublishable(
   const classes = Object.keys(given(output));
   if (entry.kind === "situations") expect(classes).toEqual(["situations"]);
   if (entry.kind === "features") expect(classes).not.toContain("situations");
-  for (const draft of [
+  const drafts = [
     ...output.situations,
     ...output.features,
     ...output.observations,
     ...output.offers,
-  ]) {
+  ];
+  const ids = drafts.map((draft) => draft["id"]);
+  expect(
+    ids.filter((id, at) => ids.indexOf(id) !== at),
+    "storage keeps one record of an id",
+  ).toEqual([]);
+  for (const draft of drafts) {
     expect(String(draft["id"])).toContain(feed.id);
     expect(stamp(draft)["provenance"]).toMatchObject({
       sourceId: feed.id,

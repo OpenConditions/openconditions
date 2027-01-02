@@ -97,3 +97,18 @@ describe("publishSituations unlocatable guard", () => {
     expect(outcome).toBe("changed");
   });
 });
+
+describe("publishSituations of two records with one id", () => {
+  it("stores the last, and says in the status that one was left out", async () => {
+    const closed = [effect("CLO1/closure", "closure", { scope: "road" })];
+    const { summary, outcome } = await publish([accident([]), accident(closed)], [], []);
+    expect(outcome).toBe("changed");
+    expect(summary.counts.situation.created).toBe(1);
+    const [row] = await sql<{ record: Rec }[]>`
+      SELECT record FROM conditions.situation WHERE id = 'oc:situation:nl-ndw-events:ACC1'`;
+    expect((row!.record["effects"] as Rec[]).map((e) => e["id"])).toEqual(["CLO1/closure"]);
+    const [status] = await sql`
+      SELECT last_rejected, last_error FROM conditions.source_status WHERE source = ${src.id}`;
+    expect(status).toEqual({ last_rejected: 1, last_error: null });
+  });
+});

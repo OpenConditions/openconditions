@@ -29,6 +29,7 @@ import {
   publishFlows,
   publishReadings,
   publishSituations,
+  refusedIn,
   stampAttribution,
   writeModel,
 } from "./publish.js";
@@ -365,11 +366,11 @@ async function finishEventPoll(
     count: c.created + c.updated + c.restored,
     durationMs,
     outcome,
-    activeEvents: situations.length - summary.rejected.length,
+    activeEvents: situations.length - refusedIn(summary),
     inserted: c.created + c.restored,
     updated: c.updated,
     deleted: c.withdrawn,
-    rejected: rejected + summary.rejected.length,
+    rejected: rejected + refusedIn(summary),
     ...skipsOf(skipped),
     ...(accounting !== undefined
       ? {

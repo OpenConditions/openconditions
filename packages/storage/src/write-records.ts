@@ -137,6 +137,8 @@ export interface WriteSummary {
   counts: Record<RevisionedClass, ClassCounts>;
   observations: ObservationCounts;
   rejected: Rejection[];
+  /** Drafts left out for a later one of the poll with the same id: a fault of the reader's. */
+  repeated: { class: RevisionedClass; id: string }[];
   /** Drafts left out because the operator erased what they are or are about: no fault of the poll. */
   erased: number;
   /** Records whose stored revision changed (created, updated, restored, withdrawn). */
@@ -332,6 +334,7 @@ export async function writeSnapshotIn(
       ended: 0,
     },
     rejected: [],
+    repeated: [],
     erased: 0,
     changed: [],
     stepsMs: {},
@@ -471,7 +474,12 @@ async function writeClass(
   const { tx } = publication;
   const counts = summary.counts[cls];
   const complete = completeFor(ctx, cls);
-  const byId = new Map(drafts.map((d) => [d["id"], d]));
+  const byId = new Map<unknown, Rec>();
+  for (const draft of drafts) {
+    const id = draft["id"];
+    if (typeof id === "string" && byId.has(id)) summary.repeated.push({ class: cls, id });
+    byId.set(id, draft);
+  }
   // Complete classes need every stored row to detect withdrawals. Partial lookups
   // run before validation, so only bind IDs that can occur in a Postgres text column.
   const ids =

@@ -367,9 +367,12 @@ async function openPublication(
 const acceptsReadings = (input: PublicationInput, summary: WriteSummary): boolean =>
   summary.observations.withheld === undefined && input.changesCovered !== false;
 
-/** The records a write refused, and the readings too late for the history of their closed hour. */
-const refusedIn = ({ rejected, observations }: WriteSummary): number =>
-  rejected.length + observations.pastRollup;
+/**
+ * The records a write did not store: refused, left out for another with the same
+ * id, or a reading too late for the history of its closed hour.
+ */
+export const refusedIn = ({ rejected, repeated, observations }: WriteSummary): number =>
+  rejected.length + repeated.length + observations.pastRollup;
 
 /** How many records of an answer are stored now as it states them, and how many could not be. */
 interface Taken {
@@ -1202,7 +1205,7 @@ export function changedSituations(summary: WriteSummary): string[] {
   return summary.changed.filter((c) => c.class === "situation").map((c) => c.id);
 }
 
-/** Logs the drafts a write rejected, with their first issues, so a parser defect is visible. */
+/** Logs the drafts a write rejected or left out, with their first issues, so a parser defect is visible. */
 export function logRejections(sourceId: string, summary: WriteSummary): void {
   for (const r of summary.rejected.slice(0, 5)) {
     coreLog.warn(
@@ -1215,5 +1218,12 @@ export function logRejections(sourceId: string, summary: WriteSummary): void {
   }
   if (summary.rejected.length > 5) {
     coreLog.warn(`[ingest] ${sourceId}: … and ${summary.rejected.length - 5} more rejected`);
+  }
+  if (summary.repeated.length > 0) {
+    const ids = [...new Set(summary.repeated.map((r) => r.id))];
+    coreLog.warn(
+      `[ingest] ${sourceId}: ${summary.repeated.length} record(s) left out for a later one ` +
+        `with the same id: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}`,
+    );
   }
 }
