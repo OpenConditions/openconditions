@@ -496,11 +496,11 @@ export async function holdPermit(
   permit: WorkPermit,
   mode: "share" | "update",
 ): Promise<void> {
+  await shareRole(tx, permit.role);
+  await shareApproval(tx, permit.sourceId);
   if (permit.purpose === "operator") {
     await tx`SELECT 1 FROM conditions.source WHERE id = ${permit.sourceId} FOR SHARE`;
   }
-  await shareRole(tx, permit.role);
-  await shareApproval(tx, permit.sourceId);
   await tx`
     SELECT 1 FROM conditions.source_poll_attempt WHERE id = ${permit.attemptId}
      ${mode === "update" ? tx`FOR UPDATE` : tx`FOR SHARE`}`;

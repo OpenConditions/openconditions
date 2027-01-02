@@ -56,6 +56,8 @@ export async function denySources(
       throw new DenialRefused(`no source ${unknown.join(", ")} is stored: nothing was denied`);
     }
     const ids = await sourceDescendants(tx, request.ids);
+    await tx`SELECT 1 FROM conditions.source_approval WHERE source_id = ANY(${ids}::text[])
+              ORDER BY source_id FOR UPDATE`;
     const policies = new Map<string, PolicyTransition>();
     const approvals: [string, Approval][] = [];
     for (const id of ids) {
