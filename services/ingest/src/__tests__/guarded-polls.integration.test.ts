@@ -362,15 +362,15 @@ it("waits through a cold worker move and restart, then qualifies without another
   moved.job.stop();
 
   const restarted = await worker(feed, "heavy");
-  for (const seconds of [1200, 3000]) {
+  for (const seconds of [700, 1100]) {
     expect(await restarted.tick(seconds)).toMatchObject({ outcome: "held" });
     expect(restarted.calls).toEqual([]);
     expect(await qualification()).toEqual(before);
   }
-  expect(await restarted.tick(3600)).toMatchObject({ outcome: "changed" });
+  expect(await restarted.tick(1200)).toMatchObject({ outcome: "changed" });
   expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
   expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy" });
-  expect(await restarted.tick(4200)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(await restarted.tick(1800)).toMatchObject({ outcome: "validated_unchanged" });
   expect(restarted.calls.slice(3)).toEqual(['status "status"']);
 }, 60_000);
 
@@ -432,15 +432,15 @@ it("measures a moved feed without waiting for the optional tariff file", async (
   expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
   primary.job.retire("delegated");
   // The publisher was asked for it a while ago, and nothing of that answer was kept.
-  await askedAt(db.sql, slower, { tariffs: at(2400) });
+  await askedAt(db.sql, slower, { tariffs: at(3300) });
   const moved = await worker(slower, "heavy");
   expect(await moved.tick(3600)).toMatchObject({ outcome: "changed" });
   expect(moved.calls).toEqual(["main", "status"]);
   expect(moved.states).toEqual(["running", "running"]);
   expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy" });
-  expect(await moved.tick(5400)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(await moved.tick(4200)).toMatchObject({ outcome: "validated_unchanged" });
   expect(moved.calls.slice(2)).toEqual(['status "status"']);
-  expect(await moved.tick(6000)).toMatchObject({ outcome: "changed" });
+  expect(await moved.tick(4800)).toMatchObject({ outcome: "changed" });
   expect(moved.calls.slice(3)).toEqual(['status "status"', "tariffs"]);
   expect(
     await db.sql`SELECT 1 FROM conditions.offer WHERE source_id=${feed.id} AND tombstoned_at IS NULL`,

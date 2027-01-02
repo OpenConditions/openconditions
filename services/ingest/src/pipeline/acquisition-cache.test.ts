@@ -13,6 +13,7 @@ import {
   slowRoles,
 } from "./acquisition-cache.js";
 import { createRoleState, dataRoles } from "./run.js";
+import { keepsAnswers } from "./run-types.js";
 
 const race = vi.hoisted(() => ({ afterStat: undefined as (() => Promise<void>) | undefined }));
 vi.mock("node:fs/promises", async (original) => {
@@ -133,7 +134,7 @@ describe("the answers of slower endpoints", () => {
     expect(pending.roles.lastFetchedAt["main"]).toBe(1000);
   });
 
-  test("leave no credential on the volume where the address is made with one", () => {
+  test("leave no credential on the volume where the address is made with one, only the body", () => {
     const keyed = ALL.filter((feed) =>
       slowRoles(feed).some((role) => {
         const { url = "", urls = [], expand } = feed.endpoints[role]!;
@@ -141,12 +142,33 @@ describe("the answers of slower endpoints", () => {
       }),
     );
     expect(keyed.map(({ id }) => id)).toContain("pl-eipa-charging");
+    const address = "https://example.org/?key=hunter22";
     for (const feed of keyed) {
       const { roles, state } = answered(feed);
-      for (const role of dataRoles(feed))
-        state.conditional.set(`${feed.id}#${role}\0https://example.org/?key=hunter22`, {});
-      const bytes = serialize(slowAnswers(feed, roles, state)).toString("latin1");
-      expect(bytes, feed.id).not.toContain("hunter22");
+      for (const role of dataRoles(feed)) {
+        const [body] = held(role);
+        roles.urls[role] = [address];
+        roles.items[role] = new Map([[address, { at: 1, body: body! }]]);
+        roles.answers[role] = { [address]: { at: 1, body: body! } };
+        state.conditional.set(`${feed.id}#${role}\0${address}`, {});
+        state.sourceConfig.set(`${feed.id}#${role}`, address);
+      }
+      const kept = slowAnswers(feed, roles, state);
+      expect(serialize(kept).toString("latin1"), feed.id).not.toContain("hunter22");
+      // What came from there is kept all the same, and the next process goes on with it.
+      const next = createRoleState();
+      const fetchState = createFetchState();
+      recall(next, fetchState, feed, kept);
+      for (const role of slowRoles(feed)) {
+        // A feed of one endpoint keeps no body at all.
+        expect(next.payloads[role], `${feed.id} ${role}`).toEqual(
+          keepsAnswers(feed) ? held(role) : undefined,
+        );
+        expect(next.lastFetchedAt[role]).toBe(roles.lastFetchedAt[role]);
+        expect(next.acceptedRevision[role]).toBe(roles.acceptedRevision[role]);
+      }
+      // Without its validator it is asked for whole once its interval is over.
+      expect(fetchState.conditional.size).toBe(0);
     }
   });
 

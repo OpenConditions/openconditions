@@ -128,7 +128,7 @@ describe("a database that was restored from a backup", () => {
     const { plan: polled } = await readRoleView(t.ctx, "primary");
     const irve = polled.bulk.find(({ id }) => id === IRVE)!;
     const roles = ["main", "status", "tariffs"];
-    const asked = new Date(Date.now() - 20 * 60_000);
+    const asked = new Date(Date.now() - 5 * 60_000);
     await askedAt(t.sql, irve, Object.fromEntries(roles.map((role) => [role, asked])), 7);
     await t.sql`INSERT INTO conditions.provider_account (key, opened_at, requests)
       VALUES ('daily source other', now(), 5)`;
@@ -150,14 +150,14 @@ describe("a database that was restored from a backup", () => {
     expect(
       recovery!.products.find((p) => p.product === "charging/charging")?.waiting,
     ).toContainEqual({ id: IRVE, why: expect.stringContaining(window!.at.toISOString()) });
-    // A cold process asks for everything it lacks within the hour. An answer of after the
+    // A cold process asks for everything it lacks before the states lapse. An answer of after the
     // backup is none of this database's. What was spent of a limit stays spent.
     const now = new Date().toISOString();
     const last = await restored.sql.begin((tx) => lastRequests(tx, irve, now));
     const dueIn = (minutes: number) =>
       rolesDue(irve, createRoleState(), Date.parse(now) + minutes * 60_000, undefined, last);
-    expect(dueIn(30)).toEqual(["status"]);
-    expect(dueIn(41)).toEqual(roles);
+    expect(dueIn(10)).toEqual(["status"]);
+    expect(dueIn(16)).toEqual(roles);
     const later = createRoleState();
     later.acceptedRevision = { main: 9, tariffs: 7 };
     later.lastFetchedAt = { main: Date.parse(now), tariffs: Date.parse(now) };

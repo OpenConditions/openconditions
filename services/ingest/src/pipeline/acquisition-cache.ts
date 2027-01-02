@@ -13,7 +13,7 @@ import {
   createRoleState,
   dataRoles,
   keepsAnswers,
-  LOST_ANSWER_SEC,
+  lostAnswerSec,
   type RoleState,
 } from "./run-types.js";
 
@@ -22,11 +22,15 @@ const DAY_MS = 86_400_000;
 
 /** The endpoints that would be asked sooner than their interval once their answer was lost. */
 export const slowRoles = (feed: CatalogFeed): string[] =>
-  dataRoles(feed).filter((role) => (feed.endpoints[role]?.cadenceSec ?? 0) > LOST_ANSWER_SEC);
+  dataRoles(feed).filter((role) => (feed.endpoints[role]?.cadenceSec ?? 0) > lostAnswerSec(feed));
 
 /** Whether an endpoint's address is made with a credential, which its held answers are filed under. */
 const namesSecret = ({ url, urls = [], expand }: FeedEndpoint): boolean =>
   expand !== undefined || [url, ...urls].some((address) => address?.includes("${"));
+
+/** Whether another endpoint follows the links of this one's answer, from its address. */
+const isWalked = (feed: CatalogFeed, role: string): boolean =>
+  Object.values(feed.endpoints).some(({ each }) => each?.links && each.role === role);
 
 interface Answers {
   roles: RoleState;
@@ -36,7 +40,8 @@ interface Answers {
 /**
  * What a later process can go on with: what the slower endpoints were last accepted
  * with, and its validators beside a body alone. Without one, "not modified" says nothing.
- * An address with a credential in it is not written to the volume, nor what came from it.
+ * An address with a credential in it is not written to the volume, nor what is filed under
+ * it: the body goes there by itself, and the next request asks for all of it.
  */
 export function slowAnswers(feed: CatalogFeed, roles: RoleState, state: FetchState): Answers {
   const accepted = acceptedRoles(roles);
@@ -44,11 +49,21 @@ export function slowAnswers(feed: CatalogFeed, roles: RoleState, state: FetchSta
   for (const role of slowRoles(feed)) {
     const endpoint = feed.endpoints[role];
     if (endpoint === undefined) continue;
-    if (keepsAnswers(feed) && (!accepted.payloads[role] || namesSecret(endpoint))) continue;
-    take(kept, { roles: accepted, state }, feed, role);
+    if (keepsAnswers(feed) && !accepted.payloads[role]) continue;
+    if (!namesSecret(endpoint)) take(kept, { roles: accepted, state }, feed, role);
+    else if (!isWalked(feed, role))
+      take(kept, { roles: unaddressed(accepted), state: createFetchState() }, feed, role);
   }
   return kept;
 }
+
+/** The same answers without the addresses they came from. */
+const unaddressed = (roles: RoleState): RoleState => ({
+  ...roles,
+  urls: {},
+  answers: {},
+  items: {},
+});
 
 /** Takes up what an earlier process left, but for what this one was answered itself. */
 export function recall(

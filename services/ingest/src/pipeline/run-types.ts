@@ -42,7 +42,7 @@ import type { Heard, StatesHeard } from "./heard.js";
 import type { MessageWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
-import { dataRoles, pollTickSec } from "./roles.js";
+import { dataRoles, PARTS, partRenewal, pollTickSec, standsSec } from "./roles.js";
 import type { SessionPublication } from "./session.js";
 import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
@@ -510,24 +510,38 @@ export const tickAllowanceMs = (src: CatalogFeed) =>
   Math.min(pollTickSec(src.cadenceSec) * 500, TICK_JITTER_MS);
 
 /** The longest an endpoint is left alone while an answer of it is missing. */
-export const LOST_ANSWER_SEC = 3600;
+const LOST_ANSWER_SEC = 3600;
 
 /**
  * The seconds from one request of an endpoint to its next. An interval is spent by an
  * answer that was accepted, and while the process has it. One that was lost with a process,
  * its volume or its worker is asked for again after an hour at most, or a feed would wait a
- * month for a monthly file. A process that starts over and over asks no more often than that.
+ * month for a monthly file.
  */
 export const askedAgainSec = (cadenceSec: number, held: boolean): number =>
   held ? cadenceSec : Math.min(cadenceSec, LOST_ANSWER_SEC);
 
 /**
- * The same after `failures` requests in a row that nothing was accepted from: refused, cut
- * short, unreadable, without room, or asked by a process that ended. It is the feed's next
- * tick at first and doubles from there, also while an older answer is still in use.
+ * After how long a feed asks again for an answer its process lacks. No poll may do without
+ * it, so it has to be back before the first part of the feed lapses, whenever the process
+ * started: half of the time that part stands is left for the next tick, a long poll and a
+ * request that fails. That is a quarter of an hour at the least, since nothing stands for
+ * less than half an hour. A process that starts over and over asks no more often than that.
  */
-const triedAgainSec = (src: CatalogFeed, cadenceSec: number, failures: number): number =>
-  Math.min(askedAgainSec(cadenceSec, false), pollTickSec(src.cadenceSec) * 2 ** (failures - 1));
+export function lostAnswerSec(src: CatalogFeed): number {
+  const renewal = partRenewal(src);
+  const stands = PARTS.map((part) => standsSec(part, renewal[part]));
+  return Math.min(LOST_ANSWER_SEC, Math.min(...stands) / 2);
+}
+
+/**
+ * The seconds after `failures` requests in a row that nothing was accepted from: refused, cut
+ * short, unreadable, without room, or asked by a process that ended. It is the feed's next
+ * tick at first and doubles from there up to an hour, whether or not an older answer is
+ * still in use.
+ */
+const triedAgainSec = (src: CatalogFeed, failures: number): number =>
+  Math.min(LOST_ANSWER_SEC, pollTickSec(src.cadenceSec) * 2 ** (failures - 1));
 
 /** What of a feed's requests the database knows, whichever process sent them. */
 export interface RequestsSpent {
@@ -546,15 +560,18 @@ export function nextRequests(
   { requested = {}, unanswered = {}, spentUntil = 0 }: RequestsSpent,
 ): Record<string, number> {
   const next: Record<string, number> = {};
+  const lostSec = lostAnswerSec(src);
   for (const role of dataRoles(src)) {
     const answeredAt = roles.lastFetchedAt[role];
     const failures = unanswered[role] ?? 0;
     const last = Math.max(answeredAt ?? 0, requested[role] ?? 0);
-    const cadenceSec = src.endpoints[role]?.cadenceSec ?? 0;
-    const wait =
+    const again =
       failures > 0
-        ? triedAgainSec(src, cadenceSec, failures)
-        : askedAgainSec(cadenceSec, answeredAt !== undefined);
+        ? triedAgainSec(src, failures)
+        : answeredAt === undefined
+          ? lostSec
+          : Number.POSITIVE_INFINITY;
+    const wait = Math.min(src.endpoints[role]?.cadenceSec ?? 0, again);
     if (last > 0) next[role] = last + wait * 1000;
     // An interval that is over is asked as ever, and refused where nothing is left for today.
     const early = failures > 0 || answeredAt === undefined;

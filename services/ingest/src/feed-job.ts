@@ -425,7 +425,7 @@ export class FeedJob {
   }
 
   /**
-   * Writes them once they changed, a few times a day at most. They are a convenience: one
+   * Writes them once they changed, which an interval of theirs takes. They are a convenience: one
    * that does not fit, or finds no room, is asked for again after a start.
    */
   async #writeAnswers(feed: PermittedFeed): Promise<void> {

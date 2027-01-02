@@ -101,9 +101,9 @@ const heldFor = async (feed: PermittedFeed) =>
   (await sql`SELECT held_reason FROM conditions.source_status WHERE source = ${feed.id}`)[0]?.[
     "held_reason"
   ];
-/** The situations a reader is shown now, by the clock of the worker. */
+/** The situations a reader is shown on a map now, by the clock of the worker. */
 const shownAt = async (seconds: number) =>
-  sql`SELECT id FROM conditions.situation WHERE source_id = ${weather.id}
+  sql`SELECT id FROM conditions.situation WHERE source_id = ${weather.id} AND geom IS NOT NULL
        AND tombstoned_at IS NULL AND expires_at > ${at(seconds)}`;
 /** The process is gone, and nothing of it was given back or said. */
 const crash = async (job: FeedJob) => {
@@ -279,7 +279,7 @@ it("IRVE keeps daily answers through a catalogue edit, a cold owner and a moved 
   expect(primary.calls).toEqual(["main", "status", "tariffs", "status (conditional)"]);
   const parked = primary.job.retire("takeover");
   const cold = await worker(edited, "heavy");
-  await cold.tick(1200);
+  await cold.tick(1080);
   expect(cold.calls).toEqual([]);
   cold.job.stop();
 
@@ -378,7 +378,7 @@ it("IRVE waits for its missing base on heavy, keeps live status on return, and r
   expect(cold.calls).toEqual(["main", "status", "tariffs"]);
 }, 60_000);
 
-it("MeteoAlarm asks for its lost shapes within the hour, and says so until then", async () => {
+it("MeteoAlarm asks for its lost shapes within a quarter of an hour, and says so until then", async () => {
   await syncSources(sql, [weather]);
   const primary = await worker(weather, "primary");
   expect((await primary.tick(0)).error).toBeUndefined();
@@ -391,15 +391,15 @@ it("MeteoAlarm asks for its lost shapes within the hour, and says so until then"
   await next.tick(120);
   // Most warnings name their area by a code alone. Without its shape nobody can be shown one.
   expect(next.calls).toEqual(["alerts"]);
-  expect((await shownAt(310)).length).toBeLessThan(whole);
+  expect((await shownAt(180)).length).toBeLessThan(whole);
   expect(await said(weather)).toContain(
-    `geocodes: no retained answer available until the next permitted poll, from ${at(3600)}`,
+    `geocodes: no retained answer available until the next permitted poll, from ${at(900)}`,
   );
-  await next.tick(3480);
+  await next.tick(840);
   expect(next.calls).toEqual(["alerts", "alerts (conditional)"]);
-  await next.tick(3600);
+  await next.tick(960);
   expect(next.calls.slice(2)).toEqual(["alerts (conditional)", "geocodes"]);
-  expect((await shownAt(3660)).length).toBe(whole);
+  expect((await shownAt(1020)).length).toBe(whole);
   expect(await said(weather)).toBeNull();
   // From here on it is a monthly file again.
   await next.tick(30 * DAY);
@@ -409,11 +409,11 @@ it("MeteoAlarm asks for its lost shapes within the hour, and says so until then"
 }, 60_000);
 
 it.each([
-  { feed: irve, fast: ["status"], slow: ["main", "tariffs"] },
-  { feed: weather, fast: ["alerts"], slow: ["geocodes"] },
+  { feed: irve, fast: ["status"], slow: ["main", "tariffs"], everySec: 1200 },
+  { feed: weather, fast: ["alerts"], slow: ["geocodes"], everySec: 900 },
 ])(
-  "ten starts within an hour ask $feed.id for each slow file once",
-  async ({ feed, fast, slow }) => {
+  "ten starts within an hour ask $feed.id for each slow file every $everySec seconds at the most",
+  async ({ feed, fast, slow, everySec }) => {
     await syncSources(sql, [feed]);
     await partitions();
     const asked: string[] = [];
@@ -424,12 +424,13 @@ it.each([
       asked.push(...started.calls);
       await crash(started.job);
     }
-    for (const role of slow) expect(count(role), role).toBe(1);
+    const most = Math.ceil(3600 / everySec);
+    for (const role of slow) expect(count(role), role).toBe(most);
     // The live endpoint is asked no more often than ever, and not at all without its base.
-    for (const role of fast) expect(count(role), role).toBe(feed === irve ? 1 : 10);
+    for (const role of fast) expect(count(role), role).toBe(feed === irve ? most : 10);
 
     const last = await worker(feed, "primary");
-    expect((await last.tick(3600)).error).toBeUndefined();
+    expect((await last.tick(4200)).error).toBeUndefined();
     for (const role of slow) expect(last.calls).toContain(role);
   },
   60_000,
@@ -477,23 +478,24 @@ it("IRVE moves between workers within the hour, and comes back to what still sta
   const parked = primary.job.retire("delegated");
 
   const heavy = await worker(irve, "heavy");
-  const { error } = await heavy.tick(1200);
-  expect(error).toContain(`from ${at(3600)}`);
+  const { error } = await heavy.tick(600);
+  expect(error).toContain(`from ${at(1200)}`);
   expect(await said(irve)).toBe(error);
   expect(heavy.calls).toEqual([]);
   // Sites and prices stay with readers meanwhile. Only the live states wait for the register.
   expect(
     await sql`SELECT 1 FROM conditions.feature WHERE source_id = ${irve.id} AND tombstoned_at IS NULL`,
   ).toHaveLength(5);
-  expect((await heavy.tick(3600)).error).toBeUndefined();
+  // They stand for 40 minutes, and it is back after 20.
+  expect((await heavy.tick(1200)).error).toBeUndefined();
   expect(heavy.calls).toEqual(["main", "status", "tariffs"]);
   heavy.job.stop();
 
   // Its own copy is older than the one the other worker was answered since: it is not used.
   const back = await worker(irve, "primary", parked, primary.fetchState);
-  expect((await back.tick(4200)).error).toContain(`from ${at(7200)}`);
+  expect((await back.tick(1800)).error).toContain(`from ${at(2400)}`);
   expect(back.calls).toEqual([]);
-  expect((await back.tick(7200)).error).toBeUndefined();
+  expect((await back.tick(2400)).error).toBeUndefined();
   expect(back.calls).toEqual(["main", "status", "tariffs"]);
 }, 60_000);
 
@@ -523,7 +525,7 @@ it("IRVE goes on from its volume after a start, with validators and without anot
       (origin, exported_at, exported_revision, restored_at, resumed_at)
     VALUES ('database', now(), 0, now() + interval '1 minute', now() + interval '2 minutes')`;
   const restored = await onVolume();
-  expect((await restored.tick(DAY + 600)).error).toContain(`from ${at(DAY + 3600)}`);
+  expect((await restored.tick(DAY + 600)).error).toContain(`from ${at(DAY + 1200)}`);
   expect(restored.calls).toEqual([]);
   await sql`DELETE FROM conditions.instance_recovery`;
   await rm(join(volume, "acquisition"), { recursive: true });

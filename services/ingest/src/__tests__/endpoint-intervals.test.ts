@@ -15,6 +15,7 @@ import { createRoleState, dataRoles, pollTickSec } from "../pipeline/run.js";
 import {
   acceptedAnswer,
   acceptedRoles,
+  lostAnswerSec,
   nextRequests,
   returnToAccepted,
   rolesDue,
@@ -243,18 +244,19 @@ describe("polls after losing the process's answers", () => {
   });
 
   it.each([
-    ["ca-bc-drivebc-cameras", 1800, []],
-    ["fr-irve-charging", 600, ["status"]],
-    ["eu-meteoalarm-alerts", 120, ["alerts"]],
-  ] as const)("asks %s within the hour for what was lost, and not sooner", (id, tick, live) => {
+    ["ca-bc-drivebc-cameras", 1800, [], 3600],
+    // Its states stand for 40 minutes, and the warnings' readings for half an hour.
+    ["fr-irve-charging", 600, ["status"], 1200],
+    ["eu-meteoalarm-alerts", 120, ["alerts"], 900],
+  ] as const)("asks %s in time for what was lost, and not sooner", (id, tick, live, lost) => {
     const feed = bulk.find((f) => f.id === id)!;
     const asked = Object.fromEntries(dataRoles(feed).map((role) => [role, T0]));
     const roles = createRoleState();
     const due = (seconds: number) =>
       rolesDue(feed, roles, T0 + seconds * 1000, undefined, { requested: asked });
     expect(due(tick)).toEqual(live);
-    expect(due(3600 - 60)).toEqual(live);
-    expect(due(3600)).toEqual(dataRoles(feed));
+    expect(due(lost - 60)).toEqual(live);
+    expect(due(lost)).toEqual(dataRoles(feed));
     // Nothing of it counts as an answer.
     expect(roles.lastFetchedAt).toEqual({});
     // One that this process was answered keeps its own interval.
@@ -264,13 +266,16 @@ describe("polls after losing the process's answers", () => {
     expect(due(3600).filter((role) => slow.includes(role))).toEqual([]);
   });
 
-  it("never waits longer for a lost answer than an hour or the endpoint's own interval", () => {
+  it("waits for a lost answer from a quarter of an hour to an hour, and never beyond the endpoint's own interval", () => {
     for (const feed of bulk) {
       const asked = Object.fromEntries(dataRoles(feed).map((role) => [role, T0]));
       const next = nextRequests(feed, createRoleState(), { requested: asked });
+      const lost = lostAnswerSec(feed);
+      expect(lost, feed.id).toBeGreaterThanOrEqual(900);
+      expect(lost, feed.id).toBeLessThanOrEqual(3600);
       for (const role of dataRoles(feed)) {
         const wait = (next[role]! - T0) / 1000;
-        expect(wait, `${feed.id} ${role}`).toBe(Math.min(feed.endpoints[role]!.cadenceSec, 3600));
+        expect(wait, `${feed.id} ${role}`).toBe(Math.min(feed.endpoints[role]!.cadenceSec, lost));
       }
       // A daily limit that is used up wins over both.
       const midnight = T0 + 86_400_000;

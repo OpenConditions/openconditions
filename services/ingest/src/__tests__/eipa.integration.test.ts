@@ -1,4 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deserialize } from "node:v8";
 import { createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
@@ -8,9 +12,12 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createRoleState } from "../pipeline/run.js";
-import { runSource } from "./helpers/authority.js";
+import { FeedJob } from "../feed-job.js";
+import { FeedStatusStore } from "../feed-status.js";
+import { createRoleState, type RunResult, runSource as runPoll } from "../pipeline/run.js";
+import { approveFeed, runSource, testAuthority } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { age, standing } from "./helpers/scheduled-worker.js";
 
 const FILES = ["dictionary", "dynamic", "operator", "point", "pool", "station"] as const;
 const live = JSON.parse(
@@ -148,4 +155,85 @@ it("keeps the readings while the status file is served empty", async () => {
     expect(result.error).toContain("EIPA: no records in status");
   }
   expect(await current()).toBe(before);
+});
+
+/** The worker of the feed as a process starts it, over what an earlier one left on its volume. */
+async function started(volume?: string) {
+  let now = START;
+  let result: RunResult | undefined;
+  const asked: string[] = [];
+  await approveFeed(db.sql, feed);
+  const job = new FeedJob(feed, {
+    sql: db.sql,
+    statusStore: new FeedStatusStore(),
+    deps: {
+      sql: db.sql,
+      authority: await testAuthority(db.sql),
+      fetchState: createFetchState(),
+      credentials: { "pl-eipa-charging.api_key": KEY },
+      fetch: (async (input) => {
+        const file = new URL(String(input)).pathname.split("/").at(-2)!;
+        asked.push(file);
+        return new Response(JSON.stringify(live[file as (typeof FILES)[number]]), {
+          headers: { etag: `"${file}"` },
+        });
+      }) as typeof fetch,
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      now: () => new Date(now).toISOString(),
+      model: { registry, instanceId: "test.local" },
+    },
+    runSource: async (source, deps) => {
+      result = await runPoll(source, deps);
+      return result;
+    },
+    ...(volume
+      ? {
+          keepsAnswers: true as const,
+          env: { ...process.env, OPENCONDITIONS_RAW_DIR: volume },
+        }
+      : {}),
+  });
+  // Only `tick` polls.
+  job.stop();
+  return async (minute: number) => {
+    now = START + minute * 60_000;
+    asked.length = 0;
+    await job.trigger();
+    return { asked: [...asked].sort(), outcome: result?.outcome, error: result?.error };
+  };
+}
+
+it("goes on at once after a restart, and leaves no key on the volume", async () => {
+  const volume = await mkdtemp(join(tmpdir(), "oc-eipa-"));
+  try {
+    const first = await started(volume);
+    expect(await first(0)).toMatchObject({ asked: [...FILES], outcome: "changed" });
+    const files = readdirSync(join(volume, "acquisition"));
+    expect(files).toHaveLength(1);
+    for (const file of files) {
+      const bytes = readFileSync(join(volume, "acquisition", file));
+      expect(bytes.toString("latin1")).not.toContain(KEY);
+      // The five static files are there all the same.
+      expect(Object.keys(deserialize(bytes).roles.payloads)).toHaveLength(5);
+    }
+    await age(db.sql, feed.id, 5);
+    const next = await started(volume);
+    expect(await next(5)).toMatchObject({ asked: ["dynamic"], outcome: "changed" });
+    expect((await standing(db.sql, feed.id)).readings).toBe(30);
+  } finally {
+    await rm(volume, { recursive: true });
+  }
+});
+
+it("has its live states back before they lapse, though it starts anew each time without a volume", async () => {
+  await (await started())(0);
+  for (const minute of [5, 10]) {
+    await age(db.sql, feed.id, 5);
+    const waiting = await (await started())(minute);
+    expect(waiting).toMatchObject({ asked: [], outcome: "held" });
+  }
+  await age(db.sql, feed.id, 5);
+  expect((await standing(db.sql, feed.id)).readings).toBe(15);
+  expect(await (await started())(15)).toMatchObject({ asked: [...FILES], outcome: "changed" });
+  expect((await standing(db.sql, feed.id)).readings).toBe(30);
 });

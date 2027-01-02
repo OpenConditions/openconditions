@@ -238,22 +238,23 @@ describe("settings", () => {
     await t.approve(IRVE);
     const { sql } = t;
     const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === IRVE)!;
-    const asked = new Date(Date.now() - 20 * 60_000);
+    const asked = new Date(Date.now() - 11 * 60_000);
     const earlier = new Date(Date.now() - 2 * 3600_000);
     await askedAt(sql, feed, { main: asked, status: asked, tariffs: earlier });
     const preview = previewSchema.parse(
       await t.operations.preview({ feeds: { [IRVE]: { role: "heavy" } } }),
     );
     // Status may be asked already, and the prices were last asked more than an hour ago.
-    // A tick may come ten seconds early.
-    const from = new Date(asked.getTime() + 3590_000).toISOString();
+    // The register is needed back before the states lapse, which stand for 40 minutes: half
+    // of that after it was asked last. A tick may come ten seconds early.
+    const from = new Date(asked.getTime() + 1190_000).toISOString();
     expect(preview.feeds[0]!.waits).toEqual([{ endpoint: "main", requestFrom: from }]);
     expect(previewLines(preview as never).join("\n")).toContain(
       `main, which the heavy process may ask for from ${from} unless it still has it`,
     );
     const stays = await t.operations.preview({ feeds: { [IRVE]: { cadence: { status: 900 } } } });
     expect(stays.feeds[0]!.waits).toBeUndefined();
-    // The answers stay behind, so the register is asked for again within the hour, not in a day.
+    // The answers stay behind, so the register is asked for again soon, not in a day.
     const records = (p: typeof stays) =>
       p.feeds[0]!.coverage!.find(({ part }) => part === "records");
     expect(records(preview as never)).toMatchObject({ endpoint: "main", requestFrom: from });
