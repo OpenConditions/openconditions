@@ -82,6 +82,7 @@ const sidebars: SidebarsConfig = {
         "model",
         "registry",
         "storage",
+        "work-and-locks",
         "documentation",
       ],
     },

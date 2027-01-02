@@ -16,7 +16,10 @@ type Tx = postgres.TransactionSql;
  * 5. the approvals, by source: shared by work ({@link shareApproval}), alone by a decision;
  * 6. the attempts, by id;
  * 7. what requests are counted in: reservations, accounts and quotas;
- * 8. the account of a source's endpoints, by role. The sweep takes it after 3, and nothing in between.
+ * 8. the account of a source's endpoints, by role. The sweep takes it after 3, and nothing in between;
+ * 9. who speaks for a source, by source, and then what its peers were granted (`conditions.settle_authority`).
+ *
+ * `docs/work-and-locks.md` has the reason for each step, who takes which, and what leaves the order.
  *
  * Nothing read before a lock was waited for counts after it. Whoever decides by
  * the lease, a permit or a time takes its locks first and asks then, in a

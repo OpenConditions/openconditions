@@ -385,3 +385,23 @@ describe("workspace dependency declarations", () => {
     ).toBe(1);
   });
 });
+
+describe("the page on work and locks", () => {
+  const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
+  const page = read("docs/work-and-locks.md");
+
+  it("lists the locks in the order `lock-order.ts` keeps", () => {
+    const order = read("services/ingest/src/authority/lock-order.ts");
+    const kept = [...order.matchAll(/^ \* (\d+)\. (.+?)(?= \(|[:;,])/gm)].map((m) => m.slice(1));
+    const told = [...page.matchAll(/^\| (\d+) +\| (.+?) +\|/gm)].map((m) => m.slice(1));
+    expect(kept.length).toBeGreaterThan(5);
+    expect(told).toEqual(kept);
+  });
+
+  it("links to files that have what it names", () => {
+    const links = [...page.matchAll(/\[`([^`]+)`\]\(https:[^)]+\/blob\/main\/([^)]+)\)/g)];
+    expect(links.length).toBe(page.match(/blob\/main/g)?.length);
+    for (const [, name = "", file = ""] of links)
+      expect(file.endsWith(name) || read(file).includes(name), `${name} in ${file}`).toBe(true);
+  });
+});
