@@ -129,15 +129,17 @@ ENV OPENCONDITIONS_SOURCE_COMMIT=$OPENCONDITIONS_SOURCE_COMMIT
 # can inline their freshly built dist into the bundle.
 RUN pnpm --filter @openconditions/ingest... build
 
-# osmium-tool, built from source — it is not packaged for Alpine (see
-# docs/plans/conditions/pbf-extract-source-design.md §3.1). Multi-stage so only
-# the tiny binary + its shared libs reach the runtime image. Pinned to git tags;
-# bump on a base-image change. Validated to build + run on musl (osmium 1.19.1).
+# osmium-tool, built from source: it is not packaged for Alpine. Multi-stage so only
+# the tiny binary and its shared libs reach the runtime image. A tag can be moved, so
+# each source is pinned to the commit its tag names; change both together.
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS osmium-build
-RUN apk add --no-cache cmake make g++ git boost-dev expat-dev bzip2-dev zlib-dev lz4-dev nlohmann-json
-RUN git clone --depth 1 -b v1.8.2 https://github.com/mapbox/protozero /src/protozero \
- && git clone --depth 1 -b v2.23.1 https://github.com/osmcode/libosmium /src/libosmium \
- && git clone --depth 1 -b v1.19.1 https://github.com/osmcode/osmium-tool /src/osmium-tool
+RUN apk add --no-cache cmake make g++ boost-dev expat-dev bzip2-dev zlib-dev lz4-dev nlohmann-json
+# v1.8.2
+ADD https://github.com/mapbox/protozero.git#af2f6e274e0a873a00e34d8c9ab99fca76898047 /src/protozero
+# v2.23.1
+ADD https://github.com/osmcode/libosmium.git#97dccf105391d410701ae8bd52170dc0ee041373 /src/libosmium
+# v1.19.1
+ADD https://github.com/osmcode/osmium-tool.git#18ac055a71ffebefb3b7407c0d324e2532770a79 /src/osmium-tool
 RUN cmake -S /src/osmium-tool -B /build -DCMAKE_BUILD_TYPE=Release \
       -DOSMIUM_INCLUDE_DIR=/src/libosmium/include \
       -DPROTOZERO_INCLUDE_DIR=/src/protozero/include \
