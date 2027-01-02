@@ -442,10 +442,13 @@ describe("digitraffic-weather", () => {
 
   test("a station only its values describe is missing, and not gone, where they do not read", () => {
     const answers = { ...payloads(), details: [] };
-    expect(parse(answers).featuresComplete).not.toBe(false);
+    const whole = parse(answers);
     const out = parse({ ...answers, status: [Buffer.from("<html>Service unavailable</html>")] });
-    expect(out.features.length).toBeLessThan(parse(answers).features.length);
-    expect(out.featuresComplete).toBe(false);
+    expect(out.features.length).toBeLessThan(whole.features.length);
+    // The list still has it, so what is stored of it stands.
+    const read = new Set(out.features.map((f) => f["id"]));
+    const missing = whole.features.map((f) => f["id"]).filter((id) => !read.has(id));
+    expect(out.unread?.ids).toEqual(expect.arrayContaining(missing));
   });
 
   test("the status-only parse writes the full parse's readings through its index", () => {

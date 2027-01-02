@@ -4,7 +4,9 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readRecord,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { Quantity } from "@openconditions/model";
 import type { ParkingLayout } from "@openconditions/model-parking";
@@ -15,9 +17,9 @@ import {
   lonLat,
   type RateRow,
   rateDraft,
-  readRecord,
   type SiteInput,
   siteDraft,
+  siteId,
 } from "../site.js";
 import { finite, listIn, text } from "./values.js";
 
@@ -127,13 +129,17 @@ function integer(value: unknown): number | undefined {
 type Placed =
   { stationId: string; point: [number, number] } | { skip: "malformed" | "no_geometry" };
 
+const idOf = (f: BahnparkFacility | null): string | undefined =>
+  typeof f !== "object" || f === null || f.id === undefined || f.id === null
+    ? undefined
+    : text(String(f.id));
+
 /**
  * A facility's id and point, or why it gives no site: `malformed` without an
  * id or with a coordinate that is no number in range, `no_geometry` without one.
  */
 function placed(f: BahnparkFacility): Placed {
-  if (typeof f !== "object" || f === null) return { skip: "malformed" };
-  const stationId = f.id === undefined || f.id === null ? undefined : text(String(f.id));
+  const stationId = idOf(f);
   if (stationId === undefined) return { skip: "malformed" };
   const lat = f.address?.location?.latitude;
   const lon = f.address?.location?.longitude;
@@ -259,12 +265,14 @@ export function parseDbBahnpark(
   const out = emptyParseOutput();
   for (const body of payloads["main"] ?? []) {
     for (const f of facilitiesOf(body)) {
+      const id = idOf(f);
+      const stored = id === undefined ? undefined : siteId(feed, id);
       readRecord(
         feed.id,
         () => {
           const site = placed(f);
           if ("skip" in site) {
-            recordSkipped(feed.id, site.skip);
+            recordUnread(feed.id, site.skip, stored);
             return;
           }
           const { stationId, point } = site;
@@ -281,6 +289,7 @@ export function parseDbBahnpark(
           if (rate !== undefined) out.offers.push(rate);
         },
         out,
+        stored,
       );
     }
   }

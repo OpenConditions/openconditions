@@ -9,7 +9,6 @@ import {
   stripXmlNamespace,
   type XmlObject,
 } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Text } from "@openconditions/model";
 import type { RestrictionIssue, RoadRestrictionFact } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
@@ -568,8 +567,5 @@ export function logGeometryStats(sourceId: string, stats: DatexGeometryStats): v
         (reasons ? ` (${reasons})` : "") +
         (shapes ? ` [${shapes}]` : ""),
     );
-    // Also counted per source, so the loss is measurable in GET /feeds/status
-    // rather than visible only in a debug log line.
-    recordSkipped(sourceId, "no_geometry", stats.skippedAlertCOnly);
   }
 }

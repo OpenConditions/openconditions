@@ -13,12 +13,14 @@ import {
 } from "@openconditions/datex2";
 import {
   accountFor,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { MappingTarget } from "@openconditions/model";
 import {
@@ -51,6 +53,7 @@ import {
   rateDraft,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
   trendDraft,
   zonedInstant,
@@ -682,7 +685,7 @@ export function parseDatex2(
       }
       unknown += unknownRecordCodes(record);
       if (record.point === undefined) {
-        unplaced++;
+        recordUnread(feed.id, "no_geometry", siteId(feed, record.id));
         continue;
       }
       const groups = groupAreas(record);
@@ -712,7 +715,7 @@ export function parseDatex2(
       out.observations.push(...readingsOf(feed, site, status, target, ctx));
     }
   }
-  recordSkipped(feed.id, "no_geometry", unplaced);
+  countSkipped(feed.id, "no_geometry", unplaced);
   recordSkipped(feed.id, "unknown_value", unknown);
   return out;
 }

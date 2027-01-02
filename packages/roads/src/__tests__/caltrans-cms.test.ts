@@ -6,6 +6,7 @@ it("registers a dedicated Caltrans CMS decoder", () => {
 });
 
 import { readFileSync } from "node:fs";
+import { drainUnread } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
 import { cmsTime, parseCaltransCms } from "../caltrans-cms.js";
@@ -36,13 +37,15 @@ it("does not authorize absence withdrawal from an unqualified payload", () => {
   expect(parse(rows).featuresComplete).toBe(false);
   expect(parse([]).featuresComplete).toBe(false);
 });
-it("requires qualified error-free snapshots for empty withdrawal", () => {
+it("requires a qualified snapshot for withdrawal, and names a sign nobody can place", () => {
   expect(parse([], { ...feed, caltransSnapshotQualified: true }).featuresComplete).toBe(true);
   const invalid = structuredClone(rows[0]);
   invalid.cms.location.longitude = "-12.139908";
-  expect(parse([invalid], { ...feed, caltransSnapshotQualified: true }).featuresComplete).toBe(
-    false,
-  );
+  const whole = parse([rows[0]], { ...feed, caltransSnapshotQualified: true });
+  drainUnread(feed.id);
+  const out = parse([invalid], { ...feed, caltransSnapshotQualified: true });
+  expect(out).toMatchObject({ features: [], featuresComplete: true });
+  expect(drainUnread(feed.id)).toMatchObject({ ids: [whole.features[0]!["id"]], unnamed: 0 });
 });
 it("rejects ambiguous identity without choosing the first row", () => {
   expect(() => parse([rows[0], rows[0]])).toThrow(/ambiguous/);

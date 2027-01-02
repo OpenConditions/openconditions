@@ -1,9 +1,11 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -11,7 +13,7 @@ import { type AUDIENCES, haversineMetres, type PAYMENT_METHODS } from "@opencond
 import { colocateSites } from "../colocate.js";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { compareIds, own, reserveKey, type Upstream } from "../records.js";
+import { compareIds, own, reserveKey, siteId, type Upstream } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -714,7 +716,13 @@ export function parseIrve(
       const local = usable(row["id_pdc_local"]);
       const key = pdc ?? local;
       if (key === undefined) {
-        recordSkipped(feed.id, "malformed");
+        // The row of a point that does not say which, of a station that may.
+        const station = usable(row["id_station_itinerance"]);
+        recordUnread(
+          feed.id,
+          "malformed",
+          station === undefined ? undefined : siteId(feed, station),
+        );
         return;
       }
       const place = pointOf(row);
@@ -759,7 +767,7 @@ export function parseIrve(
     });
   }
   for (const claiming of claims.values()) {
-    recordSkipped(feed.id, "malformed", claiming.size - 1);
+    countSkipped(feed.id, "malformed", claiming.size - 1);
   }
 
   const stations = new Map<string, PointRow[]>();
@@ -775,7 +783,7 @@ export function parseIrve(
     const placed = new Set(places.flatMap((p) => p.points));
     for (const row of points) {
       const reason = placed.has(row) ? undefined : unplaced.get(row);
-      if (reason !== undefined) recordSkipped(feed.id, reason);
+      if (reason !== undefined) recordUnread(feed.id, reason, siteId(feed, stationId));
     }
     for (const [i, { lead, points: members }] of places.entries()) {
       const { point } = lead;
@@ -858,7 +866,7 @@ function readStatuses(
         const id = text(row["id_pdc_itinerance"]);
         const at = statedAt(row["horodatage"]);
         if (id === undefined || at === undefined || at > latest) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           return;
         }
         if (!index.has(id)) {

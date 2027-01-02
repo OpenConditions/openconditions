@@ -458,10 +458,11 @@ describe("CIFS inbound parser", () => {
       "conflicting_location",
       "invalid_record",
     ]);
-    expect(() => parseCifs(bad, SRC)).toThrow(/snapshot parse error/);
+    // Nobody can read them, which is no reason to refuse the others.
+    expect(parseCifs(bad, SRC)).toEqual([]);
   });
 
-  it("defaults parseEvents to situationsComplete = false with bounded freshness and fails closed on mixed/conflicting polls", () => {
+  it("defaults parseEvents to situationsComplete = false with bounded freshness, and names what it cannot read", () => {
     const feed = roadFeed({
       id: "de-mobidata-bw-cifs",
       region: "de",
@@ -490,7 +491,7 @@ describe("CIFS inbound parser", () => {
     expect(completeOut.situations).toEqual([]);
     expect(completeOut.records?.inputCount).toBe(0);
 
-    // Mixed valid + malformed poll fails closed instead of partially withdrawing
+    // Of a poll with a malformed record the others are read, and that one has not ended
     const mixed = JSON.stringify({
       incidents: [
         {
@@ -509,7 +510,17 @@ describe("CIFS inbound parser", () => {
         },
       ],
     });
-    expect(() => parseEvents(feed, [Buffer.from(mixed)], { fetchedAt })).toThrow(/unknown_type/);
+    const mixedOut = parseEvents(feed, [Buffer.from(mixed)], { fetchedAt });
+    expect(mixedOut.situations.map((s) => s["id"])).toEqual([
+      "oc:situation:de-mobidata-bw-cifs:ok-1",
+    ]);
+    expect(mixedOut.records).toMatchObject({ inputCount: 2, uniqueCount: 2, accepted: 1 });
+    expect(mixedOut.unread).toMatchObject({
+      ids: ["oc:situation:de-mobidata-bw-cifs:bad-1"],
+      unnamed: 0,
+      // What the format gives a record it lists, it gives one it cannot read.
+      expiresAt: "2026-09-01T10:10:00.000Z",
+    });
 
     // Conflicting duplicate IDs across payloads fail closed
     const a = JSON.stringify({

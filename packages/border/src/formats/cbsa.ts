@@ -5,12 +5,14 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { type BorderCrossing, crossingOfCbsaOffice } from "../crossings.js";
 import {
   type BorderFeed,
   type BorderMode,
   crossingDraft,
+  crossingId,
   type LaneGroupInput,
   utcInstant,
   type WaitValue,
@@ -142,12 +144,13 @@ export function parseCbsa(
       }
       const crossing = crossingOfCbsaOffice(office);
       if (crossing === undefined) {
+        // An office is known by its name alone, and a renamed one may be any of them.
         recordSkipped(feed.id, "no_geometry");
         continue;
       }
       const other = crossing.countries.find((c) => c !== "CA") ?? crossing.countries[0];
       if (other === undefined) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", crossingId(feed, slug(office)));
         continue;
       }
       const lanes: LaneGroupInput[] = [];
@@ -159,7 +162,7 @@ export function parseCbsa(
         waits.push({ key: mode, value });
       }
       if (lanes.length === 0) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", crossingId(feed, slug(office)));
         continue;
       }
       recordSkipped(

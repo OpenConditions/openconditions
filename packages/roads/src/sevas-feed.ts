@@ -2,6 +2,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  keptUntil,
   type ParseContext,
   type ParseOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -35,6 +36,9 @@ export function parseSevasFeed(
     fetchedAt: ctx.fetchedAt,
   });
   const byId = new Map(snapshot.observations.map((e) => [e.id, e as RoadEvent]));
+  const expiresAt = new Date(
+    Date.parse(ctx.fetchedAt) + feed.freshnessWindowSec * 1000,
+  ).toISOString();
   for (const draft of output.situations) {
     const provenance = draft["provenance"] as { recordId: string };
     const event = byId.get(`${source.id}:${provenance.recordId}`);
@@ -43,10 +47,11 @@ export function parseSevasFeed(
     draft["severity"] = { label: "unknown" };
     draft["freshness"] = {
       fetchedAt: new Date(ctx.fetchedAt).toISOString(),
-      expiresAt: new Date(Date.parse(ctx.fetchedAt) + feed.freshnessWindowSec * 1000).toISOString(),
+      expiresAt,
     };
   }
-  output.records = roadSnapshotAccounting(snapshot, source.id, members);
+  keptUntil(feed.id, expiresAt);
+  output.records = roadSnapshotAccounting(snapshot, members);
   output.situationsComplete = true;
   return output;
 }

@@ -16,6 +16,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
@@ -32,7 +33,7 @@ import { colocateSites } from "../colocate.js";
 import type { EnergyMixInput } from "../energy-mix.js";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
-import { detached, lookup, own } from "../records.js";
+import { detached, lookup, own, siteId } from "../records.js";
 import {
   type BayInput,
   type ChargingMode,
@@ -550,11 +551,10 @@ export function parseDatex2(
     (unique(pointId) ? statuses.get(pointKey(undefined, undefined, pointId)) : undefined);
   const index: StatusIndexDraft = new Map();
   const seen = new Set<string>();
-  let unplaced = 0;
   for (const site of sites) {
     if (bicyclesOnly(site)) continue;
     if (site.point === undefined) {
-      unplaced++;
+      recordUnread(feed.id, "no_geometry", siteId(feed, site.id));
       continue;
     }
     if (seen.has(site.id)) continue;
@@ -685,7 +685,6 @@ export function parseDatex2(
     };
     out.features.push(siteDraft(feed, input, ctx.fetchedAt));
   }
-  recordSkipped(feed.id, "no_geometry", unplaced);
   out.statusIndex = index;
   colocateSites(out);
   out.observations = datexStatusReadings(feed, statuses, index, ctx).observations;

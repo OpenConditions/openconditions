@@ -1,8 +1,8 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { readList } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { IBI511, ibi511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { recordEventSkips } from "./event-skips.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
 import type { CoarseType } from "./situation/classes.js";
@@ -40,6 +40,29 @@ interface IbiEvent {
   Longitude?: number;
   LatitudeSecondary?: number;
   LongitudeSecondary?: number;
+}
+
+const EVENT_TEXTS = [
+  "RoadwayName",
+  "DirectionOfTravel",
+  "Description",
+  "EventType",
+  "EventSubType",
+  "Severity",
+] as const satisfies readonly (keyof IbiEvent)[];
+
+/** A record without those of its text fields that hold no text, each counted as `unread`. */
+function withTexts<T extends object>(record: T, fields: readonly string[], unread: () => void): T {
+  const strange = fields.filter((field) => {
+    const value = (record as Record<string, unknown>)[field];
+    return value != null && typeof value !== "string";
+  });
+  for (const _ of strange) unread();
+  return strange.length === 0
+    ? record
+    : (Object.fromEntries(
+        Object.entries(record).filter(([field]) => !strange.includes(field)),
+      ) as T);
 }
 
 const TYPE_BY_EVENTTYPE: Record<string, CoarseType> = {
@@ -143,23 +166,22 @@ function typeOf(ev: IbiEvent): CoarseType {
 export function parseIbi511(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const events = readList(input, "the event list");
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
 
   events.forEach((raw, index) => {
     if (raw === null || typeof raw !== "object") {
-      malformed++;
+      skipEvent(src.id, "malformed");
       return;
     }
-    const ev = raw as IbiEvent;
+    const ev: IbiEvent = withTexts(raw, EVENT_TEXTS, () => unknownValues++);
+    const localId = ev.ID != null ? String(ev.ID) : String(index);
     const geometry = geometryOf(ev);
     if (geometry === null) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry", localId);
       return;
     }
     if (geometry === undefined) {
-      malformed++;
+      skipEvent(src.id, "malformed", localId);
       return;
     }
     const eventType = typeof ev.EventType === "string" ? ev.EventType.trim() : "";
@@ -169,7 +191,6 @@ export function parseIbi511(input: string | Buffer, src: SourceDescriptor): Road
       unknownValues++;
     }
     const { type, category, isPlanned } = typeOf(ev);
-    const localId = ev.ID != null ? String(ev.ID) : String(index);
     const severity = severityToken
       ? (SEVERITY_MAP[severityToken.toLowerCase()] ?? "unknown")
       : "unknown";
@@ -218,7 +239,7 @@ export function parseIbi511(input: string | Buffer, src: SourceDescriptor): Road
     });
   });
 
-  recordEventSkips("ibi511", src.id, skippedNoGeometry, malformed, unknownValues);
+  recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);
 }
@@ -308,6 +329,12 @@ function conditionGeometry(rec: IbiConditionRecord): RoadEvent["geometry"] | und
     : { type: "MultiLineString", coordinates: lines };
 }
 
+const CONDITION_TEXTS = [
+  "LocationDescription",
+  "AreaName",
+  "Region",
+] as const satisfies readonly (keyof IbiConditionRecord)[];
+
 /**
  * Parse an IBI 511 road/winter-conditions payload into RoadEvents. Records whose
  * conditions are all nominal are left out; those that carry no usable
@@ -318,26 +345,34 @@ export function parseIbi511Conditions(input: string | Buffer, src: SourceDescrip
   const records = readList(input, "the condition list");
   const now = new Date().toISOString();
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
+  let unknownValues = 0;
 
   records.forEach((raw, index) => {
-    if (raw === null || typeof raw !== "object") {
-      malformed++;
+    // The road is part of its id, so one without a readable name says not which it is.
+    const name = (raw as IbiConditionRecord | null)?.RoadwayName;
+    if (raw === null || typeof raw !== "object" || (name != null && typeof name !== "string")) {
+      skipEvent(src.id, "malformed");
       return;
     }
-    const rec = raw as IbiConditionRecord;
+    const rec: IbiConditionRecord = withTexts(raw, CONDITION_TEXTS, () => unknownValues++);
+    const road = rec.RoadwayName || undefined;
+    const localId = `${road ?? "seg"}-${index}`;
     const conditions = conditionValues(rec.Condition);
-    if (conditions.length === 0) return;
+    if (conditions.length === 0) {
+      // No condition is nothing to report. One that is no text is a condition all the same.
+      const stated: unknown = rec.Condition;
+      const empty = stated == null || stated === "" || (Array.isArray(stated) && !stated.length);
+      if (!empty) skipEvent(src.id, "malformed", localId);
+      return;
+    }
     if (conditions.every((c) => NOMINAL_CONDITIONS.has(c.toLowerCase()))) return;
 
     const geometry = conditionGeometry(rec);
     if (!geometry) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry", localId);
       return;
     }
 
-    const road = rec.RoadwayName || undefined;
     const where = rec.LocationDescription || rec.AreaName || rec.Region || road;
     const label = conditions.join(", ");
     const severity = conditionSeverity(conditions);
@@ -345,7 +380,7 @@ export function parseIbi511Conditions(input: string | Buffer, src: SourceDescrip
 
     const recordTime = toIsoTimestamp(rec.LastUpdated, src.timeZone);
     out.push({
-      id: `${src.id}:${road ?? "seg"}-${index}`,
+      id: `${src.id}:${localId}`,
       source: src.id,
       sourceFormat: "ibi511",
       domain: "roads",
@@ -378,7 +413,7 @@ export function parseIbi511Conditions(input: string | Buffer, src: SourceDescrip
     });
   });
 
-  recordEventSkips("ibi511", src.id, skippedNoGeometry, malformed);
+  recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);
 }

@@ -3,12 +3,13 @@ import {
   emptyParseOutput,
   type FeedPayloads,
   jsonOf,
+  keptUntil,
   type ParseContext,
   type ParseOutput,
-  recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { type Issue, localDateInZone, localTimeInZone } from "@openconditions/model";
 import { z } from "zod";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadReaderFeed } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
@@ -367,7 +368,7 @@ export function parseCaltransLcs(
     )
       throw new Error("caltrans-lcs: stale, future or mixed generation");
     const event = eventOf(row, source, ctx.fetchedAt, new Date(expiry).toISOString());
-    if (event === "unlocatable") recordSkipped(feed.id, "no_geometry", 1);
+    if (event === "unlocatable") skipEvent(feed.id, "no_geometry", String(row.index));
     report.records.push({
       id: `${feed.id}:${row.index}`,
       version: null,
@@ -384,7 +385,10 @@ export function parseCaltransLcs(
     members,
     fetchedAt: ctx.fetchedAt,
   });
-  out.records = roadSnapshotAccounting(snapshot, feed.id, members);
-  if (Number.isFinite(latest)) out.situationsPublishedAt = new Date(latest).toISOString();
+  out.records = roadSnapshotAccounting(snapshot, members);
+  if (Number.isFinite(latest)) {
+    out.situationsPublishedAt = new Date(latest).toISOString();
+    keptUntil(feed.id, new Date(latest + feed.freshnessWindowSec * 1000).toISOString());
+  }
   return out;
 }

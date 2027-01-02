@@ -1,13 +1,15 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingSiteType } from "@openconditions/model-parking";
 import type { ParkingReaderFeed } from "../feed-schema.js";
-import { type AreaInput, entryOf, lonLat, type SiteInput, siteDraft } from "../site.js";
+import { type AreaInput, entryOf, lonLat, type SiteInput, siteDraft, siteId } from "../site.js";
 import { bareArray, text } from "./values.js";
 
 /** One row of SPECIFICATIES PARKEERGEBIED (`b3us-f26s`); every value is a string. */
@@ -148,7 +150,7 @@ export function parseRdw(
   for (const body of payloads["specs"] ?? []) {
     for (const row of bareArray<RdwSpecs>(body, "rdw: specs")) {
       const key = isRow(row) ? keyOf(row) : undefined;
-      if (key === undefined) recordSkipped(feed.id, "malformed");
+      if (key === undefined) countSkipped(feed.id, "malformed");
       else if (!specs.has(key)) specs.set(key, row);
     }
   }
@@ -162,7 +164,7 @@ export function parseRdw(
       }
       const point = pointOf(area);
       if (!Array.isArray(point)) {
-        recordSkipped(feed.id, point);
+        recordUnread(feed.id, point, siteId(feed, stationId));
         continue;
       }
       if (seen.has(stationId)) continue;

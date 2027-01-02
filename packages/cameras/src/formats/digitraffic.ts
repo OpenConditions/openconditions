@@ -1,4 +1,5 @@
 import {
+  countSkipped,
   DIGITRAFFIC_PROVINCES,
   emptyParseOutput,
   type FeedPayloads,
@@ -8,6 +9,7 @@ import {
   readAnswer,
   readList,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
@@ -171,7 +173,11 @@ function stationsOf(feed: CamerasReaderFeed, body: Buffer): Station[] {
       return [];
     }
     if (point === undefined) {
-      recordSkipped(feed.id, positionSkip(coordinates[0], coordinates[1]));
+      recordUnread(
+        feed.id,
+        positionSkip(coordinates[0], coordinates[1]),
+        cameraFeatureId(feed, id),
+      );
       return [];
     }
     const name = textOf(props["name"]);
@@ -188,7 +194,7 @@ function stationsOf(feed: CamerasReaderFeed, body: Buffer): Station[] {
           const presetId = isRecord(preset) ? textOf(preset["id"]) : undefined;
           // The id names the preset's still, so one that is no well-formed text names none.
           if (presetId === undefined || UNPAIRED_SURROGATE.test(presetId)) {
-            recordSkipped(feed.id, "malformed");
+            countSkipped(feed.id, "malformed");
             return [];
           }
           return [
@@ -255,7 +261,7 @@ function detailsOf(
         listOf(props["presets"]).flatMap((preset) => {
           const presetId = isRecord(preset) ? textOf(preset["id"]) : undefined;
           if (presetId === undefined) {
-            recordSkipped(feed.id, "malformed");
+            countSkipped(feed.id, "malformed");
             return [];
           }
           const name = textOf((preset as Record<string, unknown>)["presentationName"]);
@@ -303,14 +309,14 @@ function imageTimesOf(
       for (const preset of listOf(isRecord(station) ? station["presets"] : undefined)) {
         const id = isRecord(preset) ? textOf(preset["id"]) : undefined;
         if (id === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           continue;
         }
         const stated = textOf((preset as Record<string, unknown>)["measuredTime"]);
         if (stated === undefined) continue;
         const at = instantOf(stated);
         if (at === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           continue;
         }
         times.set(id, at);
@@ -403,7 +409,7 @@ export function parseDigitraffic(
     const featureId = cameraFeatureId(feed, station.id);
     const owner = owners.get(featureId);
     if (owner !== undefined && owner !== station.id) {
-      recordSkipped(feed.id, "malformed");
+      countSkipped(feed.id, "malformed");
       continue;
     }
     owners.set(featureId, station.id);

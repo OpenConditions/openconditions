@@ -87,6 +87,10 @@ export interface StationInput {
 }
 
 /** A station draft: the feature the price and availability drafts hang on. */
+/** What a station is stored under. */
+export const stationFeatureId = (feed: Pick<FuelFeed, "id">, stationId: string): string =>
+  sourceRecordId("feature", feed.id, stationId);
+
 export type StationDraft = RecordDraft & {
   id: string;
   location: Record<string, unknown>;
@@ -223,7 +227,7 @@ export function stationDraft(feed: FuelFeed, input: StationInput): StationDraft 
     },
   }));
   return {
-    id: sourceRecordId("feature", feed.id, input.stationId),
+    id: stationFeatureId(feed, input.stationId),
     class: "feature",
     kind: "fuel_station",
     temporality: "static",

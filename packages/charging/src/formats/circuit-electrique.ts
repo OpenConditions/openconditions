@@ -1,14 +1,16 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { compareIds, lookup } from "../records.js";
+import { compareIds, lookup, siteId } from "../records.js";
 import { type EvseInput, evseKey, parsePowerKw, siteDraft } from "../site.js";
 import { tariffDraft } from "../tariff.js";
 import { type DelimitedRow, readDelimited } from "./delimited.js";
@@ -165,15 +167,19 @@ export function parseCircuitElectrique(
         recordSkipped(feed.id, "malformed");
         return;
       }
+      const stationId = `${name}, ${area}`;
       const at = placeFromText(row[LATITUDE], row[LONGITUDE]);
       if (at === undefined) {
-        recordSkipped(feed.id, unplacedReason(row[LATITUDE], row[LONGITUDE]));
+        recordUnread(
+          feed.id,
+          unplacedReason(row[LATITUDE], row[LONGITUDE]),
+          siteId(feed, stationId),
+        );
         return;
       }
-      const stationId = `${name}, ${area}`;
       const points = sites.get(stationId) ?? new Map<string, Point>();
       sites.set(stationId, points);
-      if (points.has(evseKey(key))) recordSkipped(feed.id, "malformed");
+      if (points.has(evseKey(key))) countSkipped(feed.id, "malformed");
       else points.set(evseKey(key), { key, at, row });
     });
   }

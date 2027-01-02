@@ -1,10 +1,14 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  recordEnded,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
@@ -261,10 +265,14 @@ export function parseWfigs(
   let duplicates = 0;
 
   /** A feature's position, or the reason none was taken from it. */
-  const placed = <T>(geometry: unknown, read: (value: unknown) => T | null): T | undefined => {
+  const placed = <T>(
+    geometry: unknown,
+    read: (value: unknown) => T | null,
+    stored: string,
+  ): T | undefined => {
     const value = read(geometry);
     if (value !== null) return value;
-    recordSkipped(feed.id, geometry == null ? "no_geometry" : "malformed");
+    recordUnread(feed.id, geometry == null ? "no_geometry" : "malformed", stored);
     return undefined;
   };
 
@@ -287,7 +295,7 @@ export function parseWfigs(
           continue;
         }
         entry.perimeter = properties;
-        const shape = placed(geometry, polygonalGeometry);
+        const shape = placed(geometry, polygonalGeometry, situationId(feed, irwin));
         if (shape !== undefined) entry.shape = shape;
       } else {
         if (entry.incident !== undefined) {
@@ -295,7 +303,7 @@ export function parseWfigs(
           continue;
         }
         entry.incident = properties;
-        const point = placed(geometry, pointGeometry);
+        const point = placed(geometry, pointGeometry, situationId(feed, irwin));
         if (point !== undefined) entry.point = point;
       }
     }
@@ -318,12 +326,14 @@ export function parseWfigs(
     const category = categoryOf(entry);
     if (category === "CX") {
       terminal += usable;
+      recordEnded(feed.id, situationId(feed, entry.irwin));
       continue;
     }
     const place = entry.shape ?? entry.point;
     if (place === undefined) continue;
     if (category !== "WF" && category !== "RX") {
-      recordSkipped(feed.id, category === undefined ? "malformed" : "unknown_type", usable);
+      countSkipped(feed.id, category === undefined ? "malformed" : "unknown_type", usable);
+      keepStored(feed.id, situationId(feed, entry.irwin));
       continue;
     }
     const draft = toDraft(entry, place, category, feed, ctx.fetchedAt);

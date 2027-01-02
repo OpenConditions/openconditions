@@ -157,7 +157,5 @@ export function parseCap(
     undecoded,
     ...(geometryOf ? { geometryOf } : {}),
   });
-  // The warning in a message that cannot be read has not ended.
-  if (undecoded.malformed) out.situationsComplete = false;
   return out;
 }

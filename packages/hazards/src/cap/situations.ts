@@ -410,6 +410,10 @@ function vtecGroup(events: readonly Vtec[], sent: string): string | undefined {
   return `VTEC:${e.office}.${e.phenomenon}.${e.significance}.${String(e.eventNumber).padStart(4, "0")}:${year}`;
 }
 
+/** The id of a message's hazard by its place in it. */
+export const hazardLocalId = (messageId: string, n: number): string =>
+  n === 0 ? messageId : `${messageId}#${n + 1}`;
+
 /** The relation a message's references have to the messages they name; an alert's are only related. */
 const RELATION_OF: Readonly<Record<string, string>> = {
   Update: "update_of",
@@ -643,8 +647,7 @@ export function capDrafts(
       infos.filter((i) => validLanguage(i) === undefined).length;
     if (unknown > 0) skipped.unknown_value = (skipped.unknown_value ?? 0) + unknown;
     // The first hazard keeps the message's id, so a reference to the message names a record.
-    const baseId = opts.localId ?? alert.identifier;
-    const localId = n === 0 ? baseId : `${baseId}#${n + 1}`;
+    const localId = hazardLocalId(opts.localId ?? alert.identifier, n);
     const c = coded ?? worded ?? { kind: "alert", type: "other" };
     const end = capEnd(info, opts.endOf);
     const ending =

@@ -1,5 +1,5 @@
 import { type DatexPublication, publicationsOfType } from "./publication.js";
-import { type DatexDecodeOptions, skipped } from "./skips.js";
+import { type DatexDecodeOptions, skipped, skippedRecord } from "./skips.js";
 import { localAttribute, localChild, localChildren, localChildText, pointOf } from "./values.js";
 import { isXmlObject, type XmlObject } from "./xml.js";
 
@@ -77,10 +77,15 @@ function device(
   country: string | undefined,
   options: DatexDecodeOptions,
 ): DatexCameraDevice | undefined {
-  if (localChildText(node, "typeOfDevice") !== "camera") return undefined;
+  const type = localChildText(node, "typeOfDevice");
+  if (type !== "camera") {
+    // One that does not say what it is may be a camera.
+    if (type === undefined) skippedRecord(options, "malformed");
+    return undefined;
+  }
   const id = localAttribute(node, "id");
   if (id === undefined || id === "") {
-    skipped(options, "malformed");
+    skippedRecord(options, "malformed");
     return undefined;
   }
 

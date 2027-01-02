@@ -252,7 +252,7 @@ export class UnlicensedSources {
       statesComplete: true,
       stated: {
         idPrefixes: [sourceRecordId("feature", this.#feedId, "")],
-        unread: this.#unread,
+        unlicensed: this.#unread,
         graceSec: UNKNOWN_LICENSE_GRACE_SEC,
       },
     };

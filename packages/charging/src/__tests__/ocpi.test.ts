@@ -242,7 +242,7 @@ describe("ocpi", () => {
     expect(nameless.out.observations).toEqual([]);
     expect(nameless.unlicensed).toBe(whole.out.features.length);
     expect(nameless.out.unlicensed?.sources).toMatchObject([{ license: "not in the source list" }]);
-    expect(nameless.out.publication?.stated?.unread).toHaveLength(whole.out.features.length);
+    expect(nameless.out.publication?.stated?.unlicensed).toHaveLength(whole.out.features.length);
 
     expect(whole.out.offers.length).toBeGreaterThan(0);
     const unpriced = read(edited("tariffs", "ocpdb-tariffs.json", (t) => delete t["source"]));
@@ -259,7 +259,7 @@ describe("ocpi", () => {
     expect(unstated.out.unlicensed?.sources).toEqual([
       { source: "EnBW Datex II", license: "http://dcat-ap.de/def/licenses/cc-by/4.0" },
     ]);
-    expect(unstated.out.publication?.stated?.unread).toHaveLength(2);
+    expect(unstated.out.publication?.stated?.unlicensed).toHaveLength(2);
   });
 
   test("OCPDB: a source under a licence that does not let its records pass on gives none", () => {
@@ -292,7 +292,7 @@ describe("ocpi", () => {
     expect(unread.features).toHaveLength(1);
     expect(unread.publication?.stated).toEqual({
       idPrefixes: ["oc:feature:de-bw-mobidata-charging:"],
-      unread: sites,
+      unlicensed: sites,
       graceSec: 14 * 86_400,
     });
     drainSkipped(feed.id);
@@ -318,7 +318,7 @@ describe("ocpi", () => {
       sites,
     });
     // What is stored of it may stay: the next list may name it again.
-    expect(out.publication?.stated?.unread).toEqual(sites);
+    expect(out.publication?.stated?.unlicensed).toEqual(sites);
     expect(listing(items).features).toHaveLength(3);
     expect(drainSkipped(feed.id)).not.toHaveProperty("unlicensed");
   });

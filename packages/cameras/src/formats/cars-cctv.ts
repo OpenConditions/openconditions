@@ -3,9 +3,11 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef } from "@openconditions/model";
 import {
@@ -17,7 +19,15 @@ import {
   type ViewInput,
 } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { clean, lonLat, numberOf, positionSkip, streamUrlOf, urlOf } from "../records.js";
+import {
+  cameraFeatureId,
+  clean,
+  lonLat,
+  numberOf,
+  positionSkip,
+  streamUrlOf,
+  urlOf,
+} from "../records.js";
 
 const LANG = "en";
 
@@ -172,11 +182,17 @@ export function parseCarsCctv(
         (still) => hosts.length === 0 || matchesImageHost(still.url, hosts),
       );
       if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(device.longitude, device.latitude));
+        recordUnread(
+          feed.id,
+          positionSkip(device.longitude, device.latitude),
+          cameraFeatureId(feed, device.id),
+        );
         continue;
       }
       if (stills.length === 0 && device.videoUrl === undefined) {
         out.rejected = (out.rejected ?? 0) + 1;
+        // Without any image that can be read, it does not say that it has none to show.
+        if (device.stills.length === 0) keepStored(feed.id, cameraFeatureId(feed, device.id));
         continue;
       }
       // An agency that names no route repeats the camera's name in its place.

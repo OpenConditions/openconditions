@@ -12,6 +12,7 @@ import {
   type RecordSkipReason,
   readField as read,
   recordSkipped,
+  recordUnread,
   scalarText,
   fieldText as text,
 } from "@openconditions/ingest-framework/importer";
@@ -27,6 +28,7 @@ import {
   rateDraft,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
   trendDraft,
   utcInstant,
@@ -218,11 +220,15 @@ export function parseLayout(
   for (const body of bodies) {
     for (const row of decodeLayout(kind, body, feed.layout ?? {}, skip)) {
       if (!matchesFilters(row.fields, mapping.filter)) continue;
+      const stationId = fieldId(row.fields, mapping.id);
       if (row.point === undefined) {
-        skip(row.unplaced ?? "no_geometry");
+        recordUnread(
+          feed.id,
+          row.unplaced ?? "no_geometry",
+          stationId === undefined ? undefined : siteId(feed, stationId),
+        );
         continue;
       }
-      const stationId = fieldId(row.fields, mapping.id);
       if (stationId === undefined) {
         skip("malformed");
         continue;

@@ -4,7 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   readList,
-  recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { accountSituations } from "../accounting.js";
 import type { HazardsReaderFeed } from "../feed-schema.js";
@@ -94,12 +94,13 @@ export function parseEffis(
       const id = isRecord(p) ? given(p["id"]) : undefined;
       const geometry = isRecord(feature) ? polygonalGeometry(feature["geometry"]) : null;
       const firedAt = isRecord(p) ? utcTime(p["FIREDATE"]) : undefined;
+      const stored = id === undefined ? undefined : situationId(feed, id);
       if (isRecord(feature) && feature["geometry"] == null) {
-        recordSkipped(feed.id, "no_geometry");
+        recordUnread(feed.id, "no_geometry", stored);
         continue;
       }
       if (!isRecord(p) || id === undefined || geometry === null || firedAt === undefined) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", stored);
         continue;
       }
       if (seen.has(id)) {

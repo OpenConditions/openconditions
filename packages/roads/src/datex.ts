@@ -12,9 +12,12 @@ import {
 } from "@openconditions/datex2";
 import {
   accountFor,
+  keepStored,
+  type RecordSkipReason,
   recordSkipped,
   reprojectorFor,
 } from "@openconditions/ingest-framework/importer";
+import { sourceRecordId } from "@openconditions/model";
 import {
   datexClassification,
   datexDiscriminator,
@@ -69,6 +72,7 @@ import {
   recordBody,
   text,
 } from "./datex-xml.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, UnresolvedRoadEvent } from "./model.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
@@ -168,8 +172,11 @@ function parseDatexInternal(
         ? rawVersionTime
         : null;
     if (!recordId) {
-      errors.push({ code: "missing_identity", id: null, sourcePath: "situationRecord" });
-      recordSkipped(src.id, "malformed");
+      // It may be stored under its situation's id as well, which the document still lists.
+      if (situationId) keepStored(src.id, sourceRecordId("situation", src.id, situationId), 0);
+      if (strictMetadata)
+        errors.push({ code: "missing_identity", id: null, sourcePath: "situationRecord" });
+      else recordSkipped(src.id, "malformed");
       continue;
     }
 
@@ -204,6 +211,7 @@ function parseDatexInternal(
                   }
                 : null;
       if (error) {
+        if (situationId) keepStored(src.id, sourceRecordId("situation", src.id, situationId), 0);
         errors.push({ ...error, id: prefixedId });
         continue;
       }
@@ -219,14 +227,14 @@ function parseDatexInternal(
       }
     }
 
-    const recordUnlocatable = () => {
+    const recordUnlocatable = (reason: RecordSkipReason) => {
+      skipEvent(src.id, reason, recordId, situationId);
       records.push({
         id: prefixedId,
         version,
         versionTime,
         fingerprint: canonicalSnapshotValue(rec),
         disposition: "unlocatable",
-        ...(situationId ? { situationId } : {}),
       });
     };
 
@@ -237,8 +245,7 @@ function parseDatexInternal(
     // like an unplaceable record, so its situation is not ended.
     const recType = elementType(rec) || className || "";
     if (!RECORD_CLASSES.has(recType)) {
-      recordSkipped(src.id, recType === "" ? "malformed" : "unknown_type");
-      recordUnlocatable();
+      recordUnlocatable(recType === "" ? "malformed" : "unknown_type");
       continue;
     }
 
@@ -256,7 +263,7 @@ function parseDatexInternal(
       geometryStats.skippedAlertCOnly++;
       // A valid record we cannot place is accounted for, never fabricated at a
       // centroid and never mistaken for a withdrawal upstream.
-      recordUnlocatable();
+      recordUnlocatable("no_geometry");
       continue;
     }
 

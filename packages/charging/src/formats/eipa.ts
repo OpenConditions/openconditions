@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   readAnswer,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -14,7 +16,7 @@ import { CONNECTOR_STANDARDS } from "@openconditions/model-charging";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ChargingMode,
   type ConnectorInput,
@@ -404,10 +406,18 @@ export function parseEipa(
 ): ParseOutput {
   const out = emptyParseOutput();
   const pools = rowsOf(payloads["pools"]);
-  const stations = rowsOf(payloads["stations"]).filter(
-    (s) => text(s["type"])?.toUpperCase() === "E",
-  );
+  const listed = rowsOf(payloads["stations"]);
+  const stations = listed.filter((s) => text(s["type"])?.toUpperCase() === "E");
   const points = rowsOf(payloads["points"]);
+  // A station or a point that does not say whose it is may leave any pool without one.
+  const lacks = (fields: readonly string[]) => (row: Raw) =>
+    fields.some((field) => text(row[field]) === undefined);
+  recordSkipped(
+    feed.id,
+    "malformed",
+    listed.filter(lacks(["type", "id", "pool_id"])).length +
+      points.filter(lacks(["station_id"])).length,
+  );
   const operators = new Map<string, Raw>();
   for (const o of rowsOf(payloads["operators"])) {
     const id = text(o["id"]);
@@ -467,7 +477,7 @@ export function parseEipa(
       const written = [pool, ...poolStations].some(
         (row) => unplacedReason(row["latitude"], row["longitude"]) === "malformed",
       );
-      recordSkipped(feed.id, written ? "malformed" : "no_geometry");
+      recordUnread(feed.id, written ? "malformed" : "no_geometry", siteId(feed, poolId));
       continue;
     }
 
@@ -502,7 +512,7 @@ export function parseEipa(
       for (const p of pointsOf.get(text(station["id"]) ?? "") ?? []) {
         const pointId = text(p["id"]);
         if (pointId === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           continue;
         }
         const code = text(p["code"]);

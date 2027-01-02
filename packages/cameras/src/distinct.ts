@@ -1,4 +1,4 @@
-import { recordSkipped, type SlotReader } from "@openconditions/ingest-framework/importer";
+import { countSkipped, type SlotReader } from "@openconditions/ingest-framework/importer";
 import type { CamerasReaderFeed } from "./feed-schema.js";
 
 type Parse = NonNullable<SlotReader<CamerasReaderFeed>["full"]>;
@@ -22,7 +22,7 @@ export function distinctCameras(parse: Parse): Parse {
         return true;
       }
       if (owner.get(id) === recordOf(f)) return true;
-      recordSkipped(feed.id, "malformed");
+      countSkipped(feed.id, "malformed");
       return false;
     });
     if (features.length === out.features.length) return out;

@@ -1,5 +1,5 @@
 import { publicationsOfType } from "./publication.js";
-import { type DatexDecodeOptions, skipped } from "./skips.js";
+import { type DatexDecodeOptions, skipped, skippedRecord } from "./skips.js";
 import {
   elementType,
   localAttribute,
@@ -640,7 +640,7 @@ function maxVehicleOf(vehicles: XmlObject): NonNullable<DatexEnergySite["maxVehi
 function siteOf(site: XmlObject, options: DatexDecodeOptions): DatexEnergySite | undefined {
   const id = present(localAttribute(site, "id"));
   if (id === undefined) {
-    skipped(options, "malformed");
+    skippedRecord(options, "malformed");
     return undefined;
   }
   const version = present(localAttribute(site, "version"));

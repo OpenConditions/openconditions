@@ -5,10 +5,11 @@ import {
   type ParseOutput,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { isRecord, lonLat, positionSkip, textOf } from "../records.js";
+import { cameraFeatureId, isRecord, lonLat, positionSkip, textOf } from "../records.js";
 
 /** The page the air quality cameras share; their descriptions speak of air quality and weather. */
 const AIR_QUALITY_PAGE = "/subjects/air/webcams.htm";
@@ -67,7 +68,11 @@ export function parseNps(
       if (seen.has(cameraId)) continue;
       const point = lonLat(webcam["longitude"], webcam["latitude"]);
       if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(webcam["longitude"], webcam["latitude"]));
+        recordUnread(
+          feed.id,
+          positionSkip(webcam["longitude"], webcam["latitude"]),
+          cameraFeatureId(feed, cameraId),
+        );
         continue;
       }
       seen.add(cameraId);

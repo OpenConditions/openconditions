@@ -1,3 +1,5 @@
+import { coreLog } from "@openconditions/core";
+import { skipEvent } from "./event-skips.js";
 import type { RoadEvent, UnresolvedRoadEvent } from "./model.js";
 
 /**
@@ -24,13 +26,13 @@ export interface RoadSnapshotRecord {
   disposition: "accepted" | "terminal" | "unlocatable";
   /** Present for accepted records; terminal/unlocatable ones may carry none. */
   event?: SnapshotEvent;
-  /** The source situation an unlocatable record belongs to, when the source groups records. */
-  situationId?: string;
 }
 
 /** One partition's parse result. */
 export interface RoadSnapshotReport {
   inputCount: number;
+  /** How many of them broke their format and were left out ({@link readableOf}). */
+  unread?: number;
   records: RoadSnapshotRecord[];
   errors: Array<{ code: string; id: string | null; sourcePath: string }>;
 }
@@ -167,14 +169,34 @@ function validateRecord(record: RoadSnapshotRecord): void {
   }
 }
 
-/** The errors of a body that is no list of records at all, beside those of one record. */
-const ENVELOPE_ERRORS = new Set(["invalid_json", "invalid_envelope", "missing_records_path"]);
+/** The errors of a body that cannot be read as a whole, beside those of one record. */
+const ENVELOPE_ERRORS = new Set([
+  "invalid_json",
+  "invalid_envelope",
+  "invalid_publication_time",
+  "missing_records_path",
+  "unsupported_version",
+]);
 
-/** A report whose body held a list of records. Throws on any other, which lists nothing either. */
-export function withEnvelope(report: RoadSnapshotReport): RoadSnapshotReport {
-  const error = report.errors.find(({ code }) => ENVELOPE_ERRORS.has(code));
+/**
+ * A report without the records that break their format. Nobody can read those, which is no
+ * reason to refuse the others: each is skipped under its id. Throws on a body that cannot
+ * be read as a whole, which lists nothing either.
+ */
+export function readableOf(report: RoadSnapshotReport, sourceId: string): RoadSnapshotReport {
+  const { inputCount, records, errors } = report;
+  const error = errors.find(({ code }) => ENVELOPE_ERRORS.has(code));
   if (error) throw new Error(`snapshot parse error ${error.code} at ${error.sourcePath}`);
-  return report;
+  for (const { code, id, sourcePath } of errors) {
+    coreLog.warn(`[roads] ${sourceId}: ${code} at ${sourcePath}`);
+    skipEvent(sourceId, "malformed", id ?? undefined);
+  }
+  return {
+    inputCount,
+    records,
+    errors: [],
+    ...(errors.length > 0 ? { unread: errors.length } : {}),
+  };
 }
 
 /**
@@ -192,6 +214,7 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
   let inputCount = 0;
   const byId = new Map<string, RoadSnapshotRecord>();
   let duplicates = 0;
+  let unread = 0;
 
   for (const report of reports) {
     const first = report.errors[0];
@@ -200,12 +223,14 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
         `snapshot parse error ${first.code} at ${first.sourcePath}${first.id ? ` for ${first.id}` : ""}`,
       );
     }
-    if (report.inputCount !== report.records.length) {
+    const accounted = report.records.length + (report.unread ?? 0);
+    if (report.inputCount !== accounted) {
       throw new Error(
-        `snapshot accounting mismatch: ${report.inputCount} input record(s), ${report.records.length} accounted`,
+        `snapshot accounting mismatch: ${report.inputCount} input record(s), ${accounted} accounted`,
       );
     }
     inputCount += report.inputCount;
+    unread += report.unread ?? 0;
     for (const record of report.records) {
       validateRecord(record);
       const existing = byId.get(record.id);
@@ -258,7 +283,7 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
 
   return {
     inputCount,
-    uniqueCount: selected.length,
+    uniqueCount: selected.length + unread,
     duplicates,
     observations,
     records: selected,

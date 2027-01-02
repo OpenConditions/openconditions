@@ -6,7 +6,9 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   readList,
+  recordEnded,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
@@ -271,15 +273,16 @@ export function parseEonet(
     const kind = typeOf(event);
     if (kind === "terminal") {
       terminal++;
+      recordEnded(feed.id, situationId(feed, id));
       continue;
     }
     if (typeof kind === "string") {
-      recordSkipped(feed.id, kind);
+      recordUnread(feed.id, kind, situationId(feed, id));
       continue;
     }
     const listed = Array.isArray(event["geometry"]) ? event["geometry"] : [];
     if (!listed.some(isRecord)) {
-      recordSkipped(feed.id, "no_geometry");
+      recordUnread(feed.id, "no_geometry", situationId(feed, id));
       continue;
     }
     const dated = datedGeometries(event);
@@ -289,7 +292,7 @@ export function parseEonet(
         ? null
         : (pointGeometry(last.geometry) ?? polygonalGeometry(last.geometry));
     if (last === undefined || geometry === null) {
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", situationId(feed, id));
       continue;
     }
     out.situations.push(toDraft(event, id, kind.type, dated, geometry, feed, ctx.fetchedAt));

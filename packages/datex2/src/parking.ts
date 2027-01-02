@@ -1,5 +1,5 @@
 import { publicationsOfType } from "./publication.js";
-import { type DatexDecodeOptions, skipped } from "./skips.js";
+import { type DatexDecodeOptions, skipped, skippedRecord } from "./skips.js";
 import {
   elementType,
   localAttribute,
@@ -394,7 +394,7 @@ function parkingRecord(
 ): DatexParkingRecord | undefined {
   const id = localAttribute(rec, "id");
   if (!id) {
-    skipped(options, "malformed");
+    skippedRecord(options, "malformed");
     return undefined;
   }
   const version = localAttribute(rec, "version");
@@ -469,7 +469,7 @@ export function parseDatexParkingTable(
   const tables = publicationsOfType(doc, "ParkingTablePublication").flatMap((p) =>
     localChildren(p.body, "parkingTable"),
   );
-  skipped(
+  skippedRecord(
     options,
     "unsupported_version",
     tables.reduce((n, table) => n + localChildren(table, "hierarchyElementGeneral").length, 0),

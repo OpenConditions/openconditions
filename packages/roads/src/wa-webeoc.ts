@@ -1,5 +1,6 @@
 import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { boundRestrictionIssue, registeredClassification } from "@openconditions/model-roads";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
 import { coarseOf } from "./situation/classes.js";
@@ -105,20 +106,22 @@ export function parseWaWebeocSnapshot(
       versionTime: null,
       fingerprint: canonicalSnapshotValue(feature),
     };
-    if (p.publishExt !== "Yes") {
-      // Only an explicit publisher exclusion is terminal; absent/unknown flags fail closed.
-      if (p.publishExt !== "No")
-        report.errors.push({
-          code: "unknown_publication_state",
-          id,
-          sourcePath: `features[${index}].properties.publishExt`,
-        });
+    // Only an explicit publisher exclusion is terminal; an absent or unknown flag is not read.
+    if (p.publishExt === "No") {
       report.records.push({ ...base, disposition: "terminal" });
+      continue;
+    }
+    if (p.publishExt !== "Yes") {
+      report.errors.push({
+        code: "unknown_publication_state",
+        id,
+        sourcePath: `features[${index}].properties.publishExt`,
+      });
       continue;
     }
     const geometry = usableGeometry(feature.geometry);
     if (!geometry || (geometry.type !== "LineString" && geometry.type !== "MultiLineString")) {
-      recordSkipped(src.id, "no_geometry", 1);
+      skipEvent(src.id, "no_geometry", id);
       report.records.push({ ...base, disposition: "unlocatable" });
       continue;
     }

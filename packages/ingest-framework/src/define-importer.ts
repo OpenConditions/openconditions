@@ -19,7 +19,7 @@ import type {
   StatusOutput,
 } from "./parse-output.js";
 import type { ReaderFeed } from "./reader-feed.js";
-import { drainSkipped } from "./skips.js";
+import { drainSkipped, drainUnread } from "./skips.js";
 
 /**
  * Reads one document chunk by chunk, so it is never held whole; `close` throws
@@ -112,6 +112,15 @@ export interface Importer {
   drainSkips(feedId: string): SkipCounts;
 }
 
+/** One decode, with the entries it left unread stated beside what it read. */
+function statingUnread(sourceId: string, decode: () => ParseOutput): ParseOutput {
+  // What a decode that failed had noted says nothing of this one.
+  drainUnread(sourceId);
+  const out = decode();
+  const unread = drainUnread(sourceId);
+  return unread === undefined ? out : { ...out, unread };
+}
+
 /**
  * A slot's decodes, each without the e-mail addresses in its publisher's texts,
  * and refusing a result that leaves a body it was handed out of account. A reader
@@ -125,9 +134,11 @@ function held<F extends ReaderFeed>(slot: string, reader: SlotReader<F>): SlotRe
     ...(full && {
       full: (feed, payloads, ctx) =>
         withoutAddresses(
-          ctx.answers === undefined
-            ? accountedDecode(slot, payloads, () => full(feed, payloads, ctx))
-            : full(feed, payloads, ctx),
+          statingUnread(feed.id, () =>
+            ctx.answers === undefined
+              ? accountedDecode(slot, payloads, () => full(feed, payloads, ctx))
+              : full(feed, payloads, ctx),
+          ),
         ),
     }),
     ...(cell && {
@@ -140,10 +151,15 @@ function held<F extends ReaderFeed>(slot: string, reader: SlotReader<F>): SlotRe
     }),
     ...(stream && {
       stream: (feed, ctx) => {
+        drainUnread(feed.id);
         const document = stream(feed, ctx);
         return {
           write: (chunk) => document.write(chunk),
-          close: () => withoutAddresses(document.close()),
+          close: () => {
+            const out = document.close();
+            const unread = drainUnread(feed.id);
+            return withoutAddresses(unread === undefined ? out : { ...out, unread });
+          },
         };
       },
     }),

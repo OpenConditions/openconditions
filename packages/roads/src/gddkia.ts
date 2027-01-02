@@ -6,10 +6,10 @@ import {
   parseXmlDocument,
   type XmlObject,
 } from "@openconditions/datex2";
-import { accountFor } from "@openconditions/ingest-framework/importer";
+import { accountFor, countSkipped, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { jcs, sha256Hex } from "@openconditions/model";
 import { gddkiaClassification } from "@openconditions/model-roads";
-import { recordEventSkips } from "./event-skips.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { Restriction, RoadEvent } from "./model.js";
 import { type CoarseType, coarseType } from "./situation/classes.js";
@@ -99,8 +99,6 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
   const root = getXmlChild(doc, "utrudnienia");
 
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownTypes = 0;
   // One row for each id. Of two that cannot be told apart, the one that closes the
   // road, whichever the list has first.
@@ -108,21 +106,22 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
   for (const it of getXmlChildren(root, "utr")) {
     const rawLat = getXmlChildText(it, "geo_lat")?.trim();
     const rawLng = getXmlChildText(it, "geo_long")?.trim();
+    // Its id is made of its place as well, so one without says not which it is.
     if (!rawLat || !rawLng) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry");
       continue;
     }
     const lat = Number(rawLat);
     const lng = Number(rawLng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
 
     const localId = localIdOf(it);
     const before = rows.get(localId)?.it;
     // The same row twice is one.
-    if (before !== undefined && jcs(before) !== jcs(it)) malformed++;
+    if (before !== undefined && jcs(before) !== jcs(it)) countSkipped(src.id, "malformed");
     if (before === undefined || (closes(it) && !closes(before)))
       rows.set(localId, { it, lat, lng });
   }
@@ -195,7 +194,7 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
     });
   }
 
-  recordEventSkips("gddkia", src.id, skippedNoGeometry, malformed, unknownTypes);
+  recordSkipped(src.id, "unknown_value", unknownTypes);
 
   return out;
 }

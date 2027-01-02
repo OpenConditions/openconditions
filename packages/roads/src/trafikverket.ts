@@ -1,9 +1,9 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { listAt, readAnswer } from "@openconditions/ingest-framework/importer";
+import { listAt, readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { recordEventSkips } from "./event-skips.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
 import { coarseType } from "./situation/classes.js";
@@ -245,19 +245,21 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
   const excluded = new Set((src.excludeMessageTypes ?? []).map((t) => t.trim().toLowerCase()));
   const fetchedAt = new Date().toISOString();
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
   for (const situations of results) {
     for (const sit of situations) {
       // Only a query with includedeletedobjects returns these; a withdrawn situation is no event.
       if (sit?.Deleted === true) continue;
       const deviations = sit?.Deviation;
-      if (!Array.isArray(deviations)) continue;
+      if (!Array.isArray(deviations)) {
+        // Events it has, and does not say which.
+        if (deviations != null) skipEvent(src.id, "malformed");
+        continue;
+      }
       const sitId = text(sit.Id);
       deviations.forEach((raw: unknown, index) => {
         if (raw === null || typeof raw !== "object") {
-          malformed++;
+          skipEvent(src.id, "malformed");
           return;
         }
         const dev = raw as Deviation;
@@ -265,14 +267,14 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
         if (excluded.has(rawType.toLowerCase())) return;
         const localId = text(dev.Id) ?? (sitId ? `${sitId}:${index}` : undefined);
         if (!localId) {
-          malformed++;
+          skipEvent(src.id, "malformed");
           return;
         }
         const wkts = [dev.Geometry?.Line?.WGS84, dev.Geometry?.WGS84, dev.Geometry?.Point?.WGS84];
         const geometry = wkts.reduce<Geometry | null>((g, wkt) => g ?? wktToGeometry(wkt), null);
         if (!geometry) {
-          if (wkts.some((wkt) => text(wkt) !== undefined)) malformed++;
-          else skippedNoGeometry++;
+          const placed = wkts.some((wkt) => text(wkt) !== undefined);
+          skipEvent(src.id, placed ? "malformed" : "no_geometry", localId);
           return;
         }
         if (rawType !== "" && !Object.hasOwn(TRAFIKVERKET_SITUATIONS, rawType.toLowerCase())) {
@@ -334,7 +336,7 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
     }
   }
 
-  recordEventSkips("trafikverket", src.id, skippedNoGeometry, malformed, unknownValues);
+  recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);
 }

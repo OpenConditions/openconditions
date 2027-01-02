@@ -1,6 +1,6 @@
 import { getPath } from "./layouts/row.js";
 import type { FeedPayloads } from "./parse-output.js";
-import { recordSkipped } from "./skips.js";
+import { countSkipped, recordSkipped } from "./skips.js";
 import { jsonOf } from "./values.js";
 
 /**
@@ -26,11 +26,17 @@ export function accountFor(body: Buffer | string): void {
 
 /**
  * Leaves out, on purpose, a body that cannot be read, and counts it as
- * malformed. Only for one whose loss ends no record and no state, such as the
- * details of something another answer lists.
+ * malformed. It holds `details` of something another answer lists, whose loss ends no
+ * record and no state. Or it is one of several that hold `records` of their own, and
+ * then any record the poll lacks may be in it.
  */
-export function setAside(sourceId: string, body: Buffer): void {
-  recordSkipped(sourceId, "malformed");
+export function setAside(
+  sourceId: string,
+  body: Buffer,
+  holding: "details" | "records" = "details",
+): void {
+  if (holding === "records") recordSkipped(sourceId, "malformed");
+  else countSkipped(sourceId, "malformed");
   accounted.add(body);
 }
 

@@ -4,6 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -11,7 +12,7 @@ import type { AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/mo
 import type { OcpiTariff, OcpiTariffElement } from "@openconditions/ocpi";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -354,13 +355,14 @@ export function parseTdx(
   const seen = new Set<string>();
   for (const station of rowsOf(payloads["sites"], "Stations")) {
     const stationId = text(station["StationID"]);
+    const site = stationId === undefined ? undefined : siteId(feed, stationId);
     if (stationId === undefined || seen.has(stationId)) {
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", site);
       continue;
     }
     const point = placeFromText(station["PositionLat"], station["PositionLon"]);
     if (point === undefined) {
-      recordSkipped(feed.id, unplacedReason(station["PositionLat"], station["PositionLon"]));
+      recordUnread(feed.id, unplacedReason(station["PositionLat"], station["PositionLon"]), site);
       continue;
     }
     seen.add(stationId);

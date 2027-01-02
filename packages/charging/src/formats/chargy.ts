@@ -12,9 +12,10 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import { connectorStatusDraft, type EvseInput, type EvseStatus, siteDraft } from "../site.js";
 import { isRecord, placeFromText, positiveNumber, type Raw, text, unplacedReason } from "./raw.js";
 
@@ -100,12 +101,13 @@ export function parseChargy(
         return id === undefined ? [] : [{ id, device }];
       });
       const stationId = lowestId(devices.map((d) => d.id));
+      const site = stationId === undefined ? undefined : siteId(feed, stationId);
       if (stationId === undefined || seen.has(stationId)) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", site);
         continue;
       }
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(lat, lon));
+        recordUnread(feed.id, unplacedReason(lat, lon), site);
         continue;
       }
       seen.add(stationId);

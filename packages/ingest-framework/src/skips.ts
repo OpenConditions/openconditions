@@ -1,8 +1,11 @@
 import {
   RECORD_SKIP_REASONS,
+  type RecordSkipReason,
   type SkipCounts,
   type SkipReason,
+  type UnreadEntries,
 } from "@openconditions/importer-contract";
+import type { ParseOutput } from "./parse-output.js";
 
 export {
   RECORD_SKIP_REASONS,
@@ -29,12 +32,153 @@ export {
 
 const bySource = new Map<string, SkipCounts>();
 
-/** Add to a source's count of skips for one reason in the current run. */
+/** What a source's list holds that could not be read, by what its entries still tell. */
+interface Unread {
+  ids: Set<string>;
+  parts: Set<string>;
+  settled: Set<string>;
+  entries: number;
+  unnamed: number;
+  expiresAt?: string;
+}
+
+const unreadBySource = new Map<string, Unread>();
+
+function unreadOf(sourceId: string): Unread {
+  let unread = unreadBySource.get(sourceId);
+  if (unread === undefined) {
+    unread = { ids: new Set(), parts: new Set(), settled: new Set(), entries: 0, unnamed: 0 };
+    unreadBySource.set(sourceId, unread);
+  }
+  return unread;
+}
+
+const ofRecords: ReadonlySet<SkipReason> = new Set(RECORD_SKIP_REASONS);
+
+/**
+ * Add to a source's count of skips for one reason in the current run. Records skipped here
+ * are entries of its list that do not say which record they are of. Anything stored that is
+ * missing from the same answer may be one of them, and is kept for a while. Use
+ * {@link recordUnread} wherever the entry has an id, and {@link countSkipped} for what is no
+ * entry of the list.
+ */
 export function recordSkipped(sourceId: string, reason: SkipReason, count = 1): void {
+  if (count <= 0) return;
+  countSkipped(sourceId, reason, count);
+  // A record left out for its licence was read all the same.
+  if (!ofRecords.has(reason) || reason === "unlicensed") return;
+  const unread = unreadOf(sourceId);
+  unread.entries += count;
+  unread.unnamed += count;
+}
+
+/** The same for what is no entry of its own: a part of a record that is kept, or a live state. */
+export function countSkipped(sourceId: string, reason: SkipReason, count = 1): void {
   if (count <= 0) return;
   const counts = bySource.get(sourceId) ?? {};
   counts[reason] = (counts[reason] ?? 0) + count;
   bySource.set(sourceId, counts);
+}
+
+/**
+ * Leaves out an entry of a source's list that cannot be read, of the record stored under
+ * `id`: still listed, it stands as it was last read, and every other record the answer
+ * lacks ends as usual. With several ids it may be stored under each of them. One without an
+ * id is skipped as {@link recordSkipped} does.
+ */
+export function recordUnread(
+  sourceId: string,
+  reason: RecordSkipReason,
+  id: string | undefined | readonly string[],
+): void {
+  if (id === undefined) {
+    recordSkipped(sourceId, reason);
+    return;
+  }
+  countSkipped(sourceId, reason);
+  keepStored(sourceId, id);
+}
+
+/** Keeps what is stored under `id` for entries whose skips are counted elsewhere. */
+export function keepStored(sourceId: string, id: string | readonly string[], entries = 1): void {
+  const unread = unreadOf(sourceId);
+  unread.entries += entries;
+  for (const one of typeof id === "string" ? [id] : id) unread.ids.add(one);
+}
+
+/**
+ * Names a record that could not be read by the source's own id, where it may be one part of
+ * a situation that others tell of as well: what is stored of that part stands.
+ */
+export function keepPart(sourceId: string, recordId: string): void {
+  unreadOf(sourceId).parts.add(recordId);
+}
+
+/**
+ * Reads one source record with `read`. A field of another JSON type than the
+ * format gives it (a number for a name, a string for a list) makes reading it
+ * throw a TypeError; that record is then counted as malformed and whatever it
+ * had added to `out` taken back, so it cannot fail the poll or leave half a
+ * site. Any other error still fails the parse. `id` is what the record is stored
+ * under; one without is a part or a state of another.
+ */
+export function readRecord(
+  feedId: string,
+  read: () => void,
+  out?: Pick<ParseOutput, "features" | "observations" | "offers">,
+  id?: string,
+): void {
+  const lengths =
+    out === undefined
+      ? undefined
+      : {
+          features: out.features.length,
+          observations: out.observations.length,
+          offers: out.offers.length,
+        };
+  try {
+    read();
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    if (out && lengths) {
+      out.features.length = lengths.features;
+      out.observations.length = lengths.observations;
+      out.offers.length = lengths.offers;
+    }
+    if (id === undefined) countSkipped(feedId, "malformed");
+    else recordUnread(feedId, "malformed", id);
+  }
+}
+
+/** Says that the record stored under `id` has ended by the answer's own word: no unread entry is of it. */
+export function recordEnded(sourceId: string, id: string): void {
+  unreadOf(sourceId).settled.add(id);
+}
+
+/**
+ * Says until when what is kept for an unread entry stands, for a format whose records are
+ * good for a time after each answer that lists them.
+ */
+export function keptUntil(sourceId: string, expiresAt: string): void {
+  unreadOf(sourceId).expiresAt = expiresAt;
+}
+
+/** Read and clear what a source's list held that could not be read; undefined where nothing was. */
+export function drainUnread(sourceId: string): UnreadEntries | undefined {
+  const unread = unreadBySource.get(sourceId);
+  unreadBySource.delete(sourceId);
+  if (unread === undefined) return undefined;
+  const { ids, parts, settled, entries, unnamed, expiresAt } = unread;
+  if (entries === 0) return undefined;
+  return {
+    entries,
+    ids: [...ids],
+    unnamed,
+    parts: [...parts],
+    // They matter beside entries that could be of any record.
+    settled: unnamed === 0 ? [] : [...settled],
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+  };
 }
 
 /**
@@ -65,4 +209,5 @@ export function addSkips(a: SkipCounts, b: SkipCounts): SkipCounts {
 /** Test seam: forget every counter. */
 export function __resetSkips(): void {
   bySource.clear();
+  unreadBySource.clear();
 }

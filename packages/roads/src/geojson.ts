@@ -1,5 +1,4 @@
 import {
-  coreLog,
   type Severity,
   type SourceTimes,
   sourceTimestamp,
@@ -15,6 +14,7 @@ import { jcs, sha256Hex } from "@openconditions/model";
 import { type RoadClassification, registeredClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
 import { dedupeRoadEvents, dropSupersededRoadEvents } from "./dedupe.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
   type GeoJsonMapping,
@@ -346,8 +346,6 @@ export function featuresToRoadEvents(
   const folded = foldedTypes(mapping);
   const out: RoadEvent[] = [];
   const followUps = new Set<RoadEvent>();
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
   // One instant for the whole payload: duplicates the dedupe folds tie on it.
   const now = new Date().toISOString();
@@ -359,12 +357,18 @@ export function featuresToRoadEvents(
       typeof feature !== "object" ||
       (feature.properties != null && typeof feature.properties !== "object")
     ) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       return;
     }
     const raw = (feature.properties ?? {}) as Record<string, unknown>;
     const props = withoutPlaceholders(raw, mapping);
     if (!satisfies(props, mapping.filter ?? [])) return;
+    const ownId = mapping.featureId ? str(feature.id) : undefined;
+    const localId =
+      ownId ??
+      (mapping.idFields !== undefined
+        ? sha256Hex(jcs(mapping.idFields.map((field) => get(props, field) ?? null))).slice(0, 16)
+        : (str(get(props, mapping.idField)) ?? String(index)));
 
     // Prefer explicit WGS84 lon/lat property fields when configured (for feeds
     // whose `geometry` is in a national grid we can't reproject in closed form).
@@ -381,9 +385,12 @@ export function featuresToRoadEvents(
       // Accept any geometry that carries shape: coordinates, or a
       // GeometryCollection's nested geometries (Berlin VIZ mixes Point+LineString).
       const hasShape =
-        rawGeometry?.type &&
-        ("coordinates" in rawGeometry ||
-          (rawGeometry.type === "GeometryCollection" && "geometries" in rawGeometry));
+        typeof rawGeometry?.type === "string" &&
+        Array.isArray(
+          rawGeometry.type === "GeometryCollection"
+            ? rawGeometry.geometries
+            : rawGeometry.coordinates,
+        );
       if (hasShape) {
         // CRS may be declared on the collection (ArcGIS/WFS) or per-geometry
         // (Brussels OGC API). Reproject to WGS84 when it's a known projected grid.
@@ -393,7 +400,9 @@ export function featuresToRoadEvents(
         // columns rather than as geometry.
         geometry = synthesizeLine(props, mapping);
         if (!geometry) {
-          skippedNoGeometry++;
+          // An id made of several fields names an entry only where it has them all.
+          const named = (mapping.idFields ?? []).every((field) => get(props, field) != null);
+          skipEvent(src.id, "no_geometry", ownId !== undefined || named ? localId : undefined);
           return;
         }
       }
@@ -405,12 +414,6 @@ export function featuresToRoadEvents(
     const { type, category, isPlanned, classification, unmapped } = broader
       ? resolveType(str(get(props, mapping.typeFallbackField)), mapping, folded)
       : ownType;
-    const ownId = mapping.featureId ? str(feature.id) : undefined;
-    const localId =
-      ownId ??
-      (mapping.idFields !== undefined
-        ? sha256Hex(jcs(mapping.idFields.map((field) => get(props, field) ?? null))).slice(0, 16)
-        : (str(get(props, mapping.idField)) ?? String(index)));
     const sourceHeadline = str(get(props, mapping.headlineField));
     const headline = sourceHeadline ?? defaultHeadline(type);
     const road = textAt(props, mapping.roadField);
@@ -483,13 +486,6 @@ export function featuresToRoadEvents(
     if (followUp) followUps.add(event);
   });
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(
-      `[geojson] ${src.id}: skipped ${skippedNoGeometry} feature(s) with no usable geometry`,
-    );
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
   recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(mergeParts(dropSupersededRoadEvents(out, (e) => followUps.has(e))));

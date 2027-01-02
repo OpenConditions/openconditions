@@ -1,11 +1,12 @@
 import {
   accountFor,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   readList,
-  recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -19,7 +20,14 @@ import {
   text,
 } from "@openconditions/ocpi";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings, tariffsLeftOut } from "./ocpi.js";
+import {
+  type EvseState,
+  heldTariff,
+  mapOcpi,
+  ocpiStatusReadings,
+  tariffsLeftOut,
+  unreadSite,
+} from "./ocpi.js";
 
 /** The features of a `locations/all` feature collection. */
 const featuresOf = (body: Buffer) => readList(body, "the location collection", "features");
@@ -35,6 +43,18 @@ function refusedReason(feature: unknown): "no_geometry" | "malformed" {
   const coordinates = isRecord(geometry) ? geometry["coordinates"] : undefined;
   const [lon, lat] = Array.isArray(coordinates) ? coordinates : [];
   return typeof lat === "number" && typeof lon === "number" ? "malformed" : "no_geometry";
+}
+
+/** What the site of a refused feature is stored under, when it still gives its id. */
+function refusedSite(feed: ChargingReaderFeed, feature: unknown): string | undefined {
+  const properties = isRecord(feature) ? feature["properties"] : undefined;
+  if (!isRecord(properties)) return undefined;
+  const operator = isRecord(properties["operator"]) ? properties["operator"] : {};
+  return unreadSite(feed, {
+    id: properties["id"],
+    country_code: operator["countryCode"],
+    party_id: operator["partyId"],
+  });
 }
 
 /**
@@ -56,12 +76,12 @@ export function parseDigitraffic(
       locations.push(digitrafficLocation(feature));
     } catch (error) {
       if (!(error instanceof OcpiDecodeError)) throw error;
-      recordSkipped(feed.id, refusedReason(feature));
+      recordUnread(feed.id, refusedReason(feature), refusedSite(feed, feature));
     }
   }
   const statuses = statusesOf(feed.id, payloads["status"] ?? []);
   const tariffs = (payloads["tariffs"] ?? []).flatMap((body) => {
-    const page = digitrafficTariffs(body, () => recordSkipped(feed.id, "malformed"));
+    const page = digitrafficTariffs(body, () => countSkipped(feed.id, "malformed"));
     accountFor(body);
     return page;
   });
@@ -83,7 +103,7 @@ function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, Evse
   const statuses = new Map<string, EvseState>();
   for (const body of bodies) {
     for (const { evseId, status, at } of digitrafficStatuses(body, () =>
-      recordSkipped(feedId, "malformed"),
+      countSkipped(feedId, "malformed"),
     )) {
       statuses.set(evseId, at === undefined ? { status } : { status, at });
     }

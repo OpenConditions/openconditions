@@ -6,10 +6,11 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { entryOf } from "../records.js";
+import { cameraFeatureId, entryOf } from "../records.js";
 
 /** The publication's language: DGT writes its road destinations in Spanish. */
 const LANG = "es";
@@ -119,13 +120,12 @@ export function parseDatex2Cameras(
 ): ParseOutput {
   const out = emptyParseOutput();
   const dc: DraftContext = { fetchedAt: ctx.fetchedAt, out };
-  let unplaced = 0;
   for (const body of payloads["main"] ?? []) {
     const devices = parseDatexCameraDevices(parseXmlDocument(body), { sourceId: feed.id });
     accountFor(body);
     for (const device of devices) {
       if (device.point === undefined) {
-        unplaced++;
+        recordUnread(feed.id, "no_geometry", cameraFeatureId(feed, device.id));
         continue;
       }
       const name = [device.roadName, device.roadDestination]
@@ -187,6 +187,5 @@ export function parseDatex2Cameras(
       );
     }
   }
-  recordSkipped(feed.id, "no_geometry", unplaced);
   return out;
 }

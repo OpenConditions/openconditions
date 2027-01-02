@@ -1,17 +1,20 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
   listAt,
   type ParseContext,
   type ParseOutput,
   readAnswer,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { haversineMetres } from "@openconditions/model";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import { SAME_SITE_METRES } from "../colocate.js";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { compareIds, reserveKey } from "../records.js";
+import { compareIds, reserveKey, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -181,11 +184,16 @@ function stationsOf(feed: ChargingReaderFeed, bodies: readonly Buffer[]): Statio
       // `longtitude` is the guide's own spelling.
       const [lat, lon] = [record["latitude"], record["longtitude"] ?? record["longitude"]];
       const point = placeFromText(lat, lon);
+      const statedId = text(record["locationId"]);
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(lat, lon));
+        const chargers = listOf(record["chargingPoints"]);
+        recordUnread(
+          feed.id,
+          unplacedReason(lat, lon),
+          statedId === undefined ? undefined : siteIdsOf(feed, { id: statedId, chargers }),
+        );
         continue;
       }
-      const statedId = text(record["locationId"]);
       // The location id ends in the six-digit postal code.
       const postalCode = postalCodeOf(record) ?? statedId?.match(/(\d{6})$/)?.[1];
       const id = statedId ?? derivedId(point[0], postalCode);
@@ -214,11 +222,12 @@ function stationsOf(feed: ChargingReaderFeed, bodies: readonly Buffer[]): Statio
     ]);
     const [first] = parts;
     if (first === undefined) return [];
+    const chargers = parts.flatMap((p) => listOf(p.record["chargingPoints"]));
     if (!oneSite(parts)) {
-      recordSkipped(feed.id, "malformed", parts.length);
+      countSkipped(feed.id, "malformed", parts.length);
+      keepStored(feed.id, siteIdsOf(feed, { id: first.id, chargers }), parts.length);
       return [];
     }
-    const chargers = parts.flatMap((p) => listOf(p.record["chargingPoints"]));
     // A status is left out, so that a change of status moves no charger.
     const ordered = inOrder(chargers, (charger) => [
       charger["operator"],
@@ -283,7 +292,7 @@ const operatorOf = (charger: Raw) => text(charger["operator"])?.replace(/\s+/g, 
  * A charger's site follows from its own operator alone, also where that is the
  * only one, so an operator that comes or goes changes no other's site.
  */
-function sitesOf(station: Station): Site[] {
+function sitesOf(station: Pick<Station, "id" | "chargers">): Site[] {
   const sites = new Map<string, Site>();
   for (const charger of station.chargers) {
     const operator = operatorOf(charger);
@@ -296,6 +305,10 @@ function sitesOf(station: Station): Site[] {
   }
   return [...sites.values()].sort((a, b) => compareIds(a.id, b.id));
 }
+
+/** What the sites of a location are stored under. */
+const siteIdsOf = (feed: ChargingReaderFeed, station: Pick<Station, "id" | "chargers">) =>
+  sitesOf(station).map(({ id }) => siteId(feed, id));
 
 /** `AC` or `DC`: a plug's `current` in the live file, its `powerRating` in the guide. */
 function currentOf(plug: Raw): "ac" | "dc" | undefined {
@@ -399,7 +412,7 @@ function pointOwners(feed: ChargingReaderFeed, sites: Site[]): Map<string, Site 
       }
     }
   }
-  if (inconsistent.size) recordSkipped(feed.id, "malformed", inconsistent.size);
+  if (inconsistent.size) countSkipped(feed.id, "malformed", inconsistent.size);
   return owners;
 }
 
@@ -517,7 +530,7 @@ export function parseLta(
         const agreed = [...plugs].map(([id, readings]) => agreedConnector(id, readings));
         for (const { tariff } of agreed) if (tariff !== undefined) tariffs.set(tariff.id, tariff);
         if (statuses.size > 1 || agreed.some(({ disputed }) => disputed)) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
         }
         evses.push({
           key,

@@ -1,10 +1,11 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   readList,
-  recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -18,21 +19,21 @@ import {
   text,
 } from "@openconditions/ocpi";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { siteId } from "../records.js";
 import {
   type EvseState,
   heldTariff,
   mapOcpi,
   ocpiStatusReadings,
   partyPrefix,
-  stationIdOf,
   tariffsLeftOut,
+  unreadSite,
 } from "./ocpi.js";
 
 /**
  * How long the sites and offers of an operator stay once the answer lists
- * none of its locations, or of a location once it cannot be read: an outage between the operator and TII is not told
- * apart from its leaving, and the locations are read once a day.
+ * none of its locations, or one that says neither what it is nor how: an outage
+ * between the operator and TII is not told apart from its leaving, and the
+ * locations are read once a day.
  */
 const ABSENT_GRACE_SEC = 7 * 86_400;
 
@@ -60,14 +61,18 @@ function recordsOf(body: Buffer, list: "locations" | "tariffs"): unknown[] {
   });
 }
 
-/** Reads each record, skipping those the decoder refuses under its reason. */
-function readAll<T>(feedId: string, records: unknown[], read: (raw: unknown) => T): T[] {
+/** Reads each record; one the decoder refuses is `refused` under its reason. */
+function readAll<T>(
+  records: unknown[],
+  read: (raw: unknown) => T,
+  refused: (reason: OcpiDecodeError["reason"]) => void,
+): T[] {
   return records.flatMap((raw) => {
     try {
       return [read(raw)];
     } catch (error) {
       if (!(error instanceof OcpiDecodeError)) throw error;
-      recordSkipped(feedId, error.reason);
+      refused(error.reason);
       return [];
     }
   });
@@ -89,7 +94,7 @@ function statesOf(feedId: string, bodies: readonly Buffer[]): Map<string, EvseSt
   const states = new Map<string, EvseState>();
   for (const location of bodies.flatMap((body) => recordsOf(body, "locations"))) {
     if (!isRecord(location) || !Array.isArray(location["evses"])) {
-      recordSkipped(feedId, "malformed");
+      countSkipped(feedId, "malformed");
       continue;
     }
     const country = text(location["country_code"])?.toUpperCase();
@@ -98,7 +103,7 @@ function statesOf(feedId: string, bodies: readonly Buffer[]): Map<string, EvseSt
       const uid = isRecord(evse) ? (text(evse["uid"]) ?? text(evse["evse_id"])) : undefined;
       const status = isRecord(evse) ? text(evse["status"])?.toUpperCase() : undefined;
       if (!isRecord(evse) || uid === undefined || status === undefined) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         continue;
       }
       const at = text(evse["last_updated"]);
@@ -113,47 +118,44 @@ interface Listed {
   locations: OcpiLocation[];
   /** The id prefixes of the operators whose locations are all accounted for. */
   idPrefixes: string[];
-  /** The sites of the locations that could not be read, by their ids. */
-  unread: string[];
 }
 
 /**
  * The locations of the `main` role. The answer speaks for an operator with a
- * readable location in it, but not for the site of a location it lists and
- * that cannot be read; where such a location does not even say which one it
- * is, any of its operator's may be meant, and the answer does not speak for
- * the operator. One that is missing, or whose list is missing, empty or
+ * readable location in it. Where one it lists cannot be read and does not even
+ * say which it is, any of its operator's may be meant, and the answer does not
+ * speak for the operator. One that is missing, or whose list is missing, empty or
  * unreadable to its last record, is an operator the answer may have lost.
  */
 function locationsOf(feed: ChargingReaderFeed, payloads: FeedPayloads): Listed {
   const locations: OcpiLocation[] = [];
   const parties = new Set<string>();
   const doubtful = new Set<string>();
-  const unread: string[] = [];
   for (const records of (payloads["main"] ?? []).flatMap((b) => operatorsOf(b, "locations"))) {
     if (records === undefined) {
-      recordSkipped(feed.id, "malformed");
+      countSkipped(feed.id, "malformed");
       continue;
     }
     const own = new Set<string>();
     let unnamed = false;
     for (const raw of records) {
-      const [location] = readAll(feed.id, [raw], normaliseLocation);
+      const [location] = readAll([raw], normaliseLocation, (reason) => {
+        const site = unreadSite(feed, raw, { ofParty: true });
+        if (site !== undefined) return recordUnread(feed.id, reason, site);
+        countSkipped(feed.id, reason);
+        unnamed = true;
+      });
       if (location !== undefined) {
         const party = partyPrefix(location);
         // The DXP combines many operators. An unqualified id cannot identify a site.
         if (party === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           unnamed = true;
           continue;
         }
         locations.push(location);
         own.add(party);
-        continue;
       }
-      const stationId = unreadStationId(raw);
-      if (stationId === undefined) unnamed = true;
-      else unread.push(siteId(feed, stationId));
     }
     for (const party of own) (unnamed ? doubtful : parties).add(party);
   }
@@ -163,17 +165,7 @@ function locationsOf(feed: ChargingReaderFeed, payloads: FeedPayloads): Listed {
       sourceRecordId("feature", feed.id, party),
       sourceRecordId("offer", feed.id, party),
     ]);
-  return { locations, idPrefixes, unread };
-}
-
-/** The station id of a location that cannot be read, when it still names its party and id. */
-function unreadStationId(raw: unknown): string | undefined {
-  if (!isRecord(raw)) return undefined;
-  const id = text(raw["id"]);
-  const country_code = text(raw["country_code"])?.toUpperCase();
-  const party_id = text(raw["party_id"])?.toUpperCase();
-  if (id === undefined || country_code === undefined || party_id === undefined) return undefined;
-  return stationIdOf({ id, country_code, party_id });
+  return { locations, idPrefixes };
 }
 
 /**
@@ -188,7 +180,7 @@ export function parseTiiDxp(
   ctx: ParseContext,
 ): ParseOutput {
   if ((payloads["main"] ?? []).length === 0) return emptyParseOutput();
-  const { locations, idPrefixes, unread } = locationsOf(feed, payloads);
+  const { locations, idPrefixes } = locationsOf(feed, payloads);
   const tariffs = (payloads["tariffs"] ?? []).flatMap((body) => recordsOf(body, "tariffs"));
   const out = mapOcpi(
     feed,
@@ -197,7 +189,9 @@ export function parseTiiDxp(
       rejected: 0,
       statuses: statesOf(feed.id, payloads["status"] ?? []),
       statusKey: (loc, evse) => partyUid(loc.country_code, loc.party_id, evse.uid),
-      tariffs: readAll(feed.id, tariffs, normaliseTariff).map(heldTariff),
+      tariffs: readAll(tariffs, normaliseTariff, (reason) => countSkipped(feed.id, reason)).map(
+        heldTariff,
+      ),
       ownTariffsOnly: true,
       tariffsLeftOut: tariffsLeftOut(feed, payloads),
     },
@@ -208,7 +202,7 @@ export function parseTiiDxp(
     featuresComplete: true,
     offersComplete: true,
     statesComplete: true,
-    stated: { idPrefixes, unread, graceSec: ABSENT_GRACE_SEC },
+    stated: { idPrefixes, unlicensed: [], graceSec: ABSENT_GRACE_SEC },
   };
   return out;
 }

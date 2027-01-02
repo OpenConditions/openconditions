@@ -5,10 +5,19 @@ import {
   type ParseOutput,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { entryOf, isRecord, lonLat, numberOf, positionSkip, textOf } from "../records.js";
+import {
+  cameraFeatureId,
+  entryOf,
+  isRecord,
+  lonLat,
+  numberOf,
+  positionSkip,
+  textOf,
+} from "../records.js";
 import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** Trafikverket names and describes its cameras in Swedish. */
@@ -141,7 +150,7 @@ export function parseTrafikverketCameras(
             : wkt === null
               ? "malformed"
               : positionSkip(wkt[1], wkt[2]);
-        recordSkipped(feed.id, reason);
+        recordUnread(feed.id, reason, cameraFeatureId(feed, cameraId));
         continue;
       }
       const name = textOf(camera["Name"]);

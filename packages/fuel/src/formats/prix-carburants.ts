@@ -5,6 +5,7 @@ import {
   type ParseOutput,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import type { FuelGrade } from "../grades.js";
@@ -16,6 +17,7 @@ import {
   priceDraft,
   priceText,
   stationDraft,
+  stationFeatureId,
   stationPosition,
   utcInstant,
 } from "../station.js";
@@ -242,7 +244,7 @@ export function parsePrixCarburants(
       const geom = station["geom"] as { lon?: unknown; lat?: unknown } | null | undefined;
       const position = stationPosition(coordinate(geom?.lon), coordinate(geom?.lat));
       if ("skip" in position) {
-        recordSkipped(feed.id, position.skip);
+        recordUnread(feed.id, position.skip, stationFeatureId(feed, stationId));
         continue;
       }
       const available = names(station["carburants_disponibles"]);

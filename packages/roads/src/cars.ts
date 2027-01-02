@@ -1,10 +1,11 @@
-import { coreLog, type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
+import { type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
 import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   CARS_SITUATIONS,
   carsClassification,
   type RoadClassification,
 } from "@openconditions/model-roads";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { LaneStatus, RoadEvent } from "./model.js";
 import { buildLocalSchedule, jsDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
@@ -13,9 +14,9 @@ import { entryOf, usableGeometry } from "./situation/location.js";
 import {
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
+  readableOf,
   reconcileRoadSnapshots,
   snapshotFingerprint,
-  withEnvelope,
 } from "./snapshot.js";
 import positiveDirections from "./snapshots/nysdot-positive-directions.json" with { type: "json" };
 import type { SourceDescriptor } from "./types.js";
@@ -391,6 +392,9 @@ function carsRecord(
   const classification = condition
     ? conditionClassification(code)
     : carsClassification(phrases, category);
+  // Whether it is for the public is for the publisher to say, and nobody can read what it says.
+  if (detail.access !== undefined && typeof detail.access !== "string")
+    return { error: { code: "malformed_record", id, sourcePath } };
   const terminal = ENDED_STATUSES.has((ev.status ?? "").toUpperCase())
     ? "ended"
     : detail.access !== undefined && detail.access !== PUBLIC_ACCESS
@@ -487,30 +491,26 @@ export function parseCarsSnapshot(
       // A field of another JSON type than CARS gives it (a number for a
       // status, null for a description) makes the event unreadable, not the
       // response.
-      errors.push({ code: "malformed_record", id: null, sourcePath });
+      const id = (raw as CarsEvent | null)?.["event-id"];
+      const named = typeof id === "string" && id.trim() !== "";
+      errors.push({
+        code: "malformed_record",
+        id: named ? `${src.id}:${id.trim()}` : null,
+        sourcePath,
+      });
     }
   });
-  const unlocatable = records.filter((r) => r.disposition === "unlocatable").length;
-  if (unlocatable > 0) recordSkipped(src.id, "no_geometry", unlocatable);
+  for (const { id, disposition } of records)
+    if (disposition === "unlocatable") skipEvent(src.id, "no_geometry", id);
   return { inputCount: data.length, records, errors };
 }
 
 /**
  * The current events of one CARS response, for a feed that declares no
- * complete snapshot. An event without an id is left out and counted as
- * malformed; a complete snapshot refuses the whole response for it instead.
+ * complete snapshot. An event that cannot be read is left out and counted as
+ * malformed.
  */
 export function parseCars(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  const report = withEnvelope(parseCarsSnapshot(input, src));
-  for (const error of report.errors) {
-    coreLog.warn(`[cars] ${src.id}: ${error.code} at ${error.sourcePath}`);
-  }
-  recordSkipped(src.id, "malformed", report.inputCount - report.records.length);
-  // The events left out are no longer part of what is reconciled.
-  const kept: RoadSnapshotReport = {
-    inputCount: report.records.length,
-    records: report.records,
-    errors: [],
-  };
-  return reconcileRoadSnapshots([kept]).observations as RoadEvent[];
+  const report = readableOf(parseCarsSnapshot(input, src), src.id);
+  return reconcileRoadSnapshots([report]).observations as RoadEvent[];
 }

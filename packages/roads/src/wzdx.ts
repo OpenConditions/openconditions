@@ -15,6 +15,7 @@ import {
   WZDX_WORKER_PRESENCE_METHODS,
   wzdxClassification,
 } from "@openconditions/model-roads";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
   LANE_STATUSES,
@@ -715,11 +716,21 @@ function rawIdOf(feature: WzdxFeature, props: WzdxProperties): string | undefine
   return named(props.core_details?.id) ?? named(feature.id) ?? named(props["road_event_id"]);
 }
 
+/** The id a road event that cannot be read is listed under, if it gives one. */
+function idOfUnread(feature: WzdxFeature | null | undefined): string | undefined {
+  if (!feature || typeof feature !== "object") return undefined;
+  const { properties } = feature;
+  const props = properties && typeof properties === "object" ? liftV3Properties(properties) : {};
+  const id = rawIdOf(feature, props);
+  return id === undefined ? undefined : qualified(props.core_details?.data_source_id, id);
+}
+
 /** A road event's id, qualified by its data source as the parser names events. */
-const qualified = (dataSourceId: unknown, rawId: string) =>
-  typeof dataSourceId === "string" || typeof dataSourceId === "number"
+function qualified(dataSourceId: unknown, rawId: string): string {
+  return typeof dataSourceId === "string" || typeof dataSourceId === "number"
     ? `${dataSourceId}:${rawId}`
     : rawId;
+}
 
 /**
  * The parser's id of each road event of a feed, by the ids the feed names it
@@ -807,16 +818,13 @@ export function parseWzdx(geojson: string | Buffer, src: SourceDescriptor): Road
   if (version !== undefined) throw new Error(`WZDx version ${version} is not read`);
 
   const out: RoadEvent[] = [];
-  const skipped: Partial<Record<RecordSkipReason, number>> = {};
-  const skip = (reason: RecordSkipReason) => {
-    skipped[reason] = (skipped[reason] ?? 0) + 1;
-  };
   const unread: Unread = { count: 0 };
   let localCounter = 0;
   const index = feedIndexOf(features);
   const sourceLocationMethod = locationMethodsOf(feed);
 
   for (const feature of features) {
+    const skip = (reason: RecordSkipReason) => skipEvent(src.id, reason, idOfUnread(feature));
     try {
       if (!feature || typeof feature !== "object") {
         skip("malformed");
@@ -1031,11 +1039,6 @@ export function parseWzdx(geojson: string | Buffer, src: SourceDescriptor): Road
     }
   }
 
-  // Counted per source so the loss shows up in GET /feeds/status.
-  for (const [reason, count] of Object.entries(skipped) as [RecordSkipReason, number][]) {
-    coreLog.debug(`[wzdx] ${src.id}: skipped ${count} feature(s): ${reason}`);
-    recordSkipped(src.id, reason, count);
-  }
   recordSkipped(src.id, "unknown_value", unread.count);
 
   return latestById(out);

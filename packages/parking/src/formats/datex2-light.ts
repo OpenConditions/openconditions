@@ -9,6 +9,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import {
   DATEX2_V2_PARKING,
@@ -26,6 +27,7 @@ import {
   type ReadingInput,
   type SiteInput,
   siteDraft,
+  siteId,
   statusDraft,
   trendDraft,
   zonedInstant,
@@ -447,7 +449,6 @@ export function parseDatex2Light(
 ): ParseOutput {
   const out = emptyParseOutput();
   let malformed = 0;
-  let unplaced = 0;
   let unknown = 0;
   for (const body of payloads["main"] ?? []) {
     const { sites, publishedAt } = sitesOf(body);
@@ -463,7 +464,7 @@ export function parseDatex2Light(
         continue;
       }
       if (point === undefined) {
-        unplaced++;
+        recordUnread(feed.id, "no_geometry", siteId(feed, stationId));
         continue;
       }
       unknown += unreadValues(site);
@@ -477,7 +478,6 @@ export function parseDatex2Light(
     }
   }
   recordSkipped(feed.id, "malformed", malformed);
-  recordSkipped(feed.id, "no_geometry", unplaced);
   recordSkipped(feed.id, "unknown_value", unknown);
   return out;
 }

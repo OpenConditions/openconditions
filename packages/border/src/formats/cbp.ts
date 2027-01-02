@@ -5,6 +5,7 @@ import {
   type ParseOutput,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { type BorderCrossing, crossingOfCbpPort } from "../crossings.js";
 import {
@@ -13,6 +14,7 @@ import {
   type BorderProgram,
   type CrossingDraft,
   crossingDraft,
+  crossingId,
   type LaneGroupInput,
   openStatusDraft,
   utcInstant,
@@ -235,7 +237,8 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
       }
       if (crossing === undefined) {
         // A port the table lacks that states no queue has nothing to place.
-        if (!statesNoQueue(port)) recordSkipped(feed.id, "no_geometry");
+        if (!statesNoQueue(port))
+          recordUnread(feed.id, "no_geometry", crossingId(feed, portNumber));
         continue;
       }
       const page = pageClock(port);
@@ -272,7 +275,7 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
 
     const other = crossing.countries.find((c) => c !== "US") ?? crossing.countries[0];
     if (other === undefined) {
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", crossingId(feed, portNumber));
       continue;
     }
     const lanes: LaneGroupInput[] = [];
@@ -314,7 +317,7 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
     const modes = [...new Set(lanes.map((l) => l.mode))];
     if (modes.length === 0) modes.push(...MODES.map(([, m]) => m).filter((m) => reported.has(m)));
     if (modes.length === 0) {
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", crossingId(feed, portNumber));
       continue;
     }
 

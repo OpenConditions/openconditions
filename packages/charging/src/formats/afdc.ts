@@ -3,12 +3,14 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  type RecordSkipReason,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -429,14 +431,16 @@ export function parseAfdc(
         recordSkipped(feed.id, "malformed");
         continue;
       }
+      const id = text(station["id"]);
+      const unread = (reason: RecordSkipReason) =>
+        recordUnread(feed.id, reason, id === undefined ? undefined : siteId(feed, id));
       // A station of another fuel is no charging site, but it is a record of the answer.
       if (station["fuel_type_code"] !== undefined && station["fuel_type_code"] !== "ELEC") {
-        recordSkipped(feed.id, "unknown_type");
+        unread("unknown_type");
         continue;
       }
-      const id = text(station["id"]);
       if (id === undefined || seen.has(id)) {
-        recordSkipped(feed.id, "malformed");
+        unread("malformed");
         continue;
       }
       // A missing coordinate is not zero: Number(null) would place the station at the equator.
@@ -445,7 +449,7 @@ export function parseAfdc(
         Number(text(station["longitude"]) ?? Number.NaN),
       );
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(station["latitude"], station["longitude"]));
+        unread(unplacedReason(station["latitude"], station["longitude"]));
         continue;
       }
       seen.add(id);

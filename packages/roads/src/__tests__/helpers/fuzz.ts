@@ -35,7 +35,7 @@ export function parseFuzzed(feed: RoadFeed, payload: Buffer): FuzzResult {
       reference: {},
     },
   );
-  drainSkipped(feed.id);
+  const { malformed = 0 } = drainSkipped(feed.id);
   const drafts = [...out.situations, ...out.features, ...out.observations, ...out.offers];
   const problems = drafts.flatMap((draft) => {
     let sealed: ReturnType<typeof sealRecord>;
@@ -58,7 +58,11 @@ export function parseFuzzed(feed: RoadFeed, payload: Buffer): FuzzResult {
     const placed = records.accepted + records.terminal + records.unlocatable;
     if (records.inputCount !== records.uniqueCount + records.duplicates)
       problems.push(`accounting: ${JSON.stringify(records)}`);
-    if (placed !== records.uniqueCount) problems.push(`accounting: ${JSON.stringify(records)}`);
+    // The rest broke their format, and are counted as such.
+    const unread = records.uniqueCount - placed;
+    if (unread < 0 || unread > malformed) {
+      problems.push(`accounting: ${malformed} malformed of ${JSON.stringify(records)}`);
+    }
   }
   return { out, problems };
 }

@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { isRecord, normaliseTariff, OcpiDecodeError, type OcpiTariff } from "@openconditions/ocpi";
 import { instantIn } from "../site.js";
 import { tariffUnreadValues, unreadableTariff } from "../tariff.js";
@@ -108,13 +108,13 @@ function versionsInForce(
       const raw = json(row["raw"]);
       const id = isRecord(raw) ? text(raw["id"]) : undefined;
       if (!isRecord(raw) || id === undefined) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         return;
       }
       const key = tariffKey(raw, id);
       const { start, end } = windowOf(row, raw);
       if (start === null) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         undecided.add(key);
         return;
       }
@@ -170,7 +170,7 @@ export function irveTariffs(
   const byPdc = new Map<string, OcpiTariff[]>();
   for (const [key, version] of versionsInForce(feedId, bodies, now)) {
     if (version.end === null) {
-      recordSkipped(feedId, "malformed");
+      countSkipped(feedId, "malformed");
       continue;
     }
     if (version.end !== undefined && ms(version.end) <= now) continue;
@@ -187,11 +187,11 @@ export function irveTariffs(
       });
     } catch (error) {
       if (!(error instanceof OcpiDecodeError)) throw error;
-      recordSkipped(feedId, error.reason);
+      countSkipped(feedId, error.reason);
       continue;
     }
     if (!Array.isArray(pdcs) || unreadableTariff(tariff)) {
-      recordSkipped(feedId, "malformed");
+      countSkipped(feedId, "malformed");
       continue;
     }
     recordSkipped(feedId, "unknown_value", tariffUnreadValues(tariff));

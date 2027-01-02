@@ -1,5 +1,5 @@
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { SaxesParser, type SaxesTagNS } from "saxes";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
 import { sevasDirection } from "./sevas-effects.js";
@@ -110,7 +110,7 @@ export function parseSevasSnapshot(
       ) ||
       !coordinates.some((c) => c[0] !== firstCoord[0] || c[1] !== firstCoord[1])
     ) {
-      recordSkipped(src.id, "no_geometry", 1);
+      skipEvent(src.id, "no_geometry", id);
       report.records.push({ ...base, disposition: "unlocatable" });
       return;
     }

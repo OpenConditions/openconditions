@@ -1,4 +1,5 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   getPath,
@@ -6,7 +7,6 @@ import {
   type ParseContext,
   type ParseOutput,
   readAnswer,
-  recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { LinearRef, LocalizedText, RoadRef } from "@openconditions/model";
 import {
@@ -117,7 +117,7 @@ export function parseTripcheck(
           ...(text === undefined ? {} : { text }),
         });
       } else if (taken.imageUrl !== imageUrl) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
       }
     }
   }

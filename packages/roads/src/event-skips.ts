@@ -1,19 +1,37 @@
-import { coreLog } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import {
+  keepPart,
+  type RecordSkipReason,
+  recordSkipped,
+  recordUnread,
+} from "@openconditions/ingest-framework/importer";
+import { sourceRecordId } from "@openconditions/model";
 
-export function recordEventSkips(
-  format: string,
+/** An event's own id, without the source it is prefixed with. */
+export const localIdOf = (sourceId: string, eventId: string): string =>
+  eventId.startsWith(`${sourceId}:`) ? eventId.slice(sourceId.length + 1) : eventId;
+
+/**
+ * Leaves out an event that cannot be read, by its own id in the feed, with the source
+ * situation it belongs to where the source groups events. It may be stored under either, or
+ * as one part of a situation beside others.
+ */
+export function skipEvent(
   sourceId: string,
-  noGeometry: number,
-  malformed: number,
-  unknownValues?: number,
+  reason: RecordSkipReason,
+  eventId?: string,
+  situationId?: string,
 ): void {
-  if (noGeometry > 0) {
-    coreLog.debug(
-      `[${format}] ${sourceId}: skipped ${noGeometry} record(s) with no usable geometry`,
-    );
-    recordSkipped(sourceId, "no_geometry", noGeometry);
+  if (eventId === undefined) {
+    recordSkipped(sourceId, reason);
+    return;
   }
-  recordSkipped(sourceId, "malformed", malformed);
-  if (unknownValues !== undefined) recordSkipped(sourceId, "unknown_value", unknownValues);
+  const own = localIdOf(sourceId, eventId);
+  recordUnread(
+    sourceId,
+    reason,
+    [own, ...(situationId ? [situationId] : [])].map((id) =>
+      sourceRecordId("situation", sourceId, id),
+    ),
+  );
+  keepPart(sourceId, own);
 }

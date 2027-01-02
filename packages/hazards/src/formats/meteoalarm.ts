@@ -175,7 +175,7 @@ function croatianCounty(value: string): Geometry | null {
  * site. An earlier answer that stands in for a country which fails now counts
  * from when it came, so reading it again makes nothing last longer. A country payload that is no envelope, and an entry of one that
  * holds no alert, is skipped as `malformed`; that country's warnings have not
- * ended for it, so the situations are then not complete. The parse fails only
+ * ended for it, and stay until they expire. The parse fails only
  * when no payload is an envelope.
  */
 export function parseMeteoAlarm(
@@ -256,7 +256,6 @@ export function parseMeteoAlarm(
     warns,
   });
   for (const draft of out.situations) creditIssuer(draft);
-  if (unreadablePayloads > 0) out.situationsComplete = false;
   return out;
 }
 

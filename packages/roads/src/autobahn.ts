@@ -9,6 +9,7 @@ import {
 } from "@openconditions/model";
 import { AUTOBAHN_SITUATIONS, autobahnClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import { isoDuration } from "./iso-duration.js";
 import type { LaneStatus, Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
@@ -456,20 +457,21 @@ export function parseAutobahn(
   }) as readonly [AutobahnService, AutobahnItem[]];
 
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
   let localCounter = 0;
 
   for (const item of items) {
+    // A blank id names nothing, so the next one is read.
+    const named = (id: unknown) => (typeof id === "string" && id.trim() !== "" ? id : undefined);
+    const ownId = named(item?.identifier) ?? named(item?.id);
     try {
       const geometry = parseGeometry(item);
       if (geometry === undefined) {
-        malformed++;
+        skipEvent(src.id, "malformed", ownId);
         continue;
       }
       if (!geometry) {
-        skippedNoGeometry++;
+        skipEvent(src.id, "no_geometry", ownId);
         coreLog.debug(
           `[autobahn] skipped item with no usable geometry: ${String(item.identifier ?? item.id ?? "unknown")}`,
         );
@@ -477,9 +479,7 @@ export function parseAutobahn(
       }
 
       localCounter++;
-      // A blank id names nothing, so the next one is read.
-      const named = (id: unknown) => (typeof id === "string" && id.trim() !== "" ? id : undefined);
-      const rawId = named(item.identifier) ?? named(item.id) ?? `autobahn-${localCounter}`;
+      const rawId = ownId ?? `autobahn-${localCounter}`;
 
       const isFlow = hasFlowFields(item);
 
@@ -595,17 +595,11 @@ export function parseAutobahn(
       unknownValues += (known ? 0 : 1) + unread;
       out.push(event);
     } catch (err) {
-      malformed++;
+      skipEvent(src.id, "malformed", ownId);
       coreLog.warn("[autobahn] skipped malformed item:", item?.identifier ?? item?.id, err);
     }
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(`[autobahn] skipped ${skippedNoGeometry} item(s) with no usable geometry`);
-    // Also counted per source so the loss shows up in GET /feeds/status.
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
   recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);

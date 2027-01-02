@@ -1,10 +1,10 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { readAnswer } from "@openconditions/ingest-framework/importer";
+import { readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { localDateInZone, type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
 import { VIC_SITUATIONS, vicClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { recordEventSkips } from "./event-skips.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
 import { str } from "./reader-fields.js";
@@ -182,23 +182,21 @@ function baseEvent(
 
 function parsePlanned(records: unknown[], src: SourceDescriptor, now: string): RoadEvent[] {
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
   for (const raw of records) {
     const r = obj(raw);
     if (!r) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
     const id = str(r.id) ?? str(r.disruptionId) ?? str(r.eventId);
     const geometry = unwrapGeometry(r.geometry);
     if (!geometry) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry", id);
       continue;
     }
     if (!id) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
 
@@ -255,30 +253,28 @@ function parsePlanned(records: unknown[], src: SourceDescriptor, now: string): R
       dataUpdatedAt: toIsoTimestamp(r.lastUpdated, src.timeZone) ?? validFrom ?? now,
     });
   }
-  recordEventSkips("vic-disruptions", src.id, skippedNoGeometry, malformed, unknownValues);
+  recordSkipped(src.id, "unknown_value", unknownValues);
   return out;
 }
 
 function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string): RoadEvent[] {
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
   for (const raw of features) {
     const f = obj(raw);
     if (!f) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
     const p = obj(f.properties) ?? {};
     const id = str(p.id) ?? str(f.id) ?? str(p.eventId);
     const geometry = usableGeometry(f.geometry);
     if (!geometry) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry", id);
       continue;
     }
     if (!id) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
 
@@ -314,7 +310,7 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
       dataUpdatedAt: recordTime ?? now,
     });
   }
-  recordEventSkips("vic-disruptions", src.id, skippedNoGeometry, malformed, unknownValues);
+  recordSkipped(src.id, "unknown_value", unknownValues);
   return out;
 }
 

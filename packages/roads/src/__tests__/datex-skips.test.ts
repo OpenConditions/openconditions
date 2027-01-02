@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { drainSkipped } from "@openconditions/ingest-framework";
+import { drainSkipped, drainUnread } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
 import type { SourceDescriptor } from "../types.js";
@@ -110,12 +110,19 @@ describe("DATEX v3 `_extended` values", () => {
 describe("DATEX complete snapshots", () => {
   it("holds a record of an unknown type as unlocatable, so its situation is not ended", () => {
     drainSkipped(DATEX_TEST_SOURCE.id);
+    drainUnread(DATEX_TEST_SOURCE.id);
     const report = parseDatexSnapshot(
       datexDocument("v3", { recordClass: "NationalRoadworks" }),
       DATEX_TEST_SOURCE,
     );
     expect(report.errors).toEqual([]);
-    expect(report.records).toMatchObject([{ disposition: "unlocatable", situationId: "S1" }]);
+    expect(report.records).toMatchObject([{ disposition: "unlocatable" }]);
+    // It may be stored as a situation of its own, or as a part of its group.
+    expect(drainUnread(DATEX_TEST_SOURCE.id)).toMatchObject({
+      ids: ["R1", "S1"].map((id) => `oc:situation:${DATEX_TEST_SOURCE.id}:${id}`),
+      parts: ["R1"],
+      unnamed: 0,
+    });
     expect(drainSkipped(DATEX_TEST_SOURCE.id)).toEqual({ unknown_type: 1 });
   });
 

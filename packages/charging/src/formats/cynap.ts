@@ -11,10 +11,11 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   emi3Of,
@@ -153,12 +154,13 @@ export function parseCynap(
         getXmlChildText(coordinates, "longitude"),
       ];
       const point = placeFromText(lat, lon);
+      const site = id === undefined || id === "" ? undefined : siteId(feed, id);
       if (id === undefined || id === "" || seen.has(id)) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", site);
         continue;
       }
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedReason(lat, lon));
+        recordUnread(feed.id, unplacedReason(lat, lon), site);
         continue;
       }
       seen.add(id);

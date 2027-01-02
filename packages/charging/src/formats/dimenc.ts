@@ -1,14 +1,16 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { colocateSites } from "../colocate.js";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { lookup } from "../records.js";
+import { lookup, siteId } from "../records.js";
 import { type ConnectorInput, type EvseInput, evseKey, parsePowerKw, siteDraft } from "../site.js";
 import { isRecord, placeFromText, positiveInteger, type Raw, text, unplacedReason } from "./raw.js";
 
@@ -132,9 +134,11 @@ export function parseDimenc(
 ): ParseOutput {
   const out = emptyParseOutput();
   const malformed = () => recordSkipped(feed.id, "malformed");
+  // A point belongs to a station, which is listed by itself.
+  const part = () => countSkipped(feed.id, "malformed");
   const unread = () => recordSkipped(feed.id, "unknown_value");
   const stations = rowsOf(payloads["main"], malformed);
-  const table = rowsOf(payloads["points"], malformed);
+  const table = rowsOf(payloads["points"], part);
 
   const points = new Map<string, Map<string, Raw>>();
   for (const { properties } of table) {
@@ -143,7 +147,7 @@ export function parseDimenc(
     const stationId = key?.match(POINT_ID)?.[1];
     const held = stationId === undefined ? undefined : (points.get(stationId) ?? new Map());
     if (key === undefined || stationId === undefined || held?.has(key) !== false) {
-      malformed();
+      part();
       continue;
     }
     points.set(stationId, held.set(key, point));
@@ -161,7 +165,11 @@ export function parseDimenc(
     const row = feature["properties"] as Raw;
     const stationId = text(row["ID_STATION"]);
     if (stationId === undefined || seen.has(stationId)) {
-      malformed();
+      recordUnread(
+        feed.id,
+        "malformed",
+        stationId === undefined ? undefined : siteId(feed, stationId),
+      );
       continue;
     }
     seen.add(stationId);
@@ -171,7 +179,7 @@ export function parseDimenc(
     const [lon, lat] = Array.isArray(geometry["coordinates"]) ? geometry["coordinates"] : [];
     const at = placeFromText(lat, lon);
     if (at === undefined) {
-      recordSkipped(feed.id, unplacedReason(lat, lon));
+      recordUnread(feed.id, unplacedReason(lat, lon), siteId(feed, stationId));
       continue;
     }
     const evses = [...declared].map(

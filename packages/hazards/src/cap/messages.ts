@@ -10,6 +10,16 @@ export const capToken = (value: unknown): string => (typeof value === "string" ?
 const referencesOf = (alert: CapAlert): CapReference[] =>
   typeof alert.references === "string" ? capReferences(alert.references) : [];
 
+/** The messages that `alerts` update or cancel, whether or not the publisher still lists them. */
+export const replacedBy = (alerts: readonly CapAlert[]): string[] =>
+  alerts
+    .filter((alert) => SUPERSEDING.has(capToken(alert.msgType)))
+    .flatMap((alert) =>
+      referencesOf(alert).flatMap(({ identifier }) =>
+        identifier === alert.identifier ? [] : [identifier],
+      ),
+    );
+
 /** References, earliest sent first; a reference whose time does not read goes last. */
 function bySent(references: readonly CapReference[]): CapReference[] {
   const at = (r: CapReference) => {
@@ -39,13 +49,7 @@ export function currentMessages(alerts: readonly CapAlert[]): {
   const byId = new Map<string, CapAlert>();
   for (const alert of alerts) if (!byId.has(alert.identifier)) byId.set(alert.identifier, alert);
 
-  const replaced = new Set<string>();
-  for (const alert of alerts) {
-    if (!SUPERSEDING.has(capToken(alert.msgType))) continue;
-    for (const r of referencesOf(alert)) {
-      if (r.identifier !== alert.identifier && byId.has(r.identifier)) replaced.add(r.identifier);
-    }
-  }
+  const replaced = new Set(replacedBy(alerts));
   const current = alerts.filter((a) => !replaced.has(a.identifier));
 
   const groups = new Map<string, string>();

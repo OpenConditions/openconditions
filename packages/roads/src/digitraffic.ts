@@ -16,6 +16,7 @@ import {
 } from "./digitraffic-location.js";
 import { digitrafficRestrictionDetails } from "./digitraffic-restrictions.js";
 import { normalizeDtToken } from "./digitraffic-token.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { Restriction, RoadEvent, RoadEventType, RoadRef, SituationHints } from "./model.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
@@ -24,9 +25,9 @@ import {
   canonicalSnapshotValue,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
+  readableOf,
   reconcileRoadSnapshots,
   snapshotFingerprint,
-  withEnvelope,
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -828,7 +829,6 @@ function buildDigitrafficEvent(
 interface DigitrafficRecordResult {
   record?: RoadSnapshotRecord;
   error?: { code: string; id: string | null; sourcePath: string };
-  skippedNoGeometry?: true;
 }
 
 /**
@@ -919,6 +919,7 @@ function digitrafficSnapshotRecord(
     }
 
     if (geometry === undefined) {
+      skipEvent(src.id, "no_geometry", id);
       return {
         record: {
           id,
@@ -927,7 +928,6 @@ function digitrafficSnapshotRecord(
           fingerprint: `unlocatable:${id}`,
           disposition: "unlocatable",
         },
-        skippedNoGeometry: true,
       };
     }
 
@@ -1005,12 +1005,11 @@ function parseDigitrafficInternal(
     return {
       inputCount: features.length,
       records: [],
-      errors: [{ code: "invalid_timestamp", id: null, sourcePath: "$.dataUpdatedTime" }],
+      errors: [{ code: "invalid_publication_time", id: null, sourcePath: "$.dataUpdatedTime" }],
     };
   }
   const records: RoadSnapshotRecord[] = [];
   const errors: RoadSnapshotReport["errors"] = [];
-  let skippedNoGeometry = 0;
   features.forEach((feature, index) => {
     const outcome = digitrafficSnapshotRecord(
       feature,
@@ -1022,9 +1021,7 @@ function parseDigitrafficInternal(
     );
     if (outcome.error) errors.push(outcome.error);
     if (outcome.record) records.push(outcome.record);
-    if (outcome.skippedNoGeometry) skippedNoGeometry++;
   });
-  if (skippedNoGeometry > 0) recordSkipped(src.id, "no_geometry", skippedNoGeometry);
   return { inputCount: features.length, records, errors };
 }
 
@@ -1051,22 +1048,9 @@ export function parseDigitraffic(
   geojson: string | Buffer | object,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  const report = withEnvelope(parseDigitrafficInternal(geojson, src, {}, false));
-  // A feature without a usable identity or version is left out here; the
-  // reporting entry point refuses the whole snapshot for it instead.
-  recordSkipped(src.id, "malformed", report.inputCount - report.records.length);
-  if (report.errors.length > 0) {
-    for (const error of report.errors) {
-      coreLog.warn(`[digitraffic] ${src.id}: ${error.code} at ${error.sourcePath}`);
-    }
-  }
-  const tolerant: RoadSnapshotReport = {
-    inputCount: report.records.length,
-    records: report.records,
-    errors: [],
-  };
+  const report = readableOf(parseDigitrafficInternal(geojson, src, {}, false), src.id);
   try {
-    return reconcileRoadSnapshots([tolerant]).observations as RoadEvent[];
+    return reconcileRoadSnapshots([report]).observations as RoadEvent[];
   } catch (err) {
     // The tolerant entry point never fails a whole feed on a version conflict;
     // the reporting entry point is where such a snapshot is rejected.

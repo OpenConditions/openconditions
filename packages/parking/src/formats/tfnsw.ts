@@ -4,9 +4,10 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingReaderFeed } from "../feed-schema.js";
-import { instantIn, lonLat, occupancyDrafts, type SiteInput, siteDraft } from "../site.js";
+import { instantIn, lonLat, occupancyDrafts, type SiteInput, siteDraft, siteId } from "../site.js";
 import { bareArray, text } from "./values.js";
 
 /** One car park of `/v1/carpark/full-list`, in the per-facility shape of the API documentation §2.1.5. */
@@ -108,7 +109,7 @@ export function parseTfnsw(
       }
       const point = pointOf(f);
       if (!Array.isArray(point)) {
-        recordSkipped(feed.id, point);
+        recordUnread(feed.id, point, siteId(feed, stationId));
         continue;
       }
       if (seen.has(stationId)) continue;

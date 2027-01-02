@@ -6,6 +6,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { type DirectionRef, zonedWallClockToInstant } from "@openconditions/model";
 import type { FuelGrade } from "../grades.js";
@@ -16,6 +17,7 @@ import {
   type ProductInput,
   priceDraft,
   stationDraft,
+  stationFeatureId,
   stationPosition,
   utcInstant,
 } from "../station.js";
@@ -380,7 +382,7 @@ export function parseMinetur(
         coordinate(station["Latitud"]),
       );
       if ("skip" in position) {
-        recordSkipped(feed.id, position.skip);
+        recordUnread(feed.id, position.skip, stationFeatureId(feed, stationId));
         continue;
       }
       const omitted = unknownPricedColumns(station);

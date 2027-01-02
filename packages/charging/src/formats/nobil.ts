@@ -6,10 +6,11 @@ import {
   type ParseOutput,
   readAnswer,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ChargingMode,
   type ConnectorInput,
@@ -479,13 +480,14 @@ export function parseNobil(
     for (const station of stations) {
       const csmd = isRecord(station) && isRecord(station["csmd"]) ? station["csmd"] : undefined;
       const id = text(csmd?.["International_id"]) ?? text(csmd?.["id"]);
+      const site = id === undefined ? undefined : siteId(feed, id);
       if (csmd === undefined || id === undefined || seen.has(id)) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", site);
         continue;
       }
       const point = pointOf(csmd["Position"]);
       if (point === undefined) {
-        recordSkipped(feed.id, unplacedOf(csmd["Position"]));
+        recordUnread(feed.id, unplacedOf(csmd["Position"]), site);
         continue;
       }
       const attr = isRecord(station) && isRecord(station["attr"]) ? station["attr"] : {};

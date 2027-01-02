@@ -1,4 +1,5 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   jsonOf,
@@ -6,11 +7,12 @@ import {
   type ParseOutput,
   readAnswer,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -253,14 +255,14 @@ export function parseKeco(
     if (first === undefined) continue;
     const point = placeFromText(first["lat"], first["lng"]);
     if (point === undefined) {
-      recordSkipped(feed.id, unplacedReason(first["lat"], first["lng"]));
+      recordUnread(feed.id, unplacedReason(first["lat"], first["lng"]), siteId(feed, statId));
       continue;
     }
     const evses: EvseInput[] = [];
     for (const charger of chargers) {
       const chgerId = text(charger["chgerId"]);
       if (chgerId === undefined) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       const key = chargerKey(statId, chgerId);

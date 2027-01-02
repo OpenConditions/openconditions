@@ -1,4 +1,5 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   getPath,
@@ -8,7 +9,9 @@ import {
   type RecordDraft,
   readAnswer,
   readList,
+  readRecord,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingLayout, ParkingVehicleType } from "@openconditions/model-parking";
 import type { ParkingReaderFeed } from "../feed-schema.js";
@@ -18,9 +21,9 @@ import {
   instantIn,
   occupancyDrafts,
   type ReadingInput,
-  readRecord,
   type SiteInput,
   siteDraft,
+  siteId,
 } from "../site.js";
 import { text } from "./values.js";
 
@@ -211,7 +214,7 @@ function availabilityOf(
       const id =
         typeof carPark === "object" && carPark !== null ? text(carPark.carpark_number) : undefined;
       if (id === undefined) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       const seen = out.get(id);
@@ -223,7 +226,7 @@ function availabilityOf(
       const lots: Lots[] = [...(seen?.lots ?? [])];
       // A lot list that is no list is a malformed record.
       if (carPark.carpark_info !== undefined && !Array.isArray(carPark.carpark_info)) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       for (const info of carPark.carpark_info ?? []) {
@@ -409,7 +412,7 @@ export function parseHdb(
         () => {
           const point = pointOf(carPark);
           if (!Array.isArray(point)) {
-            recordSkipped(feed.id, point);
+            recordUnread(feed.id, point, siteId(feed, stationId));
             return;
           }
           const type = text(carPark.car_park_type);
@@ -432,11 +435,12 @@ export function parseHdb(
           out.observations.push(...readingsOf(feed, reading, live, ctx));
         },
         out,
+        siteId(feed, stationId),
       );
     }
   }
   for (const id of availability.keys()) {
-    if (!named.has(id)) recordSkipped(feed.id, "no_geometry");
+    if (!named.has(id)) countSkipped(feed.id, "no_geometry");
   }
   return out;
 }

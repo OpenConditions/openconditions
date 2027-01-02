@@ -1,13 +1,16 @@
 import {
+  countSkipped,
   DIGITRAFFIC_PROVINCES,
   emptyParseOutput,
   type FeedPayloads,
+  keepStored,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
   readAnswer,
   readList,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
@@ -166,7 +169,7 @@ function stationsOf(feed: WeatherReaderFeed, body: Buffer, listed: Set<string>):
     if (point === undefined) {
       const [lon, lat] = coordinates.map(numberOf);
       const absent = lon === undefined || lat === undefined || (lon === 0 && lat === 0);
-      recordSkipped(feed.id, absent ? "no_geometry" : "malformed");
+      recordUnread(feed.id, absent ? "no_geometry" : "malformed", stationFeatureId(feed, id));
       return [];
     }
     const name = textOf(props["name"]);
@@ -319,7 +322,7 @@ function samplesOf(
     for (const station of stations) {
       const id = isRecord(station) ? textOf(station["id"]) : undefined;
       if (!isRecord(station) || id === undefined) {
-        recordSkipped(feed.id, "malformed");
+        countSkipped(feed.id, "malformed");
         continue;
       }
       const updated = textOf(station["dataUpdatedTime"]);
@@ -332,7 +335,7 @@ function samplesOf(
           textOf(v["timeWindowEnd"]) ?? textOf(v["measuredTime"]) ?? updated,
         );
         if (measuredAt === undefined) {
-          recordSkipped(feed.id, "malformed");
+          countSkipped(feed.id, "malformed");
           return [];
         }
         const name = textOf(v["name"]);
@@ -575,12 +578,7 @@ export function parseDigitrafficWeather(
   const out = emptyParseOutput();
   const sites = payloads["sites"] ?? [];
   if (sites.length === 0) return out;
-  // A station is written for what its details or its values say it measures, so
-  // one whose answer cannot be read may be missing without being gone.
-  const unread = (body: Buffer) => {
-    setAside(feed.id, body);
-    out.featuresComplete = false;
-  };
+  const unread = (body: Buffer) => setAside(feed.id, body);
   const details = detailsOf(feed, payloads["details"] ?? [], unread);
   const samples = samplesOf(feed, payloads["status"] ?? [], unread);
   const index = new Map<string, StationSubject[]>();
@@ -596,10 +594,12 @@ export function parseDigitrafficWeather(
     recordSkipped(feed.id, "unknown_value", unknown);
     const detail = details.get(station.id);
     const sensors = sensorsOf(detail, samples.get(station.id) ?? []);
-    // A well-formed, placed station that nothing says what it measures: no
-    // skip reason fits, so it stays among the parse's rejected records.
+    // A well-formed, placed station that nothing says what it measures, as where its
+    // details cannot be read. It is listed, so what is stored of it stands. No skip
+    // reason fits, so it stays among the parse's rejected records.
     if (sensors.length === 0) {
       out.rejected = (out.rejected ?? 0) + 1;
+      keepStored(feed.id, stationFeatureId(feed, station.id));
       continue;
     }
     // Exact repeats were handled by the station index. Different native IDs
@@ -669,7 +669,7 @@ export function parseDigitrafficWeather(
   }
   const { readings, unplaced } = readingsOf(feed, ctx.fetchedAt, index, samples);
   out.observations.push(...readings);
-  recordSkipped(feed.id, "no_geometry", unplaced.filter((id) => !listed.has(id)).length);
+  countSkipped(feed.id, "no_geometry", unplaced.filter((id) => !listed.has(id)).length);
   out.statusIndex = index;
   return out;
 }

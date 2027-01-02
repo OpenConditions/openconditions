@@ -159,15 +159,22 @@ it.each([
   expect(event?.situation?.comments?.[0]?.text[0]?.text).toBe(IncidentTy);
 });
 
-it("rejects unidentified records and invalid publication flags without treating them as withdrawal", () => {
-  for (const props of [{ GlobalID: null, Id: null, FID: null }, { publishExt: null }]) {
-    expect(() => parseWaWebeoc(body(feature(props)), src)).toThrow();
-  }
+it("leaves out unidentified records and invalid publication flags without treating them as withdrawal", () => {
   const feed = roadFeed({ ...src, format: "wa-webeoc" });
+  const id = `oc:situation:${src.id}:${live.features[0].properties.GlobalID.toLowerCase()}`;
+  for (const [props, unread] of [
+    [
+      { GlobalID: null, Id: null, FID: null },
+      { ids: [], unnamed: 1 },
+    ],
+    [{ publishExt: null }, { ids: [id], unnamed: 0 }],
+  ] as const) {
+    const left = parseEvents(feed, [Buffer.from(body(feature(props)))]);
+    expect(left.situations).toEqual([]);
+    expect(left.unread).toMatchObject(unread);
+  }
   const out = parseEvents(feed, [Buffer.from(body(feature({}, null)))]);
-  expect(out.records?.unlocatableSituations).toEqual([
-    `oc:situation:${src.id}:${live.features[0].properties.GlobalID.toLowerCase()}`,
-  ]);
+  expect(out.unread?.ids).toEqual([id]);
   expect(out.situations).toEqual([]);
 });
 

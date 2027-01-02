@@ -10,6 +10,7 @@ import {
   type ParseOutput,
   type RecordSkipReason,
   recordSkipped,
+  recordUnread,
   cachedRegex as regex,
   scalarText,
   fieldText as text,
@@ -17,7 +18,7 @@ import {
 import { chargingCrosswalk } from "@openconditions/model-charging";
 import { colocateSites } from "../colocate.js";
 import type { ChargingLayoutFormat, ChargingMapping, ChargingReaderFeed } from "../feed-schema.js";
-import { reserveKey } from "../records.js";
+import { reserveKey, siteId } from "../records.js";
 import {
   type ConnectorInput,
   type EvseInput,
@@ -448,7 +449,12 @@ export function parseLayout(
       if (!matchesFilters(row.fields, mapping.filter)) continue;
       // A composite id may be built of the position, so the position is checked first.
       if (row.point === undefined) {
-        skip(row.unplaced ?? "no_geometry");
+        const named = stationIdOf(row.fields, mapping);
+        recordUnread(
+          feed.id,
+          row.unplaced ?? "no_geometry",
+          named === undefined ? undefined : siteId(feed, named),
+        );
         continue;
       }
       const stationId = stationIdOf(row.fields, mapping);

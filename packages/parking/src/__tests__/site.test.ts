@@ -1,4 +1,9 @@
-import { __resetSkips, drainSkipped, type RecordDraft } from "@openconditions/ingest-framework";
+import {
+  __resetSkips,
+  drainSkipped,
+  type RecordDraft,
+  readRecord,
+} from "@openconditions/ingest-framework";
 import { type LinkableFeature, proposeLink } from "@openconditions/model";
 import { PARKING_KINDS } from "@openconditions/model-parking";
 import { describe, expect, test } from "vitest";
@@ -11,7 +16,6 @@ import {
   occupiedDraft,
   type ParkingFeed,
   rateDraft,
-  readRecord,
   type SiteInput,
   siteDraft,
   statusDraft,

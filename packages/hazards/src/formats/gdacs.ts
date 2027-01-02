@@ -8,6 +8,7 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { capPolygon } from "@openconditions/model-hazards";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
@@ -376,7 +377,8 @@ export function parseGdacs(
   let inputCount = 0;
   let duplicates = 0;
   let terminal = 0;
-  const skip = (reason: RecordSkipReason) => recordSkipped(feed.id, reason);
+  const skip = (reason: RecordSkipReason, localId?: string) =>
+    recordUnread(feed.id, reason, localId === undefined ? undefined : situationId(feed, localId));
   for (const body of payloads["events"] ?? []) {
     for (const item of itemsOf(channelOf(body, "events"))) {
       inputCount++;
@@ -401,7 +403,7 @@ export function parseGdacs(
         continue;
       }
       if (!Object.hasOwn(TYPES, eventType)) {
-        skip("unknown_type");
+        skip("unknown_type", localId);
         continue;
       }
       const rings =
@@ -409,11 +411,11 @@ export function parseGdacs(
       const geometry: Geometry | null =
         rings.length > 0 ? { type: "MultiPolygon", coordinates: rings } : rssPoint(item);
       if (geometry === null) {
-        skip("no_geometry");
+        skip("no_geometry", localId);
         continue;
       }
       const draft = toDraft(item, eventType, localId, geometry, feed, ctx.fetchedAt);
-      if (draft === null) skip("malformed");
+      if (draft === null) skip("malformed", localId);
       else out.situations.push(draft);
     }
   }

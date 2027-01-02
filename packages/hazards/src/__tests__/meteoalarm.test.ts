@@ -609,7 +609,7 @@ describe("the meteoalarm format: payloads", () => {
     );
     expect(out.situations).toHaveLength(1);
     // The warnings of the country whose payload did not read have not ended.
-    expect(out.situationsComplete).toBe(false);
+    expect(out.unread).toMatchObject({ unnamed: 2 });
     expect(out.rejected).toBeUndefined();
     expect(drainSkipped(feed.id)).toEqual({ malformed: 2 });
   });

@@ -1,13 +1,15 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ChargingReaderFeed } from "../feed-schema.js";
-import { own } from "../records.js";
+import { own, siteId } from "../records.js";
 import { type EvseInput, type Lifecycle, parsePowerKw, siteDraft } from "../site.js";
 import { isRecord, placeFromText, positiveInteger, type Raw, text, unplacedReason } from "./raw.js";
 
@@ -201,14 +203,14 @@ export function parseEvroam(
       }
       const stationId = `${rounded(point[1])},${rounded(point[0])},${slug}`;
       if (seen.has(stationId)) {
-        recordSkipped(feed.id, "malformed");
+        recordUnread(feed.id, "malformed", siteId(feed, stationId));
         continue;
       }
       seen.add(stationId);
 
       const groups = groupsOf(
         text(props["connectorsList"]),
-        () => recordSkipped(feed.id, "malformed"),
+        () => countSkipped(feed.id, "malformed"),
         () => recordSkipped(feed.id, "unknown_value"),
       );
       for (const g of groups) {

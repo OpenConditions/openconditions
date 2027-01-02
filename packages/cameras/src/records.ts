@@ -3,6 +3,7 @@ import {
   clean,
   feedProvenance,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
 import type { ImageRedistribution } from "./vocabulary.js";
@@ -102,7 +103,7 @@ export function placedCamera(feedId: string, id: unknown, lon: unknown, lat: unk
   }
   const point = lonLat(lon, lat);
   if (point === undefined) {
-    recordSkipped(feedId, positionSkip(lon, lat));
+    recordUnread(feedId, positionSkip(lon, lat), cameraFeatureId({ id: feedId }, cameraId));
     return undefined;
   }
   return { cameraId, point };

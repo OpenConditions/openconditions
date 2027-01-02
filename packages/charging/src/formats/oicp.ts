@@ -1,4 +1,5 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -630,7 +631,7 @@ export function parseOicpStatus(
       const written = textOf(record, "EvseStatus");
       const status = own(OICP_EVSE_STATUSES, written);
       if (typeof status !== "string") {
-        recordSkipped(feed.id, written === undefined ? "malformed" : "unknown_value");
+        countSkipped(feed.id, written === undefined ? "malformed" : "unknown_value");
         continue;
       }
       for (const subject of subjects) reader.read(subject, status as EvseStatus, undefined);

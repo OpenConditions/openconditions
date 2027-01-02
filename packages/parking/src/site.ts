@@ -4,7 +4,6 @@ import {
   countryOf,
   freshness,
   type ParseContext,
-  type ParseOutput,
   pointLocation,
   siteProvenance as provenance,
   type RecordDraft,
@@ -280,39 +279,6 @@ export function zonedInstant(value: unknown): string | undefined {
 /** The key of an area component: `<vehicleType>:<userGroup>`. */
 export function areaKey(area: { vehicleType: string; userGroup: string }): string {
   return `${area.vehicleType}:${area.userGroup}`;
-}
-
-/**
- * Reads one source record with `read`. A field of another JSON type than the
- * format gives it (a number for a name, a string for a list) makes reading it
- * throw a TypeError; that record is then counted as malformed and whatever it
- * had added to `out` taken back, so it cannot fail the poll or leave half a
- * site. Any other error still fails the parse.
- */
-export function readRecord(
-  feedId: string,
-  read: () => void,
-  out?: Pick<ParseOutput, "features" | "observations" | "offers">,
-): void {
-  const lengths =
-    out === undefined
-      ? undefined
-      : {
-          features: out.features.length,
-          observations: out.observations.length,
-          offers: out.offers.length,
-        };
-  try {
-    read();
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    if (out && lengths) {
-      out.features.length = lengths.features;
-      out.observations.length = lengths.observations;
-      out.offers.length = lengths.offers;
-    }
-    recordSkipped(feedId, "malformed");
-  }
 }
 
 /** The id of a site's feature. */

@@ -129,8 +129,6 @@ export function smnOutput(
     accepted: out.situations.length,
     terminal,
     unlocatable: 0,
-    unlocatableSituations: [],
-    unlocatableRecords: [],
     situationRecords: Object.fromEntries(out.situations.map((s) => [String(s["id"]), 1])),
   };
   out.bulletin = {

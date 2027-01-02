@@ -120,8 +120,8 @@ const SNAPSHOT_FORMATS = new Set(["digitraffic", "cars"]);
 
 /**
  * A complete snapshot's accounting of a document of `count` records: every
- * one accepted, ended or unplaceable, or the snapshot refused whole because
- * a record has no identity or an unreadable version, as designed.
+ * one accepted, ended, unplaceable or unread, or the snapshot refused whole because
+ * two versions of one record contradict each other, as designed.
  */
 function snapshotAccounting(feedId: string, payload: Buffer, count: number): string[] {
   const feed = testFeed(feedId, { snapshot: { completeness: "complete" } });
@@ -131,7 +131,7 @@ function snapshotAccounting(feedId: string, payload: Buffer, count: number): str
       ? problems
       : [...problems, `${count} records, ${out.records?.inputCount} counted`];
   } catch (error) {
-    return /^snapshot (parse error|version conflict|record)/.test((error as Error).message)
+    return /^snapshot (version conflict|record)/.test((error as Error).message)
       ? []
       : [`complete snapshot threw ${(error as Error).stack}`];
   }

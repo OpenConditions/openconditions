@@ -6,7 +6,9 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   readList,
+  recordEnded,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import { accountSituations } from "../accounting.js";
@@ -91,6 +93,15 @@ function quakeOf(feature: unknown, feedId: string): Quake | RecordSkipReason {
     time,
     updated: updated ?? time,
   };
+}
+
+/** What a feature that is no event may be stored under: any of its ids, if it gives one. */
+function storedAs(feed: HazardsReaderFeed, feature: unknown): string[] | undefined {
+  const id = isRecord(feature) ? text(feature["id"]) : undefined;
+  if (!isRecord(feature) || id === undefined) return undefined;
+  const { properties } = feature;
+  const listed = isRecord(properties) ? (text(properties["ids"]) ?? "").split(",") : [];
+  return [id, ...listed.filter((other) => other !== "")].map((one) => situationId(feed, one));
 }
 
 /** Whether a seismologist reviewed the solution, by the feed's `status`; a deleted event leaves the feed. */
@@ -205,7 +216,7 @@ export function parseUsgs(
         inputCount++;
         const quake = quakeOf(feature, feed.id);
         if (typeof quake === "string") {
-          recordSkipped(feed.id, quake);
+          recordUnread(feed.id, quake, storedAs(feed, feature));
           continue;
         }
         const held = byId.get(quake.id);
@@ -222,8 +233,14 @@ export function parseUsgs(
   let terminal = 0;
   const events: Quake[] = [];
   for (const quake of byId.values()) {
-    if (text(quake.properties["type"]) === "earthquake") events.push(quake);
-    else terminal++;
+    const type = text(quake.properties["type"]);
+    if (type === "earthquake") events.push(quake);
+    else if (type === undefined) {
+      recordUnread(feed.id, "unknown_type", situationId(feed, quake.id));
+    } else {
+      terminal++;
+      recordEnded(feed.id, situationId(feed, quake.id));
+    }
   }
 
   // Features that share an id are one event: the newest of the group stands for it.

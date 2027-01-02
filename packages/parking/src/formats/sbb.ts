@@ -5,7 +5,9 @@ import {
   type ParseOutput,
   type RecordDraft,
   readList,
+  readRecord,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingUserGroup } from "@openconditions/model-parking";
 import type { ParkingReaderFeed } from "../feed-schema.js";
@@ -16,9 +18,9 @@ import {
   occupancyPctDraft,
   type RateRow,
   rateDraft,
-  readRecord,
   type SiteInput,
   siteDraft,
+  siteId,
 } from "../site.js";
 import { osmDays } from "./osm-days.js";
 import { finite, text } from "./values.js";
@@ -310,13 +312,14 @@ export function parseSbb(
         recordSkipped(feed.id, "malformed");
         continue;
       }
+      const stationId = text(feature.id);
+      const stored = stationId === undefined ? undefined : siteId(feed, stationId);
       const category = p.parkingFacilityCategory;
       if (category !== "CAR") {
-        if (text(category) === undefined) recordSkipped(feed.id, "malformed");
-        else if (category !== "BIKE") recordSkipped(feed.id, "unknown_type");
+        if (text(category) === undefined) recordUnread(feed.id, "malformed", stored);
+        else if (category !== "BIKE") recordUnread(feed.id, "unknown_type", stored);
         continue;
       }
-      const stationId = text(feature.id);
       if (stationId === undefined) {
         recordSkipped(feed.id, "malformed");
         continue;
@@ -326,7 +329,7 @@ export function parseSbb(
         () => {
           const point = pointOf(feature);
           if (!Array.isArray(point)) {
-            recordSkipped(feed.id, point);
+            recordUnread(feed.id, point, stored);
             return;
           }
           const site = siteDraft(feed, siteInput(feature, p, stationId, point), ctx.fetchedAt);
@@ -348,6 +351,7 @@ export function parseSbb(
           }
         },
         out,
+        stored,
       );
     }
   }

@@ -1,11 +1,13 @@
 import {
   accountFor,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   listedLicense,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
   type StatusIndex,
   type StatusOutput,
   UnlicensedSources,
@@ -285,6 +287,28 @@ export const locationUid = (country = "", party = "", location = "", uid = "") =
  */
 export const stationIdOf = (loc: Pick<OcpiLocation, "id" | "country_code" | "party_id">) =>
   `${partyPrefix(loc) ?? ""}${loc.id}`;
+
+/**
+ * What the site of a location the decoder refuses is stored under, when it still gives its
+ * id. Where one list holds the sites of several parties, it has to name its party as well.
+ */
+export function unreadSite(
+  feed: Pick<ChargingReaderFeed, "id">,
+  raw: unknown,
+  { ofParty = false }: { ofParty?: boolean } = {},
+): string | undefined {
+  if (!isRecord(raw)) return undefined;
+  const id = text(raw["id"]);
+  const country_code = text(raw["country_code"])?.toUpperCase();
+  const party_id = text(raw["party_id"])?.toUpperCase();
+  if (id === undefined) return undefined;
+  const loc = {
+    id,
+    ...(country_code === undefined ? {} : { country_code }),
+    ...(party_id === undefined ? {} : { party_id }),
+  };
+  return ofParty && partyPrefix(loc) === undefined ? undefined : siteId(feed, stationIdOf(loc));
+}
 
 function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
   if (times === undefined) return undefined;
@@ -690,7 +714,7 @@ export function mapOcpi(
   }
   out.rejected = input.rejected;
   if (input.sources !== undefined) unlicensed.stateIn(out);
-  recordSkipped(feed.id, "malformed", unreadable.size);
+  countSkipped(feed.id, "malformed", unreadable.size);
   recordSkipped(feed.id, "unknown_value", unknown);
   out.statusIndex = index;
   colocateSites(out);
@@ -780,12 +804,12 @@ export function parseOcpiStatus(
 
 /**
  * The records of the list bodies, read as they are consumed and each with
- * its bytes; one `normalise` refuses is skipped under the decoder's reason.
+ * its bytes; one `normalise` refuses is `refused` under the decoder's reason.
  */
 function* recordsOf<T>(
-  feedId: string,
   bodies: readonly Buffer[],
   normalise: (raw: unknown) => T,
+  refused: (reason: OcpiDecodeError["reason"], raw: unknown) => void,
 ): Generator<OcpiListEntry<T>, void> {
   for (const body of bodies) {
     for (const { value, bytes } of ocpiListEntries<unknown>(body)) {
@@ -794,7 +818,7 @@ function* recordsOf<T>(
         record = normalise(value);
       } catch (error) {
         if (!(error instanceof OcpiDecodeError)) throw error;
-        recordSkipped(feedId, error.reason);
+        refused(error.reason, value);
         continue;
       }
       yield { value: record, bytes };
@@ -808,7 +832,9 @@ export function* locationsOf(
   feedId: string,
   bodies: readonly Buffer[],
 ): Generator<OcpiLocation, void> {
-  for (const { value } of recordsOf(feedId, bodies, normaliseLocation)) yield value;
+  const refused = (reason: OcpiDecodeError["reason"], raw: unknown) =>
+    recordUnread(feedId, reason, unreadSite({ id: feedId }, raw));
+  for (const { value } of recordsOf(bodies, normaliseLocation, refused)) yield value;
 }
 
 /**
@@ -833,7 +859,8 @@ export function* tariffsOf(
   feedId: string,
   bodies: readonly Buffer[],
 ): Generator<TariffSource, void> {
-  for (const { value, bytes } of recordsOf(feedId, bodies, normaliseTariff)) {
+  const refused = (reason: OcpiDecodeError["reason"]) => countSkipped(feedId, reason);
+  for (const { value, bytes } of recordsOf(bodies, normaliseTariff, refused)) {
     yield tariffSource(value, rereadTariff(bytes));
   }
 }
@@ -868,7 +895,7 @@ function statusesOf(
       const key = isRecord(raw) ? keyOf(raw) : undefined;
       const status = isRecord(raw) ? text(raw["status"])?.toUpperCase() : undefined;
       if (!isRecord(raw) || key === undefined || status === undefined) {
-        recordSkipped(feedId, "malformed");
+        countSkipped(feedId, "malformed");
         continue;
       }
       const at = text(raw["status_last_updated"]) ?? text(raw["last_updated"]);

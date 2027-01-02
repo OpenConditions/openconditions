@@ -1,4 +1,5 @@
 import {
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -77,7 +78,7 @@ function viewsOf(feed: CamerasReaderFeed, value: unknown): View[] {
   const views = (Array.isArray(value) ? value : []).flatMap((view): View[] => {
     const key = isRecord(view) ? textOf(view["Id"]) : undefined;
     if (!isRecord(view) || key === undefined) {
-      recordSkipped(feed.id, "malformed");
+      countSkipped(feed.id, "malformed");
       return [];
     }
     const sortId = numberOf(view["SortId"]);

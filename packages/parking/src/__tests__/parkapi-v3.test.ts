@@ -148,7 +148,7 @@ describe("parkapi-v3", () => {
       expect(drainSkipped(id)).toEqual({ unlicensed: 1 });
       expect(out.unlicensed?.sources).toMatchObject([{ license: "not in the source list" }]);
       // What is stored of it stays until a later list may name it.
-      expect(out.publication?.stated?.unread).toEqual([`oc:feature:${id}:1`]);
+      expect(out.publication?.stated?.unlicensed).toEqual([`oc:feature:${id}:1`]);
     }
   });
 
@@ -168,7 +168,7 @@ describe("parkapi-v3", () => {
     for (const unread of [undefined, { id: "cc-by/4.0" }]) {
       const out = given(unread);
       expect(site(out, "19780")).toBeUndefined();
-      expect(out.publication?.stated?.unread).toContain(`oc:feature:${id}:19780`);
+      expect(out.publication?.stated?.unlicensed).toContain(`oc:feature:${id}:19780`);
       expect(out.unlicensed?.sources).toContainEqual({ source: "Stadt Karlsruhe: PKW-Parkplätze" });
     }
   });
@@ -211,7 +211,9 @@ describe("parkapi-v3", () => {
     // Once for each of the source's two sites, beside Toll Collect's.
     expect(drainSkipped(mobidataFeed().id)).toEqual({ unlicensed: 3 });
     // The licence is known to withhold them: what is stored of them ends now.
-    expect(out.publication?.stated?.unread).toEqual(["oc:feature:de-bw-mobidata-parking:50294"]);
+    expect(out.publication?.stated?.unlicensed).toEqual([
+      "oc:feature:de-bw-mobidata-parking:50294",
+    ]);
     // Words nobody knows beside the page of a licence that does.
     const paged = given("Offene Daten", "https://creativecommons.org/licenses/by/4.0/deed.de");
     expect(site(paged, "19780")?.["provenance"]).toMatchObject({
@@ -226,7 +228,7 @@ describe("parkapi-v3", () => {
       statesComplete: true,
       stated: {
         idPrefixes: ["oc:feature:de-bw-mobidata-parking:"],
-        unread: [50294, 19776, 19780].map((id) => `oc:feature:de-bw-mobidata-parking:${id}`),
+        unlicensed: [50294, 19776, 19780].map((id) => `oc:feature:de-bw-mobidata-parking:${id}`),
         graceSec: 14 * 86_400,
       },
     });
@@ -410,7 +412,7 @@ describe("parkapi-v3", () => {
       sites,
     });
     // What is stored of them may stay: the next list may name them again.
-    expect(out.publication?.stated?.unread).toEqual(sites);
+    expect(out.publication?.stated?.unlicensed).toEqual(sites);
     expect(listing(items).features).toHaveLength(3);
     expect(drainSkipped(feed.id)).toEqual({});
   });

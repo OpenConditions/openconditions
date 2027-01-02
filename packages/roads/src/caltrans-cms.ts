@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import {
   emptyParseOutput,
   type FeedPayloads,
+  keptUntil,
   type ParseContext,
   type ParseOutput,
   readList,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { observationId } from "@openconditions/model";
 import type { RoadReaderFeed } from "./feed-schema.js";
@@ -64,6 +66,7 @@ export function parseCaltransCms(
       ),
     ).toISOString(),
   };
+  keptUntil(feed.id, freshness.expiresAt);
   for (const row of signs) {
     const raw = obj(obj(row)["cms"]),
       loc = obj(raw["location"]),
@@ -71,7 +74,6 @@ export function parseCaltransCms(
     const name = text(loc["locationName"]),
       index = text(raw["index"]);
     if (!name) {
-      out.featuresComplete = false;
       recordSkipped(feed.id, "malformed");
       continue;
     }
@@ -95,9 +97,9 @@ export function parseCaltransCms(
       .digest("hex");
     if (seen.has(key)) throw new Error("ambiguous Caltrans CMS identity");
     seen.add(key);
+    const id = `oc:feature:${feed.id}:${key}`;
     if (!index) {
-      out.featuresComplete = false;
-      recordSkipped(feed.id, "malformed");
+      recordUnread(feed.id, "malformed", id);
       continue;
     }
     const lon = Number(text(loc["longitude"])),
@@ -112,11 +114,9 @@ export function parseCaltransCms(
       lat < 32 ||
       lat > 42.1
     ) {
-      out.featuresComplete = false;
-      recordSkipped(feed.id, "no_geometry");
+      recordUnread(feed.id, "no_geometry", id);
       continue;
     }
-    const id = `oc:feature:${feed.id}:${key}`;
     const location = {
       geometry: { type: "Point", coordinates: [lon, lat] },
       extent: "point",

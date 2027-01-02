@@ -53,12 +53,8 @@ export const snapshotAccountingSchema = z.strictObject({
   duplicates: count,
   accepted: count,
   terminal: count,
-  /** Records still published whose place could not be read this poll. */
+  /** Records still published whose place could not be read this poll ({@link unreadEntriesSchema} names them). */
   unlocatable: count,
-  /** The situations those records belong to: a poll that cannot place them must not end them. */
-  unlocatableSituations: z.array(z.string()),
-  /** The source's local ids of those records, which their effects' ids begin with. */
-  unlocatableRecords: z.array(z.string()),
   /** Per drafted situation id, how many accepted records it folds. */
   situationRecords: z.record(z.string(), count),
 });
@@ -88,6 +84,33 @@ export const unlicensedSourceSchema = z.strictObject({
 });
 
 export type UnlicensedSource = z.infer<typeof unlicensedSourceSchema>;
+
+/**
+ * The entries of its publisher's list that a decode could not read. They are listed all the
+ * same, so nothing that is stored of them has ended.
+ */
+export const unreadEntriesSchema = z.strictObject({
+  /** How many there are. */
+  entries: z.int().positive(),
+  /** The ids the records are stored under whose entries these are, as far as an entry says so. */
+  ids: z.array(z.string()),
+  /** How many of them do not say which record they are of: it may be any the answer lacks. */
+  unnamed: count,
+  /**
+   * The source's own ids of unread records that may be one part of a situation among
+   * others. The ids of the effects stored of such a part begin with it.
+   */
+  parts: z.array(z.string()),
+  /** The ids of records the answer itself says have ended: no unnamed entry is one of these. */
+  settled: z.array(z.string()),
+  /**
+   * Until when a record stands that is kept for one of these entries, where the format
+   * gives its records a time after each answer that lists them.
+   */
+  expiresAt: instantSchema.optional(),
+});
+
+export type UnreadEntries = z.infer<typeof unreadEntriesSchema>;
 
 /**
  * What a decode states besides its records. Each fact is evidence the host
@@ -134,7 +157,7 @@ export const outputFactsSchema = z.strictObject({
       sourcePublishedAt: instantSchema.optional(),
       /**
        * For a source with several publishers, a missing site outside these
-       * prefixes or listed in `unread` expires `graceSec` after the first poll
+       * prefixes, or one of `unlicensed`, expires `graceSec` after the first poll
        * that lacked it. Its offers share that deadline. A site the poll does
        * report still determines which offers belong to it, even if another
        * row made its publisher's list incomplete. Omit for a complete source.
@@ -142,7 +165,7 @@ export const outputFactsSchema = z.strictObject({
       stated: z
         .strictObject({
           idPrefixes: z.array(z.string()),
-          unread: z.array(z.string()),
+          unlicensed: z.array(z.string()),
           graceSec: z.number().nonnegative(),
         })
         .optional(),
@@ -204,6 +227,8 @@ export const outputFactsSchema = z.strictObject({
       sites: z.array(z.string()),
     })
     .optional(),
+  /** What it lists and nobody could read, absent where it read every entry. */
+  unread: unreadEntriesSchema.optional(),
   /** Source records the decode could not use (a station with no usable position). */
   rejected: count.optional(),
   /** Of `rejected`, the status records the index does not place, where the format tells them apart. */

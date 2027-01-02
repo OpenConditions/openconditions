@@ -1,12 +1,21 @@
 import {
   emptyParseOutput,
+  keptUntil,
   type ParseOutput,
+  recordEnded,
   type SlotReader,
 } from "@openconditions/ingest-framework/importer";
+import { sourceRecordId } from "@openconditions/model";
+import { localIdOf } from "./event-skips.js";
 import type { RoadReaderFeed } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
 import { situationDrafts } from "./situation/assemble.js";
-import { type RoadSnapshotReport, reconcileRoadSnapshots, type SnapshotEvent } from "./snapshot.js";
+import {
+  type RoadSnapshotReport,
+  readableOf,
+  reconcileRoadSnapshots,
+  type SnapshotEvent,
+} from "./snapshot.js";
 import { roadSnapshotAccounting } from "./snapshot-accounting.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -37,9 +46,8 @@ export interface EventFormat {
 /**
  * One poll of a roads event feed as situation drafts. Every payload of the
  * poll is one snapshot: the assembler folds records across all of them. A
- * complete-snapshot source also accounts for every input record; a record it
- * could not place names the situations it belongs to, which the poll must not
- * end. Throws when a complete snapshot cannot be accounted for. `fetchedAt`
+ * complete-snapshot source also accounts for every input record. Throws when
+ * two of them contradict each other. `fetchedAt`
  * is the instant the poll fetched the payloads, which drafts are dated by.
  */
 function readEvents(
@@ -59,7 +67,7 @@ function readEvents(
     out.situations = situationDrafts(events, { source, fetchedAt });
     return out;
   }
-  const reports = buffers.map((b) => report(b, source, { fetchedAt }));
+  const reports = buffers.map((b) => readableOf(report(b, source, { fetchedAt }), source.id));
   const reconciled = reconcileRoadSnapshots(reports);
   // Reconciliation orders by id; the assembler reads document order (a
   // group's first record leads it), so the selected events go back to it.
@@ -80,14 +88,18 @@ function readEvents(
   if (expires === "always" || (expires === "partial" && !complete)) {
     // Partial-source retention must not keep a vanished incident public forever.
     // This is an operator retrieval TTL, not an inferred publisher timestamp.
+    const until = (at: string) =>
+      new Date(Date.parse(at) + (feed.freshnessWindowSec ?? 900) * 1000).toISOString();
     for (const draft of out.situations) {
       const freshness = draft["freshness"] as { fetchedAt: string; expiresAt?: string };
-      freshness.expiresAt = new Date(
-        Date.parse(freshness.fetchedAt) + (feed.freshnessWindowSec ?? 900) * 1000,
-      ).toISOString();
+      freshness.expiresAt = until(freshness.fetchedAt);
     }
+    keptUntil(source.id, until(fetchedAt));
   }
-  out.records = roadSnapshotAccounting(reconciled, source.id, members);
+  // Cancelled records are no longer among those that nobody can read.
+  for (const id of reconciled.terminalIds)
+    recordEnded(source.id, sourceRecordId("situation", source.id, localIdOf(source.id, id)));
+  out.records = roadSnapshotAccounting(reconciled, members);
   return out;
 }
 

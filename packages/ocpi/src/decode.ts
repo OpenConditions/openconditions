@@ -520,6 +520,9 @@ export function normaliseLocation(raw: unknown): OcpiLocation {
   if (position === undefined) {
     throw new OcpiDecodeError(`location ${id} has no usable coordinates`, "no_geometry");
   }
+  // Read without them, it would have no charge point left.
+  if (raw.evses != null && !Array.isArray(raw.evses))
+    throw new OcpiDecodeError(`the evses of location ${id} are no list`);
   return drop({
     country_code: text(raw.country_code)?.toUpperCase(),
     party_id: text(raw.party_id)?.toUpperCase(),

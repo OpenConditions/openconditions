@@ -428,10 +428,11 @@ describe("the cap format: what a parse keeps", () => {
   test("a message that cannot be read leaves the others published and nothing ended", () => {
     const good = fixture("dwd-thunderstorm.xml");
     const read = (alerts: Buffer[]) => parse(dwdFeed(), { alerts }, DWD_FIT_AT);
-    expect(read([good]).situationsComplete).not.toBe(false);
+    expect(read([good]).unread).toBeUndefined();
     const out = read([good, good.subarray(0, good.length / 2)]);
     expect(out.situations).toEqual(read([good]).situations);
-    expect(out.situationsComplete).toBe(false);
+    // It may be any warning the others are not.
+    expect(out.unread).toMatchObject({ ids: [], unnamed: 1 });
   });
 
   test("when every payload fails, the answer is the publisher's error and the parse fails", () => {
@@ -470,8 +471,6 @@ describe("the cap format: what a parse keeps", () => {
     );
     expect(out.records).toMatchObject({
       unlocatable: 0,
-      unlocatableSituations: [],
-      unlocatableRecords: [],
     });
   });
 });

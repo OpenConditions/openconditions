@@ -5,7 +5,12 @@
  * the parser cannot vouch for is refused whole, and changes nothing.
  */
 import { flattenString } from "@openconditions/datex2";
-import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
+import {
+  countSkipped,
+  keepStored,
+  type RecordSkipReason,
+} from "@openconditions/ingest-framework/importer";
+import { sourceRecordId } from "@openconditions/model";
 import { prefixedAttribute, type XmlAttributes } from "../datex-document.js";
 import { PERIOD_SEC, type TravelTimeRoute, type TravelTimeRoutes } from "./routes.js";
 import { createXmlReader, decimal, requireVersion3, zonedTime } from "./xml.js";
@@ -135,6 +140,9 @@ export function createTravelTimeReadingsParser(
   ctx: TravelTimeContext,
 ): TravelTimeReadingsParser {
   const { routes, unread } = table;
+  // The table still lists a route it describes in a way nobody can read.
+  for (const [id, why] of unread)
+    if (why === "unusable") keepStored(sourceId, sourceRecordId("feature", sourceId, id));
   const fetchedAt = Date.parse(ctx.now);
   const readings = new Map<string, TravelTimeReading>();
   /** Routes the document states something about that the parser understood. */
@@ -198,34 +206,34 @@ export function createTravelTimeReadingsParser(
   const finish = (done: OpenReading) => {
     const [reference, ...others] = done.references;
     const id = others.length === 0 ? reference?.id : undefined;
-    if (id === undefined) return recordSkipped(sourceId, "malformed");
+    if (id === undefined) return countSkipped(sourceId, "malformed");
     const route = routes.get(id);
     if (route === undefined) {
-      if (unread.get(id) === "unusable") recordSkipped(sourceId, "malformed");
+      if (unread.get(id) === "unusable") countSkipped(sourceId, "malformed");
       // A route the table does not define yet. Those measured another way are not read at all.
       else if (!unread.has(id) && done.methods.includes(TRAVEL_TIME_METHOD)) {
         ctx.tableOutdated?.();
-        recordSkipped(sourceId, "no_geometry");
+        countSkipped(sourceId, "no_geometry");
       }
       return;
     }
     if (readings.has(id)) {
       // Two statements of one minute: neither can be told to be the right one.
-      recordSkipped(sourceId, "malformed");
+      countSkipped(sourceId, "malformed");
       understood.delete(id);
       readings.set(id, publishedPeriod());
       return;
     }
     if (reference?.version !== route.version) {
       ctx.tableOutdated?.();
-      recordSkipped(sourceId, "no_geometry");
+      countSkipped(sourceId, "no_geometry");
       understood.add(id);
       readings.set(id, publishedPeriod());
       return;
     }
     const reading = readingOf(done, route);
     if (typeof reading === "string") {
-      recordSkipped(sourceId, reading);
+      countSkipped(sourceId, reading);
       readings.set(id, publishedPeriod());
       return;
     }

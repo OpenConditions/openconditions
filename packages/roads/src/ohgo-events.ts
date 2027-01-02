@@ -1,8 +1,8 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { readAnswer } from "@openconditions/ingest-framework/importer";
+import { readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { OHGO_SITUATIONS, ohgoClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { recordEventSkips } from "./event-skips.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
 import { str } from "./reader-fields.js";
@@ -90,13 +90,11 @@ function coordinate(value: unknown): number | undefined {
 export function parseOhgoEvents(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const now = new Date().toISOString();
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
 
   for (const raw of records(input)) {
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
     const r = raw as Record_;
@@ -104,16 +102,16 @@ export function parseOhgoEvents(input: string | Buffer, src: SourceDescriptor): 
     const lon = coordinate(field(r, "longitude"));
     const lat = coordinate(field(r, "latitude"));
     if (lon === undefined || lat === undefined) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry", id);
       continue;
     }
     if (!id || !Number.isFinite(lon) || !Number.isFinite(lat)) {
-      malformed++;
+      skipEvent(src.id, "malformed", id);
       continue;
     }
     // Numbers that are no position on the earth place nothing.
     if (Math.abs(lon) > 180 || Math.abs(lat) > 90) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry", id);
       continue;
     }
 
@@ -173,7 +171,7 @@ export function parseOhgoEvents(input: string | Buffer, src: SourceDescriptor): 
     });
   }
 
-  recordEventSkips("ohgo-events", src.id, skippedNoGeometry, malformed, unknownValues);
+  recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);
 }

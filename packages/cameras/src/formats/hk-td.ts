@@ -6,11 +6,12 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { LocalizedText } from "@openconditions/model";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
-import { clean, lonLat, positionSkip } from "../records.js";
+import { cameraFeatureId, clean, lonLat, positionSkip } from "../records.js";
 
 interface Image {
   /** Absent for an entry that names no camera. */
@@ -88,7 +89,11 @@ export function parseHkTdCameras(
         continue;
       }
       if (point === undefined) {
-        recordSkipped(feed.id, positionSkip(image.longitude, image.latitude));
+        recordUnread(
+          feed.id,
+          positionSkip(image.longitude, image.latitude),
+          cameraFeatureId(feed, key),
+        );
         continue;
       }
       const english = nameOf(image);

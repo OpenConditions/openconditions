@@ -1,7 +1,7 @@
-import { readList } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { LTA_SITUATIONS, ltaClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { recordEventSkips } from "./event-skips.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
 import { coarseType } from "./situation/classes.js";
@@ -52,24 +52,23 @@ function deriveId(ev: LtaIncident): string {
 export function parseLtaIncidents(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const incidents = readList(input, "the incident list", "value");
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownTypes = 0;
 
   for (const raw of incidents) {
     if (raw === null || typeof raw !== "object") {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
     const ev = raw as LtaIncident;
     const lat = ev.Latitude;
     const lng = ev.Longitude;
+    // Its id is made of its place as well, so one without says not which it is.
     if (lat == null || lng == null) {
-      skippedNoGeometry++;
+      skipEvent(src.id, "no_geometry");
       continue;
     }
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-      malformed++;
+      skipEvent(src.id, "malformed");
       continue;
     }
     const rawType = (typeof ev.Type === "string" ? ev.Type : "").trim();
@@ -107,7 +106,7 @@ export function parseLtaIncidents(input: string | Buffer, src: SourceDescriptor)
     });
   }
 
-  recordEventSkips("lta", src.id, skippedNoGeometry, malformed, unknownTypes);
+  recordSkipped(src.id, "unknown_value", unknownTypes);
 
   return dedupeRoadEvents(out);
 }

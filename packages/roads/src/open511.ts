@@ -3,6 +3,7 @@ import { coreLog, normaliseSeverity, scheduleTimezoneForGeometry } from "@openco
 import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
+import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadRef } from "./model.js";
 import { buildLocalSchedule, isoDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
@@ -286,21 +287,20 @@ export function parseOpen511(json: string | Buffer, src: SourceDescriptor): Road
   const events = readList(json, "the Open511 answer", "events") as Open511Event[];
 
   const out: RoadEvent[] = [];
-  let skippedNoGeometry = 0;
-  let malformed = 0;
   let unknownValues = 0;
 
   for (const ev of events) {
     try {
+      const named = typeof ev.id === "string" && ev.id.trim() !== "";
       const geometry = usableGeometry(ev.geography);
       if (geometry === undefined) {
-        skippedNoGeometry++;
+        skipEvent(src.id, "no_geometry", named ? localId(ev.id as string) : undefined);
         continue;
       }
       // The id is what every later poll names the event by; one made up per
       // poll would publish the same event anew each time.
       if (typeof ev.id !== "string" || ev.id.trim() === "") {
-        malformed++;
+        skipEvent(src.id, "malformed");
         continue;
       }
 
@@ -378,17 +378,16 @@ export function parseOpen511(json: string | Buffer, src: SourceDescriptor): Road
       unknownValues += unknownValuesOf(ev);
       out.push(event);
     } catch (err) {
-      malformed++;
-      coreLog.warn("[open511] skipped malformed event:", ev?.["id"], err);
+      const id: unknown = ev?.["id"];
+      skipEvent(
+        src.id,
+        "malformed",
+        typeof id === "string" && id.trim() !== "" ? localId(id) : undefined,
+      );
+      coreLog.warn("[open511] skipped malformed event:", id, err);
     }
   }
 
-  if (skippedNoGeometry > 0) {
-    coreLog.debug(`[open511] skipped ${skippedNoGeometry} event(s) with no usable geometry`);
-    // Also counted per source so the loss shows up in GET /feeds/status.
-    recordSkipped(src.id, "no_geometry", skippedNoGeometry);
-  }
-  recordSkipped(src.id, "malformed", malformed);
   recordSkipped(src.id, "unknown_value", unknownValues);
 
   return dedupeRoadEvents(out);

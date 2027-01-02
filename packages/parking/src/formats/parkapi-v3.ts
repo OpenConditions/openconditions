@@ -7,6 +7,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
+  recordUnread,
   UnlicensedSources,
 } from "@openconditions/ingest-framework/importer";
 import type { ExternalId, Quantity } from "@openconditions/model";
@@ -596,25 +597,33 @@ interface PlacedSpot extends Placement {
   spot: ParkApiSpot;
 }
 
-/** Sites and spots share the car purpose, identity and geometry checks, in that order. */
-function placement(feed: ParkingReaderFeed, record: ParkApiSite): Placement | undefined {
+/**
+ * Sites and spots share the car purpose, identity and geometry checks, in that order. One
+ * that fails them is unread under the id `storedAs` makes of its own.
+ */
+function placement(
+  feed: ParkingReaderFeed,
+  record: ParkApiSite,
+  storedAs: (id: string) => string = (id) => id,
+): Placement | undefined {
   if (typeof record !== "object" || record === null || Array.isArray(record)) {
     recordSkipped(feed.id, "malformed");
     return undefined;
   }
+  const id = idOf(record.id);
+  const stored = id === undefined ? undefined : siteId(feed, storedAs(id));
   const purpose = record.purpose ?? "CAR";
   if (purpose !== "CAR") {
-    if (!PURPOSES.has(purpose)) recordSkipped(feed.id, "unknown_type");
+    if (!PURPOSES.has(purpose)) recordUnread(feed.id, "unknown_type", stored);
     return undefined;
   }
-  const id = idOf(record.id);
   if (id === undefined) {
     recordSkipped(feed.id, "malformed");
     return undefined;
   }
   const point = pointOf(record);
   if (point === undefined) {
-    recordSkipped(feed.id, "no_geometry");
+    recordUnread(feed.id, "no_geometry", stored);
     return undefined;
   }
   return { id, point };
@@ -623,7 +632,7 @@ function placement(feed: ParkingReaderFeed, record: ParkApiSite): Placement | un
 function spotsOf(feed: ParkingReaderFeed, payloads: FeedPayloads): PlacedSpot[] {
   return (payloads["spots"] ?? []).flatMap((body) =>
     items<ParkApiSpot>(body).flatMap((spot) => {
-      const placed = placement(feed, spot);
+      const placed = placement(feed, spot, spotSiteId);
       return placed === undefined ? [] : [{ spot, ...placed }];
     }),
   );
