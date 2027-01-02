@@ -61,19 +61,31 @@ const reasonOf = ({ limit }: OverLimit): HoldReason =>
 
 const DAY_SEC = 86_400;
 
-/** How old the sums of a day may be that a poll is judged by. */
-const DAY_USE_MS = 30_000;
-const dayUses = new WeakMap<StorageGuard, { at: number; use: Promise<DayUse> }>();
-
-/** The last 24 hours as this process last added them up: every poll asks, and the sums hardly move. */
-function dayUseOf(guard: StorageGuard, sql: postgres.Sql): Promise<DayUse> {
-  const known = dayUses.get(guard);
-  if (known && performance.now() - known.at < DAY_USE_MS) return known.use;
-  const use = readDayUse(sql);
-  dayUses.set(guard, { at: performance.now(), use });
-  use.catch(() => dayUses.delete(guard));
-  return use;
+/** Keeps what `read` last came to for `ms`, for each process's guard and as long as it is `of` the same. */
+function remembered<T>(ms: number) {
+  const last = new WeakMap<StorageGuard, { at: number; of: string; value: Promise<T> }>();
+  return (guard: StorageGuard, of: string, read: () => Promise<T>): Promise<T> => {
+    const known = last.get(guard);
+    if (known?.of === of && performance.now() - known.at < ms) return known.value;
+    const value = read();
+    const entry = { at: performance.now(), of, value };
+    last.set(guard, entry);
+    value.catch(() => last.get(guard) === entry && last.delete(guard));
+    return value;
+  };
 }
+
+/** The last 24 hours: every poll asks, and the sums hardly move. */
+const dayUses = remembered<DayUse>(30_000);
+const dayUseOf = (guard: StorageGuard, sql: postgres.Sql) =>
+  dayUses(guard, "", () => readDayUse(sql));
+
+/**
+ * The series of the feeds beside one that stands still at a limit. Each of its ticks asks,
+ * counting them reads the whole table of the latest readings, and a network hardly grows
+ * meanwhile. Another set of feeds or another limit shows at once.
+ */
+const seriesBeside = remembered<Awaited<ReturnType<typeof measuredSeries>>>(5 * 60_000);
 
 async function currentLimits(sql: postgres.Sql | Tx) {
   const [row] = await sql<{ capacity: Capacity }[]>`SELECT capacity FROM conditions.instance_state`;
@@ -128,8 +140,15 @@ async function overLimit(
   limits: Capacity,
   sample: TrialSample,
   role: string,
-  /** What it holds itself while it is measured, which goes back when it ends. */
-  ownClaim = 0,
+  {
+    ownClaim = 0,
+    seriesOf = (ids) => measuredSeries(tx, ids),
+  }: {
+    /** What it holds itself while it is measured, which goes back when it ends. */
+    ownClaim?: number;
+    /** What is stored of the other feeds. */
+    seriesOf?: (ids: string[]) => ReturnType<typeof measuredSeries>;
+  } = {},
 ): Promise<OverLimit | undefined> {
   const others = await tx<{ id: string; cadence: number | null; schedule: string | null }[]>`
     SELECT p.source_id AS id, s.cadence_sec AS cadence, p.schedule
@@ -185,10 +204,7 @@ async function overLimit(
   const { databaseBytes } = limits;
   if (databaseBytes === undefined) return undefined;
   const load = await databaseLoad(tx);
-  const stored = await measuredSeries(
-    tx,
-    others.map(({ id }) => id),
-  );
+  const stored = await seriesOf(others.map(({ id }) => id));
   const cadences = new Map(others.map(({ id, cadence }) => [id, cadence]));
   const full = (series: readonly SeriesCount[], cadenceSec: number) => {
     const rows = historyRows(series, cadenceSec, historyKept());
@@ -277,7 +293,11 @@ export async function pollSpace(
   const work = large ? "bulk" : workOf(feed);
   const capacity = await currentLimits(sql);
   if (sample && row?.overLimit) {
-    const over = await sql.begin((tx) => overLimit(tx, feed, capacity, sample, permit.role));
+    const over = await sql.begin((tx) =>
+      overLimit(tx, feed, capacity, sample, permit.role, {
+        seriesOf: (ids) => seriesBeside(guard, ids.sort().join(" "), () => measuredSeries(tx, ids)),
+      }),
+    );
     if (over) throw waits(reasonOf(over), trialOver(over));
     await clearOverLimit(sql, feed.id);
   }
@@ -452,7 +472,9 @@ export async function pollSpace(
         // Serialize trials, so that two at once cannot both take the last of a limit.
         await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'),hashtext('qualification'))`;
         const declared = await currentLimits(tx);
-        const over = await overLimit(tx, feed, declared, reached, permit.role, peak.total);
+        const over = await overLimit(tx, feed, declared, reached, permit.role, {
+          ownClaim: peak.total,
+        });
         if (over) {
           stopped = { sample: reached, over };
           throw held(reasonOf(over), trialOver(over));

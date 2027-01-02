@@ -6,6 +6,7 @@ import {
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateCapacity, overCapacity } from "../capacity/estimate.js";
 import { largestPoll, readMeasured } from "../capacity/measured.js";
@@ -426,6 +427,45 @@ describe("a history that builds up", () => {
     await build(0, 1);
     expect((await trial(7, 17)).state).toBe("qualified");
     expect((await trial(8, 12)).state).not.toBe("qualified");
+  }, 60_000);
+
+  it("reads the series of the other feeds once for the ticks of one that stands still", async () => {
+    const other = { ...flowFeed(history), id: "nl-other-flow" };
+    const feeds = [flowFeed(), other];
+    await syncSources(db.sql, catalogueSources({ ...testPlan([]).catalog, feeds }));
+    await approveFeed(db.sql, other);
+    let scans = 0;
+    const sql = postgres(db.url, {
+      max: 5,
+      onnotice: () => {},
+      debug: (_connection, query) => {
+        if (query.includes("count(retention_days)")) scans++;
+      },
+    });
+    try {
+      const poll = flowPoller(sql, ["speeds"], undefined, {
+        storage: await testStorage(sql),
+        limits: SMALL_POLL,
+      });
+      expect((await poll(at(0), stations(10), history)).outcome).toBe("changed");
+      await sql`UPDATE conditions.observation_latest SET source_id = ${other.id}`;
+      await sql`DELETE FROM conditions.storage_qualification`;
+      const empty = await size();
+      await limit(empty + 12 * STATION);
+      expect((await poll(at(1), stations(5, 100), history)).outcome).toBe("held");
+      expect((await facts())?.qualification?.state).toBe("over_limit");
+      scans = 0;
+      for (const n of [2, 3, 4]) {
+        expect((await poll(at(n), stations(5, 100), history)).outcome).toBe("held");
+      }
+      expect(scans).toBe(1);
+      // What the operator changes shows at the next tick all the same.
+      await sql`UPDATE conditions.source_approval SET blocked = 'paused' WHERE source_id = ${other.id}`;
+      expect((await poll(at(5), stations(5, 100), history)).error).toBeUndefined();
+      expect(scans).toBe(2);
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
   }, 60_000);
 
   it("prices a summary without the room that deleted ones left in the table", async () => {
