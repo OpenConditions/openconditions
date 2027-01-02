@@ -128,6 +128,51 @@ describe("parkapi-v3", () => {
     expect(JSON.stringify(both().observations)).not.toContain("50294");
   });
 
+  test("ParkAPI v3: a site that names no source of the list is left out, as one not in it", () => {
+    const { id } = mobidataFeed();
+    const unlisted: Record<string, unknown>[] = [
+      { source_id: undefined, source_uid: undefined },
+      { source_id: null },
+      { source_id: "12" },
+      { source_id: 4_711 },
+      { source_id: undefined, source_uid: "gone" },
+    ];
+    for (const named of unlisted) {
+      drainSkipped(id);
+      const out = parse(
+        sitesWith((items) => [{ ...items[3], id: 1, ...named }, items[3]!]),
+        fixture("parkapi-v3-sources.json"),
+      );
+      expect(site(out, "1"), JSON.stringify(named)).toBeUndefined();
+      expect(out.features, JSON.stringify(named)).toHaveLength(1);
+      expect(drainSkipped(id)).toEqual({ unlicensed: 1 });
+      expect(out.unlicensed?.sources).toMatchObject([{ license: "not in the source list" }]);
+      // What is stored of it stays until a later list may name it.
+      expect(out.publication?.stated?.unread).toEqual([`oc:feature:${id}:1`]);
+    }
+  });
+
+  test("ParkAPI v3: a source listed without the field for its licence has one nobody knows", () => {
+    const { id } = mobidataFeed();
+    const doc = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8"));
+    const karlsruhe = doc.items.find((s: { uid: string }) => s.uid === "karlsruhe");
+    const given = (attribution_license: unknown) => {
+      Object.assign(karlsruhe, { attribution_license, attribution_url: null });
+      drainSkipped(id);
+      const out = parse(fixture("parkapi-v3-sites.json"), Buffer.from(JSON.stringify(doc)));
+      drainSkipped(id);
+      return out;
+    };
+    // Naming none is an answer: the bundle's licence holds.
+    for (const none of [null, ""]) expect(site(given(none), "19780")).toBeDefined();
+    for (const unread of [undefined, { id: "cc-by/4.0" }]) {
+      const out = given(unread);
+      expect(site(out, "19780")).toBeUndefined();
+      expect(out.publication?.stated?.unread).toContain(`oc:feature:${id}:19780`);
+      expect(out.unlicensed?.sources).toContainEqual({ source: "Stadt Karlsruhe: PKW-Parkplätze" });
+    }
+  });
+
   test.each(["CC BY 4.0", "ODbL-1.0"])(
     "captures %s upstream on every live reading and enforces public admission",
     (license) => {

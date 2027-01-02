@@ -158,6 +158,18 @@ export function licenseStanding(written: string | undefined, page?: string): Lic
   return other === undefined || other.id === license.id ? license : "unknown";
 }
 
+/**
+ * {@link licenseStanding} of a source as an aggregator lists it, with the
+ * value its licence field holds. `null` or an empty text names no licence. A
+ * source listed without the field, or with anything else in it, does not say
+ * whether it has one, so nobody knows what it allows.
+ */
+export function listedLicense(stated: unknown, page?: string): LicenseStanding {
+  const named = typeof stated === "string";
+  const standing = licenseStanding(named ? stated : undefined, page);
+  return named || stated === null || standing === "restricted" ? standing : "unknown";
+}
+
 /** The licence an aggregator states, where its data may be passed on and used commercially under it. */
 export function reusableLicense(written: string | undefined): LicenseInfo | undefined {
   const standing = licenseStanding(written);
@@ -206,12 +218,13 @@ export class UnlicensedSources {
   }
 
   /**
-   * Leaves out a record of a source the aggregator's list does not name, as
-   * {@link leaveOut} does under a licence nobody knows: the source may have
-   * terms of its own, and the next list may state them.
+   * Leaves out a record of a source the aggregator's list does not name, or of
+   * one the record does not name itself, as {@link leaveOut} does under a
+   * licence nobody knows: the source may have terms of its own, and the next
+   * list may state them.
    */
-  leaveOutUnlisted(source: string, featureId?: string): void {
-    this.leaveOut("unknown", source, "not in the source list", featureId);
+  leaveOutUnlisted(source: string | undefined, featureId?: string): void {
+    this.leaveOut("unknown", source ?? "no source named", "not in the source list", featureId);
   }
 
   /** States them in the output of a decode that holds every site its feed has. */

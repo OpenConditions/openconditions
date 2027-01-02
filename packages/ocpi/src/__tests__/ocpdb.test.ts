@@ -152,7 +152,8 @@ describe("OCPDB sources", () => {
       ...ccBy,
       contributor: "EnBW AG",
     });
-    expect(sources.get("opendata_swiss")?.license).toBeUndefined();
+    // Naming no licence is not the same as not saying whether there is one.
+    expect(sources.get("opendata_swiss")).toMatchObject({ license: null });
     // One without a name is listed all the same.
     const unnamed = Buffer.from(JSON.stringify({ items: [{ uid: "new" }, { name: "No uid" }] }));
     expect([...ocpdbSources(unnamed)]).toEqual([["new", { name: "new" }]]);

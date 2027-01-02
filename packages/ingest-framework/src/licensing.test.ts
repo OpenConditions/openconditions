@@ -2,7 +2,7 @@ import { Licensing } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { DCAT_AP_DE_LICENSES } from "./catalog/dcat-ap-de.js";
 import { LICENSES } from "./catalog/licenses.js";
-import { captureLicensing, licenseStanding, reusableLicense } from "./licensing.js";
+import { captureLicensing, licenseStanding, listedLicense, reusableLicense } from "./licensing.js";
 import { reviewedAttributionPolicy } from "./reviewed-attribution-policies.js";
 
 describe("captured licence bindings", () => {
@@ -166,6 +166,18 @@ it.each([
   "LicenseRef-opendata-swiss-terms-by-ask",
 ])("clears nothing under %j", (written) => {
   expect(reusableLicense(written)).toBeUndefined();
+});
+
+it("tells a source that names no licence from one listed without saying so", () => {
+  const PAGE = "https://creativecommons.org/licenses/by";
+  expect(["", " ", null].map((stated) => listedLicense(stated))).toEqual(["none", "none", "none"]);
+  expect([undefined, 4, {}].map((stated) => listedLicense(stated, `${PAGE}/4.0/`))).toEqual([
+    "unknown",
+    "unknown",
+    "unknown",
+  ]);
+  expect(listedLicense(undefined, `${PAGE}-nc/4.0/`)).toBe("restricted");
+  expect(listedLicense(null, `${PAGE}/4.0/`)).toMatchObject({ id: "CC-BY-4.0" });
 });
 
 describe("the licences of DCAT-AP.de", () => {

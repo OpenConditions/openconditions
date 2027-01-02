@@ -2,7 +2,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
-  licenseStanding,
+  listedLicense,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -257,7 +257,7 @@ function upstreamOf(
   recordId?: string,
 ): Upstream {
   const source = sources?.get(uid);
-  const license = licenseStanding(source?.license, source?.licenseUrl);
+  const license = listedLicense(source?.license, source?.licenseUrl);
   return [
     {
       publisher: source?.contributor ?? source?.name ?? uid,
@@ -443,17 +443,17 @@ export function mapOcpi(
   const unlicensed = new UnlicensedSources(feed.id);
   /**
    * Leaves out a record of an OCPDB source whose licence keeps it from others,
-   * or that the list of sources does not name. A source that is listed without
-   * a licence is under the bundle's.
+   * or that the list of sources does not name, and one that names no source. A
+   * source that is listed as having no licence is under the bundle's.
    */
   const leftOut = (uid: string | undefined, featureId?: string): boolean => {
-    if (uid === undefined || input.sources === undefined) return false;
-    const source = input.sources.get(uid);
+    if (input.sources === undefined) return false;
+    const source = uid === undefined ? undefined : input.sources.get(uid);
     if (source === undefined) {
       unlicensed.leaveOutUnlisted(uid, featureId);
       return true;
     }
-    const standing = licenseStanding(source.license, source.licenseUrl);
+    const standing = listedLicense(source.license, source.licenseUrl);
     if (standing === "none" || typeof standing === "object") return false;
     unlicensed.leaveOut(standing, source.name, source.license ?? source.licenseUrl, featureId);
     return true;

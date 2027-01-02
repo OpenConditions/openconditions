@@ -222,6 +222,46 @@ describe("ocpi", () => {
     expect(drainSkipped(feed.id)).not.toHaveProperty("unlicensed");
   });
 
+  test("OCPDB: a location or tariff that names no source, or one listed without a licence field, is left out", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const edited = (role: string, name: string, edit: (item: Record<string, unknown>) => void) => {
+      const document = JSON.parse(ocpiFixture(name).toString("utf8"));
+      for (const item of document.items) edit(item);
+      return { ...ocpdbPayloads(), [role]: [Buffer.from(JSON.stringify(document))] };
+    };
+    const read = (payloads: ReturnType<typeof ocpdbPayloads>) => {
+      drainSkipped(feed.id);
+      const out = parse(feed, payloads);
+      return { out, unlicensed: drainSkipped(feed.id)?.unlicensed };
+    };
+    const whole = read(ocpdbPayloads());
+    expect(whole.unlicensed).toBeUndefined();
+
+    const nameless = read(edited("main", "ocpdb-locations.json", (loc) => delete loc["source"]));
+    expect(nameless.out.features).toEqual([]);
+    expect(nameless.out.observations).toEqual([]);
+    expect(nameless.unlicensed).toBe(whole.out.features.length);
+    expect(nameless.out.unlicensed?.sources).toMatchObject([{ license: "not in the source list" }]);
+    expect(nameless.out.publication?.stated?.unread).toHaveLength(whole.out.features.length);
+
+    expect(whole.out.offers.length).toBeGreaterThan(0);
+    const unpriced = read(edited("tariffs", "ocpdb-tariffs.json", (t) => delete t["source"]));
+    expect(unpriced.out.features).toHaveLength(whole.out.features.length);
+    expect(unpriced.out.offers).toEqual([]);
+
+    const unstated = read(
+      edited("sources", "ocpdb-sources.json", (source) => {
+        if (source["uid"] === "datex2_enbw") delete source["attribution_license"];
+      }),
+    );
+    expect(unstated.out.features).toHaveLength(1);
+    // Its page alone may be any address the source is to be credited with.
+    expect(unstated.out.unlicensed?.sources).toEqual([
+      { source: "EnBW Datex II", license: "http://dcat-ap.de/def/licenses/cc-by/4.0" },
+    ]);
+    expect(unstated.out.publication?.stated?.unread).toHaveLength(2);
+  });
+
   test("OCPDB: a source under a licence that does not let its records pass on gives none", () => {
     const feed = catalogFeed("de-bw-mobidata-charging");
     const given = (attribution_license: string) => {

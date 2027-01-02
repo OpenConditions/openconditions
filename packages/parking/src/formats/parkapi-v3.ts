@@ -2,7 +2,7 @@ import {
   captureLicensing,
   emptyParseOutput,
   type FeedPayloads,
-  licenseStanding,
+  listedLicense,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
@@ -119,6 +119,7 @@ interface ParkApiSource {
   id?: number;
   uid?: string;
   name?: string;
+  /** `null` or empty where the source names none; the list always has the field. */
   attribution_license?: string | null;
   attribution_contributor?: string | null;
   attribution_url?: string | null;
@@ -151,8 +152,8 @@ const PURPOSES: ReadonlySet<string> = new Set(PARKAPI_V3.purposes);
 const PARK_AND_RIDE_TYPES: ReadonlySet<string> = new Set(PARKAPI_V3.parkAndRideTypes);
 
 /** What the licence a source names makes of its records. One that names none is under the bundle's. */
-const licenceOf = (source: ParkApiSource | undefined) =>
-  licenseStanding(text(source?.attribution_license), webUrl(source?.attribution_url));
+const licenceOf = (source: ParkApiSource) =>
+  listedLicense(source.attribution_license, webUrl(source.attribution_url));
 
 function coordinate(value: unknown): number | undefined {
   const n = typeof value === "string" ? Number.parseFloat(value) : value;
@@ -378,11 +379,12 @@ function upstreamOf(
   site: ParkApiSite,
   source: ParkApiSource | undefined,
 ): SiteInput["upstream"] {
-  const publisher = text(source?.attribution_contributor) ?? text(source?.name);
+  if (source === undefined) return undefined;
+  const publisher = text(source.attribution_contributor) ?? text(source.name);
   if (publisher === undefined) return undefined;
   const standing = licenceOf(source);
   const license = typeof standing === "object" ? standing.id : undefined;
-  const licenseUrl = webUrl(source?.attribution_url);
+  const licenseUrl = webUrl(source.attribution_url);
   const recordId = text(site.original_uid);
   const licensing =
     licenseUrl === undefined ? undefined : licensingOf(feed, publisher, license, licenseUrl);
@@ -689,9 +691,11 @@ function spotAsSite({ spot }: PlacedSpot): ParkApiSite {
  * `sources` payload the upstream publishers they came from; a poll without
  * the sources is refused. Car sites and sites without a purpose are kept.
  * A site whose source names a licence that is not known to let it be passed on
- * and used commercially, or is not in the list, is left out as unlicensed; one
- * whose source names none is under the bundle's. Each site credits its upstream source, which also qualifies its provider
- * id, so sites of two upstream sources may still link. A site restricted to
+ * and used commercially is left out as unlicensed, as is one whose source
+ * cannot be found in the list, or is listed without saying whether it has a
+ * licence; one whose source names none is under the bundle's. Each site
+ * credits its upstream source, which also qualifies its provider id, so sites
+ * of two upstream sources may still link. A site restricted to
  * lorries as a whole is a lorry park, and one restricted to customers as a
  * whole a customers' car park; a restriction of the site's other audiences
  * is an area of it, with its hours, its maximum stay and the area's own live
@@ -735,10 +739,9 @@ export function parseParkApiV3(
   const unlicensed = new UnlicensedSources(feed.id);
   const licensed = (record: Parameters<typeof sourceOf>[0], stationId: string) => {
     const source = sourceOf(record);
-    const named =
-      text(record.source_uid) ??
-      (typeof record.source_id === "number" ? `source ${record.source_id}` : undefined);
-    if (source === undefined && named !== undefined) {
+    if (source === undefined) {
+      const id = idOf(record.source_id);
+      const named = text(record.source_uid) ?? (id === undefined ? undefined : `source ${id}`);
       unlicensed.leaveOutUnlisted(named, siteId(feed, stationId));
       return false;
     }
@@ -746,8 +749,8 @@ export function parseParkApiV3(
     if (standing === "none" || typeof standing === "object") return true;
     unlicensed.leaveOut(
       standing,
-      text(source?.name) ?? text(source?.uid) ?? "unnamed",
-      text(source?.attribution_license) ?? text(source?.attribution_url),
+      text(source.name) ?? text(source.uid) ?? "unnamed",
+      text(source.attribution_license) ?? text(source.attribution_url),
       siteId(feed, stationId),
     );
     return false;

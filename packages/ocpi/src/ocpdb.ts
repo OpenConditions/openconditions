@@ -3,7 +3,8 @@ import { decodeOcpiList, isRecord, text } from "./decode.js";
 
 export interface OcpdbSource {
   name: string;
-  license?: string;
+  /** `null` where the source names none, absent where the list does not say whether it has one. */
+  license?: string | null;
   /** The page of the licence. */
   licenseUrl?: string;
   contributor?: string;
@@ -40,10 +41,10 @@ export function ocpdbSources(payload: Buffer): Map<string, OcpdbSource> {
     const uid = text(entry.uid);
     if (uid === undefined) continue;
     const source: OcpdbSource = { name: text(entry.name) ?? uid };
-    const license = text(entry.attribution_license);
+    const stated = entry.attribution_license;
     const licenseUrl = text(entry.attribution_url);
     const contributor = text(entry.attribution_contributor);
-    if (license !== undefined) source.license = license;
+    if (stated === null || typeof stated === "string") source.license = text(stated) ?? null;
     if (licenseUrl !== undefined) source.licenseUrl = licenseUrl;
     if (contributor !== undefined) source.contributor = contributor;
     sources.set(uid, source);
