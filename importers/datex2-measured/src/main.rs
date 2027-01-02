@@ -18,7 +18,7 @@ use oc_importer_protocol::body::Document;
 use oc_importer_protocol::error::Fault;
 use oc_importer_protocol::json::Object;
 use oc_importer_protocol::process;
-use oc_importer_protocol::service::{Call, Importer, Job, Skips, Slot};
+use oc_importer_protocol::service::{Call, Importer, Job, Outcome, Slot};
 
 use assemble::{Assembly, Poll, Source};
 use measured::{Conventions, MeasuredData, TimePosition};
@@ -105,7 +105,7 @@ impl Importer for Measured {
             .ok_or_else(|| "the site table is not one this importer wrote".into())
     }
 
-    fn stream(&self, call: &Call, table: Option<&Table>, job: &mut Job) -> Result<Skips, Fault> {
+    fn stream(&self, call: &Call, table: Option<&Table>, job: &mut Job) -> Result<Outcome, Fault> {
         let id = call.feed.text("id").unwrap_or_default();
         let Some(cadence) = call.facts.cadence_sec else {
             return Err(Fault::Decode(format!(
@@ -126,6 +126,7 @@ impl Importer for Measured {
         let MeasuredData {
             readings,
             skips,
+            outdated,
             saw_publication,
             foreign,
             ..
@@ -149,7 +150,10 @@ impl Importer for Measured {
             table,
         }
         .write(job)?;
-        Ok(skips)
+        Ok(Outcome {
+            skips,
+            reference_outdated: if outdated { &["sites"] } else { &[] },
+        })
     }
 }
 

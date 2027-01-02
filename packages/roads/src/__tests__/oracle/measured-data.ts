@@ -61,8 +61,11 @@ import type { SourceDescriptor } from "../../types.js";
 export interface MeasuredDataParser {
   /** Feed a chunk of decoded XML text. Chunks may split mid-element. */
   write(chunk: string): void;
-  /** Finalise parsing and return the accumulated readings. */
-  close(): FlowParse;
+  /**
+   * Finalise parsing and return the accumulated readings, and whether the
+   * table lacks a site that only it could place, or has another revision.
+   */
+  close(): FlowParse & { tableOutdated: boolean };
 }
 
 /** What one indexed measured value / physical quantity of the open site carried. */
@@ -171,6 +174,7 @@ export function createMeasuredDataParser(
   let sawPublication = false;
   // A document of a model version the parser does not read has its sites counted, not read.
   let unsupportedVersion = false;
+  let tableOutdated = false;
 
   // Tag names arrive verbatim (e.g. `gml:posList`) and are normalised with stripXmlNamespace.
   const namespaces = new Namespaces();
@@ -230,8 +234,8 @@ export function createMeasuredDataParser(
       case "measurementSiteReference": {
         // Flattened: the id outlives the chunk it came from. Some DATEX v1
         // feeds carry it as text rather than an attribute.
-        const ref = attrs["id"] ?? attrs["targetClass"];
-        if (ref != null) site.siteId ??= flattenString(ref);
+        const ref = attrs["id"];
+        if (ref !== undefined) site.siteId ??= flattenString(ref);
         else capture("siteRef");
         if (attrs["version"] !== undefined) site.siteVersion = flattenString(attrs["version"]);
         break;
@@ -449,8 +453,11 @@ export function createMeasuredDataParser(
           const result = unsupportedVersion
             ? ({ skipped: "unsupported_version" } as const)
             : siteReading(site, readings.length, src, sites);
-          if (result && "skipped" in result) countSkipped(src.id, result.skipped);
-          else if (result) {
+          if (result && "skipped" in result) {
+            countSkipped(src.id, result.skipped);
+            tableOutdated ||=
+              result.skipped === "no_geometry" && sites !== undefined && site.siteId !== undefined;
+          } else if (result) {
             readings.push(result.reading);
             countSkipped(src.id, "unknown_value", result.unreadValues);
           }
@@ -475,7 +482,7 @@ export function createMeasuredDataParser(
         parseError = true;
       }
     },
-    close(): FlowParse {
+    close() {
       if (!parseError) {
         try {
           parser.close();
@@ -487,7 +494,7 @@ export function createMeasuredDataParser(
       // error page or a wrong-shape body), is a hard failure, never "no readings".
       if (parseError || !sawPublication)
         throw new Error("streaming parse failed (partial/truncated document)");
-      return { readings };
+      return { readings, tableOutdated };
     },
   };
 }

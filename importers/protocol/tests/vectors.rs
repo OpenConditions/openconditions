@@ -13,7 +13,7 @@ use oc_importer_protocol::instant::instant_ms;
 use oc_importer_protocol::json::{self, Json, Object};
 use oc_importer_protocol::messages::{HostMessage, Input, host_message};
 use oc_importer_protocol::output::Class;
-use oc_importer_protocol::service::{Call, Identity, Importer, Job, Skips, Slot, serve};
+use oc_importer_protocol::service::{Call, Identity, Importer, Job, Outcome, Slot, serve};
 
 /// Hands out at most `size` bytes a time.
 struct Split<'a>(&'a [u8], usize);
@@ -191,7 +191,7 @@ impl Importer for Probe {
         Ok(compiled.to_vec())
     }
 
-    fn stream(&self, _: &Call, _: Option<&Vec<u8>>, job: &mut Job) -> Result<Skips, Fault> {
+    fn stream(&self, _: &Call, _: Option<&Vec<u8>>, job: &mut Job) -> Result<Outcome, Fault> {
         let mut bytes = 0;
         let mut document = job.document()?;
         while let Some(part) = document.read()? {
@@ -203,7 +203,7 @@ impl Importer for Probe {
             m.count("bytes", bytes);
         })?;
         records.finish()?;
-        Ok(Skips::default())
+        Ok(Outcome::default())
     }
 }
 

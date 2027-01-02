@@ -150,6 +150,51 @@ describe.skipIf(native === undefined)("the native measured reader", { timeout: 6
     expect(Math.max(...speeds.map(({ result }) => result.value))).toBeLessThan(250);
   });
 
+  it("asks for the site table again when a site is not in it as the document has it", async () => {
+    const feed = FEEDS.find(({ id }) => id === "nl-ndw-flow")!;
+    const sites = fixture("ndw-flow-v3/sites.xml");
+    const document = fixture("ndw-flow-v3/measurements.xml").toString();
+    const [reference, id, version] =
+      /<[^<>]*measurementSiteReference [^<>]*id="([^"]+)" version="([^"]+)"[^<>]*>/.exec(document)!;
+    const told = async (poll: Omit<Poll, "feed">) => {
+      const read = (await both({ feed, ...poll })) as unknown as {
+        output: { referenceOutdated?: string[] };
+        skipped: Record<string, number>;
+      };
+      return [read.output.referenceOutdated, read.skipped["no_geometry"]];
+    };
+    const edited = (by: (reference: string) => string) =>
+      Buffer.from(document.replace(reference!, by));
+    expect(await told({ document: Buffer.from(document), sites })).toEqual([undefined, undefined]);
+    const revised = edited((r) => r.replace(`version="${version}"`, 'version="0"'));
+    expect(await told({ document: revised, sites })).toEqual([["sites"], 1]);
+    const added = edited((r) => r.replace(id!, "NEW"));
+    expect(await told({ document: added, sites })).toEqual([["sites"], 1]);
+    // Without a table there is none to be outdated.
+    expect((await told({ document: added }))[0]).toBeUndefined();
+  });
+
+  it("places a site read by its point in the table and by a line of its own by the line", async () => {
+    const feed = FEEDS.find(({ id }) => id === "nl-ndw-flow")!;
+    const document = fixture("ndw-flow-v3/measurements.xml").toString();
+    const [site, name] = /<([\w:]*siteMeasurements)>.*?<\/\1>/s.exec(document)!;
+    const lined = site!.replace(`</${name}>`, `<posList>52.3 5 52.4 5.1</posList>$&`);
+    for (const twice of [site! + lined, lined + site!]) {
+      const { output } = (await both({
+        feed,
+        document: Buffer.from(document.replace(site!, () => twice)),
+        sites: fixture("ndw-flow-v3/sites.xml"),
+      })) as unknown as { output: { features: { location: { geometry: unknown } }[] } };
+      expect(output.features[0]!.location.geometry).toEqual({
+        type: "LineString",
+        coordinates: [
+          [5, 52.3],
+          [5.1, 52.4],
+        ],
+      });
+    }
+  });
+
   it("places French stations from their Lambert-93 register", async () => {
     const header =
       "code_pme;source;source_2;code_insee_commune;axe;pr_debut;abscisse_debut;pr_fin;abscisse_fin;sens_gestionnaire;sens_cardinal;sens_migratoire;sens_giratoire;longueur;nb_voies;x_deb;y_deb;x_fin;y_fin;code_traficolor";
@@ -191,6 +236,12 @@ describe.skipIf(native === undefined)("the native measured reader", { timeout: 6
       site("a", line(1) + "<trafficStatus>queuing</trafficStatus>").repeat(2),
       // A site without an id is named by its place, which another may have as its own.
       site("", early + line(1) + speed(1, "10")) + site("site-1", early + line(3) + speed(1, "8")),
+      // The class a reference is of names no site; its text may.
+      site("", early + line(1) + speed(1, "10")).replace("Reference", '$& targetClass="Record"'),
+      site("", early + line(1) + speed(1, "10")).replace(
+        "Reference/>",
+        'Reference targetClass="Record">b</measurementSiteReference>',
+      ),
       site("x".repeat(600), early + line(1) + speed(1, "10") + speed(2, "10")),
       site("a#b%&#10;c", early + line(1) + speed(1, "10") + speed(2, "10")),
       // A period no instant can end.

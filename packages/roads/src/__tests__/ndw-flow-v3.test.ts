@@ -106,6 +106,33 @@ describe("NDW DATEX II v3 flow migration", () => {
     });
   });
 
+  it("finds its table outdated by a site it has not, or has in another revision", () => {
+    const outdated = (xml: string, sites?: ReturnType<typeof parseDatexSiteTable>) => {
+      const parser = createMeasuredDataParser(source, sites);
+      parser.write(xml);
+      return parser.close().tableOutdated;
+    };
+    const sites = parseDatexSiteTable(table);
+    const added = measurements.replaceAll(`id="${GAD}"`, 'id="NEW"');
+    expect(outdated(measurements, sites)).toBe(false);
+    expect(outdated(added, sites)).toBe(true);
+    expect(outdated(measurements.replaceAll('version="1742"', 'version="1743"'), sites)).toBe(true);
+    expect(outdated(added)).toBe(false);
+  });
+
+  it("takes no site's name from the class its reference is of", () => {
+    const named = (reference: string) =>
+      parseDatexMeasuredData(
+        `<d2LogicalModel><siteMeasurements>${reference}<posList>52 5 53 6</posList><measuredValue index="1"><averageVehicleSpeed><speed>50</speed></averageVehicleSpeed></measuredValue></siteMeasurements></d2LogicalModel>`,
+        source,
+        undefined,
+        CTX,
+      ).readings.map((r) => r.site);
+    const reference = '<measurementSiteReference targetClass="MeasurementSiteRecord"';
+    expect(named(`${reference}>SITE-42</measurementSiteReference>`)).toEqual(["SITE-42"]);
+    expect(named(`${reference}/>`)).toEqual(["site-1"]);
+  });
+
   describe("dates a reading by the minute that starts at timeValue", () => {
     const ctx = { now: "2026-10-16T09:57:30Z", cadenceSec: 60 };
     const gad = (xml = measurements, siteTable = table, of = feed) =>

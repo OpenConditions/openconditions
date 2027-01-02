@@ -54,6 +54,14 @@ impl Skips {
     }
 }
 
+/// What a reader says of a whole document beside its records.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub skips: Skips,
+    /// The roles of the tables that lack something the document names.
+    pub reference_outdated: &'static [&'static str],
+}
+
 /// A reader package: what it serves and how it decodes.
 pub trait Importer {
     /// A reference table as the reader joins against it.
@@ -73,7 +81,7 @@ pub trait Importer {
         call: &Call,
         table: Option<&Self::Table>,
         job: &mut Job,
-    ) -> Result<Skips, Fault>;
+    ) -> Result<Outcome, Fault>;
 }
 
 /// Frames in both directions, with the credit each is sent under.
@@ -508,7 +516,7 @@ fn decode<I: Importer>(
             let compiled = importer.compile(decoder, &mut job.document()?)?;
             job.finish()?;
             channel.artifact("reference", &body::gzip(&compiled)?)?;
-            done(channel, &[], &Skips::default())?;
+            done(channel, &[], &Outcome::default())?;
         }
         Mode::Stream if served.stream => {
             let mut table = None;
@@ -546,9 +554,9 @@ fn decode<I: Importer>(
                 main,
                 counts: Vec::new(),
             };
-            let skips = importer.stream(&call, table.as_deref(), &mut job)?;
+            let outcome = importer.stream(&call, table.as_deref(), &mut job)?;
             let counts = job.finish()?;
-            done(channel, &counts, &skips)?;
+            done(channel, &counts, &outcome)?;
         }
         _ => {
             return Err(Fault::Decode(format!(
@@ -602,16 +610,23 @@ fn open<I: Importer>(
     Ok(table)
 }
 
-fn done(channel: &mut Channel, counts: &[(Class, u64)], skips: &Skips) -> Result<(), Broken> {
+fn done(channel: &mut Channel, counts: &[(Class, u64)], outcome: &Outcome) -> Result<(), Broken> {
     channel.result(|m| {
-        m.text("type", "done").object("facts", |_| {});
+        m.text("type", "done").object("facts", |m| {
+            let roles = outcome.reference_outdated;
+            if !roles.is_empty() {
+                m.list("referenceOutdated", roles, |out, role| {
+                    write::string(out, role)
+                });
+            }
+        });
         m.object("counts", |m| {
             for (class, count) in counts {
                 m.count(class.name(), *count);
             }
         });
         m.object("skips", |m| {
-            for (reason, count) in &skips.0 {
+            for (reason, count) in &outcome.skips.0 {
                 m.count(reason, *count);
             }
         });

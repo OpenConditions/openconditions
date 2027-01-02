@@ -243,6 +243,8 @@ pub struct MeasuredData<'t> {
     conventions: Conventions,
     pub readings: Readings,
     pub skips: Skips,
+    /// Whether the table lacks a site that only it could place, or has another revision.
+    pub outdated: bool,
     /// Whether the document ever had the publication, however few records it held.
     pub saw_publication: bool,
     /// Its sites are of another vocabulary than DATEX II's. One may have no namespace at all.
@@ -295,6 +297,7 @@ impl<'t> MeasuredData<'t> {
             conventions,
             readings: Readings::default(),
             skips: Skips::default(),
+            outdated: false,
             saw_publication: false,
             foreign: false,
             namespaces: Namespaces::default(),
@@ -375,6 +378,7 @@ impl<'t> MeasuredData<'t> {
         let line = (site.line.len() >= 2).then_some(site.line);
         if stale || (line.is_none() && meta.is_none()) {
             self.skips.add("no_geometry", 1);
+            self.outdated |= site.id.is_some() && !self.table.is_empty();
             return;
         }
         let (first_spec, first_value) = (self.readings.specs.len(), self.readings.values.len());
@@ -791,10 +795,7 @@ impl Handler for MeasuredData<'_> {
                 if let Some(version) = attributes.get("version") {
                     site.version = Some(version.into());
                 }
-                match attributes
-                    .get("id")
-                    .or_else(|| attributes.get("targetClass"))
-                {
+                match attributes.get("id") {
                     Some(id) => {
                         site.id.get_or_insert_with(|| id.into());
                     }
