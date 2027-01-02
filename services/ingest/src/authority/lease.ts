@@ -273,7 +273,7 @@ export interface RoleLeaseOptions {
   /** Called by every renewal that reads a revision other than the last one adopted. */
   onRevision?: (revision: InstanceRevision) => void;
   /** Called by every renewal that held: when to look for what else is asked of the role. */
-  onRenewed?: () => void;
+  onRenewed?: (revision: InstanceRevision) => void;
 }
 
 /** What a process that only just took a role has taken up. */
@@ -361,7 +361,7 @@ export class RoleLease implements WorkAuthority {
         sent + this.#timing.durationMs - this.#timing.safetyMs,
       );
       if (revision.revision !== this.#adopted.revision) this.options.onRevision?.(revision);
-      this.options.onRenewed?.();
+      this.options.onRenewed?.(revision);
     } catch (err) {
       coreLog.warn(`[ingest] could not renew the ${this.owner.role} lease:`, err);
     }

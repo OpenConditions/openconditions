@@ -8,7 +8,7 @@ import {
   isInstanceHeld,
   readRecovery,
 } from "@openconditions/core/server";
-import { readInstanceRevision } from "@openconditions/storage";
+import { type InstanceRevision, readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import { z } from "zod";
 import { LEASE_TIMING, readProcessHolders, rolesKnown } from "../authority/lease.js";
@@ -31,7 +31,10 @@ const markSchema = z.object({
 });
 type Mark = z.infer<typeof markSchema>;
 
-/** A mark is moved on this often, so a database that went back by less passes for the one it was. */
+/**
+ * A mark is moved on this often, and with every decision and erasure: a database that
+ * went back by less, and lacks none of those, passes for the one it was.
+ */
 const NOTE_EVERY_MS = 60_000;
 
 const markPath = (env: NodeJS.ProcessEnv, role: IngestRole) =>
@@ -100,12 +103,15 @@ export async function holdUnnoted(sql: postgres.Sql, found: UnnotedRestore): Pro
   if (notice !== undefined) coreLog.error(`[ingest] the database went back in time. ${notice}`);
 }
 
-/** Moves the mark of a role on, now and then; called by each renewal of its lease. */
+/** Moves the mark of a role on; called by each renewal of its lease with the revision that read. */
 export function databaseMarker(
   sql: postgres.Sql,
   { role, instanceId, env }: { role: IngestRole; instanceId: string; env: NodeJS.ProcessEnv },
-): () => void {
+): (now: InstanceRevision) => void {
   let due = 0;
+  let marked: number | undefined;
+  /** One after the other: they write to the same file. */
+  let noting: Promise<void> = Promise.resolve();
   let failing = false;
   const note = async () => {
     const { revision } = await readInstanceRevision(sql);
@@ -122,10 +128,11 @@ export function databaseMarker(
     await writeFile(`${path}.next`, JSON.stringify(mark), { mode: 0o600 });
     await rename(`${path}.next`, path);
   };
-  return () => {
-    if (performance.now() < due) return;
+  return ({ revision }) => {
+    if (revision === marked && performance.now() < due) return;
+    marked = revision;
     due = performance.now() + NOTE_EVERY_MS;
-    void note().then(
+    noting = noting.then(note).then(
       () => {
         failing = false;
       },

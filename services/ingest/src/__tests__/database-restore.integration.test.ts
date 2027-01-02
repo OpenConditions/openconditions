@@ -2,7 +2,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isInstanceHeld, recordErasure, standingErasures } from "@openconditions/core/server";
 import { ensureJournalEpoch } from "@openconditions/federation";
-import { readInstanceRevision } from "@openconditions/storage";
+import { productionRegistry } from "@openconditions/model-registry";
+import { eraseRecord, readInstanceRevision } from "@openconditions/storage";
 import {
   acceptSource,
   createTestDatabase,
@@ -358,10 +359,39 @@ describe("a database that was rolled back in place", () => {
   const mark = () => join(env["OPENCONDITIONS_STATE_DIR"] as string, "database-mark-primary.json");
   /** Lets a process note how far the database got, and waits until it has. */
   async function noted() {
-    databaseMarker(t.sql, { role: "primary", instanceId: INSTANCE, env })();
+    databaseMarker(t.sql, { role: "primary", instanceId: INSTANCE, env })(
+      await readInstanceRevision(t.sql),
+    );
     await expect.poll(() => readFile(mark(), "utf8").catch(() => undefined)).toBeDefined();
     return JSON.parse(await readFile(mark(), "utf8"));
   }
+
+  it("has every denial and erasure marked by the next renewal, not a minute later", async () => {
+    await start(t.ctx);
+    const renewed = databaseMarker(t.sql, { role: "primary", instanceId: INSTANCE, env });
+    const marked = async () =>
+      JSON.parse(await readFile(mark(), "utf8").catch(() => "{}")).revision as number | undefined;
+    const renew = async () => {
+      const now = await readInstanceRevision(t.sql);
+      renewed(now);
+      return now.revision;
+    };
+    const first = await renew();
+    await expect.poll(marked).toBe(first);
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    const denied = await renew();
+    expect(denied).toBeGreaterThan(first);
+    await expect.poll(marked).toBe(denied);
+    const id = "oc:situation:de-autobahn-events:1";
+    await eraseRecord(
+      t.sql,
+      { class: "situation", id },
+      { registry: productionRegistry(), instanceId: INSTANCE, now: new Date().toISOString() },
+    );
+    const erased = await renew();
+    expect(erased).toBeGreaterThan(denied);
+    await expect.poll(marked).toBe(erased);
+  }, 60_000);
 
   it("is held when it lacks a decision, or a renewal, this volume has seen", async () => {
     const { owner } = await start(t.ctx);

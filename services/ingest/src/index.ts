@@ -163,8 +163,8 @@ async function boot() {
       role,
       store: authoritySql,
       onRevision: (revision) => void follow?.(revision),
-      onRenewed: () => {
-        markDatabase();
+      onRenewed: (revision) => {
+        markDatabase(revision);
         if (held !== undefined && follow !== undefined) answerPreflights(held.owner);
       },
       ...(timeoutMs
