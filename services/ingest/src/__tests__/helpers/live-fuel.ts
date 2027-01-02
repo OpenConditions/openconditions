@@ -3,12 +3,14 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Bundle } from "../../releases/bundle.js";
+import { repoFeed } from "./catalog.js";
 import { derived, type LiveService } from "./live-service.js";
 
 /** A feed polled every two seconds whose provider asks for a key from release 2 on. Test-only. */
 
 export const FUEL = "es-minetur-fuel";
-export const STATIONS = "minetur.gob.es";
+/** The host it is asked at, wherever its publisher has it now. */
+export const STATIONS = new URL(repoFeed(FUEL).endpoints["main"]!.url!).host;
 
 /** Has the double answer for the provider, and publishes the release that asks for the key. */
 export async function keyedFuel(live: LiveService): Promise<Bundle> {

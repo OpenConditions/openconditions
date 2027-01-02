@@ -11,18 +11,17 @@ import type { Bundle } from "../releases/bundle.js";
 import type { Release } from "../releases/release.js";
 import { ExecutionCache } from "../releases/store.js";
 import { ownDefinition, tryingRunner, WHO } from "./helpers/instance.js";
+import { FUEL, STATIONS } from "./helpers/live-fuel.js";
 import { derived, type LiveService, liveService } from "./helpers/live-service.js";
 import { damageStoredReader } from "./helpers/releases.js";
 
 const IRVE = "fr-irve-charging";
-const FUEL = "es-minetur-fuel";
 const fixture = (path: string) =>
   readFileSync(fileURLToPath(new URL(`../../../../packages/${path}`, import.meta.url)));
 /** Where each endpoint lies, by a part of its address. */
 const BASE = "4ca78c71";
 const STATUS = "irve-dynamique";
 const TARIFFS = "95b787a1";
-const STATIONS = "minetur.gob.es";
 
 let live: LiveService;
 /** The image's release with the feeds polled in seconds, which the tests wait for. */
@@ -304,7 +303,7 @@ it("starts under an image an own definition goes beyond, on the release it has, 
   await settleInstance(ctx);
   // From here on that release is at hand as the database has it.
   const operations = new InstanceOperations({ ...ctx, image });
-  const main = { url: `https://sedeaplicaciones.${STATIONS}/mine`, cadenceSec: 900 };
+  const main = { url: `https://${STATIONS}/mine`, cadenceSec: 900 };
   const local = { [FUEL]: ownDefinition(fuel, { endpoints: { main } }) };
   const change = { local, feeds: { [FUEL]: {} } };
   const expected = await operations.preview(change);

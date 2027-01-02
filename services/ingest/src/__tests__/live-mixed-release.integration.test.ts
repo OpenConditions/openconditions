@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { fingerprint } from "../authority/build.js";
 import { CORE_VERSION, EXECUTION } from "../releases/host.js";
 import { type Release, sha256 } from "../releases/release.js";
+import { FUEL, STATIONS } from "./helpers/live-fuel.js";
 import { liveService } from "./helpers/live-service.js";
 
 /** A separate build with the same readers and an explicit retest of the installed pin. */
@@ -83,8 +84,7 @@ it.each([EXECUTION, "x2"])(
   async (execution) => {
     const live = await liveService();
     const directory = await mkdtemp(resolve(import.meta.dirname, "../../node_modules/.oc-poll-"));
-    const feed = "es-minetur-fuel";
-    const host = "minetur.gob.es";
+    const [feed, host] = [FUEL, STATIONS];
     const original = resolve(import.meta.dirname, "../../dist");
     const attempt = async () =>
       (
