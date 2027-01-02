@@ -1,3 +1,4 @@
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { GEONET_ACQUISITION, GEONET_MAX_EVENTS } from "../geonet/operations.js";
 import {
@@ -311,6 +312,99 @@ describe("a list that says less than it should", () => {
   it("is told to the operator where it is none", () => {
     expect(answering(() => "<html>maintenance</html>").lacks).toMatch(/could not be read/);
     expect(answering(() => undefined).lacks).toBeUndefined();
+  });
+});
+
+describe("an event whose answers do not fit together", () => {
+  const ID = "nz-geonet-quakes";
+  /** Has the service answer `operation` about the events with what `change` makes of it. */
+  const spoil = (
+    service: GeonetService,
+    ids: readonly string[],
+    operation: string,
+    change: (body: string) => string,
+  ) => {
+    const answer = service.answer.bind(service);
+    service.answer = (asked, args, now) => {
+      const given = answer(asked, args, now);
+      return asked === operation && ids.includes(String(args["item"])) && given.body
+        ? { ...given, body: Buffer.from(change(given.body.toString())) }
+        : given;
+    };
+    return () => {
+      service.answer = answer;
+    };
+  };
+  const faults: [string, string, (body: string) => string][] = [
+    // One of GeoNet's two systems has the revision some minutes before the other.
+    [
+      "a solution of another revision",
+      "solution",
+      (b) =>
+        b.replace(
+          /(<(?:creationTime|scs:modificationTime)[^>]*>2026-11-\d\dT\d\d:\d\d:)\d\d/g,
+          "$159",
+        ),
+    ],
+    ["a detail nobody can read", "detail", (b) => b.replaceAll('"depth":', '"depth":"x","was":')],
+    ["a history nobody can read", "history", () => "{}"],
+    ["a solution nobody can read", "solution", () => "<quakeml/>"],
+  ];
+
+  it.each(faults)("waits alone for the next poll: %s", (_, operation, change) => {
+    drainSkipped(ID);
+    const service = serviceOf(20);
+    const mend = spoil(service, [idOf(7)], operation, change);
+    const first = pollGeonet(service, at(0));
+    expect(first.inForce.size).toBe(19);
+    expect(stateOf(first).events[idOf(7)]).toBeUndefined();
+    expect(drainSkipped(ID)).toEqual({ malformed: 1 });
+    mend();
+    const next = pollGeonet(service, at(10), first);
+    expect(next.items).toEqual([idOf(7)]);
+    expect(next.inForce.size).toBe(20);
+    expect(drainSkipped(ID)).toEqual({});
+  });
+
+  it.each(faults)("leaves its record as it was: %s", (_, operation, change) => {
+    const { service, last, minutes } = settled(20);
+    const before = stateOf(last).events[idOf(7)];
+    service.set(idOf(7), { magnitude: 2.9, clock: clock(minutes + 5) });
+    service.set(idOf(8), { magnitude: 2.8, clock: clock(minutes + 5) });
+    const mend = spoil(service, [idOf(7)], operation, change);
+    const poll = pollGeonet(service, at(minutes + 10), last);
+    expect(poll.out.ended).toEqual([]);
+    expect(situation(poll, idOf(7))).toBeUndefined();
+    expect(poll.inForce.get(idOf(7))).toBe(last.inForce.get(idOf(7)));
+    expect(stateOf(poll).events[idOf(7)]).toMatchObject(before!);
+    expect(situation(poll, idOf(8))).toMatchObject({ details: { magnitude: { value: 2.8 } } });
+    mend();
+    // Asked again although no list names it any more.
+    service.set(idOf(7), UNNAMED);
+    const next = pollGeonet(service, at(minutes + 20), poll);
+    expect(next.items).toEqual([idOf(7)]);
+    expect(situation(next, idOf(7))).toMatchObject({ details: { magnitude: { value: 2.9 } } });
+  });
+
+  it("costs the recent list no other event", () => {
+    const service = serviceOf(20);
+    const answer = service.answer.bind(service);
+    service.answer = (operation, args, now) => {
+      const given = answer(operation, args, now);
+      if (operation !== "recent") return given;
+      const list = JSON.parse(given.body!.toString()) as { features: { properties: object }[] };
+      Object.assign(list.features[3]!.properties, { depth: "deep" });
+      return { ...given, body: Buffer.from(JSON.stringify(list)) };
+    };
+    expect(pollGeonet(service, at(0)).inForce.size).toBe(20);
+  });
+
+  it("fails the poll once it is most of what was read", () => {
+    const service = serviceOf(20);
+    const ids = Array.from({ length: 12 }, (_, n) => idOf(n));
+    spoil(service, ids, "history", () => "{}");
+    expect(() => pollGeonet(service, at(0))).toThrow(/^GeoNet: 12 of 20 events cannot be read: /);
+    drainSkipped(ID);
   });
 });
 

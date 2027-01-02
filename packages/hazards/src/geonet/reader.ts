@@ -1,5 +1,6 @@
 import {
   type AnsweredRequest,
+  countSkipped,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -15,6 +16,7 @@ import {
   geonetDraft,
   geonetFeatures,
   geonetLines,
+  geonetRecent,
   geonetRevision,
   geonetSameReport,
   geonetSolutions,
@@ -71,6 +73,13 @@ const GROUP = 8;
 /** How long an event is left alone that the lists do not settle. */
 const AGAIN_MS = 3600_000;
 
+/**
+ * The unsettled events a poll puts up with whatever else it reads. GeoNet has a new revision
+ * in one of its systems some minutes before the other, and then the answers of one event do
+ * not fit together. Where most do not, something else is wrong.
+ */
+const UNSETTLED = 2;
+
 /** Where a plan stands. */
 interface Progress {
   lists: Lists;
@@ -107,7 +116,7 @@ function note(lists: Lists, answer: AnsweredRequest): void {
   if (answer.status === 204 && answer.operation === "window") return;
   if (answer.status !== 200) throw new Error("GeoNet discovery did not answer");
   if (answer.operation === "recent") {
-    for (const feature of geonetFeatures(bodyOf(answer)))
+    for (const feature of geonetRecent(bodyOf(answer)))
       lists.recent[String(properties(feature)["publicID"])] = feature;
     return;
   }
@@ -279,6 +288,15 @@ function fits(
   );
 }
 
+/** What `read` gives, or why it gives nothing. */
+function attempted<T>(read: () => T): { value?: T; error?: Error } {
+  try {
+    return { value: read() };
+  } catch (error) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
 /** An event's detail; undefined for a collection without one. */
 function detailOf(answer: AnsweredRequest): Rec | undefined {
   if (answer.status !== 200) throw new Error("GeoNet detail incomplete");
@@ -365,13 +383,17 @@ export function planGeonet(
     if (asked === "detail") {
       progress.group = {};
       progress.without = [];
+      // One that cannot be read is asked for no further: the parser leaves it to the next poll.
       for (const answer of answers) {
-        const detail = answer.status === 204 ? undefined : detailOf(answer);
-        if (detail === undefined) progress.without.push(itemOf(answer));
-        else progress.group[itemOf(answer)] = detail;
+        const id = itemOf(answer);
+        const read = attempted(() => (answer.status === 204 ? undefined : detailOf(answer)));
+        if (read.error !== undefined) continue;
+        if (read.value === undefined) progress.without.push(id);
+        else progress.group[id] = read.value;
       }
       const found = Object.keys(progress.group);
-      return found.length > 0 ? each("history", found) : each("solution", progress.without);
+      if (found.length > 0) return each("history", found);
+      if (progress.without.length > 0) return each("solution", progress.without);
     }
     if (asked === "history") {
       const { events: held } = heldOf(ctx);
@@ -379,12 +401,14 @@ export function planGeonet(
         const id = itemOf(answer);
         const detail = progress.group[id];
         if (detail === undefined) throw new Error("GeoNet history of no detail");
-        const current = currentOf(detail, answer, held[id]?.feature, answer.fetchedAt, "pending");
-        return properties(current)["quality"] === "deleted" ? [] : [id];
+        const { value: current } = attempted(() =>
+          currentOf(detail, answer, held[id]?.feature, answer.fetchedAt, "pending"),
+        );
+        return !current || properties(current)["quality"] === "deleted" ? [] : [id];
       });
       const items = [...standing, ...progress.without];
       if (items.length > 0) return each("solution", items);
-    } else for (const answer of answers) solutionOf(answer);
+    }
   }
   if (progress.pending.length === 0 || progress.bytes > GEONET_READ_BYTES)
     return { finish: true, ...(progress.lacks === undefined ? {} : { lacks: progress.lacks }) };
@@ -426,18 +450,12 @@ export function parseGeonet(
     )
       out.situations.push(draft);
   };
-  for (const id of new Set([...events, ...details.keys()])) {
-    const prior = previous[id];
-    const line = lists.lines[id];
-    const answer = details.get(id);
-    if (answer === undefined) {
-      if (prior === undefined) continue;
-      held.events[id] = due.has(id) ? { ...prior, again: at } : prior;
-      // Said again only where a list of this very poll has it as it was read.
-      if (!due.has(id) && line && prior.feature && !isOver(prior))
-        state(id, prior.feature, prior.solution);
-      continue;
-    }
+  const settle = (
+    id: string,
+    answer: AnsweredRequest,
+    prior: Revision | undefined,
+    line: GeonetLine | undefined,
+  ): void => {
     const found = exact.get(id);
     const preferred = found && solutionOf(found);
     // An answer's own instant: a poll asks for minutes, and what is revised meanwhile is no error.
@@ -457,7 +475,7 @@ export function parseGeonet(
         // A solution without its report would be half of another revision.
         held.events[id] = { ...prior, again: line ? at : later };
       }
-      continue;
+      return;
     }
     const history = histories.get(id);
     if (history === undefined) throw new Error("GeoNet history incomplete");
@@ -465,10 +483,38 @@ export function parseGeonet(
     if (found === undefined && properties(feature)["quality"] !== "deleted")
       throw new Error("GeoNet exact-event incomplete");
     const now = { feature, ...read };
-    const settled =
+    const fitting =
       isOver(now) || (line ? fits(line, solution) : Object.keys(lists.lines).length === 0);
-    held.events[id] = settled ? now : { ...now, again: later };
+    held.events[id] = fitting ? now : { ...now, again: later };
     state(id, feature, solution);
+  };
+  const unsettled: Error[] = [];
+  for (const id of new Set([...events, ...details.keys()])) {
+    const prior = previous[id];
+    const line = lists.lines[id];
+    const answer = details.get(id);
+    if (answer === undefined) {
+      if (prior === undefined) continue;
+      held.events[id] = due.has(id) ? { ...prior, again: at } : prior;
+      // Said again only where a list of this very poll has it as it was read.
+      if (!due.has(id) && line && prior.feature && !isOver(prior))
+        state(id, prior.feature, prior.solution);
+      continue;
+    }
+    const { error } = attempted(() => settle(id, answer, prior, line));
+    if (error === undefined) continue;
+    unsettled.push(error);
+    // What is known of it stands, and the next poll asks again.
+    delete held.events[id];
+    if (prior) held.events[id] = { ...prior, again: at };
+  }
+  countSkipped(feed.id, "malformed", unsettled.length);
+  if (unsettled.length > UNSETTLED && unsettled.length * 2 > details.size) {
+    const [first] = unsettled;
+    throw new Error(
+      `GeoNet: ${unsettled.length} of ${details.size} events cannot be read: ${first?.message}`,
+      { cause: first },
+    );
   }
   return {
     ...out,

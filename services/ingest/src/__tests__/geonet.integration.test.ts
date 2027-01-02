@@ -417,11 +417,10 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
   });
 });
 
-describe("GeoNet conflicting and malformed revisions retain publication atomically", () => {
+describe("GeoNet conflicting and malformed revisions retain publication", () => {
   const cases = [
     "stale best history",
     "stale deleted history",
-    "bad discovery quality",
     "bad JSON depth",
     "bad JSON mmi",
     "bad JSON clock",
@@ -437,7 +436,7 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     "duplicate magnitude reverse",
     "bad reclassified XML",
   ];
-  it.each(cases)("fails the whole guarded worker poll for %s", async (scenario) => {
+  it.each(["bad discovery quality", ...cases])("keeps its record for %s", async (scenario) => {
     for (const k of Object.keys(feature)) delete feature[k];
     Object.assign(feature, structuredClone(captured));
     xml = capturedXml;
@@ -464,6 +463,8 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
       historyRows = [h];
     }
     if (scenario === "bad discovery quality") malformedDiscovery = true;
+    // Else it would be all that the recent list holds.
+    if (scenario.startsWith("bad JSON") || scenario === "bad deleted") recent = false;
     if (scenario === "bad JSON depth") feature.properties.depth = "broken";
     if (scenario === "bad JSON mmi") feature.properties.mmi = "broken";
     if (scenario === "bad JSON clock") feature.properties.modificationTime = "broken";
@@ -496,12 +497,16 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
         .replace("<type>earthquake</type>", "<type>quarry blast</type>")
         .replace("3969.5246219635", "broken");
     now = "2026-11-08T12:01:00Z";
-    expect((await poll()).error).toBeDefined();
+    // A list nobody can read fails the poll. An event alone waits for the next one.
+    const alone = scenario !== "bad discovery quality";
+    const { error, skipped } = await poll();
+    if (alone) expect({ error, skipped }).toEqual({ skipped: { malformed: 1 } });
+    else expect(error).toBeDefined();
     expect(await kept()).toEqual(before);
-    expect(await cursor()).toBe(beforeCursor);
+    if (!alone) expect(await cursor()).toBe(beforeCursor);
     const attempts = await db.sql`SELECT outcome FROM conditions.source_poll_attempt
       WHERE source = ${feed.id} AND id > ${baseline!.id}`;
-    expect(attempts.map((row) => row.outcome)).toEqual(["failed"]);
+    expect(attempts.map((row) => row.outcome === "failed")).toEqual([!alone]);
   });
   it("accepts the event's own solution where the list has it as something else", async () => {
     // Independent intra-acquisition ordering scenario, not the preceding durable generation.
@@ -543,8 +548,8 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     const covered = await cursor();
     xmlMissing = true;
     now = "2026-11-08T12:02:30Z";
-    expect((await poll()).error).toContain("Conflicting GeoNet history clock");
-    expect(await cursor()).toEqual(covered);
+    expect(await poll()).toMatchObject({ skipped: { malformed: 1 } });
+    expect(await cursor()).not.toEqual(covered);
     expect(await kept()).toEqual(before);
     xmlMissing = false;
   });
@@ -594,9 +599,10 @@ it.each(["older deleted", "equal-clock deleted", "equal-clock XML reclassificati
       xml = xml.replace("<type>earthquake</type>", "<type>quarry blast</type>");
     }
     now = "2026-11-08T12:05:00Z";
-    expect((await poll()).error).toBeDefined();
+    const { error, skipped } = await poll();
+    expect({ error, skipped }).toEqual({ skipped: { malformed: 1 } });
     expect(await kept()).toEqual(before);
-    expect(await cursor()).toBe(covered);
+    expect(await cursor()).not.toBe(covered);
   },
 );
 

@@ -169,7 +169,7 @@ A poll reads at most 48 events this way, the newest and strongest first, and the
 
 After a great earthquake the catalogue can list thousands of events in three days. With more than 512, OpenConditions follows the strongest and leaves out those below a magnitude it sets for itself. The poll still succeeds and its records stay current. The feed status says how many events are left out and below which magnitude. The limit falls again once there is clear room. A published event below it stays as it was read until it expires, or until the list shows that it ended.
 
-A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. A poll has five minutes.
+A preferred origin or magnitude correction can be newer than the event header. GeoNet has a new revision in one of its systems some minutes before the other. Until both agree, such an event stays as it was or waits for the next poll, and `lastSkipped.malformed` counts it. The others go on. If most of the events a poll reads contradict themselves, or a request fails, the poll fails and every record stays. A poll has five minutes.
 
 The event time is the preferred origin. The record expires 72 hours after that instant. An explicit deletion or reclassification withdraws it earlier. An event missing from one response keeps its original expiry. An empty list gives no assurance of safety. Locality intensity is an estimate, separate from a maximum measured intensity.
 

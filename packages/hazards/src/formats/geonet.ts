@@ -332,6 +332,25 @@ export function geonetFeatures(body: Buffer): Rec[] {
     return raw;
   });
 }
+/** The readable events of GeoNet's recent list. One of its entries alone costs it no other. */
+export function geonetRecent(body: Buffer): Rec[] {
+  const root = obj(jsonOf(body, "the GeoNet answer"));
+  const rows = root["type"] === "FeatureCollection" ? root["features"] : undefined;
+  if (!Array.isArray(rows)) throw new Error("Invalid GeoNet collection");
+  const readable = rows.filter((raw): raw is Rec => {
+    try {
+      validateFeature(obj(raw));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (readable.length * 2 < rows.length)
+    throw new Error(
+      `GeoNet: ${rows.length - readable.length} of ${rows.length} recent events cannot be read`,
+    );
+  return readable;
+}
 // Compare parsed instants at source precision. Detail and history can spell
 // the same instant with a different number of trailing fractional zeroes.
 function featureDifferences(a: Rec, b: Rec): string[] {

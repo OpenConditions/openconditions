@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { drainSkipped } from "@openconditions/ingest-framework";
 import type { AnsweredRequest } from "@openconditions/ingest-framework/importer";
 import { describe, expect, it } from "vitest";
 import {
@@ -214,7 +215,7 @@ describe("GeoNet exact authority and preferred solutions", () => {
       geonetDraft(feed(), newest(), { ...geonetSolutions(body("event.xml"))[0]!, id: "12345" }, AT),
     ).toThrow();
   });
-  it("fails closed for malformed XML and a detail without its history", () => {
+  it("fails closed for malformed XML, and publishes no detail without its history", () => {
     expect(() => geonetSolutions(Buffer.from("<quakeml>"))).toThrow();
     const detail = {
       operation: "detail",
@@ -223,9 +224,9 @@ describe("GeoNet exact authority and preferred solutions", () => {
       fetchedAt: AT,
       body: Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [newest()] })),
     };
-    expect(() =>
-      parseGeonet(feed(), {}, { fetchedAt: AT, reference: {}, answers: [detail] }),
-    ).toThrow("history incomplete");
+    const out = parseGeonet(feed(), {}, { fetchedAt: AT, reference: {}, answers: [detail] });
+    expect(out).toMatchObject({ situations: [], ended: [] });
+    expect(drainSkipped("nz-geonet-quakes")).toEqual({ malformed: 1 });
   });
 });
 
@@ -334,7 +335,9 @@ describe("GeoNet's plan", () => {
         },
       );
     expect(poll("2026-11-06T20:07:22.536Z").situations).toHaveLength(1);
-    expect(() => poll(began)).toThrow(/Future GeoNet (revision|XML clock) of 2026p837394/);
+    drainSkipped("nz-geonet-quakes");
+    expect(poll(began).situations).toEqual([]);
+    expect(drainSkipped("nz-geonet-quakes")).toEqual({ malformed: 1 });
   });
 
   it("names the event and what is wrong with it", () => {

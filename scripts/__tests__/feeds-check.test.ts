@@ -923,7 +923,7 @@ describe("checks GeoNet by its whole reconciliation", () => {
   it("fails on an answer its reader refuses", async () => {
     quiet();
     const result = await check((url) =>
-      url.includes("/history/") ? new Response("{}") : answer(url),
+      url.includes("/quake?") ? new Response("{}") : answer(url),
     );
     expect(result).toMatchObject({ level: "error" });
   });
