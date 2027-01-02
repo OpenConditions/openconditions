@@ -110,10 +110,9 @@ function* otherElements(text: string): ReturnType<typeof otherForms> {
   }
 }
 
-/** The cells of the first rows, each without anything that can be read. */
-function* otherCells(text: string): ReturnType<typeof otherForms> {
-  const end = "\n";
-  const lines = text.split(end);
+/** The lines of a table, which of them is its header and what its cells are apart by. */
+function tableIn(text: string): { lines: string[]; top: number; mark: string } {
+  const lines = text.split("\n");
   // Its header is the first line with the most columns that say something.
   const columns = (line: string, mark: string) =>
     cellsOf(line, mark).filter((cell) => cell.trim() !== "").length;
@@ -122,6 +121,12 @@ function* otherCells(text: string): ReturnType<typeof otherForms> {
   for (const [i, line] of lines.slice(0, 20).entries())
     for (const candidate of [";", "\t", ","])
       if (columns(line, candidate) > columns(lines[top] ?? "", mark)) [top, mark] = [i, candidate];
+  return { lines, top, mark };
+}
+
+/** The cells of the first rows, each without anything that can be read. */
+function* otherCells(text: string): ReturnType<typeof otherForms> {
+  const { lines, top, mark } = tableIn(text);
   const names = cellsOf(lines[top] ?? "", mark);
   for (let entry = 0; entry < ENTRIES && (lines[top + 1 + entry] ?? "") !== ""; entry++) {
     const cells = cellsOf(lines[top + 1 + entry] ?? "", mark);
@@ -129,8 +134,30 @@ function* otherCells(text: string): ReturnType<typeof otherForms> {
       yield {
         entry,
         field,
-        body: lines.with(top + 1 + entry, cells.with(i, "?").join(mark)).join(end),
+        body: lines.with(top + 1 + entry, cells.with(i, "?").join(mark)).join("\n"),
       };
+  }
+}
+
+/** An answer without one of the first entries of its list. */
+function* withoutOne(text: string): Generator<{ entry: number; body: string }> {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    if (text.trimStart().startsWith("<")) return;
+    const { lines, top } = tableIn(text);
+    for (let entry = 0; entry < ENTRIES && (lines[top + 1 + entry] ?? "") !== ""; entry++)
+      yield { entry, body: lines.toSpliced(top + 1 + entry, 1).join("\n") };
+    return;
+  }
+  const list = listIn(doc);
+  if (list === undefined) return;
+  const { length } = at(doc, list) as unknown[];
+  for (let entry = 0; entry < Math.min(length, ENTRIES); entry++) {
+    const copy = structuredClone(doc);
+    (at(copy, list) as unknown[]).splice(entry, 1);
+    yield { entry, body: JSON.stringify(copy) };
   }
 }
 
@@ -229,5 +256,37 @@ describe("an entry in a form nobody reads", { timeout: 60_000 }, () => {
     expect(lost).toEqual([]);
     expect(seen.named === 0 && seen.unnamed > 0).toBe(Object.hasOwn(NAMELESS, key));
     expect(seen.named + seen.unnamed === 0 && seen.refused > 1).toBe(REFUSING.has(key));
+  });
+});
+
+/**
+ * What left its list has ended, whatever another list of the same poll still says of it. Nothing
+ * may pass for an entry that nobody can read only because its counterpart is gone.
+ */
+describe("an entry that left its list", { timeout: 60_000 }, () => {
+  it.each(judged)("$key leaves none behind that nobody can read", async ({ key, entry: of }) => {
+    const { payloads } = of.full;
+    const run = await ledgerRun(importers, key, of);
+    const whole = await run.full();
+    const before = idsOf(whole);
+    const taken: string[] = [];
+    for (const [role, given] of Object.entries(payloads)) {
+      const bodies = [given].flat();
+      const [first] = bodies as (string | Buffer)[];
+      if (first === undefined) continue;
+      for (const { entry, body } of withoutOne(bodyOf(first).toString("utf8"))) {
+        const answer = { ...payloads, [role]: [Buffer.from(body), ...bodies.slice(1)] };
+        const result = await run.full(answer).catch(() => undefined);
+        if (result === undefined) continue;
+        const now = idsOf(result);
+        const { unread } = result.output;
+        const gone = [...before].filter((id) => !now.has(id));
+        const named = gone.filter((id) => unread?.ids.includes(id));
+        const more = (unread?.unnamed ?? 0) - (whole.output.unread?.unnamed ?? 0);
+        if (named.length > 0 || more > 0)
+          taken.push(`${role}[${entry}]: gone ${gone.join()}; named ${named.join()}; ${more} more`);
+      }
+    }
+    expect(taken).toEqual([]);
   });
 });

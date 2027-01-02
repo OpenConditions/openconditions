@@ -222,6 +222,6 @@ export function parseDimenc(
       ),
     );
   }
-  for (const orphans of points.values()) for (const _ of orphans) malformed();
+  for (const orphans of points.values()) for (const _ of orphans) part();
   return colocateSites(out);
 }
