@@ -322,7 +322,8 @@ export async function setCredentials(
         `the credentials of ${account} were entered here: give the whole new set, or revoke them first to have the deployment provision them`,
       );
     }
-    if (given.length === 0) {
+    // A login through a public client needs none, and can still be another account's from now on.
+    if (given.length === 0 && required.fields.some(({ optional }) => !optional)) {
       throw new InvalidChange(
         `no credential of ${account} was given, and the deployment provides none to this process: enter them, or run this where it does`,
       );
