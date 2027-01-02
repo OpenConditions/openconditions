@@ -131,6 +131,40 @@ describe("ocm", () => {
     drainSkipped("ocm-charging");
   });
 
+  test("OCM: the providers of its reference data stand as their own words allow", () => {
+    const providers = JSON.parse(fixture("ocm-providers.json").toString("utf8")) as {
+      ID: number;
+      IsOpenDataLicensed: boolean;
+      License: string | null;
+    }[];
+    const [poi] = JSON.parse(fixture("ocm.json").toString("utf8")) as Record<string, object>[];
+    const standing: Record<string, number[]> = {};
+    for (const provider of providers) {
+      const body = JSON.stringify([
+        { ...poi, DataProvider: { ...poi!["DataProvider"], ...provider } },
+      ]);
+      const out = parse(undefined, undefined, Buffer.from(body));
+      const license = upstreamOf(out.features[0])?.[0]?.license ?? "left out";
+      standing[license] = [...(standing[license] ?? []), provider.ID];
+    }
+    drainSkipped("ocm-charging");
+    expect(providers).toHaveLength(107);
+    const { "CC0-1.0": zero, "left out": out, ...others } = standing;
+    expect(others).toEqual({
+      "CC-BY-4.0": [1, 19, 29, 32],
+      "LicenseRef-NLR-Developer-Network-Terms": [2],
+      "OGL-UK-2.0": [18],
+      "CC-BY-3.0": [24],
+      "LicenseRef-Licence-Ouverte-1.0": [28],
+    });
+    expect(zero).toHaveLength(53);
+    // Nobody can tell what these allow, or they keep commercial use. Open Charge Map
+    // itself calls none of the others open, whatever they say beside it.
+    const open = providers.filter((p) => p.IsOpenDataLicensed).map(({ ID }) => ID);
+    expect(out?.filter((id) => open.includes(id))).toEqual([7, 25, 26, 30]);
+    expect(out).toHaveLength(107 - 53 - 8);
+  });
+
   test("OCM: an imported record is its provider's; a full object types its connectors", () => {
     const out = parse(undefined, undefined, bodyOf(granted()));
     const neudorf = site(out, "32021");

@@ -102,6 +102,27 @@ const WRITTEN_AS: readonly (readonly [RegExp, string])[] = [
   [/^dl-de\/zero-2-0$|^Datenlizenz Deutschland\W+Zero\W+(?:Version )?2\.0$/i, "DL-DE-ZERO-2.0"],
   [/^Licence Ouverte(?: \/ Open Licence)? (?:version )?1\.0$/i, "LicenseRef-Licence-Ouverte-1.0"],
   [/^Licence Ouverte(?: \/ Open Licence)? (?:version )?2\.0$/i, "etalab-2.0"],
+  // Whole statements of Open Charge Map's providers, each word for word: in another
+  // sentence the same licence may be that of a part, or of something else.
+  [/^CC0 by data sharing agreement$/i, "CC0-1.0"],
+  [
+    /^NOBIL by Enova is licensed under a Creative Commons Attribution 4\.0 International \(CC BY 4\.0\) License\.$/,
+    "CC-BY-4.0",
+  ],
+  [/^Provided by Bundesnetzagentur\.de under the CC-BY 4\.0 license$/, "CC-BY-4.0"],
+  [
+    /^Contains public sector information licensed under the Open Government Licence v2\.0\.?$/,
+    "OGL-UK-2.0",
+  ],
+  [
+    /^Contains public sector information licensed under the Open Government Licence v3\.0\.?$/,
+    "OGL-UK-3.0",
+  ],
+  // The laboratory went by this name until it became NLR, and its terms say the same.
+  [
+    /^This data is provided by the National Renewable Energy Laboratory \("NREL"\), which is operated by the Alliance for Sustainable Energy, LLC \("Alliance"\), for the U\.S\. Department of Energy \("DOE"\), and may be used for any purpose whatsoever\.$/,
+    "LicenseRef-NLR-Developer-Network-Terms",
+  ],
 ];
 
 /** Words, in a text or an address, that keep commercial use or changed copies from whoever receives the data. */
@@ -125,6 +146,7 @@ const BY_NAME = new Map(LICENSES.map((license) => [license.name.toLowerCase(), l
 function namedLicense(name: string): LicenseInfo | "restricted" | undefined {
   const text = name
     .trim()
+    .replace(/\s+/g, " ")
     .replace(/^Licensed under /i, "")
     .replace(/ \(CC[- ]BY 4\.0\)$/i, "");
   if (RESTRICTING.test(text)) return "restricted";

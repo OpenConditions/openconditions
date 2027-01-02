@@ -3,7 +3,7 @@ import { LICENSES, licenseInfo } from "../catalog/licenses.js";
 
 describe("licence registry", () => {
   it("holds the licences of feeds and of the sources they collect", () => {
-    expect(LICENSES).toHaveLength(44);
+    expect(LICENSES).toHaveLength(46);
   });
 
   it("uses a single identifier for each licence, excluding composite expressions", () => {

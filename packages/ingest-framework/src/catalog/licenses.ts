@@ -160,6 +160,12 @@ export const LICENSES: readonly LicenseInfo[] = [
     changeNotice: true,
   }),
   open({
+    id: "OGL-UK-2.0",
+    name: "Open Government Licence v2.0",
+    url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/2/",
+    changeNotice: false,
+  }),
+  open({
     id: "OGL-UK-3.0",
     name: "Open Government Licence v3.0",
     url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
@@ -216,6 +222,12 @@ export const LICENSES: readonly LicenseInfo[] = [
     retention: null,
     shareAlike: false,
   },
+  open({
+    id: "CC-BY-3.0",
+    name: "Creative Commons Attribution 3.0 Unported",
+    url: "https://creativecommons.org/licenses/by/3.0/",
+    changeNotice: true,
+  }),
   open({
     id: "CC-BY-3.0-AU",
     name: "Creative Commons Attribution 3.0 Australia",

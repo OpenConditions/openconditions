@@ -164,7 +164,7 @@ it.each([
   // Another version or none, and terms its words say more of.
   "CC BY 3.0",
   "Open Government Licence",
-  "Open Government Licence v2.0",
+  "Open Government Licence v1.0",
   "Licence Ouverte",
   "Open Government Licence v3.0, except for the logos",
   "Rights not verified",
@@ -177,6 +177,45 @@ it.each([
   "opendata.swiss terms of use: open use, must provide the source, commercial use by permission",
 ])("clears nothing under %j", (written) => {
   expect(reusableLicense(written)).toBeUndefined();
+});
+
+describe("a licence in a sentence of its own", () => {
+  const standing = (written: string) => {
+    const read = licenseStanding(written);
+    return typeof read === "object" ? read.id : read;
+  };
+  it.each([
+    ["Licensed under CC0 by data sharing agreement", "CC0-1.0"],
+    ["Licensed under CC0  by data sharing agreement", "CC0-1.0"],
+    [
+      "NOBIL by Enova is licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) License.",
+      "CC-BY-4.0",
+    ],
+    ["Provided by Bundesnetzagentur.de under the CC-BY 4.0 license", "CC-BY-4.0"],
+    [
+      "Contains public sector information licensed under the Open Government Licence v2.0.",
+      "OGL-UK-2.0",
+    ],
+    [
+      "Contains public sector information licensed under the Open Government Licence v3.0.",
+      "OGL-UK-3.0",
+    ],
+    ["http://creativecommons.org/licenses/by/3.0", "CC-BY-3.0"],
+  ])("reads %s as %s", (written, id) => {
+    expect(standing(written)).toBe(id);
+  });
+
+  it.each([
+    "Photos are licensed under CC0 by data sharing agreement",
+    "Not licensed under CC0 by data sharing agreement",
+    "Only stations before 2020 are provided by Bundesnetzagentur.de under the CC-BY 4.0 license",
+    "Contains public sector information",
+    "Public Data redistributed by agreement",
+    "General public data",
+    "CC-BY",
+  ])("does not guess from: %s", (written) => {
+    expect(standing(written)).toBe("unknown");
+  });
 });
 
 it("tells a source that names no licence from one listed without saying so", () => {
