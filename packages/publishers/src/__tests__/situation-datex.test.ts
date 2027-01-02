@@ -940,6 +940,46 @@ describe("DATEX II round-trip through the ingest parser", () => {
     });
   });
 
+  it("states a line's Alert-C direction, and none for a place whose directions disagree", () => {
+    const placed = (value: string, tmc: Rec, external?: Rec[]) => {
+      const direction = { value, basis: "alert_c" };
+      return closure({
+        location: {
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [4.734491, 52.294051],
+              [4.734088, 52.293863],
+            ],
+          },
+          direction,
+          tmc: { country: "8", table: 6, version: "6.13.A", code: 7324, direction: 1, ...tmc },
+          ...(external ? { external } : {}),
+        },
+        effects: [effect("c/closure", "closure", { scope: "road", direction })],
+      });
+    };
+    const read = (situation: Rec) => {
+      const codes: string[] = [];
+      datexRecordsOf(situation, AT, (d) => codes.push(d.code));
+      return [(reread([situation])[0]!["location"] as Rec)["direction"], codes];
+    };
+    const negative = { value: "negative", basis: "alert_c" };
+    // A linear reference, and a point reference beside the line.
+    expect(read(placed("negative", { secondary: 7292 }))).toEqual([negative, []]);
+    expect(read(placed("negative", {}))).toEqual([negative, []]);
+    // Beside external codes the point has no place.
+    const external = [{ system: "RIS-index", code: "NLTNZ001300522000264" }];
+    expect(read(placed("negative", {}, external))).toEqual([
+      undefined,
+      ["direction_not_exported", "field_not_exported", "direction_not_exported"],
+    ]);
+    expect(read(placed("unknown", { secondary: 7292 }))).toEqual([
+      undefined,
+      ["direction_not_exported", "field_not_exported", "direction_not_exported"],
+    ]);
+  });
+
   it.each([
     ["6.13", [4.8382002, 52.3878913]],
     ["6.14", [4.8294632, 52.3774634]],

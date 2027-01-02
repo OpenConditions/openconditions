@@ -145,6 +145,25 @@ const CANNOT_EXPRESS: Record<string, { reason: string; fixtures: string[] }> = {
       "An Alert-C reference coded both ways (DATEX v2 `both`): the model's direction bit and DATEX v3's `alertCDirectionCoded` hold only positive or negative, and the reference cannot be written without one.",
     fixtures: ["dir"],
   },
+  "/location/direction": {
+    reason:
+      "DATEX states a place's direction as a point's bearing or one way along an Alert-C reference: a line's bearing, a direction both ways of an Alert-C table and one along a road's kilometres (DGT's extension) have no element.",
+    fixtures: ["cita", "dgt", "dir"],
+  },
+  "/effects/closure/direction": { reason: "As /location/direction.", fixtures: ["dgt"] },
+  "/effects/lane_restriction/direction": {
+    reason: "As /location/direction.",
+    fixtures: ["cita", "dir"],
+  },
+  "/effects/lane_restriction/location/direction": {
+    reason: "As /location/direction.",
+    fixtures: ["cita"],
+  },
+  "/effects/speed_limit/direction": { reason: "As /location/direction.", fixtures: ["dgt"] },
+  "/effects/speed_limit/location/direction": {
+    reason: "As /location/direction.",
+    fixtures: ["dgt"],
+  },
   "/effects/contraflow/sourceRecordRef": {
     reason:
       "One DATEX record has one management type: a source record read as a lane restriction and a contraflow is written as two records, the second named after its effect.",
