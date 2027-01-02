@@ -591,3 +591,15 @@ it("leaves a trial its process was stopped in to the next start", async () => {
   expect(next.states).toEqual(["running", "running", "running"]);
   expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
 }, 60_000);
+
+it("counts no trial that ended with its feed", async () => {
+  const first = await worker(feed, "primary", { stalled: "tariffs" });
+  const poll = first.tick(0);
+  await expect.poll(() => first.calls, { timeout: 15_000 }).toContain("tariffs");
+  expect(await qualification()).toMatchObject({ state: "running", failures: 1 });
+  first.job.retire("paused");
+  expect(await poll).toMatchObject({ superseded: true });
+  const after = await qualification();
+  expect(after).toMatchObject({ failures: 0 });
+  expect(after?.retryAt).toBeUndefined();
+}, 60_000);

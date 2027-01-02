@@ -279,6 +279,43 @@ describe("on-demand request limits", () => {
   }, 60_000);
 });
 
+it("ends the decode of a cell with the role it is read under", async () => {
+  const feed = onDemandFeed("lostrole");
+  const up = upstream();
+  const lost = new AbortController();
+  const authority = { ...(await testAuthority(sql)), signal: lost.signal };
+  await approveFeed(sql, feed);
+  const installed = stubImporters(testDomain);
+  let ended = false;
+  const importers: ImporterRunner = {
+    ...installed,
+    run: (_, { signal }) =>
+      new Promise((_resolve, reject) => {
+        const late = setTimeout(() => reject(new Error("nobody ended the decode")), 4_000);
+        signal?.addEventListener("abort", () => {
+          ended = true;
+          clearTimeout(late);
+          reject(signal.reason);
+        });
+        lost.abort(new Error("the role was lost"));
+      }),
+  };
+  const cell: [number, number, number, number] = [8, 49, 8.1, 49.1];
+  const read = await readThrough(
+    sql,
+    { feeds: [feed] },
+    { bbox: cell, class: "feature", kinds: ["fuel_station"], ...interactive(feed) },
+    { ...readThroughDeps(up.fetch, 20_000), importers, authority },
+  );
+  expect(ended).toBe(true);
+  expect(read?.sources).toMatchObject([{ id: feed.id, complete: false, reason: "unavailable" }]);
+  // It says nothing of the publisher, and nothing of the cell.
+  expect(await sql`SELECT 1 FROM conditions.source_status WHERE source = ${feed.id}`).toEqual([]);
+  expect(await sql`SELECT 1 FROM conditions.on_demand_fetch WHERE source_id = ${feed.id}`).toEqual(
+    [],
+  );
+});
+
 it.each([1, -1])(
   "moves a prepaid cell request to its dispatch day across a %i day clock step",
   async (step) => {

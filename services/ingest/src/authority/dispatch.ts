@@ -128,15 +128,20 @@ export interface WorkGate {
  * redirect hops, token exchanges and retries alike. A refusal that asks for a pause
  * holds off whatever would ask the same host or by the same account, whoever
  * sends it. A request that is cut off before its answer began, by its deadline or a
- * cancellation, stays reserved until it can no longer be under way.
+ * cancellation, stays reserved until it can no longer be under way. `signal` is the
+ * end of the work: after it nothing is reserved or waited for any more.
  */
-export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate {
+export function workGate(
+  authority: WorkAuthority,
+  permit: WorkPermit,
+  signal: AbortSignal = authority.signal,
+): WorkGate {
   const { accounts } = permit.publisher;
   const sql = authority.store;
   const settling = new Set<Promise<void>>();
   const paceMs = paceOf(permit);
   const reserveNow = async (request: DispatchRequest, options?: Reservation) => {
-    authority.signal.throwIfAborted();
+    signal.throwIfAborted();
     if (!authority.assured) throw new WorkSuperseded(permit, "its role is in doubt");
     await storePauses(sql);
     return reserve(sql, permit, request, options);
@@ -152,7 +157,7 @@ export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate
       spent.storage?.dispatch();
       const reservation = await reserveNow(request, options).catch(async (err: unknown) => {
         if (!(err instanceof PublisherPaused) || err.waitMs > SHORT_PAUSE_MS) throw err;
-        await sleep(err.waitMs, undefined, { signal: authority.signal });
+        await sleep(err.waitMs, undefined, { signal });
         return reserveNow(request, options);
       });
       if (!authority.assured || authority.signal.aborted) {

@@ -170,7 +170,10 @@ export interface RunDeps {
   credentials?: CredentialValues;
   /** Where an admitted poll that was not given them reads them. */
   credentialSource?: CredentialSource;
-  /** Cancels an acquisition of hours during scheduler shutdown. */
+  /**
+   * Ends every wait and every child of the poll. The scheduler gives it for an acquisition
+   * of hours, which a shutdown cancels; the poll itself adds its own end and its deadline.
+   */
   signal?: AbortSignal;
   /** Aborts when the scheduler stops: a storage trial under way ends then, and is not spent. */
   stopping?: AbortSignal;

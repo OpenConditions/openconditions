@@ -63,9 +63,11 @@ export async function downloadDocument(request: {
   name: string;
   open: BodyStreamFactory;
   now: () => string;
+  signal?: AbortSignal | undefined;
 }): Promise<HeldDocument> {
-  const { url, init, gzip, label, name, open, now } = request;
-  return withStreamRetry(async () => {
+  const { url, gzip, label, name, open, now, signal } = request;
+  const init = signal ? { ...request.init, signal } : request.init;
+  const download = async () => {
     const fetchedAt = now();
     const held: Buffer[] = [];
     let bytes = 0;
@@ -94,7 +96,8 @@ export async function downloadDocument(request: {
         return decoded;
       },
     };
-  }, name);
+  };
+  return withStreamRetry(download, name, { signal });
 }
 
 /**

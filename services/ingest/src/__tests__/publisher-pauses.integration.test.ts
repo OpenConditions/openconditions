@@ -7,6 +7,7 @@ import { claimRole, releaseRole, type WorkAuthority } from "../authority/lease.j
 import { notePause, pauseOfRequest, refusalPauseMs, storePauses } from "../authority/pause.js";
 import type { Admission, WorkPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
+import { carryOut } from "../authority/work.js";
 import { admitWork, approveFeed } from "./helpers/authority.js";
 import { onDemandFeed } from "./helpers/on-demand.js";
 
@@ -196,6 +197,27 @@ describe("a publisher that asks for a pause", () => {
     const before = performance.now();
     await expect(gate({ host: "api.example.test", timeoutMs: 1_000 })).resolves.toBeDefined();
     expect(performance.now() - before).toBeGreaterThan(800);
+  });
+
+  it("is waited for by no work that has ended meanwhile, which pays for nothing either", async () => {
+    const feed = cellsOf("ended");
+    await approveFeed(sql, feed);
+    const authority = await primary();
+    const permit = permitOf(await admitCell(authority, feed));
+    notePause({ hosts: ["api.example.test"], accounts: [] }, 1_500);
+    const ended = new AbortController();
+    const before = performance.now();
+    const over = await carryOut({ sql, authority }, permit, {
+      name: feed.id,
+      ends: [ended.signal],
+      run: async ({ gate }) => {
+        setTimeout(() => ended.abort(new Error("the feed was paused")), 200);
+        await gate({ host: "api.example.test", timeoutMs: 1_000 });
+      },
+    });
+    expect(over).toEqual({ superseded: "the feed was paused" });
+    expect(performance.now() - before).toBeLessThan(1_000);
+    expect(await sql`SELECT 1 FROM conditions.dispatch_reservation`).toHaveLength(0);
   });
 
   it("means its own clock by a date, and no more than a day", () => {

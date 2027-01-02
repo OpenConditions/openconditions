@@ -116,10 +116,12 @@ export async function runSession(
   const slot = slotOf(src);
   const steps = new PollSteps(start);
   const importers = deps.importers ?? sharedImporters();
-  const signal = AbortSignal.any([
+  const ends = AbortSignal.any([
     AbortSignal.timeout(acquisition.timeoutSec * 1000),
     ...(deps.egress ? [deps.egress.signal] : []),
   ]);
+  // What ends only the acquisition and its decode stops no publication of what they came to.
+  const signal = deps.signal ? AbortSignal.any([ends, deps.signal]) : ends;
   const recordStatus: RecordStatus = async (update, states) => {
     deps.egress?.signal.throwIfAborted();
     const all = heardWhole(src, states ?? "missing");
@@ -197,7 +199,7 @@ export async function runSession(
         accounted: checked !== undefined,
         async begin(tx) {
           if (slot.state !== undefined) await assertCurrent(tx, src.id, held);
-          signal.throwIfAborted();
+          ends.throwIfAborted();
           await checked?.confirm?.(tx);
         },
         async commit(tx) {
@@ -211,7 +213,7 @@ export async function runSession(
               importer: acquired.importer.digest,
               documents: slot.state?.documents,
             });
-          signal.throwIfAborted();
+          ends.throwIfAborted();
         },
       };
     } catch (err) {

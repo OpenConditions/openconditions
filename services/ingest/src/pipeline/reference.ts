@@ -136,6 +136,7 @@ export async function loadReference(
   permitted: () => Promise<void> = async () => {},
   approval?: Approval,
   received?: () => void,
+  signal?: AbortSignal,
 ): Promise<Compiled | undefined> {
   const endpoint = feedEndpoint(feed, role);
   const { decoder, reference, gzip = false } = endpoint;
@@ -182,6 +183,7 @@ export async function loadReference(
         name: `${label} ${decoder}`,
         open: bodyStreamFrom(fetchFn, redact),
         now: () => new Date(now()).toISOString(),
+        signal,
       });
       const { decoded } = await readDocument(
         runner,
@@ -191,6 +193,7 @@ export async function loadReference(
           mode: "reference",
           facts: { fetchedAt: document.fetchedAt },
           table: { role, decoder },
+          ...(signal ? { signal } : {}),
         },
         teeFor,
       );

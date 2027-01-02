@@ -208,7 +208,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           }
           const limits = space?.limits ?? src.acquisitionLimits;
           // A process that stops cuts its trial short, and the next one has it instead.
-          const ends = [deps.signal, space?.trial ? deps.stopping : undefined];
+          const ends = [work.signal, deps.signal, space?.trial ? deps.stopping : undefined];
           const signal = AbortSignal.any(ends.filter((s) => s !== undefined));
           if (limits) budget = acquisitionBudget(limits, signal, space?.progress);
           return await runAdmitted(
@@ -225,7 +225,8 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
               ...(pacing ? { pacing } : {}),
               ...(roles ? { roles: roles.candidate } : {}),
               askedFrom,
-              ...(budget ? { signal: budget.signal, acquisitionCheck: budget.check } : {}),
+              signal: budget?.signal ?? signal,
+              acquisitionCheck: budget?.check ?? (() => work.signal.throwIfAborted()),
             },
             Object.assign(work, { id: work.permit.attemptId, at: attemptAt }),
             space?.asks ?? due,
@@ -269,7 +270,8 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     throw err;
   } finally {
     budget?.close();
-    if (deps.stopping?.aborted) await space?.giveBack();
+    // A trial that ended with its process or its feed tells nothing of either.
+    if (deps.stopping?.aborted || deps.retired?.aborted) await space?.giveBack();
     await space?.release();
   }
 }
@@ -429,9 +431,10 @@ async function runAttempt(
   const { answered } = spentBy(attempt.permit);
   const slot = slotOf(src);
   const importers = deps.importers ?? sharedImporters();
+  // What a poll came to because this process cut it short says nothing of its publisher.
+  const assertWanted = () => deps.egress?.signal.throwIfAborted();
   const recordStatus: RecordStatus = async (known, states) => {
-    // What a poll came to because this process cut it short says nothing of its publisher.
-    deps.egress?.signal.throwIfAborted();
+    assertWanted();
     const update = slot.sourceClock
       ? { ...known, attemptAt, networkValidated: statusState.sourceClockNetworkValidated }
       : known;
@@ -471,12 +474,16 @@ async function runAttempt(
       src.endpoints[role]?.decoder === undefined ? scheduledRequests(deps, src, [role]) : deps;
     return feedFetch(src, { ...request, credentials }, role);
   };
+  const failAt = (stage: "fetch" | "stream" | "parse") => async (err: unknown) => {
+    assertWanted();
+    return failAttemptStage(stage, src, credentials, start, recordStatus, err);
+  };
   // Nothing is asked of a publisher whose answer could not be decoded.
   let reader: string;
   try {
     reader = readerOf(src, await importerOf(importers, src));
   } catch (err) {
-    return failAttemptStage("parse", src, credentials, start, recordStatus, err);
+    return failAt("parse")(err);
   }
   const teeFor = (c: RawCaptureTarget | undefined): StreamTeeFactory =>
     c ? archivingTee(c.archive, c.meta) : digestOnlyTee;
@@ -502,6 +509,7 @@ async function runAttempt(
       () => assertPermit(deps.authority.store, attempt.permit),
       attempt.permit,
       received,
+      deps.signal,
     );
     if (table !== undefined) {
       reference[role] = { decoder: endpoint.decoder, table };
@@ -569,8 +577,7 @@ async function runAttempt(
     // names the URL with the feed's secrets scrubbed, path included.
     const secrets = feedSecretValues(src, credentials);
     const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
-    const failStream = (err: unknown) =>
-      failAttemptStage("stream", src, credentials, start, recordStatus, err);
+    const failStream = failAt("stream");
     const noteOutdated = (roles: readonly string[] = []) => {
       for (const role of roles) referenceOutdated(src, role);
     };
@@ -583,6 +590,7 @@ async function runAttempt(
         bodyStreamFrom(fetchFor("main"), redact),
         deps.now,
         credentials,
+        deps.signal,
       );
       received();
       answered.push("main");
@@ -621,10 +629,8 @@ async function runAttempt(
     }
   }
 
-  const failFetch = (err: unknown) =>
-    failAttemptStage("fetch", src, credentials, start, recordStatus, err);
-  const failParse = (err: unknown) =>
-    failAttemptStage("parse", src, credentials, start, recordStatus, err);
+  const failFetch = failAt("fetch");
+  const failParse = failAt("parse");
 
   let swept: SweptParts;
   try {

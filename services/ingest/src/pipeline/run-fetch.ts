@@ -401,7 +401,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             holdsAnswer,
             decodesHeld: keptRoles !== undefined,
             resolvers: domainOf(src).resolvers,
-            interpret: interpretWith(importers),
+            interpret: interpretWith(importers, deps.signal),
             planned: plannedRole(importers, facts),
             ...(deps.signal ? { signal: deps.signal } : {}),
             onHeldOver: recordHeldOver,

@@ -137,8 +137,8 @@ export async function carryOut<T>(
   const started = Date.now();
   carriedUnder(permit, authority);
   const refused = new AbortController();
-  const { gate, drained } = workGate(authority, permit);
   const signal = AbortSignal.any([refused.signal, authority.signal, ...(plan.ends ?? [])]);
+  const { gate, drained } = workGate(authority, permit, signal);
   const describe =
     plan.describe ?? ((err: unknown) => (err instanceof Error ? err.message : String(err)));
   const end = (outcome: "changed" | "failed", error: string | null): AttemptTerminal => ({

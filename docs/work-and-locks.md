@@ -16,7 +16,7 @@ A poll, one cell of an on-demand feed, a job and an operator's command all run a
 2. **Each request** is reserved immediately before it is sent ([`reserve`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/authority/dispatch.ts)).
 3. **Each effect** ends with a check that the work still has its authority ([`guardEffects`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/authority/permit.ts)). Without it, everything in that transaction is rolled back. The last effect also closes the attempt.
 
-So a process that lost its role, or whose feed was denied, can finish its calculation. It can neither send nor store anything more.
+So a process that lost its role, or whose feed was denied, can neither send nor store anything more. As soon as the process knows of it, the work ends where it stands. The [`signal`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/authority/work.ts) of the work stops its requests, its waits and its importer. Its attempt closes as `superseded` and says nothing about the publisher.
 
 ## Which row says what
 
@@ -81,6 +81,6 @@ A restore works alone. A setup is restored into an empty database ([`restoreSetu
 2. Put a new lock into the list where the table gives it a reason. A count that feeds share belongs to step 7. What every poll of a source writes belongs to step 8. Change [`lock-order.ts`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/authority/lock-order.ts) and this page together.
 3. A lock can stay out of the list if its transactions take nothing from the list. [`lockStorage`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/capacity/reservations.ts) is one. Only a change takes it beside steps 1 to 5.
 4. Take the lock first and read afterwards, in a statement of its own. A statement that waited still sees the data and the clock from when it began.
-5. Send no request and wait for no process while a transaction is open.
+5. Send no request and wait for no process while a transaction is open. Give every wait outside a transaction the `signal` of the work, and every importer too. A poll passes it on as `signal` of its [`RunDeps`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/pipeline/run-types.ts).
 6. Expect the wait to fail. Locks are given up after 5 seconds, or after a minute for a publication ([`ingestPoolOptions`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/db-pools.ts)). An admission then says that the source is busy, and the sweep leaves it to its next run.
 7. Test the meeting, not only each side. Hold one lock, start the other transaction and wait until PostgreSQL shows it waiting. [`authority-waits.integration.test.ts`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/__tests__/authority-waits.integration.test.ts) shows how.

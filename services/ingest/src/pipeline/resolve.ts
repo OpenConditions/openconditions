@@ -65,11 +65,13 @@ function placed(draft: RecordDraft, geometry: GeoJsonGeometry): RecordDraft {
  *   awaits a line) is dropped.
  *
  * `unlocatable` names every dropped situation, so a complete-snapshot source
- * can tell "gone upstream" apart from "we failed to place it".
+ * can tell "gone upstream" apart from "we failed to place it". Rejects once
+ * `signal` ends the work it is for.
  */
 export async function resolveOpenLr(
   drafts: readonly RecordDraft[],
   client: MapMatchClient | null,
+  signal?: AbortSignal,
 ): Promise<{
   resolved: RecordDraft[];
   dropped: number;
@@ -124,7 +126,7 @@ export async function resolveOpenLr(
       return null;
     }
     const promise = (async (): Promise<GeoJsonGeometry | null> => {
-      const geom = await resolver.resolve(location);
+      const geom = await resolver.resolve(location, signal);
       if (geom === null) {
         coreLog.warn(`[resolve] no map-match for OpenLR situation ${id} — dropped`);
         return null;
@@ -141,7 +143,7 @@ export async function resolveOpenLr(
   }
 
   async function worker(): Promise<void> {
-    while (cursor < needsResolve.length && failed === 0) {
+    while (cursor < needsResolve.length && failed === 0 && !signal?.aborted) {
       const idx = cursor++;
       const entry = needsResolve[idx];
       if (entry === undefined) continue;
@@ -155,6 +157,7 @@ export async function resolveOpenLr(
         const geom = await resolveOne(openlr, String(draft["id"]));
         results[idx] = geom !== null ? placed(draft, geom) : null;
       } catch (err) {
+        if (signal?.aborted) return;
         failed++;
         coreLog.warn(
           `[resolve] resolution failed for situation ${String(draft["id"])}:`,
@@ -166,6 +169,7 @@ export async function resolveOpenLr(
   await Promise.all(
     Array.from({ length: Math.min(RESOLVE_CONCURRENCY, needsResolve.length) }, () => worker()),
   );
+  signal?.throwIfAborted();
   results.forEach((r, index) => {
     if (r !== null) resolved.push(r);
     else {

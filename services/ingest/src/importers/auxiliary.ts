@@ -92,8 +92,8 @@ export async function runAuxiliary<T>(
   });
 }
 
-/** Reads the registries of catalogue resolvers with the installed importers. */
+/** Reads the registries of catalogue resolvers with the installed importers, until `signal` ends it. */
 export const interpretWith =
-  (runner: ImporterRunner): InterpretRegistry =>
+  (runner: ImporterRunner, signal?: AbortSignal): InterpretRegistry =>
   (operation, body) =>
-    runAuxiliary(runner, operation, { body });
+    runAuxiliary(runner, operation, { body, ...(signal ? { signal } : {}) });

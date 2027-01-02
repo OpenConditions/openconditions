@@ -480,7 +480,7 @@ async function readCell(
   claim?: Allocation,
 ): Promise<(work: Work) => Promise<CellAnswer>> {
   const at = now.toISOString();
-  const { permit, credentials } = egress;
+  const { permit, credentials, signal } = egress;
   const ttlSec = feed.onDemand?.ttlSec;
   if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
   const payloads: Record<string, readonly Buffer[]> = {};
@@ -494,7 +494,8 @@ async function readCell(
       {
         slot: slotOf(feed),
         resolvers: domainOf(feed).resolvers,
-        interpret: interpretWith(deps.importers ?? sharedImporters()),
+        interpret: interpretWith(deps.importers ?? sharedImporters(), signal),
+        signal,
         credentials,
         cell,
         ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
@@ -522,6 +523,7 @@ async function readCell(
     payloads: plainPayloads(payloads),
     interactive: true,
     turn,
+    signal,
   });
   logUnlicensed(feed.id, parse.unlicensed?.sources);
   const placed = placedRecords(parse, cell, slotOf(feed).cellReach);

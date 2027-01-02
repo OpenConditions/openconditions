@@ -260,6 +260,7 @@ async function finishEventPoll(
   const { resolved, dropped, failed, unlocatable } = await resolveOpenLr(
     parse.situations,
     deps.openlrClient ?? null,
+    deps.egress?.signal,
   );
   const accounting = parse.records;
   // A situation the resolver could not place is unlocatable only when the

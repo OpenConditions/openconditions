@@ -46,6 +46,7 @@ export function fetchStreamedBody(
   open: BodyStreamFactory,
   now: () => string = () => new Date().toISOString(),
   credentials: CredentialValues = NO_CREDENTIALS,
+  signal?: AbortSignal,
 ): Promise<HeldDocument> {
   const url = streamUrl(feed, credentials);
   return downloadDocument({
@@ -56,6 +57,7 @@ export function fetchStreamedBody(
     name: feed.id,
     open,
     now,
+    signal,
   });
 }
 
