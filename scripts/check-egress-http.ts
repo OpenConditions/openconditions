@@ -84,9 +84,9 @@ export const EGRESS_HTTP_EXCEPTIONS: EgressHttpExceptions = {
       reason: "Imports undici fetch as default transport for guarded download helper.",
     },
     "packages/ingest-framework/src/egress.ts": {
-      count: 2,
+      count: 3,
       reason:
-        "Canonical SSRF + DNS-pinning egress guard importing undici Agent/fetch and invoking its pinned baseFetch.",
+        "Canonical SSRF + DNS-pinning egress guard importing undici Agent/fetch, connecting to the pinned addresses and invoking its pinned baseFetch.",
     },
     "packages/openlr/src/client.ts": {
       count: 1,
