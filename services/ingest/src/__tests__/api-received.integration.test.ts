@@ -369,6 +369,31 @@ it("counts what a peer sent in the coverage", async () => {
   }
 });
 
+it.each([
+  ["a cancelled situation", "/situations", "situation", { status: "cancelled" }],
+  ["an ended situation", "/situations", "situation", { status: "ended" }],
+  ["a situation past its end", "/situations", "situation", { end: "2000-01-01T00:00:00Z" }],
+  ["an offer past its end", "/offers", "offer", { end: "2000-01-01T00:00:00Z" }],
+] as const)("neither lists nor counts %s of a peer", async (_, path, cls, validity) => {
+  const counted = async () =>
+    ((await get("/coverage"))["coverage"] as Rec[])
+      .filter((row) => row["class"] === cls)
+      .reduce((sum, row) => sum + Number(row["records"]), 0);
+  const before = [(await walk(path)).length, await counted()];
+  expect(before[1]).toBe(before[0]);
+  const [changed] = await ours.sql<{ ref: string; record: Rec }[]>`
+    SELECT ref, record FROM conditions.peer_record WHERE class = ${cls} ORDER BY ref LIMIT 1`;
+  const { ref, record } = changed!;
+  const over = { ...record, validity: { ...(record["validity"] as Rec), ...validity } };
+  try {
+    await ours.sql`UPDATE conditions.peer_record SET record = ${ours.sql.json(over as never)} WHERE ref = ${ref}`;
+    expect(await walk(path)).toHaveLength(before[0]! - 1);
+    expect(await counted()).toBe(before[0]! - 1);
+  } finally {
+    await ours.sql`UPDATE conditions.peer_record SET record = ${ours.sql.json(record as never)} WHERE ref = ${ref}`;
+  }
+});
+
 it("writes nothing a peer sent into this instance's own tables", async () => {
   const [row] = await ours.sql`
     SELECT (SELECT count(*)::int FROM conditions.situation WHERE instance_id <> ${INSTANCE}) AS situations,

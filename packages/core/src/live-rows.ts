@@ -1,7 +1,7 @@
 // What the readers of current rows share, kept out of the package barrel:
 // the latest-reading clauses and record columns of `listLatestObservations`
-// and `latestOfFeatures`, and the live-offer clauses of `listOffers` and
-// `offersOfFeatures`.
+// and `latestOfFeatures`, and what makes a situation, feature or offer live to
+// the lists, the coverage that counts them and the routing read.
 import { FUSED_PUBLIC_SOURCE_ID, FUSED_SOURCE_ID } from "@openconditions/model";
 import { ownOriginClause } from "./received.js";
 import { derivedExit, type Scope, scopeClauses } from "./record-filters.js";
@@ -49,6 +49,32 @@ export const standingClauses = (
   carriedClause(cls, t, at),
   ownOriginClause(t),
 ];
+
+/**
+ * The WHERE clauses of the records aliased `t` that do not say themselves that
+ * they are over at `at`: their validity has not ended, and a situation is neither
+ * ended nor cancelled. They hold for a received record as for one of this
+ * instance's own, since the received relations know only until when a peer's
+ * grant carries one.
+ */
+export const validityClauses = (
+  cls: "situation" | "feature" | "offer",
+  t: string,
+  at: string,
+): string[] =>
+  cls === "feature"
+    ? []
+    : [
+        `(${t}.valid_to IS NULL OR ${t}.valid_to > ${at}::timestamptz)`,
+        ...(cls === "situation" ? [`${t}.validity_status NOT IN ('ended', 'cancelled')`] : []),
+      ];
+
+/** The WHERE clauses of this instance's own records of a class that are live at `at`, as their list gives them. */
+export const liveClauses = (
+  cls: "situation" | "feature" | "offer",
+  t: string,
+  at: string,
+): string[] => [...standingClauses(cls, t, at), ...validityClauses(cls, t, at)];
 
 /**
  * The WHERE clauses `scope` adds over the latest-reading table aliased `t`,
@@ -114,12 +140,3 @@ export function readingColumns(t: string): string {
             ${t}.evidence_state, ${t}.confidence_score,
             false AS routing_eligible, ${t}.corroborations`;
 }
-
-/**
- * The WHERE clauses of the offers of the table aliased `t` live at `at` (a
- * placeholder of a timestamptz): they stand, and their validity has not ended.
- */
-export const liveOfferClauses = (t: string, at: string): string[] => [
-  ...standingClauses("offer", t, at),
-  `(${t}.valid_to IS NULL OR ${t}.valid_to > ${at}::timestamptz)`,
-];

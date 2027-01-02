@@ -7,7 +7,12 @@ import {
   type Registry,
 } from "@openconditions/model";
 import { withEvidence } from "./db/records.js";
-import { currentReadingClauses, liveOfferClauses, readingColumns } from "./live-rows.js";
+import {
+  currentReadingClauses,
+  liveClauses,
+  readingColumns,
+  validityClauses,
+} from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { receivedRelation } from "./received.js";
 import { binder, readExit, type Scope, scopeClauses } from "./record-filters.js";
@@ -352,7 +357,7 @@ export async function offersOfFeatures(
   const params: unknown[] = [q.at.toISOString()];
   const p = binder(params);
   const clauses = [
-    ...liveOfferClauses("o", "$1"),
+    ...liveClauses("offer", "o", "$1"),
     ...scopeClauses("o", q.scope),
     "o.subject_class = 'feature'",
     `o.subject_id = ANY(${p([...ownerOf.keys()])}::text[])`,
@@ -369,7 +374,7 @@ export async function offersOfFeatures(
         WHERE ${[
           "o.subject_id = ANY($2::text[])",
           "o.record #>> '{subject,class}' = 'feature'",
-          "(o.valid_to IS NULL OR o.valid_to > $1::timestamptz)",
+          ...validityClauses("offer", "o", "$1"),
           ...scopeClauses("o", q.scope),
         ].join(" AND ")}
         ORDER BY o.id`,

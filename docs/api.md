@@ -18,7 +18,7 @@ curl -fsS "$base/coverage" | jq '.coverage[] | select(.country == "FI" and .clas
 
 `/sources` describes the catalogue. It can name feeds with no data, protected feeds and parents whose children supply the records. The separate `crowd` entry describes local reports. `/coverage` gives an inventory by country, class and kind. For observations, filter by `property` and remember that the country comes from the source catalogue. In each group `lastSuccessAt` is the most recent success and `freshUntil` the earliest freshness deadline across sources.
 
-A positive count doesn't guarantee a usable result near you. The inventory can include events outside their validity period or records that a licence check removes from a response. [Query your area](#get-road-events) to check.
+A positive count doesn't guarantee a usable result near you. Like the lists, the inventory leaves out events and tariffs that are over and includes those that have not begun. It can also include records that a licence check removes from a response. [Query your area](#get-road-events) to check.
 
 Use `/openapi.json` for request parameters and response media types. For record schemas start at `/schemas/index.json`. Look up codes at `/taxonomy`. [The registry](registry.md) describes the source checkout. A server may run another version.
 

@@ -1113,4 +1113,37 @@ describe("GET /coverage", () => {
     expect(await counted("situation", events)).toBe(0);
     expect(await counted("feature", "es-minetur-fuel")).toBe(0);
   });
+
+  it("counts the situations and offers the lists give, and none that is over", async () => {
+    const events = "de-coverage-validity";
+    const locals = ["running", "planned", "past", "ended", "cancelled"];
+    await writeSituations(
+      sql,
+      events,
+      locals.map((local) => situationDraft(local, {}, events)),
+    );
+    const state = (local: string, status: string, end: string | null) => sql`
+      UPDATE conditions.situation SET validity_status = ${status}, valid_to = ${end}
+       WHERE source_id = ${events} AND id LIKE ${`%:${local}`}`;
+    await state("running", "active", null);
+    await state("planned", "planned", "2999-01-01T00:00:00Z");
+    await state("past", "active", "2026-09-22T11:00:00Z");
+    await state("ended", "ended", null);
+    await state("cancelled", "cancelled", null);
+    const offers = "de-bw-mobidata-charging";
+    const [lapsed] = ids((await get(`/offers?source=${offers}`)).body);
+    await sql`UPDATE conditions.offer SET valid_to = '2026-09-22T11:00:00Z' WHERE id = ${lapsed!}`;
+
+    const coverage = (await get("/coverage")).body["coverage"] as Rec[];
+    for (const [cls, path, source, count] of [
+      ["situation", "/situations", events, 2],
+      ["offer", "/offers", offers, 1],
+    ] as const) {
+      expect(ids((await get(`${path}?source=${source}`)).body), cls).toHaveLength(count);
+      const counted = coverage
+        .filter((c) => c["class"] === cls && (c["sources"] as string[]).includes(source))
+        .reduce((n, c) => n + (c["records"] as number), 0);
+      expect(counted, cls).toBe(count);
+    }
+  });
 });

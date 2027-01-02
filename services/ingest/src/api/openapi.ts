@@ -276,7 +276,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/coverage",
     operationId: "getCoverage",
     summary:
-      "Live records (not tombstoned, not past their expiry) per country, subdivision, class, kind and access mode, and live series per property, with the sources behind them. The public scope neither counts nor names a restricted source.",
+      "Live records per country, subdivision, class, kind and access mode, counted as the list of each class gives them by default (none that ended, was cancelled or expired), and live series per property, with the sources behind them. The public scope neither counts nor names a restricted source.",
     produces: ["application/json"],
   },
   {

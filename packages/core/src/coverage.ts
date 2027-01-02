@@ -1,5 +1,5 @@
 import { FUSED_SOURCE_IDS } from "@openconditions/model";
-import { currentReadingClauses, standingClauses } from "./live-rows.js";
+import { currentReadingClauses, liveClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { receivedRelation } from "./received.js";
 import { readExit, recordScopeClauses, type Scope, scopeClauses } from "./record-filters.js";
@@ -31,7 +31,9 @@ const iso = (v: unknown) =>
  * mode, and live series per property, with the sources behind them and how
  * fresh those sources are, as of `at` (default now), as `scope` may see
  * them: no record of a source withheld from it is counted and no such source
- * named. What counts is what the lists of each class would give. A reading has no country of its own: it counts
+ * named. What counts is what the lists of each class give at `at`, by the same
+ * clauses: no situation that ended, was cancelled or is past its end, nor an
+ * offer past its own. A reading has no country of its own: it counts
  * under its source's catalogue country (none for crowd readings, nor for one
  * a peer sent). What peers sent counts beside this instance's own and says
  * nothing of when its source was polled. Fused rows, `@fused` and
@@ -41,9 +43,16 @@ export async function readCoverage(
   db: QueryRunner,
   opts: { scope: Scope; at?: Date },
 ): Promise<CoverageRow[]> {
-  const live = (cls: "situation" | "feature" | "offer") =>
-    [...standingClauses(cls, "r", "$1"), ...recordScopeClauses("r", opts.scope)].join(" AND ");
-  const received = recordScopeClauses("r", opts.scope).join(" AND ");
+  const scoped = recordScopeClauses("r", opts.scope);
+  const records = (["situation", "feature", "offer"] as const).flatMap((cls) => [
+    `SELECT r.country, r.subdivision, '${cls}' AS class, r.kind, NULL::text AS property,
+            r.access_mode, r.source_id, r.source_id AS polled
+       FROM conditions.${cls} r WHERE ${[...liveClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
+    `SELECT r.record #>> '{location,admin,country}', r.record #>> '{location,admin,subdivision}',
+            '${cls}', r.kind, NULL, 'bulk', r.source_id, NULL
+       FROM ${receivedRelation[cls]("$1", readExit(opts.scope))} r
+      WHERE ${[...validityClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
+  ]);
   const currentReadings = [
     "l.source_id <> ALL($2::text[])",
     ...currentReadingClauses("l", "$1", opts.scope),
@@ -59,27 +68,13 @@ export async function readCoverage(
                     CASE c.class WHEN 'observation' THEN e.readings_until
                                  WHEN 'offer' THEN e.offers_until ELSE e.records_until END)
                 END) AS fresh_until
-       FROM (SELECT r.country, r.subdivision, 'situation' AS class, r.kind,
-                    NULL::text AS property, r.access_mode, r.source_id,
-                    r.source_id AS polled
-               FROM conditions.situation r WHERE ${live("situation")}
-             UNION ALL
-             SELECT r.country, r.subdivision, 'feature', r.kind, NULL, r.access_mode, r.source_id, r.source_id
-               FROM conditions.feature r WHERE ${live("feature")}
-             UNION ALL
-             SELECT r.country, r.subdivision, 'offer', r.kind, NULL, r.access_mode, r.source_id, r.source_id
-               FROM conditions.offer r WHERE ${live("offer")}
+       FROM (${records.join("\nUNION ALL\n")}
              UNION ALL
              SELECT s.country, s.subdivision, 'observation', 'observation', l.property,
                     l.access_mode, l.source_id, l.source_id
                FROM conditions.observation_latest l
                LEFT JOIN conditions.source s ON s.id = l.source_id
               WHERE ${currentReadings}
-             UNION ALL
-             SELECT r.record #>> '{location,admin,country}',
-                    r.record #>> '{location,admin,subdivision}', r.class, r.kind, NULL, 'bulk',
-                    r.source_id, NULL
-               FROM ${receivedRelation.any("$1", readExit(opts.scope))} r WHERE ${received}
              UNION ALL
              SELECT NULL, NULL, 'observation', 'observation', l.property, 'bulk', l.source_id, NULL
                FROM ${receivedRelation.observation("$1", readExit(opts.scope))} l

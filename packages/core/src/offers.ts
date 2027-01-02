@@ -1,4 +1,4 @@
-import { liveOfferClauses } from "./live-rows.js";
+import { liveClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { pageOverBoth, receivedRelation } from "./received.js";
 import {
@@ -52,9 +52,7 @@ async function offerPage(
 ): Promise<{ rows: Rec[]; next: string | null }> {
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
-  const live = received
-    ? ["(o.valid_to IS NULL OR o.valid_to > $1::timestamptz)"]
-    : liveOfferClauses("o", "$1");
+  const live = (received ? validityClauses : liveClauses)("offer", "o", "$1");
   const clauses = [...live, ...recordFilterClauses("o", q, p)];
   if (q.horizonDays !== undefined) {
     clauses.push(

@@ -1,6 +1,6 @@
 import { type SEVERITY_LABELS, UpstreamSource } from "@openconditions/model";
 import { EVIDENCE, withEvidence } from "./db/records.js";
-import { standingClauses } from "./live-rows.js";
+import { standingClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { pageClosuresFirst, pageOverBoth, receivedRelation } from "./received.js";
 import {
@@ -211,10 +211,7 @@ async function situationPage(
       `(s.valid_from IS NULL OR s.valid_from <= ${p((q.to ?? new Date(at)).toISOString())}::timestamptz)`,
     );
   } else {
-    clauses.push(
-      "(s.valid_to IS NULL OR s.valid_to > $1::timestamptz)",
-      "s.validity_status NOT IN ('ended', 'cancelled')",
-    );
+    clauses.push(...validityClauses("situation", "s", "$1"));
   }
   if (q.excludeKinds?.length) clauses.push(`s.kind <> ALL(${p([...q.excludeKinds])}::text[])`);
   if (q.subtypes?.length) clauses.push(`s.subtype = ANY(${p([...q.subtypes])}::text[])`);
