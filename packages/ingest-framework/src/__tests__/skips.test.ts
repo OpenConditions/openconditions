@@ -1,5 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { __resetSkips, addSkips, drainSkipped, recordSkipped, skippedRecords } from "../skips.js";
+import {
+  __resetSkips,
+  addSkips,
+  drainSkipped,
+  drainUnread,
+  keepPart,
+  recordEnded,
+  recordSkipped,
+  recordUnread,
+  skippedRecords,
+} from "../skips.js";
 
 describe("skip tally", () => {
   beforeEach(() => __resetSkips());
@@ -21,6 +31,31 @@ describe("skip tally", () => {
     expect(addSkips({ malformed: 1 }, { malformed: 2, unknown_type: 1 })).toEqual({
       malformed: 3,
       unknown_type: 1,
+    });
+  });
+});
+
+describe("an entry that nobody can read and that is said to have ended", () => {
+  beforeEach(() => __resetSkips());
+  const unread = () => {
+    recordUnread("a", "no_geometry", ["over", "stands"]);
+    keepPart("a", "over-part");
+    keepPart("a", "part");
+  };
+  const ended = () => recordEnded("a", "over", "over-part");
+
+  it.each([
+    ["before", [ended, unread]],
+    ["after", [unread, ended]],
+  ])("has ended, said %s it was left out", (_, steps) => {
+    for (const step of steps) step();
+    // Passed on although every entry names its record.
+    expect(drainUnread("a")).toEqual({
+      entries: 1,
+      ids: ["stands"],
+      unnamed: 0,
+      parts: ["part"],
+      settled: ["over"],
     });
   });
 });

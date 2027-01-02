@@ -37,6 +37,7 @@ interface Unread {
   ids: Set<string>;
   parts: Set<string>;
   settled: Set<string>;
+  endedParts: Set<string>;
   entries: number;
   unnamed: number;
   expiresAt?: string;
@@ -47,7 +48,14 @@ const unreadBySource = new Map<string, Unread>();
 function unreadOf(sourceId: string): Unread {
   let unread = unreadBySource.get(sourceId);
   if (unread === undefined) {
-    unread = { ids: new Set(), parts: new Set(), settled: new Set(), entries: 0, unnamed: 0 };
+    unread = {
+      ids: new Set(),
+      parts: new Set(),
+      settled: new Set(),
+      endedParts: new Set(),
+      entries: 0,
+      unnamed: 0,
+    };
     unreadBySource.set(sourceId, unread);
   }
   return unread;
@@ -150,9 +158,15 @@ export function readRecord(
   }
 }
 
-/** Says that the record stored under `id` has ended by the answer's own word: no unread entry is of it. */
-export function recordEnded(sourceId: string, id: string): void {
-  unreadOf(sourceId).settled.add(id);
+/**
+ * Says that the record stored under `id` has ended by the answer's own word, which outweighs
+ * whatever else of it cannot be read. `part` is the source's own id of one that may be a part
+ * of a situation, as {@link keepPart} has it.
+ */
+export function recordEnded(sourceId: string, id: string, part?: string): void {
+  const { settled, endedParts } = unreadOf(sourceId);
+  settled.add(id);
+  if (part !== undefined) endedParts.add(part);
 }
 
 /**
@@ -168,15 +182,14 @@ export function drainUnread(sourceId: string): UnreadEntries | undefined {
   const unread = unreadBySource.get(sourceId);
   unreadBySource.delete(sourceId);
   if (unread === undefined) return undefined;
-  const { ids, parts, settled, entries, unnamed, expiresAt } = unread;
+  const { ids, parts, settled, endedParts, entries, unnamed, expiresAt } = unread;
   if (entries === 0) return undefined;
   return {
     entries,
-    ids: [...ids],
+    ids: [...ids].filter((id) => !settled.has(id)),
     unnamed,
-    parts: [...parts],
-    // They matter beside entries that could be of any record.
-    settled: unnamed === 0 ? [] : [...settled],
+    parts: [...parts].filter((part) => !endedParts.has(part)),
+    settled: [...settled],
     ...(expiresAt === undefined ? {} : { expiresAt }),
   };
 }
