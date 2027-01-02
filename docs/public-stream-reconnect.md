@@ -11,7 +11,7 @@ Use `GET /stream` for a changing view of public situations. This example follows
 curl -N 'http://127.0.0.1:4100/stream?bbox=24,60,25,61'
 ```
 
-Leave the connection open. When nothing changes you can see `: ping` comments. Press Ctrl+C to disconnect. You can filter by `bbox`, `kind`, `excludeKind`, `type`, `domain`, `source`, `origin` and `minSeverity`. The stream excludes observations and an operator token doesn't broaden it.
+Leave the connection open. When nothing changes you can see `: ping` comments. Press Ctrl+C to disconnect. You can filter by `bbox`, `kind`, `excludeKind`, `type`, `domain`, `source`, `origin` and `minSeverity`. The stream excludes observations and an operator token doesn't broaden it. Of [records from peers](api.md#records-from-peers) it sends those you may display. Before you warn anyone of one, ask `/situations` with `use=alerts`.
 
 ## Update a local view
 

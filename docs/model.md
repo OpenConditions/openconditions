@@ -19,6 +19,15 @@ A charging station can have several plugs, a price schedule and a changing numbe
 
 For the first three together, use [feature expansions](api.md#find-facilities-and-readings). Records share location, provenance and time fields. Kind, type and subtype describe a situation, feature or offer. A property identifies what an observation measures. A domain can contain several record classes.
 
+### Fields to read with care
+
+- `validity.status` is the state the publisher declared. It doesn't say whether a record applies now. An `active` closure can start tomorrow or apply only at night. Evaluate `start`, `end`, `periods` and `exceptions` for that.
+- `freshness.expiresAt` ends a record as well. Don't use it after that instant, even if `validity.end` is later.
+- Texts such as a situation's `headline` and a feature's `name` are lists of `{lang, text}`. The first entry is in the source's main language. `machine: true` marks a machine translation.
+- A reading's `result` has a `type`, which says what other fields it has. A `quantity` has a `value` and a `unit`, a `money` result an `amount` and a `currency`. Any property can also give `unknown` or `not_applicable`, which have no value. Don't read either as zero.
+- Amounts of money are decimal numbers in a string, such as `"1.759"`.
+- `phenomenonTime` is either one `instant` or a period with `start` and `end`.
+
 ### IDs
 
 Treat `oc:<class>:<namespace>:<localId>` as opaque. The namespace usually identifies a source. Locally originated records can use the instance ID. A local ID can contain colons. Use `parseRecordId` to split it. Keep the publisher's native ID in provenance. `provenance.sourceFormat` names the format the record was read from, such as `datex2`. It is a label of 1 to 64 lower-case letters, digits and single hyphens. An instance can store and exchange a record whose format it has no parser for, and the label grants no rights. `sourceRecordId` escapes percent signs and line breaks and uses a digest when an ID would exceed the 512-byte limit for revisioned records.

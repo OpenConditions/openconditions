@@ -38,7 +38,7 @@ curl -fsS "$base/situations?source=fi-digitraffic-events&bbox=24,60,25,61&horizo
   jq '.records[] | {id, validity, geometry: .location.geometry}'
 ```
 
-The second request excludes future starts. Check `validity` and `geometry` for each match. An empty last page looks like `{"records":[],"next":null}`.
+The second request excludes future starts. Check `validity` and `geometry` for each match. [Read a record's fields](model.md#fields-to-read-with-care) explains which fields are easily misread. An empty last page looks like `{"records":[],"next":null}`.
 
 Use `kind`, `type`, `subtype`, `minSeverity` or `origin` to narrow situations. A classification such as roadworks doesn't tell you which lane is closed. Read the [effects and their validity](model.md#roads), or use [routing outputs](routing.md).
 
@@ -50,7 +50,7 @@ Use `kind`, `type`, `subtype`, `minSeverity` or `origin` to narrow situations. A
 
 ### Read another page
 
-Send the same filters and the previous `next` as `cursor`. Treat it as opaque. Its form can change, and one that no page gave out is answered with 400. Stop when `next` is null. A page can be short, or even empty, while `next` is set, because one request to `/features` or `/observations/latest` looks through at most 20,000 stored entries. This happens when few of them match filters such as `origin`, `since` or `minConfidence`, or when many come from sources withheld from you. Collections default to 500 records and accept limits from 1 to 5,000. Data can change between requests.
+Send the same filters and the previous `next` as `cursor`. Treat it as opaque. Its form can change, and one that no page gave out is answered with 400. Stop when `next` is null. A page can be short, or even empty, while `next` is set, on every list. Records withheld from you are left out of their page. One request to `/features` or `/observations/latest` also looks through at most 20,000 stored entries, which matters if few of them match filters such as `origin`, `since` or `minConfidence`. Collections default to 500 records and accept limits from 1 to 5,000. Data can change between requests.
 
 ```bash
 cursor=$(printf '%s\n' "$page" | jq -r '.next // empty')
@@ -60,11 +60,11 @@ if [ -n "$cursor" ]; then
 fi
 ```
 
-A single record read uses the **full** ID as one URL-encoded path segment. A literal `#` must become `%23`. The situation response includes the record and any available binding information.
+A single record read uses the **full** ID as one URL-encoded path segment. A literal `#` must become `%23`. The record is under `record`, as it is for a single feature or offer. For a situation, any available binding information stands beside it.
 
 ```bash
 id=$(printf '%s\n' "$page" | jq -r '.records[0].id // empty | @uri')
-if [ -n "$id" ]; then curl -fsS "$base/situations/$id"; fi
+if [ -n "$id" ]; then curl -fsS "$base/situations/$id" | jq '.record.headline'; fi
 ```
 
 ### Reuse an answer

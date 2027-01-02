@@ -172,7 +172,8 @@ The same goes for one entry of a list. Never drop it silently and never let one 
 - `recordUnread(sourceId, reason, id)` is for an entry that cannot be read but still gives the ID its record is stored under. That record stands as long as the entry is listed. Read the ID before anything else in the entry.
 - `recordSkipped(sourceId, reason)` is for an entry that does not say which record it is. Records that go missing at the same time are kept for a few days. Use it also if one part of the ID cannot be read, such as the party of an OCPI location. An entry named by another ID than its record is stored under ends that record. If an entry can have one of several IDs, `statedId` gives the first it states, or none if that one cannot be read.
 - `countSkipped(sourceId, reason)` is for a part or a value that is left out of a record you do return, or for a live state.
-- `readRecord(sourceId, read, out, id)` reads one entry and does the first or second of these if a field has another type than the format gives it.
+- `keepPart(sourceId, recordId)` is for an entry that is one part of a situation built from several entries. `recordId` is the publisher's own ID of that part. What is stored of the part stands, and the other parts are updated. Call it in addition to `recordUnread`. For road events `skipEvent` does both.
+- `readRecord(sourceId, read, out, id)` reads one entry and takes back what it added to `out` if a field has another type than the format gives it. With an `id` it then calls `recordUnread`, without one `countSkipped`. Nothing stored is kept in the second case. If an entry of its own doesn't give its ID, call `recordSkipped` yourself.
 
 A test changes one field after another in each format's fixture to a form nobody reads, then the ID of an unreadable entry as well, and checks that no record ends. It runs over every format in the [ledger](#add-it-to-the-ledger).
 
