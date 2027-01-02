@@ -94,7 +94,7 @@ const FILES: Readonly<Record<string, string>> = {
     "the situation a vote names, of which the answer says nothing",
   "services/federation/src/archive.ts":
     "the archive's files, built without what is withheld and withdrawn with a use",
-  "services/federation/src/main.ts": "which peers anything is held of, no record",
+  "services/federation/src/db.ts": "which peers anything is held of, no record",
   "services/federation/src/ops/admin.ts":
     "the operator's choice of origins and blocked peers, no record",
   "services/federation/src/outbox-window.ts": "positions in the journal, no record",
