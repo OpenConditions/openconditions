@@ -146,6 +146,11 @@ it.each([
     "Open Government Licence https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
     "OGL-UK-3.0",
   ],
+  ["Open Government Licence v3.0", "OGL-UK-3.0"],
+  ["open government licence \u2013 canada", "OGL-Canada-2.0"],
+  ["Licence Ouverte / Open Licence 2.0 (Etalab)", "etalab-2.0"],
+  ["Licence Ouverte 2.0", "etalab-2.0"],
+  ["Licence Ouverte / Open Licence version 1.0", "LicenseRef-Licence-Ouverte-1.0"],
 ])("knows the licence written %j", (written, id) => {
   expect(reusableLicense(written)?.id).toBe(id);
 });
@@ -156,14 +161,20 @@ it.each([
   "NOASSERTION",
   "constructor",
   "Open data",
-  // Another version, and terms its words say more of.
+  // Another version or none, and terms its words say more of.
   "CC BY 3.0",
+  "Open Government Licence",
+  "Open Government Licence v2.0",
+  "Licence Ouverte",
+  "Open Government Licence v3.0, except for the logos",
+  "Rights not verified",
   "CC BY-NC 4.0",
   "CC BY 4.0, not for commercial use",
   "Licensed under Attribution-NonCommercial-ShareAlike 3.0 : http://creativecommons.org/licenses/by-nc-sa/3.0/",
   "https://creativecommons.org/licenses/by-nc/4.0/",
   // Known, and sold by permission only.
   "LicenseRef-opendata-swiss-terms-by-ask",
+  "opendata.swiss terms of use: open use, must provide the source, commercial use by permission",
 ])("clears nothing under %j", (written) => {
   expect(reusableLicense(written)).toBeUndefined();
 });

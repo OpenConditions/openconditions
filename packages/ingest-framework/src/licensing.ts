@@ -85,7 +85,7 @@ export function captureLicensing(
   });
 }
 
-/** What aggregators write for a registered licence, beside its id, its page and its DCAT-AP.de code. */
+/** What aggregators write for a registered licence, beside its id, its name, its page and its DCAT-AP.de code. */
 const WRITTEN_AS: readonly (readonly [RegExp, string])[] = [
   [/^CC[- ]?0(?:[- ]1\.0(?: Universal)?)?$/i, "CC0-1.0"],
   [/^CC[- ]BY[- ]4\.0$/i, "CC-BY-4.0"],
@@ -100,6 +100,8 @@ const WRITTEN_AS: readonly (readonly [RegExp, string])[] = [
     "DL-DE-BY-2.0",
   ],
   [/^dl-de\/zero-2-0$|^Datenlizenz Deutschland\W+Zero\W+(?:Version )?2\.0$/i, "DL-DE-ZERO-2.0"],
+  [/^Licence Ouverte(?: \/ Open Licence)? (?:version )?1\.0$/i, "LicenseRef-Licence-Ouverte-1.0"],
+  [/^Licence Ouverte(?: \/ Open Licence)? (?:version )?2\.0$/i, "etalab-2.0"],
 ];
 
 /** Words, in a text or an address, that keep commercial use or changed copies from whoever receives the data. */
@@ -114,6 +116,7 @@ const pageOf = (url: string) =>
     .replace(/\/+$/, "");
 
 const BY_PAGE = new Map(LICENSES.map((license) => [pageOf(license.url), license]));
+const BY_NAME = new Map(LICENSES.map((license) => [license.name.toLowerCase(), license]));
 
 /** What one name of a licence, a text or a page, says of it; undefined where it settles none. */
 function namedLicense(name: string): LicenseInfo | "restricted" | undefined {
@@ -128,7 +131,7 @@ function namedLicense(name: string): LicenseInfo | "restricted" | undefined {
   );
   if (coded === "restricted") return coded;
   const id = coded ?? WRITTEN_AS.find(([words]) => words.test(text))?.[1] ?? text;
-  const license = licenseInfo(id) ?? BY_PAGE.get(page);
+  const license = licenseInfo(id) ?? BY_PAGE.get(page) ?? BY_NAME.get(text.toLowerCase());
   if (license === undefined) return undefined;
   if (license.redistribution === false || license.commercialUse === false) return "restricted";
   return license.redistribution && license.commercialUse ? license : undefined;
