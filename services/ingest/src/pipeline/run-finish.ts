@@ -308,17 +308,23 @@ async function finishEventPoll(
   const situations = resolved.map((draft) => stampAttribution(draft, src, polledAt));
 
   const whole = wholeIn(poll, slot, parse);
+  const { terminal = 0, unlocatable: unplaced = 0 } = accounting ?? {};
+  const messages = parse.bulletin;
+  const decided =
+    messages === undefined
+      ? terminal + unplaced
+      : messages.terminal + messages.expired + messages.withheld;
   // A complete snapshot withdraws every situation it does not hold, so a suspicious
   // one is as dangerous as a parse error. Checks that held every record against
   // the publisher's own state leave nothing to suspect. Of an accounted snapshot,
   // whose every input record has an explicit disposition, an empty one alone is:
   // the unlocatable check inside the publication transaction protects a
-  // still-published record.
+  // still-published record. What a bulletin decided on a message is explicit too.
   if (whole.situations && poll.session?.accounted !== true) {
     const why = await heldBack(poll, slot, "situation", "event", situations, {
       unread: dropped + parseRejected,
-      accounted: accounting !== undefined,
-      settled: accounting === undefined ? 0 : accounting.terminal + accounting.unlocatable,
+      accounted: accounting !== undefined || parse.bulletin !== undefined,
+      settled: decided,
     });
     if (why !== undefined) return failHeldBack(poll, why);
   }
