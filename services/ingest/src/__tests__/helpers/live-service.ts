@@ -49,7 +49,7 @@ registerHooks({
 `;
 const UNDICI = `
 const real = await import(process.env.REAL_UNDICI);
-export const { Agent, setGlobalDispatcher, interceptors, request, FormData, Headers, Response } = real;
+export const { Agent, buildConnector, setGlobalDispatcher, interceptors, request, FormData, Headers, Response } = real;
 export const fetch = (input, init = {}) => {
   const url = new URL(process.env.PROVIDER_DOUBLE);
   url.searchParams.set("url", String(input?.url ?? input));
