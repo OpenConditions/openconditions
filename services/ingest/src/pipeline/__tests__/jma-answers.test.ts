@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { testImporters } from "../../__tests__/helpers/importers.js";
 import { JMA_ROOT, jmaPoll, memoryStore } from "../../__tests__/helpers/jma.js";
+import { acquisitionBudget } from "../acquisition-budget.js";
 import { confirmedIndexes } from "../jma-answers.js";
 
 const importers = testImporters();
@@ -23,6 +24,30 @@ const index = (urls: readonly string[] = [], updated = "2026-11-09T11:01:10Z") =
   `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${updated}</updated>${urls
     .map((u) => `<entry><id>${u}</id><link href="${u}"/></entry>`)
     .join("")}</feed>`;
+
+test("every request of a JMA poll passes its gate and its budget", async () => {
+  const passed: string[] = [];
+  const budget = acquisitionBudget({ requests: 1, bytes: 1_000_000, deadlineSec: 30 });
+  try {
+    const poll = jmaPoll(importers, {
+      store: memoryStore(),
+      fetch: async () =>
+        new Response(index(), { headers: { date: new Date(now).toUTCString(), etag: '"a"' } }),
+      now: () => now,
+      work: {
+        dispatch: async ({ host }) => {
+          passed.push(host);
+          return () => {};
+        },
+        metered: budget.metered,
+      },
+    });
+    await expect(poll).rejects.toThrow("acquisition request budget exceeded");
+    expect(passed).toEqual(["www.data.jma.go.jp", "www.data.jma.go.jp"]);
+  } finally {
+    budget.close();
+  }
+});
 
 describe("the freshness of JMA's indexes", () => {
   function setup(response: () => Response) {

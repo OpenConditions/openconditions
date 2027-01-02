@@ -58,7 +58,7 @@ export function isPublicUrl(url: string): boolean {
  * whose redirect it follows: that one only. The operator allows a private host
  * for what is configured to go there, not for where a publisher sends it.
  */
-export function allowedHostsFrom(
+function allowedHostsFrom(
   from: string | undefined,
   allowedHosts: ReadonlySet<string> | undefined,
 ): ReadonlySet<string> | undefined {
@@ -128,8 +128,7 @@ export interface DispatchRequest {
  * read, or given up and the connection closed. It is not called for a request cut
  * off before its answer began, by its deadline or its caller, which the publisher
  * may still be working on. `receivedBytes` is what the answer's body took on the
- * wire where its length was declared, else what of it was read; absent where
- * the client cannot tell.
+ * wire where its length was declared, else what of it was read; absent, none.
  */
 export type DispatchGate = (request: DispatchRequest) => Promise<DispatchSettled>;
 export type DispatchSettled = (
@@ -140,6 +139,8 @@ export type DispatchSettled = (
 export interface FetchGuardOptions {
   /** What every request, redirect hops included, has to pass before it is sent. */
   dispatch?: DispatchGate;
+  /** Wraps the client that sends, whichever a request goes by: what it sends and receives is counted there. */
+  metered?: (send: typeof fetch) => typeof fetch;
   /** Exact local interpreters granted to this service, independent of the host allowlist. */
   osmQueryInterpreters?: ReadonlySet<string>;
   /** Max response-body bytes (declared + streamed). Aborts mid-stream when exceeded. */
@@ -160,7 +161,7 @@ export interface FetchGuardOptions {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /** The request headers a redirect to another host keeps: none can carry a credential. */
-export const CROSS_HOST_HEADERS: ReadonlySet<string> = new Set([
+const CROSS_HOST_HEADERS: ReadonlySet<string> = new Set([
   "accept",
   "accept-language",
   "content-type",
@@ -168,7 +169,7 @@ export const CROSS_HOST_HEADERS: ReadonlySet<string> = new Set([
 ]);
 
 /** The headers that describe a request body, dropped with it when a redirect turns the request into a GET. */
-export const BODY_HEADERS: ReadonlySet<string> = new Set([
+const BODY_HEADERS: ReadonlySet<string> = new Set([
   "content-encoding",
   "content-language",
   "content-length",
@@ -177,7 +178,7 @@ export const BODY_HEADERS: ReadonlySet<string> = new Set([
 ]);
 
 /** Wait for an operation without letting an unresponsive DNS resolver or body outlive the deadline. */
-export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     // A request budget can abort synchronously while creating this promise.
     // Observe its rejection even though the caller already has the reason.
@@ -195,7 +196,7 @@ export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): P
  * The time one request has, its body and redirects included. The wait for its
  * reservation is not the publisher's and is counted apart, within as much again.
  */
-export function spentTime(budgetMs: number, late: (what: "fetch" | "reservation") => void) {
+function spentTime(budgetMs: number, late: (what: "fetch" | "reservation") => void) {
   let left = budgetMs;
   let since = performance.now();
   const arm = (ms: number, what: "fetch" | "reservation") => {
@@ -298,22 +299,47 @@ function urlOf(input: string | URL | Request): string {
   return input.url;
 }
 
-/** Optional mTLS material of the pinned dispatcher, shown only to the host a request was made to. */
+/** What the connection of a request needs besides its address. */
 export interface GuardedConnectOptions {
+  /** The client certificate, shown only to the host the request was made to. */
   cert?: string;
   key?: string;
   ca?: string;
+  /**
+   * Sends the request in place of the base fetch: one exchange, no redirect
+   * followed. It resolves the name again, since nobody can pin its connection, so
+   * it is given `https` addresses only, where a host has to prove its name.
+   */
+  client?: typeof fetch;
 }
 
 // `dispatcher` is an undici extension to the standard RequestInit — undici's
 // fetch reads it, a test's fake baseFetch ignores it.
 type PinnedInit = RequestInit & { dispatcher?: unknown };
 
+/** `connect` is this guard's own extension: it reads it and sends it to nobody. */
+type GuardedInit = RequestInit & { connect?: GuardedConnectOptions };
+
+/**
+ * `guarded` with what the connection of its requests needs. That travels on the
+ * request, as its headers do, so every layer between here and {@link guardedFetch}
+ * treats the request like any other.
+ */
+export function withConnection(
+  guarded: typeof fetch,
+  connect: GuardedConnectOptions,
+): typeof fetch {
+  return (input, init) => {
+    const own = (init as GuardedInit | undefined)?.connect;
+    return guarded(input, { ...init, connect: { ...own, ...connect } } as GuardedInit);
+  };
+}
+
 /**
  * Passes one request through `dispatch` outside its own time. A reservation
  * that comes once the request was given up is of one never sent: it ends at once.
  */
-export async function reserve(
+async function reserve(
   dispatch: DispatchGate | undefined,
   host: string,
   time: ReturnType<typeof spentTime>,
@@ -342,8 +368,9 @@ export async function reserve(
  * hostname). This closes the DNS-rebinding TOCTOU — a short-TTL name cannot pass
  * the check and then re-resolve to a private IP for the actual socket. Because
  * the dispatcher is honored by undici's fetch, `baseFetch` MUST default to
- * undici's fetch. `connect` carries optional mTLS material so the mTLS path pins
- * on the SAME dispatcher. `lookup` is injectable for tests.
+ * undici's fetch. `connect` is what the connection of every request needs, and a
+ * request can bring more ({@link withConnection}): a client certificate pins on
+ * the SAME dispatcher. `lookup` is injectable for tests.
  */
 export function guardedFetch(
   baseFetch: typeof fetch = undiciFetch as unknown as typeof fetch,
@@ -354,8 +381,9 @@ export function guardedFetch(
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const startUrl = urlOf(input);
     let currentUrl = startUrl;
-    let currentInit: RequestInit = { ...(init ?? {}) };
-    let tls = connect;
+    const { connect: own, ...sent } = (init ?? {}) as GuardedInit;
+    let needs: GuardedConnectOptions = { ...connect, ...own };
+    let currentInit: RequestInit = sent;
     let redirectedBy: string | undefined;
 
     const controller = new AbortController();
@@ -390,6 +418,10 @@ export function guardedFetch(
         assertPublicUrl(currentUrl, allowedHosts);
         assertProviderMethod(currentUrl, currentInit);
         const destination = new URL(currentUrl);
+        const { client, ...tls } = needs;
+        if (client && destination.protocol !== "https:") {
+          throw new Error("Impersonated requests must use https");
+        }
         const host = hostOfUrl(destination);
         // A grant admits direct queries only. Never extend it to an entire
         // hostname or a redirect target.
@@ -413,27 +445,30 @@ export function guardedFetch(
         // HTTP/1.1 only: an HTTP/2 publisher resets a stream whose window stays
         // full while a long parse blocks the event loop (DGT, FIRMS and Bison
         // Futé did, mid-body), where HTTP/1.1 leaves the bytes waiting in TCP.
-        agent = new Agent({
-          allowH2: false,
-          connect: {
-            autoSelectFamily: true,
-            lookup: (
-              _h: string,
-              _o: unknown,
-              cb: (e: Error | null, addrs: LookupAddress[]) => void,
-            ) => cb(null, pinned),
-            ...(tls.cert ? { cert: tls.cert, key: tls.key, ca: tls.ca } : {}),
-          },
-        });
+        if (!client) {
+          agent = new Agent({
+            allowH2: false,
+            connect: {
+              autoSelectFamily: true,
+              lookup: (
+                _h: string,
+                _o: unknown,
+                cb: (e: Error | null, addrs: LookupAddress[]) => void,
+              ) => cb(null, pinned),
+              ...(tls.cert ? tls : {}),
+            },
+          });
+        }
 
         settled = await reserve(opts.dispatch, destination.host, time, signal);
         signal.throwIfAborted();
+        const send = client ?? baseFetch;
         const res = await withinDeadline(
-          baseFetch(currentUrl, {
+          (opts.metered?.(send) ?? send)(currentUrl, {
             ...currentInit,
             redirect: "manual",
             signal,
-            dispatcher: agent,
+            ...(agent ? { dispatcher: agent } : {}),
           } as PinnedInit),
           signal,
         );
@@ -442,7 +477,7 @@ export function guardedFetch(
         if (REDIRECT_STATUSES.has(res.status)) {
           const location = res.headers.get("location");
           void res.body?.cancel().catch(() => {});
-          void agent.destroy().catch(() => {});
+          void agent?.destroy().catch(() => {});
           agent = undefined;
           settle();
           if (grantedQuery || currentInit.redirect === "error")
@@ -479,7 +514,7 @@ export function guardedFetch(
               CROSS_HOST_HEADERS.has(k),
             );
             currentInit = { ...currentInit, headers: new Headers(kept) };
-            tls = {};
+            needs = client ? { client } : {};
           }
           currentUrl = next;
           redirectedBy = host;

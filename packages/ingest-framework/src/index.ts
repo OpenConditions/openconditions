@@ -22,6 +22,7 @@ export * from "./catalog/terms.js";
 export * from "./crowd.js";
 export * from "./download.js";
 export * from "./egress.js";
+export { endpointFetch } from "./endpoint-budget.js";
 export * from "./fetch.js";
 export type { ListedFile } from "./fetch-generation.js";
 export { DEFAULT_MAX_PAGES } from "./fetch-pagination.js";

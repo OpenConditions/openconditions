@@ -22,7 +22,7 @@ import {
   parseAllowedHosts,
   resolvePublicIps,
 } from "../egress.js";
-import { guardedImpersonatingFetch } from "../impersonate.js";
+import { impersonatingFetch } from "../impersonate.js";
 
 describe("assertPublicUrl", () => {
   it("accepts ordinary public https/http URLs", () => {
@@ -844,9 +844,9 @@ describe("the dispatch gate", () => {
         body: null,
       })),
     };
-    const guard = { ...limits };
+    const connect = { client: impersonatingFetch(client) };
     await expect(
-      guardedImpersonatingFetch({ client, lookup, guard, dispatch })("https://a.test/"),
+      guardedFetch(undefined, { ...limits, dispatch }, connect, lookup)("https://a.test/"),
     ).rejects.toThrow("superseded");
     expect(client.fetch).toHaveBeenCalledOnce();
     expect(log).toEqual(["pass a.test", "end a.test 302"]);

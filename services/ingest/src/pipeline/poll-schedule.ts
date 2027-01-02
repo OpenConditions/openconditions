@@ -71,7 +71,7 @@ export function scheduledRequests(
   return {
     ...deps,
     egress: {
-      signal: work.signal,
+      ...work,
       async gate(request) {
         if (started) return work.gate(request);
         const settle = await work.gate(request, { reservedFor });

@@ -2,7 +2,7 @@ import type { AcquisitionDescriptor } from "@openconditions/importer-contract";
 import {
   AcquisitionPort,
   type AnswerStore,
-  type DispatchGate,
+  type FetchGuardOptions,
   guardedFetch,
   type HeldAnswer,
   type LookupFn,
@@ -131,15 +131,16 @@ export function jmaPort(opts: {
   signal: AbortSignal;
   fetch: typeof fetch;
   lookup?: LookupFn;
-  dispatch?: DispatchGate;
+  /** What every request of the poll passes. */
+  work?: Pick<FetchGuardOptions, "dispatch" | "metered">;
 }): AcquisitionPort {
-  const { store, egress, limits, now, signal, lookup, dispatch } = opts;
+  const { store, egress, limits, now, signal, lookup, work } = opts;
   if (!egress.trim()) throw new Error("JMA: shared egress identity required");
   const guard = {
     maxBytes: limits.answerBytes,
     timeoutMs: REQUEST_TIMEOUT_MS,
     maxRedirects: 0,
-    ...(dispatch ? { dispatch } : {}),
+    ...work,
   };
   return new AcquisitionPort({
     limits,

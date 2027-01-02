@@ -1,6 +1,10 @@
 import { writeJmaCheckpoint } from "@openconditions/hazards";
 import { plannedBy } from "@openconditions/importer-contract";
-import type { AcquisitionPort, LookupFn } from "@openconditions/ingest-framework";
+import type {
+  AcquisitionPort,
+  FetchGuardOptions,
+  LookupFn,
+} from "@openconditions/ingest-framework";
 import { slotOf } from "../../domains.js";
 import type { PlannedRequest } from "../../importers/operations.js";
 import { type Acquired, acquire } from "../../importers/plan.js";
@@ -22,6 +26,7 @@ interface PortOptions {
   fetch: typeof fetch;
   egress?: string;
   signal?: AbortSignal;
+  work?: Pick<FetchGuardOptions, "dispatch" | "metered">;
 }
 
 export function jmaPort({ egress = "test", signal, ...opts }: PortOptions): AcquisitionPort {

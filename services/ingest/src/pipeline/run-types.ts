@@ -3,9 +3,11 @@ import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type {
   CatalogFeed,
   CredentialValues,
+  FeedEndpoint,
+  FetchGuardOptions,
   FetchState,
   HeldPayload,
-  ImpersonationOptions,
+  ImpersonationClient,
   KeptItems,
   LookupFn,
   OAuthGrants,
@@ -13,6 +15,7 @@ import type {
   SkipCounts,
 } from "@openconditions/ingest-framework";
 import {
+  endpointFetch,
   guardedFetch,
   guardOptionsFromEnv,
   holdPayload,
@@ -132,8 +135,12 @@ export interface RunResult {
   };
 }
 
-/** What every request of admitted work passes, and what ends it from outside. */
-export type WorkEgress = Pick<Work, "gate" | "signal">;
+/** What every request of admitted work passes, whichever client sends it, and what ends it from outside. */
+export type WorkEgress = Pick<Work, "gate" | "signal"> & Pick<FetchGuardOptions, "metered">;
+
+/** The same for a guard: the gate before each request and the count of what it took. */
+export const guardedWork = (egress: WorkEgress | undefined): Partial<FetchGuardOptions> =>
+  egress ? { dispatch: egress.gate, ...(egress.metered ? { metered: egress.metered } : {}) } : {};
 
 export interface RunDeps {
   /** The role the poll runs under: it is admitted, sends and commits by it. */
@@ -161,7 +168,7 @@ export interface RunDeps {
    */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
-  impersonation?: ImpersonationOptions;
+  impersonation?: ImpersonationClient;
   /** The registry records are sealed against and the instance id they are written as. */
   model?: Partial<WriteModel>;
   /** The deployment's settings; defaults to `process.env`. */
@@ -408,7 +415,7 @@ export function createRoleState(): RoleState {
  * the validated IP via an undici dispatcher, which only undici's fetch
  * honours, so `deps.fetch` must be undici's fetch in production. Tests inject
  * a fake fetch that serves fixtures and ignores the dispatcher. `role` names
- * the endpoint whose `timeoutSec` applies.
+ * the endpoint whose limits apply.
  */
 export function feedFetch(
   src: CatalogFeed,
@@ -421,19 +428,15 @@ export function feedFetch(
   },
   role?: string,
 ): typeof fetch {
-  const timeoutSec = role === undefined ? undefined : src.endpoints[role]?.timeoutSec;
+  const endpoint = role === undefined ? undefined : src.endpoints[role];
+  const guarded = guardedFeedFetch(deps, endpoint);
   return makeAuthorizedFetch(
     src,
-    guardedFeedFetch(
-      deps,
-      timeoutSec,
-      role === undefined ? undefined : src.endpoints[role]?.maxResponseBytes,
-    ),
+    endpoint ? endpointFetch(guarded, endpoint, src.rawRetention) : guarded,
     deps.credentials ?? NO_CREDENTIALS,
     Date.now,
     deps.grants,
-    role === undefined ? undefined : src.endpoints[role],
-    deps.egress?.gate,
+    endpoint,
   );
 }
 
@@ -442,16 +445,14 @@ export function feedFetch(
  * authorizes it itself, so a followed URL never receives the feed's
  * authorization. An endpoint's `timeoutSec` lengthens the operator's
  * `OPENCONDITIONS_FETCH_TIMEOUT_MS` for a publisher known to be slower; it
- * never shortens it. Every request of admitted work passes its gate, and ends
- * with it.
+ * never shortens it, and its `maxResponseBytes` only tightens the operator's
+ * limit. Every request of admitted work passes its gate, and ends with it.
  */
 export function guardedFeedFetch(
   deps: { fetch: typeof fetch; lookup?: LookupFn; egress?: WorkEgress },
-  timeoutSec?: number,
-  maxResponseBytes?: number,
+  { timeoutSec, maxResponseBytes }: Pick<FeedEndpoint, "timeoutSec" | "maxResponseBytes"> = {},
 ): typeof fetch {
-  const opts = guardOptionsFromEnv();
-  if (deps.egress) opts.dispatch = deps.egress.gate;
+  const opts = { ...guardOptionsFromEnv(), ...guardedWork(deps.egress) };
   if (maxResponseBytes !== undefined) opts.maxBytes = Math.min(opts.maxBytes, maxResponseBytes);
   if (timeoutSec !== undefined) opts.timeoutMs = Math.max(opts.timeoutMs, timeoutSec * 1000);
   const guarded = guardedFetch(deps.fetch, opts, {}, deps.lookup);

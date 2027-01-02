@@ -223,7 +223,7 @@ describe("on-demand charging", () => {
           return new Response("unexpected", { status: 500 });
         }) as typeof fetch,
         lookup: fakeLookup,
-        impersonation: { client, lookup: fakeLookup },
+        impersonation: client,
         deadlineMs: 10_000,
         instanceId: "test.local",
         ...heldFor([ocmCharging], { "ocm-charging.api_key": "ocm-test-key" }),

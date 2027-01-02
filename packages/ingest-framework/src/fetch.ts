@@ -5,6 +5,7 @@ import { NO_CREDENTIALS } from "./catalog/credentials.js";
 import { type ChildFeed, catalogResolverFor, resolveWithSnapshot } from "./catalog/resolvers.js";
 import { feedEndpoint, resolveEndpointUrls } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import { withConnection } from "./egress.js";
 import { endpointFetch } from "./endpoint-budget.js";
 import { fetchEndpointEach, walkedRole } from "./fetch-each.js";
 import { fetchEndpointFollow } from "./fetch-follow.js";
@@ -34,7 +35,7 @@ import {
   type PlannedRole,
   type ReceivedResponse,
 } from "./fetch-types.js";
-import { guardedImpersonatingFetch } from "./impersonate.js";
+import { impersonatingFetch } from "./impersonate.js";
 import { memoryAccounts } from "./provider-account.js";
 import { assertProviderMethod, listingInit, listingRoles } from "./provider-policy.js";
 import { acquirePun, onPunHost, punElapsedMs, punHostFetch } from "./pun.js";
@@ -135,8 +136,9 @@ function unzipped(result: FetchResult, unzip: NonNullable<FeedEndpoint["unzip"]>
  * bytes start with the gzip magic bytes 0x1f 0x8b. Every request carries the
  * endpoint's `method`, `body` and `headers`, their `${field}`s filled from the
  * feed's credentials. When to call it is the caller's. The
- * caller passes the guarded fetch without credentials; the feed's authorization
- * is applied here.
+ * caller passes the guarded fetch without credentials, whatever it laid over it
+ * (`guardedFetch` at its end); the feed's authorization is applied here, and an
+ * impersonating client is named to the guard.
  *
  * `feed.catalog`, when present, resolves a registry into children (live, with a
  * vendored-snapshot fallback) and fans the URLs of their `role` endpoints out
@@ -233,28 +235,17 @@ async function fetchRole(
   // Query masking misses credentials embedded in URL paths.
   const redact = (s: string) => redactSecrets(s, feedSecretValues(feed, credentials));
 
-  // The caller's fetch is the guarded one without credentials; the feed's
-  // authorization is added here, on top of it or of the impersonating client.
-  // The base itself is what a followed URL is fetched with.
+  // The caller's fetch is the guarded one without credentials; an impersonating
+  // client and the feed's authorization are added here, on top of it. The base
+  // itself is what a followed URL is fetched with.
   if (endpoint.impersonate && feed.auth?.kind === "mtls") {
     throw new Error("impersonate cannot be combined with mtls auth");
   }
   const transport = endpoint.impersonate
-    ? guardedImpersonatingFetch({
-        ...opts.impersonation,
-        ...(opts.dispatch ? { dispatch: opts.dispatch } : {}),
-      })
+    ? withConnection(baseFetch, { client: impersonatingFetch(opts.impersonation) })
     : baseFetch;
   const base = endpointFetch(transport, endpoint, feed.rawRetention);
-  const authorized = makeAuthorizedFetch(
-    feed,
-    base,
-    credentials,
-    Date.now,
-    opts.grants,
-    endpoint,
-    opts.dispatch,
-  );
+  const authorized = makeAuthorizedFetch(feed, base, credentials, Date.now, opts.grants, endpoint);
   // A bulk fetch keeps to the feed's stated rate here; a cell read is paced
   // by the on-demand request budget instead. A followed URL is not the
   // publisher's API and goes unpaced.

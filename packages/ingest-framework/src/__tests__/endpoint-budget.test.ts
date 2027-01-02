@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { guardedFetch } from "../egress.js";
 import { budgetFetch } from "../endpoint-budget.js";
 
 test("caps declared and streamed bytes and bounds slow headers and bodies", async () => {
@@ -59,15 +60,17 @@ test("budget applies to the selected impersonation transport too", async () => {
     fetchEndpoint(
       feed,
       "main",
-      async () => {
-        throw new Error("wrong transport");
-      },
+      guardedFetch(
+        async () => {
+          throw new Error("wrong transport");
+        },
+        { maxBytes: 100, timeoutMs: 1_000, maxRedirects: 0 },
+        {},
+        async () => [{ address: "93.184.216.34", family: 4 }],
+      ),
       {
         state: createFetchState(),
-        impersonation: {
-          client: { fetch: async () => new Response("oversized") },
-          lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-        },
+        impersonation: { fetch: async () => new Response("oversized") },
       },
     ),
   ).rejects.toThrow(/budget/);

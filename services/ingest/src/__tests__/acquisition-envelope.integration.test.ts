@@ -33,15 +33,16 @@ it("admits both manifests and 5,618 shards at one request per second and stops a
     spent.receivedBytes += 100;
     return new Response(new Uint8Array(100));
   };
-  const budget = acquisitionBudget(claim.limits!, transport);
+  const budget = acquisitionBudget(claim.limits!);
+  const send = budget.metered(transport);
   try {
     for (let i = 0; i < 5620; i++) {
-      await (await budget.fetch("https://fixture.invalid")).arrayBuffer();
+      await (await send("https://fixture.invalid")).arrayBuffer();
       ms += 1000;
     }
     expect(spent.requests).toBe(5620);
     ms = 14400000;
-    await expect(budget.fetch("https://fixture.invalid")).rejects.toThrow("deadline");
+    await expect(send("https://fixture.invalid")).rejects.toThrow("deadline");
   } finally {
     budget.close();
     await claim.release();

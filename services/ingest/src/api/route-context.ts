@@ -20,7 +20,7 @@ import {
   type Catalog,
   type CrowdCredit,
   type EgressRecord,
-  type ImpersonationOptions,
+  type ImpersonationClient,
   type LookupFn,
   publicRecords,
   withoutReporter,
@@ -162,7 +162,7 @@ interface OnDemandReads {
   /** Overrides the DNS resolver of the egress guard; tests only. */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
-  impersonation?: ImpersonationOptions;
+  impersonation?: ImpersonationClient;
   /** Tracks each cell fetch, so shutdown waits for one a read left running. */
   inFlight?: Pick<InFlight, "track">;
   /** What all reads together may ask of publishers; absent, each is bounded by itself alone. */

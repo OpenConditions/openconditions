@@ -1,4 +1,3 @@
-import { fetch as undiciFetch } from "undici";
 import { boundedJson } from "./bounded-body.js";
 import {
   type CredentialRef,
@@ -10,8 +9,7 @@ import {
 } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint } from "./catalog/types.js";
 import { assertConfidential } from "./confidential.js";
-import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.js";
-import { endpointFetch } from "./endpoint-budget.js";
+import { withConnection } from "./egress.js";
 import { abortable } from "./fetch-transport.js";
 import type { AuthorizationCodeAuth, GrantRequest, OAuthGrants } from "./oauth-grant.js";
 import { assertProviderMethod } from "./provider-policy.js";
@@ -243,10 +241,10 @@ function oauthGrantFetch(
  * (see `assertProviderMethod`). Takes each credential from `values`, else its
  * field's `default` (e.g. a public key); throws if a required static secret is
  * missing, which {@link missingCredentials} tells beforehand.
- * A feed reading an OAuth2 grant takes its tokens from `grants`. Pass the
- * role's endpoint so the pinned mTLS transport applies its limits and
- * tolerant requests can acquire OAuth client tokens independently, and the
- * `dispatch` gate its requests pass, which `baseFetch` does not carry for it.
+ * A feed reading an OAuth2 grant takes its tokens from `grants`. Pass the role's
+ * endpoint so that tolerant requests can acquire OAuth client tokens independently.
+ * `baseFetch` has to end at `guardedFetch`: a client certificate goes with the
+ * request, and only the guard puts it on the connection.
  */
 export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>): typeof fetch {
   const [feed] = args;
@@ -269,7 +267,6 @@ function authorizedFetch(
   now: () => number = Date.now,
   grants?: OAuthGrants,
   endpoint?: FeedEndpoint,
-  dispatch?: DispatchGate,
 ): typeof fetch {
   const auth = feed.auth;
   if (!auth || auth.kind === "none") return baseFetch;
@@ -305,26 +302,12 @@ function authorizedFetch(
     case "oauth2-authorization-code":
       return oauthGrantFetch(feed, auth, baseFetch, credentials, grants);
     case "mtls": {
-      // Fold the client certificate into the egress guard's OWN pinned
-      // dispatcher, so mTLS gets the same SSRF/DNS-rebinding protection as every
-      // other auth kind: the guard resolves+validates the host once and dials the
-      // pinned IP with the cert on a single Agent — no separate, unpinned
-      // handshake path that a 302 could redirect to an internal address, and no
-      // second unchecked DNS resolution. `dispatcher` is honored by undici's
-      // fetch (the guard's default base), version-matched to its Agent.
       const ca = auth.ca ? credentials.optional(auth.ca) : undefined;
-      const guard = guardOptionsFromEnv();
-      if (dispatch) guard.dispatch = dispatch;
-      if (endpoint?.maxResponseBytes !== undefined)
-        guard.maxBytes = Math.min(guard.maxBytes, endpoint.maxResponseBytes);
-      if (endpoint?.timeoutSec !== undefined)
-        guard.timeoutMs = Math.max(guard.timeoutMs, endpoint.timeoutSec * 1000);
-      const pinned = guardedFetch(undiciFetch as unknown as typeof fetch, guard, {
+      return withConnection(baseFetch, {
         cert: normalizePem(credentials.need(auth.cert)),
         key: normalizePem(credentials.need(auth.key)),
         ...(ca ? { ca: normalizePem(ca) } : {}),
       });
-      return endpoint ? endpointFetch(pinned, endpoint, feed.rawRetention) : pinned;
     }
   }
 }

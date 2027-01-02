@@ -260,15 +260,15 @@ it("aborts every request of a fan-out if a streaming storage recheck fails", asy
   const send = vi.fn(async () => new Response("payload"));
   const budget = acquisitionBudget(
     { requests: 2, bytes: 100, deadlineSec: 30 },
-    send,
     undefined,
     async () => {
       throw new NoRoom("no_room", "storage full");
     },
   );
+  const metered = budget.metered(send);
   try {
-    await expect((await budget.fetch("https://example.invalid")).text()).rejects.toThrow(NoRoom);
-    await expect(budget.fetch("https://example.invalid")).rejects.toThrow(NoRoom);
+    await expect((await metered("https://example.invalid")).text()).rejects.toThrow(NoRoom);
+    await expect(metered("https://example.invalid")).rejects.toThrow(NoRoom);
     expect(send).toHaveBeenCalledTimes(1);
   } finally {
     budget.close();

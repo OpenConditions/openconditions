@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isGlobalAddress } from "../addresses.js";
 import { assertPublicUrl, guardedFetch, type LookupFn, resolvePublicIps } from "../egress.js";
-import { guardedImpersonatingFetch } from "../impersonate.js";
+import { impersonatingFetch } from "../impersonate.js";
 
 /** Addresses of something other than one public host, by what they are. */
 const REFUSED: Record<string, string[]> = {
@@ -153,11 +153,12 @@ describe("redirects", () => {
       );
       const client = { fetch: start as never };
       await expect(
-        guardedImpersonatingFetch({
-          client,
-          guard: options,
-          lookup: answers("93.184.216.34"),
-        })("https://feed.test/"),
+        guardedFetch(
+          undefined,
+          options,
+          { client: impersonatingFetch(client) },
+          answers("93.184.216.34"),
+        )("https://feed.test/"),
       ).rejects.toThrow(/internal\/private/);
       // The guard's own sockets are refused the same way.
       await expect(guardedFetch(undefined, options)(`http://${host}:${port}/`)).rejects.toThrow(

@@ -4,7 +4,7 @@ import type {
   Cell,
   CredentialValues,
   DispatchGate,
-  ImpersonationOptions,
+  ImpersonationClient,
   LookupFn,
   RecordDraft,
 } from "@openconditions/ingest-framework";
@@ -62,7 +62,7 @@ export interface FetchCellDeps {
   /** Overrides the DNS resolver of the egress guard; tests only. */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
-  impersonation?: ImpersonationOptions;
+  impersonation?: ImpersonationClient;
   /** What decodes the answers; defaults to the process's own runner. */
   importers?: ImporterRunner;
   /**
@@ -490,14 +490,13 @@ async function readCell(
     const result = await fetchEndpoint(
       feed,
       role,
-      guardedFeedFetch({ ...deps, egress }, endpoint?.timeoutSec),
+      guardedFeedFetch({ ...deps, egress }, endpoint),
       {
         slot: slotOf(feed),
         resolvers: domainOf(feed).resolvers,
         interpret: interpretWith(deps.importers ?? sharedImporters()),
         credentials,
         cell,
-        dispatch: egress.gate,
         ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
       },
     );

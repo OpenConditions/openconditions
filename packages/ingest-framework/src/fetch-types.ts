@@ -3,11 +3,10 @@ import type { Cell } from "./catalog/cells.js";
 import type { CredentialValues } from "./catalog/credentials.js";
 import type { CatalogResolver, InterpretRegistry } from "./catalog/resolvers.js";
 import type { PayloadDigest } from "./digest.js";
-import type { DispatchGate } from "./egress.js";
 import type { ReadIndex } from "./fetch-generation.js";
 import type { PlannedContext } from "./fetch-planned.js";
 import type { HeldPayload } from "./held.js";
-import type { ImpersonationOptions } from "./impersonate.js";
+import type { ImpersonationClient } from "./impersonate.js";
 import type { OAuthGrants } from "./oauth-grant.js";
 import type { ProviderAccounts } from "./provider-account.js";
 
@@ -228,13 +227,8 @@ export interface FetchOptions {
   grants?: OAuthGrants;
   /** Fill the endpoint's cell placeholders for this cell. A cell read keeps no conditional-GET state. */
   cell?: Cell;
-  /** Replaces the impersonating client and DNS lookup (tests). */
-  impersonation?: ImpersonationOptions;
-  /**
-   * The gate of the transports the fetch opens itself, an impersonating client or
-   * one with a client certificate; the caller's base fetch carries its own.
-   */
-  dispatch?: DispatchGate;
+  /** Replaces the impersonating client (tests). */
+  impersonation?: ImpersonationClient;
   /** The payloads of the role a per-item (`each`) endpoint reads its ids from. */
   eachSource?: readonly Buffer[];
   /** The URL of each `eachSource` payload, same order: where a walk resolves its links. */

@@ -5,8 +5,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { guardedFetch } from "../egress.js";
+import { type GuardedConnectOptions, guardedFetch, withConnection } from "../egress.js";
+import { createFetchState, fetchEndpoint } from "../fetch.js";
+import type { ImpersonationClient } from "../impersonate.js";
+import { catalogFeed } from "./helpers/catalog-feed.js";
 
 const loopback = async () => [{ address: "127.0.0.1", family: 4 }];
 const options = {
@@ -66,3 +70,99 @@ it.each([
     expect(await (await send(`${originOf(feed)}/${path}`)).text()).toBe(answer);
   },
 );
+
+it("tells the client that sends nothing of what the connection needed", async () => {
+  const base = vi.fn<typeof fetch>(async () => new Response("ok"));
+  const guarded = guardedFetch(base, options, {}, loopback);
+  await withConnection(guarded, pem)("https://feed.test/", { headers: { accept: "text/xml" } });
+  expect(Object.keys(base.mock.calls[0]?.[1] ?? {}).sort()).toEqual([
+    "dispatcher",
+    "headers",
+    "redirect",
+    "signal",
+  ]);
+});
+
+/** Answers by its client where the request goes by one, else by the base fetch. */
+const needs: [string, (send: typeof fetch) => GuardedConnectOptions][] = [
+  ["the ordinary client", () => ({})],
+  ["a client certificate", () => pem],
+  ["a client of its own", (send) => ({ client: send })],
+];
+
+it.each(needs)("meters what goes through %s, every redirect included", async (_, connect) => {
+  const answers = [
+    new Response(null, { status: 302, headers: { location: "https://feed.test/next" } }),
+    new Response("four"),
+  ];
+  const metered: string[] = [];
+  const ended: (number | undefined)[] = [];
+  const guard = {
+    ...options,
+    metered:
+      (send: typeof fetch): typeof fetch =>
+      async (input, init) => {
+        metered.push(String(input));
+        return send(input, init);
+      },
+    dispatch: async () => (_response?: unknown, bytes?: number) => void ended.push(bytes),
+  };
+  const send: typeof fetch = async () => answers.shift()!;
+  const guarded = guardedFetch(send, guard, {}, loopback);
+  const answer = await withConnection(guarded, connect(send))("https://feed.test/");
+  expect(await answer.text()).toBe("four");
+  expect(metered).toEqual(["https://feed.test/", "https://feed.test/next"]);
+  expect(ended).toEqual([0, 4]);
+});
+
+/** A slot whose records may be shown no longer than their answer counts as fresh. */
+const aged: SlotDescriptor = {
+  id: "aged",
+  family: "aged",
+  kind: "features",
+  products: ["signs"],
+  modes: ["full"],
+  roles: { main: { required: true } },
+  shownWhile: "http-fresh",
+};
+
+it.each([
+  ["the ordinary client", {}],
+  ["a client certificate", { auth: { kind: "mtls", cert: "cert", key: "key" } }],
+  ["an impersonating client", { impersonate: true }],
+] as const)("keeps what the caller laid over its fetch through %s", async (_, more) => {
+  const stale = () => new Response("[]", { headers: { age: "3600" } });
+  const laid: string[] = [];
+  const guarded = guardedFetch(async () => stale(), options, {}, loopback);
+  const client: ImpersonationClient = { fetch: async () => stale() };
+  const feed = catalogFeed({
+    freshnessWindowSec: 900,
+    endpoints: {
+      main: {
+        url: "https://feed.test/x",
+        cadenceSec: 300,
+        ...("impersonate" in more ? more : {}),
+      },
+    },
+    ...("auth" in more
+      ? { auth: more.auth, credentials: { cert: { title: "C" }, key: { title: "K" } } }
+      : {}),
+  });
+  await expect(
+    fetchEndpoint(
+      feed,
+      "main",
+      (input, init) => {
+        laid.push(String(input));
+        return guarded(input, init);
+      },
+      {
+        state: createFetchState(),
+        slot: aged,
+        credentials: { "xx-test-events.cert": pem.cert, "xx-test-events.key": pem.key },
+        impersonation: client,
+      },
+    ),
+  ).rejects.toThrow("HTTP freshness: stale response");
+  expect(laid).toEqual(["https://feed.test/x"]);
+});

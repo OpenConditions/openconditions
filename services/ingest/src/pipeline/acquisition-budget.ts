@@ -1,7 +1,9 @@
-/** One poll's cumulative wire budget, shared by every role and fan-out request. */
+/**
+ * One poll's cumulative wire budget, shared by every role and fan-out request.
+ * `metered` goes to the egress guard, which lays it over whichever client sends.
+ */
 export function acquisitionBudget(
   limits: { requests: number; bytes: number; deadlineSec: number },
-  fetch: typeof globalThis.fetch,
   parent?: AbortSignal,
   progress?: (bytes: number) => Promise<void>,
 ) {
@@ -21,13 +23,13 @@ export function acquisitionBudget(
     controller.abort(new Error(message));
     throw controller.signal.reason;
   };
-  const bounded: typeof globalThis.fetch = async (input, init) => {
+  const bounded = async (send: typeof fetch, ...[input, init]: Parameters<typeof fetch>) => {
     check();
     if (++requests > limits.requests) fail("acquisition request budget exceeded");
     const signal = init?.signal
       ? AbortSignal.any([controller.signal, init.signal])
       : controller.signal;
-    const response = await fetch(input, { ...init, signal });
+    const response = await send(input, { ...init, signal });
     check();
     if (!response.body) return response;
     const reader = response.body.getReader();
@@ -63,7 +65,10 @@ export function acquisitionBudget(
     });
   };
   return {
-    fetch: bounded,
+    metered:
+      (send: typeof fetch): typeof fetch =>
+      (input, init) =>
+        bounded(send, input, init),
     signal: controller.signal,
     check,
     close() {

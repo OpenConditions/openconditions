@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { type FetchGuardOptions, guardedFetch, type LookupFn, withConnection } from "../egress.js";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
-import { guardedImpersonatingFetch, type ImpersonationClient } from "../impersonate.js";
+import { type ImpersonationClient, impersonatingFetch } from "../impersonate.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
-const publicLookup = (async () => [{ address: "93.184.216.34", family: 4 }]) as never;
+const publicLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
 const guard = { maxBytes: 1000, timeoutMs: 2000, maxRedirects: 3 };
 
 /** A stand-in for impit: serves `responses` in order and records each request. */
@@ -18,10 +19,23 @@ function client(responses: Response[]) {
   return { impit, calls };
 }
 
+/** The base fetch of an impersonated request, which nothing may reach. */
+const unused = (async () => {
+  throw new Error("sent by the ordinary client");
+}) as typeof fetch;
+
+/** The guard as `impersonate` endpoints use it, over the stand-in `client`. */
+const impersonated = (
+  client: ImpersonationClient,
+  lookup: LookupFn = publicLookup,
+  options: FetchGuardOptions = guard,
+) =>
+  withConnection(guardedFetch(unused, options, {}, lookup), { client: impersonatingFetch(client) });
+
 describe("impersonated fetch", () => {
   it("goes through the client and returns the body", async () => {
     const { impit, calls } = client([new Response("hello")]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     const res = await f("https://api.test/poi", { headers: { "X-API-Key": "k" } });
     expect(await res.text()).toBe("hello");
     expect(calls).toHaveLength(1);
@@ -30,7 +44,7 @@ describe("impersonated fetch", () => {
 
   it("refuses a private-address URL before the client is called", async () => {
     const { impit, calls } = client([new Response("secret")]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     await expect(f("https://127.0.0.1/x")).rejects.toThrow(/internal\/private/);
     await expect(f("https://localhost/x")).rejects.toThrow(/internal\/private/);
     expect(calls).toHaveLength(0);
@@ -38,15 +52,15 @@ describe("impersonated fetch", () => {
 
   it("refuses a hostname that resolves to a private address", async () => {
     const { impit, calls } = client([new Response("secret")]);
-    const lookup = (async () => [{ address: "10.0.0.5", family: 4 }]) as never;
-    const f = guardedImpersonatingFetch({ client: impit, lookup, guard });
+    const lookup: LookupFn = async () => [{ address: "10.0.0.5", family: 4 }];
+    const f = impersonated(impit, lookup);
     await expect(f("https://rebind.test/x")).rejects.toThrow(/private IP/);
     expect(calls).toHaveLength(0);
   });
 
   it("refuses http", async () => {
     const { impit, calls } = client([new Response("x")]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     await expect(f("http://api.test/x")).rejects.toThrow(/https/);
     expect(calls).toHaveLength(0);
   });
@@ -55,7 +69,7 @@ describe("impersonated fetch", () => {
     const { impit, calls } = client([
       new Response(null, { status: 302, headers: { location: "https://169.254.169.254/latest" } }),
     ]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     await expect(f("https://api.test/x")).rejects.toThrow(/internal\/private/);
     expect(calls).toHaveLength(1);
   });
@@ -65,7 +79,7 @@ describe("impersonated fetch", () => {
       new Response(null, { status: 302, headers: { location: "https://cdn.test/y" } }),
       new Response("ok"),
     ]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     const res = await f("https://api.test/x", { headers: { authorization: "Bearer t" } });
     expect(await res.text()).toBe("ok");
     expect(calls.map((c) => c.url)).toEqual(["https://api.test/x", "https://cdn.test/y"]);
@@ -77,7 +91,7 @@ describe("impersonated fetch", () => {
       new Response(null, { status: 302, headers: { location: "https://api.test/next" } }),
       new Response("ok"),
     ]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     await f("https://api.test/x", {
       method: "POST",
       body: "payload",
@@ -91,7 +105,7 @@ describe("impersonated fetch", () => {
 
   it("sends a form body as the form it is, and refuses a body it cannot send", async () => {
     const { impit, calls } = client([new Response("token")]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     await f("https://auth.test/token", {
       method: "POST",
       body: new URLSearchParams({ grant_type: "client_credentials" }),
@@ -108,12 +122,8 @@ describe("impersonated fetch", () => {
 
   it("gives up on a name that never resolves within the deadline", async () => {
     const { impit, calls } = client([new Response("x")]);
-    const hung = (() => new Promise(() => {})) as never;
-    const f = guardedImpersonatingFetch({
-      client: impit,
-      lookup: hung,
-      guard: { ...guard, timeoutMs: 50 },
-    });
+    const hung: LookupFn = () => new Promise(() => {});
+    const f = impersonated(impit, hung, { ...guard, timeoutMs: 50 });
     await expect(f("https://slow-dns.test/x")).rejects.toThrow(/timed out/);
     expect(calls).toHaveLength(0);
   });
@@ -122,7 +132,7 @@ describe("impersonated fetch", () => {
     const { impit, calls } = client([
       new Response(null, { status: 307, headers: { location: "https://other.test/token" } }),
     ]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     await expect(
       f("https://auth.test/token", { method: "POST", body: "client_secret=SEKRET" }),
     ).rejects.toThrow(/body/);
@@ -131,13 +141,14 @@ describe("impersonated fetch", () => {
 
   it("enforces the byte cap on the body", async () => {
     const { impit } = client([new Response("x".repeat(2000))]);
-    const f = guardedImpersonatingFetch({ client: impit, lookup: publicLookup, guard });
+    const f = impersonated(impit);
     const res = await f("https://api.test/big");
     await expect(res.arrayBuffer()).rejects.toThrow(/exceeded/);
   });
 });
 
 describe("fetchEndpoint with impersonate", () => {
+  const guarded = guardedFetch(unused, guard, {}, publicLookup);
   const feed = catalogFeed({
     id: "xx-test-events",
     endpoints: {
@@ -149,19 +160,13 @@ describe("fetchEndpoint with impersonate", () => {
 
   it("sends the feed's auth through impit, not through the plain fetch", async () => {
     const { impit, calls } = client([new Response("[1]")]);
-    let plainCalled = false;
-    const plain = (async () => {
-      plainCalled = true;
-      return new Response("");
-    }) as unknown as typeof fetch;
     const credentials = { "xx-test-events.key": "secret" };
-    const res = await fetchEndpoint(feed, "main", plain, {
+    const res = await fetchEndpoint(feed, "main", guarded, {
       state: createFetchState(),
       credentials,
-      impersonation: { client: impit, lookup: publicLookup },
+      impersonation: impit,
     });
     expect(res.status === "fetched" && res.buffers[0]!.toString()).toBe("[1]");
-    expect(plainCalled).toBe(false);
     expect(new Headers(calls[0]!.init?.headers).get("x-api-key")).toBe("secret");
   });
 
@@ -183,10 +188,10 @@ describe("fetchEndpoint with impersonate", () => {
       new Response(`{"link":"https://files.test/x"}`),
       new Response("data"),
     ]);
-    const res = await fetchEndpoint(followFeed, "main", fetch, {
+    const res = await fetchEndpoint(followFeed, "main", guarded, {
       state: createFetchState(),
       credentials: { "xx-test-events.key": "secret" },
-      impersonation: { client: impit, lookup: publicLookup },
+      impersonation: impit,
     });
     expect(res.status === "fetched" && res.buffers[0]!.toString()).toBe("data");
     expect(new Headers(calls[0]!.init?.headers).get("x-api-key")).toBe("secret");
@@ -200,9 +205,9 @@ describe("fetchEndpoint with impersonate", () => {
     });
     const { impit, calls } = client([new Response("[]")]);
     await expect(
-      fetchEndpoint(privateFeed, "main", fetch, {
+      fetchEndpoint(privateFeed, "main", guarded, {
         state: createFetchState(),
-        impersonation: { client: impit, lookup: publicLookup },
+        impersonation: impit,
       }),
     ).rejects.toThrow(/internal\/private/);
     expect(calls).toHaveLength(0);

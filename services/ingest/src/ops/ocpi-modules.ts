@@ -7,7 +7,6 @@ import {
   boundedBody,
   type CatalogFeed,
   type CredentialValues,
-  type DispatchGate,
   feedCredentialNames,
   makeAuthorizedFetch,
 } from "@openconditions/ingest-framework";
@@ -90,20 +89,11 @@ export async function discoverOcpiModules(
     fetch: typeof fetch;
     runner: ImporterRunner;
     credentials: () => Promise<CredentialValues>;
-    gate?: DispatchGate;
   },
 ): Promise<OcpiModule[]> {
   assertAudience(feed, request);
   const { origin } = new URL(request.versionsUrl);
-  const send = makeAuthorizedFetch(
-    feed,
-    deps.fetch,
-    await deps.credentials(),
-    Date.now,
-    undefined,
-    undefined,
-    deps.gate,
-  );
+  const send = makeAuthorizedFetch(feed, deps.fetch, await deps.credentials());
   const ask = async (url: string): Promise<Buffer> => {
     if (new URL(url).origin !== origin) {
       throw new Error(`${feed.id}: the party points to another origin, which was not approved`);
@@ -191,8 +181,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     (line) => process.stdout.write(`${line}\n`),
     (feed, request) =>
       withCommandWork("ocpi-modules", (work) =>
-        work(feed, ({ fetch, gate, credentials }) =>
-          discoverOcpiModules(feed, request, { fetch, gate, credentials, runner: importers() }),
+        work(feed, ({ fetch, credentials }) =>
+          discoverOcpiModules(feed, request, { fetch, credentials, runner: importers() }),
         ),
       ),
   );

@@ -95,12 +95,12 @@ describe("check-egress-http", () => {
       ["raw-fetch", 7],
     ]);
 
-    const authExcepted =
-      EGRESS_HTTP_EXCEPTIONS["raw-fetch"]["packages/ingest-framework/src/auth.ts"];
-    expect(authExcepted).toBeDefined();
+    const downloadExcepted =
+      EGRESS_HTTP_EXCEPTIONS["raw-fetch"]["packages/ingest-framework/src/download.ts"];
+    expect(downloadExcepted).toBeDefined();
     const withExtraCall = new Map([
       [
-        "packages/ingest-framework/src/auth.ts",
+        "packages/ingest-framework/src/download.ts",
         [
           'import { fetch as undiciFetch } from "undici";',
           "export const wire = () => undiciFetch;",
@@ -110,13 +110,13 @@ describe("check-egress-http", () => {
     ]);
     const failures = checkEgressHttp(withExtraCall, {
       "raw-fetch": {
-        "packages/ingest-framework/src/auth.ts": authExcepted!,
+        "packages/ingest-framework/src/download.ts": downloadExcepted!,
       },
       "null-island": {},
     });
     expect(failures).toEqual([
       expect.stringContaining(
-        `packages/ingest-framework/src/auth.ts holds 2 raw-fetch findings; its exception allows ${authExcepted!.count}.`,
+        `packages/ingest-framework/src/download.ts holds 2 raw-fetch findings; its exception allows ${downloadExcepted!.count}.`,
       ),
     ]);
   });
@@ -188,7 +188,7 @@ describe("check-egress-http", () => {
       "export const probe = (url: string, send = undiciFetch) => send(url);",
     ].join("\n");
     expect(
-      findEgressHttpFindings(paramDefault, "packages/ingest-framework/src/auth.ts"),
+      findEgressHttpFindings(paramDefault, "packages/ingest-framework/src/download.ts"),
     ).toHaveLength(2);
 
     const fallbackExpr = [
@@ -199,7 +199,7 @@ describe("check-egress-http", () => {
       "}",
     ].join("\n");
     expect(
-      findEgressHttpFindings(fallbackExpr, "packages/ingest-framework/src/auth.ts"),
+      findEgressHttpFindings(fallbackExpr, "packages/ingest-framework/src/download.ts"),
     ).toHaveLength(2);
 
     const aliasedCreateRequire = [

@@ -7,7 +7,6 @@ import { loadCatalog } from "../catalog/load.js";
 import type { CatalogFeed, FeedDefinition } from "../catalog/types.js";
 import { guardedFetch, type LookupFn } from "../egress.js";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
-import { guardedImpersonatingFetch } from "../impersonate.js";
 import { forbiddenMethod, ProviderMethodError, providerMethodIssues } from "../provider-policy.js";
 import { testDomain } from "./helpers/catalog-domain.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
@@ -227,14 +226,12 @@ describe("no request path opens a Datamart directory", () => {
 
   test("an impersonated request is refused before DNS", async () => {
     const resolve = vi.fn();
-    const client = { fetch: vi.fn() };
+    const client = vi.fn();
     await expect(
-      guardedImpersonatingFetch({ guard: options, client, lookup: resolve } as never)(
-        "https://dd.weather.gc.ca/today/",
-      ),
+      guardedFetch(undefined, options, { client }, resolve)("https://dd.weather.gc.ca/today/"),
     ).rejects.toThrow(ProviderMethodError);
     expect(resolve).not.toHaveBeenCalled();
-    expect(client.fetch).not.toHaveBeenCalled();
+    expect(client).not.toHaveBeenCalled();
   });
 
   test("no access token is asked for a forbidden request", async () => {

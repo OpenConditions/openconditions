@@ -288,7 +288,7 @@ describe("guardedFeedFetch — an endpoint's own time limit", () => {
   it("waits for a slow publisher as long as its endpoint allows", async () => {
     const res = await guardedFeedFetch(
       { fetch: slow, lookup: fakeLookup },
-      2,
+      { timeoutSec: 2 },
     )("https://slow.example.com/");
     expect(await res.text()).toBe("late");
   });
@@ -300,7 +300,7 @@ describe("guardedFeedFetch — an endpoint's own time limit", () => {
     process.env["OPENCONDITIONS_FETCH_TIMEOUT_MS"] = "2000";
     const res = await guardedFeedFetch(
       { fetch: slow, lookup: fakeLookup },
-      0.01,
+      { timeoutSec: 0.01 },
     )("https://slow.example.com/");
     expect(await res.text()).toBe("late");
   });

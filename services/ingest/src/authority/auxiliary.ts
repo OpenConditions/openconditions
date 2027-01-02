@@ -108,16 +108,17 @@ export async function runJob<T>(
     return undefined;
   }
   const limits = "command" in job ? job.feed.acquisitionLimits : undefined;
-  const budget = limits ? acquisitionBudget(limits, transport, authority.signal) : undefined;
+  const budget = limits ? acquisitionBudget(limits, authority.signal) : undefined;
   try {
     const end = await carryOut(deps, admission.permit, {
       name,
       ...(budget ? { ends: [budget.signal] } : {}),
       run: ({ gate, signal, commit }) => {
         const fetchFor = (check?: DispatchCheck): typeof fetch => {
-          const guarded = guardedFetch(budget?.fetch ?? transport, {
+          const guarded = guardedFetch(transport, {
             ...guardOptionsFromEnv(),
             dispatch: (request) => gate(request, { check }),
+            ...(budget ? { metered: budget.metered } : {}),
           });
           return ((input, init) =>
             guarded(input, {

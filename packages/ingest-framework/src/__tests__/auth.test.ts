@@ -4,15 +4,6 @@ import type { CatalogFeed } from "../catalog/types.js";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
-// mTLS must route through undici's OWN fetch (version-matched to its Agent), not
-// the injected base fetch. Mock undici.fetch (keeping the real Agent) so the test
-// can assert the dispatcher is passed without opening a real TLS connection.
-const { undiciFetchMock } = vi.hoisted(() => ({ undiciFetchMock: vi.fn() }));
-vi.mock("undici", async (orig) => {
-  const actual = await orig<typeof import("undici")>();
-  return { ...actual, fetch: undiciFetchMock };
-});
-
 /** A fake fetch that records the (url, init) it was called with and returns 200. */
 function recorder(body = "{}") {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -242,59 +233,56 @@ describe("makeAuthorizedFetch", () => {
     "xx-test-events.key": "-----BEGIN PRIVATE KEY-----\ny\n-----END PRIVATE KEY-----",
   };
 
-  it("mtls builds an undici Agent dispatcher and routes via undici's fetch (not the base fetch)", async () => {
-    undiciFetchMock.mockReset();
-    undiciFetchMock.mockResolvedValue(new Response("ok"));
-    const { fn } = recorder();
-    // Public IP literal so the (now guard-wrapped) fetch resolves it locally, no network.
+  const MTLS = { kind: "mtls", cert: "cert", key: "key" } as const;
+  /** The certificate a request brings for its connection, as the guard reads it. */
+  const certificate = (init?: RequestInit) =>
+    (init as { connect?: { cert?: string; key?: string } } | undefined)?.connect;
+  const shown = {
+    cert: normalizePem(pemEnv["xx-test-events.cert"]),
+    key: normalizePem(pemEnv["xx-test-events.key"]),
+  };
+
+  it("mtls gives each request its certificate and sends it by the base fetch", async () => {
+    const { fn, calls } = recorder();
     await makeAuthorizedFetch(
-      authFeed({ kind: "mtls", cert: "cert", key: "key" }),
+      authFeed(MTLS),
       fn,
       pemEnv,
-    )("https://93.184.216.34/pull");
-    expect(undiciFetchMock).toHaveBeenCalledTimes(1);
-    const init = undiciFetchMock.mock.calls[0]![1] as { dispatcher?: unknown };
-    expect(init?.dispatcher).toBeDefined();
-    // the injected base fetch (Node's global) must NOT be used for mtls
-    expect(fn).not.toHaveBeenCalled();
+    )("https://api.test/pull", {
+      headers: { accept: "text/xml" },
+    });
+    expect(calls.map(({ url }) => url)).toEqual(["https://api.test/pull"]);
+    expect(header(calls[0]?.init, "accept")).toBe("text/xml");
+    expect(certificate(calls[0]?.init)).toEqual(shown);
   });
 
   it.each([
-    [{ maxResponseBytes: 4 }, /exceeded 4 bytes/],
-    [{ budget: { maxBytes: 4, deadlineSec: 1 } }, /endpoint byte budget/],
-    [{ budget: { maxBytes: 100, deadlineSec: 0.02 } }, /endpoint budget deadline/],
-  ] as const)("enforces %j on the pinned mTLS transport", async (limits, error) => {
-    const body =
-      "budget" in limits && limits.budget.deadlineSec < 1 ? new ReadableStream() : "oversized";
-    undiciFetchMock.mockReset().mockResolvedValue(new Response(body));
+    [{ maxBytes: 4, deadlineSec: 1 }, /endpoint byte budget/],
+    [{ maxBytes: 100, deadlineSec: 0.02 }, /endpoint budget deadline/],
+  ] as const)("holds an mTLS endpoint to its budget %j", async (budget, error) => {
+    const body = budget.deadlineSec < 1 ? new ReadableStream() : "oversized";
     const feed = authFeed(
-      { kind: "mtls", cert: "cert", key: "key" },
+      MTLS,
       {},
-      {
-        endpoints: { main: { url: "https://93.184.216.34/data", cadenceSec: 300, ...limits } },
-      },
+      { endpoints: { main: { url: "https://api.test/data", cadenceSec: 300, budget } } },
     );
-    const base = recorder().fn;
     await expect(
-      fetchEndpoint(feed, "main", base, { credentials: pemEnv, state: createFetchState() }),
+      fetchEndpoint(feed, "main", async () => new Response(body), {
+        credentials: pemEnv,
+        state: createFetchState(),
+      }),
     ).rejects.toThrow(error);
-    expect(undiciFetchMock.mock.calls[0]?.[1].dispatcher).toBeDefined();
-    expect(base).not.toHaveBeenCalled();
   });
 
   it("retries unsolicited 304 on mTLS without sending validators or the certificate to the follow target", async () => {
-    undiciFetchMock
-      .mockReset()
-      .mockResolvedValueOnce(new Response(null, { status: 304 }))
-      .mockResolvedValueOnce(Response.json({ target: "https://cdn.test/data" }));
     const feed = authFeed(
-      { kind: "mtls", cert: "cert", key: "key" },
+      MTLS,
       {},
       {
         rawRetention: "none",
         endpoints: {
           main: {
-            url: "https://93.184.216.34/data",
+            url: "https://api.test/data",
             cadenceSec: 300,
             follow: { path: "target" },
             headers: { "If-None-Match": "old" },
@@ -302,19 +290,27 @@ describe("makeAuthorizedFetch", () => {
         },
       },
     );
-    const base = recorder("fresh");
-    const result = await fetchEndpoint(feed, "main", base.fn, {
+    const answers = [
+      new Response(null, { status: 304 }),
+      Response.json({ target: "https://cdn.test/data" }),
+      new Response("fresh"),
+    ];
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const base: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), ...(init ? { init } : {}) });
+      return answers.shift()!;
+    };
+    const result = await fetchEndpoint(feed, "main", base, {
       credentials: pemEnv,
       state: createFetchState(),
     });
     expect(result.status === "fetched" && result.buffers.map(String)).toEqual(["fresh"]);
-    expect(undiciFetchMock).toHaveBeenCalledTimes(2);
-    for (const [, init] of undiciFetchMock.mock.calls) {
-      expect(init.dispatcher).toBeDefined();
-      expect(header(init, "If-None-Match")).toBeNull();
-    }
-    expect(base.calls.map((c) => c.url)).toEqual(["https://cdn.test/data"]);
-    expect(base.calls[0]?.init).not.toHaveProperty("dispatcher");
+    expect(calls.map(({ url, init }) => [url, certificate(init)])).toEqual([
+      ["https://api.test/data", shown],
+      ["https://api.test/data", shown],
+      ["https://cdn.test/data", undefined],
+    ]);
+    for (const { init } of calls) expect(header(init, "If-None-Match")).toBeNull();
   });
 
   it.each([
@@ -341,23 +337,6 @@ describe("makeAuthorizedFetch", () => {
       expect(base).toHaveBeenCalledTimes(2);
     },
   );
-
-  it("mtls routes through the egress guard, rejecting a redirect to the metadata IP", async () => {
-    undiciFetchMock.mockReset();
-    undiciFetchMock.mockResolvedValue(
-      new Response(null, {
-        status: 302,
-        headers: { location: "http://169.254.169.254/latest/meta-data" },
-      }),
-    );
-    const authed = makeAuthorizedFetch(
-      authFeed({ kind: "mtls", cert: "cert", key: "key" }),
-      recorder().fn,
-      pemEnv,
-    );
-    // Public IP literal so the guard's DNS check resolves it locally, no network.
-    await expect(authed("https://93.184.216.34/")).rejects.toThrow(/internal\/private/);
-  });
 
   it("throws when a required static secret is missing", () => {
     expect(() =>

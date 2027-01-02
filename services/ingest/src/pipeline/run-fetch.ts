@@ -375,11 +375,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         const kept = deps.roles?.items[role];
         const since = changesSince(role);
         const scheduled = scheduledRequests(deps, src, [role]);
-        const transport = guardedFeedFetch(
-          scheduled,
-          src.endpoints[role]?.timeoutSec,
-          src.endpoints[role]?.maxResponseBytes,
-        );
+        const transport = guardedFeedFetch(scheduled, src.endpoints[role]);
         const received =
           deps.roles && input.spent ? beginTransfer(input.spent, src, role) : undefined;
         const holdsAnswer =
@@ -414,7 +410,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             ...(eachSourceUrls ? { eachSourceUrls } : {}),
             ...(kept ? { kept } : {}),
             ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
-            ...(scheduled.egress ? { dispatch: scheduled.egress.gate } : {}),
           },
         );
         // An HTTP success can still leave an incomplete snapshot. Keep its

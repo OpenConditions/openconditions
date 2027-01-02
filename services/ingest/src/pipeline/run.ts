@@ -214,20 +214,22 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           // A process that stops cuts its trial short, and the next one has it instead.
           const ends = [deps.signal, space?.trial ? deps.stopping : undefined];
           const signal = AbortSignal.any(ends.filter((s) => s !== undefined));
-          if (limits) budget = acquisitionBudget(limits, deps.fetch, signal, space?.progress);
+          if (limits) budget = acquisitionBudget(limits, signal, space?.progress);
           return await runAdmitted(
             src,
             {
               ...deps,
-              egress: work,
+              egress: {
+                gate: work.gate,
+                signal: work.signal,
+                ...(budget ? { metered: budget.metered } : {}),
+              },
               ...(space ? { room: space.room } : {}),
               accounts,
               ...(pacing ? { pacing } : {}),
               ...(roles ? { roles: roles.candidate } : {}),
               askedFrom,
-              ...(budget
-                ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
-                : {}),
+              ...(budget ? { signal: budget.signal, acquisitionCheck: budget.check } : {}),
             },
             Object.assign(work, { id: work.permit.attemptId, at: attemptAt }),
             space?.asks ?? due,

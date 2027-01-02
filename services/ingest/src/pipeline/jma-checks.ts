@@ -3,6 +3,7 @@ import type postgres from "postgres";
 import { confirmedIndexes, jmaPort, reportHashes } from "./jma-answers.js";
 import { jmaDownloadStore } from "./jma-download-store.js";
 import { assertIndexes, checkLifecycle, hasGap, inForce, readLifecycle } from "./jma-lifecycle.js";
+import { guardedWork } from "./run-types.js";
 import type { SessionPoll, TrustedChecks } from "./session.js";
 
 /** Names the address JMA sees, which its daily budget is counted by. */
@@ -41,7 +42,7 @@ export const jmaChecks: TrustedChecks = {
       signal,
       fetch: deps.fetch,
       ...(deps.lookup ? { lookup: deps.lookup } : {}),
-      ...(deps.egress ? { dispatch: deps.egress.gate } : {}),
+      work: guardedWork(deps.egress),
     });
   },
   evidence: (port) => ({

@@ -79,10 +79,6 @@ const SKIP_PACKAGE_PREFIXES = [
 
 export const EGRESS_HTTP_EXCEPTIONS: EgressHttpExceptions = {
   "raw-fetch": {
-    "packages/ingest-framework/src/auth.ts": {
-      count: 1,
-      reason: "Imports undici fetch as default transport inside OAuth/token helper.",
-    },
     "packages/ingest-framework/src/download.ts": {
       count: 1,
       reason: "Imports undici fetch as default transport for guarded download helper.",
