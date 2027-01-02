@@ -520,16 +520,8 @@ export const tickAllowanceMs = (src: CatalogFeed) =>
 const LOST_ANSWER_SEC = 3600;
 
 /**
- * The seconds from one request of an endpoint to its next. An interval is spent by an
- * answer that was accepted, and while the process has it. One that was lost with a process,
- * its volume or its worker is asked for again after an hour at most, or a feed would wait a
- * month for a monthly file.
- */
-export const askedAgainSec = (cadenceSec: number, held: boolean): number =>
-  held ? cadenceSec : Math.min(cadenceSec, LOST_ANSWER_SEC);
-
-/**
- * After how long a feed asks again for an answer its process lacks. No poll may do without
+ * After how long a feed asks again for an answer its process lacks, where its interval is
+ * longer: a monthly file that was lost is not waited a month for. No poll may do without
  * it, so it has to be back before the first part of the feed lapses, whenever the process
  * started: half of the time that part stands is left for the next tick, a long poll and a
  * request that fails. That is a quarter of an hour at the least, since nothing stands for

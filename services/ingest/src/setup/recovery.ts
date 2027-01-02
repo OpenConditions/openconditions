@@ -33,7 +33,7 @@ import { InvalidChange } from "../instance/configuration.js";
 import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
 import { type ArchiveReadiness, archiveRecovery } from "../pipeline/archive-recovery.js";
 import { JMA_DAILY_BYTES } from "../pipeline/jma-answers.js";
-import { askedAgainSec } from "../pipeline/run-types.js";
+import { lostAnswerSec } from "../pipeline/run-types.js";
 import { type SetupNeeds, stillNeeded } from "./restore.js";
 import { recoveryTrial } from "./trial.js";
 
@@ -48,8 +48,8 @@ const SETTLE_MS = 2 * MINUTE_MS;
 
 /**
  * How long a feed is left alone after a restore. Nothing asked of it before may still be
- * on its way, and nobody knows when it was asked last: as after any other loss, that
- * counts for an hour or its shortest interval ({@link askedAgainSec}), and until whatever
+ * on its way, and nobody knows when it was asked last: as after any other loss, it is asked
+ * again after its shortest interval or sooner ({@link lostAnswerSec}), and not before whatever
  * its publisher or an account limits by the day renews.
  */
 export function waitAfterRestore(
@@ -63,7 +63,7 @@ export function waitAfterRestore(
   return {
     seconds: Math.max(
       transportMs / 1000,
-      polled ? askedAgainSec(cadenceSec, false) : 0,
+      polled ? Math.min(cadenceSec, lostAnswerSec(feed)) : 0,
       usesMirror(feed) ? PUN_BUDGET.windowMs / 1000 : 0,
     ),
     // A cell has its own counter. Dispatch also checks shared account limits,
