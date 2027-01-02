@@ -8,6 +8,7 @@ import { reviewableFeeds } from "../acquisition/selection.js";
 import { readApprovals } from "../acquisition/stored.js";
 import { assertPermit, type WorkPermit, WorkSuperseded } from "../authority/permit.js";
 import { credentialSource } from "../credentials/source.js";
+import { readAttention } from "../instance/attention.js";
 import { readBasis } from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { readRoleView } from "../instance/view.js";
@@ -832,6 +833,30 @@ describe("a login", () => {
       access: "same",
     });
     expect(await held(LOGGED_IN)).toEqual({});
+  });
+
+  it("says that it lapsed while its feed is polled, before anything is decided", async () => {
+    t = await keyed();
+    provider(granted);
+    await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "elsewhere" });
+    await t.approve(LOGGED_IN);
+    const view = await readRoleView(t.ctx, "primary");
+    const said = async () => [
+      [...(await readAttention(t.sql, view))],
+      (await t.operations.status()).feeds.find(({ id }) => id === LOGGED_IN)?.waiting?.reason,
+    ];
+    expect(await said()).toEqual([[], undefined]);
+    const before = await revision();
+    await t.sql`UPDATE conditions.oauth_grant SET rejected_at = now(), last_error = 'HTTP 400'`;
+    expect(await said()).toEqual([[[LOGGED_IN, "credentials"]], "login"]);
+    expect(await revision()).toBe(before);
+    await t.sql`UPDATE conditions.oauth_grant SET rejected_at = NULL, last_error = NULL`;
+    expect(await said()).toEqual([[], undefined]);
+    // One that a process finds lapsed at its start is not polled, and waits for the same.
+    await t.sql`UPDATE conditions.oauth_grant SET rejected_at = now()`;
+    expect([...(await readRoleView(t.ctx, "primary")).attention]).toEqual([
+      [LOGGED_IN, "credentials"],
+    ]);
   });
 
   it("is ended for the account it was begun for alone, before the provider is asked", async () => {

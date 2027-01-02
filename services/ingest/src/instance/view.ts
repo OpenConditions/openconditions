@@ -12,6 +12,7 @@ import { releaseArtifacts } from "../importers/artifacts.js";
 import { slotMismatch } from "../importers/registry.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { bindParts, dependenciesOf } from "../releases/dependencies.js";
+import { type Attention, approvalStanding, attentionOf } from "./attention.js";
 import {
   type InstanceContext,
   readBasis,
@@ -34,6 +35,8 @@ export interface RoleView {
   /** The process's runner with the release's readers. */
   importers: ImporterRunner;
   report: RoleReport;
+  /** What the selected feeds of its role need their operator for. */
+  attention: ReadonlyMap<string, Attention>;
 }
 
 /** Readiness belongs to this process's runner. A failed trial is retried on the next adoption. */
@@ -154,6 +157,19 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
       return gap === undefined ? [] : [[id, gap]];
     }),
   );
+  const attention = new Map(
+    [...configuration.feeds].flatMap(([id, { paused }]) => {
+      if (selection.workerFeeds.has(id) !== (role === "heavy")) return [];
+      const reason = attentionOf({
+        ...approvalStanding(stored, id),
+        paused,
+        blocked: selection.blocked.get(id),
+        problem: problems[id],
+        waiting: waiting[id],
+      });
+      return reason === undefined ? [] : [[id, reason] as const];
+    }),
+  );
   return {
     revision,
     release,
@@ -166,6 +182,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
       ...(Object.keys(waiting).length > 0 ? { waiting } : {}),
       ...(stopped === undefined ? {} : { halted: stopped }),
     },
+    attention,
   };
 }
 

@@ -12,10 +12,12 @@ import { type RoleView, readRoleView } from "../instance/view.js";
 import { statusLines } from "../ops/instance-text.js";
 import { ExecutionCache } from "../releases/store.js";
 import {
+  CATALOGUE,
   GEONET,
   IRVE,
   irveReader,
   MINETUR,
+  PARKREG,
   readers,
   type TestInstance,
   testInstance,
@@ -305,6 +307,57 @@ it("a process of another version leaves out what it would read otherwise, and no
       message: "this version of the service reads it otherwise than it is committed",
     },
   });
+});
+
+/** What the process of a role says its feeds need their operator for. */
+const attention = async (
+  role: "primary" | "heavy" = "primary",
+  broken?: ReadonlyMap<string, string>,
+) =>
+  Object.fromEntries(
+    (await readRoleView({ ...t.ctx, importers: tryingRunner(broken) }, role)).attention,
+  );
+
+it("says what each of its feeds needs its operator for, and nothing of one that was stopped", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  t = await testInstance();
+  await t.approve(IRVE, MINETUR, GEONET);
+  await t.apply({ feeds: { [PARKREG]: { role: "heavy" } } });
+  expect([await attention(), await attention("heavy")]).toEqual([{}, {}]);
+
+  // Other requests than were approved, of one that is polled and of one that is paused.
+  await t.operations.pause([MINETUR], WHO);
+  const asksMore = (path: string) =>
+    CATALOGUE[path]!.replace(/"url": "([^"]+)"/, (_, url: string) => `"url": "${url}?v=2"`);
+  const changed = testRelease(2, {
+    files: Object.fromEntries(
+      ["feeds/charging/fr.jsonc", "feeds/fuel/es.jsonc"].map((path) => [path, asksMore(path)]),
+    ),
+  });
+  const bundle = await t.publisher.publish(changed);
+  await t.operations.import(bundle, WHO);
+  await t.apply({ release: { digest: changed.digest } });
+  const waiting = (await t.operations.status()).feeds.filter(({ approved }) => !approved);
+  expect(waiting.map(({ id }) => id).sort()).toEqual([MINETUR, IRVE].sort());
+  expect(await attention()).toEqual({ [IRVE]: "review" });
+  await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+  expect(await attention()).toEqual({});
+
+  // The reader of one is taken back, and that of another does not start.
+  const artifact = (family: string) => changed.manifest.artifacts.find((a) => a.family === family)!;
+  const notice = await t.publisher.publish(undefined, {
+    previous: bundle,
+    withdraw: [
+      { digest: artifact("hazards/geonet").digest, reason: "broken", at: "2027-01-01T00:00:00Z" },
+    ],
+  });
+  await t.operations.import({ ...notice, content: new Map() }, WHO);
+  expect(await attention()).toEqual({ [GEONET]: "withdrawn" });
+  const broken = new Map([["parking/parkreg", "it does not start"]]);
+  expect(await attention("heavy", broken)).toEqual({ [PARKREG]: "problem" });
+  await t.sql`SELECT conditions.after_restore('nightly', now())`;
+  expect([await attention(), await attention("heavy")]).toEqual([{}, {}]);
+  expect(error).not.toHaveBeenCalled();
 });
 
 it.each(["primary", "heavy"] as const)(

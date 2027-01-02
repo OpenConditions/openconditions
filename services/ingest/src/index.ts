@@ -51,6 +51,7 @@ import { releaseArtifacts } from "./importers/artifacts.js";
 import { closeImporters, useArtifacts } from "./importers/installed.js";
 import { ingestRoleFromEnv } from "./ingest-role.js";
 import { createAdoption, createPreflightResponder } from "./instance/adoption.js";
+import { readAttention } from "./instance/attention.js";
 import { openInstance } from "./instance/context.js";
 import { InstanceOperations } from "./instance/operations.js";
 import { settleInstance } from "./instance/settle.js";
@@ -254,12 +255,15 @@ async function boot() {
     },
     store: authoritySql,
   };
+  const standing = {
+    recovering: () => view.held,
+    halted: () => view.report.halted !== undefined,
+  };
   registerStatusRoute(app, {
     authority,
     standby: () => standby,
     handover: timeoutMs > 0,
-    recovering: () => view.held,
-    halted: () => view.report.halted !== undefined,
+    ...standing,
     restricted: () => view.revision.restrictedRevision,
   });
   // The on-demand cell fetches and feed polls shutdown waits for.
@@ -303,6 +307,7 @@ async function boot() {
   // A standby can serve scrapes but reports no feeds until it owns their polls.
   const metrics = metricsListener && new FeedMetrics();
   metrics?.watchStorage(guard);
+  metrics?.watchInstance(standing);
   const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
   // Its own listener, and neither the public routes nor the schedule depend on it.
   const adminApp =
@@ -342,7 +347,15 @@ async function boot() {
       guard,
     });
     stop.push(() => scheduler.stop(), stopRecordJobs);
-    if (metrics) stop.push(startStatusRefresh(metrics, () => readSourceOperationalStatus(sql)));
+    if (metrics) {
+      stop.push(
+        startStatusRefresh(
+          metrics,
+          () => readSourceOperationalStatus(sql),
+          () => readAttention(sql, view),
+        ),
+      );
+    }
     const cleanUp = () =>
       cleanUpAfterPolicyChange({
         sql,

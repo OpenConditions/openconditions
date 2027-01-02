@@ -10,11 +10,12 @@ import { familyImporters } from "../acquisition/selection.js";
 import type { Approval } from "../acquisition/stored.js";
 import type { FeedProblem, ProcessHolder, RoleReport } from "../authority/lease.js";
 import type { Hold } from "../capacity/reservations.js";
-import type { CredentialGap } from "../credentials/source.js";
+import { type CredentialGap, loginGap } from "../credentials/source.js";
 import { readSourceOperationalStatus, type SourcePollOutcome } from "../pipeline/source-status.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, listedReleases } from "../releases/trust.js";
 import { type RecoveryStatus, recoveryStatus } from "../setup/recovery.js";
+import { type ApprovalStanding, approvalStanding } from "./attention.js";
 import { type Basis, type InstanceContext, readBasis } from "./basis.js";
 import { readStandings, servesNothing } from "./consumers.js";
 import { type Decision, readDecisions } from "./decisions.js";
@@ -52,12 +53,9 @@ export const FEED_ADOPTIONS = ["taken_up", "behind", "refused", "absent", "none"
 type FeedAdoption = (typeof FEED_ADOPTIONS)[number];
 
 /** One selected feed: what is committed of it, and what actually runs. */
-interface FeedStatus {
+interface FeedStatus extends ApprovalStanding {
   id: string;
   role: IngestRole;
-  approved: boolean;
-  /** An operator denied a use of it, which ended its approval. */
-  denied?: true;
   adoption: FeedAdoption;
   /** `on_demand`: its data is as old as the last read of it; absent where no release knows the feed. */
   accessMode?: NonNullable<CatalogFeed["accessMode"]>;
@@ -68,7 +66,7 @@ interface FeedStatus {
   running?: { since: string; role: IngestRole; current: boolean };
   /** Why the process that should work for it does not. */
   problem?: FeedProblem;
-  /** What credentials it waits for, as the process that should work for it sees them. */
+  /** What credentials it waits for, as the process that should work for it sees them, or a login that lapsed since. */
   waiting?: CredentialGap;
   /** How its last poll ended and how current what it brought is; absent before the first. */
   data?: {
@@ -185,20 +183,18 @@ export async function readInstanceStatus(
       FROM conditions.source_poll_attempt a
      WHERE a.outcome = 'running' AND a.purpose IN ('poll', 'cell')
      ORDER BY a.source, authorized DESC, a.id`;
-  const known = (digest: string | null): KnownRelease | undefined => {
+  const releaseOf = (digest: string | null): KnownRelease | undefined => {
     const release = held.find((entry) => entry.digest === digest);
     return release && { digest: release.digest, sequence: release.sequence, ...release.voucher };
   };
   const recovery = await recoveryStatus(ctx, basis, now);
   const polled = await readSourceOperationalStatus(ctx.sql);
-  const modes = new Map(
-    basis.installed?.catalog.feeds.map((feed) => [feed.id, feed.accessMode ?? "bulk"]),
-  );
+  const known = new Map(basis.installed?.catalog.feeds.map((feed) => [feed.id, feed]));
   const unused = await unusedFeeds(ctx, basis);
   const overdue = await overdueHistoryWork(ctx.sql, { registry: productionRegistry(), now });
-  const installed = known(configuration.release);
-  const previous = known(configuration.previousRelease);
-  const staged = known(held.find((release) => release.staged)?.digest ?? null);
+  const installed = releaseOf(configuration.release);
+  const previous = releaseOf(configuration.previousRelease);
+  const staged = releaseOf(held.find((release) => release.staged)?.digest ?? null);
   return {
     instance: ctx.instanceId,
     revision: revision.revision,
@@ -249,18 +245,20 @@ export async function readInstanceStatus(
       const approval = stored.approvals.get(id);
       const work = running.find(({ source }) => source === id);
       const problem = roles.get(role)?.report.problems?.[id];
-      const waiting = roles.get(role)?.report.waiting?.[id];
+      const standing = approvalStanding(stored, id);
+      const feed = known.get(id);
+      const lapsed =
+        feed && standing.approved && !approval?.blocked
+          ? loginGap(feed, basis.credentials, now)
+          : undefined;
+      const waiting = roles.get(role)?.report.waiting?.[id] ?? lapsed;
       const data = polled.get(id);
-      const accessMode = modes.get(id);
       return {
         id,
         role,
-        approved: approval?.review != null,
-        ...(approval?.review == null && stored.policies.get(id)?.policy.reason === "operator"
-          ? { denied: true as const }
-          : {}),
+        ...standing,
         adoption: adoptionOf(approval, roles.get(role), id, revision.revision),
-        ...(accessMode ? { accessMode } : {}),
+        ...(feed ? { accessMode: feed.accessMode ?? "bulk" } : {}),
         ...(approval?.blocked ? { blocked: approval.blocked } : {}),
         ...(unused.has(id) ? { unused: unused.get(id) as string } : {}),
         ...(work

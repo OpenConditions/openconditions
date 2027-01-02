@@ -6,7 +6,7 @@ import {
   tokenVerifier,
 } from "@openconditions/core/server";
 import Fastify, { type FastifyInstance } from "fastify";
-import type { FeedMetrics } from "./feed-metrics.js";
+import type { AttentionReader, FeedMetrics } from "./feed-metrics.js";
 import type { SourceStatusReader } from "./pipeline/source-status.js";
 import { singleFlight } from "./single-flight.js";
 
@@ -82,8 +82,14 @@ export function createMetricsServer(metrics: FeedMetrics, token?: string): Fasti
  * scrapes, so scrapes cost the database nothing. A failed read keeps the last
  * values, whose age the refresh timestamp shows. Returns a cancel function.
  */
-export function startStatusRefresh(metrics: FeedMetrics, read: SourceStatusReader): () => void {
-  const refresh = singleFlight("[metrics] feed status refresh", () => metrics.refreshStatus(read));
+export function startStatusRefresh(
+  metrics: FeedMetrics,
+  read: SourceStatusReader,
+  readAttention?: AttentionReader,
+): () => void {
+  const refresh = singleFlight("[metrics] feed status refresh", () =>
+    metrics.refreshStatus(read, readAttention),
+  );
   void refresh();
   const scheduler = createManagedScheduler();
   scheduler.every("feed-status-refresh", STATUS_REFRESH_MS, refresh, { unref: true });

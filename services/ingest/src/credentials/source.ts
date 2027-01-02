@@ -190,6 +190,36 @@ export function fieldsFor(
   return { values: Object.freeze(values) };
 }
 
+/** Why a feed's login does not serve; it can lapse or be refused without anybody deciding anything. */
+export function loginGap(
+  feed: CatalogFeed,
+  held: HeldCredentials,
+  now: Date = new Date(),
+): CredentialGap | undefined {
+  const login = feedLogin(feed);
+  if (login === undefined) return undefined;
+  const set = held.sets.get(login);
+  if (set?.revokedAt) {
+    const message = `the login of ${login} was revoked at ${set.revokedAt.toISOString()}: log in again`;
+    return gap("revoked", [login], message);
+  }
+  const grant = held.grants.get(login);
+  const ttlSec =
+    feed.auth?.kind === "oauth2-authorization-code" ? feed.auth.refreshTokenTtlSec : undefined;
+  let why: string | undefined;
+  if (grant === undefined) why = "has no login";
+  else if (grant.overdue) why = "has an outstanding refresh";
+  else if (grant.lastError === REFRESH_UNKNOWN) why = "has an unknown refresh outcome";
+  else if (grant.rejectedAt !== null)
+    why = `is refused by its provider (${grant.lastError ?? "rejected"})`;
+  else if (outlived(grant, ttlSec, now)) {
+    why = `has a login that lapsed: it was renewed last at ${grant.refreshIssuedAt.toISOString()}`;
+  }
+  return why === undefined
+    ? undefined
+    : gap("login", [login], `the account ${login} ${why}: log in again`);
+}
+
 /** What a feed's work would go by now, each account's from one place, or why it has nothing to go by. */
 export function valuesFor(
   context: CredentialContext,
@@ -199,30 +229,8 @@ export function valuesFor(
 ): { values: CredentialValues } | { gap: CredentialGap } {
   const resolved = fieldsFor(context, feed, held, "poll");
   if ("gap" in resolved) return resolved;
-  const login = feedLogin(feed);
-  if (login !== undefined) {
-    const set = held.sets.get(login);
-    if (set?.revokedAt) {
-      const message = `the login of ${login} was revoked at ${set.revokedAt.toISOString()}: log in again`;
-      return { gap: gap("revoked", [login], message) };
-    }
-    const grant = held.grants.get(login);
-    const ttlSec =
-      feed.auth?.kind === "oauth2-authorization-code" ? feed.auth.refreshTokenTtlSec : undefined;
-    let why: string | undefined;
-    if (grant === undefined) why = "has no login";
-    else if (grant.overdue) why = "has an outstanding refresh";
-    else if (grant.lastError === REFRESH_UNKNOWN) why = "has an unknown refresh outcome";
-    else if (grant.rejectedAt !== null)
-      why = `is refused by its provider (${grant.lastError ?? "rejected"})`;
-    else if (outlived(grant, ttlSec, now)) {
-      why = `has a login that lapsed: it was renewed last at ${grant.refreshIssuedAt.toISOString()}`;
-    }
-    if (why !== undefined) {
-      return { gap: gap("login", [login], `the account ${login} ${why}: log in again`) };
-    }
-  }
-  return resolved;
+  const lapsed = loginGap(feed, held, now);
+  return lapsed === undefined ? resolved : { gap: lapsed };
 }
 
 /** Why a feed cannot be asked for now; undefined when nothing keeps it. */

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { enterKey, FUEL, keyedFuel, keysUsed, pollsOf, STATIONS } from "./helpers/live-fuel.js";
@@ -35,11 +36,38 @@ const stations = async ({ db }: LiveService) =>
     ],
   );
 
+/** Where a process serves its metrics, and what it says there of what needs an operator. */
+async function metrics() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((done) => server.close(done));
+  return {
+    env: { OPENCONDITIONS_METRICS_PORT: String(port) },
+    said: async () =>
+      (await (await fetch(`http://127.0.0.1:${port}/metrics`)).text())
+        .split("\n")
+        .filter((line) =>
+          /^openconditions_(feed_waiting|importers_halted|recovery_held)/.test(line),
+        )
+        .sort(),
+  };
+}
+const [WORKING, HELD] = [0, 1].map((held) => [
+  "openconditions_importers_halted 0",
+  `openconditions_recovery_held ${held}`,
+]) as [string[], string[]];
+
 it("is held on a database somebody restored from a backup, which knows nothing of a later denial", async () => {
-  const first = lost.launch("primary");
+  const scrape = await metrics();
+  const first = lost.launch("primary", scrape.env);
   await first.ready();
+  expect(await scrape.said()).toEqual(WORKING);
   await lost.offer(await keyedFuel(lost));
   expect((await lost.change("--release", "staged", "--approve", FUEL)).code).toBe(0);
+  await expect
+    .poll(scrape.said, within(25_000))
+    .toEqual([`openconditions_feed_waiting{feed="${FUEL}",reason="credentials"} 1`, ...WORKING]);
   expect((await enterKey(lost, KEY)).code).toBe(0);
   await expect.poll(() => stations(lost), within(25_000)).toBeGreaterThan(0);
   first.child.kill("SIGKILL");
@@ -53,8 +81,9 @@ it("is held on a database somebody restored from a backup, which knows nothing o
   const asked = lost.provider.asked.length;
 
   await live.lapse("primary");
-  const held = live.launch("primary");
+  const held = live.launch("primary", scrape.env);
   await held.ready();
+  expect(await scrape.said()).toEqual(HELD);
   expect(held.log()).toContain("the database went back in time");
   expect(await (await held.get("/status")).json()).toMatchObject({ recovery: "held" });
   const refused = await held.get("/feeds/status");
@@ -79,6 +108,8 @@ it("is held on a database somebody restored from a backup, which knows nothing o
   await expect.poll(served, within(15_000)).toBe(200);
   await aWhile();
   expect(live.provider.asked).toHaveLength(asked);
+  // The feed was denied, and nobody has to be told of it.
+  expect(await scrape.said()).toEqual(WORKING);
 }, 120_000);
 
 it("comes back held, learns of a denial the export is older than, and reads its feeds anew", async () => {

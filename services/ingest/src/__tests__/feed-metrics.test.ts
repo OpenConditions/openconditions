@@ -1,16 +1,19 @@
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PLACES } from "../capacity/reservations.js";
 import { scheduleFeed } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
+import { ATTENTION, type Attention } from "../instance/attention.js";
 import {
   createMetricsServer,
   metricsListenerFromEnv,
   startStatusRefresh,
 } from "../metrics-server.js";
 import type { RunResult } from "../pipeline/run.js";
-import type { SourceOperationalStatus } from "../pipeline/source-status.js";
+import { POLL_OUTCOMES, type SourceOperationalStatus } from "../pipeline/source-status.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { heldFor } from "./helpers/credentials.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
@@ -199,6 +202,63 @@ describe("feed health", () => {
   });
 });
 
+describe("what needs an operator", () => {
+  const waiting = async (metrics: FeedMetrics) =>
+    (await samples(metrics)).filter((line) => line.startsWith("openconditions_feed_waiting"));
+  const waits = (id: string, reason: string) =>
+    `openconditions_feed_waiting{feed="${id}",reason="${reason}"} 1`;
+  const needing = (...feeds: [string, Attention][]) =>
+    [async () => new Map<string, SourceOperationalStatus>(), async () => new Map(feeds)] as const;
+
+  it("is said of a feed that is polled no more, until it goes on", async () => {
+    const metrics = scheduled();
+    metrics.unschedule(feed);
+    await metrics.refreshStatus(...needing(["demo", "review"], ["other", "credentials"]));
+    expect(await waiting(metrics)).toEqual([
+      waits("demo", "review"),
+      waits("other", "credentials"),
+    ]);
+    await metrics.refreshStatus(...needing(["demo", "problem"]));
+    expect(await waiting(metrics)).toEqual([waits("demo", "problem")]);
+    await metrics.refreshStatus(...needing());
+    expect(await waiting(metrics)).toEqual([]);
+  });
+
+  it("is a poll that was held, as long as the feed is polled here", async () => {
+    const metrics = scheduled();
+    const held = async () =>
+      new Map(
+        ["demo", "elsewhere"].map((source) => [
+          source,
+          status({ source, lastOutcome: "held", heldReason: "no_limit" }),
+        ]),
+      );
+    await metrics.refreshStatus(held, async () => new Map());
+    expect(await waiting(metrics)).toEqual([waits("demo", "held")]);
+    await metrics.refreshStatus(held, async () => new Map([["demo", "credentials"]]));
+    expect(await waiting(metrics)).toEqual([waits("demo", "credentials")]);
+    metrics.unschedule(feed);
+    await metrics.refreshStatus(held, async () => new Map());
+    expect(await waiting(metrics)).toEqual([]);
+  });
+
+  it("is an instance that is held, or whose importers stand still, as it is when scraped", async () => {
+    const metrics = new FeedMetrics();
+    const now = { held: false, halted: false };
+    metrics.watchInstance({ recovering: () => now.held, halted: () => now.halted });
+    const said = async () =>
+      (await samples(metrics)).filter((line) => /importers_halted|recovery_held/.test(line));
+    expect(await said()).toEqual([
+      "openconditions_importers_halted 0",
+      "openconditions_recovery_held 0",
+    ]);
+    now.halted = true;
+    expect(await said()).toContain("openconditions_importers_halted 1");
+    now.held = true;
+    expect(await said()).toContain("openconditions_recovery_held 1");
+  });
+});
+
 it("says nothing more of a place whose limit was taken back", async () => {
   const metrics = new FeedMetrics();
   let places = [
@@ -210,6 +270,90 @@ it("says nothing more of a place whose limit was taken back", async () => {
   expect(await said()).toHaveLength(2);
   places = places.slice(1);
   expect(await said()).toEqual([]);
+});
+
+describe("the monitoring guide", () => {
+  const guide = readFileSync(new URL("../../../../docs/monitoring.md", import.meta.url), "utf8");
+  const rules = guide
+    .slice(guide.indexOf("groups:"))
+    .split("- alert: ")
+    .slice(1)
+    .map((rule) => ({
+      name: /^\w+/.exec(rule)![0],
+      expr: /^ +expr: (.+)$/m.exec(rule)![1]!,
+      labels: [...rule.matchAll(/\$labels\.(\w+)/g)].map((match) => match[1]!),
+    }));
+
+  /** Every metric with every value a label of its own can have. */
+  async function everything() {
+    const metrics = scheduled();
+    for (const outcome of [...POLL_OUTCOMES, "superseded"] as const) {
+      metrics.startPoll(feed)({
+        count: 0,
+        durationMs: 1,
+        ...(outcome === "superseded" ? { superseded: true } : { outcome }),
+      });
+    }
+    metrics.watchInstance({ recovering: () => true, halted: () => true });
+    metrics.watchStorage({
+      places: () => PLACES.map((place) => ({ place, pressure: "full" as const, free: 0 })),
+    });
+    const at = "2026-12-28T00:00:00.000Z";
+    await metrics.refreshStatus(
+      async () => new Map([["demo", status({ lastNetworkSuccessAt: at, freshnessDeadline: at })]]),
+      async () => new Map(ATTENTION.map((reason) => [`a-${reason}`, reason])),
+    );
+    return metrics;
+  }
+  const parsed = (line: string) => {
+    const [, name, labels = ""] = /^(\w+)(?:\{(.*)\})? /.exec(line)!;
+    const own = [...labels.matchAll(/(\w+)="([^"]*)"/g)].map(([, key, value]) => [key, value]);
+    return { name: name!, labels: Object.fromEntries(own) as Record<string, string> };
+  };
+
+  it("has a rule for everything that needs an operator", () => {
+    expect(rules.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([
+        "OpenConditionsFeedWaiting",
+        "OpenConditionsFeedHeld",
+        "OpenConditionsFeedNeverFresh",
+        "OpenConditionsImportersHalted",
+        "OpenConditionsRecoveryHeld",
+      ]),
+    );
+  });
+
+  it.each(rules)("$name goes by metrics and labels there are", async ({ expr, labels }) => {
+    const exposed = (await samples(await everything())).map(parsed);
+    const selectors = [...expr.matchAll(/\b(up|openconditions_\w+)(?:\{([^}]*)\})?/g)];
+    expect(selectors).not.toEqual([]);
+    for (const [, name, matchers = ""] of selectors) {
+      // The scraper's own, which every target has.
+      if (name === "up") continue;
+      const wanted = [...matchers.matchAll(/(\w+)(!?=)"([^"]*)"/g)];
+      const found = exposed.filter(
+        (sample) =>
+          sample.name === name &&
+          wanted.every(
+            ([, key, how, value]) =>
+              key! in sample.labels && (sample.labels[key!] === value) === (how === "="),
+          ),
+      );
+      expect(found, `${name}{${matchers}}`).not.toEqual([]);
+      // Prometheus adds `instance` and `job` to each.
+      const known = ["instance", "job", ...Object.keys(found[0]!.labels)];
+      expect(labels.filter((label) => !known.includes(label))).toEqual([]);
+    }
+  });
+
+  it("lists every metric, outcome and reason there is, and no other metric", async () => {
+    const registered = (await (await everything()).registry.getMetricsAsJSON()).map((m) => m.name);
+    const listed = [...guide.matchAll(/^\| `(openconditions_\w+)`/gm)].map((match) => match[1]!);
+    expect(listed.sort()).toEqual(registered.sort());
+    for (const word of [...POLL_OUTCOMES, "superseded", ...ATTENTION]) {
+      expect(guide).toContain(`\`${word}\``);
+    }
+  });
 });
 
 describe("the metrics server", () => {
