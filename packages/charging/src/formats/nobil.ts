@@ -271,8 +271,9 @@ const KILOWATTS = /(?<!\d)(\d+(?:[.,]\d+)?)\s*kW/i;
 /**
  * "22 kW - 400V 3-phase max 32A", "50 kW - 500VDC max 100A", "30 kW DC" and
  * "230V 3-phase max 16A": the kilowatts when written, else derived from the
- * rating. 230 V three-phase is Norway's IT grid, 230 V between the phases,
- * so its power is √3 times volts times amps; one phase is volts times amps.
+ * rating. A three-phase voltage is the one between the phases, 400 V or the
+ * 230 V of Norway's IT grid, so its power is √3 times volts times amps, as in
+ * the labels that write both; one phase is volts times amps.
  */
 function capacityOf(label: string | undefined): Capacity {
   if (label === undefined) return {};
@@ -290,7 +291,7 @@ function capacityOf(label: string | undefined): Capacity {
         ? "AC_3_PHASE"
         : undefined;
   const written = kw === undefined ? undefined : Number(kw.replace(",", "."));
-  const factor = phases === 3 ? (volts === 230 ? Math.sqrt(3) : 3) : 1;
+  const factor = phases === 3 ? Math.sqrt(3) : 1;
   const derived =
     volts !== undefined && amps !== undefined
       ? Math.round(volts * amps * factor) / 1000
