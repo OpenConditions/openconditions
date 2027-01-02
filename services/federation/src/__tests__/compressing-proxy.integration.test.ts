@@ -9,7 +9,7 @@ import { gzipSync } from "node:zlib";
 import { InMemoryNonceStore, verifyMessage } from "@openconditions/federation";
 import { guardOptionsFromEnv } from "@openconditions/ingest-framework";
 import { eraseRecord } from "@openconditions/storage";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { peerFetch } from "../peer-egress.js";
 import type { PeerPull } from "../peer-pull.js";
 import { situationDraft } from "./ndw-fixtures.js";
@@ -204,9 +204,17 @@ it.each(["suffix", "weak"] as const)(
       expect(verified).toMatchObject({ ok: true });
       return { status: res.status, etag: res.headers.get("etag") as string, body };
     };
-    const page = await read({ "accept-encoding": "gzip" });
-    expect(page.status).toBe(200);
-    expect(sent.at(-1)).toMatchObject({ coding: "gzip" });
+    // The journal tells of an entry once every older transaction on the server has ended,
+    // those of a suite beside this one included.
+    const page = await vi.waitFor(
+      async () => {
+        const told = await read({ "accept-encoding": "gzip" });
+        expect(told.status).toBe(200);
+        expect(sent.at(-1)).toMatchObject({ coding: "gzip" });
+        return told;
+      },
+      { timeout: 30_000, interval: 250 },
+    );
     expect(page.etag).toMatch(style === "weak" ? /^W\/"/ : /-gzip"$/);
     const again = await read({ "accept-encoding": "gzip", "if-none-match": page.etag });
     expect(again).toMatchObject({ status: 304, body: new Uint8Array() });
@@ -214,4 +222,5 @@ it.each(["suffix", "weak"] as const)(
     const other = await read({ "accept-encoding": "gzip", "if-none-match": 'W/"1.1-0000"' });
     expect(other.status).toBe(200);
   },
+  60_000,
 );
