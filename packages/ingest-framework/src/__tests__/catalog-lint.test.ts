@@ -627,6 +627,12 @@ describe("lintCatalog", () => {
         `auth ${name} ${url} would send a credential unencrypted`,
       ]);
     }
+    // Its client is public, the token it gets is not.
+    const url = "http://api.example/feed";
+    const open = { homepage: "https://op.example", endpoints: { main: { url, cadenceSec: 60 } } };
+    expect(messages([file([def({ ...open, auth })])], shared)).toEqual([
+      `endpoint main URL ${url} would send a credential unencrypted`,
+    ]);
   });
 
   test("a credential is sent over HTTPS alone, in a header or filled into an address", () => {

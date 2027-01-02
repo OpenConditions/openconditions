@@ -452,6 +452,15 @@ describe("a feed reading an OAuth2 grant", () => {
     expect(memory.rows.get("acme")?.refreshToken).toBe("refresh-2");
   });
 
+  it("sends no token over plain HTTP, though its client is public", async () => {
+    const shared = { acme: { client_id: { title: "Client", default: "public-client" } } };
+    const open = catalogFeed({ auth: feed.auth }, shared);
+    expect(open.settingRefs).toEqual(["@acme.client_id"]);
+    const endpoint = tokenEndpoint();
+    const authed = makeAuthorizedFetch(open, endpoint.fn, {});
+    await expect(authed("http://api.example/data")).rejects.toThrow(/over HTTPS only/);
+  });
+
   it("fails where no grants are held", async () => {
     const authed = makeAuthorizedFetch(feed, tokenEndpoint().fn, {});
     await expect(authed("https://api.example/data")).rejects.toThrow(

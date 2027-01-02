@@ -4,6 +4,7 @@ import {
   type CredentialValues,
   credentialValue,
   type FeedCredentialName,
+  feedAccounts,
   feedCredentialNames,
   oauthGrantKey,
 } from "./catalog/credentials.js";
@@ -251,7 +252,7 @@ export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>)
   const [feed] = args;
   const send = authorizedFetch(...args);
   // In a header, or filled into the address itself.
-  const secret = feedCredentialNames(feed).some(({ setting }) => !setting);
+  const secret = feedAccounts(feed).length > 0;
   // Before the authorization: a request the publisher forbids asks for no token either.
   return async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);

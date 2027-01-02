@@ -421,11 +421,14 @@ function confidentialityIssues(
   feed: FeedDefinition,
   groups: SharedCredentials["groups"],
 ): string[] {
-  const secret = credentialRefs(feed).some(({ ref }) => {
-    const group = sharedGroup(ref);
-    return group === undefined || !isSettingsGroup(groups[group] ?? {});
-  });
   const { auth } = feed;
+  // The client of a login can be public, and its tokens are not.
+  const secret =
+    auth?.kind === "oauth2-authorization-code" ||
+    credentialRefs(feed).some(({ ref }) => {
+      const group = sharedGroup(ref);
+      return group === undefined || !isSettingsGroup(groups[group] ?? {});
+    });
   const login = [
     ...(auth && "tokenUrl" in auth ? [{ label: "auth tokenUrl", url: auth.tokenUrl }] : []),
     ...(auth && "authorizeUrl" in auth
