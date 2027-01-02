@@ -292,6 +292,43 @@ describe("GeoNet's plan", () => {
     expect(out.situationsComplete).toBe(false);
   });
 
+  it("reports a quake the service has not classified yet by what its own API says of it", () => {
+    const item = "2026p837394";
+    const unclassified = body("event.xml").toString().replace("<type>earthquake</type>", "");
+    expect(unclassified).not.toContain("<type>earthquake</type>");
+    const detail = JSON.stringify({ type: "FeatureCollection", features: [newest()] });
+    const answers = [
+      answer("recent", 200, detail),
+      answer("window", 200, unclassified),
+      answer("detail", 200, detail, item),
+      answer("history", 200, body("history.geojson").toString(), item),
+      answer("solution", 200, unclassified, item),
+    ];
+    const out = parseGeonet(feed(), {}, { ...ctx, answers });
+    expect(out.ended).toEqual([]);
+    expect(out.situations).toMatchObject([{ id: `oc:situation:nz-geonet-quakes:${item}` }]);
+    expect(out.situations[0]).not.toHaveProperty("details.magnitude");
+    // The next poll finds it classified.
+    const later = parseGeonet(feed(), {}, {
+      ...ctx,
+      state: out.state,
+      answers: answers.map((a) =>
+        a.arguments["item"] && a.operation === "solution"
+          ? answer("solution", 200, body("event.xml").toString(), item)
+          : a,
+      ),
+    } as never);
+    expect(later.situations).toMatchObject([{ details: { magnitude: { scale: "MLv" } } }]);
+  });
+
+  it("names the event and what is wrong with it", () => {
+    const xml = body("event.xml").toString();
+    const nowhere = xml.replace(/<latitude>[\s\S]*?<\/latitude>/g, "");
+    expect(() => geonetSolutions(Buffer.from(nowhere))).toThrow(
+      "Malformed GeoNet origin of 2026p837394 (latitude)",
+    );
+  });
+
   it("keeps an absent source clock absent where the history holds none", () => {
     const f = newest();
     delete props(f)["modificationTime"];

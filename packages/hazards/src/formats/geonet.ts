@@ -105,7 +105,8 @@ function normalizeXml(v: unknown, inherited: Record<string, string> = {}): unkno
 
 export interface GeonetSolution {
   id: string;
-  type: string;
+  /** Absent while the service has not classified the event yet, as in its first minutes. */
+  type?: string;
   time: string;
   point: [number, number];
   depth?: number;
@@ -157,15 +158,11 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
     const lon = xmlNum(obj(o["longitude"])["value"]);
     const lat = xmlNum(obj(o["latitude"])["value"]);
     const type = str(e["type"]);
-    if (
-      !time ||
-      lon === undefined ||
-      lat === undefined ||
-      Math.abs(lon) > 180 ||
-      Math.abs(lat) > 90 ||
-      !type
-    )
-      throw new Error("Malformed GeoNet origin");
+    const malformed = (what: string) => new Error(`Malformed GeoNet origin of ${id} (${what})`);
+    if (!time) throw malformed("time");
+    if (lon === undefined || Math.abs(lon) > 180) throw malformed("longitude");
+    if (lat === undefined || Math.abs(lat) > 90) throw malformed("latitude");
+    if (e["type"] !== undefined && !type) throw malformed("type");
     const m = magnitudes[0];
     const value = xmlNum(obj(m?.["mag"])["value"]);
     const scale = str(m?.["type"]);
@@ -191,6 +188,7 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
     )
       throw new Error("Unknown GeoNet evaluation status");
     if (
+      type !== undefined &&
       ![
         "not existing",
         "not reported",
@@ -248,7 +246,7 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
         origin: creation(o["creationInfo"]),
         magnitude: creation(m?.["creationInfo"]),
       },
-      type,
+      ...(type === undefined ? {} : { type }),
       time,
       point: [lon, lat],
       ...(depth === undefined ? {} : { depth }),

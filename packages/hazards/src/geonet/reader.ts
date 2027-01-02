@@ -153,7 +153,7 @@ function currentOf(
   return current;
 }
 
-/** The one event an exact request names; undefined where the service holds none. */
+/** The one event an exact request names; undefined where the service holds none, or has not classified it. */
 function solutionOf(answer: AnsweredRequest): GeonetSolution | undefined {
   if (answer.status === 204) return undefined;
   if (answer.status !== 200) throw new Error("GeoNet exact-event incomplete");
@@ -161,7 +161,7 @@ function solutionOf(answer: AnsweredRequest): GeonetSolution | undefined {
   const [solution] = selected;
   if (selected.length !== 1 || solution?.id !== itemOf(answer))
     throw new Error("GeoNet exact-event mismatch");
-  return solution;
+  return solution.type === undefined ? undefined : solution;
 }
 
 /**
@@ -282,7 +282,7 @@ export function parseGeonet(
   for (const answer of answers) {
     if (answer.operation !== "window" || answer.status !== 200) continue;
     for (const solution of geonetSolutions(bodyOf(answer))) {
-      add(solution);
+      if (solution.type !== undefined) add(solution);
       listed.add(solution.id);
     }
   }
