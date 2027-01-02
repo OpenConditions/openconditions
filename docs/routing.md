@@ -24,6 +24,8 @@ Look for a `ready` graph, a generation and the expected regions. **An empty list
 
 ## Import a road graph
 
+[Declare a database limit](capacity.md#declare-limits) first, for example with `instance preview --limit database=200GB`, and apply it. Without one, ingest builds no road graph.
+
 No regions are selected by default. Choose regions that overlap your road feeds. Selecting a feed or downloading a map in OpenMapX does not configure this graph.
 
 Set `SEGMENT_REGIONS` on primary ingest. This example downloads the German extract from Geofabrik and keeps motorways and ramps. Check [download terms and attribution](https://download.geofabrik.de/) and allow space for the download, temporary extracts and the database. The importer needs `osmium` on its path.

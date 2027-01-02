@@ -23,7 +23,7 @@ OpenConditions serializes requests, including retries, at most once per second. 
 
 Use [feed status](feeds.md#check-the-result) and `/features?source=it-agid-pun-charging&limit=1`. The [live feed checker](feed-liveness.md) deliberately skips PUN. A first pass needs every listed file. Ingest checks sizes and digests against the manifest and reads the manifest again before accepting the set.
 
-The default four-hour timeout includes queueing and cooldowns. Set `OPENCONDITIONS_PUN_TIMEOUT_MS` in the worker environment for a slower connection, up to 86,400,000 milliseconds. The request and byte limits still apply. A failed or mixed download leaves the last publication intact. If the first trial fails, [check its cost and authorize another trial](capacity.md#qualify-a-high-volume-feed). On the next pass the same process can reuse verified files that still match. A restart loses this progress.
+The default four-hour timeout includes queueing and cooldowns. Set `OPENCONDITIONS_PUN_TIMEOUT_MS` in the worker environment for a slower connection, up to 86,400,000 milliseconds. The request and byte limits still apply. A failed or mixed download leaves the last publication intact. If the first trial ends without a measurement, [the next one begins by itself](capacity.md#qualify-a-high-volume-feed). On the next pass the same process can reuse verified files that still match. A restart loses this progress.
 
 ## Recover a stalled worker
 

@@ -7,6 +7,8 @@ description: Install a newer importer release without replacing the service, car
 
 Importers read what publishers send and turn it into records. Together with the feed catalogue they form an importer release. Every published ingest image carries a complete one and installs it on first start, so a server needs no download to work. A newer release can arrive in two ways, with a new image or on its own between two versions of the service.
 
+**No importer release has been published on its own yet.** Until the first one, importers change only with a new image. `instance check` and `instance import` end with an error, because the image trusts no publisher.
+
 Ingest never looks for releases by itself. It contacts the release address only when you run `instance check`. The commands below use the [`instance` shell function](feeds.md#approve-feeds).
 
 ## See what is installed

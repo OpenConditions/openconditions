@@ -23,4 +23,4 @@ Keep [crowd credit](../../docs/contributions.md#start-the-service) and [police r
 
 ## Erasure
 
-The federation service's [operator command](../../docs/federation-gdpr.md) erases a record through `@openconditions/contributions-api/federation/tombstone`. It works without a running contributions server. Reports that peers send are no evidence for the ones collected here.
+The federation service's [operator command](../../docs/federation-gdpr.md) erases a record. It works without a running contributions server. Reports that peers send are no evidence for the ones collected here.

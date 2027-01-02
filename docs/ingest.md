@@ -49,6 +49,8 @@ Give the primary any credentials that only the worker's deployment provides. The
 
 A running worker evicts files from its own volume even after a feed moves. Once you stop it, the remaining files stay there. Keep that volume if you need to replay them. If you permanently discard files, [reconcile the raw index](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) for just the affected sources. Do not mark files missing while a volume is temporarily unavailable.
 
+The worker also deletes from its own volume the raw files that may no longer be kept, for example after you deny a feed or [erase a record](federation-gdpr.md). Once it has stopped, nobody else can. Run [`purge`](#raw-payloads) on the primary to see what is left. If it names the heavy volume, run `purge` once more in a container of the worker that mounts it. If you have deleted the volume with all its copies, run `purge --volume-destroyed heavy` instead.
+
 ## Rolling deployments
 
 By default, stop the old process and wait for it to exit before starting its replacement. Use this order for a first deployment, for any change to the schema, the importer release of the image, optional network jobs or stored formats, and when turning rolling handover on or off. Follow [the upgrade procedure](backup-restore-upgrade.md#upgrading) for migrations. The supplied Compose files and OpenMapX manifests set `OPENCONDITIONS_INGEST_HANDOVER_MS=0`.
@@ -74,6 +76,8 @@ Run `node dist/raw.js` with one of these commands inside the ingest container th
 | `pin <hash> [--source <id>] [--fixture <name>]` | Protect a payload from eviction. Without `--source`, this affects every source with that hash. Pinning cannot recover an evicted file.                                              |
 | `unpin <hash> [--source <id>]`                  | Allow normal eviction again.                                                                                                                                                        |
 | `gc --dry-run`                                  | Preview eviction on this volume. Omit `--dry-run` only after checking the affected payloads.                                                                                        |
+| `purge`                                         | Delete from this volume the files that may no longer be kept, and list the volumes that still hold some. Exits with 1 while any are left.                                           |
+| `purge --volume-destroyed <role>`               | Record that the volume of `primary` or `heavy` no longer exists. Use it only once the volume and its copies are gone.                                                               |
 | `forget-missing <source>...`                    | Preview missing files in the primary volume. [Check all volumes before applying](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped).                            |
 
 For each poll, look for counts of unchanged and changed situations. If the original inputs cannot be reconstructed, the command prints `unavailable` with a reason and skips the comparison. See [replay limits](storage.md#replay).

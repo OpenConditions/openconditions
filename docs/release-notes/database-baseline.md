@@ -1,5 +1,7 @@
 # Database migration history reset to a baseline
 
+**This note is about 0.9.0 to 0.12.0.** Later releases need [an empty database](first-beta.md).
+
 OpenConditions 0.9.0 shipped the baseline. Only databases from before that baseline need a fresh schema. Their migrations fail with "relation already exists". For those databases, follow the [0.9.0 instructions](0.9.0.md) before starting ingest. Earlier builds kept their history in `drizzle.__drizzle_migrations_oc`, which ingest no longer reads.
 
 **Keep your 0.9.0 database and secrets when upgrading.** The next ingest release applies `0002_federation_grants.sql` and [`0003_flow_confirmation.sql`](flow-confirmation.md) to the existing schema at startup. If you run federation, switch its connection to the new login as described in the [extension and standalone instructions](openmapx-extension.md).

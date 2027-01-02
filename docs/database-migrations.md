@@ -102,7 +102,7 @@ OpenMapX limits each extension role to 20 connections. The primary can use 11 an
 | `openconditions-ingest-authority`   |       1 |              1 | 10 s / 5 s / 10 s                           |
 | `openconditions-ingest-lease`       |       1 |              1 | 10 s / 5 s / 10 s                           |
 
-A poll that hits a database timeout reports `db_timeout:` and retries on its next scheduled run. PostgreSQL lock contention during hourly partition maintenance defers that work until the next run. At startup, ingest retries partition creation up to five times before giving up.
+A poll that hits a database timeout reports `db_timeout:` and retries on its next scheduled run. If hourly partition maintenance finds a table locked, it tries again after 13 to 23 seconds until it gets through. At startup, ingest retries partition creation up to five times before giving up.
 
 The authority connection admits each poll and reserves its requests, so those never wait for a large publication. The lease connection renews the process's role. A process that loses its role stores nothing more, answers `GET /status` with 503 and exits within about ten seconds.
 
