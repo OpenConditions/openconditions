@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { geonetDraft } from "@openconditions/hazards";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
-import { syncSources, writeSnapshot } from "@openconditions/storage";
+import {
+  eraseRecord,
+  liftRecord,
+  sweepRecords,
+  syncSources,
+  writeSnapshot,
+} from "@openconditions/storage";
 import {
   createTestDatabase,
   guardPublications,
@@ -45,14 +51,28 @@ let noData = false;
 let xmlMissing = false;
 let noDetail = false;
 let outage = false;
-let split = false;
-let failSplit = false;
+/** Further lines of the catalogue's list. */
+let aftershocks: string[] = [];
+/** Whether the catalogue names the event as updated since the last poll. */
+let named = true;
 const stampRevision = (clock: string) => {
   feature.properties.modificationTime = clock;
   xml = xml.replace(
     /(<scs:modificationTime[^>]*>)[^<]*(<\/scs:modificationTime>)/g,
     `$1${clock}$2`,
   );
+};
+const HEADER =
+  "#EventID | Time | Latitude | Longitude | Depth/km | Author | Catalog | Contributor | ContributorID | MagType | Magnitude | MagAuthor | EventLocationName | EventType";
+/** The event as the catalogue's list has it: what its QuakeML prefers, rounded. */
+const listed = (): string => {
+  const origin = xml.match(/<preferredOriginID>([^<]+)/)?.[1];
+  const preferred = xml.slice(xml.indexOf(`<origin publicID="${origin}"`));
+  const time = preferred.match(/<time><value>([^<.Z]+)/)?.[1];
+  const type = xml.match(/<\/preferredMagnitudeID><type>([^<]+)/)?.[1];
+  const magnitude = feature.properties.magnitude?.toFixed(1) ?? "";
+  const depth = (Number(preferred.match(/<depth><value>([^<]+)/)?.[1]) / 1000).toFixed(1);
+  return `${EVENT}|${time}|-38.027|176.992|${depth}|GNS|GNS|GNS|${EVENT}|MLv|${magnitude}|GNS|Whakatane|${type}`;
 };
 const calls: URL[] = [];
 const lookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -79,23 +99,24 @@ const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => 
     if (noData || noDetail) return new Response(null, { status: 204 });
     return new Response(collection([feature]));
   }
-  if (xmlMissing) return new Response(null, { status: 204 });
   expect(u.searchParams.has("eventtype")).toBe(false);
   expect(u.searchParams.has("includearrivals")).toBe(false);
   expect(u.searchParams.has("updateafter")).toBe(false);
   if (u.searchParams.has("eventid"))
-    return noData ? new Response(null, { status: 204 }) : new Response(exactXml ?? xml);
-  const width =
-    Date.parse(u.searchParams.get("endtime")!) - Date.parse(u.searchParams.get("starttime")!);
-  if (split && width > 12 * 3600_000) return new Response(null, { status: 413 });
-  if (failSplit && width < 13 * 3600_000) return new Response("broken XML");
-  const origin = xml.match(/<preferredOriginID>([^<]+)/)?.[1];
-  const preferred = origin ? xml.slice(xml.indexOf(`<origin publicID="${origin}"`)) : "";
-  const eventTime = Date.parse(preferred.match(/<time><value>([^<]+)/)?.[1] ?? "");
+    return noData || xmlMissing
+      ? new Response(null, { status: 204 })
+      : new Response(exactXml ?? xml);
+  expect(u.searchParams.get("format")).toBe("text");
+  if (noData || (u.searchParams.has("updatedafter") && !named))
+    return new Response(null, { status: 204 });
+  const line = listed();
+  const time = Date.parse(`${line.split("|")[1]}Z`);
   const inWindow =
-    eventTime >= Date.parse(u.searchParams.get("starttime")!) &&
-    eventTime <= Date.parse(u.searchParams.get("endtime")!);
-  return noData || !inWindow ? new Response(null, { status: 204 }) : new Response(xml);
+    time >= Date.parse(u.searchParams.get("starttime")!) &&
+    time <= Date.parse(u.searchParams.get("endtime")!);
+  const lines = [...(inWindow ? [line] : []), ...aftershocks];
+  if (lines.length === 0) return new Response(null, { status: 204 });
+  return new Response([HEADER, ...lines, ""].join("\n"));
 }) as typeof fetch;
 let db: TestDatabase;
 let now = "2026-11-07T12:00:00Z";
@@ -305,22 +326,17 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
     expect((await kept()).tombstone_reason).toBeNull();
     expect((await kept()).record).toHaveProperty("freshness.fetchedAt", "2026-11-07T12:10:00Z");
   });
-  it("splits 413; incomplete windows/outages do not advance durable coverage or publication", async () => {
+  it("moves neither its coverage nor the publication in an outage", async () => {
     noData = false;
-    split = true;
     now = "2026-11-07T12:30:00Z";
     expect((await poll()).error).toBeUndefined();
     const before = await cursor();
     const record = (await kept()).record;
-    failSplit = true;
-    now = "2026-11-07T12:40:00Z";
-    expect((await poll()).error).toBeDefined();
-    expect(await cursor()).toBe(before);
-    expect((await kept()).record).toEqual(record);
-    failSplit = false;
     outage = true;
+    now = "2026-11-07T12:40:00Z";
     expect((await poll()).error).toContain("503");
     expect(await cursor()).toBe(before);
+    expect((await kept()).record).toEqual(record);
     outage = false;
     expect((await poll()).error).toBeUndefined();
     expect(await cursor()).not.toBe(before);
@@ -415,7 +431,6 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     "bad XML clock",
     "bad XML reference",
     "bad XML namespace",
-    "newer window reclassification",
     "API XML revision conflict",
     "missing XML event clock",
     "duplicate magnitude forward",
@@ -433,8 +448,6 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     noData = false;
     noDetail = false;
     outage = false;
-    split = false;
-    failSplit = false;
     // The preceding expiry test used Nov 10; use an independent source publication baseline.
     await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
     now = "2026-11-08T12:00:00Z";
@@ -465,12 +478,6 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
       xml = xml.replace("<preferredMagnitudeID>", "<preferredMagnitudeID>missing-");
     if (scenario === "bad XML namespace")
       xml = xml.replace("http://quakeml.org/xmlns/bed/1.2", "urn:wrong");
-    if (scenario === "newer window reclassification") {
-      exactXml = capturedXml;
-      xml = xml
-        .replace("<type>earthquake</type>", "<type>quarry blast</type>")
-        .replaceAll("2026-11-06T20:06:22.536381Z", "2026-11-08T12:00:30Z");
-    }
     if (scenario === "API XML revision conflict") feature.properties.time = "2026-11-06T20:04:00Z";
     if (scenario === "missing XML event clock")
       xml = xml
@@ -496,7 +503,7 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
       WHERE source = ${feed.id} AND id > ${baseline!.id}`;
     expect(attempts.map((row) => row.outcome)).toEqual(["failed"]);
   });
-  it("accepts a newer exact earthquake after an older window reclassification", async () => {
+  it("accepts the event's own solution where the list has it as something else", async () => {
     // Independent intra-acquisition ordering scenario, not the preceding durable generation.
     await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
     malformedDiscovery = false;
@@ -697,4 +704,108 @@ it("publishes what a poll changes and withdraws, and is caught when it does not"
     }),
   );
   expect(seen(caught)).toEqual([["situation", "the change is not stamped"]]);
+});
+
+describe("an earthquake GeoNet says nothing new of", () => {
+  const at = (minute: number) => `2026-11-08T13:${String(minute).padStart(2, "0")}:00Z`;
+  /** The requests of one poll at `minute`. */
+  const ask = async (minute: number) => {
+    now = at(minute);
+    const before = calls.length;
+    expect((await poll()).error).toBeUndefined();
+    return calls.slice(before).map((u) => u.pathname + (u.searchParams.has("eventid") ? "#" : ""));
+  };
+  const LISTS = ["/quake", ...Array(2).fill("/fdsnws/event/1/query")];
+  const EVENT_ITSELF = [`/quake/${EVENT}`, `/quake/history/${EVENT}`, "/fdsnws/event/1/query#"];
+  const endpoints = () => db.sql<{ until: Date; ended: string[] }[]>`
+    SELECT records_until AS until, ended FROM conditions.source_endpoint
+     WHERE source_id = ${feed.id}`;
+
+  it("is not asked for, and stays as it is while its endpoints are confirmed", async () => {
+    await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
+    Object.assign(feature, structuredClone(captured));
+    xml = capturedXml;
+    noDetail = false;
+    named = false;
+    expect(await ask(0)).toEqual([...LISTS.slice(0, 2), ...EVENT_ITSELF]);
+    const before = await kept();
+    await db.sql`UPDATE conditions.source_endpoint SET records_until = ${at(5)}
+                  WHERE source_id = ${feed.id}`;
+    expect(await ask(10)).toEqual(LISTS);
+    expect(await kept()).toEqual(before);
+    for (const { until } of await endpoints())
+      expect(until.getTime()).toBeGreaterThan(Date.parse(at(59)));
+  });
+
+  it("is corrected by the next poll where the catalogue alone shows it", async () => {
+    recent = false;
+    feature.properties.depth = 5;
+    xml = xml.replace("3969.5246219635", "5000");
+    stampRevision("2026-11-08T13:15:00Z");
+    expect(await ask(20)).toEqual([...LISTS, ...EVENT_ITSELF]);
+    expect((await kept()).record).toHaveProperty("details.depth.value", 5000);
+    recent = true;
+    expect(await ask(30)).toEqual(LISTS);
+  });
+
+  it("comes back after an outage ended it, without being asked for", async () => {
+    await db.sql`UPDATE conditions.source_endpoint SET records_until = ${at(31)}
+                  WHERE source_id = ${feed.id}`;
+    const swept = { registry, instanceId: "geonet-test", now: at(35), historyDays: 90 };
+    expect((await sweepRecords(db.sql, swept)).orphaned).toBe(1);
+    expect((await kept()).tombstone_reason).toBe("expired");
+    expect(await ask(40)).toEqual(LISTS);
+    expect((await kept()).tombstone_reason).toBeNull();
+    for (const { ended } of await endpoints()) expect(ended).toEqual([]);
+  });
+
+  it("stays erased, costs GeoNet nothing, and returns once the erasure is lifted", async () => {
+    const context = { registry, instanceId: "geonet-test", now: at(41) };
+    await eraseRecord(db.sql, { class: "situation", id: ID }, context);
+    const shown = () => db.sql`SELECT 1 FROM conditions.situation
+                                WHERE id = ${ID} AND tombstoned_at IS NULL`;
+    expect(await ask(50)).toEqual(LISTS);
+    expect(await shown()).toHaveLength(0);
+    expect(await liftRecord(db.sql, ID)).toBe(true);
+    expect(await ask(59)).toEqual(LISTS);
+    expect(await shown()).toHaveLength(1);
+  });
+
+  it("leaves the weakest out where there are too many, stays fresh and says so", async () => {
+    aftershocks = Array.from(
+      { length: 600 },
+      (_, n) =>
+        `2026p${100_000 + n}|2026-11-08T12:59:00|-38.0|177.0|4.0|GNS|GNS|GNS|2026p${100_000 + n}|MLv|1.0|GNS|Whakatane|earthquake`,
+    );
+    // An earlier case polled two days ahead of this one.
+    await db.sql`DELETE FROM conditions.source_status WHERE source = ${feed.id}`;
+    now = "2026-11-08T14:10:00Z";
+    const asked = calls.length;
+    const result = await poll();
+    expect(result.error).toBeUndefined();
+    expect(calls).toHaveLength(asked + LISTS.length);
+    const [status] = await db.sql`
+      SELECT last_outcome, last_error, consecutive_failures, last_success_at,
+             freshness_deadline > last_attempt_at AS fresh
+        FROM conditions.source_status WHERE source = ${feed.id}`;
+    expect(status).toEqual({
+      last_outcome: "changed",
+      last_error:
+        "600 of 601 earthquakes of the last 72 hours are left out, all below magnitude 1.1, " +
+        "for there are too many to follow",
+      consecutive_failures: 0,
+      last_success_at: new Date(now),
+      fresh: true,
+    });
+    const [checkpoint] = await db.sql`SELECT coverage FROM conditions.importer_checkpoint
+                                       WHERE source_id = ${feed.id}`;
+    expect(checkpoint!.coverage).toMatchObject({ above: 1.1, until: now });
+    expect((await kept()).tombstone_reason).toBeNull();
+    aftershocks = [];
+    now = "2026-11-08T14:20:00Z";
+    expect((await poll()).error).toBeUndefined();
+    const [after] = await db.sql`SELECT last_error FROM conditions.source_status
+                                  WHERE source = ${feed.id}`;
+    expect(after!.last_error).toBeNull();
+  });
 });

@@ -19,7 +19,25 @@
       "accept": "application/xml",
       "publicationClock": "history properties.modificationTime per solution; origin time is not publication time",
       "status": 200
+    },
+    {
+      "file": "catalogue.txt",
+      "url": "https://service.geonet.org.nz/fdsnws/event/1/query?starttime=2026-12-30T11:46:13&endtime=2027-01-02T11:46:13&format=text",
+      "retrievalCompletedAt": "2027-01-02T11:46:14+00:00",
+      "sha256": "439c9537f361e0fb525ddf14b9662a66cfebd32c54d5e9647ff22194b19eb59d",
+      "bytes": 23794,
+      "publicationClock": "none per line; only the updatedafter query tells when",
+      "status": 200
+    },
+    {
+      "file": "catalogue-updated.txt",
+      "url": "https://service.geonet.org.nz/fdsnws/event/1/query?starttime=2026-12-30T11:46:13&endtime=2027-01-02T11:46:13&format=text&updatedafter=2027-01-02T05:46:13",
+      "retrievalCompletedAt": "2027-01-02T11:46:15+00:00",
+      "sha256": "b9a879666a4abc85ccc01ee091623b12c0465032cc25f4ddef9d2e64b14b6c5b",
+      "bytes": 1955,
+      "publicationClock": "none per line; only the updatedafter query tells when",
+      "status": 200
     }
   ],
-  "scope": "Bounded exact-event official captures. No completeness, SLA or sustained load qualification. Synthetic variants are explicitly constructed in tests."
+  "scope": "Bounded official captures of single events and of the catalogue's list. No completeness, SLA or sustained load qualification. Synthetic variants are explicitly constructed in tests."
 }

@@ -42,7 +42,7 @@ describe("a plan", { timeout: 30_000 }, () => {
     expect(answers.map(({ request }) => request.operation)).toEqual(["recent", "window", "detail"]);
     expect(port.asked.map(({ url }) => url)).toEqual([
       "https://api.geonet.org.nz/quake?MMI=-1",
-      "https://service.geonet.org.nz/fdsnws/event/1/query?starttime=2026-12-28T08%3A00%3A00.000Z&endtime=2026-12-31T08%3A00%3A00.000Z&format=xml",
+      "https://service.geonet.org.nz/fdsnws/event/1/query?starttime=2026-12-28T08%3A00%3A00.000Z&endtime=2026-12-31T08%3A00%3A00.000Z&format=text",
       "https://api.geonet.org.nz/quake/2026p000001",
     ]);
   });
@@ -53,7 +53,7 @@ describe("a plan", { timeout: 30_000 }, () => {
     ["never-received", /item of detail occurs in nothing the reader was given: "2026p999999"/],
     ["future-window", /end of window is out of its bounds/],
     ["twice", /asks for the same window again/],
-    ["too-many", /window budget exhausted \(64 a poll\)/],
+    ["too-many", /window budget exhausted \(2 a poll\)/],
   ] as const)(
     "that names something %s has none of that step's requests sent",
     async (what, why) => {

@@ -7,12 +7,13 @@ import {
   geonetAddSolution,
   geonetDraft,
   geonetFeatures,
+  geonetLines,
   geonetRevision,
   geonetSelect,
   geonetSolutions,
 } from "../formats/geonet.js";
 import { GEONET_ACQUISITION } from "../geonet/operations.js";
-import { parseGeonet, planGeonet } from "../geonet/reader.js";
+import { parseGeonet } from "../geonet/reader.js";
 import { catalogFeed } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -228,6 +229,27 @@ describe("GeoNet exact authority and preferred solutions", () => {
   });
 });
 
+describe("the catalogue's list", () => {
+  it("has a line for each of the captured events, with what the header names", () => {
+    const lines = geonetLines(body("catalogue.txt"))!;
+    expect(lines).toHaveLength(184);
+    expect(lines.every(({ time, magnitude }) => time && magnitude !== undefined)).toBe(true);
+    expect(new Set(lines.map(({ type }) => type))).toEqual(
+      new Set(["earthquake", "outside of network interest", "volcano-tectonic"]),
+    );
+    expect(lines.find(({ id }) => id === "2027p003425")).toMatchObject({
+      id: "2027p003425",
+      time: "2027-01-02T06:25:17Z",
+      magnitude: 2.6,
+      type: "earthquake",
+    });
+    const all = new Set(lines.map(({ text }) => text));
+    const updated = geonetLines(body("catalogue-updated.txt"))!;
+    expect(updated).toHaveLength(14);
+    expect(updated.every(({ text }) => all.has(text))).toBe(true);
+  });
+});
+
 describe("GeoNet's plan", () => {
   const ctx = { fetchedAt: AT, reference: {}, retained: [] };
   const answer = (
@@ -243,44 +265,6 @@ describe("GeoNet's plan", () => {
     ...(body === undefined ? {} : { body: Buffer.from(body) }),
   });
   const empty = '{"type":"FeatureCollection","features":[]}';
-  const spanOf = (step: ReturnType<typeof planGeonet>) => {
-    if (!("operations" in step)) throw new Error("no window");
-    const { start, end } = step.operations[0]!.arguments;
-    return Date.parse(String(end)) - Date.parse(String(start));
-  };
-
-  it("halves an interval that holds too many, each half first, down to the least one", () => {
-    let step = planGeonet(feed(), [], ctx);
-    step = planGeonet(feed(), [answer("recent", 200, empty)], { ...ctx, progress: step.progress });
-    const spans = [spanOf(step)];
-    expect(() => {
-      for (let i = 0; i < 64; i++) {
-        step = planGeonet(feed(), [answer("window", 413)], { ...ctx, progress: step.progress });
-        spans.push(spanOf(step));
-      }
-    }).toThrow("GeoNet minimum partition still exceeds service cap");
-    expect(spans).toHaveLength(12);
-    expect(spans.at(-1)).toBeLessThanOrEqual(60_000);
-  });
-
-  it("follows no more events than it may, instead of leaving some out", () => {
-    const step = planGeonet(feed(), [], ctx);
-    const many = {
-      type: "FeatureCollection",
-      features: Array.from({ length: 513 }, (_, i) => {
-        const f = newest();
-        props(f)["publicID"] = String(10000 + i);
-        return f;
-      }),
-    };
-    expect(() =>
-      planGeonet(feed(), [answer("recent", 200, JSON.stringify(many))], {
-        ...ctx,
-        progress: step.progress,
-      }),
-    ).toThrow("GeoNet event budget exhausted");
-  });
-
   it("takes an empty answer for no statement: a followed event it says nothing of stays", () => {
     const retained = ["2026p837394"];
     const out = parseGeonet(
@@ -635,6 +619,6 @@ it("ignores clocks of an unselected magnitude and rejects a missing selected clo
   expect(() => geonetDraft(feed(), current, solution, COMPONENT_AT)).toThrow("revision conflict");
 });
 
-it("leaves a whole generation five minutes and 1,800 requests, retries included", () => {
-  expect(GEONET_ACQUISITION).toMatchObject({ timeoutSec: 300, requests: 1_800, retries: 2 });
+it("leaves a poll five minutes and 441 requests, retries included", () => {
+  expect(GEONET_ACQUISITION).toMatchObject({ timeoutSec: 300, requests: 441, retries: 2 });
 });

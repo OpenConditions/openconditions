@@ -74,14 +74,14 @@ export class Operations {
   }
 
   /** Takes in how a request was answered: what later arguments may come from, and what is covered. */
-  answered(request: PlannedRequest, { status, body }: PlannedAnswer): void {
+  answered(request: PlannedRequest, { body }: PlannedAnswer): void {
     if (body !== undefined) {
       const bodies = this.#bodies.get(request.operation) ?? [];
       this.#bodies.set(request.operation, bodies);
       bodies.push(body);
     }
     const { covers } = this.#acquisition;
-    if (covers?.operation !== request.operation || covers.notBy.includes(status)) return;
+    if (covers?.operation !== request.operation) return;
     if (covers.unless !== undefined && request.arguments[covers.unless] !== undefined) return;
     this.#covered.push([
       Date.parse(String(request.arguments[covers.start])),

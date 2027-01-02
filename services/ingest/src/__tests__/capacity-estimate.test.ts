@@ -402,8 +402,8 @@ it("uses the reviewed multipart and generation envelopes, intersecting tighter f
     deadlineSec: 1200,
   });
   expect(trialLimits(repoFeed("nz-geonet-quakes"))).toEqual({
-    requests: 1800,
-    bytes: 32000000,
+    requests: 441,
+    bytes: 24000000,
     deadlineSec: 300,
   });
   const feed = repoFeed("it-agid-pun-charging");

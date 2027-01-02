@@ -1,0 +1,15 @@
+#EventID | Time | Latitude | Longitude | Depth/km | Author | Catalog | Contributor | ContributorID | MagType | Magnitude | MagAuthor | EventLocationName | EventType
+2027p003425|2027-01-02T06:25:17|-44.502|168.339|5.0|GNS|GNS|GNS|2027p003425|MLv|2.6|GNS|35 km north-east of Milford Sound|earthquake
+2027p003465|2027-01-02T06:46:38|-38.643|178.681|12.0|GNS|GNS|GNS|2027p003465|MLv|2.1|GNS|40 km south-east of Tolaga Bay|earthquake
+2027p003271|2027-01-02T05:02:59|-39.226|175.178|18.9|GNS|GNS|GNS|2027p003271|MLv|1.9|GNS|25 km north-west of Ohakune|earthquake
+2027p003599|2027-01-02T07:57:31|-40.490|177.107|12.0|GNS|GNS|GNS|2027p003599|MLv|2.5|GNS|45 km south-east of Porangahau|earthquake
+2027p003586|2027-01-02T07:51:07|-44.464|169.517|5.0|GNS|GNS|GNS|2027p003586|MLv|1.7|GNS|40 km north-east of Wanaka|earthquake
+2027p003672|2027-01-02T08:37:06|-40.146|176.406|40.5|GNS|GNS|GNS|2027p003672|MLv|1.4|GNS|20 km south-west of Waipukurau|earthquake
+2027p003610|2027-01-02T08:03:43|-37.366|-179.990|33.0|GNS|GNS|GNS|2027p003610|MLv|2.7|GNS|145 km east of Te Araroa|earthquake
+2027p003746|2027-01-02T09:16:10|-41.669|172.260|5.0|GNS|GNS|GNS|2027p003746|MLv|2.1|GNS|15 km north of Murchison|earthquake
+2027p003801|2027-01-02T09:45:27|-40.419|173.813|108.3|GNS|GNS|GNS|2027p003801|MLv|2.5|GNS|55 km north of French Pass|earthquake
+2027p003797|2027-01-02T09:42:31|-35.380|178.668|195.1|GNS|GNS|GNS|2027p003797|MLv|3.2|GNS|250 km north of Te Araroa|earthquake
+2027p003939|2027-01-02T10:58:48|-37.173|176.525|231.3|GNS|GNS|GNS|2027p003939|MLv|2.8|GNS|55 km east of Whangamata|earthquake
+2027p003945|2027-01-02T11:02:04|-41.523|174.416|12.0|GNS|GNS|GNS|2027p003945|MLv|1.7|GNS|30 km north-east of Seddon|earthquake
+2027p003913|2027-01-02T10:45:20|-39.835|176.797|33.1|GNS|GNS|GNS|2027p003913|MLv|1.5|GNS|20 km south of Hastings|earthquake
+2027p003900|2027-01-02T10:38:26|-39.224|175.274|12.0|GNS|GNS|GNS|2027p003900|MLv|2.1|GNS|25 km north-west of Ohakune|earthquake

@@ -10,7 +10,7 @@ import { GEONET_ACQUISITION, GEONET_OPERATIONS } from "./geonet/operations.js";
 import { JMA_ACQUISITION, JMA_OPERATIONS, JMA_STATE_BYTES } from "./jma/operations.js";
 
 // What the service holds a decode's state and coverage against.
-export { GEONET_COVERAGE_MS, GEONET_EVENT } from "./geonet/operations.js";
+export { GEONET_COVERAGE_MS, GEONET_EVENT, GEONET_ROOM } from "./geonet/operations.js";
 export { JMA_CHANNELS, JMA_GAP_MS, JMA_QUAKE_HORIZON_MS } from "./jma/operations.js";
 export { situationId } from "./records.js";
 

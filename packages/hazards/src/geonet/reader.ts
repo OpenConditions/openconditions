@@ -9,48 +9,80 @@ import {
 } from "@openconditions/ingest-framework/importer";
 import type { HazardsReaderFeed } from "../feed-schema.js";
 import {
+  type GeonetLine,
   type GeonetSolution,
   geonetAddSolution,
   geonetDraft,
   geonetFeatures,
+  geonetLines,
   geonetRevision,
+  geonetSameReport,
   geonetSolutions,
 } from "../formats/geonet.js";
 import { isRecord } from "../records.js";
-import { GEONET_COVERAGE_MS, GEONET_MAX_EVENTS, GEONET_OVERLAP_MS } from "./operations.js";
+import {
+  GEONET_COVERAGE_MS,
+  GEONET_MAX_EVENTS,
+  GEONET_MAX_READS,
+  GEONET_OVERLAP_MS,
+  GEONET_READ_BYTES,
+  GEONET_ROOM,
+} from "./operations.js";
 
-/** The representation of {@link Revisions} this reader writes and reads. */
+/** The representation of {@link Held} this reader writes and reads. */
 export const GEONET_STATE_VERSION = 1;
 
 type Rec = Record<string, unknown>;
 
-/** The newest revision of each event of the coverage, which no older answer may undo. */
-type Revisions = Record<string, { feature?: Rec; solution?: GeonetSolution }>;
+/** The newest GeoNet said of one event, which no older answer may undo. */
+interface Revision {
+  feature?: Rec;
+  solution?: GeonetSolution;
+  /** The line the catalogue's list had of it when it was asked for. */
+  line?: string;
+  /** From when it is asked for though no list tells of a change. */
+  again?: string;
+}
+
+/** What one poll leaves to the next. */
+interface Held {
+  /** The revision of each event followed. */
+  events: Record<string, Revision>;
+  /** The magnitude below which earthquakes are left out, while there are too many. */
+  floor?: number;
+}
+
+/** What the lists of one poll say, by event. */
+interface Lists {
+  recent: Record<string, Rec>;
+  lines: Record<string, GeonetLine>;
+  /** Those changed since the last poll. */
+  updated: string[];
+  /** Whether the catalogue answered with something that is no list. */
+  unreadable?: true;
+}
 
 const DAY_MS = 24 * 3600_000;
-/** The narrowest interval worth halving. */
-const LEAST_WINDOW_MS = 60_000;
 /**
  * The events whose three answers are asked for together: the answers of one
  * event are compared, so they may not lie far apart.
  */
 const GROUP = 8;
-
-interface Window {
-  start: number;
-  end: number;
-  updated?: string;
-}
+/** How long an event is left alone that the lists do not settle. */
+const AGAIN_MS = 3600_000;
 
 /** Where a plan stands. */
 interface Progress {
-  events: string[];
-  /** The intervals still to read, the next one first. */
-  windows: Window[];
-  /** The events whose detail is still to read. */
+  lists: Lists;
+  /** The events still to ask for, the next one first. */
   pending: string[];
   /** The details of the group under way, by event. */
   group: Record<string, Rec>;
+  /** The events of the group without one. */
+  without: string[];
+  /** The bytes read of events so far. */
+  bytes: number;
+  lacks?: string;
 }
 
 const properties = (feature: Rec | undefined): Rec => {
@@ -63,58 +95,188 @@ const bodyOf = ({ body }: AnsweredRequest): Buffer => {
   return body;
 };
 
-const revisionsOf = ({ state }: ParseContext): Revisions =>
-  state === undefined ? {} : (JSON.parse(Buffer.from(state.data).toString("utf8")) as Revisions);
+const heldOf = ({ state }: ParseContext): Held =>
+  state === undefined
+    ? { events: {} }
+    : (JSON.parse(Buffer.from(state.data).toString("utf8")) as Held);
 
-/** The earlier revisions still to follow: of what is published, and of what the coverage reaches. */
-function followed(ctx: ParseContext): Revisions {
-  const retained = new Set(ctx.retained);
+const noLists = (): Lists => ({ recent: {}, lines: {}, updated: [] });
+
+/** Adds what the recent list or one of the catalogue's says. An empty one is no news. */
+function note(lists: Lists, answer: AnsweredRequest): void {
+  if (answer.status === 204 && answer.operation === "window") return;
+  if (answer.status !== 200) throw new Error("GeoNet discovery did not answer");
+  if (answer.operation === "recent") {
+    for (const feature of geonetFeatures(bodyOf(answer)))
+      lists.recent[String(properties(feature)["publicID"])] = feature;
+    return;
+  }
+  const lines = geonetLines(bodyOf(answer));
+  if (lines === undefined) lists.unreadable = true;
+  for (const line of lines ?? []) {
+    lists.lines[line.id] = line;
+    if (answer.arguments["updated"] !== undefined) lists.updated.push(line.id);
+  }
+}
+
+/** Whether an event was deleted or is no earthquake. */
+const isOver = ({ feature, solution }: Revision): boolean =>
+  properties(feature)["quality"] === "deleted" ||
+  (solution !== undefined && solution.type !== "earthquake");
+
+const magnitudeOf = ({ feature, solution }: Revision): unknown =>
+  solution?.magnitude?.value ?? properties(feature)["magnitude"];
+
+/** The earthquakes of a list. One without a type may be one. */
+const isQuake = ({ type = "earthquake" }: GeonetLine): boolean => type === "earthquake";
+
+/**
+ * The magnitude below which earthquakes are left out. It rises once too many
+ * are listed above it, and falls only as far as there is clear room: an event
+ * left out does not come and go with every poll.
+ */
+function floorOf(floor: number | undefined, lines: readonly GeonetLine[]): number | undefined {
+  if (lines.length === 0) return floor;
+  const strongest = lines
+    .filter(isQuake)
+    .flatMap(({ magnitude }) => (magnitude === undefined ? [] : [magnitude]))
+    .sort((a, b) => b - a);
+  /** The lowest floor that leaves no more than `most`. */
+  const leaving = (most: number) => {
+    const next = strongest[most];
+    return next === undefined ? undefined : Math.round(next * 10 + 1) / 10;
+  };
+  const [least, roomy] = [leaving(GEONET_MAX_EVENTS), leaving(GEONET_ROOM)];
+  if (least !== undefined && (floor === undefined || least > floor)) return least;
+  if (floor === undefined || (roomy !== undefined && roomy >= floor)) return floor;
+  return roomy;
+}
+
+/** What a poll makes of its lists and the state before it. */
+interface Survey {
+  /** The events followed. */
+  events: string[];
+  /** Those of them to be asked for themselves. */
+  due: Set<string>;
+  floor: number | undefined;
+  /** What is left out on purpose, for the status. */
+  lacks: string | undefined;
+}
+
+function survey(ctx: ParseContext, lists: Lists): Survey {
+  const { events: held, floor: before } = heldOf(ctx);
+  const inForce = new Set(ctx.retained);
   const until = Date.parse(ctx.fetchedAt);
-  return Object.fromEntries(
-    Object.entries(revisionsOf(ctx)).filter(([id, prior]) => {
-      const origin = prior.solution?.time ?? properties(prior.feature)["time"];
-      return (
-        retained.has(id) || (origin && Date.parse(String(origin)) + GEONET_COVERAGE_MS > until)
-      );
-    }),
+  const lines = Object.values(lists.lines);
+  const floor = floorOf(before, lines);
+  const shown = (time: unknown) =>
+    time === undefined || Date.parse(String(time)) + GEONET_COVERAGE_MS > until;
+  /** Weaker than the floor by all that is known of it, and nothing says that it ended. */
+  const isLeftOut = (id: string): boolean => {
+    const [line, prior] = [lists.lines[id], held[id]];
+    const listed = line ? line.magnitude : properties(lists.recent[id])["magnitude"];
+    const isWeak = (magnitude: unknown) =>
+      floor !== undefined && typeof magnitude === "number" && magnitude < floor;
+    if (!isWeak(listed) || (prior && !isWeak(magnitudeOf(prior)))) return false;
+    return line ? isQuake(line) : !prior && !(lines.length > 0 && inForce.has(id));
+  };
+  const isDue = (id: string): boolean => {
+    const [line, prior, header] = [lists.lines[id], held[id], lists.recent[id]];
+    // Of a record in force alone, no answer at all tells nothing.
+    if (prior === undefined) return lines.length > 0 || header !== undefined;
+    return (
+      lists.updated.includes(id) ||
+      (header !== undefined &&
+        prior.feature !== undefined &&
+        !geonetSameReport(header, prior.feature)) ||
+      (line !== undefined && line.text !== prior.line) ||
+      (prior.again === undefined
+        ? line === undefined && lines.length > 0 && !isOver(prior)
+        : Date.parse(prior.again) <= until)
+    );
+  };
+  const followed = Object.entries(held).flatMap(([id, { feature, solution }]) =>
+    inForce.has(id) || shown(solution?.time ?? properties(feature)["time"]) ? [id] : [],
   );
+  const listed = [
+    ...Object.entries(lists.recent).map(([id, f]) => ({ id, time: properties(f)["time"] })),
+    ...lines,
+  ].flatMap(({ id, time }) => (shown(time) ? [id] : []));
+  const all = [...new Set([...inForce, ...followed, ...listed])].sort();
+  const events = all.filter((id) => !isLeftOut(id));
+  const quakes = lines.filter(({ time }) => shown(time)).filter(isQuake);
+  const left = quakes.filter(({ id }) => isLeftOut(id)).length;
+  const lacks: string[] = [];
+  if (floor !== undefined && (left > 0 || lines.length === 0)) {
+    const which = lines.length > 0 ? `${left} of ${quakes.length}` : "some";
+    lacks.push(
+      `${which} earthquakes of the last 72 hours are left out, all below magnitude ` +
+        `${floor.toFixed(1)}, for there are too many to follow`,
+    );
+  }
+  if (lists.unreadable) lacks.push("the catalogue's list of the last 72 hours could not be read");
+  return {
+    events,
+    due: new Set(events.filter(isDue)),
+    floor,
+    lacks: lacks.join("; ") || undefined,
+  };
 }
 
-/** Adds events, up to the most one poll may follow. */
-function follow(events: readonly string[], more: Iterable<string>): string[] {
-  const all = new Set([...events, ...more]);
-  if (all.size > GEONET_MAX_EVENTS) throw new Error("GeoNet event budget exhausted");
-  return [...all];
+/**
+ * The events a poll asks for: the newest and strongest, a day counting as much
+ * as one magnitude, and last what the catalogue has as something else. Up to
+ * half of them are what changed of the records in force, which would otherwise
+ * wait behind all that nobody has read yet.
+ */
+function readsOf(ctx: ParseContext, lists: Lists, due: ReadonlySet<string>): string[] {
+  const { events: held } = heldOf(ctx);
+  const rank = (id: string): number => {
+    const [line, prior = {}] = [lists.lines[id], held[id]];
+    const report = properties(lists.recent[id] ?? prior.feature);
+    const time = line?.time ?? report["time"];
+    if (time === undefined) return Number.MAX_VALUE;
+    const magnitude = Number(line?.magnitude ?? report["magnitude"] ?? 0);
+    const last = line !== undefined && !isQuake(line) ? 100 : 0;
+    return magnitude + Date.parse(String(time)) / DAY_MS - last;
+  };
+  const ranked = [...due]
+    .map((id) => ({ id, rank: rank(id) }))
+    .sort((a, b) => b.rank - a.rank)
+    .map(({ id }) => id);
+  const inForce = new Set(ctx.retained);
+  const changed = ranked.filter((id) => inForce.has(id)).slice(0, GEONET_MAX_READS / 2);
+  return [...new Set([...changed, ...ranked])].slice(0, GEONET_MAX_READS);
 }
 
-/** The whole coverage day by day, and what changed since the last poll wherever it lies. */
-function windowsOf(ctx: ParseContext): Window[] {
+/** The catalogue's list of the whole coverage, and of what changed in it since the last poll. */
+function windowsOf(ctx: ParseContext) {
   const until = Date.parse(ctx.fetchedAt);
-  const from = until - GEONET_COVERAGE_MS;
-  if (!Number.isFinite(from)) throw new Error("Invalid GeoNet acquisition time");
-  const windows: Window[] = [];
-  for (let start = from; start < until; start += DAY_MS) {
-    windows.push({ start: start - GEONET_OVERLAP_MS, end: Math.min(until, start + DAY_MS) });
-  }
-  if (ctx.state !== undefined) {
-    windows.push({
-      start: from - GEONET_OVERLAP_MS,
-      end: until,
-      updated: new Date(Date.parse(ctx.state.asOf) - GEONET_OVERLAP_MS).toISOString(),
-    });
-  }
-  return windows;
+  if (!Number.isFinite(until)) throw new Error("Invalid GeoNet acquisition time");
+  const coverage = {
+    start: new Date(until - GEONET_COVERAGE_MS - GEONET_OVERLAP_MS).toISOString(),
+    end: new Date(until).toISOString(),
+  };
+  const since = ctx.state && Date.parse(ctx.state.asOf) - GEONET_OVERLAP_MS;
+  return [
+    coverage,
+    ...(since === undefined ? [] : [{ ...coverage, updated: new Date(since).toISOString() }]),
+  ].map((args) => ({ operation: "window", arguments: args }));
 }
 
-/** An interval holding more than one answer may, as two that overlap. */
-function halved({ start, end, ...rest }: Window): Window[] {
-  if (end - start <= LEAST_WINDOW_MS)
-    throw new Error("GeoNet minimum partition still exceeds service cap");
-  const middle = Math.floor((start + end) / 2);
-  return [
-    { start, end: middle, ...rest },
-    { start: middle - 1000, end, ...rest },
-  ];
+/** Whether the catalogue's list has what its own answer about an event says, as far as it is rounded. */
+function fits(
+  { time, magnitude, type }: GeonetLine,
+  solution: GeonetSolution | undefined,
+): boolean {
+  if (solution === undefined) return type !== "earthquake";
+  const near = (a: number | undefined, b: number | undefined, by: number) =>
+    a === undefined || b === undefined || Math.abs(a - b) <= by;
+  return (
+    near(time === undefined ? undefined : Date.parse(time), Date.parse(solution.time), 1000) &&
+    near(magnitude, solution.magnitude?.value, 0.1 + 1e-9) &&
+    (type === undefined || (type === "earthquake") === (solution.type === "earthquake"))
+  );
 }
 
 /** An event's detail; undefined for a collection without one. */
@@ -165,9 +327,9 @@ function solutionOf(answer: AnsweredRequest): GeonetSolution | undefined {
 }
 
 /**
- * The list of recent events, then every interval of the coverage, halved where
- * it holds too many, then each event found: its detail, the revisions before
- * it, and its solution.
+ * The list of recent events and the catalogue's, then each event these show to
+ * be new or changed: its detail, the revisions before it, and its solution.
+ * What is over the most one poll asks for is left to the next.
  */
 export function planGeonet(
   _feed: HazardsReaderFeed,
@@ -177,12 +339,13 @@ export function planGeonet(
   const progress = ctx.progress as Progress | undefined;
   if (progress === undefined) {
     return {
-      operations: [{ operation: "recent", arguments: {} }],
+      operations: [{ operation: "recent", arguments: {} }, ...windowsOf(ctx)],
       progress: {
-        events: follow(ctx.retained ?? [], Object.keys(followed(ctx))),
-        windows: windowsOf(ctx),
+        lists: noLists(),
         pending: [],
         group: {},
+        without: [],
+        bytes: 0,
       } satisfies Progress,
     };
   }
@@ -191,70 +354,40 @@ export function planGeonet(
     operations: items.map((item) => ({ operation, arguments: { item } })),
     progress,
   });
-  if (asked === "recent" || asked === "window") {
-    for (const answer of answers) {
-      if (asked === "recent") {
-        if (answer.status !== 200) throw new Error("GeoNet discovery did not answer");
-        progress.events = follow(
-          progress.events,
-          geonetFeatures(bodyOf(answer)).map((f) => String(properties(f)["publicID"])),
-        );
-        continue;
-      }
-      const [read, ...rest] = progress.windows;
-      if (read === undefined) throw new Error("GeoNet answered no window it was asked");
-      progress.windows = answer.status === 413 ? [...halved(read), ...rest] : rest;
-      if (answer.status === 200) {
-        progress.events = follow(
-          progress.events,
-          geonetSolutions(bodyOf(answer)).map((solution) => solution.id),
-        );
-      } else if (![204, 413].includes(answer.status)) {
-        throw new Error("GeoNet incomplete partition");
-      }
-    }
-    const [next] = progress.windows;
-    if (next !== undefined) {
-      const { start, end, updated } = next;
-      return {
-        operations: [
-          {
-            operation: "window",
-            arguments: {
-              start: new Date(start).toISOString(),
-              end: new Date(end).toISOString(),
-              ...(updated === undefined ? {} : { updated }),
-            },
-          },
-        ],
-        progress,
-      };
-    }
-    progress.pending = [...progress.events].sort();
-  } else if (asked === "detail") {
-    progress.group = Object.fromEntries(
-      answers.flatMap((answer) => {
-        const detail = answer.status === 204 ? undefined : detailOf(answer);
-        return detail === undefined ? [] : [[itemOf(answer), detail]];
-      }),
-    );
-    const found = Object.keys(progress.group);
-    if (found.length > 0) return each("history", found);
-  } else if (asked === "history") {
-    const previous = revisionsOf(ctx);
-    const standing = answers.flatMap((answer) => {
-      const id = itemOf(answer);
-      const detail = progress.group[id];
-      if (detail === undefined) throw new Error("GeoNet history of no detail");
-      const current = currentOf(detail, answer, previous[id]?.feature, answer.fetchedAt, "pending");
-      return properties(current)["quality"] === "deleted" ? [] : [id];
-    });
-    if (standing.length > 0) return each("solution", standing);
+  if (asked === "recent") {
+    for (const answer of answers) note(progress.lists, answer);
+    const { due, lacks } = survey(ctx, progress.lists);
+    progress.pending = readsOf(ctx, progress.lists, due);
+    progress.lists = noLists();
+    if (lacks !== undefined) progress.lacks = lacks;
   } else {
-    for (const answer of answers) solutionOf(answer);
+    progress.bytes += answers.reduce((sum, { body }) => sum + (body?.length ?? 0), 0);
+    if (asked === "detail") {
+      progress.group = {};
+      progress.without = [];
+      for (const answer of answers) {
+        const detail = answer.status === 204 ? undefined : detailOf(answer);
+        if (detail === undefined) progress.without.push(itemOf(answer));
+        else progress.group[itemOf(answer)] = detail;
+      }
+      const found = Object.keys(progress.group);
+      return found.length > 0 ? each("history", found) : each("solution", progress.without);
+    }
+    if (asked === "history") {
+      const { events: held } = heldOf(ctx);
+      const standing = answers.flatMap((answer) => {
+        const id = itemOf(answer);
+        const detail = progress.group[id];
+        if (detail === undefined) throw new Error("GeoNet history of no detail");
+        const current = currentOf(detail, answer, held[id]?.feature, answer.fetchedAt, "pending");
+        return properties(current)["quality"] === "deleted" ? [] : [id];
+      });
+      const items = [...standing, ...progress.without];
+      if (items.length > 0) return each("solution", items);
+    } else for (const answer of answers) solutionOf(answer);
   }
-  if (progress.pending.length === 0) return { finish: true };
-  progress.group = {};
+  if (progress.pending.length === 0 || progress.bytes > GEONET_READ_BYTES)
+    return { finish: true, ...(progress.lacks === undefined ? {} : { lacks: progress.lacks }) };
   return each("detail", progress.pending.splice(0, GROUP));
 }
 
@@ -272,60 +405,75 @@ export function parseGeonet(
     throw new Error("GeoNet requires reconciled acquisition, not recent-list publication");
   const byItem = (operation: string) =>
     new Map(answers.flatMap((a) => (a.operation === operation ? [[itemOf(a), a] as const] : [])));
-  const revisions = followed(ctx);
-  const candidates = new Map<string, GeonetSolution[]>();
-  const solutions = new Map<string, GeonetSolution>();
-  // An answer's own instant: a poll asks for minutes, and what is revised meanwhile is no error.
-  const add = (solution: GeonetSolution, answeredAt: string) =>
-    solutions.set(solution.id, geonetAddSolution(candidates, solution, answeredAt));
-  for (const { solution } of Object.values(revisions)) if (solution) add(solution, at);
-  const listed = new Set<string>();
-  for (const answer of answers) {
-    if (answer.operation !== "window" || answer.status !== 200) continue;
-    for (const solution of geonetSolutions(bodyOf(answer))) {
-      if (solution.type !== undefined) add(solution, answer.fetchedAt);
-      listed.add(solution.id);
-    }
-  }
-  const previous = revisionsOf(ctx);
+  const lists = noLists();
+  for (const answer of answers)
+    if (["recent", "window"].includes(answer.operation)) note(lists, answer);
+  const { events, due, floor } = survey(ctx, lists);
+  const { events: previous } = heldOf(ctx);
+  const details = byItem("detail");
   const histories = byItem("history");
   const exact = byItem("solution");
+  const later = new Date(until + AGAIN_MS).toISOString();
   const out = emptyParseOutput();
   const ended: string[] = [];
-  for (const [id, answer] of byItem("detail")) {
-    if (answer.status === 204) {
-      const solution = solutions.get(id);
-      if (solution) revisions[id] = { ...revisions[id], solution };
-      // One only an earlier poll read as something else ended then.
-      if (solution && solution.type !== "earthquake" && listed.has(id)) ended.push(id);
-      continue;
-    }
-    const detail = detailOf(answer);
-    if (detail === undefined) continue;
-    const history = histories.get(id);
-    if (history === undefined) throw new Error("GeoNet history incomplete");
-    const found = exact.get(id);
-    const preferred = found && solutionOf(found);
-    const current = currentOf(detail, history, previous[id]?.feature, history.fetchedAt, preferred);
-    // Exact-id enrichment also catches revisions whose origin crossed the window boundary.
-    if (properties(current)["quality"] !== "deleted") {
-      if (found === undefined) throw new Error("GeoNet exact-event incomplete");
-      if (preferred) add(preferred, found.fetchedAt);
-    }
-    const solution = solutions.get(id);
-    revisions[id] = { feature: current, ...(solution ? { solution } : {}) };
-    const draft = geonetDraft(feed, current, solution, at);
+  const held: Held = { events: {}, ...(floor === undefined ? {} : { floor }) };
+  const state = (id: string, feature: Rec, solution: GeonetSolution | undefined) => {
+    const draft = geonetDraft(feed, feature, solution, at);
     if (!draft) ended.push(id);
     else if (
       retained.has(id) ||
       Date.parse(String((draft["freshness"] as Rec)["expiresAt"])) > until
     )
       out.situations.push(draft);
+  };
+  for (const id of new Set([...events, ...details.keys()])) {
+    const prior = previous[id];
+    const line = lists.lines[id];
+    const answer = details.get(id);
+    if (answer === undefined) {
+      if (prior === undefined) continue;
+      held.events[id] = due.has(id) ? { ...prior, again: at } : prior;
+      // Said again only where a list of this very poll has it as it was read.
+      if (!due.has(id) && line && prior.feature && !isOver(prior))
+        state(id, prior.feature, prior.solution);
+      continue;
+    }
+    const found = exact.get(id);
+    const preferred = found && solutionOf(found);
+    // An answer's own instant: a poll asks for minutes, and what is revised meanwhile is no error.
+    const candidates = new Map<string, GeonetSolution[]>();
+    let solution = prior?.solution && geonetAddSolution(candidates, prior.solution, at);
+    if (found && preferred) solution = geonetAddSolution(candidates, preferred, found.fetchedAt);
+    const detail = answer.status === 200 ? detailOf(answer) : undefined;
+    const read = {
+      ...(solution ? { solution } : {}),
+      ...(line ? { line: line.text } : {}),
+    };
+    if (detail === undefined) {
+      if (preferred && solution && isOver({ solution })) {
+        ended.push(id);
+        held.events[id] = { ...(prior?.feature ? { feature: prior.feature } : {}), ...read };
+      } else if (prior) {
+        // A solution without its report would be half of another revision.
+        held.events[id] = { ...prior, again: line ? at : later };
+      }
+      continue;
+    }
+    const history = histories.get(id);
+    if (history === undefined) throw new Error("GeoNet history incomplete");
+    const feature = currentOf(detail, history, prior?.feature, history.fetchedAt, preferred);
+    if (found === undefined && properties(feature)["quality"] !== "deleted")
+      throw new Error("GeoNet exact-event incomplete");
+    const now = { feature, ...read };
+    const settled =
+      isOver(now) || (line ? fits(line, solution) : Object.keys(lists.lines).length === 0);
+    held.events[id] = settled ? now : { ...now, again: later };
+    state(id, feature, solution);
   }
   return {
     ...out,
     ended,
     situationsComplete: false,
-    state: { version: GEONET_STATE_VERSION, data: Buffer.from(JSON.stringify(revisions)) },
+    state: { version: GEONET_STATE_VERSION, data: Buffer.from(JSON.stringify(held)) },
   };
 }

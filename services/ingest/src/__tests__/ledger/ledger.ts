@@ -74,6 +74,13 @@ const GEONET_EVENT = json({
     captured("hazards/src/__tests__/fixtures/geonet/history.geojson").toString("utf8"),
   ).features.slice(0, 1),
 });
+const GEONET_LIST = Buffer.from(
+  [
+    "#EventID | Time | Magnitude | EventType",
+    "2026p837394|2026-11-06T20:03:41|2.1|earthquake",
+    "",
+  ].join("\n"),
+);
 
 export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
   "roads/sevas": {
@@ -1225,12 +1232,13 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       at: "2026-11-06T20:10:00Z",
       retained: [],
       answer: (operation) => {
-        if (operation === "window" || operation === "solution") return "hazards/geonet/event.xml";
+        if (operation === "window") return GEONET_LIST;
+        if (operation === "solution") return "hazards/geonet/event.xml";
         return operation === "history"
           ? json({ type: "FeatureCollection", features: [] })
           : GEONET_EVENT;
       },
-      asks: { recent: 1, window: 3, detail: 1, history: 1, solution: 1 },
+      asks: { recent: 1, window: 1, detail: 1, history: 1, solution: 1 },
       gives: { situations: 1 },
     },
   },

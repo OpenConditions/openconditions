@@ -259,6 +259,48 @@ export function geonetSolutions(body: Buffer): GeonetSolution[] {
   });
 }
 
+/** One event as the catalogue's list has it, rounded: to the second and a tenth of a magnitude. */
+export interface GeonetLine {
+  id: string;
+  /** The line as it came. */
+  text: string;
+  time?: string;
+  magnitude?: number;
+  type?: string;
+}
+
+/**
+ * The events of the catalogue's list, each cell found by the header; undefined
+ * for a list without one that names the ids. What a line lacks is left out, and
+ * a line without an id is no event.
+ */
+export function geonetLines(body: Buffer): GeonetLine[] | undefined {
+  const [header = "", ...rows] = body.toString("utf8").split(/\r?\n/);
+  const columns = header
+    .replace(/^\uFEFF?#?/, "")
+    .split("|")
+    .map((name) => name.trim());
+  if (!columns.includes("EventID")) return undefined;
+  return rows.flatMap((text) => {
+    const cells = text.split("|");
+    const cell = (name: string) => str(cells[columns.indexOf(name)]);
+    const id = cell("EventID");
+    if (id === undefined || !GEONET_ID.test(id)) return [];
+    const time = geonetInstant(`${cell("Time")?.replace(/Z$/, "")}Z`);
+    const magnitude = Number(cell("Magnitude") ?? Number.NaN);
+    const type = cell("EventType");
+    return [
+      {
+        id,
+        text,
+        ...(time ? { time } : {}),
+        ...(Number.isFinite(magnitude) ? { magnitude } : {}),
+        ...(type ? { type } : {}),
+      },
+    ];
+  });
+}
+
 function validateFeature(raw: Rec): void {
   const p = obj(raw["properties"]);
   if (
@@ -303,6 +345,8 @@ function featureDifferences(a: Rec, b: Rec): string[] {
   if (point(a) !== point(b)) fields.push("geometry");
   return fields;
 }
+/** Whether two reports of an event say the same of it, whenever each was made. */
+export const geonetSameReport = (a: Rec, b: Rec): boolean => featureDifferences(a, b).length === 0;
 const millisecondBucket = (t: string) => /\.\d{3}Z$/.test(t);
 const MAGNITUDE_TOLERANCE = 1e-6;
 

@@ -67,9 +67,19 @@ function check(
     ended = [],
     published = [],
     retained = [ID],
-  }: { answers?: Answered[]; ended?: string[]; published?: string[]; retained?: string[] } = {},
+    floor,
+  }: {
+    floor?: number;
+    answers?: Answered[];
+    ended?: string[];
+    published?: string[];
+    retained?: string[];
+  } = {},
 ) {
-  const state = (data: unknown) => ({ version: 1, data: Buffer.from(JSON.stringify(data)) });
+  const state = (data: unknown, above?: number) => ({
+    version: 1,
+    data: Buffer.from(JSON.stringify({ events: data, ...(above ? { floor: above } : {}) })),
+  });
   return geonetChecks.check(
     {
       attempt: { at: AT },
@@ -77,7 +87,7 @@ function check(
       retained,
     } as never,
     {
-      state: state(next),
+      state: state(next, floor),
       output: { situations: published.map((id) => ({ provenance: { recordId: id } })), ended },
     } as never,
     { answers } as never,
@@ -116,6 +126,68 @@ describe("a GeoNet poll that answered nothing", () => {
   });
 });
 
+/** A line of the catalogue's list. */
+const line = (id = ID, rest = "2026-11-09T10:00:00|-39.2|176.1|4.2|earthquake") => `${id}|${rest}`;
+const list = (...lines: string[]) =>
+  answer(
+    "window",
+    200,
+    ["#EventID|Time|Latitude|Longitude|Magnitude|EventType", ...lines].join("\n"),
+  );
+
+describe("an event that is published without being asked for", () => {
+  const known = { [ID]: { ...inForce[ID], line: line() } };
+  const restate =
+    (next: unknown, answers: Answered[], held: Rec = known) =>
+    () =>
+      check(held, next, { answers, published: [ID] });
+
+  it("is as the poll before left it, and a list of this one has the line it was read under", () => {
+    expect(restate(known, [list(line("2026p000001"), line())])).not.toThrow();
+    for (const answers of [
+      silence,
+      [list(line("2026p000001"))],
+      [list(line(ID, "2026-11-09T10:00:00|-39.2|176.1|4.3|earthquake"))],
+      [list(line(ID, "2026-11-09T10:00:00|-39.2|176.1|4.2|quarry blast"))],
+      [answer("detail", 204, undefined), answer("solution", 200, quakeml("earthquake"))],
+    ])
+      expect(restate(known, answers)).toThrow("published without its detail");
+  });
+
+  it("is none whose line or report the reader has from nowhere", () => {
+    const other = line(ID, "2026-11-09T10:00:00|-39.2|176.1|9.9|earthquake");
+    const invented = { [ID]: { ...inForce[ID], line: other } };
+    expect(restate(invented, [list(line())])).toThrow("line of 2026p837394 that was not received");
+    expect(restate(invented, [list(other)])).toThrow("published without its detail");
+    expect(restate(inForce, [list(line())], inForce)).toThrow("published without its detail");
+    const unread = { [ID]: { solution: solution(), line: line() } };
+    expect(restate(unread, [list(line())], unread)).toThrow("published without its detail");
+    const deleted = { [ID]: { ...known[ID], feature: feature({ quality: "deleted" }) } };
+    expect(restate(deleted, [list(line())], deleted)).toThrow("published though it has ended");
+  });
+
+  it("may be due again at an instant, and at nothing else", () => {
+    const due = (again: unknown) => ({ [ID]: { ...known[ID], again } });
+    expect(restate(due(AT), [list(line())])).not.toThrow();
+    expect(restate(due("soon"), [list(line())])).toThrow();
+  });
+});
+
+describe("an event that is left out", () => {
+  const many = [list(...Array.from({ length: 385 }, (_, n) => line(`2026p${100_000 + n}`)))];
+
+  it("is weaker than the floor, which only a long list gives", () => {
+    const coverage = check(inForce, {}, { answers: many, floor: 4.3 }).coverage;
+    expect(coverage).toMatchObject({ above: 4.3 });
+    expect(() => check(inForce, {}, { answers: many, floor: 4.2 })).toThrow("forgets");
+    expect(() => check(inForce, {}, { answers: many })).toThrow("forgets");
+    const few = [list(line())];
+    expect(() => check(inForce, {}, { answers: few, floor: 9 })).toThrow("though there are few");
+    const unknown = { [ID]: { feature: feature({ magnitude: null }) } };
+    expect(() => check(unknown, {}, { answers: many, floor: 9 })).toThrow("forgets");
+  });
+});
+
 describe("a revision of a GeoNet event", () => {
   const received = (body: unknown) => [answer("detail", 200, collection(body))];
 
@@ -141,9 +213,9 @@ describe("a revision of a GeoNet event", () => {
         solution: solution({ type: "quarry blast", clocks: clocks(modified) }),
       },
     });
-    const answers = [answer("window", 200, quakeml("quarry blast", at)), answer("detail", 204)];
+    const answers = [answer("solution", 200, quakeml("quarry blast", at)), answer("detail", 204)];
     expect(() => check(inForce, blast(), { answers, ended: [ID] })).not.toThrow();
-    const still = [answer("window", 200, quakeml("earthquake", at))];
+    const still = [answer("solution", 200, quakeml("earthquake", at))];
     expect(() => check(inForce, blast(), { answers: still, ended: [ID] })).toThrow(
       "was not received",
     );

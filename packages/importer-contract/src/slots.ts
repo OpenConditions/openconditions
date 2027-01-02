@@ -173,15 +173,14 @@ export interface AcquisitionDescriptor {
   sharedBudget?: true;
   /**
    * The span before the poll that the answers of `operation` must cover without
-   * a gap before the plan may finish: an answer with a status in `notBy`, or a
-   * request that names the argument `unless`, covers nothing.
+   * a gap before the plan may finish: a request that names the argument
+   * `unless` covers nothing.
    */
   covers?: {
     operation: string;
     start: string;
     end: string;
     spanSec: number;
-    notBy: readonly number[];
     unless?: string;
   };
 }

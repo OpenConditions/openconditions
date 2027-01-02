@@ -858,7 +858,10 @@ describe("checks GeoNet by its whole reconciliation", () => {
     features: [JSON.parse(readFileSync(`${fixture}history.geojson`, "utf8")).features[0]],
   });
   const xml = readFileSync(`${fixture}event.xml`);
-  const answer = (url: string) => new Response(url.includes("service.geonet") ? xml : api);
+  const list =
+    "#EventID | Time | Magnitude | EventType\n2026p837394|2026-11-06T20:03:41|2.1|earthquake\n";
+  const answer = (url: string) =>
+    new Response(url.includes("format=text") ? list : url.includes("service.geonet") ? xml : api);
   const check = async (fetch: (url: string) => Response | Promise<Response>) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-07T12:00:00Z"));
@@ -887,7 +890,7 @@ describe("checks GeoNet by its whole reconciliation", () => {
       return answer(url);
     });
     expect(result).toMatchObject({ level: "ok", records: 1 });
-    expect(calls.filter((u) => u.includes("starttime="))).toHaveLength(3);
+    expect(calls.filter((u) => u.includes("starttime="))).toHaveLength(1);
     expect(calls.some((u) => u.includes("/history/"))).toBe(true);
   });
 
