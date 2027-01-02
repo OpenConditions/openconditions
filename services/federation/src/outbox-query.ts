@@ -71,10 +71,15 @@ export function parseOutboxQuery(query: Record<string, unknown>): ParsedOutboxQu
   const bbox = single(query, "bbox");
   if (bbox !== undefined) {
     const parts = bbox.split(",").map((part) => (part.trim() === "" ? Number.NaN : Number(part)));
-    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
-      throw new OutboxQueryError("bbox must be four comma-separated numbers (w,s,e,n)");
+    const [west, south, east, north] = parts as [number, number, number, number];
+    // Written so that a coordinate that is no number fails too.
+    const onMap = west >= -180 && west <= east && east <= 180 && south >= -90 && south <= north;
+    if (parts.length !== 4 || !(onMap && north <= 90)) {
+      throw new OutboxQueryError(
+        "bbox must be four comma-separated numbers (w,s,e,n) in degrees, west at most east and south at most north",
+      );
     }
-    filter.bbox = parts as [number, number, number, number];
+    filter.bbox = [west, south, east, north];
     next.set("bbox", bbox);
   }
 

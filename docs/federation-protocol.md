@@ -481,13 +481,13 @@ Host: publisher.example
 | ------------------------------------ | --------------------------------------------------------------------------------- |
 | `after`                              | Cursor of the last page. The beginning if absent.                                 |
 | `limit`                              | Entries read per page. Minimum 1, default 100, capped at 500.                     |
-| `bbox`                               | `west,south,east,north`, four numbers                                             |
+| `bbox`                               | `west,south,east,north` in degrees, west at most east and south at most north     |
 | `classes`                            | Comma-separated list of `feature`, `situation`, `offer`                           |
 | `kinds`, `domains`, `privacyClasses` | comma-separated values                                                            |
 | `minEvidenceTier`                    | `self_reported`, `corroborated` or `externally_resolved`. Default `corroborated`. |
 | `maxAgeSec`                          | Maximum age since last statement in whole seconds (zero allowed)                  |
 
-Unknown or malformed parameters return `400` with an `error` naming the parameter. Filter names match `outboxFilters` in the actor. An identifying `delete` or `exit` requires a match on the previous record under the current filter and redistribution rights. A move into the filter counts as a `create`. Erasures pass the filter because they identify only a place in a source.
+Unknown or malformed parameters return `400` with an `error` naming the parameter. Unlike the `area` of a [selection](#grants), a `bbox` can't cross the antimeridian. Read each side of it on its own. Filter names match `outboxFilters` in the actor. An identifying `delete` or `exit` requires a match on the previous record under the current filter and redistribution rights. A move into the filter counts as a `create`. Erasures pass the filter because they identify only a place in a source.
 
 ### The page
 

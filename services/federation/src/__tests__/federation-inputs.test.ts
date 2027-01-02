@@ -110,6 +110,16 @@ describe("the outbox bounding box", () => {
       expect(() => parseOutboxQuery({ bbox })).toThrow(OutboxQueryError);
     },
   );
+  it.each(["-181,50,6,54", "4,50,181,54", "4,-91,6,54", "4,50,6,91", "6,50,4,54", "4,54,6,50"])(
+    "refuses %s, which is no box on the map",
+    (bbox) => {
+      expect(() => parseOutboxQuery({ bbox })).toThrow(OutboxQueryError);
+    },
+  );
+  it("takes the whole map and a single point", () => {
+    for (const bbox of ["-180,-90,180,90", "4,50,4,50"])
+      expect(parseOutboxQuery({ bbox }).filter?.bbox).toEqual(bbox.split(",").map(Number));
+  });
   it("accepts a literal zero", () => {
     expect(parseOutboxQuery({ bbox: "0,50,6,54" }).filter?.bbox).toEqual([0, 50, 6, 54]);
   });

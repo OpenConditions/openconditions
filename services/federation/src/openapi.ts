@@ -76,7 +76,7 @@ const RECORD_FILTER_QUERY_PARAMETERS: readonly ParameterSpec[] = [
     in: "query",
     required: false,
     description:
-      "Bounding box as four comma-separated WGS84 numbers (`west,south,east,north`); keeps records whose geometry intersects.",
+      "Bounding box as four comma-separated WGS84 numbers (`west,south,east,north`), west at most east and south at most north; keeps records whose geometry intersects.",
     schema: { type: "string" },
   },
   {
