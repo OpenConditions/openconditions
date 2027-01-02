@@ -1,6 +1,7 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   readAnswer,
@@ -370,7 +371,7 @@ export function parseKecoStatus(
   // accumulated answers, parse the JSON again to avoid retaining every row.
   if (pages.length > 1) {
     pages.forEach((body) => {
-      JSON.parse(body.toString("utf8"));
+      jsonOf(body, "the status page");
     });
   }
 

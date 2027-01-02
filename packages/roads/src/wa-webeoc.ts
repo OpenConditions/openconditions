@@ -1,4 +1,4 @@
-import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { boundRestrictionIssue, registeredClassification } from "@openconditions/model-roads";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
@@ -36,12 +36,34 @@ function identity(p: Record<string, unknown>): string | undefined {
   return fid ? `fid-${fid}` : undefined;
 }
 
+interface Properties {
+  [field: string]: unknown;
+  publishExt?: unknown;
+  IncidentTy?: unknown;
+  ClosureTyp?: unknown;
+  Location?: unknown;
+  Road?: unknown;
+  LocalRoadName?: unknown;
+  Suburb?: unknown;
+  Region?: unknown;
+  TrafficImp?: unknown;
+}
+
+interface Answer {
+  type?: unknown;
+  features?: ({ type?: unknown; geometry?: unknown; properties?: Properties | null } | null)[];
+  error?: unknown;
+  exceededTransferLimit?: unknown;
+  properties?: { exceededTransferLimit?: unknown };
+  crs?: { type?: unknown; properties?: { name?: unknown } } | null;
+}
+
 /** Pure WebEOC reader. No inference from access prose or timezone-free string dates. */
 export function parseWaWebeocSnapshot(
   input: string | Buffer,
   src: SourceDescriptor,
 ): RoadSnapshotReport {
-  const doc = JSON.parse(input.toString());
+  const doc = jsonOf(input, "wa-webeoc: the answer") as Answer | null;
   if (
     doc?.type !== "FeatureCollection" ||
     !Array.isArray(doc.features) ||
@@ -59,7 +81,7 @@ export function parseWaWebeocSnapshot(
     !(
       doc.crs.type === "name" &&
       ["EPSG:4326", "urn:ogc:def:crs:EPSG::4326", "urn:ogc:def:crs:OGC:1.3:CRS84"].includes(
-        doc.crs.properties?.name,
+        String(doc.crs.properties?.name),
       )
     )
   ) {
@@ -72,7 +94,7 @@ export function parseWaWebeocSnapshot(
   for (const [index, feature] of doc.features.entries()) {
     const p = feature?.properties;
     const localId = p && typeof p === "object" ? identity(p) : undefined;
-    if (!localId || feature.type !== "Feature") {
+    if (!p || !localId || feature.type !== "Feature") {
       report.errors.push({ code: "invalid_identity", id: null, sourcePath: `features[${index}]` });
       continue;
     }

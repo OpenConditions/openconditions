@@ -1,5 +1,5 @@
 import { coreLog, type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   CARS_SITUATIONS,
   carsClassification,
@@ -459,7 +459,7 @@ export function parseCarsSnapshot(
   const fetchedAt = opts.fetchedAt ?? new Date().toISOString();
   let data: unknown;
   try {
-    data = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
+    data = jsonOf(input, "the event list");
   } catch {
     return {
       inputCount: 0,

@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -130,6 +131,29 @@ function brokenBodies(body: Buffer): Record<string, Buffer> {
   };
 }
 
+/** Slots whose documents have no byte order mark: Latin-1, held to the digest in a manifest, and no text. */
+const UNMARKED = new Set(["weather/dwd-cdc-10min", "charging/pun", "hazards/slstr-frp"]);
+
+/** A text with the byte order mark some publishers write before it; anything else as it is. */
+function marked(key: string, body: Buffer): Buffer {
+  const mark = Buffer.from("\uFEFF");
+  const text = isUtf8(body) && !body.includes(0) && !body.subarray(0, 3).equals(mark);
+  return text && !UNMARKED.has(key) ? Buffer.concat([mark, body]) : body;
+}
+
+const bodiesOf = (payloads: Call["payloads"]): Record<string, Buffer[]> =>
+  Object.fromEntries(
+    Object.entries(payloads).map(([role, given]) => [
+      role,
+      (typeof given === "string" || Buffer.isBuffer(given) ? [given] : given).map(bodyOf),
+    ]),
+  );
+
+const allMarked = (key: string, payloads: Call["payloads"]) =>
+  Object.fromEntries(
+    Object.entries(bodiesOf(payloads)).map(([role, of]) => [role, of.map((b) => marked(key, b))]),
+  );
+
 /** A body cut at the end of a line, which ends a table as its last row does. */
 function cutAtLine(body: Buffer): Buffer | undefined {
   const end = body.lastIndexOf("\n", Math.floor(body.length / 2));
@@ -146,12 +170,7 @@ async function expectRefusals(
   payloads: Call["payloads"],
   decode: (payloads: Call["payloads"]) => Promise<DecodeResult>,
 ): Promise<void> {
-  const bodies = Object.fromEntries(
-    Object.entries(payloads).map(([role, given]) => [
-      role,
-      (typeof given === "string" || Buffer.isBuffer(given) ? [given] : given).map(bodyOf),
-    ]),
-  );
+  const bodies = bodiesOf(payloads);
   for (const [role, good] of Object.entries(bodies)) {
     const allowed = passes[role] ?? [];
     const first = good[0] as Buffer;
@@ -342,6 +361,8 @@ describe("a built importer", { timeout: 60_000 }, () => {
       );
       await expectRefusals(passes, full.payloads, (payloads) => bare.full(payloads));
       if (entry.nothing) expect(given((await run.full(entry.nothing)).output)).toEqual({});
+      const withMark = await run.full(allMarked(key, full.payloads));
+      expect(withMark.output, "with a byte order mark").toEqual(whole.output);
 
       if (stream) {
         const streamed = await run.stream();
@@ -349,6 +370,7 @@ describe("a built importer", { timeout: 60_000 }, () => {
         expect(streamed.output).toEqual(whole.output);
         await requireReader((cold) => run.withReader(cold).stream());
         const document = bodyOf(full.payloads["main"] as string);
+        expect((await run.stream(marked(key, document))).output).toEqual(whole.output);
         for (const [what, body] of Object.entries(brokenBodies(document)))
           await expect(run.stream(body), what).rejects.toThrow();
       }
@@ -357,6 +379,8 @@ describe("a built importer", { timeout: 60_000 }, () => {
         if (index === undefined) throw new Error(`${key} gave no index to place its states`);
         expect(index.importer).toBe(digest);
         const live = await run.status(index);
+        const withMark = await run.status(index, allMarked(key, status.payloads));
+        expect(withMark.output, "with a byte order mark").toEqual(live.output);
         expect(live.importer).toBe(digest);
         await requireReader((cold) => run.withReader(cold).status(index));
         expect(given(live.output)).toEqual(status.gives);
@@ -404,6 +428,9 @@ describe("a built importer", { timeout: 60_000 }, () => {
         const { decoder } = input;
         expect(run.tables[role]?.table.importer).toBe(digest);
         await requireReader((cold) => readTable(cold, run.feed, full.at, role, input));
+        const document = marked(key, bodyOf(input.document));
+        const withMark = await readTable(runner, run.feed, full.at, role, { decoder, document });
+        expect(withMark.digest, "with a byte order mark").toBe(run.tables[role]?.table.digest);
         const garbage = readTable(runner, run.feed, full.at, role, { decoder, document: SIGN_IN });
         // A table nothing can be placed by is as good as none.
         const table = await garbage.catch(() => undefined);

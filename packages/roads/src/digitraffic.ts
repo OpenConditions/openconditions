@@ -1,6 +1,6 @@
 import type { GeoJsonGeometry, Severity } from "@openconditions/core";
 import { coreLog, deriveSeverity, orderedLine } from "@openconditions/core";
-import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { accountFor, jsonOf, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   DIGITRAFFIC_SITUATIONS,
   digitrafficClassification,
@@ -671,8 +671,8 @@ function readFeatureCollection(
   geojson: string | Buffer | object,
 ): DigitrafficFeatureCollection | null {
   try {
-    const str = Buffer.isBuffer(geojson) ? geojson.toString("utf8") : geojson;
-    return (typeof str === "string" ? JSON.parse(str) : str) as DigitrafficFeatureCollection;
+    const text = typeof geojson === "string" || Buffer.isBuffer(geojson);
+    return (text ? jsonOf(geojson, "the message list") : geojson) as DigitrafficFeatureCollection;
   } catch (err) {
     coreLog.warn("[digitraffic] failed to parse JSON input:", err);
     return null;

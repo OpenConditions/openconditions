@@ -1,3 +1,4 @@
+import { jsonOf } from "@openconditions/ingest-framework/importer";
 import type { AutobahnRoad } from "../auxiliary.js";
 
 /**
@@ -5,7 +6,7 @@ import type { AutobahnRoad } from "../auxiliary.js";
  * stray white space, e.g. `"A60 "` beside `"A60"`.
  */
 export function readAutobahnIndex(body: Buffer): AutobahnRoad[] {
-  const { roads } = JSON.parse(body.toString("utf8")) as { roads?: unknown };
+  const { roads } = jsonOf(body, "the road index") as { roads?: unknown };
   const names = (Array.isArray(roads) ? roads : []).flatMap((name: unknown) =>
     typeof name === "string" && name.trim() !== "" ? [name.trim()] : [],
   );

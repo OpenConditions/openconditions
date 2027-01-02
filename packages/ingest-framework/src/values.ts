@@ -5,10 +5,17 @@ export function entryOf<T>(
   return key != null && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-/** The document of a JSON body, whose byte order mark some publishers write. */
-export function jsonOf(body: Buffer | string, what: string): unknown {
+/**
+ * The document of a JSON body. Some publishers write a byte order mark before
+ * it, which `JSON.parse` refuses, so every body a publisher sends is read here.
+ */
+export function jsonOf(
+  body: Buffer | string,
+  what: string,
+  reviver?: (key: string, value: unknown) => unknown,
+): unknown {
   try {
-    return JSON.parse(body.toString("utf8").replace(/^\uFEFF/, ""));
+    return JSON.parse(body.toString("utf8").replace(/^\uFEFF/, ""), reviver);
   } catch (error) {
     throw new Error(`${what} is not JSON: ${(error as Error).message}`);
   }

@@ -1,5 +1,12 @@
 import { Buffer } from "node:buffer";
-import { isRecord, normaliseLocation, normaliseTariff, OcpiDecodeError, text } from "./decode.js";
+import {
+  isRecord,
+  normaliseLocation,
+  normaliseTariff,
+  OcpiDecodeError,
+  startOf,
+  text,
+} from "./decode.js";
 import type { OcpiLocation, OcpiTariff } from "./types.js";
 
 export interface DigitrafficStatus {
@@ -25,7 +32,7 @@ function snakeKeys(value: unknown): unknown {
 
 function body(payload: Buffer): unknown {
   try {
-    return JSON.parse(payload.toString("utf8"));
+    return JSON.parse(payload.toString("utf8", startOf(payload)));
   } catch (error) {
     throw new OcpiDecodeError(`not JSON: ${(error as Error).message}`);
   }

@@ -1,4 +1,4 @@
-import type { AuxiliaryReader } from "@openconditions/ingest-framework/importer";
+import { type AuxiliaryReader, jsonOf } from "@openconditions/ingest-framework/importer";
 import type { OsmWay } from "@openconditions/road-network";
 import { parseMaxspeedKph } from "./maxspeed.js";
 import { parseOnewayTag } from "./oneway.js";
@@ -89,13 +89,7 @@ class OverpassElements {
   }
 }
 
-function parse(text: Buffer): unknown {
-  try {
-    return JSON.parse(text.toString("utf8"));
-  } catch {
-    throw new Error("overpass: body is not valid JSON");
-  }
-}
+const parse = (text: Buffer) => jsonOf(text, "overpass: the body");
 
 interface OverpassElement {
   type?: unknown;

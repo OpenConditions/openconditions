@@ -689,7 +689,7 @@ it.each([
     /provider returned an error page/,
   ],
   ['{"error":{"code":500}}', /expected array at features/],
-  ['{"type":"FeatureCollection","features":[', /page body is not valid JSON/],
+  ['{"type":"FeatureCollection","features":[', /the page is not JSON/],
 ] as const)(
   "rejects error and truncated GeoJSON pages before publishing %s",
   async (payload, diagnostic) => {

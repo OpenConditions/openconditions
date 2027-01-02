@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { jsonOf } from "@openconditions/ingest-framework/importer";
 import { z } from "zod";
 
 const MAX_PUN_MANIFEST = 16 * 1024 * 1024;
@@ -26,7 +27,7 @@ const manifestSchema = z.object({
 /** Only the PUN generation matters; other products may change during the pass. */
 export function punManifest(body: Buffer) {
   if (body.length > MAX_PUN_MANIFEST) throw Error("PUN manifest exceeds byte budget");
-  const pun = manifestSchema.parse(JSON.parse(body.toString())).sources.pun;
+  const pun = manifestSchema.parse(jsonOf(body, "the PUN manifest")).sources.pun;
   pun.files.sort((a, b) => a.key.localeCompare(b.key));
   if (new Set(pun.files.map((f) => f.key)).size !== pun.files.length)
     throw Error("PUN duplicate manifest paths");

@@ -1,4 +1,4 @@
-import type { RecordDraft } from "@openconditions/ingest-framework/importer";
+import { jsonOf, type RecordDraft } from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
@@ -280,7 +280,7 @@ function validateFeature(raw: Rec): void {
     throw new Error("Invalid GeoNet geometry");
 }
 export function geonetFeatures(body: Buffer): Rec[] {
-  const root = obj(JSON.parse(body.toString("utf8")));
+  const root = obj(jsonOf(body, "the GeoNet answer"));
   if (root["type"] !== "FeatureCollection" || !Array.isArray(root["features"]))
     throw new Error("Invalid GeoNet collection");
   return root["features"].map((raw) => {

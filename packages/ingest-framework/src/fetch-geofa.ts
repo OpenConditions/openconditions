@@ -2,6 +2,7 @@ import type { FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { digestPayload } from "./digest.js";
 import { PageCoverage } from "./fetch-coverage.js";
 import { collectionFeatures, geofaDigest, geofaFeatures } from "./geofa.js";
+import { jsonOf } from "./values.js";
 
 /**
  * Pages through the reviewed layer within its bounds and proves the pages whole:
@@ -92,7 +93,7 @@ export async function fetchGeofa(
         chunks.push(chunk);
       }
       const buffer = Buffer.concat(chunks);
-      const doc = JSON.parse(buffer.toString("utf8"));
+      const doc = jsonOf(buffer, "GeoFA: the page");
       const rows = collectionFeatures(doc);
       coverage.page(rows, undefined);
       buffers.push(buffer);

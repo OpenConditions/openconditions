@@ -24,6 +24,7 @@ import { heldBuffer, holdPayload } from "./held.js";
 import { getPath } from "./layouts/row.js";
 import { assertProviderMethod, listingInit } from "./provider-policy.js";
 import { redactUrl } from "./redact.js";
+import { jsonOf } from "./values.js";
 
 type EachSpec = NonNullable<FeedEndpoint["each"]>;
 
@@ -49,12 +50,7 @@ function eachItems(
     else items.add(item);
   };
   for (const source of sources) {
-    let doc: unknown;
-    try {
-      doc = JSON.parse(source.toString("utf8"));
-    } catch {
-      throw new Error(`each: the ${each.role} payload is not valid JSON`);
-    }
+    const doc = jsonOf(source, `each: the ${each.role} payload`);
     const records = getPath(doc, each.records ?? "");
     if (!Array.isArray(records)) {
       throw new Error(`each: no list at ${each.records} in the ${each.role} payload`);

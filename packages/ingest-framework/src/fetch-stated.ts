@@ -1,5 +1,6 @@
 import { getPath } from "./layouts/row.js";
 import { nextLinkTarget } from "./link-header.js";
+import { jsonOf } from "./values.js";
 
 /**
  * What an answer says of records it does not hold. A request without paging is
@@ -93,7 +94,7 @@ export function statedMore(url: string, body: Buffer, headers?: Headers): string
     `its answer holds ${held} of the ${total} records it states`;
   let doc: unknown;
   try {
-    doc = JSON.parse(body.toString("utf8"));
+    doc = jsonOf(body, "the answer");
   } catch {
     // Its reader says so.
     return undefined;

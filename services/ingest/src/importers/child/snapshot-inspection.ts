@@ -1,6 +1,6 @@
 import { parseXmlDocument } from "@openconditions/datex2";
 import type { SnapshotInspection } from "@openconditions/importer-contract";
-import { decodeLayout, type ReaderFeed } from "@openconditions/ingest-framework/importer";
+import { decodeLayout, jsonOf, type ReaderFeed } from "@openconditions/ingest-framework/importer";
 
 function valueAtPath(value: unknown, path: string): unknown {
   if (path === "$" || path === "") return value;
@@ -145,14 +145,7 @@ export function inspectSnapshotCompleteness(
   let declaredTotal: number | undefined;
   const distinct = new Set<string>();
   for (const buffer of buffers) {
-    let document: unknown;
-    try {
-      document = JSON.parse(buffer.toString("utf8"));
-    } catch {
-      throw new Error(
-        `snapshot completeness: ${contract.recordsPath} cannot be read from invalid JSON`,
-      );
-    }
+    const document = jsonOf(buffer, "snapshot completeness: the answer");
     const records = valueAtPath(document, contract.recordsPath);
     if (!Array.isArray(records)) {
       throw new Error(`snapshot completeness: ${contract.recordsPath} must be an array`);

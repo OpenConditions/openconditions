@@ -1,5 +1,6 @@
 import { GEONET_COVERAGE_MS, GEONET_EVENT } from "@openconditions/hazards/descriptor";
 import { instantMs } from "@openconditions/importer-contract";
+import { jsonOf } from "@openconditions/ingest-framework";
 import { z } from "zod";
 import { assertClock, latestInstant } from "../importers/clocks.js";
 import type { Answered } from "../importers/operations.js";
@@ -246,6 +247,6 @@ function sayingsOf(answers: readonly Answered[]) {
 }
 
 function featuresIn(body: Uint8Array): Set<string> {
-  const { features } = JSON.parse(Buffer.from(body).toString("utf8")) as { features?: unknown };
+  const { features } = jsonOf(Buffer.from(body), "the GeoNet answer") as { features?: unknown };
   return new Set(Array.isArray(features) ? features.map((feature) => JSON.stringify(feature)) : []);
 }

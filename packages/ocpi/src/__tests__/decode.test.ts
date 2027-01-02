@@ -97,17 +97,22 @@ describe("decodeOcpiList", () => {
     '{"data":,"data":[1]}',
     '{"data":[1],"meta":nul}',
     '{"data":[1],"items":[1,,2]}',
-    "\uFEFF[]",
+    "\uFEFF\uFEFF[]",
   ])("%j, which JSON.parse refuses, is refused", (body) => {
     expect(() => JSON.parse(body)).toThrow();
     expect(() => decodeOcpiList(Buffer.from(body))).toThrow(OcpiDecodeError);
+  });
+
+  test("a byte order mark before a body is none of it", () => {
+    for (const body of ["[1]", '{"data":[1]}', ' {"items":[1]}'])
+      expect(decodeOcpiList(Buffer.from(`\uFEFF${body}`))).toEqual([1]);
   });
 
   /** What reading the whole body with one `JSON.parse` gives, undefined when it is refused. */
   function parsedWhole(body: Buffer): unknown[] | undefined {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(body.toString("utf8"));
+      parsed = JSON.parse(body.toString("utf8").replace(/^\uFEFF/, ""));
     } catch {
       return undefined;
     }

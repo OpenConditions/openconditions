@@ -1,4 +1,4 @@
-import type { OperationArguments } from "@openconditions/ingest-framework/importer";
+import { jsonOf, type OperationArguments } from "@openconditions/ingest-framework/importer";
 import { parseFintrafficStations } from "./stations-fintraffic.js";
 
 const VVAPAAS: Record<string, "1" | "2"> = { VVAPAAS1: "1", VVAPAAS2: "2" };
@@ -27,7 +27,7 @@ export function readFintrafficFreeFlow(
   body: Buffer,
   args: OperationArguments,
 ): { direction: "1" | "2"; freeFlowKph: number }[] {
-  const payload = JSON.parse(body.toString("utf8")) as { sensorConstantValues?: unknown } | null;
+  const payload = jsonOf(body, "the sensor constants") as { sensorConstantValues?: unknown } | null;
   const values = payload?.sensorConstantValues;
   if (!Array.isArray(values)) return [];
   const mmdd = new Date(String(args["on"])).toISOString().slice(5, 10);

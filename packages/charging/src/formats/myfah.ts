@@ -27,19 +27,14 @@ import type { ChargingReaderFeed } from "../feed-schema.js";
 import { instantIn, statusIsLive } from "../site.js";
 import { type EvseState, heldTariff, locationUid, mapOcpi, ocpiStatusReadings } from "./ocpi.js";
 
-/** The UTF-8 byte order mark both files start with, which is no JSON. */
-const BYTE_ORDER_MARK = Buffer.from("\uFEFF");
-
 /**
  * The records of a file's `Locations`. The register always lists thousands,
  * so an empty list is refused rather than read as every charger being gone.
  */
 function* recordsOf(bodies: readonly Buffer[]): Generator<unknown, void> {
   for (const body of bodies) {
-    const marked = body.subarray(0, BYTE_ORDER_MARK.length).equals(BYTE_ORDER_MARK);
-    const json = marked ? body.subarray(BYTE_ORDER_MARK.length) : body;
     let empty = true;
-    for (const { value } of ocpiListEntries<unknown>(json, ["Locations"])) {
+    for (const { value } of ocpiListEntries<unknown>(body, ["Locations"])) {
       empty = false;
       yield value;
     }

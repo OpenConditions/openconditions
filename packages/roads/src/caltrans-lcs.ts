@@ -2,6 +2,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -332,7 +333,10 @@ export function parseCaltransLcs(
   const district = feed.caltransDistrict;
   if (!district || !body || extra.length)
     throw new Error("caltrans-lcs: expected one district file");
-  const doc = JSON.parse(body.toString());
+  const doc = jsonOf(body, "caltrans-lcs: the district file") as {
+    data?: ({ lcs?: unknown } | null)[];
+    error?: unknown;
+  } | null;
   if (!Array.isArray(doc?.data) || doc.error)
     throw new Error("caltrans-lcs: invalid district envelope");
   accountFor(body);

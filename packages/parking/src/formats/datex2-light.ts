@@ -3,6 +3,7 @@ import {
   emptyParseOutput,
   type FeedPayloads,
   getPath,
+  jsonOf,
   listAt,
   type ParseContext,
   type ParseOutput,
@@ -415,10 +416,10 @@ function readingsOf(
 
 /** The sites of a body and its publication time: the light publication, or a bare array. */
 function sitesOf(body: Buffer): { sites: LightSite[]; publishedAt?: string } {
-  const doc = JSON.parse(body.toString("utf8"), (_key, value) =>
-    typeof value === "string" ? repairMojibake(value) : value,
-  ) as unknown;
   const what = "the datex2-light body";
+  const doc = jsonOf(body, what, (_key, value) =>
+    typeof value === "string" ? repairMojibake(value) : value,
+  );
   const publication = getPath(doc, "parkingPublicationLight") as
     | Record<string, unknown>
     | undefined;

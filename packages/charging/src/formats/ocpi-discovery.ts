@@ -1,10 +1,10 @@
-import type { OperationArguments } from "@openconditions/ingest-framework/importer";
+import { jsonOf, type OperationArguments } from "@openconditions/ingest-framework/importer";
 import type { OcpiModule } from "../auxiliary.js";
 import { isRecord } from "./raw.js";
 
 /** The `data` of an OCPI answer that says it succeeded. */
 function dataOf(body: Buffer): unknown {
-  const doc: unknown = JSON.parse(body.toString("utf8"));
+  const doc = jsonOf(body, "the OCPI answer");
   if (!isRecord(doc)) throw new Error("OCPI: the answer is no envelope");
   const code = doc["status_code"];
   if (typeof code !== "number" || code < 1000 || code >= 2000) {

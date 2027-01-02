@@ -2,6 +2,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -356,7 +357,7 @@ export function parseMinetur(
 ): ParseOutput {
   const out = emptyParseOutput();
   for (const payload of payloads["main"] ?? []) {
-    const file = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as {
+    const file = jsonOf(payload, "the price list") as {
       Fecha?: unknown;
       ListaEESSPrecio?: unknown;
       ResultadoConsulta?: unknown;

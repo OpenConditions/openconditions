@@ -4,6 +4,7 @@ import {
   type FeedPayloads,
   geofaDigest,
   geofaFeatures,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -128,7 +129,10 @@ export function parseGeofa(
   // not an invented declaration or an assumption made by a direct parser caller.
   const evidenced = ctx.payloadEvidence?.["main"];
   const systems = buffers.map((buffer, i) => {
-    const crs = JSON.parse(buffer.toString("utf8")).crs?.properties?.name;
+    const { crs: declared } = jsonOf(buffer, "the GeoFA page") as {
+      crs?: { properties?: { name?: string } } | null;
+    };
+    const crs = declared?.properties?.name;
     // The layer is asked for in longitude/latitude: a page in anything else answers something else.
     if (crs !== undefined && evidenced !== undefined && !REQUESTED_CRS.has(crs))
       throw new Error("GeoFA: acquisition CRS changed");

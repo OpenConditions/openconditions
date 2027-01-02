@@ -1,4 +1,5 @@
 import { abortable } from "./fetch-transport.js";
+import { jsonOf } from "./values.js";
 
 /** What an answer that only steers a request may take: a token, an error, a directory of links. */
 export const SMALL_ANSWER_BYTES = 1024 * 1024;
@@ -36,4 +37,4 @@ export async function boundedBody(
 
 /** {@link boundedBody} as JSON. */
 export const boundedJson = async (response: Response, limit?: number): Promise<unknown> =>
-  JSON.parse((await boundedBody(response, limit)).toString("utf8"));
+  jsonOf(await boundedBody(response, limit), "the answer");

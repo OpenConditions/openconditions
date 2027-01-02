@@ -2,6 +2,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -24,7 +25,7 @@ export function parseQuebecCameras(
   const [body] = bodies;
   if (bodies.length !== 1 || body === undefined)
     throw new Error("Québec cameras require one complete EPSG:4326 export");
-  const collection = object(JSON.parse(body.toString("utf8")));
+  const collection = object(jsonOf(body, "the camera list"));
   const rows = collection["features"];
   if (
     collection["type"] !== "FeatureCollection" ||

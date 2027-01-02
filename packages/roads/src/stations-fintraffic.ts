@@ -1,3 +1,4 @@
+import { jsonOf } from "@openconditions/ingest-framework/importer";
 import type { FlowSite, FlowSites } from "./flow-output.js";
 
 /**
@@ -11,7 +12,7 @@ export function parseFintrafficStations(input: string | Buffer): FlowSites {
   const map = new Map<string, FlowSite>();
   let fc: { features?: unknown };
   try {
-    fc = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
+    fc = jsonOf(input, "the station list") as typeof fc;
   } catch {
     return map;
   }

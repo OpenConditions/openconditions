@@ -7,6 +7,7 @@ import { epochOf, utcInstant } from "./instants.js";
 import { getPath } from "./layouts/row.js";
 import { nextLinkTarget } from "./link-header.js";
 import { redactUrl } from "./redact.js";
+import { jsonOf } from "./values.js";
 
 /** Default ceiling on pages a single paginated feed fetches per cycle. */
 export const DEFAULT_MAX_PAGES = 100;
@@ -39,13 +40,7 @@ const arcgisCycles = new WeakMap<
   Map<string, { active: boolean; next: number; failures: number }>
 >();
 
-function parsePage(buffer: Buffer): unknown {
-  try {
-    return JSON.parse(buffer.toString("utf8"));
-  } catch {
-    throw new Error("pagination: page body is not valid JSON");
-  }
-}
+const parsePage = (buffer: Buffer) => jsonOf(buffer, "pagination: the page");
 
 /**
  * The records at a dotted path. Even a terminal page needs an array. For JSON

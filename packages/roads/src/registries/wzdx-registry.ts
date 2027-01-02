@@ -1,3 +1,4 @@
+import { jsonOf } from "@openconditions/ingest-framework/importer";
 import type { WzdxListing } from "../auxiliary.js";
 
 interface RegistryRow {
@@ -27,7 +28,7 @@ const urlOf = (raw: unknown): string =>
  * of the web.
  */
 export function readWzdxRegistry(body: Buffer): WzdxListing[] {
-  const rows = JSON.parse(body.toString("utf8")) as unknown;
+  const rows = jsonOf(body, "the WZDx registry");
   if (!Array.isArray(rows)) return [];
   const listings: WzdxListing[] = [];
   for (const row of rows as (RegistryRow | null)[]) {

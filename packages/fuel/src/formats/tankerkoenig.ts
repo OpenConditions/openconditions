@@ -2,6 +2,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  jsonOf,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -55,7 +56,7 @@ export function parseTankerkoenig(
 ): ParseOutput {
   const out = emptyParseOutput();
   for (const payload of payloads["main"] ?? []) {
-    const answer = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as {
+    const answer = jsonOf(payload, "the station list") as {
       ok?: unknown;
       message?: unknown;
       stations?: unknown;

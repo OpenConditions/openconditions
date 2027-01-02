@@ -49,12 +49,12 @@ describe("overpassWays", () => {
   });
 
   it.each([
-    ["is no JSON", "not json", /not valid JSON/],
-    ["is empty", "", /not valid JSON/],
-    ["breaks off after an element", '{"elements":[{"type":"node"}', /not valid JSON/],
-    ["breaks off inside one", '{"elements":[{"type":"no', /not valid JSON/],
-    ["goes on after its end", '{"elements":[]}}', /not valid JSON/],
-    ["has an element that is no JSON", '{"elements":[{type:1}]}', /not valid JSON/],
+    ["is no JSON", "not json", /body is not JSON/],
+    ["is empty", "", /body is not JSON/],
+    ["breaks off after an element", '{"elements":[{"type":"node"}', /body is not JSON/],
+    ["breaks off inside one", '{"elements":[{"type":"no', /body is not JSON/],
+    ["goes on after its end", '{"elements":[]}}', /body is not JSON/],
+    ["has an element that is no JSON", '{"elements":[{type:1}]}', /body is not JSON/],
     ["lists no elements", '{"version":0.6}', /no elements array/],
     ["lists them elsewhere", '{"osm3s":{"elements":[{"type":"way"}]}}', /no elements array/],
     [
@@ -141,6 +141,6 @@ describe("overpassMaxspeed", () => {
   });
 
   it("refuses an answer that is no JSON", () => {
-    expect(() => readItems(overpassMaxspeed, "<html>")).toThrow(/not valid JSON/);
+    expect(() => readItems(overpassMaxspeed, "<html>")).toThrow(/body is not JSON/);
   });
 });

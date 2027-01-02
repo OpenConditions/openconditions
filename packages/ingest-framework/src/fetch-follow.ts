@@ -5,12 +5,13 @@ import type { PayloadDigest } from "./digest.js";
 import { fetchOne, followedInit, requestInit } from "./fetch-transport.js";
 import type { FetchResult } from "./fetch-types.js";
 import { assertProviderMethod, listingInit } from "./provider-policy.js";
+import { jsonOf } from "./values.js";
 
 /** The string at a dotted JSON path (numeric segments index arrays), or undefined. */
 function jsonPathString(buffer: Buffer, path: string): string | undefined {
   let node: unknown;
   try {
-    node = JSON.parse(buffer.toString("utf8"));
+    node = jsonOf(buffer, "the page");
   } catch {
     return undefined;
   }
