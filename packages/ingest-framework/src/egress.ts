@@ -564,14 +564,8 @@ export function guardedFetch(
 
         settled = await reserve(opts.dispatch, destination.host, time, signal);
         signal.throwIfAborted();
-        const sender = client ?? baseFetch;
-        const send: typeof fetch =
-          ask && !dials
-            ? async (...request) => {
-                (await withinDeadline(ask(), signal))();
-                return sender(...request);
-              }
-            : sender;
+        if (ask && !dials) (await withinDeadline(ask(), signal))();
+        const send = client ?? baseFetch;
         const res = await withinDeadline(
           (opts.metered?.(send, connected !== undefined) ?? send)(currentUrl, {
             ...currentInit,

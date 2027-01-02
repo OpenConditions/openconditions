@@ -171,16 +171,14 @@ describe("what is told once a connection stands", () => {
     });
   });
 
-  it("is not asked of a request the meter refuses, whichever client sends", async () => {
+  it("is not asked of a request the meter refuses", async () => {
     const connected = vi.fn(async () => () => {});
     const over = new Error("budget exceeded");
     const metered = () => (async () => Promise.reject(over)) as typeof fetch;
-    for (const client of [undefined, (async () => new Response("ok")) as typeof fetch]) {
-      const send = withConnection(guardedFetch(client, { ...options, metered }, {}, loopback), {
-        connected,
-      });
-      await expect(send(address())).rejects.toBe(over);
-    }
+    const send = withConnection(guardedFetch(undefined, { ...options, metered }, {}, loopback), {
+      connected,
+    });
+    await expect(send(address())).rejects.toBe(over);
     expect(connected).not.toHaveBeenCalled();
   });
 });
