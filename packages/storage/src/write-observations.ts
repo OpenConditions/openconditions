@@ -126,10 +126,6 @@ export async function writeObservationsIn(
       const key = seriesKeyOf(draft);
       const k = keyString(key);
       if (property?.transient) {
-        if (measured && startOf(draft) < (admitted?.get(period)?.from ?? -Infinity)) {
-          counts.pastRollup++;
-          continue;
-        }
         // One statement may not write a row twice: a poll's later reading of
         // a series stands for its earlier ones.
         const earlier = transient.get(k);

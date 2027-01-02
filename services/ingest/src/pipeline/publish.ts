@@ -780,11 +780,6 @@ export async function publishFlows(
         latestCache: cache,
       },
     );
-    if (input.atomic && summary.observations.pastRollup > 0) {
-      throw new Error(
-        `atomic measurements: refused ${summary.observations.pastRollup} reading(s) after their rollup closed`,
-      );
-    }
     if (
       input.atomic &&
       (summary.rejected.length > 0 || summary.observations.withheld !== undefined)

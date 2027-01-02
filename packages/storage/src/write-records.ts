@@ -376,11 +376,6 @@ export async function writeSnapshotIn(
     { ...ctx, changedFeatures, stepsMs: summary.stepsMs },
     summary.rejected,
   );
-  if (ctx.atomicCandidate && summary.observations.pastRollup > 0) {
-    throw new Error(
-      `atomic candidate: refused ${summary.observations.pastRollup} reading(s) after their rollup closed`,
-    );
-  }
   summary.erased += summary.observations.erased;
   lap("readings");
   const leftOut = ctx.leftOut?.length
