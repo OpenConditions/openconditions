@@ -239,7 +239,6 @@ async function checkFeed(
     // Whether the publisher still owes the last request its answer.
     let unanswered = false;
     try {
-      const started = performance.now();
       const planned: Facts = {
         fetchedAt: new Date().toISOString(),
         cadenceSec: feed.cadenceSec,
@@ -258,7 +257,8 @@ async function checkFeed(
         now: () => Date.parse(planned.fetchedAt),
       });
       const acquired = await acquire(importers(), { feed, facts: planned, port, signal });
-      const { output } = await decode(importers(), {
+      const started = performance.now();
+      const { output, skipped } = await decode(importers(), {
         feed,
         mode: "full",
         facts: planned,
@@ -266,7 +266,8 @@ async function checkFeed(
         signal,
       });
       return result(acquired.lacks ? "warning" : "ok", acquired.lacks, recordCount(output), {
-        rejected: 0,
+        rejected: skippedRecords(skipped),
+        ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
         terminal: output.ended?.length ?? 0,
         bytes: acquired.answers.reduce((sum, { body }) => sum + (body?.length ?? 0), 0),
         parseMs: Math.round(performance.now() - started),

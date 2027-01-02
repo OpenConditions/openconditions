@@ -920,6 +920,22 @@ describe("checks GeoNet by its whole reconciliation", () => {
     });
   });
 
+  it("counts an event it could not read, and the time of the reading alone", async () => {
+    const started = performance.now();
+    const result = await check(async (url) => {
+      await new Promise((done) => setTimeout(done, 150));
+      return url.includes("/history/") ? new Response("{}") : answer(url);
+    });
+    expect(result).toMatchObject({
+      level: "ok",
+      records: 0,
+      rejected: 1,
+      skipped: { malformed: 1 },
+    });
+    // At least three of its requests follow one another.
+    expect(performance.now() - started - (result?.parseMs ?? 0)).toBeGreaterThan(300);
+  });
+
   it("fails on an answer its reader refuses", async () => {
     quiet();
     const result = await check((url) =>
