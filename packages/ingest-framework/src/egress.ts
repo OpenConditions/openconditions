@@ -449,7 +449,8 @@ async function reserve(
 /**
  * Wraps `baseFetch` with the egress guard: validates the URL (scheme +
  * private-range + DNS), follows redirects manually so every `Location` is
- * re-validated (feeds rely on 302s, so this is the real SSRF bypass), applies a
+ * re-validated (feeds rely on 302s, so this is the real SSRF bypass) and none
+ * leads from HTTPS to HTTP, applies a
  * single end-to-end timeout AbortSignal, and caps the streamed body size.
  *
  * The guard PINS the connection: it resolves+validates the hostname ONCE, then
@@ -591,7 +592,11 @@ export function guardedFetch(
           if (!location) {
             throw new Error(`redirect ${res.status} without Location from ${redact(currentUrl)}`);
           }
-          const next = new URL(location, currentUrl).toString();
+          const target = new URL(location, currentUrl);
+          const next = target.toString();
+          if (destination.protocol === "https:" && target.protocol === "http:") {
+            throw new Error(`redirect ${res.status} would go on unencrypted: ${redact(next)}`);
+          }
           // As fetch does: a 303 becomes a GET without the body, and so does a
           // 301 or 302 after a POST; 307/308 preserve method + body.
           const method = (currentInit.method ?? "GET").toUpperCase();
@@ -606,14 +611,14 @@ export function guardedFetch(
           }
           // A cross-origin hop must not replay credentials the outer caller
           // (e.g. makeAuthorizedFetch) injected for the ORIGINAL host onto a
-          // DIFFERENT host, nor in the clear. A key travels in any header a publisher names
+          // DIFFERENT host. A key travels in any header a publisher names
           // (`X-Api-Key`, `AccountKey`), so only content-neutral ones go on. Nor is
           // the client certificate shown there.
-          if (leavesHost(new URL(currentUrl), new URL(next))) {
+          if (target.host !== destination.host) {
             // A body may be a credential itself (an OAuth client secret).
             if (currentInit.body !== undefined && currentInit.body !== null) {
               throw new Error(
-                `redirect ${res.status} would send the request body to another host or unencrypted: ${redact(next)}`,
+                `redirect ${res.status} would send the request body to another host: ${redact(next)}`,
               );
             }
             const kept = [...new Headers(currentInit.headers)].filter(([k]) =>
@@ -639,13 +644,6 @@ export function guardedFetch(
     }
   }) as typeof fetch;
 }
-
-/**
- * Whether a redirect leads where the request's credentials must not follow:
- * to another host, or from HTTPS to the same host unencrypted.
- */
-const leavesHost = (from: URL, to: URL): boolean =>
-  to.host !== from.host || (from.protocol === "https:" && to.protocol !== "https:");
 
 /**
  * Parses a comma-separated hostname list into a lowercased Set, or undefined

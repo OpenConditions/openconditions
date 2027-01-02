@@ -82,12 +82,14 @@ describe("the online check", () => {
       "https://elsewhere.example/b",
       "https://notopenconditions.org/b",
       "https://openconditions.org.example/b",
-      "http://openconditions.org:8080/b",
     ]) {
       const origin = leadingTo(strange);
       await expect(downloadBundle({}, origin), strange).rejects.toThrow("not its origin");
       expect(origin.asked).toEqual([own]);
     }
+    const plain = leadingTo("http://raw.githubusercontent.com/OpenConditions/b");
+    await expect(downloadBundle({}, plain)).rejects.toThrow("unencrypted");
+    expect(plain.asked).toEqual([own]);
   });
 
   it("has a fixed address, which only the deployment can replace by another", () => {

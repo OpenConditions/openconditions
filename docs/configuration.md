@@ -115,7 +115,7 @@ The limiter skips `/status` only. It counts IPv6 clients by /64 network. Without
 | `OPENCONDITIONS_EGRESS_ALLOWED_HOSTS` | Empty      | Comma-separated private hosts trusted **for all feeds**. Grant access only when necessary. |
 | `OPENCONDITIONS_MAX_FEED_BYTES`       | 536870912  | 512 MiB limit on response and decompressed bytes, unless overridden.                       |
 | `OPENCONDITIONS_FETCH_TIMEOUT_MS`     | 60000      | Feed fetch timeout.                                                                        |
-| `OPENCONDITIONS_MAX_REDIRECTS`        | 5          | Maximum redirects per feed request.                                                        |
+| `OPENCONDITIONS_MAX_REDIRECTS`        | 5          | Maximum redirects per feed request. None is followed from HTTPS to HTTP.                   |
 | `OPENCONDITIONS_DOWNLOAD_MAX_BYTES`   | 8589934592 | 8 GiB for streamed downloads such as a road extract.                                       |
 | `OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS`  | 1800000    | 30 minutes per download.                                                                   |
 

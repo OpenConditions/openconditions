@@ -151,7 +151,7 @@ describe("redirects", () => {
       await expect(guardedFetch(start, options)("http://93.184.216.34/")).rejects.toThrow(
         /internal\/private/,
       );
-      const client = { fetch: start as never };
+      const client = { fetch: redirecting(`https://${host}:${port}/`) as never };
       await expect(
         guardedFetch(
           undefined,

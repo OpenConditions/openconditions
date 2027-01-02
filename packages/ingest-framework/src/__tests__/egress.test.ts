@@ -331,12 +331,6 @@ describe("guardedFetch", () => {
       headers: { Authorization: "Bearer SEKRET" },
       expected: { authorization: "Bearer SEKRET" },
     },
-    {
-      name: "strips a key on the way from HTTPS to HTTP on the same host",
-      start: "https://93.184.216.34/",
-      headers: { Authorization: "Token SEKRET", "X-Api-Key": "SEKRET", Accept: "text/csv" },
-      expected: { accept: "text/csv" },
-    },
   ])("$name", async ({ start, headers, expected }) => {
     const target = "http://93.184.216.34/next";
     const seen: { url: string; headers: Record<string, string> }[] = [];
@@ -379,6 +373,20 @@ describe("guardedFetch", () => {
     seen.length = 0;
     const res = await guardedFetch(redirecting("http://93.184.216.34/next"), OPTS)(PUBLIC, token);
     expect(await res.text()).toBe("ok");
+  });
+
+  it("follows no redirect from https to http, whoever it leads to and whatever goes along", async () => {
+    for (const target of ["http://93.184.216.34/next", "http://93.184.216.99/next"]) {
+      const seen: string[] = [];
+      const base = (async (input: string | URL | Request) => {
+        seen.push(String(input));
+        return new Response(null, { status: 302, headers: { location: target } });
+      }) as unknown as typeof fetch;
+      await expect(guardedFetch(base, OPTS)("https://93.184.216.34/")).rejects.toThrow(
+        `redirect 302 would go on unencrypted: ${target}`,
+      );
+      expect(seen).toEqual(["https://93.184.216.34/"]);
+    }
   });
 
   it("follows a 301 after a POST to another host as a GET without the body, as fetch does", async () => {
