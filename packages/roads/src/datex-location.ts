@@ -130,9 +130,9 @@ const agreed = <T>(values: readonly T[]): T | undefined =>
 /**
  * The direction a record's location states, in the scheme it states it in.
  *
- * An Alert-C direction both ways, or Alert-C directions that disagree from one
- * location to the next, hold whatever a bearing says: the bearing is how the
- * road runs at one point. Otherwise a bearing comes first, as it alone tells
+ * An Alert-C direction both ways or opposite to the coded one, or Alert-C
+ * directions that disagree from one location to the next, hold whatever a
+ * bearing says: the bearing is how the road runs at one point. Otherwise a bearing comes first, as it alone tells
  * the carriageways of a point apart without the location table, then the
  * Alert-C direction, then the one DGT states along the road (see
  * `DatexCameraDevice.directionRoad`). `tpegDirection` is not read: DGT gives
@@ -140,11 +140,10 @@ const agreed = <T>(values: readonly T[]): T | undefined =>
  */
 export function directionOf(rec: XmlObject): DirectionRef | undefined {
   const locations = locationsOf(rec);
-  const coded = alertCDirectionsOf(locations)
-    .filter((entry) => entry.directionCoded !== null)
-    .map((entry) => entry.value);
-  const alertC = agreed(coded);
-  if (alertC === "both" || (alertC === undefined && coded.length > 0)) {
+  const coded = alertCDirectionsOf(locations).filter((entry) => entry.directionCoded !== null);
+  const alertC = agreed(coded.map((entry) => entry.value));
+  const opposite = coded.some((entry) => entry.affectedDirection === "opposite");
+  if (coded.length > 0 && (alertC === undefined || alertC === "both" || opposite)) {
     return { value: alertC ?? "unknown", basis: "alert_c" };
   }
 

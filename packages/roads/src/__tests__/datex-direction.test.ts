@@ -68,6 +68,11 @@ describe.each(["v2", "v3"] as const)("DATEX %s location direction", (version) =>
         ),
       coded("both"),
     ],
+    [
+      "the affected direction, where a point's bearing is the other one's",
+      point("76") + alertC("alertCPoint", "negative", "opposite"),
+      coded("positive"),
+    ],
     ["no bearing where it is 0", point("0"), undefined],
     ["nothing outside the circle's degrees", point("-1"), undefined],
     [
