@@ -44,25 +44,6 @@ export interface ArchivableRecord extends EgressRecord {
 }
 
 const LIVE_EVIDENCE = new Set(["corroborated", "externally_resolved"]);
-const ENDED = new Set(["ended", "cancelled"]);
-
-const after = (instant: unknown, now: string) =>
-  instant === undefined || (typeof instant === "string" && Date.parse(instant) > Date.parse(now));
-
-/** Whether a record is still what its class says is current: in effect, operating, unexpired. */
-function current(r: ArchivableRecord, now: string): boolean {
-  const validity = r["validity"] as { status: string; end?: string } | undefined;
-  switch (r.class) {
-    case "situation":
-      return validity !== undefined && !ENDED.has(validity.status) && after(validity.end, now);
-    case "offer":
-      return validity !== undefined && after(validity.end, now);
-    case "observation":
-      return after(r["validUntil"], now);
-    case "feature":
-      return r["lifecycle"] !== "decommissioned";
-  }
-}
 
 export interface ArchiveOptions {
   /** After a restore only these feeds answered in full in the export snapshot. */
@@ -77,19 +58,19 @@ export interface ArchiveOptions {
 
 /**
  * The records the archive may mirror, in one class: records a peer could
- * receive (this instance's own — a peer's copy is that peer's to federate —
+ * receive (this instance's own, since a peer's copy is that peer's to federate,
  * no on-demand answers, no fused rows, nothing of a source withheld from copies), not
- * tombstoned, current for their class, and — for crowd records
- * — corroborated or better and not yet decayed, as the federation's default
- * filter asks. Then the public projection: records whose licence is not
+ * tombstoned, and of the crowd's only what is corroborated or better, as the
+ * federation's default filter asks. A decommissioned feature is listed and not
+ * mirrored. Then the public projection: records whose licence is not
  * public out, reporters stripped, and a source's allow-listed extras
  * withheld unless `federateExtras` says the source shares them, as for a
- * peer. Pure: `now` is an input.
+ * peer. What is current is not decided here. The scans of the store that hand the
+ * records over do that (`scanRecords`, `scanLatestObservations`), as the lists do.
  */
 export function publishedRecords<T extends ArchivableRecord>(
   cls: RecordClass,
   records: readonly T[],
-  now: string,
   opts: ArchiveOptions = {},
 ): T[] {
   const kept = records.filter((r) => {
@@ -105,12 +86,8 @@ export function publishedRecords<T extends ArchivableRecord>(
     if (opts.erased?.(r)) return false;
     const crowd =
       r.provenance.origin === "crowd" || r.provenance.privacy.class === "crowd_pseudonym";
-    if (
-      crowd &&
-      (!LIVE_EVIDENCE.has(r.evidence?.state ?? "") || !after(r.freshness.expiresAt, now))
-    )
-      return false;
-    return current(r, now);
+    if (crowd && !LIVE_EVIDENCE.has(r.evidence?.state ?? "")) return false;
+    return r["lifecycle"] !== "decommissioned";
   });
   return publicRecords(kept).map((r) => {
     if (r["extras"] === undefined || opts.federateExtras?.(r.provenance.sourceId)) return r;
@@ -283,10 +260,9 @@ const GEO_METADATA = {
 export function recordArchiveBuffer(
   cls: RecordClass,
   records: readonly ArchivableRecord[],
-  now: string,
   opts: ArchiveOptions = {},
 ): Uint8Array {
-  const rows = publishedRecords(cls, records, now, opts);
+  const rows = publishedRecords(cls, records, opts);
   const columns = recordArchiveColumns(cls);
   const columnData: ColumnSource[] = columns.map((c) => ({
     name: c.name,
@@ -369,7 +345,7 @@ export async function writeRecordArchive(
   const columns = recordArchiveColumns(cls);
   async function* rows(): AsyncGenerator<Record<string, unknown>> {
     for await (const page of pages) {
-      for (const record of publishedRecords(cls, page, now, opts)) {
+      for (const record of publishedRecords(cls, page, opts)) {
         yield rowOf(columns, record);
       }
     }

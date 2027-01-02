@@ -35,18 +35,20 @@ For a complete build, expect four rows with the same recent `built_at`. Verify t
 
 ## Files and columns
 
-| Dated file                               | What it contains                                                                         |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `archive-situation-YYYY-MM-DD.parquet`   | Situations, including scheduled ones, unless ended, cancelled or past their end time.    |
-| `archive-feature-YYYY-MM-DD.parquet`     | Features that have not been decommissioned, with components inside `record`.             |
-| `archive-offer-YYYY-MM-DD.parquet`       | Offers that have not passed their end time.                                              |
-| `archive-observation-YYYY-MM-DD.parquet` | The latest eligible reading for each series, subject to its validity and source polling. |
+The files go by the same rule for what is current as the public lists of the [read API](api.md), at the time of the build. A record past its own expiry is left out, and so is one whose source has gone without an accepted poll for [too long](storage.md#publications-and-events). Less is exported than listed, as the paragraphs below the table say.
+
+| Dated file                               | What it contains                                                                      |
+| ---------------------------------------- | ------------------------------------------------------------------------------------- |
+| `archive-situation-YYYY-MM-DD.parquet`   | Situations, including scheduled ones, unless ended, cancelled or past their end time. |
+| `archive-feature-YYYY-MM-DD.parquet`     | Features that have not been decommissioned, with components inside `record`.          |
+| `archive-offer-YYYY-MM-DD.parquet`       | Offers that have not passed their end time.                                           |
+| `archive-observation-YYYY-MM-DD.parquet` | The latest reading of each series that is still current.                              |
 
 Each [GeoParquet 1.0](https://geoparquet.org) file contains a JSON `record` and a `geometry` column in well-known binary (WKB), with longitude first in CRS84. Use the separate columns for IDs, classification, source, evidence, attribution, revision and time. Each class adds fields such as situation severity or observation property. The [writer](https://github.com/OpenConditions/openconditions/blob/main/packages/publishers/src/record-archive.ts) defines the columns.
 
 The archive excludes peer copies, on-demand results, fused readings, restricted sources and tombstones. A record and its upstream licences must permit public redistribution under the [licence policy](licensing.md). Unknown, unstated and share-alike licences do not qualify. The export strips ineligible merged sources. Preserve attribution when you redistribute the data.
 
-Crowd records also need unexpired, corroborated or externally resolved evidence. The archive keeps an evidence summary and removes reporter keys. It excludes the evidence ledger and raw payloads. Only sources that enable `extrasFederate` can include approved extra fields.
+Crowd reports and readings also need unexpired, corroborated or externally resolved evidence. The archive keeps an evidence summary and removes reporter keys. It excludes the evidence ledger and raw payloads. Only sources that enable `extrasFederate` can include approved extra fields.
 
 ## Serve the files
 

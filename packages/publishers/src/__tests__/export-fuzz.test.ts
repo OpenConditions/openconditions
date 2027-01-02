@@ -408,11 +408,11 @@ describe("stream and archive emitters over random situations", () => {
       await fc.assert(
         fc.property(batch, async (situations) => {
           const records = situations as unknown as ArchivableRecord[];
-          const buffer = recordArchiveBuffer("situation", records, NOW);
+          const buffer = recordArchiveBuffer("situation", records);
           const file = new Uint8Array(buffer).buffer;
           const rows = await parquetReadObjects({ file, utf8: true });
           expect(rows.map((row) => row["id"])).toEqual(
-            publishedRecords("situation", records, NOW).map((r) => r.id),
+            publishedRecords("situation", records).map((r) => r.id),
           );
           for (const row of rows) {
             expect(JSON.parse(row["record"] as string)["id"]).toBe(row["id"]);

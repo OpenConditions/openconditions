@@ -1,7 +1,12 @@
-import type { Registry } from "@openconditions/model";
+import { FUSED_SOURCE_IDS, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "../contributor-receipts.js";
-import { selectionSettled } from "../live-rows.js";
+import {
+  currentReadingClauses,
+  liveClauses,
+  readingColumns,
+  selectionSettled,
+} from "../live-rows.js";
 import { recordFromHistory, type SeriesKey } from "../observation-codec.js";
 import type { QueryRunner } from "../query-runner.js";
 import type { RevisionedClass } from "./record-schema.js";
@@ -93,14 +98,25 @@ export async function readRevisions(
 type Runner = postgres.Sql | postgres.TransactionSql;
 
 /**
- * Every live (not tombstoned) record of a class, with its evidence summary, a
- * page at a time in id order — the archive's read. Run it inside one
+ * Whether this instance speaks for the source of the row aliased `t`, and nobody
+ * else's records of it are shown: a copy for others is made of such rows alone.
+ * While a source changes hands it is neither side's to copy.
+ */
+const spokenForHere = (t: string): string =>
+  `NOT EXISTS (SELECT 1 FROM conditions.source_authority a
+                WHERE a.source_id = ${t}.source_id
+                  AND (a.origin IS NOT NULL OR a.shown_generation < a.generation))`;
+
+/**
+ * Every record of a class that is live at `at`, by the clauses its list goes by,
+ * with its evidence summary, a page at a time in id order: the archive's read. It
+ * covers this instance's own sources. Run it inside one
  * repeatable-read transaction for a consistent snapshot.
  */
 export async function* scanRecords(
   sql: Runner,
   cls: RevisionedClass,
-  opts: { pageSize?: number } = {},
+  opts: { at: string; pageSize?: number },
 ): AsyncGenerator<Rec[]> {
   assertRecordClass(cls);
   const pageSize = opts.pageSize ?? 1000;
@@ -108,12 +124,14 @@ export async function* scanRecords(
   for (;;) {
     const rows = await sql.unsafe<Rec[]>(
       `SELECT id, record${EVIDENCE[cls]} FROM conditions.${cls} r
-        WHERE tombstoned_at IS NULL AND id > $1 AND ${selectionSettled("r")}
-          AND NOT EXISTS (SELECT 1 FROM conditions.source_authority a
-                           WHERE a.source_id = r.source_id
-                             AND (a.origin IS NOT NULL OR a.shown_generation < a.generation))
+        WHERE ${[
+          "r.id > $1",
+          ...liveClauses(cls, "r", "$3"),
+          selectionSettled("r"),
+          spokenForHere("r"),
+        ].join(" AND ")}
         ORDER BY id LIMIT $2`,
-      [after, pageSize],
+      [after, pageSize, opts.at],
     );
     if (rows.length === 0) return;
     yield rows.map(withEvidence);
@@ -124,34 +142,36 @@ export async function* scanRecords(
   }
 }
 
-/** The latest reading of every series, a page at a time in series order — the archive's read. */
+/**
+ * The latest reading of every series that is current at `at`, by the clauses the
+ * public list goes by, with its evidence summary, a page at a time in series order:
+ * the archive's read. Fused readings restate others and are left out.
+ */
 export async function* scanLatestObservations(
   sql: Runner,
-  opts: { pageSize?: number } = {},
+  opts: { at: string; pageSize?: number },
 ): AsyncGenerator<Rec[]> {
   const pageSize = opts.pageSize ?? 1000;
   let after = "0";
   for (;;) {
-    const rows = await sql<{ series_id: string; record: Rec }[]>`
-      SELECT l.series_id::text AS series_id,
-             conditions.observation_record(template, reading) AS record
-        FROM conditions.observation_latest l
-       WHERE l.series_id > ${after}::bigint
-         AND NOT EXISTS (SELECT 1 FROM conditions.source_authority a
-                          WHERE (a.origin IS NOT NULL OR a.shown_generation < a.generation)
-                            AND (a.source_id = l.source_id OR a.source_id = ANY(l.fused_sources)
-                                 OR a.source_id = l.fused_location_source))
-         AND NOT EXISTS (SELECT 1 FROM conditions.source s
-                          WHERE s.pending_removal IS NOT NULL
-                            AND (s.id = l.source_id OR s.id = ANY(l.fused_sources)
-                                 OR s.id = l.fused_location_source))
-       ORDER BY l.series_id LIMIT ${pageSize}`;
+    const rows = await sql.unsafe<Rec[]>(
+      `SELECT l.series_id::text AS series_id, ${readingColumns("l")}
+         FROM conditions.observation_latest l
+        WHERE ${[
+          "l.series_id > $1::bigint",
+          "l.source_id <> ALL($4::text[])",
+          ...currentReadingClauses("l", "$3", "public"),
+          spokenForHere("l"),
+        ].join(" AND ")}
+        ORDER BY l.series_id LIMIT $2`,
+      [after, pageSize, opts.at, [...FUSED_SOURCE_IDS]],
+    );
     if (rows.length === 0) return;
-    yield rows.map((r) => r.record);
+    yield rows.map(withEvidence);
     if (rows.length < pageSize) return;
     const last = rows[rows.length - 1];
     if (last === undefined) return;
-    after = last.series_id;
+    after = last["series_id"] as string;
   }
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
+import { scanLatestObservations } from "@openconditions/core/server";
 import { readOutbox } from "@openconditions/federation";
 import { type EgressRecord, publicRecords, readCatalogDir } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
@@ -134,13 +135,13 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
   const storedFeatures =
     await db.sql`SELECT record FROM conditions.feature WHERE source_id=${feed.id} AND tombstoned_at IS NULL`;
   const records = storedFeatures.map((r) => r.record as ArchivableRecord);
-  expect(publishedRecords("feature", records, at)).toHaveLength(2);
+  expect(publishedRecords("feature", records)).toHaveLength(2);
   const denied = records.map((r) => ({
     ...r,
     provenance: { ...r.provenance, upstream: [{ publisher: "uncleared", license: "NOASSERTION" }] },
   }));
-  expect(publishedRecords("feature", denied, at)).toHaveLength(0);
-  const bytes = recordArchiveBuffer("feature", records, at);
+  expect(publishedRecords("feature", denied)).toHaveLength(0);
+  const bytes = recordArchiveBuffer("feature", records);
   const archived = await parquetReadObjects({ file: bytes.buffer as ArrayBuffer });
   expect(archived).toHaveLength(2);
   expect(JSON.stringify(archived)).toContain("LicenseRef-ECCC-Data-Servers-End-use");
@@ -368,13 +369,12 @@ test.each([false, true])(
         JOIN conditions.source_publication p USING (source_id)
        WHERE l.source_id = ${isolated.id} AND l.property = 'weather.air_temperature'`;
     expect(corrected).toEqual({ expires_at: new Date(at), latest: true });
-    const stored =
-      await db.sql`SELECT conditions.observation_record(template, reading) AS record FROM conditions.observation_latest WHERE source_id=${isolated.id}`;
+    const current: ArchivableRecord[] = [];
+    for await (const page of scanLatestObservations(db.sql, { at }))
+      current.push(...(page as unknown as ArchivableRecord[]));
     expect(
-      publishedRecords(
-        "observation",
-        stored.map((r) => r.record as ArchivableRecord),
-        at,
+      publishedRecords("observation", current).filter(
+        ({ provenance }) => provenance.sourceId === isolated.id,
       ),
     ).toHaveLength(4);
     const expanded = await app.inject({ url: `/features?source=${isolated.id}&expand=latest` });
@@ -484,7 +484,7 @@ test("rights-changing retained features refuse the whole generation and all publ
   const records = (
     await db.sql`SELECT record FROM conditions.feature WHERE source_id=${isolated.id}`
   ).map((r) => r.record as ArchivableRecord);
-  const bytes = recordArchiveBuffer("feature", records, at);
+  const bytes = recordArchiveBuffer("feature", records);
   expect(
     JSON.stringify(await parquetReadObjects({ file: bytes.buffer as ArrayBuffer })),
   ).not.toContain("NOASSERTION");

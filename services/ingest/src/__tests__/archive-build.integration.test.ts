@@ -427,7 +427,7 @@ describe("nightly static archive", () => {
   it("reads one snapshot across keyset pages while another transaction changes later records", async () => {
     await writeSituations(sql, "de-autobahn-events", [situationDraft("a"), situationDraft("b")]);
     await sql.begin("isolation level repeatable read read only", async (tx) => {
-      const pages = scanRecords(tx, "situation", { pageSize: 1 });
+      const pages = scanRecords(tx, "situation", { at: "2026-09-06T12:00:00Z", pageSize: 1 });
       const idsOf = (page: Record<string, unknown>[] | undefined) => page?.map((r) => r["id"]);
       expect(idsOf((await pages.next()).value ?? undefined)).toEqual([
         "oc:situation:de-autobahn-events:a",

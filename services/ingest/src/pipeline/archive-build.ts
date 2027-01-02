@@ -76,8 +76,10 @@ function pagesOf(
   tx: postgres.TransactionSql,
   cls: RecordClass,
   registry: Registry,
+  at: string,
 ): AsyncIterable<readonly ArchivableRecord[]> {
-  const pages = cls === "observation" ? polledPages(tx, registry) : scanRecords(tx, cls);
+  const pages =
+    cls === "observation" ? polledPages(tx, registry, at) : scanRecords(tx, cls, { at });
   return pages as AsyncIterable<readonly ArchivableRecord[]>;
 }
 
@@ -85,9 +87,10 @@ function pagesOf(
 async function* polledPages(
   tx: postgres.TransactionSql,
   registry: Registry,
+  at: string,
 ): AsyncGenerator<Record<string, unknown>[]> {
   const db = runner(tx);
-  for await (const page of scanLatestObservations(tx)) {
+  for await (const page of scanLatestObservations(tx, { at })) {
     yield await withPolledValidity(db, registry, page);
   }
 }
@@ -396,13 +399,15 @@ async function putInPlace(
  * stable names (`archive-<class>.parquet`) and a listing with SHA-256
  * digests for peers (`archive_file`). After restore a build waits for
  * approved feeds for up to seven days, then omits unconfirmed feeds. All four
- * read one repeatable-read snapshot. The writer applies the published view
+ * read one repeatable-read snapshot of what the lists give at the time of the build
+ * (`scanRecords`, `scanLatestObservations`): nothing that ended or expired, nor what
+ * its source's polls no longer carry. The writer applies the published view
  * (`publishedRecords`: no peer's copies, on-demand answers, fused rows or
- * sources withheld from copies, nothing tombstoned or out of date, crowd records only once
+ * sources withheld from copies, crowd records only once
  * corroborated, public licences, reporters stripped, a source's extras only
  * when the source federates them), so the artifact carries what a peer may
  * receive. A polled feed's change-only reading is dated by its source's
- * polling (`withPolledValidity`): one whose source stopped is out of date.
+ * polling (`withPolledValidity`).
  *
  * Best-effort: an unwritable or misconfigured output dir is logged and
  * swallowed (returns `null`) so a failed archive write never crashes the
@@ -488,7 +493,7 @@ async function buildCurrent(
           const writer = fileWriter(temp);
           const completed = files.reduce((sum, file) => sum + file.bytes, 0);
           async function* pages() {
-            for await (const page of pagesOf(tx, cls, registry)) {
+            for await (const page of pagesOf(tx, cls, registry, now)) {
               await progress?.(completed + writer.offset);
               yield page;
             }

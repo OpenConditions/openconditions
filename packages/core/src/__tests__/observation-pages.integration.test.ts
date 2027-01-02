@@ -77,7 +77,10 @@ afterAll(async () => {
 
 it("archives each series once in numeric order, even across a bigint page boundary", async () => {
   const pages = [];
-  for await (const page of scanLatestObservations(db.sql, { pageSize: 2 })) {
+  for await (const page of scanLatestObservations(db.sql, {
+    at: new Date().toISOString(),
+    pageSize: 2,
+  })) {
     pages.push(page.map((record) => String(record["id"]).replace("oc:observation:demo:", "")));
     // Bound a broken cursor that keeps admitting its last row.
     expect(pages.length).toBeLessThanOrEqual(3);
