@@ -143,8 +143,11 @@ describe("downloadLargeArtifact", () => {
       const tmpDir = await mkdtemp(join(tmpdir(), "oc-download-test-"));
       try {
         await expect(
-          downloadLargeArtifact("http://x/a.pbf", { tmpDir, fetchImpl: async () => response }),
-        ).rejects.toThrow(`download failed for http://x/a.pbf: HTTP ${status}`);
+          downloadLargeArtifact("http://x/a.pbf?sig=private", {
+            tmpDir,
+            fetchImpl: async () => response,
+          }),
+        ).rejects.toThrow(`download failed for http://x/a.pbf?sig=***: HTTP ${status}`);
         expect(await readdir(tmpDir)).toEqual([]);
         expect(onCancel).toHaveBeenCalledOnce();
       } finally {

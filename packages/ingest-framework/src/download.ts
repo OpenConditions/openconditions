@@ -9,6 +9,7 @@ import { fetch as undiciFetch } from "undici";
 import { boundedBody } from "./bounded-body.js";
 import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.js";
 import { envInt } from "./env-number.js";
+import { redactUrl } from "./redact.js";
 
 const GB = 1024 * 1024 * 1024;
 export const artifactByteLimit = (env = process.env) =>
@@ -105,9 +106,9 @@ export async function downloadLargeArtifact(
     const res = await fetchImpl(url, { signal });
     if (!res.ok) {
       void res.body?.cancel().catch(() => {});
-      throw new Error(`download failed for ${url}: HTTP ${res.status}`);
+      throw new Error(`download failed for ${redactUrl(url)}: HTTP ${res.status}`);
     }
-    if (!res.body) throw new Error(`download for ${url} returned no body`);
+    if (!res.body) throw new Error(`download for ${redactUrl(url)} returned no body`);
     let received = 0;
     const hasher = new Transform({
       transform(chunk, _enc, cb) {
@@ -173,6 +174,8 @@ async function verifyMd5Sidecar(
   const expected = body.split(/\s+/)[0]?.toLowerCase();
   if (!expected || !/^[0-9a-f]{32}$/.test(expected)) return; // not a usable digest
   if (expected !== actualMd5.toLowerCase()) {
-    throw new Error(`md5 mismatch for ${url}: expected ${expected}, got ${actualMd5} (truncated?)`);
+    throw new Error(
+      `md5 mismatch for ${redactUrl(url)}: expected ${expected}, got ${actualMd5} (truncated?)`,
+    );
   }
 }

@@ -1,5 +1,6 @@
-import { redactUrl, type SkipCounts } from "@openconditions/ingest-framework";
+import type { SkipCounts } from "@openconditions/ingest-framework";
 import type { HoldReason } from "./capacity/reservations.js";
+import { scrubFeedMessage } from "./feed-error.js";
 
 /** Latest run outcome for one feed. All timestamps are ISO 8601 strings. */
 export interface FeedRunStatus {
@@ -58,8 +59,8 @@ export class FeedStatusStore {
 
   recordError(feedId: string, at: string, message: string): void {
     const prev = this.map.get(feedId) ?? {};
-    const scrubbed = message.replace(/https?:\/\/\S+/g, (m) => redactUrl(m));
-    this.map.set(feedId, { ...prev, lastRunAt: at, lastError: scrubbed, lastErrorAt: at });
+    const lastError = scrubFeedMessage(message);
+    this.map.set(feedId, { ...prev, lastRunAt: at, lastError, lastErrorAt: at });
   }
 
   get(feedId: string): FeedRunStatus | undefined {

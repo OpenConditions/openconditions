@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { domainOf } from "../domains.js";
+import { scrubFeedMessage } from "../feed-error.js";
 import { runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { type RunDeps, runSource } from "../pipeline/run.js";
@@ -177,4 +178,21 @@ describe("feed error disclosure boundaries", () => {
       expect(store.get(feed.id)?.lastSuccessAt).toBeUndefined();
     },
   );
+});
+
+it("scrubs the login and the fragment of an address, and what repeats them", () => {
+  const scrubbed = scrubFeedMessage(
+    "HTTP 500 fetching https://alice99:Super%2BSecret@example.test/feed?k=QuerySecret#access_token=Fragment99&x=1 " +
+      "for alice99 with Super+Secret, QuerySecret and Fragment99",
+  );
+  expect(scrubbed).toBe(
+    "HTTP 500 fetching https://***@example.test/feed?k=***#*** for *** with ***, *** and ***",
+  );
+  const store = new FeedStatusStore();
+  store.recordError(
+    feed.id,
+    "2026-10-28T00:00:00.000Z",
+    "https://a:b@example.test/#token=abcdefgh, abcdefgh",
+  );
+  expect(store.get(feed.id)?.lastError).toBe("https://***@example.test/#*** ***");
 });

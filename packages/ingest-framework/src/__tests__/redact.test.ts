@@ -8,6 +8,21 @@ describe("redactUrl", () => {
     expect(out).toBe("https://h.test/a?client_id=***&client_secret=***");
   });
 
+  it("blanks a login and a fragment", () => {
+    for (const login of ["alice:SuperSecret99", "alice", ":SuperSecret99"]) {
+      expect(redactUrl(`https://${login}@h.test/a?k=abc#access_token=Fragment99`)).toBe(
+        "https://***@h.test/a?k=***#***",
+      );
+    }
+    expect(redactUrl("https://h.test/a")).toBe("https://h.test/a");
+  });
+
+  it("blanks them of an address that cannot be read as well", () => {
+    expect(redactUrl("https://alice:SuperSecret99@h test/a#token")).toBe("https://***@h test/a");
+    expect(redactUrl("https://alice:p/w@h test/a?k=abc")).toBe("https://***@h test/a");
+    expect(redactUrl("/a/b?k=abc")).toBe("/a/b");
+  });
+
   it("is path-blind: a secret duplicated into the URL PATH survives (Mobilithek shape)", () => {
     const out = redactUrl(
       "https://mobilithek.info:8443/mobilithek/api/v1.0/subscription/999999secretid/clientPullService?subscriptionID=999999secretid",
@@ -51,6 +66,23 @@ describe("redactSecrets", () => {
     const weird = "a.b*c+d(zz)"; // 11 chars, over the threshold
     const out = redactSecrets(`url?token=${weird}&x=1`, [weird]);
     expect(out).toBe("url?token=***&x=1");
+  });
+
+  it("finds a secret as an address spells it", () => {
+    const secret = "AbCd+EfGh/IjKl= 99é";
+    for (const spelt of [
+      encodeURIComponent(secret),
+      encodeURI(secret),
+      new URLSearchParams({ k: secret }).toString().slice(2),
+      new URL(`https://h.test/?${secret}`).search.slice(1),
+    ]) {
+      expect(redactSecrets(`https://h.test/v1/${spelt}/data`, [secret])).toBe(
+        "https://h.test/v1/***/data",
+      );
+    }
+    expect(redactSecrets("k=secret\ud800", ["secret\ud800"])).toBe("k=***");
+    // Longer by its spelling alone, it is still as short as it is.
+    expect(redactSecrets("a%2Fb%2Fc", ["a/b/c"])).toBe("a%2Fb%2Fc");
   });
 
   it("leaves text with no matching secret unchanged", () => {
