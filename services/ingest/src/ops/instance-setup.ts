@@ -113,7 +113,7 @@ const rekeyedLines = ({
   ...(unreadable ? [`No feed works yet: ${unreadable}.`] : []),
 ];
 
-const SUBCOMMANDS = "export, verify, migrate, restore, rekey, hold, erased, resume or status";
+const SUBCOMMANDS = "export, verify, migrate, restore, rekey, hold, erased, lift, resume or status";
 
 export async function runSetup(call: SetupCall, databaseUrl: string): Promise<number> {
   const { args, options, operations, who, say, decided, misused } = call;
@@ -197,6 +197,17 @@ export async function runSetup(call: SetupCall, databaseUrl: string): Promise<nu
         `Removed what is held here of ${rest.length} record(s) and keeps them out, at revision ${decision.revision}.`,
       ]);
       return 0;
+    }
+    case "lift": {
+      const [id, ...more] = rest;
+      if (id === undefined || more.length > 0) misused("name one record by its id");
+      const decision = await operations.liftErasure(id as string, who());
+      say({ decision }, () => [
+        decision
+          ? `Lifted at revision ${decision.revision}: it comes back with the next poll whose publisher still states it.`
+          : "No erasure of it stands here.",
+      ]);
+      return decision ? 0 : 1;
     }
     case "resume": {
       const decision = await operations.resume({

@@ -133,13 +133,13 @@ Credentials only go in. No answer contains a credential, a provider token or the
 
 These operations of the `instance` command have no counterpart in the API.
 
-| Operation                                                                              | Why                                                                                                                                            |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`setup export` and `setup verify`](backup-restore-upgrade.md#save-the-setup)          | They need the recovery key. Together with the export it opens every credential, so it must not pass through a server that browsers talk to.    |
-| [`setup restore`](backup-restore-upgrade.md#restore-the-setup)                         | It needs the same key and an empty database, which has no running service yet.                                                                 |
-| [`setup rekey`](identity.md#if-the-key-is-lost-or-compromised)                         | It replaces the secrets key while every service is stopped.                                                                                    |
-| [`setup hold`](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped)  | It belongs to restoring a database, before any service starts.                                                                                 |
-| [`setup erased` and `setup resume`](backup-restore-upgrade.md#have-the-instance-go-on) | Whoever resumes vouches that no process of the earlier installation runs and that later erasures are in. Both can be checked only on the host. |
+| Operation                                                                                            | Why                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`setup export` and `setup verify`](backup-restore-upgrade.md#save-the-setup)                        | They need the recovery key. Together with the export it opens every credential, so it must not pass through a server that browsers talk to.    |
+| [`setup restore`](backup-restore-upgrade.md#restore-the-setup)                                       | It needs the same key and an empty database, which has no running service yet.                                                                 |
+| [`setup rekey`](identity.md#if-the-key-is-lost-or-compromised)                                       | It replaces the secrets key while every service is stopped.                                                                                    |
+| [`setup hold`](backup-restore-upgrade.md#hold-the-instance-yourself)                                 | It belongs to restoring a database, before any service starts.                                                                                 |
+| [`setup erased`, `setup lift` and `setup resume`](backup-restore-upgrade.md#have-the-instance-go-on) | Whoever resumes vouches that no process of the earlier installation runs and that later erasures are in. Both can be checked only on the host. |
 
 `GET /status` shows their state. `setup` describes the last local file the command wrote, verified and recorded. It is missing until then. `exportedAt` starts the replay window. `current` compares the instance revision with the exported revision. Trust, blocks and erasures can change while that revision stays the same. Keep a separate log and check the copy you take off the host. For a restored instance, `recovery` says from what it was restored, what it waits for under `holds` and what it still has to be given under `needs`.
 

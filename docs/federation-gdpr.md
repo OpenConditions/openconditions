@@ -6,7 +6,7 @@ description: Handle erasure requests, check retained copies and agree on respons
 
 # Erase a record and notify peers
 
-When a verified request concerns a situation, feature or offer, use the federation admin command to remove the content from your instance and keep it out. A record's normal expiry can leave it in history and backups. Sending a deletion to peers doesn't tell you whether they removed every copy.
+When a verified request concerns a situation, feature or offer, use one command to remove the content from your instance and keep it out. It works with and without federation. A record's normal expiry can leave it in history and backups. Sending a deletion to peers doesn't tell you whether they removed every copy.
 
 ## Before you erase anything
 
@@ -20,7 +20,13 @@ Run `node dist/admin.js erase <class> <recordId>` with the [federation role and 
 
 The command answers `erased`, `already erased`, `erased what was received from <instanceId>` or `nothing is held of it here: kept out from now on`. All four mean that the erasure stands. Check the ID for the last one, because a mistyped ID gives the same answer.
 
-An erasure has no end. While it stands, your instance stores nothing of the record again, whether a feed, an on-demand answer, a peer or a restored file brings it. To allow the record back, run `node dist/admin.js lift <recordId>`. What its publisher still states returns with the next poll. What was deleted does not.
+If you don't run the federation service, use the [`instance` command](feeds.md#approve-feeds) of ingest. It erases in the same way and takes several IDs at once. Expect `Removed what is held here`. It gives that answer for a mistyped ID as well.
+
+```bash
+instance setup erased <recordId> --reason "<why>"
+```
+
+An erasure has no end. While it stands, your instance stores nothing of the record again, whether a feed, an on-demand answer, a peer or a restored file brings it. To allow the record back, run `node dist/admin.js lift <recordId>`, or `instance setup lift <recordId> --reason "<why>"` without federation. What its publisher still states returns with the next poll. What was deleted does not.
 
 **Lifting an erasure doesn't reach your peers.** Every peer that had the record keeps it out for 400 days, and longer while you send it. No command on their side brings it back. The record reaches them only if it is published under another ID. Check the ID before you erase.
 

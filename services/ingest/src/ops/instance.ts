@@ -89,6 +89,7 @@ const USAGE = `usage: instance status
        instance setup rekey --discard-sealed --reason <text>
        instance setup hold [--backup <name>] [--taken-at <instant>]
        instance setup erased <record id>... --reason <text>
+       instance setup lift <record id> --reason <text>
        instance setup resume --previous-stopped --restrictions-current --reason <text>
        instance setup status
 

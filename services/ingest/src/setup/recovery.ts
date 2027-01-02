@@ -18,6 +18,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import {
   enforceErasures,
   eraseRecords,
+  liftRecord,
   readInstanceRevision,
   StaleRevisionError,
 } from "@openconditions/storage";
@@ -180,6 +181,28 @@ export async function repeatErasures(
     },
   );
   if (decision === undefined) throw new Error("the erasure was not recorded");
+  return decision;
+}
+
+/** Ends the erasure of a record; undefined where none stands. */
+export async function liftErasure(
+  { sql }: InstanceContext,
+  id: string,
+  who: Actor,
+): Promise<Decision | undefined> {
+  let decision: Decision | undefined;
+  await liftRecord({ begin: (write) => knownCommit(sql, write) }, id, async (tx, before) => {
+    decision = await recordDecision(tx, {
+      ...who,
+      action: "lift",
+      baseRevision: before.revision,
+      revision: (await readInstanceRevision(tx)).revision,
+      outcome: "committed",
+      // As with an erasure, never which record.
+      review: {},
+      result: {},
+    });
+  });
   return decision;
 }
 

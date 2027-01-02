@@ -1,8 +1,13 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isInstanceHeld, recordErasure } from "@openconditions/core/server";
+import { isInstanceHeld, recordErasure, standingErasures } from "@openconditions/core/server";
 import { ensureJournalEpoch } from "@openconditions/federation";
-import { acceptSource, createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  acceptSource,
+  createTestDatabase,
+  TEST_SECRETS_KEY,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claimRole, releaseRole } from "../authority/lease.js";
 import { createPreflightResponder } from "../instance/adoption.js";
@@ -10,6 +15,7 @@ import type { InstanceContext } from "../instance/basis.js";
 import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
+import { runInstanceCommand } from "../ops/instance.js";
 import { discardReplaced, lastRequests } from "../pipeline/poll-schedule.js";
 import { createRoleState, rolesDue } from "../pipeline/run-types.js";
 import { databaseMarker, holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
@@ -50,7 +56,24 @@ async function backup() {
   const db = await createTestDatabase({ copyOf: t.db, pool: { max: 4 } });
   copies.push(db);
   const ctx: InstanceContext = { ...t.ctx, sql: db.sql, env };
-  return { ctx, sql: db.sql, operations: new InstanceOperations(ctx) };
+  /** Runs one of the operator's commands on it, and returns what it printed. */
+  const instance = async (...args: string[]) => {
+    const said: string[] = [];
+    const say = (line: string) => void said.push(line);
+    const code = await runInstanceCommand(args, {
+      env: {
+        ...env,
+        DATABASE_URL: db.url,
+        OPENCONDITIONS_INSTANCE_ID: INSTANCE,
+        OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+      },
+      ask: async () => "",
+      out: say,
+      err: say,
+    });
+    return { code, said: said.join("\n") };
+  };
+  return { ctx, sql: db.sql, operations: new InstanceOperations(ctx), instance };
 }
 /** What a process does with the database before it works, as `index.ts` has it. */
 async function start(ctx: InstanceContext) {
@@ -230,6 +253,33 @@ describe("a database that was restored from a backup", () => {
           /by its full id/,
         );
       }
+    }, 60_000);
+
+    it("lets one come back whose erasure was lifted since, without a federation service", async () => {
+      const { sql, operations, instance } = await restoredWith();
+      await operations.repeatErasures([gone, absent], WHO);
+      const lift = (...ids: string[]) =>
+        instance("setup", "lift", ...ids, "--reason", "a mistake", "--actor", "someone");
+      expect((await lift()).code).toBe(2);
+      expect((await lift(gone, absent)).code).toBe(2);
+      expect(await lift(gone)).toEqual({
+        code: 0,
+        said: expect.stringMatching(/^Lifted at revision \d+: it comes back with the next poll/),
+      });
+      const kept = await standingErasures(sql);
+      expect([kept.names(gone), kept.names(absent)]).toEqual([false, true]);
+      // As an erasure, it is on record without saying whom it was about.
+      const { revision, decisions } = await operations.status();
+      expect(decisions[0]).toMatchObject({
+        action: "lift",
+        actor: expect.stringContaining("someone"),
+        reason: "a mistake",
+        outcome: "committed",
+        revision,
+      });
+      expect(JSON.stringify(decisions)).not.toContain("zzgone");
+      expect(await lift(gone)).toMatchObject({ code: 1, said: "No erasure of it stands here." });
+      expect((await operations.status()).revision).toBe(revision);
     }, 60_000);
 
     it("serves nothing of them from the moment it goes on, though it knows their digests alone", async () => {

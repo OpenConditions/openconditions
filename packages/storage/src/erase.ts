@@ -542,11 +542,16 @@ export async function eraseRecordWithOrigins(
  * Ends the erasure of a record on the operator's word; says whether there was
  * one. What its publisher still states comes back with its next poll, or once
  * its source is read again from the peer that publishes it; what was held of it
- * before is gone.
+ * before is gone. `record` is run last in the same transaction, with the revision
+ * it began from, if there was one.
  */
-export async function liftRecord(sql: postgres.Sql, id: string): Promise<boolean> {
+export async function liftRecord(
+  sql: Transactions,
+  id: string,
+  record?: (tx: Tx, before: InstanceRevision) => Promise<void>,
+): Promise<boolean> {
   return sql.begin(async (tx) => {
-    await lockInstanceRevision(tx);
+    const before = await lockInstanceRevision(tx);
     const namespace = parseRecordId(id)?.namespace;
     if (!namespace || !(await standingErasures(tx)).names(id)) return false;
     // A restore can supply a standing decision before any worker has seen
@@ -560,6 +565,7 @@ export async function liftRecord(sql: postgres.Sql, id: string): Promise<boolean
     await liftErasure(tx, id);
     await requestRawPurges(tx);
     await advanceInstanceRevision(tx);
+    await record?.(tx, before);
     return true;
   }) as Promise<boolean>;
 }

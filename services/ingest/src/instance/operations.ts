@@ -17,7 +17,12 @@ import { downloadBundle } from "../releases/origin.js";
 import { collectReleases } from "../releases/store.js";
 import { verifiedOffers } from "../releases/trust.js";
 import { type ExportedSetup, exportSetup, saveSetup } from "../setup/export.js";
-import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
+import {
+  liftErasure,
+  type ResumeRequest,
+  repeatErasures,
+  resumeInstance,
+} from "../setup/recovery.js";
 import { type RekeyRequest, replaceKey } from "../setup/rekey.js";
 import {
   migrateSetup,
@@ -556,6 +561,11 @@ export class InstanceOperations {
   /** Keeps out records that were erased after the export, by their ids. */
   repeatErasures(ids: readonly string[], who: Actor): Promise<Decision> {
     return repeatErasures(this.ctx, ids, who);
+  }
+
+  /** Lets a record come back that was erased; undefined where no erasure of it stands. */
+  liftErasure(id: string, who: Actor): Promise<Decision | undefined> {
+    return liftErasure(this.ctx, id, who);
   }
 
   /** Has a restored instance go on. */
