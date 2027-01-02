@@ -106,6 +106,30 @@ it("accepts a repeated generation and withdraws a missing record only from a new
   ]);
 });
 
+it("keeps a closure whose row cannot be read beside the others, until the row says it is done", async () => {
+  const other = (minute: number, facility: string) => {
+    const r = { ...active(minute), index: "other" };
+    r.closure = { ...r.closure, facility };
+    return r;
+  };
+  const broken = (minute: number) => ({ ...active(minute), location: null });
+  const { index } = row();
+  expect((await poll(11, active(10), other(10, "Off Ramp"))).error).toBeUndefined();
+  for (const minute of [15, 20, 25]) {
+    const polled = await poll(minute + 1, broken(minute), other(minute, "Mainline"));
+    expect(polled).toMatchObject({ outcome: "changed", deleted: 0, rejected: 1 });
+    const stored = new Map((await current()).map((r) => [r["record"].provenance.recordId, r]));
+    // Each lasts a quarter of an hour from the file that lists it.
+    for (const id of [index, "other"])
+      expect(stored.get(id)?.["record"].freshness.expiresAt).toBe(at(minute + 15));
+    expect(stored.get(index)?.["revision"]).toBe(1);
+    expect(stored.get("other")?.["record"].effects).toMatchObject([{ scope: "carriageway" }]);
+  }
+  const done = { ...broken(30), closure: { code1098: { isCode1098: "true" } } };
+  expect(await poll(31, done, other(30, "Mainline"))).toMatchObject({ deleted: 1 });
+  expect(await current()).toMatchObject([{ record: { provenance: { recordId: "other" } } }]);
+});
+
 it("protects the last publication and cannot resurrect a cancelled closure from a delayed file", async () => {
   const r = active(10);
   expect((await poll(11, r)).error).toBeUndefined();

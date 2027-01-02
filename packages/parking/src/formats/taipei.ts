@@ -13,9 +13,10 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingReaderFeed } from "../feed-schema.js";
-import { type AreaInput, availableDraft, siteDraft } from "../site.js";
+import { type AreaInput, availableDraft, siteDraft, siteId } from "../site.js";
 import { text } from "./values.js";
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -194,7 +195,10 @@ export function parseTaipei(
   };
   for (const [id, row] of sites.rows) {
     const point = twd97ToWgs84(number(row["TW97X"]), number(row["TW97Y"]));
-    if (!inTaipei(point)) throw new Error(`taipei: invalid site coordinate ${id}`);
+    if (!inTaipei(point)) {
+      recordUnread(feed.id, "malformed", siteId(feed, id));
+      continue;
+    }
     const live = status.rows.get(id);
     const areas: AreaInput[] = categories.flatMap((c) => {
       const capacity = count(row[c.total]);

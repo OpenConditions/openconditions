@@ -12,7 +12,7 @@ import type { RoadEvent } from "./model.js";
 import { parseSevasSnapshot } from "./sevas.js";
 import { sevasEffects } from "./sevas-effects.js";
 import { situationDrafts } from "./situation/assemble.js";
-import { reconcileRoadSnapshots } from "./snapshot.js";
+import { endSaidOver, readableOf, reconcileRoadSnapshots } from "./snapshot.js";
 import { roadSnapshotAccounting } from "./snapshot-accounting.js";
 
 /** A counted source snapshot assembled normally, with SEVAS-specific canonical predicates. */
@@ -25,7 +25,9 @@ export function parseSevasFeed(
   const doc = input?.[0];
   if (input?.length !== 1 || !doc) throw new Error("sevas: expected one complete source document");
   const source = feedToSourceDescriptor(feed, new Date(ctx.fetchedAt));
-  const snapshot = reconcileRoadSnapshots([parseSevasSnapshot(doc, source)]);
+  const report = readableOf(parseSevasSnapshot(doc, source), source.id);
+  const snapshot = reconcileRoadSnapshots([report]);
+  endSaidOver(source.id, [report], snapshot.records);
   accountFor(doc);
   const members = new Map<string, string[]>();
   const output = emptyParseOutput();

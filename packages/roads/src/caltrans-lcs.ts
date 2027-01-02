@@ -17,7 +17,9 @@ import type { RoadEvent, RoadRef, SituationHints } from "./model.js";
 import { situationDrafts } from "./situation/assemble.js";
 import {
   canonicalSnapshotValue,
+  endSaidOver,
   type RoadSnapshotReport,
+  readableOf,
   reconcileRoadSnapshots,
 } from "./snapshot.js";
 import { roadSnapshotAccounting } from "./snapshot-accounting.js";
@@ -181,18 +183,18 @@ function impact(
   return { type: "lane_closure", lanesAffected };
 }
 
+/** The closure a row states; undefined where what it says of its time contradicts itself. */
 function eventOf(
   row: Row,
   src: SourceDescriptor,
   fetchedAt: string,
   expiresAt: string,
-): RoadEvent | "terminal" | "unlocatable" {
+): RoadEvent | "terminal" | "unlocatable" | undefined {
   const {
     closure: c,
     location: { begin: b, end: e, travelFlowDirection: flow },
   } = row;
   const published = row.recordTimestamp.recordEpoch;
-  if (c.code1022.isCode1022 || c.code1098.isCode1098) return "terminal";
   const {
     closureStartEpoch: start,
     closureEndEpoch: end,
@@ -203,12 +205,13 @@ function eventOf(
     (indefinite && c.durationOfClosure !== "Long Term") ||
     end <= start
   )
-    throw new Error("caltrans-lcs: inconsistent closure window");
+    return undefined;
   if (end <= published) return "terminal";
   const started = c.code1097.isCode1097;
-  const actual = started ? epoch.parse(c.code1097.code1097Timestamp?.code1097Epoch) : undefined;
-  if (actual !== undefined && actual > published)
-    throw new Error("caltrans-lcs: future actual start");
+  const actual = started
+    ? epoch.safeParse(c.code1097.code1097Timestamp?.code1097Epoch).data
+    : undefined;
+  if (started && (actual === undefined || actual > published)) return undefined;
 
   const from = coordinate(b.beginLongitude, b.beginLatitude);
   const to = coordinate(e.endLongitude, e.endLatitude);
@@ -323,8 +326,24 @@ function eventOf(
   };
 }
 
+/** A member of a row, where nothing on the way to it has another form. */
+const at = (row: unknown, ...path: readonly string[]): unknown =>
+  path.reduce<unknown>(
+    (value, key) =>
+      value !== null && typeof value === "object"
+        ? (value as Record<string, unknown>)[key]
+        : undefined,
+    row,
+  );
+
+/** Whether a row says that its closure was called off (10-22) or is done (10-98). */
+const isOver = (row: unknown): boolean =>
+  ["1022", "1098"].some((code) => at(row, "closure", `code${code}`, `isCode${code}`) === "true");
+
 /** A file covers one district. Its record clock advances on unchanged rows,
- * so use it for freshness and ordering, never as a content revision. */
+ * so use it for freshness and ordering, never as a content revision. A row of
+ * another district, or one whose clock is not that of the file, refuses the whole
+ * file; one that cannot be read leaves the others. */
 export function parseCaltransLcs(
   feed: RoadReaderFeed,
   payloads: FeedPayloads,
@@ -349,35 +368,60 @@ export function parseCaltransLcs(
   const fetched = Date.parse(ctx.fetchedAt);
   let oldest = Infinity,
     latest = -Infinity;
-  for (const item of doc.data) {
-    const row = record.parse(item?.lcs);
-    if (
-      row.location.begin.beginDistrict !== String(district) ||
-      row.location.end.endDistrict !== String(district)
-    )
-      throw new Error("caltrans-lcs: wrong district");
-    const timestamp = row.recordTimestamp.recordEpoch;
-    oldest = Math.min(oldest, timestamp);
-    latest = Math.max(latest, timestamp);
-    const expiry = timestamp + feed.freshnessWindowSec * 1000;
-    if (
-      !Number.isFinite(fetched) ||
-      timestamp > fetched + 60_000 ||
-      expiry <= fetched ||
-      latest - oldest > 60_000
-    )
-      throw new Error("caltrans-lcs: stale, future or mixed generation");
-    const event = eventOf(row, source, ctx.fetchedAt, new Date(expiry).toISOString());
-    if (event === "unlocatable") skipEvent(feed.id, "no_geometry", String(row.index));
+  const window = feed.freshnessWindowSec * 1000;
+  for (const [i, item] of doc.data.entries()) {
+    const raw = item?.lcs;
+    for (const [end, name] of [
+      ["begin", "beginDistrict"],
+      ["end", "endDistrict"],
+    ] as const) {
+      const stated = at(raw, "location", end, name);
+      if (typeof stated === "string" && stated !== String(district))
+        throw new Error("caltrans-lcs: wrong district");
+    }
+    const timestamp = epoch.safeParse(at(raw, "recordTimestamp", "recordEpoch")).data;
+    if (timestamp !== undefined) {
+      oldest = Math.min(oldest, timestamp);
+      latest = Math.max(latest, timestamp);
+      if (
+        !Number.isFinite(fetched) ||
+        timestamp > fetched + 60_000 ||
+        timestamp + window <= fetched ||
+        latest - oldest > 60_000
+      )
+        throw new Error("caltrans-lcs: stale, future or mixed generation");
+    }
+    const index = record.shape.index.safeParse(at(raw, "index")).data;
+    const id = index === undefined ? null : `${feed.id}:${index}`;
+    const row = record.safeParse(raw).data;
+    const event =
+      id !== null && isOver(raw)
+        ? "terminal"
+        : row &&
+          eventOf(
+            row,
+            source,
+            ctx.fetchedAt,
+            new Date(row.recordTimestamp.recordEpoch + window).toISOString(),
+          );
+    if (id === null || event === undefined) {
+      report.errors.push({ code: "malformed_record", id, sourcePath: `data[${i}].lcs` });
+      continue;
+    }
+    if (event === "unlocatable") skipEvent(feed.id, "no_geometry", id);
     report.records.push({
-      id: `${feed.id}:${row.index}`,
+      id,
       version: null,
       versionTime: null,
-      fingerprint: canonicalSnapshotValue(row),
+      fingerprint: canonicalSnapshotValue(row ?? raw),
       ...(typeof event === "string" ? { disposition: event } : { disposition: "accepted", event }),
     });
   }
-  const snapshot = reconcileRoadSnapshots([report]);
+  if (doc.data.length > 0 && latest === -Infinity)
+    throw new Error("caltrans-lcs: no row gives the time of the file");
+  const read = readableOf(report, source.id);
+  const snapshot = reconcileRoadSnapshots([read]);
+  endSaidOver(source.id, [read], snapshot.records);
   const members = new Map<string, string[]>();
   out.situations = situationDrafts(snapshot.observations, {
     source,

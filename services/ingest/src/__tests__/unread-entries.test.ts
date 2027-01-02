@@ -204,20 +204,16 @@ const NAMELESS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The formats whose reader refuses the whole answer for one entry that breaks its contract, so
- * the last publication stands for as long as that of a source that fails.
+ * The formats whose reader refuses the whole answer for one entry that breaks its contract, with
+ * why. The last publication stands for as long as that of a source that fails.
  */
-const REFUSING: ReadonlySet<string> = new Set([
-  "roads/sevas",
-  "roads/caltrans-lcs",
-  "parking/taipei",
-  "parking/vegvesen-parkreg",
-  "charging/geofa",
-  "charging/pun",
-  "cameras/quebec-cameras",
-  "weather/fmi-weather",
-  "weather/smhi-metobs",
-]);
+const REFUSING: Readonly<Record<string, string>> = {
+  "parking/vegvesen-parkreg": "the register is held to a second list of it, place by place",
+  "charging/geofa": "it is published as the very list an operator reviewed",
+  "charging/pun": "its files are taken as the one generation a manifest proves",
+  "weather/fmi-weather": "its values have no station but by their place in a coverage",
+  "weather/smhi-metobs": "a station is put together from eight documents that have to agree",
+};
 
 /** Whether what is stored under an id stands for the sake of the decode's word on its publisher. */
 const standsBy = ({ output: { publication } }: DecodeResult, id: string) =>
@@ -291,7 +287,7 @@ describe("an entry in a form nobody reads", { timeout: 60_000 }, () => {
     expect(lost).toEqual([]);
     expect(misnamed.length > 0, misnamed.join()).toBe(Object.hasOwn(MISNAMING, key));
     expect(seen.named === 0 && seen.unnamed > 0).toBe(Object.hasOwn(NAMELESS, key));
-    expect(seen.named + seen.unnamed === 0 && seen.refused > 1).toBe(REFUSING.has(key));
+    expect(seen.named + seen.unnamed === 0 && seen.refused > 1).toBe(Object.hasOwn(REFUSING, key));
   });
 });
 

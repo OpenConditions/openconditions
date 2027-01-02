@@ -1,4 +1,4 @@
-import { drainSkipped } from "@openconditions/ingest-framework";
+import { drainSkipped, drainUnread } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { parkingDomain } from "../descriptor.js";
 import { parseTaipei, taipeiTime, twd97ToWgs84 } from "../formats/taipei.js";
@@ -59,6 +59,18 @@ describe("Taipei XML", () => {
   it("takes a list written shortly after the poll began", () => {
     const began = "2026-11-07T08:08:00Z";
     expect(parseTaipei(feed(), payloads(), parseContext(began)).observations).not.toHaveLength(0);
+  });
+  it("leaves out a car park whose place cannot be read, and that alone", () => {
+    const p = payloads();
+    const all = parseTaipei(feed(), p, parseContext(now));
+    const sites = p.sites[0]!.toString().replace(/(<tw97x>)[^<]*/i, "$1?");
+    const out = parseTaipei(feed(), { ...p, sites: [Buffer.from(sites)] }, parseContext(now));
+    const [lost, ...others] = all.features.map((f) => String(f["id"]));
+    expect(out.features.map((f) => f["id"])).toEqual(others);
+    expect(
+      out.observations.some((o) => (o["subject"] as { featureId: string }).featureId === lost),
+    ).toBe(false);
+    expect(drainUnread(feed().id)).toMatchObject({ ids: [lost], unnamed: 0 });
   });
   it("checks the EPSG:3826 control point and rejects metre and zero points", () => {
     const [lon, lat] = twd97ToWgs84(302864.7812, 2771988.958);

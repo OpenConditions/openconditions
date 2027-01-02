@@ -1,3 +1,4 @@
+import { drainUnread } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import { camerasDomain } from "../descriptor.js";
 import { parseQuebecCameras } from "../formats/quebec-cameras.js";
@@ -52,22 +53,30 @@ describe("Québec metadata inventory", () => {
     reversed.features.reverse();
     expect(parse(reversed).features.reverse()).toEqual(out.features);
   });
-  test.each(["missing", "duplicate", "point", "truncated", "empty"])(
-    "fails closed for %s",
-    (kind) => {
-      const body = captured();
-      if (kind === "missing") delete body.features[0].properties.IDEcamera;
-      if (kind === "duplicate")
-        body.features[1].properties.IDEcamera = body.features[0].properties.IDEcamera;
-      if (kind === "point") body.features[0].geometry.coordinates = [200, 46];
-      if (kind === "truncated") body.features.pop();
-      if (kind === "empty") {
-        body.features = [];
-        body.numberMatched = 0;
-      }
-      expect(() => parse(body)).toThrow();
-    },
-  );
+  test("a camera that cannot be read leaves the others", () => {
+    const body = captured();
+    delete body.features[0].properties.IDEcamera;
+    body.features[1].geometry.coordinates = [200, 46];
+    const { features } = parse(body);
+    expect(features).toHaveLength(body.features.length - 2);
+    expect(drainUnread(feed().id)).toMatchObject({
+      entries: 2,
+      unnamed: 1,
+      ids: [`oc:feature:ca-qc-mtmd-cameras:${body.features[1].properties.IDEcamera}`],
+      expiresAt: (features[0]?.["freshness"] as { expiresAt: string } | undefined)?.expiresAt,
+    });
+  });
+  test.each(["duplicate", "truncated", "empty"])("fails closed for %s", (kind) => {
+    const body = captured();
+    if (kind === "duplicate")
+      body.features[1].properties.IDEcamera = body.features[0].properties.IDEcamera;
+    if (kind === "truncated") body.features.pop();
+    if (kind === "empty") {
+      body.features = [];
+      body.numberMatched = 0;
+    }
+    expect(() => parse(body)).toThrow();
+  });
   test("optional text remains absent", () => {
     const body = captured();
     body.features[0].properties = { IDEcamera: "3998" };

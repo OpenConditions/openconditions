@@ -3,11 +3,15 @@ import {
   emptyParseOutput,
   type FeedPayloads,
   jsonOf,
+  keptUntil,
   type ParseContext,
   type ParseOutput,
+  recordSkipped,
+  recordUnread,
 } from "@openconditions/ingest-framework/importer";
 import { cameraDraft } from "../camera.js";
 import type { CamerasReaderFeed } from "../feed-schema.js";
+import { cameraFeatureId, isRecord } from "../records.js";
 
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
@@ -37,16 +41,23 @@ export function parseQuebecCameras(
   accountFor(body);
   const out = emptyParseOutput();
   const seen = new Set<string>();
+  const expiresAt = new Date(
+    Date.parse(ctx.fetchedAt) + feed.freshnessWindowSec * 1000,
+  ).toISOString();
+  keptUntil(feed.id, expiresAt);
   for (const row of rows) {
     const feature = object(row);
     const p = object(feature["properties"]);
     const text = (key: string) =>
       typeof p[key] === "string" && p[key].trim() !== "" ? p[key].trim() : undefined;
     const id = text("IDEcamera");
-    if (id === undefined || !/^\d+$/.test(id) || seen.has(id))
-      throw new Error("Missing or duplicate Québec camera identity");
+    if (id === undefined || !/^\d+$/.test(id)) {
+      recordSkipped(feed.id, "malformed");
+      continue;
+    }
+    if (seen.has(id)) throw new Error("Duplicate Québec camera identity");
     seen.add(id);
-    const geometry = object(feature["geometry"]);
+    const geometry = isRecord(feature["geometry"]) ? feature["geometry"] : {};
     const point = geometry["coordinates"];
     if (
       feature["type"] !== "Feature" ||
@@ -56,8 +67,10 @@ export function parseQuebecCameras(
       !point.every((n) => typeof n === "number" && Number.isFinite(n)) ||
       Math.abs(point[0]) > 180 ||
       Math.abs(point[1]) > 90
-    )
-      throw new Error("Invalid Québec camera Point");
+    ) {
+      recordUnread(feed.id, "malformed", cameraFeatureId(feed, id));
+      continue;
+    }
     const descriptionFields: readonly (readonly [string, string])[] = [
       ["fr", "DescriptionLocalisationFr"],
       ["en", "DescriptionLocalisationEn"],
@@ -84,10 +97,7 @@ export function parseQuebecCameras(
         views: [],
       },
     );
-    draft["freshness"] = {
-      fetchedAt: ctx.fetchedAt,
-      expiresAt: new Date(Date.parse(ctx.fetchedAt) + feed.freshnessWindowSec * 1000).toISOString(),
-    };
+    draft["freshness"] = { fetchedAt: ctx.fetchedAt, expiresAt };
     out.features.push(draft);
   }
   return out;
