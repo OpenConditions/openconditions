@@ -5,7 +5,14 @@ import type {
 } from "@openconditions/ingest-framework/importer";
 
 /** Where SMN keeps the CAP messages its warnings index lists. */
-export const SMN_MESSAGE_ROOT = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/";
+const SMN_MESSAGE_ROOT = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/";
+
+/**
+ * A link to one of them, with its name. The same index names either host of SMN, from one
+ * minute to the next (2 January 2027); the message is asked for under the root all the same.
+ */
+export const SMN_MESSAGE_LINK =
+  /^https:\/\/(?:ssl|www3)\.smn\.gob\.ar\/feeds\/CAP\/xml_generados\/(CAP_[A-Za-z0-9_]+)\.xml$/;
 
 /**
  * What else the warnings index lists, and why none of it is read. Both kinds
@@ -17,11 +24,11 @@ export const SMN_MESSAGE_ROOT = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/
 export const SMN_UNREAD: readonly { what: string; link: RegExp }[] = [
   {
     what: "heat warnings",
-    link: /^https?:\/\/(?:forms|ssl)\.smn\.gob\.ar\/feeds\/CAP\/oladecalor\/\d+_cap_es\.xml$/,
+    link: /^https?:\/\/(?:forms|ssl|www3)\.smn\.gob\.ar\/feeds\/CAP\/oladecalor\/\d+_cap_es\.xml$/,
   },
   {
     what: "short-term warnings",
-    link: /^https:\/\/ssl\.smn\.gob\.ar\/feeds\/CAP\/avisocortoplazo\/\d+(?:_\d+)*_cap_es\.xml$/,
+    link: /^https:\/\/(?:ssl|www3)\.smn\.gob\.ar\/feeds\/CAP\/avisocortoplazo\/\d+(?:_\d+)*_cap_es\.xml$/,
   },
 ];
 

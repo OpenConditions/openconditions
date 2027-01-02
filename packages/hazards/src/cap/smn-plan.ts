@@ -6,7 +6,7 @@ import type {
 } from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { HazardsReaderFeed } from "../feed-schema.js";
-import { isSmnPlan, SMN_MESSAGE_ROOT, SMN_UNREAD, type SmnPlan } from "./smn-operations.js";
+import { isSmnPlan, SMN_MESSAGE_LINK, SMN_UNREAD, type SmnPlan } from "./smn-operations.js";
 import { readCapXml } from "./xml.js";
 
 const parser = new XMLParser({
@@ -91,9 +91,9 @@ export function smnIndex(body: Buffer, kind: SmnPlan, at: number): SmnIndex {
   const others: string[] = [];
   for (const { link } of items) {
     if (typeof link !== "string") throw new Error("SMN: missing CAP link");
-    const name = link.startsWith(SMN_MESSAGE_ROOT) ? link.slice(SMN_MESSAGE_ROOT.length) : "";
-    if (/^CAP_[A-Za-z0-9_]+\.xml$/.test(name)) names.add(name.slice(0, -".xml".length));
-    else others.push(link);
+    const name = SMN_MESSAGE_LINK.exec(link)?.[1];
+    if (name === undefined) others.push(link);
+    else names.add(name);
   }
   if (others.length === 0) return { names: [...names] };
   const lacks = leftOut(others, items.length);

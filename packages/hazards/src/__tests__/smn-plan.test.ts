@@ -73,6 +73,12 @@ describe("an SMN index that lists more than was reviewed", () => {
     );
   });
 
+  it("reads the list as well when SMN names its other host, and asks the reviewed one all the same", () => {
+    const moved = withLinks((was) => was.replace("//ssl.smn.gob.ar/", "//www3.smn.gob.ar/"));
+    expect(moved.toString()).toContain("https://www3.smn.gob.ar/feeds/CAP/xml_generados/CAP_");
+    expect(smnIndex(moved, "ar", captured)).toEqual(smnIndex(index, "ar", captured));
+  });
+
   it("asks for the reviewed messages alone, and says at the end what it left out", () => {
     const feed = catalogFeed("ar-smn-alerts");
     const first = planSmn(feed, [answer("index", index)], { ...ctx, fetchedAt: CAPTURED });
