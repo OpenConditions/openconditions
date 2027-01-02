@@ -78,7 +78,7 @@ async function pause(ms: number, signal?: AbortSignal | null) {
 }
 /** Whether an endpoint's URL is on the coordinated mirror. */
 export const onPunHost = (url: string | undefined): boolean =>
-  url?.startsWith(`https://${PUN_HOST}/`) === true;
+  url !== undefined && URL.parse(url)?.host === PUN_HOST;
 
 /** {@link ProviderAccount.charge}, its refusal said in the mirror's name. */
 async function charge(account: ProviderAccount, bytes: number): Promise<void> {

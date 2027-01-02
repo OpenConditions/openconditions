@@ -3,7 +3,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { fetchEndpoint as baseFetchEndpoint, createFetchState } from "../fetch.js";
 import type { FetchOptions } from "../fetch-types.js";
 import { memoryAccounts, type ProviderAccounts } from "../provider-account.js";
-import { punHostFetch as baseHostFetch, PUN_BUDGET, PUN_ROOT, punElapsedMs } from "../pun.js";
+import {
+  punHostFetch as baseHostFetch,
+  onPunHost,
+  PUN_BUDGET,
+  PUN_ROOT,
+  punElapsedMs,
+} from "../pun.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 import { generationSlot, readIndex } from "./helpers/generation.js";
 
@@ -717,4 +723,18 @@ describe("the mirror's account", () => {
       await vi.advanceTimersByTimeAsync(90_000_001);
     });
   });
+});
+
+it("knows the mirror by its host, however an address writes it", () => {
+  for (const url of [
+    PUN_ROOT,
+    "https://Cruscotto-Italia.dati.gov.it/data/",
+    "https://cruscotto-italia.dati.gov.it:443/data/",
+    "https://cruscotto-italia.dati.gov.it?x=1",
+  ]) {
+    expect(onPunHost(url), url).toBe(true);
+  }
+  for (const url of ["https://cruscotto-italia.dati.gov.it.example/", "${@a.b}/x", undefined]) {
+    expect(onPunHost(url), url).toBe(false);
+  }
 });
