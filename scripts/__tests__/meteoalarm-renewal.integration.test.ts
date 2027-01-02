@@ -60,6 +60,9 @@ function warnings(at: (sec: number) => string, poll: number) {
   return JSON.stringify({ warnings: entries.map((alert) => ({ alert })) });
 }
 
+/** How long a warning is served after the answer that stated it. */
+const SERVED_SEC = 300;
+
 it("renews MeteoAlarm from dispatch through signed checks without borrowing time from the next poll", async ({
   onTestFinished,
 }) => {
@@ -128,7 +131,7 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
   };
 
   const expected = (i: number) => {
-    const expiry = dispatch(i) + 180;
+    const expiry = dispatch(i) + SERVED_SEC;
     const ids = i < CANCEL_AT ? [1, 2, 3] : [1];
     return ids.flatMap((id) => {
       const end = id === 3 ? 90 : expiry;
@@ -169,8 +172,9 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
       // The first scheduled check just missed a four-second poll.
       elapsed = due;
       const wait = await pull.round(peer);
-      expect(wait).toBeGreaterThanOrEqual(8000);
-      expect(wait).toBeLessThanOrEqual(10_000);
+      // A quarter of the interval and the jitter: the warnings stand for long enough after it.
+      expect(wait).toBeGreaterThanOrEqual(30_000);
+      expect(wait).toBeLessThanOrEqual(32_000);
       await visible(i - 1);
       due += wait / 1000;
     }
@@ -222,7 +226,7 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
       ).toHaveLength(2);
     }
     expect(await heldGrants(b.sql, A, { now: clock.now() })).toMatchObject([
-      { state: "current", deadline_at: new Date(at(dispatch(i) + 180)) },
+      { state: "current", deadline_at: new Date(at(dispatch(i) + SERVED_SEC)) },
     ]);
     await visible(i);
     if (i === 0) {
@@ -233,13 +237,13 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
     }
   }
   // With no further publication, no unchanged check extends a warning or ends it early.
-  while (due < dispatch(9) + 180) {
+  while (due < dispatch(9) + SERVED_SEC) {
     elapsed = due;
     due += (await pull.round(peer)) / 1000;
     await visible(9);
   }
-  elapsed = dispatch(9) + 179.999;
+  elapsed = dispatch(9) + SERVED_SEC - 0.001;
   await visible(9);
-  elapsed = dispatch(9) + 180;
+  elapsed = dispatch(9) + SERVED_SEC;
   await visible(9);
 }, 120_000);
