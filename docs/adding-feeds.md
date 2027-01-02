@@ -168,12 +168,13 @@ Use the helpers from `@openconditions/ingest-framework/importer`.
 
 The same goes for one entry of a list. Never drop it silently and never let one broken entry fail the whole answer. Say what its loss means, and ingest [keeps the record it is about](storage.md#revisions-and-lifecycle).
 
+- `recordEnded(sourceId, id)` is for an entry whose publisher says that it is over, removed or not for the public. That record ends at once, whatever else of the entry cannot be read. Look for that word before anything else can refuse the entry. A status in a form nobody reads is no such word. If the list can hold two versions of an entry, go by the newer one.
 - `recordUnread(sourceId, reason, id)` is for an entry that cannot be read but still gives the ID its record is stored under. That record stands as long as the entry is listed. Read the ID before anything else in the entry.
-- `recordSkipped(sourceId, reason)` is for an entry that does not say which record it is. Records that go missing at the same time are kept for a few days.
+- `recordSkipped(sourceId, reason)` is for an entry that does not say which record it is. Records that go missing at the same time are kept for a few days. Use it also if one part of the ID cannot be read, such as the party of an OCPI location. An entry named by another ID than its record is stored under ends that record. If an entry can have one of several IDs, `statedId` gives the first it states, or none if that one cannot be read.
 - `countSkipped(sourceId, reason)` is for a part or a value that is left out of a record you do return, or for a live state.
 - `readRecord(sourceId, read, out, id)` reads one entry and does the first or second of these if a field has another type than the format gives it.
 
-A test changes one field after another in each format's fixture to a form nobody reads and checks that no record ends. It runs over every format in the [ledger](#add-it-to-the-ledger).
+A test changes one field after another in each format's fixture to a form nobody reads, then the ID of an unreadable entry as well, and checks that no record ends. It runs over every format in the [ledger](#add-it-to-the-ledger).
 
 Check a stated count, a minimum size or an end mark where the format has one. A table without any relies on [the check on sudden drops](#updates-and-withdrawals).
 

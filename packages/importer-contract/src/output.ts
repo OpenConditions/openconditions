@@ -98,10 +98,14 @@ export const unreadEntriesSchema = z.strictObject({
   unnamed: count,
   /**
    * The source's own ids of unread records that may be one part of a situation among
-   * others. The ids of the effects stored of such a part begin with it.
+   * others. The ids of the effects stored of such a part begin with it. Of a record that
+   * gives no id it is that of its situation, any part of which it may be.
    */
   parts: z.array(z.string()),
-  /** The ids of records the answer itself says have ended: no unnamed entry is one of these. */
+  /**
+   * The ids of records the answer itself says have ended, which none of `ids` is and no
+   * unnamed entry. What is stored under one followed by `#` and a number has ended with it.
+   */
   settled: z.array(z.string()),
   /**
    * Until when a record stands that is kept for one of these entries, where the format
