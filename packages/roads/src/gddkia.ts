@@ -32,6 +32,8 @@ function bool(v: string | undefined): boolean {
   return v === "true" || v === "1" || v === "T";
 }
 
+const closes = (it: XmlObject) => bool(getXmlChildText(it, "droga_zamknieta"));
+
 function typeOf(it: { typ?: string; closed: boolean; bridge: boolean }): CoarseType {
   if (it.closed) return coarseType("road_closure");
   if (it.bridge) return coarseType("hazard");
@@ -100,7 +102,9 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
   let skippedNoGeometry = 0;
   let malformed = 0;
   let unknownTypes = 0;
-  const seen = new Map<string, string>();
+  // One row for each id. Of two that cannot be told apart, the one that closes the
+  // road, whichever the list has first.
+  const rows = new Map<string, { it: XmlObject; lat: number; lng: number }>();
   for (const it of getXmlChildren(root, "utr")) {
     const rawLat = getXmlChildText(it, "geo_lat")?.trim();
     const rawLng = getXmlChildText(it, "geo_long")?.trim();
@@ -116,22 +120,21 @@ export function parseGddkia(input: string | Buffer, src: SourceDescriptor): Road
     }
 
     const localId = localIdOf(it);
-    const content = jcs(it);
-    const before = seen.get(localId);
-    if (before !== undefined) {
-      // The same row twice is one; another under one id cannot be told from it.
-      if (before !== content) malformed++;
-      continue;
-    }
-    seen.set(localId, content);
+    const before = rows.get(localId)?.it;
+    // The same row twice is one.
+    if (before !== undefined && jcs(before) !== jcs(it)) malformed++;
+    if (before === undefined || (closes(it) && !closes(before)))
+      rows.set(localId, { it, lat, lng });
+  }
 
+  for (const [localId, { it, lat, lng }] of rows) {
     const typ = getXmlChildText(it, "typ");
     if (typ?.trim() && !TYPES.has(typ.trim())) unknownTypes++;
     const road = getXmlChildText(it, "nr_drogi");
     const section = getXmlChildText(it, "nazwa_odcinka");
     const text = getXmlChildText(it, "objazd");
     const bridge = bool(getXmlChildText(it, "awaria_mostu"));
-    const closed = bool(getXmlChildText(it, "droga_zamknieta"));
+    const closed = closes(it);
     const { type, category, isPlanned } = typeOf({ typ, closed, bridge });
     const classification = gddkiaClassification(typ, bridge);
     const restrictions = restrictionsOf(it);

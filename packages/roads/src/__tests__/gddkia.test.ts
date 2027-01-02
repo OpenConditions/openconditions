@@ -187,4 +187,21 @@ describe("what GDDKiA's fields do to the road", () => {
     expect(drafts(record({}), record({ typ: "W" }))).toHaveLength(1);
     expect(drainSkipped(SRC.id)).toEqual({ malformed: 1 });
   });
+
+  it("keeps the report that closes the road of two it cannot tell apart, in either order", () => {
+    const lane = record({ objazd: "zajęty pas lewy" });
+    const closure = record({ objazd: "jezdnia zamknięta", droga_zamknieta: "true" });
+    const elsewhere = record({ km: "11,0" });
+    drainSkipped(SRC.id);
+    for (const rows of [
+      [lane, closure],
+      [closure, lane],
+    ]) {
+      const closed = drafts(...rows, elsewhere).map(({ effects }) =>
+        (effects as { kind: string }[]).some(({ kind }) => kind === "closure"),
+      );
+      expect(closed).toEqual([true, false]);
+      expect(drainSkipped(SRC.id)).toEqual({ malformed: 1 });
+    }
+  });
 });
