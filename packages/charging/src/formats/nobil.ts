@@ -7,6 +7,7 @@ import {
   readAnswer,
   recordSkipped,
   recordUnread,
+  statedId,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import type { ChargingReaderFeed } from "../feed-schema.js";
@@ -480,7 +481,7 @@ export function parseNobil(
     );
     for (const station of stations) {
       const csmd = isRecord(station) && isRecord(station["csmd"]) ? station["csmd"] : undefined;
-      const id = text(csmd?.["International_id"]) ?? text(csmd?.["id"]);
+      const id = statedId(csmd?.["International_id"], csmd?.["id"]);
       const site = id === undefined ? undefined : siteId(feed, id);
       if (csmd === undefined || id === undefined || seen.has(id)) {
         recordUnread(feed.id, "malformed", site);

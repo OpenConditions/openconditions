@@ -1,6 +1,6 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, deriveSeverity, toIsoTimestamp } from "@openconditions/core";
-import { readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readAnswer, recordSkipped, statedId } from "@openconditions/ingest-framework/importer";
 import {
   localDateInZone,
   localTimeInZone,
@@ -462,9 +462,12 @@ export function parseAutobahn(
   let localCounter = 0;
 
   for (const item of items) {
-    // A blank id names nothing, so the next one is read.
-    const named = (id: unknown) => (typeof id === "string" && id.trim() !== "" ? id : undefined);
-    const ownId = named(item?.identifier) ?? named(item?.id);
+    const ids = [item?.identifier, item?.id];
+    const ownId = statedId(...ids);
+    if (ownId === undefined && ids.some((id) => id != null && typeof id !== "string")) {
+      skipEvent(src.id, "malformed");
+      continue;
+    }
     try {
       const geometry = parseGeometry(item);
       if (geometry === undefined) {

@@ -227,7 +227,6 @@ const standsBy = ({ output: { publication } }: DecodeResult, id: string) =>
  * What is stored of such an entry ends.
  */
 const MISNAMING: Readonly<Record<string, string>> = {
-  "charging/nobil": "the register's own number is taken where the international id is no text",
   "parking/csv": "any text is an id in a table",
 };
 

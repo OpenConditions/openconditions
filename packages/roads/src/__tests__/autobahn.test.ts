@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { drainUnread } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
 import { parseEvents } from "./helpers/readers.js";
@@ -31,6 +32,18 @@ describe("parseAutobahn — values of the wrong shape", () => {
     doc.warning[0]!["identifier"] = "";
     const ids = parseAutobahn(JSON.stringify(doc), AUTOBAHN_SOURCE, "warning").map((e) => e.id);
     expect(ids.every((id) => !id.endsWith(":"))).toBe(true);
+  });
+
+  it("makes no record of its own of an item whose identifier nobody can read", () => {
+    const doc = warnings();
+    const count = parseAutobahn(JSON.stringify(doc), AUTOBAHN_SOURCE, "warning").length;
+    drainUnread(AUTOBAHN_SOURCE.id);
+    doc.warning[0]!["identifier"] = { value: doc.warning[0]!["identifier"] };
+    expect(parseAutobahn(JSON.stringify(doc), AUTOBAHN_SOURCE, "warning")).toHaveLength(count - 1);
+    expect(drainUnread(AUTOBAHN_SOURCE.id)).toMatchObject({
+      ids: [expect.stringContaining("EVA--vi-nogeo")],
+      unnamed: 1,
+    });
   });
 });
 
