@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -110,6 +110,26 @@ it("is held on a database somebody restored from a backup, which knows nothing o
   expect(live.provider.asked).toHaveLength(asked);
   // The feed was denied, and nobody has to be told of it.
   expect(await scrape.said()).toEqual(WORKING);
+}, 120_000);
+
+it("stays held though the first start on the database that went back fails", async () => {
+  live = lost;
+  const first = lost.launch("primary");
+  await first.ready();
+  const mark = join(lost.directory, "primary", "database-mark-primary.json");
+  await expect.poll(() => existsSync(mark), within(15_000)).toBe(true);
+  first.child.kill("SIGTERM");
+  await first.exited;
+  // As if the database had gone back by one start: the next one catches up with the mark.
+  const seen = JSON.parse(await readFile(mark, "utf8"));
+  await writeFile(mark, JSON.stringify({ ...seen, incarnation: seen.incarnation + 1 }));
+
+  const failing = lost.launch("primary", { OPENCONDITIONS_SECRETS_KEY: "ab".repeat(32) });
+  expect(await failing.exited).not.toBe(0);
+  await lost.lapse("primary");
+  const next = lost.launch("primary");
+  await next.ready();
+  expect(await (await next.get("/status")).json()).toMatchObject({ recovery: "held" });
 }, 120_000);
 
 it("comes back held, learns of a denial the export is older than, and reads its feeds anew", async () => {

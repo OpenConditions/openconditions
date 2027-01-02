@@ -172,6 +172,10 @@ async function boot() {
         : {}),
     });
   const unnoted = await unnotedRestore(leaseSql, instanceId, process.env);
+  // Before there is a lease: whatever ends this start later, the next one finds the instance held.
+  if (unnoted !== undefined && (await verifyInstanceId(sql, instanceId)) === "match") {
+    await holdUnnoted(sql, unnoted);
+  }
   // Only a new installation needs its tables before there can be a lease.
   if (!established && primary && timeoutMs === 0) await runMigrations(DATABASE_URL);
   const takeover = await take();
@@ -190,7 +194,6 @@ async function boot() {
       await checkIngestSecrets(sql, secretsKey, "seal");
       await sealInstanceId(sql, instanceId);
     }
-    if (unnoted !== undefined) await holdUnnoted(sql, unnoted);
     if (primary) await settleInstance(instance);
   }
   // A standby answers from storage under what the running process committed. It
