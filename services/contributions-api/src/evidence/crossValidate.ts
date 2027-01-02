@@ -2,7 +2,8 @@
  * Official cross-validation: the default routing gate driven by
  * authoritative feeds. When a CROWD report agrees with a situation an
  * official feed publishes (`situationsAgree`: the same kind and type, in
- * effect when the report was made, within the kind's match distance), that
+ * effect when the report was made, within the kind's match distance) and that
+ * stands now, that
  * feed is an EXTERNAL validator — the crowd report is routed via
  * {@link applyExternalResolution} (source "official"), which makes it
  * routing-eligible and trains the reporter's Beta posterior. Peer
@@ -58,7 +59,7 @@ export async function crossValidateAgainstFeeds(
   });
   if (rules?.matchMetres === undefined) return null;
 
-  const feeds = await nearbySituations(sql, target, rules.matchMetres, { origins: ["feed"] });
+  const feeds = await nearbySituations(sql, target, rules.matchMetres, { origins: ["feed"], now });
   const match = feeds.find((feed) => situationsAgree(registry, agreeing(target), agreeing(feed)));
   if (match === undefined) return null;
 

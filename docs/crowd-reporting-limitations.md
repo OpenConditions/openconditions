@@ -19,6 +19,8 @@ A driver can report a crash before it appears in an official feed. The map may s
 
 The registry sets lifetimes, agreement thresholds and matching distances by situation kind and type or observed property. Votes that a condition has gone can shorten its lifetime. Enough distinct negative votes can end a report if they outnumber confirmations. Matching crowd situations can merge. A crowd report never overrides a feed record.
 
+Only a feed situation that `/situations` lists and that has begun can confirm a report.
+
 For readings, a feature's combined result prefers a fresh feed. A crowd reading can fill a gap when the feed is silent or stale. Place readings stay separate. If two people submit different values for the same subject and series at the same instant, the second submission fails. The first reading stands until superseded, resolved or expired. Crowd readings stay on the receiving instance.
 
 ## What a signature proves

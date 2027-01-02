@@ -56,6 +56,7 @@ export async function autoCorroborateOnLanding(
 
   const nearby = await nearbySituations(sql, target, rules.matchMetres, {
     origins: ["crowd"],
+    now,
     includeSuperseded: true,
   });
   const resolved = await resolveSurvivors(

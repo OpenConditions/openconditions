@@ -6,6 +6,7 @@ export * from "./evidence.js";
 export * from "./feature-expand.js";
 export * from "./features.js";
 export * from "./freshness.js";
+export { liveClauses } from "./live-rows.js";
 export * from "./observation-codec.js";
 export * from "./observations.js";
 export * from "./offers.js";

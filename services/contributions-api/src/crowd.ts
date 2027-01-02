@@ -1,4 +1,4 @@
-import { noneWithheld } from "@openconditions/core";
+import { liveClauses, noneWithheld } from "@openconditions/core";
 import type { AgreeingSituation, Validity } from "@openconditions/model";
 import {
   CROWD_SOURCE_ID,
@@ -83,17 +83,29 @@ export async function loadSituations(db: Db, ids: readonly string[]): Promise<St
 }
 
 /**
+ * The WHERE clauses of an official situation, aliased `t`, by which a crowd
+ * report may be confirmed at `at`: one the lists give, which has begun, of a
+ * source whose products may be passed on. A report it confirmed would publish
+ * what it holds.
+ */
+export const confirmingClauses = (t: string, at: string): string[] => [
+  ...liveClauses("situation", t, at),
+  `(${t}.valid_from IS NULL OR ${t}.valid_from <= ${at}::timestamptz)`,
+  noneWithheld(`${t}.source_id`, "share_derived"),
+];
+
+/**
  * The live situations of a kind and type within `metres` of a geometry, the
  * candidates agreement then decides on (`situationsAgree`). Superseded
  * reports (merged into a survivor) are included when asked, so a new report
- * near one finds its survivor. A feed whose products may not be passed on has
- * none: a report it confirmed would publish what it holds.
+ * near one finds its survivor. Of a feed there are only those that may confirm
+ * a report at `now` ({@link confirmingClauses}).
  */
 export async function nearbySituations(
   db: Db,
   target: StoredSituation,
   metres: number,
-  opts: { origins: readonly string[]; includeSuperseded?: boolean },
+  opts: { origins: readonly string[]; now: string; includeSuperseded?: boolean },
 ): Promise<StoredSituation[]> {
   const geometry = (target.record["location"] as { geometry: unknown } | undefined)?.geometry;
   if (geometry === null || geometry === undefined) return [];
@@ -107,6 +119,7 @@ export async function nearbySituations(
         AND s.origin = ANY($4::text[])
         AND ${noneWithheld("s.source_id", "share_derived")}
         AND ${live}
+        AND (s.origin <> 'feed' OR (${confirmingClauses("s", "$7").join(" AND ")}))
         AND ST_DWithin(s.geom::geography, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326)::geography, $6)`,
     [
       target.kind,
@@ -115,6 +128,7 @@ export async function nearbySituations(
       opts.origins as string[],
       JSON.stringify(geometry),
       metres,
+      opts.now,
     ],
   );
   return rows.map(toSituation);

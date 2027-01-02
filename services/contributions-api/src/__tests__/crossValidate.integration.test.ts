@@ -200,7 +200,15 @@ describe("crossValidateAgainstFeeds — official cross-validation routing", () =
     expect(await crossValidateAgainstFeeds(sql, registry, id, T_RESOLVE)).toBeNull();
     await expectUnrouted(id);
 
-    const local = await seedFeed("xv-local-both", 15);
+    // What this instance still stores of a source it reads from a peer is no local feed's.
+    await seedFeed("xv-stored-both", 5);
+    expect(await crossValidateAgainstFeeds(sql, registry, id, T_RESOLVE)).toBeNull();
+
+    const sourceId = "de-nw-verkehr-events";
+    const local = await seedFeed("xv-local-both", 15, {
+      id: `oc:situation:${sourceId}:xv-local-both`,
+      provenance: { ...(feedSituationDraft("xv-local-both")["provenance"] as Rec), sourceId },
+    });
 
     expect(await crossValidateAgainstFeeds(sql, registry, id, T_RESOLVE)).toBe(local);
     expect(await evidenceOf(sql, id)).toMatchObject({

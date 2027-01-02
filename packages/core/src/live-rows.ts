@@ -1,4 +1,4 @@
-// What the readers of current rows share, kept out of the package barrel:
+// What the readers of current rows share. Only `liveClauses` leaves the package:
 // the latest-reading clauses and record columns of `listLatestObservations`
 // and `latestOfFeatures`, and what makes a situation, feature or offer live to
 // the lists, the coverage that counts them and the routing read.
