@@ -321,6 +321,29 @@ describe("GeoNet's plan", () => {
     expect(later.situations).toMatchObject([{ details: { magnitude: { scale: "MLv" } } }]);
   });
 
+  it("takes a quake revised while the poll still asks, and none of another day", () => {
+    const item = "2026p837394";
+    const detail = JSON.stringify({ type: "FeatureCollection", features: [newest()] });
+    // The poll began nine minutes before the revision, and came to this quake ten minutes in.
+    const began = "2026-11-06T19:57:22.536Z";
+    const poll = (askedAt: string) =>
+      parseGeonet(
+        feed(),
+        {},
+        {
+          ...ctx,
+          fetchedAt: began,
+          answers: [
+            answer("detail", 200, detail, item),
+            answer("history", 200, body("history.geojson").toString(), item),
+            answer("solution", 200, body("event.xml").toString(), item),
+          ].map((a) => ({ ...a, fetchedAt: askedAt })),
+        },
+      );
+    expect(poll("2026-11-06T20:07:22.536Z").situations).toHaveLength(1);
+    expect(() => poll(began)).toThrow(/Future GeoNet (revision|XML clock) of 2026p837394/);
+  });
+
   it("names the event and what is wrong with it", () => {
     const xml = body("event.xml").toString();
     const nowhere = xml.replace(/<latitude>[\s\S]*?<\/latitude>/g, "");

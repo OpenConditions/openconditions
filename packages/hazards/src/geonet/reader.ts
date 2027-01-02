@@ -246,7 +246,7 @@ export function planGeonet(
       const id = itemOf(answer);
       const detail = progress.group[id];
       if (detail === undefined) throw new Error("GeoNet history of no detail");
-      const current = currentOf(detail, answer, previous[id]?.feature, ctx.fetchedAt, "pending");
+      const current = currentOf(detail, answer, previous[id]?.feature, answer.fetchedAt, "pending");
       return properties(current)["quality"] === "deleted" ? [] : [id];
     });
     if (standing.length > 0) return each("solution", standing);
@@ -275,14 +275,15 @@ export function parseGeonet(
   const revisions = followed(ctx);
   const candidates = new Map<string, GeonetSolution[]>();
   const solutions = new Map<string, GeonetSolution>();
-  const add = (solution: GeonetSolution) =>
-    solutions.set(solution.id, geonetAddSolution(candidates, solution, at));
-  for (const { solution } of Object.values(revisions)) if (solution) add(solution);
+  // An answer's own instant: a poll asks for minutes, and what is revised meanwhile is no error.
+  const add = (solution: GeonetSolution, answeredAt: string) =>
+    solutions.set(solution.id, geonetAddSolution(candidates, solution, answeredAt));
+  for (const { solution } of Object.values(revisions)) if (solution) add(solution, at);
   const listed = new Set<string>();
   for (const answer of answers) {
     if (answer.operation !== "window" || answer.status !== 200) continue;
     for (const solution of geonetSolutions(bodyOf(answer))) {
-      if (solution.type !== undefined) add(solution);
+      if (solution.type !== undefined) add(solution, answer.fetchedAt);
       listed.add(solution.id);
     }
   }
@@ -305,11 +306,11 @@ export function parseGeonet(
     if (history === undefined) throw new Error("GeoNet history incomplete");
     const found = exact.get(id);
     const preferred = found && solutionOf(found);
-    const current = currentOf(detail, history, previous[id]?.feature, at, preferred);
+    const current = currentOf(detail, history, previous[id]?.feature, history.fetchedAt, preferred);
     // Exact-id enrichment also catches revisions whose origin crossed the window boundary.
     if (properties(current)["quality"] !== "deleted") {
       if (found === undefined) throw new Error("GeoNet exact-event incomplete");
-      if (preferred) add(preferred);
+      if (preferred) add(preferred, found.fetchedAt);
     }
     const solution = solutions.get(id);
     revisions[id] = { feature: current, ...(solution ? { solution } : {}) };

@@ -1,16 +1,14 @@
 import type { Done, ResultClass, SkipCounts } from "@openconditions/importer-contract";
+import { CLOCK_LEAD_MS } from "@openconditions/ingest-framework/importer";
 
 type Rec = Record<string, unknown>;
-
-/** How far a publisher's clock may run ahead of this host's. */
-const AHEAD_MS = 5 * 60_000;
 
 /**
  * The latest instant a publisher may state now. By this host's own clock: what
  * is fetched over minutes may be newer than the start of its poll.
  */
 export const latestInstant = (fetchedAt: string, now: number = Date.now()): number =>
-  Math.max(Date.parse(fetchedAt) || 0, now) + AHEAD_MS;
+  Math.max(Date.parse(fetchedAt) || 0, now) + CLOCK_LEAD_MS;
 
 /** Throws for a publisher's clock that cannot be read or lies ahead. */
 export function assertClock(what: string, written: string, latest: number): void {

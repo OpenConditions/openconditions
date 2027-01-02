@@ -6,8 +6,10 @@ import {
 } from "@openconditions/datex2";
 import {
   accountFor,
+  CLOCK_LEAD_MS,
   emptyParseOutput,
   type FeedPayloads,
+  latestStated,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -173,10 +175,10 @@ export function parseTaipei(
   const sites = document(payloads, "sites"),
     status = document(payloads, "status");
   const age = Date.parse(ctx.fetchedAt) - Date.parse(status.at);
-  if (!Number.isFinite(age) || age < 0 || age >= feed.freshnessWindowSec * 1000)
+  if (!Number.isFinite(age) || age < -CLOCK_LEAD_MS || age >= feed.freshnessWindowSec * 1000)
     throw new Error("taipei: stale or future status publication");
   if (
-    Date.parse(sites.at) > Date.parse(ctx.fetchedAt) ||
+    Date.parse(sites.at) > latestStated(ctx.fetchedAt) ||
     Date.parse(ctx.fetchedAt) - Date.parse(sites.at) > 172800000
   )
     throw new Error("taipei: stale or future inventory publication");

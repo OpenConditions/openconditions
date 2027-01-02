@@ -2,6 +2,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  latestStated,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -25,7 +26,7 @@ export function dwdTime(s: string, fetchedAt: string): string {
   if (
     !Number.isFinite(at) ||
     new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 12) !== s ||
-    at > Date.parse(fetchedAt)
+    at > latestStated(fetchedAt)
   )
     throw new Error(`DWD invalid or future measurement time: ${s}`);
   return iso;

@@ -1,5 +1,15 @@
 import { instantMs } from "@openconditions/importer-contract";
 
+/** How far a publisher's clock may run ahead of this host's. */
+export const CLOCK_LEAD_MS = 5 * 60_000;
+
+/**
+ * The latest instant a publisher may state in an answer of `fetchedAt`, in epoch
+ * ms. That is often the start of a poll, and what is downloaded minutes into
+ * it may be newer.
+ */
+export const latestStated = (fetchedAt: string): number => Date.parse(fetchedAt) + CLOCK_LEAD_MS;
+
 /** An instant in UTC, without milliseconds when it has none, as the drafts carry it. */
 export function utcInstant(at: Date): string {
   return at.toISOString().replace(/\.000Z$/, "Z");

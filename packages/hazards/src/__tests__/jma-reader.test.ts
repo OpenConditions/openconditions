@@ -200,7 +200,7 @@ describe("JMA's state", () => {
   });
 
   test("takes no report of the future", () => {
-    const body = quake.replace(/<DateTime>[^<]+</, "<DateTime>2026-11-09T11:21:01Z<");
+    const body = quake.replace(/<DateTime>[^<]+</, "<DateTime>2026-11-09T11:25:01Z<");
     const answers = [
       {
         operation: "report",

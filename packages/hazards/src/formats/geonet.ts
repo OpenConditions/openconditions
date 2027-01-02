@@ -1,4 +1,4 @@
-import { jsonOf, type RecordDraft } from "@openconditions/ingest-framework/importer";
+import { CLOCK_LEAD_MS, jsonOf, type RecordDraft } from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
@@ -44,6 +44,9 @@ const clock = (v: unknown): string | undefined => {
 const ticks = (t: string): bigint =>
   BigInt(Date.parse(t.slice(0, 19) + "Z")) * 1_000_000n +
   BigInt((t.split(".")[1]?.slice(0, -1) ?? "").padEnd(9, "0"));
+/** Whether a clock lies further ahead of `at` than a publisher's may. */
+const isAhead = (t: string, at: string): boolean =>
+  ticks(t) > ticks(at) + BigInt(CLOCK_LEAD_MS) * 1_000_000n;
 const creation = (v: unknown): { created?: string; modified?: string } => {
   if (v === undefined) return {};
   if (!isRecord(v)) throw new Error("Invalid GeoNet creationInfo");
@@ -358,12 +361,12 @@ export function geonetRevision(
   { prior, exact }: { prior?: Rec; exact?: GeonetSolution | "pending" } = {},
 ): Rec {
   const revisions = prior ? [...history, prior] : history;
+  const id = obj(detail["properties"])["publicID"];
   for (const f of [detail, ...revisions]) {
     validateFeature(f);
     const t = clock(obj(f["properties"])["modificationTime"]);
-    if (t && ticks(t) > ticks(fetchedAt)) throw new Error("Future GeoNet revision");
+    if (t && isAhead(t, fetchedAt)) throw new Error(`Future GeoNet revision of ${id} (${t})`);
   }
-  const id = obj(detail["properties"])["publicID"];
   const applicable = revisions.filter((f) => obj(f["properties"])["publicID"] === id);
   const dated = [detail, ...applicable].filter(
     (f) => obj(f["properties"])["modificationTime"] !== undefined,
@@ -488,7 +491,7 @@ export function geonetAddSolution(
 ): GeonetSolution {
   for (const c of Object.values(solution.clocks))
     for (const t of [c.created, c.modified])
-      if (t && ticks(t) > ticks(at)) throw new Error("Future GeoNet XML clock");
+      if (t && isAhead(t, at)) throw new Error(`Future GeoNet XML clock of ${solution.id} (${t})`);
   const prior = candidates.get(solution.id) ?? [];
   // Check every pair, including older conflicting ties, independently of arrival order.
   for (const other of prior) geonetSelect(other, solution);
@@ -510,9 +513,6 @@ export function geonetDraft(
   const quality = String(p["quality"]);
   if (solution && solution.id !== id) throw new Error("GeoNet enrichment identity mismatch");
   if (solution) {
-    for (const c of Object.values(solution.clocks))
-      for (const t of [c.created, c.modified])
-        if (t && ticks(t) > ticks(fetchedAt)) throw new Error("Future GeoNet XML clock");
     const update = clock(p["modificationTime"]),
       event = solutionUpdate(solution);
     // API clocks truncate XML submilliseconds; origin/coordinates are rounded on the API.

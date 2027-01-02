@@ -3,6 +3,7 @@ import {
   accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  latestStated,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
@@ -83,10 +84,11 @@ function readings(
     recordSkipped(feed.id, "unknown_value");
   };
   const now = Date.parse(ctx.fetchedAt);
+  const latest = latestStated(ctx.fetchedAt);
   for (const spec of SMHI_PARAMETERS) {
     const doc = docs.get(spec.key);
     if (doc === undefined) throw new Error("SMHI requires all eight parameters");
-    if ((doc["updated"] as number) > now) throw new Error("SMHI future source clock");
+    if ((doc["updated"] as number) > latest) throw new Error("SMHI future source clock");
     const period = doc["period"] as Obj;
     for (const [id, s] of stations(doc)) {
       if (s["measuringStations"] !== "CORE") continue;
@@ -107,7 +109,7 @@ function readings(
         if (
           !isRecord(v) ||
           !epoch(v["date"]) ||
-          v["date"] > now ||
+          v["date"] > latest ||
           v["date"] > (doc["updated"] as number) ||
           (channelFrom !== undefined && v["date"] < channelFrom) ||
           !epoch(s["from"]) ||

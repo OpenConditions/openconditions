@@ -56,6 +56,10 @@ describe("Taipei XML", () => {
     for (const at of ["2026-11-07T09:00:00Z", "2026-11-07T07:00:00Z"])
       expect(() => parseTaipei(feed(), payloads(), parseContext(at))).toThrow();
   });
+  it("takes a list written shortly after the poll began", () => {
+    const began = "2026-11-07T08:08:00Z";
+    expect(parseTaipei(feed(), payloads(), parseContext(began)).observations).not.toHaveLength(0);
+  });
   it("checks the EPSG:3826 control point and rejects metre and zero points", () => {
     const [lon, lat] = twd97ToWgs84(302864.7812, 2771988.958);
     expect(lon).toBeCloseTo(121.5239542491223, 6);

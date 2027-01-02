@@ -2,6 +2,7 @@ import {
   type AnsweredRequest,
   emptyParseOutput,
   type FeedPayloads,
+  latestStated,
   type ParseContext,
   type ParseOutput,
   type PlanContext,
@@ -138,7 +139,11 @@ export function parseJma(
       },
     ];
   });
-  if (reports.some((report) => Date.parse(report.controlAt) > at + 60_000))
+  if (
+    reports.some(
+      (report) => Date.parse(report.controlAt) > latestStated(report.acquiredAt ?? ctx.fetchedAt),
+    )
+  )
     throw new Error("JMA: future report revision clock");
   const lifecycle = reduceJma(ctx.state && readJmaCheckpoint(ctx.state.data), reports, {
     at,
