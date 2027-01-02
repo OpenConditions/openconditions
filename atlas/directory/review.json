@@ -58,7 +58,9 @@
       "publisher": "Department of Energy, Environment and Climate Action, Victoria"
     },
     "be-vlg-mow-charging": {},
-    "be-wal-spw-charging": {},
+    "be-wal-spw-charging": {
+      "note": "The publisher's server leaves out an intermediate certificate, so requests to it fail until that is corrected (seen on 2 January 2027)."
+    },
     "ca-circuitelectrique-charging": {
       "publisher": "Circuit électrique (Hydro-Québec)"
     },
@@ -233,8 +235,12 @@
       "publisher": "Main Roads Western Australia"
     },
     "au-nsw-livetraffic-events": {},
-    "au-sa-trafficsa-events": {},
-    "au-sa-trafficsa-closures-events": {},
+    "au-sa-trafficsa-events": {
+      "note": "The publisher's server refuses requests from some countries. It refused checks from Germany and from GitHub's servers, so make sure it answers yours before you approve it."
+    },
+    "au-sa-trafficsa-closures-events": {
+      "note": "The publisher's server refuses requests from some countries. It refused checks from Germany and from GitHub's servers, so make sure it answers yours before you approve it."
+    },
     "au-qld-traffic-events": {},
     "au-vic-vicroads-flow": {},
     "au-vic-transportvic-planned-events": {},
@@ -340,7 +346,9 @@
     "no-vegvesen-events": {},
     "no-vegvesen-flow": {},
     "nz-nzta-events": {},
-    "pl-gddkia-events": {},
+    "pl-gddkia-events": {
+      "note": "The publisher's server has answered no check from Germany or from GitHub's servers since November 2026. It may admit Polish addresses only, so make sure it answers yours before you approve it."
+    },
     "se-trafikverket-events": {},
     "se-trafikverket-situations-events": {},
     "se-trafikverket-flow": {},

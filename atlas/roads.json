@@ -4641,7 +4641,10 @@
           "tier": "authoritative",
           "endpoints": {
             "main": {
-              "url": "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+              "urls": [
+                "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+                "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/1/query?where=1%3D1&outFields=*&outSR=4326&f=geojson"
+              ],
               "cadenceSec": 300
             }
           },
@@ -4670,7 +4673,13 @@
               "Services": "roadworks",
               "Road Work": "roadworks",
               "Scheduled Road Work": "roadworks",
-              "Road Hazard": "hazard"
+              "Road Works": "roadworks",
+              "Road Hazard": "hazard",
+              "Rock falls": "incident.obstruction.rockfall",
+              "Flooding": "road_hazard.hazard.flooding",
+              "Fire": "hazard",
+              "Traffic Congestion": "congestion",
+              "Public Event": "public_event"
             },
             "typeFallbackField": "eventType",
             "defaultType": "other",
@@ -4679,6 +4688,12 @@
                 "field": "impact",
                 "include": [
                   "Road Closed"
+                ]
+              },
+              {
+                "field": "eventComments",
+                "excludeMatching": [
+                  "\\bth(?:is|e) slip lane (?:closure )?(?:is|will be) closed\\b"
                 ]
               }
             ],
@@ -22627,6 +22642,201 @@
     {
       "operator": "autobahn",
       "product": "events",
+      "name": "Autobahn A369 — warning",
+      "format": "autobahn",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://verkehr.autobahn.de/o/autobahn/A369/services/warning",
+          "cadenceSec": 300
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "LicenseRef-GeoNutzV",
+      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
+      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
+      "terms": {
+        "url": "https://mobilithek.info/offers/573189053963235328",
+        "reviewedAt": "2026-10-29",
+        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
+      },
+      "privacyUrl": "https://www.autobahn.de/datenschutz",
+      "homepage": "https://verkehr.autobahn.de",
+      "id": "de-autobahn-a369-warning-events",
+      "domain": "roads",
+      "region": "de",
+      "file": "feeds/roads/de.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": true,
+        "retention": true,
+        "attributionRequired": true,
+        "changeNotice": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://mobilithek.info/offers/573189053963235328",
+        "reviewedAt": "2026-10-29"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "yes"
+      },
+      "restricted": false,
+      "coverage": {
+        "countries": [
+          "DE"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "DE",
+      "qualifier": "a369-warning",
+      "selectionState": "approved",
+      "parentSourceId": "de-autobahn-events",
+      "policyIds": [
+        "de-autobahn-events",
+        "de-autobahn-a369-warning-events"
+      ]
+    },
+    {
+      "operator": "autobahn",
+      "product": "events",
+      "name": "Autobahn A369 — closure",
+      "format": "autobahn",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://verkehr.autobahn.de/o/autobahn/A369/services/closure",
+          "cadenceSec": 300
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "LicenseRef-GeoNutzV",
+      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
+      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
+      "terms": {
+        "url": "https://mobilithek.info/offers/573189053963235328",
+        "reviewedAt": "2026-10-29",
+        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
+      },
+      "privacyUrl": "https://www.autobahn.de/datenschutz",
+      "homepage": "https://verkehr.autobahn.de",
+      "id": "de-autobahn-a369-closure-events",
+      "domain": "roads",
+      "region": "de",
+      "file": "feeds/roads/de.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": true,
+        "retention": true,
+        "attributionRequired": true,
+        "changeNotice": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://mobilithek.info/offers/573189053963235328",
+        "reviewedAt": "2026-10-29"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "yes"
+      },
+      "restricted": false,
+      "coverage": {
+        "countries": [
+          "DE"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "DE",
+      "qualifier": "a369-closure",
+      "selectionState": "approved",
+      "parentSourceId": "de-autobahn-events",
+      "policyIds": [
+        "de-autobahn-events",
+        "de-autobahn-a369-closure-events"
+      ]
+    },
+    {
+      "operator": "autobahn",
+      "product": "events",
+      "name": "Autobahn A369 — roadworks",
+      "format": "autobahn",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://verkehr.autobahn.de/o/autobahn/A369/services/roadworks",
+          "cadenceSec": 900
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "LicenseRef-GeoNutzV",
+      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
+      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
+      "terms": {
+        "url": "https://mobilithek.info/offers/573189053963235328",
+        "reviewedAt": "2026-10-29",
+        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
+      },
+      "privacyUrl": "https://www.autobahn.de/datenschutz",
+      "homepage": "https://verkehr.autobahn.de",
+      "id": "de-autobahn-a369-roadworks-events",
+      "domain": "roads",
+      "region": "de",
+      "file": "feeds/roads/de.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": true,
+        "retention": true,
+        "attributionRequired": true,
+        "changeNotice": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://mobilithek.info/offers/573189053963235328",
+        "reviewedAt": "2026-10-29"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "yes"
+      },
+      "restricted": false,
+      "coverage": {
+        "countries": [
+          "DE"
+        ]
+      },
+      "cadenceSec": 900,
+      "country": "DE",
+      "qualifier": "a369-roadworks",
+      "selectionState": "approved",
+      "parentSourceId": "de-autobahn-events",
+      "policyIds": [
+        "de-autobahn-events",
+        "de-autobahn-a369-roadworks-events"
+      ]
+    },
+    {
+      "operator": "autobahn",
+      "product": "events",
       "name": "Autobahn A391 — warning",
       "format": "autobahn",
       "tier": "authoritative",
@@ -27497,201 +27707,6 @@
       "policyIds": [
         "de-autobahn-events",
         "de-autobahn-a671-roadworks-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A672 — warning",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A672/services/warning",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a672-warning-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "retention": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a672-warning",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a672-warning-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A672 — closure",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A672/services/closure",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a672-closure-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "retention": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "DE",
-      "qualifier": "a672-closure",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a672-closure-events"
-      ]
-    },
-    {
-      "operator": "autobahn",
-      "product": "events",
-      "name": "Autobahn A672 — roadworks",
-      "format": "autobahn",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://verkehr.autobahn.de/o/autobahn/A672/services/roadworks",
-          "cadenceSec": 900
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "LicenseRef-GeoNutzV",
-      "licenseUrl": "https://www.gesetze-im-internet.de/geonutzv/",
-      "attribution": "Quelle: Die Autobahn GmbH des Bundes",
-      "terms": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29",
-        "note": "Mobilithek offer 573189053963235328 'Die Autobahn App' (publisher Die Autobahn GmbH des Bundes): rights LICENSE_FREE_USE_OPEN_DATA, standardLicense http://dcat-ap.de/def/licenses/geonutz/20130319. The offer describes the app's Verkehrsmeldungen, Sperrungen and Baustellen, which this API serves. Autobahn GmbH's DATEX II publications of the same data on Mobilithek attach GeoNutzV ('Der Bezug der Daten unterliegt den Bedingungen der GeoNutzV', MDM documentation of the motorway traffic centre publications). Formerly declared DL-DE-BY-2.0, for which no Autobahn GmbH statement exists."
-      },
-      "privacyUrl": "https://www.autobahn.de/datenschutz",
-      "homepage": "https://verkehr.autobahn.de",
-      "id": "de-autobahn-a672-roadworks-events",
-      "domain": "roads",
-      "region": "de",
-      "file": "feeds/roads/de.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": true,
-        "redistribution": true,
-        "derivedRedistribution": true,
-        "commercialUse": true,
-        "retention": true,
-        "attributionRequired": true,
-        "changeNotice": true,
-        "shareAlike": false
-      },
-      "evidence": {
-        "url": "https://mobilithek.info/offers/573189053963235328",
-        "reviewedAt": "2026-10-29"
-      },
-      "permissions": {
-        "display": "yes",
-        "redistribute": "yes",
-        "derive": "yes",
-        "retain": "yes",
-        "commercial": "yes"
-      },
-      "restricted": false,
-      "coverage": {
-        "countries": [
-          "DE"
-        ]
-      },
-      "cadenceSec": 900,
-      "country": "DE",
-      "qualifier": "a672-roadworks",
-      "selectionState": "approved",
-      "parentSourceId": "de-autobahn-events",
-      "policyIds": [
-        "de-autobahn-events",
-        "de-autobahn-a672-roadworks-events"
       ]
     },
     {
@@ -34305,7 +34320,10 @@
       "tier": "authoritative",
       "endpoints": {
         "main": {
-          "url": "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+          "urls": [
+            "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+            "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/1/query?where=1%3D1&outFields=*&outSR=4326&f=geojson"
+          ],
           "cadenceSec": 300
         }
       },
@@ -34334,7 +34352,13 @@
           "Services": "roadworks",
           "Road Work": "roadworks",
           "Scheduled Road Work": "roadworks",
-          "Road Hazard": "hazard"
+          "Road Works": "roadworks",
+          "Road Hazard": "hazard",
+          "Rock falls": "incident.obstruction.rockfall",
+          "Flooding": "road_hazard.hazard.flooding",
+          "Fire": "hazard",
+          "Traffic Congestion": "congestion",
+          "Public Event": "public_event"
         },
         "typeFallbackField": "eventType",
         "defaultType": "other",
@@ -34343,6 +34367,12 @@
             "field": "impact",
             "include": [
               "Road Closed"
+            ]
+          },
+          {
+            "field": "eventComments",
+            "excludeMatching": [
+              "\\bth(?:is|e) slip lane (?:closure )?(?:is|will be) closed\\b"
             ]
           }
         ],
@@ -36245,84 +36275,6 @@
     {
       "operator": "wzdx",
       "product": "events",
-      "name": "WZDx — Wisconsin DOT (wisconsin)",
-      "format": "wzdx",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://511wi.gov/api/wzdx",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "NOASSERTION",
-      "attribution": "Wisconsin DOT",
-      "attributionPolicy": {
-        "placement": "visible",
-        "surfaces": [
-          "map",
-          "content",
-          "image"
-        ],
-        "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
-        "evidenceUrls": [
-          "https://datahub.transportation.gov/resource/69qe-yiui.json",
-          "https://github.com/usdot-jpo-ode/wzdx"
-        ],
-        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
-      },
-      "terms": {
-        "note": "WZDx registry metadata (no dataset grant verified)"
-      },
-      "privacyUrl": "https://www.transportation.gov/privacy",
-      "homepage": "https://datahub.transportation.gov",
-      "id": "us-wzdx-51e508db5ef42c5e-events",
-      "domain": "roads",
-      "region": "us",
-      "file": "feeds/roads/us.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": null,
-        "redistribution": null,
-        "derivedRedistribution": null,
-        "commercialUse": null,
-        "retention": null,
-        "attributionRequired": null,
-        "changeNotice": null,
-        "shareAlike": false
-      },
-      "evidence": null,
-      "permissions": {
-        "display": "unknown",
-        "redistribute": "unknown",
-        "derive": "unknown",
-        "retain": "unknown",
-        "commercial": "unknown"
-      },
-      "restricted": true,
-      "coverage": {
-        "countries": [
-          "US"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "US",
-      "qualifier": "51e508db5ef42c5e",
-      "snapshot": {
-        "completeness": "complete",
-        "recordsPath": "features"
-      },
-      "selectionState": "discovered",
-      "parentSourceId": "us-wzdx-events",
-      "policyIds": [
-        "us-wzdx-events",
-        "us-wzdx-51e508db5ef42c5e-events"
-      ]
-    },
-    {
-      "operator": "wzdx",
-      "product": "events",
       "name": "WZDx — Maricopa County DOT (arizona)",
       "format": "wzdx",
       "tier": "authoritative",
@@ -36479,6 +36431,84 @@
     {
       "operator": "wzdx",
       "product": "events",
+      "name": "WZDx — Wisconsin DOT (wisconsin)",
+      "format": "wzdx",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://511wi.gov/api/wzdx",
+          "cadenceSec": 300
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "NOASSERTION",
+      "attribution": "Wisconsin DOT",
+      "attributionPolicy": {
+        "placement": "visible",
+        "surfaces": [
+          "map",
+          "content",
+          "image"
+        ],
+        "basis": "unresolved",
+        "reviewedAt": "2026-10-14",
+        "evidenceUrls": [
+          "https://datahub.transportation.gov/resource/69qe-yiui.json",
+          "https://github.com/usdot-jpo-ode/wzdx"
+        ],
+        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
+      },
+      "terms": {
+        "note": "WZDx registry metadata (no dataset grant verified)"
+      },
+      "privacyUrl": "https://www.transportation.gov/privacy",
+      "homepage": "https://datahub.transportation.gov",
+      "id": "us-wzdx-51e508db5ef42c5e-events",
+      "domain": "roads",
+      "region": "us",
+      "file": "feeds/roads/us.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": null,
+        "redistribution": null,
+        "derivedRedistribution": null,
+        "commercialUse": null,
+        "retention": null,
+        "attributionRequired": null,
+        "changeNotice": null,
+        "shareAlike": false
+      },
+      "evidence": null,
+      "permissions": {
+        "display": "unknown",
+        "redistribute": "unknown",
+        "derive": "unknown",
+        "retain": "unknown",
+        "commercial": "unknown"
+      },
+      "restricted": true,
+      "coverage": {
+        "countries": [
+          "US"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "US",
+      "qualifier": "51e508db5ef42c5e",
+      "snapshot": {
+        "completeness": "complete",
+        "recordsPath": "features"
+      },
+      "selectionState": "discovered",
+      "parentSourceId": "us-wzdx-events",
+      "policyIds": [
+        "us-wzdx-events",
+        "us-wzdx-51e508db5ef42c5e-events"
+      ]
+    },
+    {
+      "operator": "wzdx",
+      "product": "events",
       "name": "WZDx — Hawaii DOT (hawaii)",
       "format": "wzdx",
       "tier": "authoritative",
@@ -36552,84 +36582,6 @@
       "policyIds": [
         "us-wzdx-events",
         "us-wzdx-f6ef7e235f145144-events"
-      ]
-    },
-    {
-      "operator": "wzdx",
-      "product": "events",
-      "name": "WZDx — New York DOT (new york)",
-      "format": "wzdx",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://511ny.org/api/wzdx",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "NOASSERTION",
-      "attribution": "New York DOT",
-      "attributionPolicy": {
-        "placement": "visible",
-        "surfaces": [
-          "map",
-          "content",
-          "image"
-        ],
-        "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
-        "evidenceUrls": [
-          "https://datahub.transportation.gov/resource/69qe-yiui.json",
-          "https://github.com/usdot-jpo-ode/wzdx"
-        ],
-        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
-      },
-      "terms": {
-        "note": "WZDx registry metadata (no dataset grant verified)"
-      },
-      "privacyUrl": "https://www.transportation.gov/privacy",
-      "homepage": "https://datahub.transportation.gov",
-      "id": "us-wzdx-159a484f7bdf80b1-events",
-      "domain": "roads",
-      "region": "us",
-      "file": "feeds/roads/us.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": null,
-        "redistribution": null,
-        "derivedRedistribution": null,
-        "commercialUse": null,
-        "retention": null,
-        "attributionRequired": null,
-        "changeNotice": null,
-        "shareAlike": false
-      },
-      "evidence": null,
-      "permissions": {
-        "display": "unknown",
-        "redistribute": "unknown",
-        "derive": "unknown",
-        "retain": "unknown",
-        "commercial": "unknown"
-      },
-      "restricted": true,
-      "coverage": {
-        "countries": [
-          "US"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "US",
-      "qualifier": "159a484f7bdf80b1",
-      "snapshot": {
-        "completeness": "complete",
-        "recordsPath": "features"
-      },
-      "selectionState": "discovered",
-      "parentSourceId": "us-wzdx-events",
-      "policyIds": [
-        "us-wzdx-events",
-        "us-wzdx-159a484f7bdf80b1-events"
       ]
     },
     {
@@ -36791,84 +36743,6 @@
     {
       "operator": "wzdx",
       "product": "events",
-      "name": "WZDx — New Jersey Institute of Technology (new jersey)",
-      "format": "wzdx",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://smartworkzones.njit.edu/nj/wzdx",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "NOASSERTION",
-      "attribution": "New Jersey Institute of Technology",
-      "attributionPolicy": {
-        "placement": "visible",
-        "surfaces": [
-          "map",
-          "content",
-          "image"
-        ],
-        "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
-        "evidenceUrls": [
-          "https://datahub.transportation.gov/resource/69qe-yiui.json",
-          "https://github.com/usdot-jpo-ode/wzdx"
-        ],
-        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
-      },
-      "terms": {
-        "note": "WZDx registry metadata (no dataset grant verified)"
-      },
-      "privacyUrl": "https://www.transportation.gov/privacy",
-      "homepage": "https://datahub.transportation.gov",
-      "id": "us-wzdx-e59bcc8615abf686-events",
-      "domain": "roads",
-      "region": "us",
-      "file": "feeds/roads/us.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": null,
-        "redistribution": null,
-        "derivedRedistribution": null,
-        "commercialUse": null,
-        "retention": null,
-        "attributionRequired": null,
-        "changeNotice": null,
-        "shareAlike": false
-      },
-      "evidence": null,
-      "permissions": {
-        "display": "unknown",
-        "redistribute": "unknown",
-        "derive": "unknown",
-        "retain": "unknown",
-        "commercial": "unknown"
-      },
-      "restricted": true,
-      "coverage": {
-        "countries": [
-          "US"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "US",
-      "qualifier": "e59bcc8615abf686",
-      "snapshot": {
-        "completeness": "complete",
-        "recordsPath": "features"
-      },
-      "selectionState": "discovered",
-      "parentSourceId": "us-wzdx-events",
-      "policyIds": [
-        "us-wzdx-events",
-        "us-wzdx-e59bcc8615abf686-events"
-      ]
-    },
-    {
-      "operator": "wzdx",
-      "product": "events",
       "name": "WZDx — Kentucky Transportation Cabinet (kentucky)",
       "format": "wzdx",
       "tier": "authoritative",
@@ -36942,6 +36816,84 @@
       "policyIds": [
         "us-wzdx-events",
         "us-wzdx-d16873081377dbe4-events"
+      ]
+    },
+    {
+      "operator": "wzdx",
+      "product": "events",
+      "name": "WZDx — New Jersey Institute of Technology (new jersey)",
+      "format": "wzdx",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://smartworkzones.njit.edu/nj/wzdx",
+          "cadenceSec": 300
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "NOASSERTION",
+      "attribution": "New Jersey Institute of Technology",
+      "attributionPolicy": {
+        "placement": "visible",
+        "surfaces": [
+          "map",
+          "content",
+          "image"
+        ],
+        "basis": "unresolved",
+        "reviewedAt": "2026-10-14",
+        "evidenceUrls": [
+          "https://datahub.transportation.gov/resource/69qe-yiui.json",
+          "https://github.com/usdot-jpo-ode/wzdx"
+        ],
+        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
+      },
+      "terms": {
+        "note": "WZDx registry metadata (no dataset grant verified)"
+      },
+      "privacyUrl": "https://www.transportation.gov/privacy",
+      "homepage": "https://datahub.transportation.gov",
+      "id": "us-wzdx-e59bcc8615abf686-events",
+      "domain": "roads",
+      "region": "us",
+      "file": "feeds/roads/us.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": null,
+        "redistribution": null,
+        "derivedRedistribution": null,
+        "commercialUse": null,
+        "retention": null,
+        "attributionRequired": null,
+        "changeNotice": null,
+        "shareAlike": false
+      },
+      "evidence": null,
+      "permissions": {
+        "display": "unknown",
+        "redistribute": "unknown",
+        "derive": "unknown",
+        "retain": "unknown",
+        "commercial": "unknown"
+      },
+      "restricted": true,
+      "coverage": {
+        "countries": [
+          "US"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "US",
+      "qualifier": "e59bcc8615abf686",
+      "snapshot": {
+        "completeness": "complete",
+        "recordsPath": "features"
+      },
+      "selectionState": "discovered",
+      "parentSourceId": "us-wzdx-events",
+      "policyIds": [
+        "us-wzdx-events",
+        "us-wzdx-e59bcc8615abf686-events"
       ]
     },
     {
@@ -37109,6 +37061,84 @@
     {
       "operator": "wzdx",
       "product": "events",
+      "name": "WZDx — Delaware DOT (delaware)",
+      "format": "wzdx",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://wzdx.e-dot.com/del_dot_feed_wzdx_v4.1.geojson",
+          "cadenceSec": 300
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "NOASSERTION",
+      "attribution": "Delaware DOT",
+      "attributionPolicy": {
+        "placement": "visible",
+        "surfaces": [
+          "map",
+          "content",
+          "image"
+        ],
+        "basis": "unresolved",
+        "reviewedAt": "2026-10-14",
+        "evidenceUrls": [
+          "https://datahub.transportation.gov/resource/69qe-yiui.json",
+          "https://github.com/usdot-jpo-ode/wzdx"
+        ],
+        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
+      },
+      "terms": {
+        "note": "WZDx registry metadata (no dataset grant verified)"
+      },
+      "privacyUrl": "https://www.transportation.gov/privacy",
+      "homepage": "https://datahub.transportation.gov",
+      "id": "us-wzdx-7945221f406463df-events",
+      "domain": "roads",
+      "region": "us",
+      "file": "feeds/roads/us.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": null,
+        "redistribution": null,
+        "derivedRedistribution": null,
+        "commercialUse": null,
+        "retention": null,
+        "attributionRequired": null,
+        "changeNotice": null,
+        "shareAlike": false
+      },
+      "evidence": null,
+      "permissions": {
+        "display": "unknown",
+        "redistribute": "unknown",
+        "derive": "unknown",
+        "retain": "unknown",
+        "commercial": "unknown"
+      },
+      "restricted": true,
+      "coverage": {
+        "countries": [
+          "US"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "US",
+      "qualifier": "7945221f406463df",
+      "snapshot": {
+        "completeness": "complete",
+        "recordsPath": "features"
+      },
+      "selectionState": "discovered",
+      "parentSourceId": "us-wzdx-events",
+      "policyIds": [
+        "us-wzdx-events",
+        "us-wzdx-7945221f406463df-events"
+      ]
+    },
+    {
+      "operator": "wzdx",
+      "product": "events",
       "name": "WZDx — Quebec City (n/a)",
       "format": "wzdx",
       "tier": "authoritative",
@@ -37183,84 +37213,6 @@
       "policyIds": [
         "us-wzdx-events",
         "us-wzdx-914cf87008410abe-events"
-      ]
-    },
-    {
-      "operator": "wzdx",
-      "product": "events",
-      "name": "WZDx — Delaware DOT (delaware)",
-      "format": "wzdx",
-      "tier": "authoritative",
-      "endpoints": {
-        "main": {
-          "url": "https://wzdx.e-dot.com/del_dot_feed_wzdx_v4.1.geojson",
-          "cadenceSec": 300
-        }
-      },
-      "freshnessWindowSec": 900,
-      "license": "NOASSERTION",
-      "attribution": "Delaware DOT",
-      "attributionPolicy": {
-        "placement": "visible",
-        "surfaces": [
-          "map",
-          "content",
-          "image"
-        ],
-        "basis": "unresolved",
-        "reviewedAt": "2026-10-14",
-        "evidenceUrls": [
-          "https://datahub.transportation.gov/resource/69qe-yiui.json",
-          "https://github.com/usdot-jpo-ode/wzdx"
-        ],
-        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
-      },
-      "terms": {
-        "note": "WZDx registry metadata (no dataset grant verified)"
-      },
-      "privacyUrl": "https://www.transportation.gov/privacy",
-      "homepage": "https://datahub.transportation.gov",
-      "id": "us-wzdx-7945221f406463df-events",
-      "domain": "roads",
-      "region": "us",
-      "file": "feeds/roads/us.jsonc",
-      "maintainers": [],
-      "rights": {
-        "display": null,
-        "redistribution": null,
-        "derivedRedistribution": null,
-        "commercialUse": null,
-        "retention": null,
-        "attributionRequired": null,
-        "changeNotice": null,
-        "shareAlike": false
-      },
-      "evidence": null,
-      "permissions": {
-        "display": "unknown",
-        "redistribute": "unknown",
-        "derive": "unknown",
-        "retain": "unknown",
-        "commercial": "unknown"
-      },
-      "restricted": true,
-      "coverage": {
-        "countries": [
-          "US"
-        ]
-      },
-      "cadenceSec": 300,
-      "country": "US",
-      "qualifier": "7945221f406463df",
-      "snapshot": {
-        "completeness": "complete",
-        "recordsPath": "features"
-      },
-      "selectionState": "discovered",
-      "parentSourceId": "us-wzdx-events",
-      "policyIds": [
-        "us-wzdx-events",
-        "us-wzdx-7945221f406463df-events"
       ]
     },
     {
@@ -38275,6 +38227,84 @@
       "policyIds": [
         "us-wzdx-events",
         "us-wzdx-972f2b4fc2007e2c-events"
+      ]
+    },
+    {
+      "operator": "wzdx",
+      "product": "events",
+      "name": "WZDx — Georgia DOT (Georgia)",
+      "format": "wzdx",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://us-datacloud.one.network/wzdxopenfeed?app_key=c4090b04-26de-c9ee-873b2bd9a38c",
+          "cadenceSec": 300
+        }
+      },
+      "freshnessWindowSec": 900,
+      "license": "NOASSERTION",
+      "attribution": "Georgia DOT",
+      "attributionPolicy": {
+        "placement": "visible",
+        "surfaces": [
+          "map",
+          "content",
+          "image"
+        ],
+        "basis": "unresolved",
+        "reviewedAt": "2026-10-14",
+        "evidenceUrls": [
+          "https://datahub.transportation.gov/resource/69qe-yiui.json",
+          "https://github.com/usdot-jpo-ode/wzdx"
+        ],
+        "reason": "Exact source rights/placement remain unresolved; generic licence label is not collapse permission"
+      },
+      "terms": {
+        "note": "WZDx registry metadata (no dataset grant verified)"
+      },
+      "privacyUrl": "https://www.transportation.gov/privacy",
+      "homepage": "https://datahub.transportation.gov",
+      "id": "us-wzdx-fc18fcc235259bcf-events",
+      "domain": "roads",
+      "region": "us",
+      "file": "feeds/roads/us.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": null,
+        "redistribution": null,
+        "derivedRedistribution": null,
+        "commercialUse": null,
+        "retention": null,
+        "attributionRequired": null,
+        "changeNotice": null,
+        "shareAlike": false
+      },
+      "evidence": null,
+      "permissions": {
+        "display": "unknown",
+        "redistribute": "unknown",
+        "derive": "unknown",
+        "retain": "unknown",
+        "commercial": "unknown"
+      },
+      "restricted": true,
+      "coverage": {
+        "countries": [
+          "US"
+        ]
+      },
+      "cadenceSec": 300,
+      "country": "US",
+      "qualifier": "fc18fcc235259bcf",
+      "snapshot": {
+        "completeness": "complete",
+        "recordsPath": "features"
+      },
+      "selectionState": "discovered",
+      "parentSourceId": "us-wzdx-events",
+      "policyIds": [
+        "us-wzdx-events",
+        "us-wzdx-fc18fcc235259bcf-events"
       ]
     },
     {
