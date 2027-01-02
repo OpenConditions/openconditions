@@ -92,6 +92,8 @@ export async function scheduledWorker(
       : {}),
   });
   onTestFinished(() => job.stop());
+  // Only `tick` polls: the feed's own timer could strike in the middle of a test.
+  job.stop();
   return {
     job,
     /** What the last poll asked for; `?` where it named a validator. */
