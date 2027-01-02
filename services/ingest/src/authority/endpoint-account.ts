@@ -174,9 +174,10 @@ export const startAgain = (tx: Tx, sourceId: string, at: string) => tx`
  * transaction takes (`lock-order.ts`). An endpoint vouches from now on, by this server's
  * clock, for each part it renews. Of a part the sweep ended, only a publication that wrote
  * the whole answer of the endpoint again renews anything: one that lacked it, or stored none
- * of it, leaves it ended, or "not modified" would renew what is gone. As long as nothing of a source was ever accepted, each poll
- * its publisher answered gives every part the least time there is: what it published is
- * shown, and neither a peer nor a restore takes that for an acceptance.
+ * of it, leaves it ended, or "not modified" would renew what is gone. As long as nothing of
+ * a source was ever accepted, each poll its publisher answered gives every part the least
+ * time there is: what it published is shown, and neither a peer nor a restore takes that
+ * for an acceptance.
  */
 export async function settleEndpoints(
   tx: Tx,
