@@ -302,6 +302,41 @@ it("carries a record whose format gives each answer's records a time of their ow
   expect(after[0]!.until!.getTime()).toBe(until + 10 * 60_000);
 });
 
+it("brings back nothing that is past its own time for an entry that does not name it", async () => {
+  const { poll, live } = await harness(
+    "au-wa-mainroads-closures-events",
+    "timed-out",
+    "situation",
+    { snapshot: { completeness: "complete" } },
+  );
+  const list = fixture("roads/src/__tests__/fixtures/wa-webeoc/live.geojson") as {
+    features: { properties: Record<string, unknown> }[];
+  };
+  expect((await poll(0, list)).error).toBeUndefined();
+  const before = await live();
+  const [unplaced, missing, read] = before.map(({ id }) => id);
+  const own = before[0]!.until!.getTime();
+  const entryOf = (id = "") => {
+    const entry = list.features.find(({ properties }) =>
+      id.includes(String(properties["GlobalID"])),
+    );
+    expect(entry).toBeDefined();
+    return entry!;
+  };
+  // One entry has no place, one is readable, and one does not say which record it is of.
+  const features = [
+    { ...entryOf(unplaced), geometry: null },
+    entryOf(read),
+    { ...entryOf(missing), properties: {} },
+  ];
+  const minute = (own - START) / 60_000 + 30;
+  expect((await poll(minute, { ...list, features })).error).toBeUndefined();
+  const after = new Map((await live()).map(({ id, until }) => [id, until!.getTime()]));
+  expect(after.get(unplaced!)).toBeGreaterThan(own);
+  expect(after.get(read!)).toBeGreaterThan(own);
+  expect(after.get(missing!) ?? own).toBe(own);
+});
+
 describe("a situation of several records of which one cannot be read", () => {
   interface Part {
     id: string;
