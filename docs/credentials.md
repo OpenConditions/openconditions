@@ -63,7 +63,7 @@ The image decides which variable belongs to which account. A provider that arriv
 
 Before a process starts using a different account, contract or set of permissions, run `instance credentials set <account> --access changed --reason "<why>"` in the container that has the variables. Leave out `--value`. Check that the affected feeds are waiting for review. Once both processes have the new credentials, [review those feeds again](feeds.md#when-a-feed-needs-another-review).
 
-To revoke credentials that the deployment provides, run the same `revoke` command. They stay refused until the deployment provides others. If you ran it in a shell without those variables, the service can't compare them later. Confirm the new ones once with `instance credentials set <account> --access same --reason "<why>"` and no values.
+To revoke credentials that the deployment provides, run the same `revoke` command. They stay refused until the deployment provides others. If you ran it in a shell without those variables, the service can't compare them later. Confirm the new ones once with `instance credentials set <account> --access same --reason "<why>"` and no values. Run it in a container that has the variables. Anywhere else it is refused, because nobody gave a credential.
 
 ## Log in to an account
 

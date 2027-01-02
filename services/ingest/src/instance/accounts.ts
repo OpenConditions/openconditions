@@ -322,6 +322,11 @@ export async function setCredentials(
         `the credentials of ${account} were entered here: give the whole new set, or revoke them first to have the deployment provision them`,
       );
     }
+    if (given.length === 0) {
+      throw new InvalidChange(
+        `no credential of ${account} was given, and the deployment provides none to this process: enter them, or run this where it does`,
+      );
+    }
   } else {
     if (given.length > 0) {
       const variables = given.map((field) => variableOf(`${account}.${field}`)).join(", ");

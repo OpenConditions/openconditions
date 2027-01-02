@@ -418,6 +418,25 @@ describe("instance credentials", () => {
     expect((await instance("credentials", "nobody")).code).toBe(2);
   });
 
+  it("says that nothing was entered where neither a terminal nor the deployment gave any", async () => {
+    answers = [""];
+    const before = (await instance("credentials", "sg-lta")).out;
+    const empty = await instance("credentials", "set", "sg-lta", ...why);
+    expect(asked).toHaveLength(1);
+    expect([empty.code, empty.out]).toEqual([1, ""]);
+    expect(empty.err).toMatch(
+      /no credential of sg-lta was given, and the deployment provides none/,
+    );
+    expect((await instance("credentials", "sg-lta")).out).toBe(before);
+    env["SG_LTA_API_KEY"] = "of the deployment";
+    try {
+      const provided = await instance("credentials", "set", "sg-lta", "--access", "same", ...why);
+      expect([provided.code, asked]).toEqual([0, []]);
+    } finally {
+      delete env["SG_LTA_API_KEY"];
+    }
+  });
+
   it("revokes without a release to read", async () => {
     const revoked = await instance("credentials", "revoke", GROUP, ...why);
     expect(revoked).toMatchObject({ code: 0 });
