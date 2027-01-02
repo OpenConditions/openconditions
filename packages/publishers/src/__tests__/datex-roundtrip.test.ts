@@ -213,7 +213,7 @@ function differences(a: unknown, b: unknown, path: string, out: Set<string>): vo
 }
 
 /** A record reference without the version the assembler appends. */
-const recordOf = (ref: unknown) => (typeof ref === "string" ? ref.replace(/\/\d+$/, "") : ref);
+const recordOf = (ref: unknown) => (typeof ref === "string" ? ref.replace(/\/\d*$/, "") : ref);
 
 function effectsOf(s: Rec): Rec[] {
   const phases = ((s["details"] as Rec | undefined)?.["phases"] as Rec[] | undefined) ?? [];

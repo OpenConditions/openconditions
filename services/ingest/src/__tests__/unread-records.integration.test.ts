@@ -314,8 +314,20 @@ describe("a situation of several records of which one cannot be read", () => {
     version?: number;
     over?: true;
     unread?: true;
+    unplaced?: true;
   }
-  const part = ({ id, type, does, at = 6.1, until, text, version = 1, over, unread }: Part) =>
+  const part = ({
+    id,
+    type,
+    does,
+    at = 6.1,
+    until,
+    text,
+    version = 1,
+    over,
+    unread,
+    unplaced,
+  }: Part) =>
     `<situationRecord xsi:type="${type ?? "RoadOrCarriagewayOrLaneManagement"}" id="${id}" version="${version}">
       <situationRecordCreationTime>2026-06-25T10:00:00Z</situationRecordCreationTime>
       <situationRecordVersionTime>${unread ? "<form/>soon" : "2026-06-25T10:00:00Z"}</situationRecordVersionTime>
@@ -325,9 +337,13 @@ describe("a situation of several records of which one cannot be read", () => {
         ${until === undefined ? "" : `<overallEndTime>${until}</overallEndTime>`}
       </validityTimeSpecification></validity>
       ${text === undefined ? "" : `<generalPublicComment><comment><values><value lang="en">${text}</value></values></comment></generalPublicComment>`}
-      <groupOfLocations xsi:type="Point"><pointByCoordinates><pointCoordinates>
+      ${
+        unplaced
+          ? ""
+          : `<groupOfLocations xsi:type="Point"><pointByCoordinates><pointCoordinates>
         <latitude>49.6</latitude><longitude>${at}</longitude>
-      </pointCoordinates></pointByCoordinates></groupOfLocations>
+      </pointCoordinates></pointByCoordinates></groupOfLocations>`
+      }
       ${type === "Accident" ? "<accidentType>collision</accidentType>" : ""}
       ${type === "VehicleObstruction" ? "<vehicleObstructionType>vehicleOnFire</vehicleObstructionType>" : ""}
       ${does === undefined ? "" : `<roadOrCarriagewayOrLaneManagementType>${does}</roadOrCarriagewayOrLaneManagementType>`}
@@ -343,10 +359,12 @@ describe("a situation of several records of which one cannot be read", () => {
   const OTHER: Part = { id: "other", does: "roadClosed", at: 6.5 };
 
   type Rec = Record<string, unknown>;
-  async function situations(name: string) {
-    const h = await harness("lu-cita-events", name, "situation", {
-      snapshot: { completeness: "complete" },
-    });
+  async function situations(name: string, complete = true) {
+    const h = complete
+      ? await harness("lu-cita-events", name, "situation", {
+          snapshot: { completeness: "complete" },
+        })
+      : await harness("es-dgt-events", name, "situation");
     return {
       ...h,
       poll: async (minute: number, ...parts: Part[]) => {
@@ -547,6 +565,26 @@ describe("a situation of several records of which one cannot be read", () => {
     expect(Object.keys(await stored())).toEqual(["S"]);
     expect(await shown(70)).toEqual(["S1"]);
   });
+
+  it.each(["18811074", "REC/1"])(
+    "stands for its first record whatever form that one's id has: %s",
+    async (id) => {
+      const { poll, stored } = await situations(`parts-id-${id.length}`, false);
+      const accident: Part = { id, type: "Accident", text: "Collision" };
+      await poll(0, accident);
+      const before = await stored();
+      expect(before).toMatchObject({ S: { kind: "incident", effects: {} } });
+      await poll(5, { ...accident, unplaced: true });
+      expect(await stored()).toEqual(before);
+      // Beside one that can be read it keeps what it says as a whole.
+      await poll(10, { ...accident, unplaced: true }, LANE);
+      expect(await stored()).toMatchObject({
+        S: { kind: "incident", headline: before["S"]!["headline"] },
+      });
+      await poll(15, LANE);
+      expect(await stored()).toMatchObject({ S: { kind: "closure" } });
+    },
+  );
 
   it("ends although a record of it was never read", async () => {
     const { poll, stored } = await situations("parts-never");

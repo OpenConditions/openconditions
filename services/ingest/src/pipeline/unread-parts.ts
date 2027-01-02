@@ -31,12 +31,13 @@ const effectsOf = (draft: RecordDraft) => (draft["effects"] ?? []) as Effect[];
 /** The source record an effect is of: its id is that record's with the effect's kind. */
 const recordOf = ({ id }: Effect) => id.slice(0, Math.max(0, id.lastIndexOf("/")));
 
-/** The source record that what a situation says as a whole is of: its version names it, where there are several. */
+/**
+ * The source record that what a situation says as a whole is of. Where the source groups its
+ * records the version names it, as `<id>/<version>`; any other version has no slash.
+ */
 const leadOf = (draft: RecordDraft): string => {
-  const { recordVersion: version } = field(draft, "provenance");
-  return typeof version === "string" && !/^\d+$/.test(version)
-    ? version.replace(/\/\d+$/, "")
-    : nativeId(draft);
+  const version = String(field(draft, "provenance")["recordVersion"] ?? "");
+  return version.includes("/") ? version.replace(/\/\d*$/, "") : nativeId(draft);
 };
 
 /** The later of a record's own deadline and the one what is kept is given; none where it has none. */

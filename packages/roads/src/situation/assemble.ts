@@ -504,11 +504,12 @@ export function situationDrafts(
       const grouped = group.situationId !== undefined;
       opts.members?.set(id, [...(opts.members.get(id) ?? []), ...members.map((m) => m.id)]);
 
-      /** A record of the group, by its id and its version where it has one. */
-      const refOf = (member: RoadEvent) => {
-        const version = versions.get(member.id)?.version;
-        return version == null ? localIdOf(member) : `${localIdOf(member)}/${version}`;
-      };
+      /**
+       * A record of the group, as `<id>/<version>`. The slash stands also where there is no
+       * version, or an id that ends like one could not be told from it.
+       */
+      const refOf = (member: RoadEvent) =>
+        `${localIdOf(member)}/${versions.get(member.id)?.version ?? ""}`;
 
       const placed: PlacedEffect[] = members.flatMap((member) => {
         const own = member === primary;

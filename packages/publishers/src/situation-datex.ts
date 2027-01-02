@@ -154,7 +154,7 @@ export function datexRecordsOf(
     ...(causeType ? { cause: causeType } : {}),
     ...publicCommentsOf(situation, diagnostics),
   };
-  const sourceIdOf = (effect: Effect) => effect.sourceRecordRef?.replace(/\/\d+$/, "");
+  const sourceIdOf = (effect: Effect) => effect.sourceRecordRef?.replace(/\/\d*$/, "");
   const fallbackOf = (effect: Effect) => `${id}#${effect.id}`;
   // Reserve source IDs up front so neither a fallback nor its suffix can
   // steal a later record's identity and its delay supplements.
@@ -163,7 +163,7 @@ export function datexRecordsOf(
   const usedIds = new Set([id]);
   const recordIdOf = (effect: Effect) => {
     // The assembler writes a grouped record's reference as `<record id>/<version>`
-    // with an integer version; the record keeps the id, and the version is the
+    // with an integer version or none; the record keeps the id, and the version is the
     // situation's revision. A second effect of one source record cannot share
     // its id, so it is named after the effect.
     const own = sourceIdOf(effect);
