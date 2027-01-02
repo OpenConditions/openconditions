@@ -3,7 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-  recordEnded,
+  recordOver,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -55,7 +55,7 @@ function* standing(
       return [listedStates || code === "PLANNED" ? evse : rest];
     });
     if (evses.length > 0) yield { ...location, evses };
-    else recordEnded(feed.id, siteId(feed, stationIdOf(location)));
+    else recordOver(feed.id, siteId(feed, stationIdOf(location)));
   }
 }
 

@@ -97,6 +97,20 @@ describe("a charging site that is gone", () => {
     });
   });
 
+  it("stands for another copy of its location that nobody can read", () => {
+    const unread = location("L", NOWHERE);
+    for (const gone of [
+      { publish: false },
+      { publish: false, ...NOWHERE },
+      { evses: [evse("REMOVED")] },
+    ])
+      for (const list of [
+        [location("L", gone), unread],
+        [unread, location("L", gone)],
+      ])
+        expect(ocpi(...list)).toMatchObject({ ids: ["NL*ABC*L"], settled: [] });
+  });
+
   it("ends in the Greek register as well", () => {
     const list = JSON.parse(fixture("gr-myfah-static.json").toString("utf8"));
     const [first, second] = list.Locations;

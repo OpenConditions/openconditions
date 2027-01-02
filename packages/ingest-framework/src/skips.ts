@@ -37,6 +37,7 @@ interface Unread {
   ids: Set<string>;
   parts: Set<string>;
   settled: Set<string>;
+  over: Set<string>;
   endedParts: Set<string>;
   entries: number;
   unnamed: number;
@@ -52,6 +53,7 @@ function unreadOf(sourceId: string): Unread {
       ids: new Set(),
       parts: new Set(),
       settled: new Set(),
+      over: new Set(),
       endedParts: new Set(),
       entries: 0,
       unnamed: 0,
@@ -179,6 +181,23 @@ export function recordEnded(sourceId: string, id: string, part?: string): void {
 }
 
 /**
+ * The same by the word of one entry, where nothing tells which of two copies in the list is the
+ * newer: a record that another entry names which nobody can read stands. `unread` is why the
+ * entry itself is left out, where it cannot be read either.
+ */
+export function recordOver(
+  sourceId: string,
+  id: string | readonly string[],
+  unread?: RecordSkipReason,
+): void {
+  const { over } = unreadOf(sourceId);
+  for (const one of typeof id === "string" ? [id] : id) over.add(one);
+  if (unread === undefined) return;
+  countSkipped(sourceId, unread);
+  keepStored(sourceId, []);
+}
+
+/**
  * Says until when what is kept for an unread entry stands, for a format whose records are
  * good for a time after each answer that lists them.
  */
@@ -191,8 +210,9 @@ export function drainUnread(sourceId: string): UnreadEntries | undefined {
   const unread = unreadBySource.get(sourceId);
   unreadBySource.delete(sourceId);
   if (unread === undefined) return undefined;
-  const { ids, parts, settled, endedParts, entries, unnamed, expiresAt } = unread;
+  const { ids, parts, settled, over, endedParts, entries, unnamed, expiresAt } = unread;
   if (entries === 0) return undefined;
+  for (const id of over) if (!ids.has(id)) settled.add(id);
   return {
     entries,
     ids: [...ids].filter((id) => !settled.has(id)),

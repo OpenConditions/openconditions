@@ -492,3 +492,59 @@ describe("an entry without a place is named", () => {
     expect(errors).toMatchObject([{ id: null }]);
   });
 });
+
+describe("a list with two copies of an entry, one that is over and one nobody can read", () => {
+  const DELETED = { RESPONSE: { RESULT: [{ Situation: [{ Id: "S", Deleted: true }] }] } };
+  it.each<[string, EventFormat, unknown, unknown, string]>([
+    ["WZDx", { parse: parseWzdx }, wzdx({}, { event_status: "completed" }), wzdx({}), "F"],
+    ["Open511", { parse: parseOpen511 }, open511({ status: "ARCHIVED" }), open511({}), "E"],
+    [
+      "Trafikverket, a deviation",
+      { parse: parseTrafikverket },
+      trafikverket({ Deviation: [{ Id: "D", Suspended: true }] }),
+      trafikverket({ Deviation: [{ Id: "D" }] }),
+      "D",
+    ],
+    [
+      "Trafikverket, a situation by its deviations",
+      { parse: parseTrafikverket },
+      trafikverket({ Deviation: [{ Id: "D", Suspended: true }] }),
+      trafikverket({ Deviation: [{ Id: "D2" }] }),
+      "S",
+    ],
+    [
+      "Trafikverket, a situation that is deleted",
+      { parse: parseTrafikverket },
+      DELETED,
+      trafikverket({ Deviation: [{}] }),
+      "S",
+    ],
+  ])("leaves the event as it stands: %s", (_, format, over, unread, id) => {
+    for (const bodies of [
+      [over, unread],
+      [unread, over],
+    ]) {
+      const answer = read(
+        format,
+        bodies.map((body) => JSON.stringify(body)),
+        false,
+      );
+      expect(answer.unread?.ids).toContain(stored(id));
+      expect(answer.unread?.settled).not.toContain(stored(id));
+    }
+  });
+});
+
+it("ends a situation of Trafikverket by the deviations that the feed is for", () => {
+  const unread = unplaced(
+    parseTrafikverket,
+    trafikverket({
+      Deviation: [
+        { Id: "D1", MessageType: "Olycka", Suspended: true },
+        { Id: "D2", MessageType: "Vägarbete", Suspended: false },
+      ],
+    }),
+    { excludeMessageTypes: ["Vägarbete"] },
+  );
+  expect(unread).toMatchObject({ ids: [], parts: [], settled: ["D1", "S"].map(stored) });
+});

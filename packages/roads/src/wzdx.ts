@@ -17,7 +17,7 @@ import {
   wzdxClassification,
 } from "@openconditions/model-roads";
 import { msOf } from "./dedupe.js";
-import { endEvent, skipEvent } from "./event-skips.js";
+import { endEntry, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
   LANE_STATUSES,
@@ -831,9 +831,9 @@ export function parseWzdx(geojson: string | Buffer, src: SourceDescriptor): Road
   for (const feature of features) {
     const skip = (reason: RecordSkipReason) => {
       const id = idOfUnread(feature);
-      skipEvent(src.id, reason, id);
       const { status } = lifecycleOf(feature?.properties?.event_status, { count: 0 });
-      if (id !== undefined && status !== "active") endEvent(src.id, id);
+      if (id !== undefined && status !== "active") endEntry(src.id, reason, id);
+      else skipEvent(src.id, reason, id);
     };
     try {
       if (!feature || typeof feature !== "object") {

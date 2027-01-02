@@ -7,7 +7,7 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordSkipReason,
-  recordEnded,
+  recordOver,
   recordSkipped,
   recordUnread,
   type StatusIndex,
@@ -323,13 +323,13 @@ export function skipLocation(
   raw: unknown,
   site: string | undefined,
 ): void {
-  recordUnread(feed.id, reason, site);
-  if (site === undefined || !isRecord(raw)) return;
-  const evses = Array.isArray(raw["evses"]) ? raw["evses"] : [];
+  const evses = isRecord(raw) && Array.isArray(raw["evses"]) ? raw["evses"] : [];
   const removed = (evse: unknown) =>
     isRecord(evse) && text(evse["status"])?.toUpperCase() === "REMOVED";
-  if (raw["publish"] === false || (evses.length > 0 && evses.every(removed)))
-    recordEnded(feed.id, site);
+  const over =
+    isRecord(raw) && (raw["publish"] === false || (evses.length > 0 && evses.every(removed)));
+  if (site !== undefined && over) recordOver(feed.id, site, reason);
+  else recordUnread(feed.id, reason, site);
 }
 
 function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
@@ -512,7 +512,7 @@ export function mapOcpi(
   for (const loc of input.locations) {
     const stationId = stationIdOf(loc);
     if (loc.publish === false) {
-      recordEnded(feed.id, siteId(feed, stationId));
+      recordOver(feed.id, siteId(feed, stationId));
       continue;
     }
     if (seen.has(stationId)) continue;
@@ -552,7 +552,7 @@ export function mapOcpi(
     }
     // Every charge point taken away: the location is gone, as one not to be published.
     if (loc.evses.length > 0 && evses.length === 0) {
-      recordEnded(feed.id, siteId(feed, stationId));
+      recordOver(feed.id, siteId(feed, stationId));
       continue;
     }
 
