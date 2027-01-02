@@ -187,7 +187,8 @@ describe("settings", () => {
     const preview = (status: number) =>
       t.operations.preview({ feeds: { [IRVE]: { cadence: { status } } } });
     const empty = await preview(3600);
-    expect(previewLines(empty).join("\n")).toContain("no accepted deadline");
+    // Nobody asked for it yet, so there is nothing that could lapse.
+    expect(empty.feeds[0]!.coverage).toBeUndefined();
     const start = new Date(Date.now() - 3_000);
     const until = new Date(start.getTime() + 1800_000).toISOString();
     await standsFor(sql, feed, start, { readings: 1800, records: -86_400 });
@@ -207,17 +208,15 @@ describe("settings", () => {
     expect(await current()).toBe(until);
     for (const seconds of [900, 1800, 3600, 7200]) {
       const checked = await preview(seconds);
-      const interval = previewSchema.parse(checked).feeds[0]!.interval!;
-      const reading = interval.coverage!.find(({ part }) => part === "readings")!;
+      const coverage = previewSchema.parse(checked).feeds[0]!.coverage!;
+      const reading = coverage.find(({ part }) => part === "readings")!;
       expect(reading.until).toBe(until);
       expect(reading.requestFrom).toBe(
         new Date(start.getTime() + (seconds - 10) * 1000).toISOString(),
       );
       expect(reading.endpoint).toBe("status");
       expect(reading.gapSec).toBe(seconds > 1800 ? seconds - 1810 : undefined);
-      expect(interval.coverage).toContainEqual(
-        expect.objectContaining({ part: "records", expired: true }),
-      );
+      expect(coverage).toContainEqual(expect.objectContaining({ part: "records", expired: true }));
       expect(previewLines(checked).join("\n")).toContain(until);
       if (seconds === 3600) expect(checked.digest).toBe(empty.digest);
     }
@@ -225,7 +224,7 @@ describe("settings", () => {
     await askedAt(sql, feed, { status: new Date(start.getTime() - 3600_000) });
     const delayed = await preview(3600);
     expect(delayed.digest).toBe(empty.digest);
-    expect(delayed.feeds[0]!.interval!.coverage).toContainEqual(
+    expect(delayed.feeds[0]!.coverage).toContainEqual(
       expect.objectContaining({ part: "readings", expired: true }),
     );
     expect(
@@ -246,13 +245,41 @@ describe("settings", () => {
       await t.operations.preview({ feeds: { [IRVE]: { role: "heavy" } } }),
     );
     // Status may be asked already, and the prices were last asked more than an hour ago.
-    const from = new Date(asked.getTime() + 3600_000).toISOString();
+    // A tick may come ten seconds early.
+    const from = new Date(asked.getTime() + 3590_000).toISOString();
     expect(preview.feeds[0]!.waits).toEqual([{ endpoint: "main", requestFrom: from }]);
     expect(previewLines(preview as never).join("\n")).toContain(
       `main, which the heavy process may ask for from ${from} unless it still has it`,
     );
     const stays = await t.operations.preview({ feeds: { [IRVE]: { cadence: { status: 900 } } } });
     expect(stays.feeds[0]!.waits).toBeUndefined();
+    // The answers stay behind, so the register is asked for again within the hour, not in a day.
+    const records = (p: typeof stays) =>
+      p.feeds[0]!.coverage!.find(({ part }) => part === "records");
+    expect(records(preview as never)).toMatchObject({ endpoint: "main", requestFrom: from });
+    expect(Date.parse(records(stays)!.requestFrom!)).toBeGreaterThan(Date.now() + 20 * 3600_000);
+  }, 60_000);
+
+  it("shows until when the records of a feed stand that is to stand still", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const { sql } = t;
+    const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === IRVE)!;
+    const start = new Date(Date.now() - 60_000);
+    await standsFor(sql, feed, start, { readings: 1800, offers: 7200, records: 7200 });
+    await askedAt(sql, feed, { main: start, status: start, tariffs: start });
+    const until = new Date(start.getTime() + 7_200_000).toISOString();
+    const shown = async (change: Parameters<typeof t.operations.preview>[0]) => {
+      const preview = await t.operations.preview(change);
+      return { ...preview.feeds[0]!, lines: previewLines(preview).join("\n") };
+    };
+    // One that stands still is asked for nothing, and what is stored of it lapses.
+    const pause = await shown({ feeds: { [IRVE]: { paused: true } } });
+    expect(pause).toMatchObject({ actions: ["pause"] });
+    const records = pause.coverage!.find(({ part }) => part === "records");
+    expect(records).toEqual({ part: "records", endpoint: "main", until, expired: false });
+    expect(pause.lines).toContain(`valid until ${until}`);
+    expect(pause.lines).not.toContain("earliest request");
   }, 60_000);
 
   it("shows a scheduled catch-up before the next full live list", async () => {
@@ -288,7 +315,7 @@ describe("settings", () => {
     const check = async () =>
       (
         await t.operations.preview({ feeds: { [id]: { cadence: { changes: 600 } } } })
-      ).feeds[0]!.interval!.coverage!.find((p) => p.part === "readings")!;
+      ).feeds[0]!.coverage!.find((p) => p.part === "readings")!;
     expect((await check()).requestFrom).toBe(new Date(start.getTime() + 590_000).toISOString());
     expect((await check()).gapSec).toBeUndefined();
   }, 60_000);

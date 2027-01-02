@@ -29,6 +29,7 @@ import { domainOf, factsOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
 import { AUXILIARY, slotMismatch } from "../importers/registry.js";
 import { wrongSlot } from "../pipeline/checkpoint.js";
+import type { Part } from "../pipeline/roles.js";
 import { partsOf } from "../releases/dependencies.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
@@ -80,15 +81,15 @@ export interface OutputsPreview {
 }
 
 /** What a process that takes a feed over asks for again, unless it still has it from before. */
-export interface InputWait {
+interface InputWait {
   endpoint: string;
   requestFrom: string;
 }
 
 /** Observed at preview time only. Neither request timing nor a new answer is guaranteed. */
-export interface IntervalCoverage {
-  part: "readings" | "offers" | "records";
-  /** The endpoint that answers last for it, which the part waits for. */
+export interface PartCoverage {
+  part: Part;
+  /** The endpoint that is asked last for it, which the part waits for. */
   endpoint: string;
   until?: string;
   expired?: boolean;
@@ -116,7 +117,9 @@ export interface FeedPreview {
   /** What the feed has no credentials to go by for, by name; it waits for them without a request. */
   credentials?: CredentialGap;
   /** Configured poll interval and excess over the health window, in seconds. */
-  interval?: { was?: number; now: number; gapSec?: number; coverage?: IntervalCoverage[] };
+  interval?: { was?: number; now: number; gapSec?: number };
+  /** Until when each part stored of it stands, and when it can be renewed; absent while nothing is. */
+  coverage?: PartCoverage[];
   /** The inputs another process has to wait for when the feed moves to it; absent while none. */
   waits?: InputWait[];
   /** What is kept of it, where the change selects that. */

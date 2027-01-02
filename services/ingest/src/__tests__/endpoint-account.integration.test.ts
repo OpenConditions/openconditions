@@ -7,6 +7,7 @@ import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js"
 import { registerApiRoutes } from "../api/routes.js";
 import { settleEndpoints } from "../authority/endpoint-account.js";
 import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
+import { readEndpointStatus } from "../endpoint-status.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { answeredOnly, type Heard, heardWhole } from "../pipeline/heard.js";
 import { PARTS, type Part } from "../pipeline/roles.js";
@@ -19,6 +20,7 @@ import {
   testAuthority,
 } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { askedAt } from "./helpers/endpoint-account.js";
 import { age, exported, sweepNow } from "./helpers/scheduled-worker.js";
 import { registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
@@ -262,6 +264,32 @@ describe("what a poll settles of them", () => {
       accepted_attempt: String(second),
     });
   });
+});
+
+it("are told apart in the status of their feed: accepted, until when, and asked next", async () => {
+  const status = async () => {
+    const lines = (await readEndpointStatus(db.sql, [IRVE])).get(IRVE.id) ?? [];
+    return Object.fromEntries(lines.map(({ endpoint, ...line }) => [endpoint, line]));
+  };
+  expect(await status()).toEqual({});
+  await admitted(IRVE);
+  // Nobody asked for anything yet, and nothing stands.
+  expect(await status()).toEqual({ main: {}, status: {}, tariffs: {} });
+  await accept(IRVE, { answered: ["main", "status"] });
+  const asked = new Date(Date.now() - 60_000);
+  await askedAt(db.sql, IRVE, { main: asked, status: asked });
+  await set("status", { failures: 1 });
+  const { main, status: states, tariffs } = await status();
+  const stored = await rows();
+  expect(Date.parse(main!.standsUntil!)).toBe(Date.parse(stored["main"]!.records_until!));
+  expect(Date.parse(main!.acceptedAt!)).toBeGreaterThan(asked.getTime());
+  // A tick may come ten seconds early.
+  const next = (line: typeof main) =>
+    (Date.parse(line!.nextRequestAt!) - asked.getTime()) / 1000 + 10;
+  expect(next(main)).toBe(IRVE.endpoints["main"]!.cadenceSec);
+  // Nothing came of its last request, so it is tried again with the next tick.
+  expect(next(states)).toBe(IRVE.cadenceSec);
+  expect(tariffs!.nextRequestAt).toBeUndefined();
 });
 
 /**

@@ -1613,41 +1613,42 @@
                     "gapSec": {
                       "description": "Seconds beyond the configured health window",
                       "type": "number"
-                    },
-                    "coverage": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "part": {
-                            "type": "string",
-                            "enum": ["readings", "offers", "records"]
-                          },
-                          "endpoint": {
-                            "type": "string",
-                            "description": "The endpoint the part waits for last"
-                          },
-                          "until": {
-                            "description": "Deadline from the accepted poll, if known",
-                            "type": "string"
-                          },
-                          "expired": {
-                            "type": "boolean"
-                          },
-                          "requestFrom": {
-                            "description": "Earliest request allowed by the interval at preview time",
-                            "type": "string"
-                          },
-                          "gapSec": {
-                            "description": "Possible gap in seconds before that request",
-                            "type": "number"
-                          }
-                        },
-                        "required": ["part", "endpoint"]
-                      }
                     }
                   },
                   "required": ["now"]
+                },
+                "coverage": {
+                  "description": "Until when what is stored of the feed stands, and when each part can be renewed. Absent while nothing is stored",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "part": {
+                        "type": "string",
+                        "enum": ["readings", "offers", "records"]
+                      },
+                      "endpoint": {
+                        "type": "string",
+                        "description": "The endpoint that is asked last for the part"
+                      },
+                      "until": {
+                        "description": "When what is stored of the part lapses, unless it is renewed",
+                        "type": "string"
+                      },
+                      "expired": {
+                        "type": "boolean"
+                      },
+                      "requestFrom": {
+                        "description": "Earliest request the interval allows after the change. Absent, the endpoint is due with the next poll, or the feed is not polled",
+                        "type": "string"
+                      },
+                      "gapSec": {
+                        "description": "Possible gap in seconds before that request",
+                        "type": "number"
+                      }
+                    },
+                    "required": ["part", "endpoint"]
+                  }
                 },
                 "waits": {
                   "description": "Inputs the process that takes the feed over has to wait for, unless it still has them",

@@ -107,7 +107,7 @@ const HEADLINES: Record<FeedPreview["actions"][number], string> = {
 
 /** One feed of a preview with everything its operator decides on. */
 function feedLines(feed: FeedPreview): string[] {
-  const { interval, held, state_version: state } = feed;
+  const { interval, coverage, held, state_version: state } = feed;
   const heading = (action: FeedPreview["actions"][number]) =>
     action === "end" && held && feed.state === "not_selected"
       ? "deselect, keep the restriction"
@@ -126,20 +126,21 @@ function feedLines(feed: FeedPreview): string[] {
             (interval.gapSec ? ` (${interval.gapSec} s beyond the health window)` : ""),
         )
       : []),
-    ...(interval?.coverage ?? []).flatMap(
-      ({ part, endpoint, until, expired, requestFrom, gapSec }) =>
-        line(
-          part,
-          [
-            until ? `${expired ? "expired" : "valid until"} ${until}` : "no accepted deadline",
-            requestFrom
-              ? `earliest request for ${endpoint} ${requestFrom}`
-              : `request time of ${endpoint} unknown`,
-            ...(gapSec ? [`possible gap of ${gapSec} s`] : []),
-          ].join(", "),
-        ),
+    ...(coverage ?? []).flatMap(({ part, endpoint, until, expired, requestFrom, gapSec }) =>
+      line(
+        part,
+        [
+          until ? `${expired ? "expired" : "valid until"} ${until}` : "no accepted deadline",
+          ...(requestFrom
+            ? [`earliest request for ${endpoint} ${requestFrom}`]
+            : feed.state === "approved"
+              ? [`${endpoint} is due with the next poll`]
+              : []),
+          ...(gapSec ? [`possible gap of ${gapSec} s`] : []),
+        ].join(", "),
+      ),
     ),
-    ...(interval?.coverage
+    ...(coverage
       ? [
           "  These are source deadlines. Individual records can expire sooner and the next poll can run later.",
         ]

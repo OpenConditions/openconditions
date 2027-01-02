@@ -128,6 +128,55 @@ describe("GET /feeds/status", () => {
     }
   });
 
+  it("lists each endpoint with what stands by it, and no next request of a feed that stands still", async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 8, 11, 10, minute)).toISOString();
+    const main = { endpoint: "main", acceptedAt: at(0), standsUntil: at(50), nextRequestAt: at(5) };
+    const decided = (state: string) => ({ state, requested: true, delegated: false });
+    const listed = Fastify();
+    registerFeedStatusRoute(
+      listed,
+      store,
+      REPO_CATALOG,
+      async () => new Map(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        plan: {
+          ...plan,
+          decisions: new Map([
+            ["nl-ndw-events", decided("approved")],
+            ["us-oh-ohgo-flow", decided("paused")],
+          ]),
+        } as unknown as AcquisitionPlan,
+        now: async () => ({
+          revision: 1,
+          roles: [],
+          approvals: new Map([["nl-ndw-events", { review: "r1", epoch: 1 }]]) as never,
+          purges: [],
+        }),
+      },
+      async () =>
+        new Map([
+          ["nl-ndw-events", [main]],
+          ["us-oh-ohgo-flow", [main]],
+        ]),
+    );
+    try {
+      const { feeds } = (await listed.inject("/feeds/status")).json() as {
+        feeds: { id: string; endpoints?: object[] }[];
+      };
+      const endpoints = (id: string) => feeds.find((feed) => feed.id === id)!.endpoints;
+      expect(endpoints("nl-ndw-events")).toEqual([main]);
+      const { nextRequestAt: _, ...still } = main;
+      expect(endpoints("us-oh-ohgo-flow")).toEqual([still]);
+      expect(endpoints("hr-hc-events")).toBeUndefined();
+    } finally {
+      await listed.close();
+    }
+  });
+
   it("tells operators alone why a poll failed", async () => {
     const token = "x".repeat(32);
     const failing = Fastify();

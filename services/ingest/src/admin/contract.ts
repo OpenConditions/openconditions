@@ -36,6 +36,7 @@ import type { Intake } from "../instance/intake.js";
 import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
 import { FEED_ADOPTIONS, type InstanceStatus } from "../instance/status.js";
+import { PARTS } from "../pipeline/roles.js";
 import { POLL_OUTCOMES } from "../pipeline/source-status.js";
 
 /**
@@ -563,29 +564,31 @@ export const previewSchema = describes<Preview>()(
             was: z.number().optional(),
             now: z.number(),
             gapSec: z.number().optional().describe("Seconds beyond the configured health window"),
-            coverage: z
-              .array(
-                z.object({
-                  part: z.enum(["readings", "offers", "records"]),
-                  endpoint: z.string().describe("The endpoint the part waits for last"),
-                  until: z
-                    .string()
-                    .optional()
-                    .describe("Deadline from the accepted poll, if known"),
-                  expired: z.boolean().optional(),
-                  requestFrom: z
-                    .string()
-                    .optional()
-                    .describe("Earliest request allowed by the interval at preview time"),
-                  gapSec: z
-                    .number()
-                    .optional()
-                    .describe("Possible gap in seconds before that request"),
-                }),
-              )
-              .optional(),
           })
           .optional(),
+        coverage: z
+          .array(
+            z.object({
+              part: z.enum(PARTS),
+              endpoint: z.string().describe("The endpoint that is asked last for the part"),
+              until: z
+                .string()
+                .optional()
+                .describe("When what is stored of the part lapses, unless it is renewed"),
+              expired: z.boolean().optional(),
+              requestFrom: z
+                .string()
+                .optional()
+                .describe(
+                  "Earliest request the interval allows after the change. Absent, the endpoint is due with the next poll, or the feed is not polled",
+                ),
+              gapSec: z.number().optional().describe("Possible gap in seconds before that request"),
+            }),
+          )
+          .optional()
+          .describe(
+            "Until when what is stored of the feed stands, and when each part can be renewed. Absent while nothing is stored",
+          ),
         waits: z
           .array(z.object({ endpoint: z.string(), requestFrom: z.string() }))
           .optional()

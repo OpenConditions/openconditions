@@ -18,6 +18,7 @@ import { readRoleView } from "../instance/view.js";
 import { previewLines } from "../ops/instance-text.js";
 import { buildDailyArchive } from "../pipeline/archive-build.js";
 import { admitWork, testAuthority } from "./helpers/authority.js";
+import { standsFor } from "./helpers/endpoint-account.js";
 import { writeSiteReadings } from "./helpers/flow-series.js";
 import {
   IRVE,
@@ -85,6 +86,16 @@ describe("selecting what is kept of a feed", () => {
         },
       },
     ]);
+
+    // No interval moves, and its preview says all the same until when what is kept stands.
+    const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === TMS)!;
+    expect(narrower.feeds[0]!.coverage).toBeUndefined();
+    const start = new Date(Date.now() - 60_000);
+    await standsFor(t.sql, feed, start, { readings: 1800, records: 7200 });
+    const { interval, coverage } = (await preview({ outputs: ["speeds"] })).feeds[0]!;
+    expect(interval).toBeUndefined();
+    const until = new Date(start.getTime() + 7_200_000).toISOString();
+    expect(coverage).toContainEqual(expect.objectContaining({ part: "records", until }));
 
     const before = await approval();
     await t.apply({ feeds: { [TMS]: { options: { outputs: ["speeds"] } } } });

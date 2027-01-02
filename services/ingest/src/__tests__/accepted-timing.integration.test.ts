@@ -281,10 +281,11 @@ describe("a feed of several intervals", () => {
     };
     expect(await poll(0, feed)).toEqual(["main", "status", "tariffs"]);
     const whole = await evidence(feed.id);
-    expect(whole.records.getTime() - whole.polled.getTime()).toBe(
-      2 * partRenewal(feed).records * 1000,
-    );
-    expect(whole.offers).toEqual(whole.records);
+    const stands = (by: typeof whole, part: "offers" | "records") =>
+      (by[part].getTime() - by.polled.getTime()) / 1000;
+    expect(stands(whole, "records")).toBe(2 * partRenewal(feed).records);
+    // The prices have an endpoint of their own, whose interval nobody changes.
+    expect(stands(whole, "offers")).toBe(2 * partRenewal(irve(86400)).offers);
     expect(await poll(10, next)).toEqual(["status"]);
     const live = await evidence(feed.id);
     expect(live.readings.getTime()).toBeGreaterThan(whole.readings.getTime());
@@ -310,10 +311,8 @@ describe("a feed of several intervals", () => {
 
     await poll(3 * 1440, next);
     const renewed = await evidence(feed.id);
-    expect(renewed.records.getTime() - renewed.polled.getTime()).toBe(
-      2 * partRenewal(next).records * 1000,
-    );
-    expect(renewed.offers).toEqual(renewed.records);
+    expect(stands(renewed, "records")).toBe(2 * partRenewal(next).records);
+    expect(stands(renewed, "offers")).toBe(stands(whole, "offers"));
   });
 
   it("does not grant a first deadline for a part that never answered", async () => {

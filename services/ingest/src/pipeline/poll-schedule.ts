@@ -5,21 +5,35 @@ import { noteRequested, startAgain } from "../authority/endpoint-account.js";
 import { publisherLimits } from "../authority/permit.js";
 import { spentForMs } from "../authority/provider-account.js";
 import { slotOf } from "../domains.js";
-import type { RoleState, RunDeps } from "./run-types.js";
+import {
+  createRoleState,
+  nextRequests,
+  type RequestsSpent,
+  type RoleState,
+  type RunDeps,
+  tickAllowanceMs,
+} from "./run-types.js";
+
+/** What an endpoint's row says of its requests. */
+export interface AskedEndpoint {
+  role: string;
+  request: string;
+  requested_at: Date | null;
+  answer_attempt: string | null;
+  failures: number;
+}
 
 /** What the database knows of a feed's requests: the last of each role, what was accepted, its daily limits. */
 export async function requestsKnown(tx: postgres.TransactionSql, feed: CatalogFeed, now: number) {
-  const rows = await tx<
-    {
-      role: string;
-      request: string;
-      requested_at: Date | null;
-      answer_attempt: string | null;
-      failures: number;
-    }[]
-  >`
+  const rows = await tx<AskedEndpoint[]>`
     SELECT role, request, requested_at, answer_attempt, failures
       FROM conditions.source_endpoint WHERE source_id = ${feed.id}`;
+  const spentMs = await spentForMs(tx, { sourceId: feed.id, publisher: publisherLimits(feed) });
+  return { ...requestsIn(feed, rows, now), ...(spentMs > 0 ? { spentUntil: now + spentMs } : {}) };
+}
+
+/** What the rows of a feed's endpoints say of the requests it would send. */
+export function requestsIn(feed: CatalogFeed, rows: readonly AskedEndpoint[], now: number) {
   const keys = requestKeys(feed);
   const requested: Record<string, number> = {};
   const accepted: Record<string, number> = {};
@@ -33,9 +47,20 @@ export async function requestsKnown(tx: postgres.TransactionSql, feed: CatalogFe
     if (attempt !== null) accepted[role] = Number(attempt);
     if (failures > 0) unanswered[role] = failures;
   }
-  const spentMs = await spentForMs(tx, { sourceId: feed.id, publisher: publisherLimits(feed) });
-  const spentUntil = spentMs > 0 ? { spentUntil: now + spentMs } : {};
-  return { requested, accepted, unanswered, ahead, ...spentUntil };
+  return { requested, accepted, unanswered, ahead };
+}
+
+/**
+ * From when each endpoint of a feed may be asked again, in epoch ms, by a process that has
+ * the accepted answers as far as the database can tell, or by one that has none of them.
+ */
+export function askedFrom(feed: CatalogFeed, known: RequestsSpent, has: "answers" | "none") {
+  const roles = createRoleState();
+  if (has === "answers") Object.assign(roles.lastFetchedAt, known.requested);
+  const early = tickAllowanceMs(feed);
+  return Object.fromEntries(
+    Object.entries(nextRequests(feed, roles, known)).map(([role, at]) => [role, at - early]),
+  );
 }
 
 /** The same read together under the admission lock, where a clock set back is made good. */

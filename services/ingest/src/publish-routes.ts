@@ -44,6 +44,7 @@ import { parseBbox } from "./api/query.js";
 import { mustRevalidate, registerRevalidation } from "./api/revalidation.js";
 import { scopeOf } from "./api/scope.js";
 import { type ProcessHolder, type RoleReport, readProcessHolders } from "./authority/lease.js";
+import { type EndpointStatus, readEndpointStatus } from "./endpoint-status.js";
 import type { FeedRunStatus, FeedStatusStore } from "./feed-status.js";
 import {
   type BindingMetrics,
@@ -287,6 +288,8 @@ type FeedStatusRow = {
   /** Set on a feed the catalogue keeps but never polls, with the catalogue's reason. */
   state?: "disabled";
   disabledReason?: string;
+  /** Each endpoint of it by itself; absent before its first poll. */
+  endpoints?: EndpointStatus[];
   /** Binding outcomes of this feed's events; absent while it has no bindings. */
   binding?: BindingMetrics;
   speedCoverage?: SpeedCoverage;
@@ -436,6 +439,7 @@ export function registerFeedStatusRoute(
     plan: AcquisitionPlan;
     now: () => Promise<AcquisitionNow>;
   },
+  endpointStatus?: () => Promise<Map<string, EndpointStatus[]>>,
 ): void {
   // The service validated it at boot, before any route was registered.
   const instanceId = resolveInstanceId();
@@ -462,6 +466,12 @@ export function registerFeedStatusRoute(
       metrics = await bindingMetrics();
     } catch (err) {
       app.log.error({ err }, "binding metrics unavailable for /feeds/status");
+    }
+    let endpoints: Map<string, EndpointStatus[]> | undefined;
+    try {
+      endpoints = await endpointStatus?.();
+    } catch (err) {
+      app.log.error({ err }, "the account of the endpoints is unavailable for /feeds/status");
     }
     let speeds: Map<string, SpeedCoverage> | undefined;
     if (coverage && scopeOf(req) === "operator") {
@@ -535,6 +545,13 @@ export function registerFeedStatusRoute(
           : {}),
       };
     };
+    /** A feed that stands still is not asked, though its interval would allow it. */
+    const endpointsOf = (id: string): Pick<FeedStatusRow, "endpoints"> => {
+      const own = endpoints?.get(id);
+      const { acquisition: state = "approved" } = standing(id);
+      if (!own || state === "approved") return own ? { endpoints: own } : {};
+      return { endpoints: own.map(({ nextRequestAt: _, ...endpoint }) => endpoint) };
+    };
     const metadata = (feed: CatalogFeed) => ({
       id: feed.id,
       name: feed.name,
@@ -569,6 +586,7 @@ export function registerFeedStatusRoute(
         // name with a link or a redirect. The public has `lastOutcome` and `lastErrorAt`.
         ...(operator && lastError !== undefined ? { lastError } : {}),
         ...(operator && heldReason !== undefined ? { heldReason } : {}),
+        ...endpointsOf(feed.id),
         ...(binding ? { binding } : {}),
         ...(speedCoverage ? { speedCoverage } : {}),
         ...(travelTimeCoverage ? { travelTimeCoverage } : {}),
@@ -938,5 +956,6 @@ export function registerPublishRoutes(
     () => readSpeedCoverage(sql),
     () => readTravelTimeCoverage(sql),
     plan ? { plan, now: () => acquisitionNow(sql) } : undefined,
+    () => readEndpointStatus(sql, catalog.feeds),
   );
 }
