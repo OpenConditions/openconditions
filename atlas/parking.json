@@ -442,7 +442,7 @@
           "terms": {
             "url": "https://mobidata-bw.de/dataset/gebuendelte-parkdaten-bw",
             "reviewedAt": "2026-10-29",
-            "note": "Licence review 2026-10-29: DL-DE-BY-2.0 (dataset level). \"\"license_id\": \"http://dcat-ap.de/def/licenses/dl-by-de/2.0\", \"license_title\": \"Datenlizenz Deutschland Namensnennung 2.0\"\""
+            "note": "Licence review 2026-10-29: DL-DE-BY-2.0 (dataset level). \"\"license_id\": \"http://dcat-ap.de/def/licenses/dl-by-de/2.0\", \"license_title\": \"Datenlizenz Deutschland Namensnennung 2.0\"\". Sources read 2027-01-01 at /park-api/api/public/v3/sources: of 71, toll_collect alone names terms of its own, \"Nutzungsbedingungen der Toll Collect GmbH\", and the national access point gives \"other contractual arrangement\" for both its offers, static and dynamic (https://mobilithek.info/offers/961295989721686016, https://mobilithek.info/offers/961256297668182016). Its sites are left out as unlicensed."
           },
           "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",
           "homepage": "https://mobidata-bw.de/",
@@ -1051,9 +1051,18 @@
               }
             },
             "defaultType": "off_street",
+            "lifecycle": {
+              "field": {
+                "field": "DESCRIPCION",
+                "pattern": "(Actualmente Cerrado)"
+              },
+              "map": {
+                "Actualmente Cerrado": "temporarily_closed"
+              }
+            },
             "capacity": {
               "field": "DESCRIPCION",
-              "pattern": "Plazas:\\s*(?:para automóviles:\\s*)?(\\d+)"
+              "pattern": "Plazas:\\s*(?:para automóviles:\\s*)?(\\d+)(?!\\d|\\s+(?:Residenciales|Rotacionales))"
             },
             "address": {
               "street": "NOMBRE-VIA",
@@ -1066,7 +1075,25 @@
               "field": "HORARIO",
               "syntax": "text"
             },
-            "notes": "DESCRIPCION"
+            "notes": "DESCRIPCION",
+            "areas": [
+              {
+                "vehicleType": "car",
+                "userGroup": "residents",
+                "capacity": {
+                  "field": "DESCRIPCION",
+                  "pattern": "(\\d+)\\s+Residenciales"
+                }
+              },
+              {
+                "vehicleType": "car",
+                "userGroup": "any",
+                "capacity": {
+                  "field": "DESCRIPCION",
+                  "pattern": "(\\d+)\\s+Rotacionales"
+                }
+              }
+            ]
           }
         }
       ]
@@ -2336,7 +2363,7 @@
       "terms": {
         "url": "https://mobidata-bw.de/dataset/gebuendelte-parkdaten-bw",
         "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: DL-DE-BY-2.0 (dataset level). \"\"license_id\": \"http://dcat-ap.de/def/licenses/dl-by-de/2.0\", \"license_title\": \"Datenlizenz Deutschland Namensnennung 2.0\"\""
+        "note": "Licence review 2026-10-29: DL-DE-BY-2.0 (dataset level). \"\"license_id\": \"http://dcat-ap.de/def/licenses/dl-by-de/2.0\", \"license_title\": \"Datenlizenz Deutschland Namensnennung 2.0\"\". Sources read 2027-01-01 at /park-api/api/public/v3/sources: of 71, toll_collect alone names terms of its own, \"Nutzungsbedingungen der Toll Collect GmbH\", and the national access point gives \"other contractual arrangement\" for both its offers, static and dynamic (https://mobilithek.info/offers/961295989721686016, https://mobilithek.info/offers/961256297668182016). Its sites are left out as unlicensed."
       },
       "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",
       "homepage": "https://mobidata-bw.de/",
@@ -3276,9 +3303,18 @@
           }
         },
         "defaultType": "off_street",
+        "lifecycle": {
+          "field": {
+            "field": "DESCRIPCION",
+            "pattern": "(Actualmente Cerrado)"
+          },
+          "map": {
+            "Actualmente Cerrado": "temporarily_closed"
+          }
+        },
         "capacity": {
           "field": "DESCRIPCION",
-          "pattern": "Plazas:\\s*(?:para automóviles:\\s*)?(\\d+)"
+          "pattern": "Plazas:\\s*(?:para automóviles:\\s*)?(\\d+)(?!\\d|\\s+(?:Residenciales|Rotacionales))"
         },
         "address": {
           "street": "NOMBRE-VIA",
@@ -3291,7 +3327,25 @@
           "field": "HORARIO",
           "syntax": "text"
         },
-        "notes": "DESCRIPCION"
+        "notes": "DESCRIPCION",
+        "areas": [
+          {
+            "vehicleType": "car",
+            "userGroup": "residents",
+            "capacity": {
+              "field": "DESCRIPCION",
+              "pattern": "(\\d+)\\s+Residenciales"
+            }
+          },
+          {
+            "vehicleType": "car",
+            "userGroup": "any",
+            "capacity": {
+              "field": "DESCRIPCION",
+              "pattern": "(\\d+)\\s+Rotacionales"
+            }
+          }
+        ]
       },
       "homepage": "https://datos.madrid.es",
       "id": "es-md-madrid-parking",

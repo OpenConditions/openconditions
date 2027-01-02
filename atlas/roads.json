@@ -566,6 +566,14 @@
               "JAM": "congestion"
             },
             "defaultType": "other",
+            "closed": [
+              {
+                "field": "consequences_fr",
+                "include": [
+                  "Les deux directions fermées"
+                ]
+              }
+            ],
             "headlineField": "consequences_fr",
             "severityField": "importance",
             "severityMap": {
@@ -663,7 +671,7 @@
             "note": "Licence review 2026-10-29: Open Government Licence – British Columbia. \"\"license_title\": \"Open Government Licence - British Columbia\"\""
           },
           "privacyUrl": "https://www2.gov.bc.ca/gov/content/home/privacy",
-          "timezone": "America/Vancouver"
+          "timezone": "UTC"
         },
         {
           "subdivision": "on",
@@ -795,9 +803,18 @@
           "geojson": {
             "idField": "identifiant",
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "entrave",
+                "includeMatching": [
+                  "^\\s*Autoroute fermée\\s*$"
+                ]
+              }
+            ],
             "headlineField": "identificationDesTravaux",
             "descriptionField": "descriptionFrancais",
             "roadField": "routeAutoroute",
+            "directionField": "direction",
             "updatedField": "miseAJour",
             "validFromField": "debut",
             "validToField": "fin"
@@ -842,6 +859,7 @@
             "headlineField": "localisation",
             "descriptionField": "cause",
             "roadField": "numeroRoute",
+            "directionField": "direction",
             "validFromField": "enVigueurDepuis"
           },
           "timezone": "America/Toronto"
@@ -975,6 +993,14 @@
               "Gefahr": "hazard"
             },
             "defaultType": "other",
+            "closed": [
+              {
+                "field": "severity",
+                "include": [
+                  "Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "content",
             "descriptionField": "section",
             "severityField": "severity",
@@ -1191,6 +1217,15 @@
               "Elektrotankstellen": "roadworks.works.construction"
             },
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "symbol",
+                "include": [
+                  "Vollsperrung - aktuell",
+                  "Vollsperrung - zukünftig"
+                ]
+              }
+            ],
             "headlineField": "name",
             "descriptionField": "einschraen",
             "severityField": "symbol",
@@ -1248,6 +1283,14 @@
           "geojson": {
             "idField": "OBJECTID",
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "art_sperru",
+                "include": [
+                  "Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "art_leistu",
             "descriptionField": "hinweis1",
             "severityField": "art_sperru",
@@ -1400,6 +1443,14 @@
               "geänderte Verkehrsführung im Zuge von Baumaßnahmen": "roadworks"
             },
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "sperrung",
+                "include": [
+                  "mit Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "lage",
             "descriptionField": "zusatzinfo",
             "severityField": "sperrung",
@@ -1460,6 +1511,15 @@
               "Sondernutzung allgemein": "roadworks"
             },
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "SPERR_ART",
+                "include": [
+                  "13",
+                  "23"
+                ]
+              }
+            ],
             "headlineField": "ART_ARB",
             "descriptionField": "ART_VB",
             "severityField": "SPERR_ART",
@@ -1657,6 +1717,14 @@
           "geojson": {
             "idField": "messageid",
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "art",
+                "include": [
+                  "22"
+                ]
+              }
+            ],
             "headlineField": "name",
             "descriptionField": "textshort",
             "severityField": "art",
@@ -1719,6 +1787,17 @@
               "Sport": "public_event"
             },
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "verkehrsbeeintraechtigungen",
+                "includeMatching": [
+                  "(?:^|, )Vollsperrung(?:,|$)"
+                ],
+                "excludeMatching": [
+                  "halbseitige Sperrung"
+                ]
+              }
+            ],
             "headlineField": "baumassnahme",
             "descriptionField": "verkehrsbeeintraechtigungen",
             "severityField": "verkehrsbeeintraechtigungen",
@@ -1798,6 +1877,17 @@
               "Y"
             ],
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "BEEINTRAEC",
+                "includeMatching": [
+                  "(?:^|, )Vollsperrung Fahrbahn(?:,|$)"
+                ],
+                "excludeMatching": [
+                  "(?:halbseitige|teilweise) Sperrung Fahrbahn"
+                ]
+              }
+            ],
             "headlineField": "MERKMAL",
             "descriptionField": "BEEINTRAEC",
             "severityField": "BEEINTRAEC",
@@ -1908,6 +1998,17 @@
               "bis"
             ],
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "art_der_baumassnahme",
+                "includeMatching": [
+                  "//.*(?:\\bVollsperr|\\bVollsperung|\\bVSP\\b)"
+                ],
+                "excludeMatching": [
+                  "//.*(?:halbs|teil|einbahn|gehw|fu(?:ß|ss)|radw)"
+                ]
+              }
+            ],
             "headlineField": "art_der_baumassnahme",
             "descriptionField": "auftraggeber",
             "severityField": "art_der_baumassnahme",
@@ -2017,6 +2118,16 @@
               "beginn"
             ],
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "einschr",
+                "include": [
+                  "Vollsperrung",
+                  "Vollsperrung Fahrbahn",
+                  "Vollsperrung Fahrbahn/Gehweg"
+                ]
+              }
+            ],
             "headlineField": "massnahme",
             "descriptionField": "einschr",
             "severityField": "einschr",
@@ -2076,6 +2187,14 @@
           "geojson": {
             "featureId": true,
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "art_der_arbeiten",
+                "include": [
+                  "Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "art_der_arbeiten",
             "descriptionField": "beschreibung",
             "severityField": "art_der_arbeiten",
@@ -2130,6 +2249,15 @@
           "geojson": {
             "idField": "BaustelleID",
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "Legende",
+                "include": [
+                  "Voll_Aktuell",
+                  "Voll_Zukunft"
+                ]
+              }
+            ],
             "headlineField": "Grund",
             "descriptionField": "Auswirkung",
             "severityField": "Legende",
@@ -2204,6 +2332,14 @@
               "-": "roadworks"
             },
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "Stbl_Ausd",
+                "include": [
+                  "Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "Sbod_Art_Arb",
             "descriptionField": "Sbod_Art_Vb",
             "severityField": "Stbl_Ausd",
@@ -2272,6 +2408,20 @@
               "STRASSE"
             ],
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "SPUR",
+                "include": [
+                  "Vollsperrung"
+                ]
+              },
+              {
+                "field": "SPERRUNG",
+                "excludeMatching": [
+                  "^(?!.*(?:Fahrbahn|Straße)).*(?:Geh|Fuß|Park|weg|Treppe)"
+                ]
+              }
+            ],
             "headlineField": "GRUND",
             "descriptionField": "SPERRUNG",
             "severityField": "SPUR",
@@ -2364,6 +2514,14 @@
               "sta_id"
             ],
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "typ",
+                "include": [
+                  "Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "sperrgrund_format",
             "descriptionField": "typ",
             "severityField": "typ",
@@ -2432,6 +2590,14 @@
               "Sonstiges": "roadworks"
             },
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "sperrart",
+                "include": [
+                  "Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "sparte",
             "descriptionField": "meldung",
             "severityField": "sperrart",
@@ -2501,6 +2667,14 @@
               "V": "public_event"
             },
             "defaultType": "roadworks",
+            "closed": [
+              {
+                "field": "Sperrung_Art_Klartext",
+                "include": [
+                  "Vollsperrung"
+                ]
+              }
+            ],
             "headlineField": "Sperrung_Grund",
             "descriptionField": "Ort",
             "severityField": "Sperrung_Art_Klartext",
@@ -4198,6 +4372,16 @@
               "No winter services": "road_condition.driving_condition.no_winter_maintenance"
             },
             "defaultType": "road_condition",
+            "closed": [
+              {
+                "field": "ROADCONDITION",
+                "include": [
+                  "Closed",
+                  "Impassable",
+                  "Impassable because of snow or weather"
+                ]
+              }
+            ],
             "headlineField": "ROADCONDITION",
             "descriptionField": "ADDITIONALINFORMATION",
             "roadField": "ROADNUMBER",
@@ -4457,7 +4641,7 @@
           "tier": "authoritative",
           "endpoints": {
             "main": {
-              "url": "https://opendata-nzta.opendata.arcgis.com/datasets/NZTA::road-events.geojson",
+              "url": "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
               "cadenceSec": 300
             }
           },
@@ -4466,9 +4650,9 @@
           "licenseUrl": "https://opendata-nzta.opendata.arcgis.com/",
           "attribution": "NZ Transport Agency Waka Kotahi",
           "terms": {
-            "url": "https://opendata-nzta.opendata.arcgis.com/datasets/ff0c25d3abcc49668703f0e8c2cfdf83",
-            "reviewedAt": "2026-10-29",
-            "note": "Licence review 2026-10-29: CC BY 4.0 (stated informally as 'NZTA 4.0 BY CC'). \"NZTA 4.0 BY CC\""
+            "url": "https://www.arcgis.com/sharing/rest/content/items/ff0c25d3abcc49668703f0e8c2cfdf83?f=json",
+            "reviewedAt": "2027-01-02",
+            "note": "Licence review 2027-01-02: the item of the feature service states CC BY 4.0 informally, as \"NZTA 4.0 BY CC\"."
           },
           "privacyUrl": "https://www.nzta.govt.nz/privacy-policy/",
           "geojson": {
@@ -4483,10 +4667,22 @@
               "Bridge Repairs": "roadworks.works.bridge_work",
               "Resurfacing": "roadworks.works.resurfacing",
               "Road Construction": "roadworks.works.construction",
-              "Services": "roadworks"
+              "Services": "roadworks",
+              "Road Work": "roadworks",
+              "Scheduled Road Work": "roadworks",
+              "Road Hazard": "hazard"
             },
+            "typeFallbackField": "eventType",
             "defaultType": "other",
-            "headlineField": "eventDescription",
+            "closed": [
+              {
+                "field": "impact",
+                "include": [
+                  "Road Closed"
+                ]
+              }
+            ],
+            "headlineField": "locationArea",
             "descriptionField": "eventComments",
             "severityField": "impact",
             "severityMap": {
@@ -4494,7 +4690,28 @@
               "Delays": "medium",
               "Caution": "low"
             },
-            "updatedField": "eventModified"
+            "roadField": {
+              "field": "locationArea",
+              "pattern": "^SH ?\\d+[A-Z]?\\b"
+            },
+            "directionField": {
+              "field": "locationArea",
+              "pattern": "\\b(?:North|South|East|West)bound\\b"
+            },
+            "rampField": {
+              "field": "locationArea",
+              "pattern": "\\b(?:[Oo]n|[Oo]ff)[- ][Rr]amp\\b"
+            },
+            "updatedField": "eventModified",
+            "validFromField": "startDate",
+            "filter": [
+              {
+                "field": "status",
+                "exclude": [
+                  "Resolved"
+                ]
+              }
+            ]
           }
         }
       ]
@@ -7080,6 +7297,14 @@
           "JAM": "congestion"
         },
         "defaultType": "other",
+        "closed": [
+          {
+            "field": "consequences_fr",
+            "include": [
+              "Les deux directions fermées"
+            ]
+          }
+        ],
         "headlineField": "consequences_fr",
         "severityField": "importance",
         "severityMap": {
@@ -7241,7 +7466,7 @@
         "note": "Licence review 2026-10-29: Open Government Licence – British Columbia. \"\"license_title\": \"Open Government Licence - British Columbia\"\""
       },
       "privacyUrl": "https://www2.gov.bc.ca/gov/content/home/privacy",
-      "timezone": "America/Vancouver",
+      "timezone": "UTC",
       "homepage": "https://api.open511.gov.bc.ca",
       "id": "ca-bc-drivebc-events",
       "domain": "roads",
@@ -7513,9 +7738,18 @@
       "geojson": {
         "idField": "identifiant",
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "entrave",
+            "includeMatching": [
+              "^\\s*Autoroute fermée\\s*$"
+            ]
+          }
+        ],
         "headlineField": "identificationDesTravaux",
         "descriptionField": "descriptionFrancais",
         "roadField": "routeAutoroute",
+        "directionField": "direction",
         "updatedField": "miseAJour",
         "validFromField": "debut",
         "validToField": "fin"
@@ -7595,6 +7829,7 @@
         "headlineField": "localisation",
         "descriptionField": "cause",
         "roadField": "numeroRoute",
+        "directionField": "direction",
         "validFromField": "enVigueurDepuis"
       },
       "timezone": "America/Toronto",
@@ -27942,6 +28177,14 @@
           "Gefahr": "hazard"
         },
         "defaultType": "other",
+        "closed": [
+          {
+            "field": "severity",
+            "include": [
+              "Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "content",
         "descriptionField": "section",
         "severityField": "severity",
@@ -28326,6 +28569,15 @@
           "Elektrotankstellen": "roadworks.works.construction"
         },
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "symbol",
+            "include": [
+              "Vollsperrung - aktuell",
+              "Vollsperrung - zukünftig"
+            ]
+          }
+        ],
         "headlineField": "name",
         "descriptionField": "einschraen",
         "severityField": "symbol",
@@ -28417,6 +28669,14 @@
       "geojson": {
         "idField": "OBJECTID",
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "art_sperru",
+            "include": [
+              "Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "art_leistu",
         "descriptionField": "hinweis1",
         "severityField": "art_sperru",
@@ -28671,6 +28931,14 @@
           "geänderte Verkehrsführung im Zuge von Baumaßnahmen": "roadworks"
         },
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "sperrung",
+            "include": [
+              "mit Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "lage",
         "descriptionField": "zusatzinfo",
         "severityField": "sperrung",
@@ -28765,6 +29033,15 @@
           "Sondernutzung allgemein": "roadworks"
         },
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "SPERR_ART",
+            "include": [
+              "13",
+              "23"
+            ]
+          }
+        ],
         "headlineField": "ART_ARB",
         "descriptionField": "ART_VB",
         "severityField": "SPERR_ART",
@@ -29098,6 +29375,14 @@
       "geojson": {
         "idField": "messageid",
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "art",
+            "include": [
+              "22"
+            ]
+          }
+        ],
         "headlineField": "name",
         "descriptionField": "textshort",
         "severityField": "art",
@@ -29194,6 +29479,17 @@
           "Sport": "public_event"
         },
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "verkehrsbeeintraechtigungen",
+            "includeMatching": [
+              "(?:^|, )Vollsperrung(?:,|$)"
+            ],
+            "excludeMatching": [
+              "halbseitige Sperrung"
+            ]
+          }
+        ],
         "headlineField": "baumassnahme",
         "descriptionField": "verkehrsbeeintraechtigungen",
         "severityField": "verkehrsbeeintraechtigungen",
@@ -29307,6 +29603,17 @@
           "Y"
         ],
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "BEEINTRAEC",
+            "includeMatching": [
+              "(?:^|, )Vollsperrung Fahrbahn(?:,|$)"
+            ],
+            "excludeMatching": [
+              "(?:halbseitige|teilweise) Sperrung Fahrbahn"
+            ]
+          }
+        ],
         "headlineField": "MERKMAL",
         "descriptionField": "BEEINTRAEC",
         "severityField": "BEEINTRAEC",
@@ -29451,6 +29758,17 @@
           "bis"
         ],
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "art_der_baumassnahme",
+            "includeMatching": [
+              "//.*(?:\\bVollsperr|\\bVollsperung|\\bVSP\\b)"
+            ],
+            "excludeMatching": [
+              "//.*(?:halbs|teil|einbahn|gehw|fu(?:ß|ss)|radw)"
+            ]
+          }
+        ],
         "headlineField": "art_der_baumassnahme",
         "descriptionField": "auftraggeber",
         "severityField": "art_der_baumassnahme",
@@ -29628,6 +29946,16 @@
           "beginn"
         ],
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "einschr",
+            "include": [
+              "Vollsperrung",
+              "Vollsperrung Fahrbahn",
+              "Vollsperrung Fahrbahn/Gehweg"
+            ]
+          }
+        ],
         "headlineField": "massnahme",
         "descriptionField": "einschr",
         "severityField": "einschr",
@@ -29721,6 +30049,14 @@
       "geojson": {
         "featureId": true,
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "art_der_arbeiten",
+            "include": [
+              "Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "art_der_arbeiten",
         "descriptionField": "beschreibung",
         "severityField": "art_der_arbeiten",
@@ -29809,6 +30145,15 @@
       "geojson": {
         "idField": "BaustelleID",
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "Legende",
+            "include": [
+              "Voll_Aktuell",
+              "Voll_Zukunft"
+            ]
+          }
+        ],
         "headlineField": "Grund",
         "descriptionField": "Auswirkung",
         "severityField": "Legende",
@@ -29917,6 +30262,14 @@
           "-": "roadworks"
         },
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "Stbl_Ausd",
+            "include": [
+              "Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "Sbod_Art_Arb",
         "descriptionField": "Sbod_Art_Vb",
         "severityField": "Stbl_Ausd",
@@ -30019,6 +30372,20 @@
           "STRASSE"
         ],
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "SPUR",
+            "include": [
+              "Vollsperrung"
+            ]
+          },
+          {
+            "field": "SPERRUNG",
+            "excludeMatching": [
+              "^(?!.*(?:Fahrbahn|Straße)).*(?:Geh|Fuß|Park|weg|Treppe)"
+            ]
+          }
+        ],
         "headlineField": "GRUND",
         "descriptionField": "SPERRUNG",
         "severityField": "SPUR",
@@ -30145,6 +30512,14 @@
           "sta_id"
         ],
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "typ",
+            "include": [
+              "Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "sperrgrund_format",
         "descriptionField": "typ",
         "severityField": "typ",
@@ -30247,6 +30622,14 @@
           "Sonstiges": "roadworks"
         },
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "sperrart",
+            "include": [
+              "Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "sparte",
         "descriptionField": "meldung",
         "severityField": "sperrart",
@@ -30350,6 +30733,14 @@
           "V": "public_event"
         },
         "defaultType": "roadworks",
+        "closed": [
+          {
+            "field": "Sperrung_Art_Klartext",
+            "include": [
+              "Vollsperrung"
+            ]
+          }
+        ],
         "headlineField": "Sperrung_Grund",
         "descriptionField": "Ort",
         "severityField": "Sperrung_Art_Klartext",
@@ -33390,6 +33781,16 @@
           "No winter services": "road_condition.driving_condition.no_winter_maintenance"
         },
         "defaultType": "road_condition",
+        "closed": [
+          {
+            "field": "ROADCONDITION",
+            "include": [
+              "Closed",
+              "Impassable",
+              "Impassable because of snow or weather"
+            ]
+          }
+        ],
         "headlineField": "ROADCONDITION",
         "descriptionField": "ADDITIONALINFORMATION",
         "roadField": "ROADNUMBER",
@@ -33904,7 +34305,7 @@
       "tier": "authoritative",
       "endpoints": {
         "main": {
-          "url": "https://opendata-nzta.opendata.arcgis.com/datasets/NZTA::road-events.geojson",
+          "url": "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
           "cadenceSec": 300
         }
       },
@@ -33913,9 +34314,9 @@
       "licenseUrl": "https://opendata-nzta.opendata.arcgis.com/",
       "attribution": "NZ Transport Agency Waka Kotahi",
       "terms": {
-        "url": "https://opendata-nzta.opendata.arcgis.com/datasets/ff0c25d3abcc49668703f0e8c2cfdf83",
-        "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: CC BY 4.0 (stated informally as 'NZTA 4.0 BY CC'). \"NZTA 4.0 BY CC\""
+        "url": "https://www.arcgis.com/sharing/rest/content/items/ff0c25d3abcc49668703f0e8c2cfdf83?f=json",
+        "reviewedAt": "2027-01-02",
+        "note": "Licence review 2027-01-02: the item of the feature service states CC BY 4.0 informally, as \"NZTA 4.0 BY CC\"."
       },
       "privacyUrl": "https://www.nzta.govt.nz/privacy-policy/",
       "geojson": {
@@ -33930,10 +34331,22 @@
           "Bridge Repairs": "roadworks.works.bridge_work",
           "Resurfacing": "roadworks.works.resurfacing",
           "Road Construction": "roadworks.works.construction",
-          "Services": "roadworks"
+          "Services": "roadworks",
+          "Road Work": "roadworks",
+          "Scheduled Road Work": "roadworks",
+          "Road Hazard": "hazard"
         },
+        "typeFallbackField": "eventType",
         "defaultType": "other",
-        "headlineField": "eventDescription",
+        "closed": [
+          {
+            "field": "impact",
+            "include": [
+              "Road Closed"
+            ]
+          }
+        ],
+        "headlineField": "locationArea",
         "descriptionField": "eventComments",
         "severityField": "impact",
         "severityMap": {
@@ -33941,9 +34354,30 @@
           "Delays": "medium",
           "Caution": "low"
         },
-        "updatedField": "eventModified"
+        "roadField": {
+          "field": "locationArea",
+          "pattern": "^SH ?\\d+[A-Z]?\\b"
+        },
+        "directionField": {
+          "field": "locationArea",
+          "pattern": "\\b(?:North|South|East|West)bound\\b"
+        },
+        "rampField": {
+          "field": "locationArea",
+          "pattern": "\\b(?:[Oo]n|[Oo]ff)[- ][Rr]amp\\b"
+        },
+        "updatedField": "eventModified",
+        "validFromField": "startDate",
+        "filter": [
+          {
+            "field": "status",
+            "exclude": [
+              "Resolved"
+            ]
+          }
+        ]
       },
-      "homepage": "https://opendata-nzta.opendata.arcgis.com",
+      "homepage": "https://services.arcgis.com",
       "id": "nz-nzta-events",
       "domain": "roads",
       "region": "nz",
@@ -33960,8 +34394,8 @@
         "shareAlike": false
       },
       "evidence": {
-        "url": "https://opendata-nzta.opendata.arcgis.com/datasets/ff0c25d3abcc49668703f0e8c2cfdf83",
-        "reviewedAt": "2026-10-29"
+        "url": "https://www.arcgis.com/sharing/rest/content/items/ff0c25d3abcc49668703f0e8c2cfdf83?f=json",
+        "reviewedAt": "2027-01-02"
       },
       "permissions": {
         "display": "yes",

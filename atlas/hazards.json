@@ -70,7 +70,7 @@
             ]
           },
           "disabled": {
-            "reason": "A real active ACP CAP capture and lifecycle qualification are required before enabling this separate product. Only the no-warning RSS sentinel has been captured.",
+            "reason": "The messages write UTC digits with Argentina's offset, so a warning that lasts two hours claims to begin three hours late, when it is over (captured 2 January 2027). SMN has to correct their clocks first.",
             "since": "2026-11-07"
           }
         }
@@ -1108,7 +1108,7 @@
         ]
       },
       "disabled": {
-        "reason": "A real active ACP CAP capture and lifecycle qualification are required before enabling this separate product. Only the no-warning RSS sentinel has been captured.",
+        "reason": "The messages write UTC digits with Argentina's offset, so a warning that lasts two hours claims to begin three hours late, when it is over (captured 2 January 2027). SMN has to correct their clocks first.",
         "since": "2026-11-07"
       },
       "id": "ar-smn-acp-alerts",

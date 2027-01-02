@@ -158,7 +158,7 @@
           "tier": "authoritative",
           "endpoints": {
             "main": {
-              "url": "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+              "url": "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
               "headers": {
                 "Accept": "application/json"
               },
@@ -479,7 +479,7 @@
       "tier": "authoritative",
       "endpoints": {
         "main": {
-          "url": "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+          "url": "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
           "headers": {
             "Accept": "application/json"
           },
@@ -494,7 +494,7 @@
         "note": "Licence review 2026-10-29, unresolved: No publisher licence statement found for the ServiciosRESTCarburantes API. Its help page has no terms; geoportalgasolineras.es pages returned no licence or aviso-legal text (the site is JS-rendered); the datos.gob.es record 'Geoportal Gasolineras: localización de las instalaciones de repostaje' has…"
       },
       "privacyUrl": "https://www.miteco.gob.es/es/ministerio/proteccion-datos-personales.html",
-      "homepage": "https://sedeaplicaciones.minetur.gob.es",
+      "homepage": "https://energia.serviciosmin.gob.es",
       "id": "es-minetur-fuel",
       "domain": "fuel",
       "region": "es",

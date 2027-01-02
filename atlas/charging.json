@@ -625,7 +625,7 @@
           "terms": {
             "url": "https://mobidata-bw.de/dataset/e-ladesaulen",
             "reviewedAt": "2026-10-06",
-            "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (BNetzA and EnBW CC BY 4.0 with contributor, Mobilithek DATEX feeds CC0). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
+            "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (read 2027-01-01: Bundesnetzagentur, EnBW and Eco-Movement CC BY 4.0, eight Mobilithek DATEX feeds CC0, the others none of their own). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
           },
           "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",
           "homepage": "https://mobidata-bw.de/dataset/e-ladesaulen",
@@ -969,7 +969,7 @@
           "terms": {
             "url": "https://www.openchargemap.org/about/terms",
             "reviewedAt": "2026-10-06",
-            "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence (some NC-SA, some none), which every record names. The provider and its licence must be shown to the end user.",
+            "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence. A record comes under its provider's licence, and one whose provider names none, or one that bars redistribution or commercial use (such as NC-SA), is left out and counted as unlicensed. The provider and its licence must be shown to the end user.",
             "redistribution": false
           },
           "privacyUrl": "https://www.openchargemap.org/about/terms",
@@ -2926,7 +2926,7 @@
       "terms": {
         "url": "https://mobidata-bw.de/dataset/e-ladesaulen",
         "reviewedAt": "2026-10-06",
-        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (BNetzA and EnBW CC BY 4.0 with contributor, Mobilithek DATEX feeds CC0). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
+        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (read 2027-01-01: Bundesnetzagentur, EnBW and Eco-Movement CC BY 4.0, eight Mobilithek DATEX feeds CC0, the others none of their own). The opendata_swiss source is excluded: SFOE data needs permission for commercial use."
       },
       "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",
       "homepage": "https://mobidata-bw.de/dataset/e-ladesaulen",
@@ -3439,7 +3439,7 @@
       "terms": {
         "url": "https://www.openchargemap.org/about/terms",
         "reviewedAt": "2026-10-06",
-        "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence (some NC-SA, some none), which every record names. The provider and its licence must be shown to the end user.",
+        "note": "User-contributed data is CC BY 4.0; data imported from third-party Data Providers stays under each provider's own licence. A record comes under its provider's licence, and one whose provider names none, or one that bars redistribution or commercial use (such as NC-SA), is left out and counted as unlicensed. The provider and its licence must be shown to the end user.",
         "redistribution": false
       },
       "privacyUrl": "https://www.openchargemap.org/about/terms",
