@@ -27,6 +27,15 @@ function isLinearPathType(type: string): boolean {
   return type === "Linear" || type.endsWith("LinearLocation");
 }
 
+/** A node's members, with a TPEG line's `to` after the `from` its schema lists behind it. */
+function inTravelOrder(node: XmlObject): [string, unknown][] {
+  const members = Object.entries(node);
+  const at = (name: string) => members.findIndex(([key]) => stripXmlNamespace(key) === name);
+  const to = at("to");
+  if (to >= 0 && to < at("from")) members.push(...members.splice(to, 1));
+  return members;
+}
+
 /**
  * Resolve a situationRecord's geometry by walking its location subtree for any
  * coordinate-bearing element — DATEX nests these at varying depths and shapes:
@@ -118,7 +127,7 @@ function resolveGeometryFrom(
       if (itineraryIndex !== undefined)
         indexedItineraryPoints.push({ index: itineraryIndex, point });
     };
-    for (const [key, value] of Object.entries(node)) {
+    for (const [key, value] of inTravelOrder(node)) {
       if (key.startsWith("@_")) continue;
       const childName = stripXmlNamespace(key);
       if (childName === "locationContainedInItinerary") {

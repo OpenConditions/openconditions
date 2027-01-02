@@ -388,7 +388,7 @@ function parseDatexInternal(
       ...severityFields,
       confidence: confidenceOf(rec),
       status,
-      direction: directionOf(rec),
+      directionRef: directionOf(rec),
       roads,
       roadState: declaredState ?? constriction?.roadState,
       lanesAffected: lanesOf(rec),

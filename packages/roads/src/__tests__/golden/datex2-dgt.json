@@ -13,12 +13,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -3.6054852,
-            39.994446
-          ],
-          [
             -3.6074991,
             39.993732
+          ],
+          [
+            -3.6054852,
+            39.994446
           ]
         ]
       },
@@ -35,6 +35,10 @@
           ]
         }
       ],
+      "direction": {
+        "value": "both",
+        "basis": "road_reference"
+      },
       "admin": {
         "country": "ES"
       }
@@ -91,7 +95,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "b1e09508925ceb9118cd7219fe68457c03b71b84ac736a425c0ee84eed227679"
+    "contentHash": "104d0e24831fadf0861f47e03f9d849129e46bec4f9ea054c2480f4dd0f12ff9"
   },
   {
     "id": "oc:situation:es-dgt-events:3343801",
@@ -107,12 +111,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -5.9546967,
-            37.451286
-          ],
-          [
             -5.96623,
             37.43413
+          ],
+          [
+            -5.9546967,
+            37.451286
           ]
         ]
       },
@@ -129,6 +133,10 @@
           ]
         }
       ],
+      "direction": {
+        "value": "both",
+        "basis": "road_reference"
+      },
       "admin": {
         "country": "ES"
       }
@@ -184,6 +192,10 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "both",
+          "basis": "road_reference"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "closure",
@@ -199,7 +211,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "6f54b043582316f31df5d4f0646da46e46ce189fdd672183454d6b04868f3f15"
+    "contentHash": "10d87077b09aa65691c97fee905dce4d19f11ca58208b1c1724d1048ce404e72"
   },
   {
     "id": "oc:situation:es-dgt-events:8212884",
@@ -215,12 +227,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -13.499893,
-            29.144152
-          ],
-          [
             -13.514344,
             29.127375
+          ],
+          [
+            -13.499893,
+            29.144152
           ]
         ]
       },
@@ -237,6 +249,10 @@
           ]
         }
       ],
+      "direction": {
+        "value": "positive",
+        "basis": "road_reference"
+      },
       "admin": {
         "country": "ES"
       }
@@ -295,6 +311,10 @@
             "grossWeightCharacteristic"
           ]
         },
+        "direction": {
+          "value": "positive",
+          "basis": "road_reference"
+        },
         "compliance": "mandatory",
         "normalization": "partial",
         "issues": [
@@ -336,6 +356,10 @@
             "lengthCharacteristic"
           ]
         },
+        "direction": {
+          "value": "positive",
+          "basis": "road_reference"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -351,6 +375,10 @@
             "anyVehicle",
             "lengthCharacteristic"
           ]
+        },
+        "direction": {
+          "value": "positive",
+          "basis": "road_reference"
         },
         "compliance": "mandatory",
         "normalization": "partial",
@@ -392,7 +420,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "2fae3e4d4822faa14656853964fef3fdd796575ff45f8a3086155c3a96cd0111"
+    "contentHash": "0bbf0e8f944bb0a31f5a63a1600c547607af50fc0b23e9d2db9508faf7db3615"
   },
   {
     "id": "oc:situation:es-dgt-events:8660292",
@@ -408,12 +436,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -6.0069118,
-            37.360683
-          ],
-          [
             -5.983669,
             37.341846
+          ],
+          [
+            -6.0069118,
+            37.360683
           ]
         ]
       },
@@ -430,6 +458,10 @@
           ]
         }
       ],
+      "direction": {
+        "value": "both",
+        "basis": "road_reference"
+      },
       "admin": {
         "country": "ES"
       }
@@ -488,6 +520,10 @@
             "grossWeightCharacteristic"
           ]
         },
+        "direction": {
+          "value": "both",
+          "basis": "road_reference"
+        },
         "compliance": "mandatory",
         "normalization": "partial",
         "issues": [
@@ -528,7 +564,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "15f4482cdf9ce49c5ded7f020186027922e1593d041c73c8ee15bdffef988e22"
+    "contentHash": "a6ec468d9ea2be06789601d4de4ea2a090e4602b8f3f8b204d4b7a6ce822b74f"
   },
   {
     "id": "oc:situation:es-dgt-events:9479421",
@@ -544,12 +580,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -2.2170575,
-            42.21559
-          ],
-          [
             -2.2204194,
             42.21589
+          ],
+          [
+            -2.2170575,
+            42.21559
           ]
         ]
       },
@@ -566,6 +602,10 @@
           ]
         }
       ],
+      "direction": {
+        "value": "positive",
+        "basis": "road_reference"
+      },
       "admin": {
         "country": "ES"
       }
@@ -622,7 +662,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "4878dc7c42728e9b3a57e90bb48cf9debbce89602b7be2e1cb722ecee161ebff"
+    "contentHash": "21da76159c8260095935e4bb98b79c320105eb7be1879511ff2756de132e2a61"
   },
   {
     "id": "oc:situation:es-dgt-events:10852398",
@@ -638,12 +678,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            -16.760796,
-            28.3587
-          ],
-          [
             -16.773008,
             28.357725
+          ],
+          [
+            -16.760796,
+            28.3587
           ]
         ]
       },
@@ -660,6 +700,10 @@
           ]
         }
       ],
+      "direction": {
+        "value": "negative",
+        "basis": "road_reference"
+      },
       "admin": {
         "country": "ES"
       }
@@ -725,12 +769,12 @@
             "type": "LineString",
             "coordinates": [
               [
-                -16.773008,
-                28.357725
-              ],
-              [
                 -16.760796,
                 28.3587
+              ],
+              [
+                -16.773008,
+                28.357725
               ]
             ]
           },
@@ -747,12 +791,20 @@
               ]
             }
           ],
+          "direction": {
+            "value": "positive",
+            "basis": "road_reference"
+          },
           "admin": {
             "country": "ES"
           }
         },
         "applicability": {
           "kind": "all"
+        },
+        "direction": {
+          "value": "positive",
+          "basis": "road_reference"
         },
         "validity": {
           "status": "active",
@@ -774,6 +826,10 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "negative",
+          "basis": "road_reference"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "speed_limit",
@@ -792,6 +848,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "75d37cbc585a4dbd5b0e37b56c4bfde2dfc280605926716c4b6423ebb0a9d87f"
+    "contentHash": "354fceafb8cdd7ac4ee2cbec591fc45710319f2a46fb7665542d888b85af13d1"
   }
 ]

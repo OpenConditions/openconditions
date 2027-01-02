@@ -181,6 +181,10 @@
         "extent": "linear",
         "geometryOrigin": "source",
         "fuzziness": "exact",
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
+        },
         "tmc": {
           "country": "8",
           "table": 6,
@@ -270,6 +274,10 @@
           "applicability": {
             "kind": "all"
           },
+          "direction": {
+            "value": "positive",
+            "basis": "alert_c"
+          },
           "compliance": "mandatory",
           "normalization": "complete",
           "actionStatus": "implemented",
@@ -289,7 +297,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "9d274ab94239f8de897bcf8b5b019d114f28a905530363df1c0f05b71181bf45"
+      "contentHash": "ae60eca8f69756dd7633a6967fe4eb1a70f73c6236f68c0dd6bbb9877720dcfa"
     },
     {
       "id": "oc:situation:nl-ndw-events:RWS10_OBS0000038442",
@@ -405,6 +413,10 @@
         "extent": "linear",
         "geometryOrigin": "source",
         "fuzziness": "exact",
+        "direction": {
+          "value": "positive",
+          "basis": "alert_c"
+        },
         "tmc": {
           "country": "8",
           "table": 6,
@@ -473,7 +485,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "6789e378359c53f7bef23525f17ec365705aa5459dca72b2858ab0532ffc71c1"
+      "contentHash": "3822918955d1baa92a9b69826733c0d0e4104a8d0782973f90305af2f3ef82d6"
     },
     {
       "id": "oc:situation:nl-ndw-events:NDW06_632fac64-2081-46da-96b3-7c4df763c6fb",
@@ -798,6 +810,10 @@
         "extent": "linear",
         "geometryOrigin": "source",
         "fuzziness": "exact",
+        "direction": {
+          "value": "negative",
+          "basis": "alert_c"
+        },
         "tmc": {
           "country": "8",
           "table": 6,
@@ -884,6 +900,10 @@
           "applicability": {
             "kind": "all"
           },
+          "direction": {
+            "value": "negative",
+            "basis": "alert_c"
+          },
           "compliance": "mandatory",
           "normalization": "complete",
           "actionStatus": "implemented",
@@ -896,6 +916,10 @@
           "sourceRecordRef": "RWS01_M1148373_JUNCTION_CLOSURE_1_D2_WWA/16",
           "applicability": {
             "kind": "all"
+          },
+          "direction": {
+            "value": "negative",
+            "basis": "alert_c"
           },
           "validity": {
             "status": "active",
@@ -2221,7 +2245,7 @@
       "domain": "roads",
       "revision": 1,
       "recordedAt": "2026-09-18T10:00:00.000Z",
-      "contentHash": "145ff446d8f372520b56758ef85991e76437e822ee0c4798ae746e185c15a95e"
+      "contentHash": "0dc7bf4c02cae626f6da4351c7f7dbf441b3989825e953b1dcb72561761532fc"
     }
   ]
 }
