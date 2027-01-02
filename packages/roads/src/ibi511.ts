@@ -5,6 +5,7 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
+import { statedId } from "./reader-fields.js";
 import type { CoarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -176,12 +177,8 @@ export function parseIbi511(input: string | Buffer, src: SourceDescriptor): Road
     const ev: IbiEvent = withTexts(raw, EVENT_TEXTS, () => unknownValues++);
     const localId = ev.ID != null ? String(ev.ID) : String(index);
     const geometry = geometryOf(ev);
-    if (geometry === null) {
-      skipEvent(src.id, "no_geometry", localId);
-      return;
-    }
-    if (geometry === undefined) {
-      skipEvent(src.id, "malformed", localId);
+    if (!geometry) {
+      skipEvent(src.id, geometry === null ? "no_geometry" : "malformed", statedId(ev.ID));
       return;
     }
     const eventType = typeof ev.EventType === "string" ? ev.EventType.trim() : "";

@@ -23,7 +23,7 @@ import {
   type RoadEvent,
   type RoadEventType,
 } from "./model.js";
-import { str } from "./reader-fields.js";
+import { statedId, str } from "./reader-fields.js";
 import { type CoarseType, coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -362,13 +362,29 @@ export function featuresToRoadEvents(
     }
     const raw = (feature.properties ?? {}) as Record<string, unknown>;
     const props = withoutPlaceholders(raw, mapping);
-    if (!satisfies(props, mapping.filter ?? [])) return;
     const ownId = mapping.featureId ? str(feature.id) : undefined;
+    const parts = mapping.idFields?.map((field) => get(props, field) ?? null);
     const localId =
       ownId ??
-      (mapping.idFields !== undefined
-        ? sha256Hex(jcs(mapping.idFields.map((field) => get(props, field) ?? null))).slice(0, 16)
+      (parts !== undefined
+        ? sha256Hex(jcs(parts)).slice(0, 16)
         : (str(get(props, mapping.idField)) ?? String(index)));
+    // An id made of several fields names an entry only where it has them all.
+    const listed = statedId(
+      mapping.featureId ? feature.id : undefined,
+      parts === undefined
+        ? get(props, mapping.idField)
+        : parts.every((part) => part !== null && typeof part !== "object")
+          ? localId
+          : undefined,
+    );
+    const filter = mapping.filter ?? [];
+    if (filter.some(({ field }) => typeof (get(props, field) ?? "") === "object")) {
+      // Nobody can read whether it is one of those the feed is for.
+      skipEvent(src.id, "malformed", listed);
+      return;
+    }
+    if (!satisfies(props, filter)) return;
 
     // Prefer explicit WGS84 lon/lat property fields when configured (for feeds
     // whose `geometry` is in a national grid we can't reproject in closed form).
@@ -400,9 +416,7 @@ export function featuresToRoadEvents(
         // columns rather than as geometry.
         geometry = synthesizeLine(props, mapping);
         if (!geometry) {
-          // An id made of several fields names an entry only where it has them all.
-          const named = (mapping.idFields ?? []).every((field) => get(props, field) != null);
-          skipEvent(src.id, "no_geometry", ownId !== undefined || named ? localId : undefined);
+          skipEvent(src.id, "no_geometry", listed);
           return;
         }
       }

@@ -12,12 +12,10 @@ import {
 } from "@openconditions/datex2";
 import {
   accountFor,
-  keepStored,
   type RecordSkipReason,
   recordSkipped,
   reprojectorFor,
 } from "@openconditions/ingest-framework/importer";
-import { sourceRecordId } from "@openconditions/model";
 import {
   datexClassification,
   datexDiscriminator,
@@ -80,6 +78,7 @@ import { entryOf } from "./situation/location.js";
 import {
   canonicalSnapshotValue,
   compareSnapshotRank,
+  endSaidOver,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
   snapshotFingerprint,
@@ -172,11 +171,10 @@ function parseDatexInternal(
         ? rawVersionTime
         : null;
     if (!recordId) {
-      // It may be stored under its situation's id as well, which the document still lists.
-      if (situationId) keepStored(src.id, sourceRecordId("situation", src.id, situationId), 0);
+      const sourcePath = "situationRecord";
       if (strictMetadata)
-        errors.push({ code: "missing_identity", id: null, sourcePath: "situationRecord" });
-      else recordSkipped(src.id, "malformed");
+        errors.push({ code: "missing_identity", id: null, sourcePath, situationId });
+      else skipEvent(src.id, "malformed", undefined, situationId);
       continue;
     }
 
@@ -185,7 +183,22 @@ function parseDatexInternal(
     const lifecycle = datexLifecycle(validity);
     const status = lifecycle.status;
     const dataUpdatedAt = versionTime ?? toRestrictionInstant(publicationTime);
+    const leaveOut = (disposition: "terminal" | "unlocatable", content: unknown) =>
+      records.push({
+        id: prefixedId,
+        version,
+        versionTime,
+        fingerprint: canonicalSnapshotValue(content),
+        disposition,
+        situationId,
+      });
+    const over = () => leaveOut("terminal", { id: prefixedId, status, version, versionTime });
     if (strictMetadata) {
+      // One that is over needs nothing else that can be read.
+      if (status !== "active") {
+        over();
+        continue;
+      }
       const invalidField = [
         ["situationRecordVersionTime", rawVersionTime],
         ["publicationTime", publicationTime],
@@ -211,31 +224,15 @@ function parseDatexInternal(
                   }
                 : null;
       if (error) {
-        if (situationId) keepStored(src.id, sourceRecordId("situation", src.id, situationId), 0);
-        errors.push({ ...error, id: prefixedId });
-        continue;
-      }
-      if (status !== "active") {
-        records.push({
-          id: prefixedId,
-          version,
-          versionTime,
-          fingerprint: canonicalSnapshotValue({ id: prefixedId, status, version, versionTime }),
-          disposition: "terminal",
-        });
+        errors.push({ ...error, id: prefixedId, version, versionTime, situationId });
         continue;
       }
     }
 
     const recordUnlocatable = (reason: RecordSkipReason) => {
+      if (status !== "active") return over();
       skipEvent(src.id, reason, recordId, situationId);
-      records.push({
-        id: prefixedId,
-        version,
-        versionTime,
-        fingerprint: canonicalSnapshotValue(rec),
-        disposition: "unlocatable",
-      });
+      return leaveOut("unlocatable", rec);
     };
 
     // The record class says what the record is. Without one (`SituationRecord`
@@ -458,6 +455,7 @@ function parseDatexInternal(
       versionTime,
       fingerprint: snapshotFingerprint(observation),
       disposition: "accepted",
+      situationId,
       event: observation,
     });
   }
@@ -481,10 +479,23 @@ export function parseDatexSituations(
   src: SourceDescriptor,
 ): (RoadEvent | UnresolvedRoadEvent)[] {
   const parsed = parseDatexInternal(input, src);
+  const best = newestOf(parsed.records);
+  endSaidOver(src.id, [], [...best.values()]);
   return collapseByIdentity<RoadEvent | UnresolvedRoadEvent>(
     [...parsed.withGeom, ...parsed.unresolved],
-    parsed.records,
+    best,
   );
+}
+
+/** The highest-ranked record of each source identity. */
+function newestOf(records: readonly RoadSnapshotRecord[]): Map<string, RoadSnapshotRecord> {
+  const best = new Map<string, RoadSnapshotRecord>();
+  for (const record of records) {
+    const existing = best.get(record.id);
+    if (existing === undefined || compareSnapshotRank(record, existing) > 0)
+      best.set(record.id, record);
+  }
+  return best;
 }
 
 /**
@@ -494,15 +505,8 @@ export function parseDatexSituations(
  */
 function collapseByIdentity<T extends { id: string }>(
   events: T[],
-  records: RoadSnapshotRecord[],
+  best: ReadonlyMap<string, RoadSnapshotRecord>,
 ): T[] {
-  const best = new Map<string, RoadSnapshotRecord>();
-  for (const record of records) {
-    const existing = best.get(record.id);
-    if (existing === undefined || compareSnapshotRank(record, existing) > 0) {
-      best.set(record.id, record);
-    }
-  }
   const emitted = new Set<string>();
   const out: T[] = [];
   for (const event of events) {

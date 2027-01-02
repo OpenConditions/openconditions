@@ -23,6 +23,8 @@ import { coarseOf, coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
 import {
   canonicalSnapshotValue,
+  endSaidOver,
+  type RoadSnapshotError,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
   readableOf,
@@ -828,7 +830,7 @@ function buildDigitrafficEvent(
 
 interface DigitrafficRecordResult {
   record?: RoadSnapshotRecord;
-  error?: { code: string; id: string | null; sourcePath: string };
+  error?: RoadSnapshotError;
 }
 
 /**
@@ -859,54 +861,22 @@ function digitrafficSnapshotRecord(
       typeof rawVersion === "number" && Number.isSafeInteger(rawVersion) && rawVersion >= 0
         ? rawVersion
         : null;
-    if (rawVersion != null && version === null) {
-      return { error: { code: "invalid_version", id, sourcePath: `${sourcePath}.version` } };
-    }
-    const versionTime = coerceString(props.versionTime);
-    if (versionTime !== null && parseRestrictionInstant(versionTime) === null) {
-      return {
-        error: { code: "invalid_version_time", id, sourcePath: `${sourcePath}.versionTime` },
-      };
-    }
-
+    const rawVersionTime = coerceString(props.versionTime);
+    const versionTime = parseRestrictionInstant(rawVersionTime) === null ? null : rawVersionTime;
+    const refuse = (code: string, field?: string): DigitrafficRecordResult => ({
+      error: {
+        code,
+        id,
+        sourcePath: field === undefined ? sourcePath : `${sourcePath}.${field}`,
+        version,
+        versionTime,
+      },
+    });
     const ann = firstAnnouncement(props.announcements);
-    if (strictMetadata) {
-      const invalidField = [
-        ["versionTime", props.versionTime],
-        ["dataUpdatedTime", props.dataUpdatedTime],
-        ["releaseTime", props.releaseTime],
-        ["announcements[0].timeAndDuration.startTime", ann?.timeAndDuration?.startTime],
-        ["announcements[0].timeAndDuration.endTime", ann?.timeAndDuration?.endTime],
-      ].find(([, value]) => value != null && parseRestrictionInstant(value) === null);
-      if (invalidField)
-        return {
-          error: { code: "invalid_timestamp", id, sourcePath: `${sourcePath}.${invalidField[0]}` },
-        };
-      const start = parseRestrictionInstant(ann?.timeAndDuration?.startTime);
-      const end = parseRestrictionInstant(ann?.timeAndDuration?.endTime);
-      if (start !== null && end !== null && end < start) {
-        return {
-          error: {
-            code: "invalid_window",
-            id,
-            sourcePath: `${sourcePath}.announcements[0].timeAndDuration`,
-          },
-        };
-      }
-      if (
-        [props.versionTime, props.dataUpdatedTime, props.releaseTime, publicationTime].every(
-          (value) => value == null,
-        )
-      ) {
-        return { error: { code: "missing_update_time", id, sourcePath } };
-      }
-    }
     const terminal = terminalStatusOf(props, ann);
-    const geometry = usableGeometry(feature.geometry);
-
     if (terminal) {
-      // Checked before localization, so an explicitly ended record can still
-      // withdraw its predecessor with no geometry of its own.
+      // Checked before anything else, so an explicitly ended record withdraws its
+      // predecessor with no geometry of its own, whatever else of it cannot be read.
       return {
         record: {
           id,
@@ -917,6 +887,31 @@ function digitrafficSnapshotRecord(
         },
       };
     }
+    if (rawVersion != null && version === null) return refuse("invalid_version", "version");
+    if (rawVersionTime !== null && versionTime === null)
+      return refuse("invalid_version_time", "versionTime");
+
+    if (strictMetadata) {
+      const invalidField = [
+        ["versionTime", props.versionTime],
+        ["dataUpdatedTime", props.dataUpdatedTime],
+        ["releaseTime", props.releaseTime],
+        ["announcements[0].timeAndDuration.startTime", ann?.timeAndDuration?.startTime],
+        ["announcements[0].timeAndDuration.endTime", ann?.timeAndDuration?.endTime],
+      ].find(([, value]) => value != null && parseRestrictionInstant(value) === null);
+      if (invalidField) return refuse("invalid_timestamp", String(invalidField[0]));
+      const start = parseRestrictionInstant(ann?.timeAndDuration?.startTime);
+      const end = parseRestrictionInstant(ann?.timeAndDuration?.endTime);
+      if (start !== null && end !== null && end < start)
+        return refuse("invalid_window", "announcements[0].timeAndDuration");
+      if (
+        [props.versionTime, props.dataUpdatedTime, props.releaseTime, publicationTime].every(
+          (value) => value == null,
+        )
+      )
+        return refuse("missing_update_time");
+    }
+    const geometry = usableGeometry(feature.geometry);
 
     if (geometry === undefined) {
       skipEvent(src.id, "no_geometry", id);
@@ -1050,7 +1045,9 @@ export function parseDigitraffic(
 ): RoadEvent[] {
   const report = readableOf(parseDigitrafficInternal(geojson, src, {}, false), src.id);
   try {
-    return reconcileRoadSnapshots([report]).observations as RoadEvent[];
+    const { observations, records } = reconcileRoadSnapshots([report]);
+    endSaidOver(src.id, [report], records);
+    return observations as RoadEvent[];
   } catch (err) {
     // The tolerant entry point never fails a whole feed on a version conflict;
     // the reporting entry point is where such a snapshot is rejected.

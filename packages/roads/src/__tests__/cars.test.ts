@@ -29,7 +29,7 @@ describe("CARS events with values of the wrong shape", () => {
     const report = parseCarsSnapshot(JSON.stringify(doc), SRC, { fetchedAt: FETCHED });
     expect(report.inputCount).toBe(7);
     expect(report.records).toHaveLength(6);
-    expect(report.errors).toEqual([
+    expect(report.errors).toMatchObject([
       { code: "malformed_record", id: expect.stringMatching(/:TEST-1002$/), sourcePath: "$[1]" },
     ]);
   });

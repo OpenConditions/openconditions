@@ -444,7 +444,7 @@ describe("digitraffic v2 event fields", () => {
     delete props["releaseTime"];
     const withoutSourceTime = parseCurrent();
     expect(withoutSourceTime.records).toEqual([]);
-    expect(withoutSourceTime.errors).toEqual([
+    expect(withoutSourceTime.errors).toMatchObject([
       {
         code: "missing_update_time",
         id: "fi-digitraffic-events:GUID50465935",

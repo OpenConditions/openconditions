@@ -7,7 +7,7 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { str } from "./reader-fields.js";
+import { statedId, str } from "./reader-fields.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -192,7 +192,7 @@ function parsePlanned(records: unknown[], src: SourceDescriptor, now: string): R
     const id = str(r.id) ?? str(r.disruptionId) ?? str(r.eventId);
     const geometry = unwrapGeometry(r.geometry);
     if (!geometry) {
-      skipEvent(src.id, "no_geometry", id);
+      skipEvent(src.id, "no_geometry", statedId(r.id, r.disruptionId, r.eventId));
       continue;
     }
     if (!id) {
@@ -270,7 +270,7 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
     const id = str(p.id) ?? str(f.id) ?? str(p.eventId);
     const geometry = usableGeometry(f.geometry);
     if (!geometry) {
-      skipEvent(src.id, "no_geometry", id);
+      skipEvent(src.id, "no_geometry", statedId(p.id, f.id, p.eventId));
       continue;
     }
     if (!id) {

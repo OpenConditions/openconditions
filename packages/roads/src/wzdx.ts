@@ -16,7 +16,7 @@ import {
   wzdxClassification,
 } from "@openconditions/model-roads";
 import { msOf } from "./dedupe.js";
-import { skipEvent } from "./event-skips.js";
+import { endEvent, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
   LANE_STATUSES,
@@ -26,6 +26,7 @@ import {
   type RoadRef,
   type SituationHints,
 } from "./model.js";
+import { statedId } from "./reader-fields.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -722,8 +723,11 @@ function idOfUnread(feature: WzdxFeature | null | undefined): string | undefined
   if (!feature || typeof feature !== "object") return undefined;
   const { properties } = feature;
   const props = properties && typeof properties === "object" ? liftV3Properties(properties) : {};
-  const id = rawIdOf(feature, props);
-  return id === undefined ? undefined : qualified(props.core_details?.data_source_id, id);
+  const id = statedId(props.core_details?.id, feature.id, props["road_event_id"]);
+  const source = props.core_details?.data_source_id;
+  // Its data source is part of its id.
+  if (id === undefined || (source != null && statedId(source) === undefined)) return undefined;
+  return qualified(source, id);
 }
 
 /** A road event's id, qualified by its data source as the parser names events. */
@@ -825,7 +829,12 @@ export function parseWzdx(geojson: string | Buffer, src: SourceDescriptor): Road
   const sourceLocationMethod = locationMethodsOf(feed);
 
   for (const feature of features) {
-    const skip = (reason: RecordSkipReason) => skipEvent(src.id, reason, idOfUnread(feature));
+    const skip = (reason: RecordSkipReason) => {
+      const id = idOfUnread(feature);
+      skipEvent(src.id, reason, id);
+      const { status } = lifecycleOf(feature?.properties?.event_status, { count: 0 });
+      if (id !== undefined && status !== "active") endEvent(src.id, id);
+    };
     try {
       if (!feature || typeof feature !== "object") {
         skip("malformed");

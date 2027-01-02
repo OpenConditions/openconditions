@@ -1,9 +1,13 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, normaliseSeverity, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import {
+  type RecordSkipReason,
+  readList,
+  recordSkipped,
+} from "@openconditions/ingest-framework/importer";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { skipEvent } from "./event-skips.js";
+import { endEvent, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadRef } from "./model.js";
 import { buildLocalSchedule, isoDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
@@ -252,8 +256,8 @@ const STATUSES = {
 } as const;
 
 /** An event's status; one the vocabulary does not hold reads as active. */
-function open511Status(raw: string | undefined): (typeof STATUSES)[keyof typeof STATUSES] {
-  const key = raw?.toUpperCase() ?? "";
+function open511Status(raw: unknown): (typeof STATUSES)[keyof typeof STATUSES] {
+  const key = typeof raw === "string" ? raw.toUpperCase() : "";
   return Object.hasOwn(STATUSES, key) ? STATUSES[key as keyof typeof STATUSES] : "active";
 }
 
@@ -290,17 +294,22 @@ export function parseOpen511(json: string | Buffer, src: SourceDescriptor): Road
   let unknownValues = 0;
 
   for (const ev of events) {
+    const skip = (reason: RecordSkipReason) => {
+      const stated = typeof ev?.id === "string" && ev.id.trim() !== "" ? ev.id : undefined;
+      skipEvent(src.id, reason, stated === undefined ? undefined : localId(stated));
+      if (stated !== undefined && open511Status(ev.status) !== "active")
+        endEvent(src.id, localId(stated));
+    };
     try {
-      const named = typeof ev.id === "string" && ev.id.trim() !== "";
       const geometry = usableGeometry(ev.geography);
       if (geometry === undefined) {
-        skipEvent(src.id, "no_geometry", named ? localId(ev.id as string) : undefined);
+        skip("no_geometry");
         continue;
       }
       // The id is what every later poll names the event by; one made up per
       // poll would publish the same event anew each time.
       if (typeof ev.id !== "string" || ev.id.trim() === "") {
-        skipEvent(src.id, "malformed");
+        skip("malformed");
         continue;
       }
 
@@ -378,13 +387,8 @@ export function parseOpen511(json: string | Buffer, src: SourceDescriptor): Road
       unknownValues += unknownValuesOf(ev);
       out.push(event);
     } catch (err) {
-      const id: unknown = ev?.["id"];
-      skipEvent(
-        src.id,
-        "malformed",
-        typeof id === "string" && id.trim() !== "" ? localId(id) : undefined,
-      );
-      coreLog.warn("[open511] skipped malformed event:", id, err);
+      skip("malformed");
+      coreLog.warn("[open511] skipped malformed event:", ev?.id, err);
     }
   }
 

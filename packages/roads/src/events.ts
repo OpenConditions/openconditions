@@ -2,15 +2,13 @@ import {
   emptyParseOutput,
   keptUntil,
   type ParseOutput,
-  recordEnded,
   type SlotReader,
 } from "@openconditions/ingest-framework/importer";
-import { sourceRecordId } from "@openconditions/model";
-import { localIdOf } from "./event-skips.js";
 import type { RoadReaderFeed } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
 import { situationDrafts } from "./situation/assemble.js";
 import {
+  endSaidOver,
   type RoadSnapshotReport,
   readableOf,
   reconcileRoadSnapshots,
@@ -96,9 +94,7 @@ function readEvents(
     }
     keptUntil(source.id, until(fetchedAt));
   }
-  // Cancelled records are no longer among those that nobody can read.
-  for (const id of reconciled.terminalIds)
-    recordEnded(source.id, sourceRecordId("situation", source.id, localIdOf(source.id, id)));
+  endSaidOver(source.id, reports, reconciled.records);
   out.records = roadSnapshotAccounting(reconciled, members);
   return out;
 }

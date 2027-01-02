@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core";
-import { skipEvent } from "./event-skips.js";
+import { endEvent, skipEvent } from "./event-skips.js";
 import type { RoadEvent, UnresolvedRoadEvent } from "./model.js";
 
 /**
@@ -24,17 +24,27 @@ export interface RoadSnapshotRecord {
   /** Canonical digest of the record's source/content fields. */
   fingerprint: string;
   disposition: "accepted" | "terminal" | "unlocatable";
+  /** The source situation it is a record of, where the source groups them. */
+  situationId?: string;
   /** Present for accepted records; terminal/unlocatable ones may carry none. */
   event?: SnapshotEvent;
+}
+
+/** An input record that cannot be read, or the body itself, with what it still tells of itself. */
+export interface RoadSnapshotError
+  extends Partial<Pick<RoadSnapshotRecord, "version" | "versionTime" | "situationId">> {
+  code: string;
+  id: string | null;
+  sourcePath: string;
 }
 
 /** One partition's parse result. */
 export interface RoadSnapshotReport {
   inputCount: number;
-  /** How many of them broke their format and were left out ({@link readableOf}). */
-  unread?: number;
+  /** Those of them that broke their format and were left out ({@link readableOf}). */
+  unread?: readonly RoadSnapshotError[];
   records: RoadSnapshotRecord[];
-  errors: Array<{ code: string; id: string | null; sourcePath: string }>;
+  errors: RoadSnapshotError[];
 }
 
 /** The reconciled view across every partition of one source. */
@@ -139,9 +149,10 @@ export function snapshotFingerprint(event: SnapshotEvent): string {
 }
 
 /** A record's comparable rank: numeric version first, then version timestamp. */
-const rank = (r: RoadSnapshotRecord): [number, number] => [
+type Versioned = Partial<Pick<RoadSnapshotRecord, "version" | "versionTime">>;
+const rank = (r: Versioned): [number, number] => [
   r.version ?? -1,
-  r.versionTime === null ? -Infinity : Date.parse(r.versionTime),
+  r.versionTime == null ? -Infinity : Date.parse(r.versionTime),
 ];
 
 /**
@@ -149,7 +160,7 @@ const rank = (r: RoadSnapshotRecord): [number, number] => [
  * then the later valid version timestamp. 0 means equal-ranked, which callers
  * must treat as a conflict unless the content is identical.
  */
-export const compareSnapshotRank = (a: RoadSnapshotRecord, b: RoadSnapshotRecord): number => {
+export const compareSnapshotRank = (a: Versioned, b: Versioned): number => {
   const [av, at] = rank(a);
   const [bv, bt] = rank(b);
   return av === bv ? (at === bt ? 0 : at > bt ? 1 : -1) : av > bv ? 1 : -1;
@@ -187,16 +198,41 @@ export function readableOf(report: RoadSnapshotReport, sourceId: string): RoadSn
   const { inputCount, records, errors } = report;
   const error = errors.find(({ code }) => ENVELOPE_ERRORS.has(code));
   if (error) throw new Error(`snapshot parse error ${error.code} at ${error.sourcePath}`);
-  for (const { code, id, sourcePath } of errors) {
+  for (const { code, id, sourcePath, situationId } of errors) {
     coreLog.warn(`[roads] ${sourceId}: ${code} at ${sourcePath}`);
-    skipEvent(sourceId, "malformed", id ?? undefined);
+    skipEvent(sourceId, "malformed", id ?? undefined, situationId);
   }
-  return {
-    inputCount,
-    records,
-    errors: [],
-    ...(errors.length > 0 ? { unread: errors.length } : {}),
-  };
+  return { inputCount, records, errors: [], ...(errors.length > 0 ? { unread: errors } : {}) };
+}
+
+/**
+ * Says which events are over by the publisher's word, whatever else of them cannot be read:
+ * those whose newest version says so, and a situation all of whose listed records do. An
+ * older version ends nothing. `records` holds the selected version of each.
+ */
+export function endSaidOver(
+  sourceId: string,
+  reports: readonly Pick<RoadSnapshotReport, "unread">[],
+  records: readonly RoadSnapshotRecord[],
+): void {
+  const unread = reports.flatMap((report) => report.unread ?? []);
+  const newest = new Map<string | null, RoadSnapshotError>();
+  for (const error of unread) {
+    const held = newest.get(error.id);
+    if (held === undefined || compareSnapshotRank(error, held) > 0) newest.set(error.id, error);
+  }
+  const over = records.filter((record) => {
+    const other = newest.get(record.id);
+    return (
+      record.disposition === "terminal" &&
+      (other === undefined || compareSnapshotRank(other, record) <= 0)
+    );
+  });
+  const ids = new Set<string | null>(over.map(({ id }) => id));
+  const listed = new Set(
+    [...records, ...unread].flatMap(({ id, situationId }) => (ids.has(id) ? [] : [situationId])),
+  );
+  for (const { id, situationId } of over) endEvent(sourceId, id, situationId, listed);
 }
 
 /**
@@ -223,14 +259,14 @@ export function reconcileRoadSnapshots(reports: RoadSnapshotReport[]): Reconcile
         `snapshot parse error ${first.code} at ${first.sourcePath}${first.id ? ` for ${first.id}` : ""}`,
       );
     }
-    const accounted = report.records.length + (report.unread ?? 0);
+    const accounted = report.records.length + (report.unread?.length ?? 0);
     if (report.inputCount !== accounted) {
       throw new Error(
         `snapshot accounting mismatch: ${report.inputCount} input record(s), ${accounted} accounted`,
       );
     }
     inputCount += report.inputCount;
-    unread += report.unread ?? 0;
+    unread += report.unread?.length ?? 0;
     for (const record of report.records) {
       validateRecord(record);
       const existing = byId.get(record.id);

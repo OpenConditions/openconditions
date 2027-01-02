@@ -1,9 +1,14 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { listAt, readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
+import {
+  listAt,
+  type RecordSkipReason,
+  readAnswer,
+  recordSkipped,
+} from "@openconditions/ingest-framework/importer";
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
-import { skipEvent } from "./event-skips.js";
+import { endEvent, skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
 import { coarseType } from "./situation/classes.js";
@@ -248,18 +253,30 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
   let unknownValues = 0;
   for (const situations of results) {
     for (const sit of situations) {
+      const sitId = text(sit?.Id);
       // Only a query with includedeletedobjects returns these; a withdrawn situation is no event.
-      if (sit?.Deleted === true) continue;
+      if (sit?.Deleted === true) {
+        if (sitId) endEvent(src.id, sitId);
+        continue;
+      }
       const deviations = sit?.Deviation;
       if (!Array.isArray(deviations)) {
         // Events it has, and does not say which.
-        if (deviations != null) skipEvent(src.id, "malformed");
+        if (deviations != null) skipEvent(src.id, "malformed", undefined, sitId);
         continue;
       }
-      const sitId = text(sit.Id);
+      // While one of its deviations is not suspended, a situation is not.
+      const listed = new Set(
+        deviations.every((raw) => (raw as Deviation | null)?.Suspended === true) ? [] : [sitId],
+      );
       deviations.forEach((raw: unknown, index) => {
+        const skip = (reason: RecordSkipReason, id?: string) => {
+          skipEvent(src.id, reason, id, sitId);
+          if (id !== undefined && (raw as Deviation).Suspended === true)
+            endEvent(src.id, id, sitId, listed);
+        };
         if (raw === null || typeof raw !== "object") {
-          skipEvent(src.id, "malformed");
+          skip("malformed");
           return;
         }
         const dev = raw as Deviation;
@@ -267,14 +284,16 @@ export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor)
         if (excluded.has(rawType.toLowerCase())) return;
         const localId = text(dev.Id) ?? (sitId ? `${sitId}:${index}` : undefined);
         if (!localId) {
-          skipEvent(src.id, "malformed");
+          skip("malformed");
           return;
         }
         const wkts = [dev.Geometry?.Line?.WGS84, dev.Geometry?.WGS84, dev.Geometry?.Point?.WGS84];
         const geometry = wkts.reduce<Geometry | null>((g, wkt) => g ?? wktToGeometry(wkt), null);
         if (!geometry) {
           const placed = wkts.some((wkt) => text(wkt) !== undefined);
-          skipEvent(src.id, placed ? "malformed" : "no_geometry", localId);
+          // Its place in the list stands for an id it lacks, not for one nobody can read.
+          const stated = dev.Id == null ? localId : text(dev.Id);
+          skip(placed ? "malformed" : "no_geometry", stated);
           return;
         }
         if (rawType !== "" && !Object.hasOwn(TRAFIKVERKET_SITUATIONS, rawType.toLowerCase())) {

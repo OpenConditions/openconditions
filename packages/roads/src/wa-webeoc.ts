@@ -27,12 +27,15 @@ const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim() : undefined;
 const numberId = (v: unknown): string | undefined =>
   Number.isSafeInteger(v) && (v as number) >= 0 ? String(v) : undefined;
+/** A feature's id: the first it states, and none where that one cannot be read. */
 function identity(p: Record<string, unknown>): string | undefined {
   const guid = str(p["GlobalID"])?.replace(/^\{(.*)\}$/, "$1");
   if (guid && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(guid))
     return guid.toLowerCase();
+  if (p["GlobalID"] != null && p["GlobalID"] !== "") return undefined;
   const id = numberId(p["Id"]);
   if (id) return `id-${id}`;
+  if (p["Id"] != null) return undefined;
   const fid = numberId(p["FID"]);
   return fid ? `fid-${fid}` : undefined;
 }
@@ -95,7 +98,7 @@ export function parseWaWebeocSnapshot(
   for (const [index, feature] of doc.features.entries()) {
     const p = feature?.properties;
     const localId = p && typeof p === "object" ? identity(p) : undefined;
-    if (!p || !localId || feature.type !== "Feature") {
+    if (!p || !localId) {
       report.errors.push({ code: "invalid_identity", id: null, sourcePath: `features[${index}]` });
       continue;
     }
@@ -109,6 +112,10 @@ export function parseWaWebeocSnapshot(
     // Only an explicit publisher exclusion is terminal; an absent or unknown flag is not read.
     if (p.publishExt === "No") {
       report.records.push({ ...base, disposition: "terminal" });
+      continue;
+    }
+    if (feature.type !== "Feature") {
+      report.errors.push({ code: "invalid_type", id, sourcePath: `features[${index}]` });
       continue;
     }
     if (p.publishExt !== "Yes") {

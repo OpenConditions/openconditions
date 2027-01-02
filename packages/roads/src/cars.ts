@@ -12,6 +12,8 @@ import { buildLocalSchedule, jsDayToICal, type LocalSchedule, withTimezone } fro
 import { coarseOf } from "./situation/classes.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import {
+  endSaidOver,
+  type RoadSnapshotError,
   type RoadSnapshotRecord,
   type RoadSnapshotReport,
   readableOf,
@@ -363,25 +365,45 @@ function namesKnownPhrase(phrases: readonly string[], category: string | undefin
   return keys.length === 0 || keys.some((key) => Object.hasOwn(CARS_SITUATIONS, key));
 }
 
+/** The version an event states, as far as it can be read. */
+function versionOf(ev: CarsEvent): Pick<RoadSnapshotRecord, "version" | "versionTime"> {
+  const update = ev["update-number"];
+  return {
+    version:
+      typeof update === "number" && Number.isSafeInteger(update) && update >= 0 ? update : null,
+    versionTime: instantOf(ev["update-time"]) ?? null,
+  };
+}
+
 /** Account for one event: ended, withheld or nominal events are terminal, the rest accepted. */
 function carsRecord(
   raw: unknown,
   sourcePath: string,
   src: SourceDescriptor,
   fetchedAt: string,
-): { record?: RoadSnapshotRecord; error?: RoadSnapshotReport["errors"][number] } {
+): { record?: RoadSnapshotRecord; error?: RoadSnapshotError } {
   const ev = (raw !== null && typeof raw === "object" ? raw : {}) as CarsEvent;
   const rawEventId = typeof ev["event-id"] === "string" ? ev["event-id"] : "";
   const localId = rawEventId.trim();
   if (localId === "") return { error: { code: "missing_identity", id: null, sourcePath } };
   const id = `${src.id}:${localId}`;
-  const updateNumber = ev["update-number"];
-  const version =
-    typeof updateNumber === "number" && Number.isSafeInteger(updateNumber) && updateNumber >= 0
-      ? updateNumber
-      : null;
-  const versionTime = instantOf(ev["update-time"]) ?? null;
+  const { version, versionTime } = versionOf(ev);
+  const terminal = (why: string): { record: RoadSnapshotRecord } => ({
+    record: {
+      id,
+      version,
+      versionTime,
+      fingerprint: `terminal:${id}:${why}:${version ?? ""}:${versionTime ?? ""}`,
+      disposition: "terminal",
+    },
+  });
+  // Each is looked for before what cannot be read of the rest refuses the event.
+  if (ENDED_STATUSES.has((ev.status ?? "").toUpperCase())) return terminal("ended");
   const detail = ev.details?.[0] ?? {};
+  // Whether it is for the public is for the publisher to say, and nobody can read what it says.
+  if (detail.access !== undefined && typeof detail.access !== "string")
+    return { error: { code: "malformed_record", id, sourcePath, version, versionTime } };
+  if (detail.access !== undefined && detail.access !== PUBLIC_ACCESS) return terminal("withheld");
   const category = ev.headline?.category?.trim().toLowerCase();
   const condition = category === ROAD_CONDITIONS;
   const code = ev.headline?.code?.trim().toLowerCase() ?? "";
@@ -392,27 +414,7 @@ function carsRecord(
   const classification = condition
     ? conditionClassification(code)
     : carsClassification(phrases, category);
-  // Whether it is for the public is for the publisher to say, and nobody can read what it says.
-  if (detail.access !== undefined && typeof detail.access !== "string")
-    return { error: { code: "malformed_record", id, sourcePath } };
-  const terminal = ENDED_STATUSES.has((ev.status ?? "").toUpperCase())
-    ? "ended"
-    : detail.access !== undefined && detail.access !== PUBLIC_ACCESS
-      ? "withheld"
-      : condition && classification === undefined
-        ? "nominal"
-        : undefined;
-  if (terminal !== undefined) {
-    return {
-      record: {
-        id,
-        version,
-        versionTime,
-        fingerprint: `terminal:${id}:${terminal}:${version ?? ""}:${versionTime ?? ""}`,
-        disposition: "terminal",
-      },
-    };
-  }
+  if (condition && classification === undefined) return terminal("nominal");
   const geometry = usableGeometry(ev.geometry);
   if (geometry === undefined) {
     return {
@@ -497,6 +499,7 @@ export function parseCarsSnapshot(
         code: "malformed_record",
         id: named ? `${src.id}:${id.trim()}` : null,
         sourcePath,
+        ...(named ? versionOf(raw as CarsEvent) : {}),
       });
     }
   });
@@ -512,5 +515,7 @@ export function parseCarsSnapshot(
  */
 export function parseCars(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const report = readableOf(parseCarsSnapshot(input, src), src.id);
-  return reconcileRoadSnapshots([report]).observations as RoadEvent[];
+  const { observations, records } = reconcileRoadSnapshots([report]);
+  endSaidOver(src.id, [report], records);
+  return observations as RoadEvent[];
 }
