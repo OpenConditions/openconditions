@@ -364,6 +364,37 @@ describe("restriction record lifecycle", () => {
     expect(conditions.map((c) => c.id)).not.toContain(LANES);
   }, 120_000);
 
+  it.each([
+    ["cancelled", { status: "cancelled" }],
+    ["ended", { status: "ended" }],
+    ["past its end", { end: "2026-09-12T07:14:30.000Z" }],
+  ] as const)(
+    "never routes an effect of roadworks that are %s, whatever its own window says",
+    async (_, over) => {
+      await createGraph("rebuilding");
+      await runSource(feed, {
+        sql,
+        fetch: serve(weightOnly()),
+        lookup: fakeLookup,
+        now: () => "2026-09-12T07:14:00.000Z",
+        model: MODEL,
+      });
+      await placeOnGraph();
+      const own = { validity: { status: "active", start: "2026-09-01T00:00:00Z" } };
+      await sql`UPDATE conditions.situation_effect SET value = value || ${sql.json(own)}
+                 WHERE situation_id = ${WEIGHT_ID}`;
+      const at = new Date("2026-09-12T07:15:00.000Z");
+      expect((await routed(at)).map((c) => c.id)).toContain(LANES);
+      const { record } = (await stored(WEIGHT_ID))!;
+      const validity = { ...(record["validity"] as object), ...over } as Record<string, string>;
+      await sql`UPDATE conditions.situation SET validity_status = ${validity["status"]!},
+          valid_to = ${validity["end"] ?? null},
+          record = ${sql.json({ ...record, validity } as never)} WHERE id = ${WEIGHT_ID}`;
+      expect(await routed(at)).toEqual([]);
+    },
+    120_000,
+  );
+
   it("projects source checked time and freshness through the read path", async () => {
     await createGraph("rebuilding");
     await runSource(feed, {

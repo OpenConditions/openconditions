@@ -1,6 +1,6 @@
 import type { Attribution, Effect, RoutingRights, Validity } from "@openconditions/model";
 import type { LineString } from "geojson";
-import { selectionSettled, standingClauses } from "./live-rows.js";
+import { selectionSettled, standingClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 
 /** Effect kinds that constrain where or how a vehicle may drive. */
@@ -102,8 +102,10 @@ export interface SegmentConditionQuery {
  * An effect whose own location has no geometry (only a description) applies somewhere
  * the situation's binding does not establish, so it is not read at all.
  * What peers sent is bound to no graph here and never routed on, nor are this
- * instance's own situations of a source it reads from a peer. Its evidence is
- * fresh for no longer than the situation itself is served (`standingClauses`).
+ * instance's own situations of a source it reads from a peer. Nor is an effect
+ * read whose situation is over at `at` by its own word, whatever window the
+ * effect states for itself (`validityClauses`). Its evidence is fresh for no
+ * longer than the situation itself is served (`standingClauses`).
  * Ordered by situation, then effect.
  */
 export async function readSegmentConditionRows(
@@ -173,7 +175,8 @@ export async function readSegmentConditionRows(
            LEFT JOIN conditions.road_segment rs ON rs.segment_id = r.segment_id
           WHERE r.record_class = 'situation' AND r.record_id = b.record_id
             AND r.effect_id = b.effect_id) seg ON true
-      WHERE ${standingClauses("situation", "s", "now()").join(" AND ")} AND s.domain = 'roads'
+      WHERE ${standingClauses("situation", "s", "now()").join(" AND ")}
+        AND ${validityClauses("situation", "s", "$1").join(" AND ")} AND s.domain = 'roads'
         AND ${selectionSettled("s")}
         AND (e.kind = ANY($3::text[]) OR e.applicability_kind = 'unknown'
              OR e.normalization <> 'complete')

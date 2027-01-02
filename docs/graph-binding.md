@@ -87,7 +87,7 @@ On boot, ingest checks existing bindings in the background. It reuses results on
 
 ## Routing outputs
 
-`/segments/conditions.json` selects effects on a ready graph at the current resolver version. It checks effect validity and schedules, using situation validity when needed. A span missing its underlying segment prevents publication of the whole condition. Use the [version 2 consumer checks](routing.md#apply-a-condition) even for a strong match.
+`/segments/conditions.json` selects effects on a ready graph at the current resolver version. It checks effect validity and schedules, using situation validity when needed. Nothing of a situation that ended, was cancelled or is past its end is selected, even if an effect states a later end of its own. A span missing its underlying segment prevents publication of the whole condition. Use the [version 2 consumer checks](routing.md#apply-a-condition) even for a strong match.
 
 ### Consumer limitation: whole-way fallback
 
