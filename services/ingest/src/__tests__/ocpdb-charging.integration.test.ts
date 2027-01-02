@@ -184,6 +184,13 @@ const count = async (table: "feature" | "offer") =>
   )[0]!.n;
 
 const lastError = async () => (await lastAttempt(db.sql, feed.id)).error;
+/** The live states that are stored, which alone carry no end of their own. */
+const states = async () =>
+  (
+    await db.sql<{ state: string }[]>`
+      SELECT value_text AS state FROM conditions.observation_latest
+       WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`
+  ).map(({ state }) => state);
 
 it("withdraws no location that a repeated one took the place of, and says why", async () => {
   const { answers, poll, roles } = harness();
@@ -353,7 +360,9 @@ async function evidence() {
       offers: Date;
     }[]
   >`
-    SELECT accepted_attempt_id AS attempt, last_success_at AS success, freshness_deadline AS deadline,
+    SELECT (SELECT max(accepted_attempt) FROM conditions.source_endpoint
+             WHERE source_id = source AND confirms) AS attempt,
+           last_success_at AS success, freshness_deadline AS deadline,
            polled_at AS polled, readings_until AS readings, records_until AS records, offers_until AS offers
       FROM conditions.source_evidence JOIN conditions.source_status USING (source)
      WHERE source = ${feed.id}`;
@@ -729,3 +738,79 @@ it("waits for an accepted answer of every endpoint before local handback and arc
   expect(await archiveReadiness(sql)).toBe("ready");
   expect(await shown()).toBe(false);
 }, 60_000);
+
+it.each([
+  { since: "changes", minute: 35, held: true },
+  { since: "an hourly list", minute: 60, held: false },
+])(
+  "serves a restored backup again with a whole state only, when the process accepted $since after it",
+  async ({ minute: accepted, held }) => {
+    await approveFeed(db.sql, feed);
+    const moved = { uid: "259994189", status: "CHARGING", status_last_updated: when(30) };
+    let minute = 0;
+    let shrink = false;
+    const { fetch } = liveOnly((since) => {
+      const all = minute < 30 ? listed : [...listed.filter(({ uid }) => uid !== moved.uid), moved];
+      const changes = minute >= 30 && Date.parse(since ?? "") <= at(30) ? [moved] : [];
+      const items = since ? changes : shrink ? all.slice(0, 1) : all;
+      return Response.json({ items, total_count: items.length });
+    });
+    const first = await worker("first", fetch);
+    expect((await first.tick(0)).outcome).toBe("changed");
+    const answers = await first.park();
+
+    const living = db;
+    onTestFinished(() => living.close());
+    const backup = await createTestDatabase({ copyOf: living });
+    const second = await worker("second", fetch, answers);
+    await age(accepted);
+    minute = accepted;
+    expect((await second.tick(minute)).outcome).toBe("changed");
+    expect(await states()).toContain("charging");
+    const later = await second.park();
+
+    db = backup;
+    const { sql } = db;
+    expect(await states()).not.toContain("charging");
+    await sql`INSERT INTO conditions.instance_recovery
+      (origin, exported_at, exported_revision, restored_at, resumed_at)
+      VALUES ('database', now() - interval '1 day', 1, now(), now())`;
+    await sql`INSERT INTO conditions.source_authority
+      (source_id, logical_id, origin, generation, shown_origin, shown_generation, chosen_at, chosen_by)
+      VALUES (${feed.id}, ${feed.id}, NULL, 2, 'peer', 1, now(), 'test')`;
+    const returned = async () => {
+      const [row] = await sql<{ peer: boolean }[]>`
+        SELECT conditions.source_is_received(${feed.id}) AS peer`;
+      return { archive: await archiveReadiness(sql), peer: row!.peer };
+    };
+    const waiting = { archive: "waiting", peer: true };
+    const done = { archive: "ready", peer: false };
+
+    // A day on everything is due, and the publisher's list has one series of six.
+    const restored = await worker("restored", fetch, later);
+    shrink = true;
+    await age(1440);
+    for (minute of [1440, 1445]) {
+      expect(await restored.tick(minute)).toMatchObject({
+        outcome: "partial",
+        withheld: held ? 4 : 5,
+      });
+      expect(await returned()).toEqual(waiting);
+    }
+    // The list waits longer now, and only the changes are asked for.
+    minute = 1450;
+    const alone = await restored.tick(minute);
+    if (held) {
+      expect(alone.outcome).toBe("changed");
+    } else {
+      expect(await lastError()).toContain("no retained answer available");
+      expect(await returned()).toEqual(waiting);
+      shrink = false;
+      minute = 1470;
+      expect((await restored.tick(minute)).outcome).toBe("changed");
+    }
+    expect(await returned()).toEqual(done);
+    expect(await states()).toContain("charging");
+  },
+  60_000,
+);
