@@ -1,3 +1,4 @@
+import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { CurrentPage, Selection } from "../contract/index.js";
 import {
@@ -12,6 +13,7 @@ import {
   poll,
   publishCatalogue,
   publisherOf,
+  type Rec,
   receiverOf,
   shown,
   spaces,
@@ -19,7 +21,7 @@ import {
   startInstance,
 } from "./pull-fixtures.integration.js";
 
-/** Readings in no grant though their rows stand: past the end they state. */
+/** Readings in no grant though their rows stand: past the end they state, or withheld. */
 
 const START = "2026-10-01T10:00:00.000Z";
 const clock = clockAt(START);
@@ -168,6 +170,36 @@ describe("a reading past the end it states", () => {
     const { pages } = await exchange.walk(FLOW);
     expect(pages[0]).toMatchObject({ bodies: [], gone: [{ class: "observation" }] });
     expect(await held(FLOW)).toEqual({ shown: 0, missing: 0 });
+    expect((await exchange.check()).due).toEqual([]);
+  });
+});
+
+describe("a reading worked out of a source that keeps such to itself", () => {
+  const withheld = (expiresSec: number): Rec => {
+    const draft = speed("made", 50, START);
+    return {
+      ...draft,
+      provenance: { ...(draft["provenance"] as Rec), origin: "derived" },
+      freshness: { fetchedAt: START, expiresAt: later(expiresSec) },
+    };
+  };
+  const readings = (expiresSec: number) =>
+    poll(a, FLOW, clock.now, {
+      observations: [speed("measured", 60, START), withheld(expiresSec)],
+    });
+
+  it.each([
+    ["no", 1, 0],
+    ["yes", 2, 1],
+  ] as const)("is renewed for nobody: derive %s", async (derive, items, renewals) => {
+    await setPermissions(a.sql, FLOW, { derive });
+    await readings(600);
+    await exchange.ask([speeds]);
+    expect(said(await exchange.walk(FLOW))).toEqual({ items, ends: 0, renewals: 0 });
+    clock.advance(120);
+    await readings(1200);
+    expect(said(await exchange.walk(FLOW))).toEqual({ items: 0, ends: 0, renewals });
+    expect(await held(FLOW)).toEqual({ shown: items, missing: 0 });
     expect((await exchange.check()).due).toEqual([]);
   });
 });

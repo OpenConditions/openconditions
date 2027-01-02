@@ -101,10 +101,18 @@ function renewedInArea(selection: Selection, since: string, p: Bind): string {
 }
 
 /** Whether the row stands and may leave this instance, wherever and whatever it is. */
-function stands(cls: RecordClass, selection: Selection, p: Bind): string {
+function stands(
+  cls: RecordClass,
+  selection: Selection,
+  withheld: PublishedSource["withheld"],
+  p: Bind,
+): string {
   const clauses = ["r.access_mode = 'bulk'"];
   if (cls !== "observation") {
     clauses.push("r.tombstoned_at IS NULL", recordMayTake("r", "copy"));
+  } else if (recordWithheld(withheld, "derived", "copy")) {
+    // A series has its origin in its template alone, which is read only where the source asks for it.
+    clauses.push("r.template #>> '{provenance,origin}' IS DISTINCT FROM 'derived'");
   }
   if (selection.source === CROWD_SOURCE_ID && (cls === "situation" || cls === "observation")) {
     clauses.push(`r.evidence_state = ANY(${p(admittedEvidence(selection))}::text[])`);
@@ -183,6 +191,8 @@ interface ScanBase {
 export interface ScanQuery {
   cls: RecordClass;
   selection: Selection;
+  /** What the source withholds, as the page's snapshot has it. */
+  withheld: PublishedSource["withheld"];
   after: number;
   fence: number;
   /** Rows examined at most. */
@@ -253,7 +263,7 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
               ${renewedInArea(q.selection, since, p)} AS renewed,
               r.expires_at,
               COALESCE(${fits(q.cls, q.selection, p)}, false) AS fits,
-              (${stands(q.cls, q.selection, p)}) IS TRUE AS stands,
+              (${stands(q.cls, q.selection, q.withheld, p)}) IS TRUE AS stands,
               ${upcoming(q.cls, at)} AS upcoming,
               (${lapsed(q.cls, at)}) IS TRUE AS lapsed,
               ${
@@ -331,7 +341,7 @@ export async function loadGiven(
             ${record} AS record
        FROM conditions.${table} r
       WHERE r.source_id = ${p(source.id)} AND r.${position} = ANY(${p(positions)}::bigint[])
-        AND ${fits(cls, selection, p)} AND ${stands(cls, selection, p)}
+        AND ${fits(cls, selection, p)} AND ${stands(cls, selection, source.withheld, p)}
         AND NOT (${upcoming(cls, now)}) AND (${lapsed(cls, now)}) IS NOT TRUE`,
     values,
   );

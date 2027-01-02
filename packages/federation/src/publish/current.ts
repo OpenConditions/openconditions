@@ -214,6 +214,7 @@ async function buildPage(
     const scan = await scanRows(tx, {
       cls,
       selection,
+      withheld: source.withheld,
       after,
       fence,
       limit: budget.rows - spent.rows,
