@@ -213,6 +213,10 @@ const madeAt = (list: SegmentConditionsJson, evaluatedAt: Date, at: string | und
   ...(at ? [] : [list.at]),
 ];
 
+/** An answer without rows has no licence, which is not one that nobody knows. */
+const listed = (licenses: ReadonlySet<string>): string =>
+  licenses.size > 0 ? [...licenses].sort().join(", ") : "none";
+
 /** Header selectors come from served captured inputs, never source catalogue labels. */
 function capturedPermissionHeader(
   inputs: readonly (readonly string[] | null | undefined)[],
@@ -225,7 +229,7 @@ function capturedPermissionHeader(
       for (const license of input)
         licenses.add(/^[\x20-\x7e]+$/.test(license) ? license : "unknown");
   }
-  return licenses.size ? [...licenses].sort().join(", ") : "unknown";
+  return listed(licenses);
 }
 
 type RoutingSpeedRow = SegmentSpeedCsvRow & {
@@ -696,7 +700,7 @@ export function registerPublishRoutes(
     reply.header("Content-Type", "application/json");
     mustRevalidate(reply, madeAt(projected, evaluatedAt, q.at));
     const licenses = new Set(projected.conditions.map((c) => c.routing_evidence.source_license));
-    reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
+    reply.header("X-Data-License", listed(licenses));
     return reply.send({ ...exclusions, routing_evidence: projected });
   });
 
@@ -942,7 +946,7 @@ export function registerPublishRoutes(
         (c) => c.routing_evidence.source_license,
       ),
     );
-    reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
+    reply.header("X-Data-License", listed(licenses));
     return reply.send(projected);
   });
 

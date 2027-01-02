@@ -306,7 +306,7 @@ const PublishAt = z
 
 /** How a routing or speed product credits its sources, appended to its summary. */
 const LICENSE_HEADER =
-  " `X-Data-License` lists the licences of the rows served (`unknown` when there are none).";
+  " `X-Data-License` lists the licences of the rows served (`none` without any).";
 
 /**
  * The routing, speed and status products: every route here is registered by

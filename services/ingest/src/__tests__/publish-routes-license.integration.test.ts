@@ -66,7 +66,22 @@ describe("license enforcement on the redistributable export routes", () => {
       };
       expect(body.exclude_locations).toEqual([]);
       expect(body.routing_evidence).toMatchObject({ schema_version: 2, conditions: [] });
-      expect(res.headers["x-data-license"]).toBe("unknown");
+      // An answer without rows has no licence, which is not one that nobody knows.
+      expect(res.headers["x-data-license"]).toBe("none");
+      for (const url of [
+        `/segments/conditions.json?bbox=${BBOX}`,
+        "/segments.geojson?bbox=-30,-30,-29,-29",
+        "/segments/speed.csv",
+        "/segments/speed-ways.csv",
+        "/segments/profiles.json",
+      ]) {
+        const empty = await app.inject({ method: "GET", url });
+        expect([url, empty.statusCode, empty.headers["x-data-license"]]).toEqual([
+          url,
+          200,
+          "none",
+        ]);
+      }
     } finally {
       await app.close();
     }

@@ -3642,7 +3642,7 @@
     "/valhalla/exclusions.json": {
       "get": {
         "operationId": "getValhallaExclusions",
-        "summary": "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. Valhalla takes few points, so at most 45 are given: each closure gets one before any gets a second, and `omitted_closures` names the conditions left without. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. Valhalla takes few points, so at most 45 are given: each closure gets one before any gets a second, and `omitted_closures` names the conditions left without. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "bbox",
@@ -3714,7 +3714,7 @@
     "/segments.geojson": {
       "get": {
         "operationId": "listSegmentsGeoJson",
-        "summary": "The directed road segments inside `bbox` as a GeoJSON FeatureCollection, those with a speed first. It holds at most 20,000 and says `truncated: true` if the box has more. There is a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The directed road segments inside `bbox` as a GeoJSON FeatureCollection, those with a speed first. It holds at most 20,000 and says `truncated: true` if the box has more. There is a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "bbox",
@@ -3776,7 +3776,7 @@
     "/segments/speed-ways.csv": {
       "get": {
         "operationId": "getSegmentSpeedWays",
-        "summary": "OSM way IDs of matched speed links and opted-in travel-time routes, including those without a usable speed. The single column way_id holds up to 250,000 distinct IDs. Public requests exclude restricted inputs. Use only for indexing, never as evidence of a current speed. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "OSM way IDs of matched speed links and opted-in travel-time routes, including those without a usable speed. The single column way_id holds up to 250,000 distinct IDs. Public requests exclude restricted inputs. Use only for indexing, never as evidence of a current speed. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [],
         "security": [
           {},
@@ -3821,7 +3821,7 @@
     "/segments/speed.csv": {
       "get": {
         "operationId": "getSegmentSpeedCsv",
-        "summary": "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. Where the operator opted in, speeds derived from travel times follow the measured ones on ways without a measured link. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. Where the operator opted in, speeds derived from travel times follow the measured ones on ways without a measured link. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "coverage",
@@ -3884,7 +3884,7 @@
     "/segments/profiles.json": {
       "get": {
         "operationId": "getSegmentProfiles",
-        "summary": "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. A stretch is left out whole when any of its buckets was built from a source withheld from the scope or, in the public scope, from no recorded source. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. A stretch is left out whole when any of its buckets was built from a source withheld from the scope or, in the public scope, from no recorded source. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "coverage",
@@ -3947,7 +3947,7 @@
     "/segments/conditions.json": {
       "get": {
         "operationId": "getSegmentConditions",
-        "summary": "The bound effects in effect at `at`, optionally inside `bbox`, one row per effect keyed by directed OSM way spans, with each row's routing evidence (source, licence, attribution, rights, freshness and validity). Only `exact` and `likely` bindings are read. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The bound effects in effect at `at`, optionally inside `bbox`, one row per effect keyed by directed OSM way spans, with each row's routing evidence (source, licence, attribution, rights, freshness and validity). Only `exact` and `likely` bindings are read. `X-Data-License` lists the licences of the rows served (`none` without any).",
         "parameters": [
           {
             "name": "bbox",
