@@ -9,11 +9,11 @@ import { roadFeed } from "./helpers/road-feed.js";
 describe("German closure windows", () => {
   const warning = (description: string, startTimestamp?: string) =>
     parseAutobahn(
-      {
+      JSON.stringify({
         warning: [
           { identifier: "1", coordinate: { lat: 52, long: 7 }, description, startTimestamp },
         ],
-      },
+      }),
       { id: "de-test-events", country: "DE", attribution: "test", license: "CC0-1.0" },
     )[0]!;
 

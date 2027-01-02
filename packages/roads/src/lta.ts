@@ -1,9 +1,9 @@
+import { readList } from "@openconditions/ingest-framework/importer";
 import { LTA_SITUATIONS, ltaClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { recordsOf } from "./reader-fields.js";
 import { coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -49,11 +49,8 @@ function deriveId(ev: LtaIncident): string {
   return h.toString(36);
 }
 
-export function parseLtaIncidents(
-  input: string | Buffer | unknown,
-  src: SourceDescriptor,
-): RoadEvent[] {
-  const incidents = recordsOf(input, "the incident list", "value");
+export function parseLtaIncidents(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const incidents = readList(input, "the incident list", "value");
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;
   let malformed = 0;

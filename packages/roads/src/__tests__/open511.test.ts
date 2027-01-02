@@ -152,13 +152,6 @@ describe("parseOpen511 — DriveBC fixture", () => {
     expect(Object.hasOwn(linear!, "+linear_reference_km")).toBe(true);
   });
 
-  it("accepts a pre-parsed object as well as a JSON string", () => {
-    const obj = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
-    const events = parseOpen511(obj, DRIVEBC_SOURCE);
-
-    expect(events.length).toBeGreaterThan(0);
-  });
-
   it("skips events with no geography and does not throw", () => {
     const payload = {
       events: [
@@ -184,25 +177,25 @@ describe("parseOpen511 — DriveBC fixture", () => {
       ],
     };
 
-    const events = parseOpen511(payload, DRIVEBC_SOURCE);
+    const events = parseOpen511(JSON.stringify(payload), DRIVEBC_SOURCE);
     expect(events.length).toBe(1);
     expect(events[0]!.id).toBe("ca-bc-drivebc-events:HAS-GEO");
   });
 
   it("never throws on empty events array", () => {
-    expect(parseOpen511({ events: [] }, DRIVEBC_SOURCE)).toEqual([]);
+    expect(parseOpen511(JSON.stringify({ events: [] }), DRIVEBC_SOURCE)).toEqual([]);
   });
 
   it("refuses an answer without its events, and reads one of none", () => {
-    expect(() => parseOpen511({}, DRIVEBC_SOURCE)).toThrow("no list at events");
-    expect(parseOpen511({ events: [] }, DRIVEBC_SOURCE)).toEqual([]);
+    expect(() => parseOpen511(JSON.stringify({}), DRIVEBC_SOURCE)).toThrow("no list at events");
+    expect(parseOpen511(JSON.stringify({ events: [] }), DRIVEBC_SOURCE)).toEqual([]);
   });
 });
 
 describe("parseOpen511 — coarse type from the classification", () => {
   const parse = (event_type: string, event_subtypes?: string[]) =>
     parseOpen511(
-      {
+      JSON.stringify({
         events: [
           {
             id: "e1",
@@ -211,7 +204,7 @@ describe("parseOpen511 — coarse type from the classification", () => {
             geography: { type: "Point", coordinates: [-123, 49] },
           },
         ],
-      },
+      }),
       DRIVEBC_SOURCE,
     )[0]!;
 

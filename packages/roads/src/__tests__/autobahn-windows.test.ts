@@ -51,7 +51,7 @@ function validityOf(lines: readonly string[], startTimestamp?: string): Validity
     ...(startTimestamp ? { startTimestamp } : {}),
     description: ["Die Baustelle ist zu folgenden Zeiträumen gültig:", ...lines],
   };
-  const events = parseAutobahn({ closure: [item] }, SRC);
+  const events = parseAutobahn(JSON.stringify({ closure: [item] }), SRC);
   const [draft] = situationDrafts(events, { source: SRC, fetchedAt: "2026-08-01T10:00:00Z" });
   return draft?.["validity"] as Validity;
 }

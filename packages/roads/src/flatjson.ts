@@ -1,7 +1,6 @@
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { featuresToRoadEvents } from "./geojson.js";
 import type { RoadEvent } from "./model.js";
-import { recordsOf } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
@@ -12,11 +11,8 @@ import type { SourceDescriptor } from "./types.js";
  * root, or `mapping.arrayPath` when nested (e.g. LTA-style `{value:[…]}`).
  */
 
-export function parseFlatJson(
-  input: string | Buffer | unknown,
-  src: SourceDescriptor,
-): RoadEvent[] {
-  const rows = recordsOf(input, "the JSON answer", src.geojson?.arrayPath);
+export function parseFlatJson(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const rows = readList(input, "the JSON answer", src.geojson?.arrayPath);
   // A row that is no object has no fields to map.
   const records = rows.filter(
     (row): row is Record<string, unknown> =>

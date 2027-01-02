@@ -6,12 +6,12 @@ import { parseDatexSiteTable, siteTableOf } from "./reference-documents.js";
 
 it("keeps attribution and its license URL independent per feed event", () => {
   const events = parseAutobahn(
-    {
+    JSON.stringify({
       warning: [
         { identifier: "a", coordinate: { lat: 52, long: 7 } },
         { identifier: "b", coordinate: { lat: 50, long: 8 } },
       ],
-    },
+    }),
     {
       id: "de-test-events",
       country: "DE",

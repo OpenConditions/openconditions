@@ -42,14 +42,13 @@ describe("Buffer tolerance", () => {
     ["autobahn/warning.json", parseAutobahn, autobahn_src, "warning"],
     ["digitraffic/messages.json", parseDigitraffic, digitraffic_src, undefined],
   ] as const)(
-    "%s yields the same nonzero event count as a Buffer and an object",
+    "%s yields the same nonzero event count as a Buffer and as text",
     (path, parse, source, service) => {
-      const obj = JSON.parse(readFileSync(join(FIXTURES, path), "utf8"));
-      const buf = Buffer.from(JSON.stringify(obj), "utf8");
-      const fromObj = parse(obj, source, service);
-      const fromBuf = parse(buf, source, service);
+      const body = readFileSync(join(FIXTURES, path));
+      const fromText = parse(body.toString("utf8"), source, service);
+      const fromBuf = parse(body, source, service);
       expect(fromBuf.length).toBeGreaterThan(0);
-      expect(fromBuf.length).toBe(fromObj.length);
+      expect(fromBuf.length).toBe(fromText.length);
     },
   );
 });

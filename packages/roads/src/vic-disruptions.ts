@@ -1,4 +1,5 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { readAnswer } from "@openconditions/ingest-framework/importer";
 import { localDateInZone, type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
 import { VIC_SITUATIONS, vicClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
@@ -6,7 +7,7 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { answerOf, str } from "./reader-fields.js";
+import { str } from "./reader-fields.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -330,7 +331,7 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
  */
 export function parseVicDisruptions(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const now = new Date().toISOString();
-  const events = answerOf(input, "the disruption list", (payload) => {
+  const events = readAnswer(input, "the disruption list", (payload) => {
     const { disruptions, features } = obj(payload) ?? {};
     if (Array.isArray(disruptions)) return parsePlanned(disruptions, src, now);
     return Array.isArray(features) ? parseUnplanned(features, src, now) : undefined;

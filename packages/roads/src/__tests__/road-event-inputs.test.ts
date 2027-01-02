@@ -62,7 +62,9 @@ describe("mapped GeoJSON event fields", () => {
 describe("IBI511 polyline boundaries", () => {
   const event = (EncodedPolyline: string) =>
     parseIbi511(
-      [{ ID: 1, EventType: "Closures", Longitude: 7, Latitude: 52, EncodedPolyline }],
+      JSON.stringify([
+        { ID: 1, EventType: "Closures", Longitude: 7, Latitude: 52, EncodedPolyline },
+      ]),
       src,
     )[0];
   it.each(["?", "_", "?_", "???", "??_", "?!", "_______??", "~~~~~@?"])(
@@ -77,7 +79,9 @@ describe("IBI511 polyline boundaries", () => {
   });
 
   it("does not turn a truncated condition path into a line", () => {
-    expect(parseIbi511Conditions([{ Condition: "Icy", EncodedPolyline: "???" }], src)).toEqual([]);
+    expect(
+      parseIbi511Conditions(JSON.stringify([{ Condition: "Icy", EncodedPolyline: "???" }]), src),
+    ).toEqual([]);
   });
 });
 

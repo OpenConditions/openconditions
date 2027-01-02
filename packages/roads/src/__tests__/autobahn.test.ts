@@ -195,23 +195,17 @@ describe("parseAutobahn — warning fixture", () => {
         },
       ],
     };
-    const events = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
+    const events = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "warning");
     expect(events.length).toBe(1);
     expect(events[0]!.validFrom).toBeNull();
   });
 
-  it("accepts a pre-parsed object as well as a JSON string", () => {
-    const obj = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
-    const events = parseAutobahn(obj, AUTOBAHN_SOURCE, "warning");
-    expect(events.length).toBeGreaterThan(0);
-  });
-
   it("returns no events for an empty warning array", () => {
-    expect(parseAutobahn({ warning: [] }, AUTOBAHN_SOURCE, "warning")).toEqual([]);
+    expect(parseAutobahn(JSON.stringify({ warning: [] }), AUTOBAHN_SOURCE, "warning")).toEqual([]);
   });
 
   it("refuses a missing service key and an invalid JSON string", () => {
-    for (const body of [{}, { warning: null }, { message: "down" }, "not-valid-json"])
+    for (const body of ["{}", '{"warning":null}', '{"message":"down"}', "not-valid-json"])
       expect(() => parseAutobahn(body, AUTOBAHN_SOURCE)).toThrow("the Autobahn answer");
   });
 });
@@ -230,7 +224,7 @@ describe("parseAutobahn — roadworks service", () => {
         },
       ],
     };
-    const events = parseAutobahn(feed, AUTOBAHN_SOURCE, "roadworks");
+    const events = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "roadworks");
     expect(events.length).toBe(1);
     expect(events[0]!.type).toBe("roadworks");
     expect(events[0]!.isPlanned).toBe(true);
@@ -247,7 +241,7 @@ describe("parseAutobahn — classification", () => {
 
   it("keeps each service's coarse type and classifies by display type", () => {
     const [closure] = parseAutobahn(
-      { closure: [item({ display_type: "CLOSURE_ENTRY_EXIT" })] },
+      JSON.stringify({ closure: [item({ display_type: "CLOSURE_ENTRY_EXIT" })] }),
       AUTOBAHN_SOURCE,
       "closure",
     );
@@ -259,7 +253,7 @@ describe("parseAutobahn — classification", () => {
     });
 
     const [warning] = parseAutobahn(
-      { warning: [item({ display_type: "WARNING" })] },
+      JSON.stringify({ warning: [item({ display_type: "WARNING" })] }),
       AUTOBAHN_SOURCE,
       "warning",
     );
@@ -270,14 +264,14 @@ describe("parseAutobahn — classification", () => {
   it("classifies a closure located on a slip road as a ramp closure", () => {
     const located = (line: string) =>
       parseAutobahn(
-        {
+        JSON.stringify({
           closure: [
             item({
               display_type: "CLOSURE",
               description: ["Zeitraum dieser Bauphase:", "Beginn: 01.10.26 um 00:00 Uhr", "", line],
             }),
           ],
-        },
+        }),
         AUTOBAHN_SOURCE,
         "closure",
       )[0]!.situation?.classification;
@@ -314,7 +308,7 @@ describe("parseAutobahn — classification", () => {
   it("classifies an entry/exit closure located on a carriageway as a road closure", () => {
     const located = (...lines: string[]) =>
       parseAutobahn(
-        {
+        JSON.stringify({
           closure: [
             item({
               display_type: "CLOSURE_ENTRY_EXIT",
@@ -326,7 +320,7 @@ describe("parseAutobahn — classification", () => {
               ],
             }),
           ],
-        },
+        }),
         AUTOBAHN_SOURCE,
         "closure",
       )[0]!.situation?.classification;
@@ -361,7 +355,9 @@ describe("parseAutobahn — classification", () => {
   it("says which slip road a location line places the item on", () => {
     const carriagewayOf = (...lines: string[]) =>
       parseAutobahn(
-        { closure: [item({ display_type: "CLOSURE_ENTRY_EXIT", description: lines })] },
+        JSON.stringify({
+          closure: [item({ display_type: "CLOSURE_ENTRY_EXIT", description: lines })],
+        }),
         AUTOBAHN_SOURCE,
         "closure",
       )[0]!.roads?.[0]?.carriageway;
@@ -397,14 +393,14 @@ describe("parseAutobahn — classification", () => {
 
   it("leaves roadworks on a slip road classified as roadworks", () => {
     const [works] = parseAutobahn(
-      {
+      JSON.stringify({
         roadworks: [
           item({
             display_type: "ROADWORKS",
             description: ["Abfahrt von der A57: AK Meerbusch (aus Richtung Geismühle)"],
           }),
         ],
-      },
+      }),
       AUTOBAHN_SOURCE,
       "roadworks",
     );
@@ -413,7 +409,9 @@ describe("parseAutobahn — classification", () => {
 
   it("classifies a traffic-flow warning as congestion of its abnormal traffic type", () => {
     const [flow] = parseAutobahn(
-      { warning: [item({ display_type: "WARNING", abnormalTrafficType: "QUEUING_TRAFFIC" })] },
+      JSON.stringify({
+        warning: [item({ display_type: "WARNING", abnormalTrafficType: "QUEUING_TRAFFIC" })],
+      }),
       AUTOBAHN_SOURCE,
       "warning",
     );
@@ -493,7 +491,7 @@ describe("parseAutobahn — delaySeconds from congestion delayTimeValue", () => 
         },
       ],
     };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
+    const [ev] = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "warning");
     expect(ev!.type).toBe("congestion");
     expect(ev!.delaySeconds).toBeUndefined();
   });
@@ -517,7 +515,7 @@ describe("parseAutobahn — delaySeconds from congestion delayTimeValue", () => 
         },
       ],
     };
-    const events = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
+    const events = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "warning");
     const bad = events.find((ev) => ev.id.includes("bad-delay"));
     const zero = events.find((ev) => ev.id.includes("zero-delay"));
     expect(bad!.delaySeconds).toBeUndefined();
@@ -533,7 +531,8 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
         coordinate: { lat: 50.8, long: 6.5 },
         startTimestamp: `${date} 10:00`,
       };
-      return parseAutobahn({ warning: [item] }, AUTOBAHN_SOURCE, "warning")[0]!.validFrom;
+      return parseAutobahn(JSON.stringify({ warning: [item] }), AUTOBAHN_SOURCE, "warning")[0]!
+        .validFrom;
     };
     expect(start("28.03.2026")).toBe("2026-03-28T09:00:00.000Z");
     const formatters = vi.spyOn(Intl, "DateTimeFormat");
@@ -562,7 +561,7 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
         },
       ],
     };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
+    const [ev] = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "warning");
     // 06.07.26 05:00 CEST == 03:00Z (not 05:00Z).
     expect(ev!.validTo).toBe("2026-07-06T03:00:00.000Z");
     expect(ev!.schedule).toBeUndefined();
@@ -586,7 +585,7 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
         },
       ],
     };
-    const events = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
+    const events = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "warning");
     const structured = events.find((e) => e.id.includes("start-structured"));
     const prose = events.find((e) => e.id.includes("start-prose-only"));
     expect(structured!.validFrom).toBe("2026-07-10T20:00:00.000Z");
@@ -611,7 +610,7 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
         },
       ],
     };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "closure");
+    const [ev] = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "closure");
     // One recurrence window: nightly 20:00–05:00 (Europe/Berlin) over the span.
     expect(ev!.schedule).toEqual([
       {
@@ -645,7 +644,7 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
         },
       ],
     };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "closure");
+    const [ev] = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "closure");
     expect(ev!.schedule).toEqual([
       {
         repeatFrequency: "P1D",
@@ -677,7 +676,7 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
         },
       ],
     };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "closure");
+    const [ev] = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "closure");
     // A ≥24h span is continuous → validFrom/validTo set, NO misleading schedule.
     expect(ev!.schedule).toBeUndefined();
     expect(ev!.validFrom).toBe("2025-12-31T23:00:00.000Z"); // 01.01.26 00:00 CET
@@ -695,7 +694,7 @@ describe("parseAutobahn — structured validity (Europe/Berlin)", () => {
         },
       ],
     };
-    const [ev] = parseAutobahn(feed, AUTOBAHN_SOURCE, "warning");
+    const [ev] = parseAutobahn(JSON.stringify(feed), AUTOBAHN_SOURCE, "warning");
     expect(ev!.validTo).toBeNull();
     expect(ev!.schedule).toBeUndefined();
   });
@@ -709,7 +708,7 @@ describe("parseAutobahn — restrictions from prose", () => {
       coordinate: { lat: 50.8, long: 6.5 },
       description,
     };
-    const [event] = parseAutobahn({ warning: [item] }, AUTOBAHN_SOURCE, "warning");
+    const [event] = parseAutobahn(JSON.stringify({ warning: [item] }), AUTOBAHN_SOURCE, "warning");
     return event!.restrictions;
   }
 

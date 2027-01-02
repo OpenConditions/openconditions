@@ -3,6 +3,7 @@ import { coreLog, deriveSeverity } from "@openconditions/core";
 import {
   listAt,
   type RecordSkipReason,
+  readAnswer,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import {
@@ -23,7 +24,6 @@ import {
   type RoadRef,
   type SituationHints,
 } from "./model.js";
-import { answerOf } from "./reader-fields.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -796,8 +796,8 @@ function unreadVersion(feed: WzdxFeed): string | undefined {
  * (`unknown_type`). An enumerated value outside the standard is left out of
  * the event that carries it and counted as `unknown_value`.
  */
-export function parseWzdx(geojson: string | Buffer | object, src: SourceDescriptor): RoadEvent[] {
-  const feed = answerOf(geojson, "the WZDx feed", (doc) => {
+export function parseWzdx(geojson: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const feed = readAnswer(geojson, "the WZDx feed", (doc) => {
     listAt(doc, "the WZDx feed", "features");
     return doc as WzdxFeed & { features: NonNullable<WzdxFeed["features"]> };
   });

@@ -1,12 +1,11 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { listAt } from "@openconditions/ingest-framework/importer";
+import { listAt, readAnswer } from "@openconditions/ingest-framework/importer";
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { answerOf } from "./reader-fields.js";
 import { coarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -236,13 +235,10 @@ function severityOf(code: number | undefined): RoadEvent["severity"] {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
 
-export function parseTrafikverket(
-  input: string | Buffer | unknown,
-  src: SourceDescriptor,
-): RoadEvent[] {
+export function parseTrafikverket(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const what = "the object API answer";
   // A query the API refuses has an ERROR where its Situation list would be.
-  const results = answerOf(input, what, (doc) =>
+  const results = readAnswer(input, what, (doc) =>
     listAt(doc, what, "RESPONSE.RESULT").map((result) => listAt(result, what, "Situation")),
   ) as Situation[][];
 

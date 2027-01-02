@@ -1,11 +1,10 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, normaliseSeverity, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadRef } from "./model.js";
-import { recordsOf } from "./reader-fields.js";
 import { buildLocalSchedule, isoDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseOf } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
@@ -283,8 +282,8 @@ function unknownValuesOf(ev: Open511Event): number {
  * (prefixed with "+") are collected into externalRefs. The result is deduped
  * before return.
  */
-export function parseOpen511(json: string | Buffer | object, src: SourceDescriptor): RoadEvent[] {
-  const events = recordsOf(json, "the Open511 answer", "events") as Open511Event[];
+export function parseOpen511(json: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const events = readList(json, "the Open511 answer", "events") as Open511Event[];
 
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;

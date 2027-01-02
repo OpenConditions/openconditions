@@ -1,6 +1,6 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, deriveSeverity } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   localDateInZone,
   localTimeInZone,
@@ -12,7 +12,6 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { feedOrigin } from "./feed-origin.js";
 import { isoDuration } from "./iso-duration.js";
 import type { LaneStatus, Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
-import { answerOf } from "./reader-fields.js";
 import { type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
@@ -444,12 +443,12 @@ function detectService(payload: AutobahnPayload): AutobahnService | undefined {
 }
 
 export function parseAutobahn(
-  json: string | Buffer | object,
+  json: string | Buffer,
   src: SourceDescriptor,
   service?: "warning" | "closure" | "roadworks",
 ): RoadEvent[] {
   // An answer names its service by the list it holds; one without any is none.
-  const [resolvedService, items] = answerOf(json, "the Autobahn answer", (doc) => {
+  const [resolvedService, items] = readAnswer(json, "the Autobahn answer", (doc) => {
     const payload = (doc ?? {}) as AutobahnPayload;
     const named = service ?? detectService(payload);
     const list = named && payload[named];

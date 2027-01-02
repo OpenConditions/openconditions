@@ -1,10 +1,10 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { readList } from "@openconditions/ingest-framework/importer";
 import { IBI511, ibi511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { recordsOf } from "./reader-fields.js";
 import type { CoarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -140,8 +140,8 @@ function typeOf(ev: IbiEvent): CoarseType {
   return base;
 }
 
-export function parseIbi511(input: string | Buffer | unknown, src: SourceDescriptor): RoadEvent[] {
-  const events = recordsOf(input, "the event list");
+export function parseIbi511(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const events = readList(input, "the event list");
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;
   let malformed = 0;
@@ -314,11 +314,8 @@ function conditionGeometry(rec: IbiConditionRecord): RoadEvent["geometry"] | und
  * geometry are counted as such, and those that are no object as malformed.
  * Throws on a body that is no list.
  */
-export function parseIbi511Conditions(
-  input: string | Buffer | unknown,
-  src: SourceDescriptor,
-): RoadEvent[] {
-  const records = recordsOf(input, "the condition list");
+export function parseIbi511Conditions(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
+  const records = readList(input, "the condition list");
   const now = new Date().toISOString();
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;

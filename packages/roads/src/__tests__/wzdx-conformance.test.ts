@@ -91,7 +91,8 @@ beforeEach(() => __resetSkips());
 /** An error as `<path> <message>`, without Ajv's parameters. */
 const brief = (error: string) => error.replace(/ \{.*\}$/, "");
 
-const parse = (feed: unknown) => parseWzdx(feed as object, SRC);
+const parse = (feed: unknown) =>
+  parseWzdx(typeof feed === "string" ? feed : JSON.stringify(feed), SRC);
 const draftsOf = (events: readonly RoadEvent[]) => situationDrafts(events, { source: SRC });
 
 describe("WZDx fixtures against the schema of the version they declare", () => {
@@ -1036,7 +1037,7 @@ const COVERAGE: Record<string, Coverage> = {
       const info = (feed["feed_info"] ?? feed["road_event_feed_info"]) as Json;
       info["license"] = license;
       expect(feedValidators[version](feed)).toEqual([]);
-      const events = parseWzdx(feed, source);
+      const events = parseWzdx(JSON.stringify(feed), source);
       const attribution = { provider: source.attribution, license: source.license };
       expect(events).toMatchObject([
         { origin: { attribution: { ...attribution, url: source.licenseUrl } } },

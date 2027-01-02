@@ -1,10 +1,11 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { readAnswer } from "@openconditions/ingest-framework/importer";
 import { OHGO_SITUATIONS, ohgoClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { answerOf, str } from "./reader-fields.js";
+import { str } from "./reader-fields.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -64,7 +65,7 @@ const ROAD_STATE_BY_STATUS: Record<string, NonNullable<RoadEvent["roadState"]>> 
 
 /** The `{ Results: [...] }` envelope, tolerating either casing. */
 const records = (input: string | Buffer): unknown[] =>
-  answerOf(input, "the OHGO answer", (payload) => {
+  readAnswer(input, "the OHGO answer", (payload) => {
     const results =
       payload && typeof payload === "object" ? field(payload as Record_, "Results") : undefined;
     return Array.isArray(results) ? results : undefined;
