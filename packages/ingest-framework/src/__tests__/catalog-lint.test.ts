@@ -149,7 +149,7 @@ describe("lintCatalog", () => {
     };
     const both = def({
       homepage: "https://op.example",
-      endpoints: { main: { url: "${@overpass.url}?k=${@overpass.key}", cadenceSec: 300 } },
+      endpoints: { main: { url: "https://op.example/?k=${@overpass.key}", cadenceSec: 300 } },
     });
     expect(messages([file([both])], keyed)).toEqual([
       "shared group overpass is used by 1 feed; a group serves at least two",
@@ -694,6 +694,56 @@ describe("lintCatalog", () => {
     expect(urlMessages("https://example.test/cap/")).toEqual([]);
     expect(urlMessages("http://10.0.0.1/cap/")).toEqual([
       expect.stringMatching(/endpoint main URL http:\/\/10\.0\.0\.1\/cap\/ is not public/),
+    ]);
+  });
+
+  test("an address with a credential in it must lead to a public host as well", () => {
+    const credentials = { key: { title: "Key" } };
+    const endpoints = { main: { url: "https://10.0.0.1/${key}", cadenceSec: 60 } };
+    const homepage = "https://op.example";
+    expect(messages([file([def({ homepage, endpoints, credentials })])])).toEqual([
+      expect.stringMatching(/endpoint main URL .* is not public/),
+    ]);
+  });
+
+  test("an address begins with a setting, never with a field of an account", () => {
+    const begun = (fields: SharedCredentials["groups"][string]) =>
+      messages(
+        [
+          file([
+            def({
+              homepage: "https://op.example",
+              endpoints: { main: { url: "${@base.url}/feed", cadenceSec: 60 } },
+            }),
+          ]),
+        ],
+        { groups: { base: fields } },
+      ).filter((message) => message.includes("begins with"));
+    expect(begun({ url: { title: "Base", default: "https://base.example" } })).toEqual([]);
+    expect(begun({ url: { title: "Base" } })).toEqual([
+      "endpoint main URL begins with @base.url, which is no setting with a default",
+    ]);
+  });
+
+  test("no listing is walked that another page names", () => {
+    const walked = (index: object) =>
+      messages([
+        file([
+          def({
+            endpoints: {
+              main: { url: "https://example.test/latest", cadenceSec: 120, ...index },
+              files: {
+                url: "{item}",
+                cadenceSec: 120,
+                each: { role: "main", links: ['href="([^"]+)"'] },
+              },
+            },
+          }),
+        ]),
+      ]).filter((message) => message.includes("walks"));
+    expect(walked({})).toEqual([]);
+    expect(walked({ follow: { path: "next" } })).toEqual([
+      "endpoint files walks the links of main, which is followed to an address its publisher names",
     ]);
   });
 

@@ -1,3 +1,4 @@
+import { addressIssue } from "./address.js";
 import { credentialRefs, isSettingsGroup } from "./credentials.js";
 import { deriveFeedId, type Region } from "./ids.js";
 import {
@@ -53,31 +54,14 @@ function dataCadenceSec(feed: FeedDefinition, id: string): number {
   return Math.min(...cadences);
 }
 
-/** `https://host` and nothing more: https, the default port, no path, no credentials. */
-function plainHttpsOrigin(text: string): string | undefined {
-  try {
-    const url = new URL(text);
-    if (url.protocol !== "https:" || url.port !== "" || url.username || url.password) {
-      return undefined;
-    }
-    return url.origin;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
- * The origin an endpoint template names, read off the written text: scheme and
- * authority up to the first `/`, `?` or `#`. An authority with a placeholder
- * names none: a credential there must not reach a credit link, and a shared
- * settings base is the instance's own service (perhaps plain http), not the
- * publisher's site.
+ * The origin an endpoint template names: https, on the default port. A shared
+ * settings base names none: it is the instance's own service (perhaps plain
+ * http), not the publisher's site.
  */
 function templateOrigin(template: string): string | undefined {
-  const written = /^https:\/\/([^/?#]*)/.exec(template);
-  const authority = written?.[1];
-  if (authority === undefined || authority.includes("${")) return undefined;
-  return plainHttpsOrigin(`https://${authority}`);
+  const url = addressIssue(template) === undefined ? URL.parse(template) : undefined;
+  return url?.protocol === "https:" && url.port === "" ? url.origin : undefined;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { ACCESS_MODES, AttributionPolicy, SOURCE_TIERS } from "@openconditions/model";
 import { type ZodRawShape, z } from "zod";
+import { addressIssue, endpointAddressIssue } from "./address.js";
 import { FEED_QUALIFIER, FEED_TOKEN } from "./ids.js";
 import { MAX_UTC_MINUTES_BACK } from "./templates.js";
 
@@ -14,10 +15,20 @@ const RAW_RETENTION_CLASSES = ["situation", "observation", "reference", "none"] 
 const FIELD_NAME = /^[a-z][a-z0-9_]*$/;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** An address that is written out, to ask or to link to; see {@link addressIssue}. */
+const address = z
+  .string()
+  .superRefine((value, ctx) => {
+    const message = addressIssue(value);
+    if (message !== undefined) ctx.addIssue({ code: "custom", message });
+  })
+  // After it, since this one trims what it is given.
+  .url();
+
 /** Per-key credential-acquisition guide (rendered in the admin panel). */
 export const credentialSetupSchema = z
   .object({
-    url: z.string().url().optional(),
+    url: address.optional(),
     urlLabel: z.string().optional(),
     steps: z.array(z.string()).optional(),
     cost: z.string().optional(),
@@ -65,7 +76,7 @@ export const feedAuthSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("oauth2-client-credentials"),
-      tokenUrl: z.string().url(),
+      tokenUrl: address,
       clientId: credentialRef,
       clientSecret: credentialRef,
       scope: z.string().optional(),
@@ -82,9 +93,9 @@ export const feedAuthSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("oauth2-authorization-code"),
-      authorizeUrl: z.string().url(),
-      tokenUrl: z.string().url(),
-      redirectUri: z.string().url(),
+      authorizeUrl: address,
+      tokenUrl: address,
+      redirectUri: address,
       clientId: credentialRef,
       scope: z.string().optional(),
       responseMode: z.enum(["query", "fragment"]).optional(),
@@ -187,7 +198,7 @@ const eachSchema = z
 
 /** The fields of a feed's own terms; see `FeedTerms`. */
 const termsShape = {
-  url: z.string().url().optional(),
+  url: address.optional(),
   reviewedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
   /**
    * Changed by hand when what a feed may be used or contacted for changes
@@ -476,6 +487,10 @@ export const endpointSchema = z
       }
     }
     for (const url of [e.url, ...(e.urls ?? [])]) {
+      // A walked item is the address of a link, below the listing that names it.
+      const walked = e.each?.links !== undefined && url === "{item}";
+      const issue = url === undefined || walked ? undefined : endpointAddressIssue(url);
+      if (issue !== undefined) ctx.addIssue({ code: "custom", message: issue });
       if (url !== undefined && !utcDatePlaceholdersValid(url)) {
         ctx.addIssue({
           code: "custom",
@@ -648,7 +663,7 @@ export const feedBaseShape = {
   extrasFederate: z.boolean().optional(),
   rawRetention: z.enum(RAW_RETENTION_CLASSES).optional(),
   license: z.string().min(1),
-  licenseUrl: z.string().url().optional(),
+  licenseUrl: address.optional(),
   /**
    * The credit shown with the feed's data. `{year}`, its only placeholder, is
    * the UTC year of the data credited (a record's time, else now); see
@@ -657,14 +672,12 @@ export const feedBaseShape = {
   attribution: z.string().min(1),
   attributionPolicy: AttributionPolicy.optional(),
   terms: feedTermsSchema.optional(),
-  privacyUrl: z.string().url(),
+  privacyUrl: address,
   /**
    * The publisher's site, where the attribution links to. Unwritten, it is the
    * origin of the first data endpoint, see `deriveHomepage`.
    */
-  homepage: z
-    .string()
-    .url()
+  homepage: address
     .refine((url) => url.startsWith("https://"), { message: "homepage must be an https URL" })
     .optional(),
   coverage: z

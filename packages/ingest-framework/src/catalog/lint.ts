@@ -2,6 +2,7 @@ import { slotFacts } from "@openconditions/importer-contract";
 import { ATTRIBUTION_YEAR, unknownAttributionPlaceholders } from "../attribution.js";
 import { assertPublicUrl } from "../egress.js";
 import { providerMethodIssues } from "../provider-policy.js";
+import { SETTING_BASE } from "./address.js";
 import { cellRadiusKm, usesCellPlaceholder } from "./cells.js";
 import {
   credentialEnvName,
@@ -44,8 +45,8 @@ function regionFileSchemaRef(domain: string): string {
   return `../schema/${domain}.schema.json`;
 }
 
-/** The URLs a feed fetches that are written out in full: no `${…}` placeholder. */
-function staticFetchUrls(feed: FeedDefinition): { label: string; url: string }[] {
+/** The URLs a feed fetches whose host its definition has: all but those that begin with a setting. */
+function writtenFetchUrls(feed: FeedDefinition): { label: string; url: string }[] {
   const out: { label: string; url: string }[] = [];
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
     // A walked endpoint's URL is each link found below a listing, never
@@ -64,7 +65,7 @@ function staticFetchUrls(feed: FeedDefinition): { label: string; url: string }[]
   if (feed.auth?.kind === "oauth2-authorization-code") {
     out.push({ label: "auth authorizeUrl", url: feed.auth.authorizeUrl });
   }
-  return out.filter(({ url }) => !url.includes("${"));
+  return out.filter(({ url }) => !SETTING_BASE.test(url));
 }
 
 /** A feed's id from its definition and the region of the file it is written in. */
@@ -211,6 +212,12 @@ function eachIssues(feed: FeedDefinition): string[] {
     }
     if (source.each) {
       return [`endpoint ${role} each reads ${endpoint.each.role}, which is itself per-item`];
+    }
+    // A walk carries the feed's credentials to wherever its listing lies.
+    if (endpoint.each.links && source.follow) {
+      return [
+        `endpoint ${role} walks the links of ${endpoint.each.role}, which is followed to an address its publisher names`,
+      ];
     }
     return [];
   });
@@ -385,9 +392,18 @@ function attributionIssues(feed: FeedDefinition): string[] {
   );
 }
 
-function urlIssues(feed: FeedDefinition): string[] {
+function urlIssues(feed: FeedDefinition, shared: SharedCredentials): string[] {
   const out: string[] = [];
-  for (const { label, url } of staticFetchUrls(feed)) {
+  for (const [role, { url, urls = [] }] of Object.entries(feed.endpoints)) {
+    for (const address of url === undefined ? urls : [url, ...urls]) {
+      // A review names the host of a setting. That of an account's field nobody would see.
+      const [, ref = ""] = SETTING_BASE.exec(address) ?? [];
+      if (ref !== "" && !isSettingsGroup(shared.groups[sharedGroup(ref) ?? ""] ?? {})) {
+        out.push(`endpoint ${role} URL begins with ${ref}, which is no setting with a default`);
+      }
+    }
+  }
+  for (const { label, url } of writtenFetchUrls(feed)) {
     try {
       assertPublicUrl(url);
     } catch (err) {
@@ -434,7 +450,7 @@ function confidentialityIssues(
  * two feeds (one when every field has a default: a group of settings), no two
  * declared fields read from one env var (or its `_FILE`);
  * known licences, `NOASSERTION` with terms; no attribution placeholder but
- * `{year}`; public static URLs; HTTPS wherever a credential is sent; no enabled feed asking its publisher in a way
+ * `{year}`; public hosts; HTTPS wherever a credential is sent; no enabled feed asking its publisher in a way
  * the publisher forbids (`providerMethodIssues`); the domain's
  * `$schema` and its own feed checks (`lintFeed`); no future `disabled.since`; the
  * feeds of one OAuth2 grant agreeing on how it is obtained; and catalogue parents with a usable
@@ -501,7 +517,7 @@ export function lintCatalog(
         ...credentialIssues(feed, credentials),
         ...rightsIssues(feed),
         ...attributionIssues(feed),
-        ...urlIssues(feed),
+        ...urlIssues(feed, credentials),
         ...confidentialityIssues(feed, credentials.groups),
         ...(feed.disabled ? [] : providerMethodIssues(feed, credentials.groups)),
         ...(domain.lintFeed?.(feed) ?? []),

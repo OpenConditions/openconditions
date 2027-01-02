@@ -53,7 +53,7 @@ function cataloguedFeed(
   };
   const feed = makeFeed(
     id,
-    { url: "https://registry.test/index" },
+    { url: new URL("/index", urls[0] ?? "https://registry.test").href },
     {
       catalog: { resolver: resolver.id },
       ...extra,
@@ -294,7 +294,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
 
   it("prefers the catalog over the parent's own url", async () => {
     const { feed, opts } = cataloguedFeed("both", ["https://x.test/a"], {
-      endpoints: { main: { url: "https://static.test/should-not-be-used", cadenceSec: 300 } },
+      endpoints: { main: { url: "https://x.test/should-not-be-used", cadenceSec: 300 } },
     });
     const bufs = await fetchBuffers(
       feed,
@@ -331,7 +331,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
     };
     const feed = makeFeed(
       "roles",
-      { url: "https://registry.test" },
+      { url: "https://a.test" },
       {
         catalog: { resolver: "roles" },
       },
@@ -355,7 +355,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
         {
           qualifier: "us",
           name: "us",
-          endpoints: { main: { url: "https://us.example/f", cadenceSec: 300 } },
+          endpoints: { main: { url: "https://registry.test/us", cadenceSec: 300 } },
           selectionState: "approved",
           attribution: "US",
         },
@@ -385,7 +385,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
     expect(result.status).toBe("fetched");
     if (result.status !== "fetched") throw new Error("expected fetched");
     expect(result.buffers).toHaveLength(1);
-    expect(seen).toEqual(["https://us.example/f"]);
+    expect(seen).toEqual(["https://registry.test/us"]);
   });
 
   it("fetches no child its resolver has not approved", async () => {
@@ -402,6 +402,19 @@ describe("fetchEndpoint — catalog fan-out", () => {
       opts,
     );
     expect(bufs.map(String)).toEqual(["https://x.test/a"]);
+  });
+
+  it("asks no host but the one its registry was reviewed at", async () => {
+    const { feed, opts } = cataloguedFeed("elsewhere", ["https://x.test/a", "https://y.test/b"], {
+      auth: { kind: "bearer", credential: "key" },
+      credentials: { key: { title: "Key" } },
+    });
+    const fetchFn = vi.fn(okFor((u) => u));
+    const credentials = { "elsewhere.key": "secret" };
+    await expect(fetchEndpoint(feed, "main", fetchFn, { ...opts, credentials })).rejects.toThrow(
+      /names https:\/\/y\.test\/b, which is not on its own host/,
+    );
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("needs an importer to read the registry", async () => {
@@ -1039,7 +1052,11 @@ describe("fetchEndpoint — redaction", () => {
         {
           credentials: { subscription_id: { title: "Subscription" } },
           endpoints: {
-            main: { url: "https://mobilithek.test/index/${subscription_id}", cadenceSec: 300 },
+            main: {
+              url: "https://mobilithek.test/index",
+              headers: { "X-Subscription": "${subscription_id}" },
+              cadenceSec: 300,
+            },
           },
         },
       );

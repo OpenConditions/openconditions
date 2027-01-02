@@ -251,3 +251,18 @@ export function resolveEndpointUrls(
     templates.map((t) => fill(feed, t, names, values, new Map([[ref, item]]), cell, at)),
   );
 }
+
+/**
+ * The addresses of an endpoint as its requests fill them, for whoever has to
+ * say where they lead. The settings are in them and no credential is, which
+ * none of them needs to have a host. A reference has none here, and neither has
+ * a walked endpoint: its links lie on the host of the listing they stand in.
+ */
+export function endpointAddresses(feed: CatalogFeed, role: string): string[] {
+  const { reference, each } = feedEndpoint(feed, role);
+  if (reference !== undefined || each?.links !== undefined) return [];
+  const masked = feedCredentialNames(feed).flatMap(({ name, setting }) =>
+    setting ? [] : [[name, "***"] as const],
+  );
+  return resolveEndpointUrls(feed, role, Object.fromEntries(masked));
+}

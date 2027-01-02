@@ -1,4 +1,4 @@
-import { toCatalogFeed } from "../../catalog/resolve.js";
+import { type FeedOrigin, toCatalogFeed } from "../../catalog/resolve.js";
 import type { CatalogFeed, FeedDefinition } from "../../catalog/types.js";
 
 const DEFINITION: FeedDefinition = {
@@ -17,9 +17,13 @@ const DEFINITION: FeedDefinition = {
 /**
  * A loaded feed for tests: the given fields over a minimal definition, with
  * everything derived as the loader derives it. A derived field given in
- * `partial` (`id`, `rights`, …) wins over the derived value.
+ * `partial` (`id`, `rights`, …) wins over the derived value. `shared` is the
+ * catalogue's groups of credentials and settings.
  */
-export function catalogFeed(partial: Partial<CatalogFeed> = {}): CatalogFeed {
+export function catalogFeed(
+  partial: Partial<CatalogFeed> = {},
+  shared?: FeedOrigin["shared"],
+): CatalogFeed {
   const derived = toCatalogFeed(
     { ...DEFINITION, ...partial },
     {
@@ -27,6 +31,7 @@ export function catalogFeed(partial: Partial<CatalogFeed> = {}): CatalogFeed {
       region: partial.region ?? "xx",
       file: partial.file ?? "feeds/test/xx.jsonc",
       maintainers: partial.maintainers ?? [],
+      ...(shared ? { shared } : {}),
     },
   );
   return { ...derived, ...partial };

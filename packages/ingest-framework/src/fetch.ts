@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { slotFacts } from "@openconditions/importer-contract";
 import { makeAuthorizedFetch } from "./auth.js";
 import { NO_CREDENTIALS } from "./catalog/credentials.js";
-import { type ChildFeed, catalogResolverFor, resolveWithSnapshot } from "./catalog/resolvers.js";
+import {
+  type ChildFeed,
+  catalogResolverFor,
+  registryUrl,
+  resolveWithSnapshot,
+} from "./catalog/resolvers.js";
 import { feedEndpoint, resolveEndpointUrls } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { withConnection } from "./egress.js";
@@ -39,7 +44,7 @@ import { impersonatingFetch } from "./impersonate.js";
 import { memoryAccounts } from "./provider-account.js";
 import { assertProviderMethod, listingInit, listingRoles } from "./provider-policy.js";
 import { acquirePun, onPunHost, punElapsedMs, punHostFetch } from "./pun.js";
-import { feedSecretValues, redactSecrets } from "./redact.js";
+import { feedSecretValues, redactSecrets, redactUrl } from "./redact.js";
 import { requestDefinition } from "./request-definition.js";
 import { unzipEntries } from "./zip.js";
 
@@ -303,6 +308,15 @@ async function fetchRole(
       (child) => child.selectionState === "approved" && matchesFilter(child, feed.catalog?.filter),
     );
     const urls = children.flatMap((child) => childUrls(child, role));
+    // The feed's review and its credentials are for the registry's host. A child that lies
+    // elsewhere is asked once it is approved as a feed of its own.
+    const { host } = new URL(registryUrl(feed, resolver.id));
+    const elsewhere = urls.find((url) => URL.parse(url)?.host !== host);
+    if (elsewhere !== undefined) {
+      throw new Error(
+        `feed ${feed.id}: ${resolver.id} names ${redact(redactUrl(elsewhere))}, which is not on its own host`,
+      );
+    }
     const fanout = await fetchFanout(urls, fetchFn, redact, buildInit());
     if (fanout.total === 0) {
       return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };

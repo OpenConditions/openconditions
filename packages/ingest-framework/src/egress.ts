@@ -16,7 +16,8 @@ import { redactUrl as redact } from "./redact.js";
 
 /**
  * Throws unless `url` is http(s) and leads to a public host: an address in it is
- * judged by {@link isGlobalAddress}, and a name must not be one of this machine.
+ * judged by {@link isGlobalAddress}, a name must not be one of this machine, and
+ * there is no login.
  * What a name resolves to is checked by {@link resolvePublicIps} before a
  * connection is made.
  *
@@ -35,6 +36,8 @@ export function assertPublicUrl(url: string, allowedHosts?: ReadonlySet<string>)
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("Only HTTP(S) URLs are allowed");
   }
+  // No client here sends one, and undici repeats it in what it says of that.
+  if (parsed.username || parsed.password) throw new Error("URLs with a login are not allowed");
   const host = hostOfUrl(parsed);
   if (allowedHosts?.has(host)) return;
   const local = /(^|\.)localhost\.?$/.test(host);
