@@ -20,6 +20,11 @@ export interface Heard {
   answered: readonly string[];
   /** Of these, the ones whose body is the accepted one from now on. */
   bodies: readonly string[];
+  /**
+   * Those whose whole answer a publication of the poll is made from: they said it now, or
+   * it is held from an earlier poll.
+   */
+  read: readonly string[];
   /** For each part, those of the endpoints it stands by that said it stands. */
   parts: Readonly<Record<Part, readonly string[]>>;
   /**
@@ -84,6 +89,12 @@ export function heardBy(
   return {
     states,
     answered: [...new Set([...replied, ...waiting.map(([role]) => role)])].filter(usable),
+    read: endpoints
+      .map(([role]) => role)
+      .filter(
+        (role) =>
+          usable(role) && (speaking.has(role) || (reads && roles?.payloads[role] !== undefined)),
+      ),
     bodies: waiting.flatMap(([role, { confirmed }]) => (confirmed || !usable(role) ? [] : [role])),
     parts: { readings: says("readings"), offers: says("offers"), records: says("records") },
     refused: [...new Set(refused.flatMap((part) => vouchingRoles(src, part)))],

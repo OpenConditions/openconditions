@@ -40,11 +40,13 @@ export function heardOf(source: TestSource, said: Said = {}, states: StatesHeard
     if (roles === null) return [];
     return whole ? whole.parts[part] : states === "heard" ? ["main"] : [];
   };
+  const parts = { readings: says("readings"), offers: says("offers"), records: says("records") };
   return {
     states,
     answered: [],
     bodies: [],
-    parts: { readings: says("readings"), offers: says("offers"), records: says("records") },
+    read: [...new Set(Object.values(parts).flat())],
+    parts,
     refused: [],
   };
 }

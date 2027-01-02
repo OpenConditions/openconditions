@@ -330,6 +330,21 @@ describe("sites that came with what nobody can store", () => {
     expect(prices.until.readings.getTime()).toBeGreaterThan(first.until.readings.getTime());
   });
 
+  it("leave prices ended that the sweep ended and nobody could store since", async () => {
+    await publishSites(T1, { observations: [reading(60, T1)] });
+    const ended = async () =>
+      (await sql`SELECT ended FROM conditions.source_endpoint WHERE source_id = ${source.id}`)[0]?.[
+        "ended"
+      ];
+    await sql`UPDATE conditions.source_endpoint SET ended = '{records,offers}'
+      WHERE source_id = ${source.id}`;
+    await publishSites(T2, { observations: [reading(61, T2)], offers: [price] });
+    expect(await ended()).toEqual(["offers"]);
+    // Without a price there is nothing that could not be stored.
+    await publishSites(T3, { observations: [reading(62, T3)] });
+    expect(await ended()).toEqual([]);
+  });
+
   it("confirm both where one of several can be stored", async () => {
     const other = unreadable(T2);
     const { until } = await publishSites(T1, { observations: [reading(60, T1)] });

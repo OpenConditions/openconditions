@@ -163,6 +163,14 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   const heard = { reads: false, states: "heard" } as const;
   const answered = (role: string) => heardBy(src, roles, [role], heard).parts;
   expect(answered("changes")).toEqual(live);
+  // A publication is made of every answer that is held, and not of one that is no longer at hand.
+  const read = (held: typeof roles, reads = true) =>
+    heardBy(src, held, ["changes"], { reads, states: "heard" }).read;
+  expect([...read(roles)].sort()).toEqual(Object.keys(roles.payloads).sort());
+  expect(read(roles)).toContain("tariffs");
+  const { tariffs: _tariffs, ...payloads } = roles.payloads;
+  expect(read({ ...roles, payloads })).not.toContain("tariffs");
+  expect(read(roles, false)).toEqual(["status", "changes"]);
   const { changesSince: _, ...unbounded } = src.endpoints["changes"]!;
   const withoutSince = { ...src, endpoints: { ...src.endpoints, changes: unbounded } };
   expect(heardBy(withoutSince, roles, ["changes"], heard).parts.readings).toEqual(["changes"]);

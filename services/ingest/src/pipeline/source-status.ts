@@ -28,7 +28,7 @@ export const POLL_OUTCOMES = [
 export type SourcePollOutcome = (typeof POLL_OUTCOMES)[number];
 
 export interface PublicationFacts {
-  /** The parts it wrote whole: what the sweep ended of them is back. */
+  /** The parts it wrote: what the sweep ended of them is back for each endpoint it read (`Heard.read`). */
   wrote: readonly Part[];
   activeEvents: number;
   /** Every record the source publishes now, its sites as well as its events. */

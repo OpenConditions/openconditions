@@ -98,6 +98,37 @@ describe("publishSituations unlocatable guard", () => {
   });
 });
 
+describe("publishSituations after a sweep", () => {
+  it("leaves the records ended until an answer covers all of them", async () => {
+    const answer = async (partial: string | undefined) => {
+      await publishSituations(sql, src, {
+        situations: [accident([])],
+        whole: false,
+        rejected: 0,
+        poll: await pollOf(sql, src, NOW),
+        durationMs: 1,
+        now: NOW,
+        model: writeModel({ registry, instanceId: "test.local" }),
+        session: {
+          partial,
+          networkValidated: true,
+          ended: [],
+          accounted: true,
+          begin: async () => {},
+          commit: async () => {},
+        },
+      });
+      const [row] = await sql<{ ended: string[] }[]>`
+        SELECT ended FROM conditions.source_endpoint WHERE source_id = ${src.id}`;
+      return row!.ended;
+    };
+    await answer(undefined);
+    await sql`UPDATE conditions.source_endpoint SET ended = '{records}' WHERE source_id = ${src.id}`;
+    expect(await answer("2 of 3 areas")).toEqual(["records"]);
+    expect(await answer(undefined)).toEqual([]);
+  });
+});
+
 describe("publishSituations of two records with one id", () => {
   it("stores the last, and says in the status that one was left out", async () => {
     const closed = [effect("CLO1/closure", "closure", { scope: "road" })];

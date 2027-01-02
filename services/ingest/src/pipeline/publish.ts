@@ -666,7 +666,8 @@ export async function publishSituations(
         rejected: input.rejected + refusedIn(summary),
       },
       outcome,
-      ["records"],
+      // What a partial answer leaves out was not written again.
+      heard === all ? ["records"] : [],
       heard,
       input.warning ||
         session?.partial ||
@@ -1065,7 +1066,7 @@ export async function publishFeatures(
       input,
       counts,
       outcome,
-      kept === undefined ? ["offers", "records"] : ["records"],
+      kept === undefined && !prices ? ["offers", "records"] : ["records"],
       heard,
       conflicts.length > 0 ? describeConflicts(conflicts) : (input.warning ?? states ?? prices),
     );

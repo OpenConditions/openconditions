@@ -158,7 +158,8 @@ export const startAgain = (tx: Tx, sourceId: string, at: string) => tx`
  * Stores what an attempt came to for the endpoints of its source, as the last thing its
  * transaction takes (`lock-order.ts`). An endpoint vouches from now on, by this server's
  * clock, for each part it renews. Of a part the sweep ended, only a publication that wrote
- * it again renews anything. As long as nothing of a source was ever accepted, each poll
+ * the whole answer of the endpoint again renews anything: one that lacked it, or stored none
+ * of it, leaves it ended, or "not modified" would renew what is gone. As long as nothing of a source was ever accepted, each poll
  * its publisher answered gives every part the least time there is: what it published is
  * shown, and neither a peer nor a restore takes that for an acceptance.
  */
@@ -169,7 +170,7 @@ export async function settleEndpoints(
 ): Promise<void> {
   if (!schedule) throw new Error(`${sourceId}: work of no feed has no endpoints`);
   const { renewal, cadenceSec, freshnessWindowSec } = schedule;
-  const { answered = [], bodies = [], parts } = heard ?? {};
+  const { answered = [], bodies = [], read = [], parts } = heard ?? {};
   const renews = (part: Part) => parts?.[part] ?? [];
   await holdEndpoints(tx, sourceId);
   const named = new Set([...answered, ...bodies, ...PARTS.flatMap(renews)]);
@@ -184,9 +185,11 @@ export async function settleEndpoints(
       `${sourceId}: no account of its endpoints ${before?.missing?.join(", ") ?? ""}`,
     );
   }
+  /** Whether what the sweep ended of an endpoint is stored again. */
+  const back = tx`e.role = ANY(${[...read]}::text[])`;
   /** Whether this poll renews a part for an endpoint. */
   const renewed = (part: Part) => {
-    const stands = wrote.includes(part) ? tx`true` : tx`NOT (${part} = ANY(e.ended))`;
+    const stands = tx`(NOT (${part} = ANY(e.ended)) OR (${wrote.includes(part)} AND ${back}))`;
     // An attempt that began before the one that was accepted says nothing newer, whenever it ends.
     return tx`(e.${tx(`${part}_until`)} IS NOT NULL AND ${stands}
                AND COALESCE(e.accepted_attempt <= ${attemptId}, true)
@@ -219,7 +222,9 @@ export async function settleEndpoints(
           THEN ${attemptId} ELSE e.answer_attempt END,
         ${end("readings")}, ${end("offers")}, ${end("records")},
         fresh_until = CASE WHEN ${renewed("readings")} THEN ${after(freshnessWindowSec)} ELSE e.fresh_until END,
-        ended = ARRAY(SELECT x FROM unnest(e.ended) x WHERE x <> ALL(${[...wrote]}::text[])),
+        ended = CASE WHEN ${back}
+          THEN ARRAY(SELECT x FROM unnest(e.ended) x WHERE x <> ALL(${[...wrote]}::text[]))
+          ELSE e.ended END,
         cadence_sec = CASE WHEN ${some} THEN ${cadenceSec} ELSE e.cadence_sec END,
         accepted_at = CASE WHEN ${whole} THEN t.now ELSE e.accepted_at END,
         accepted_attempt = CASE WHEN ${whole} THEN ${attemptId} ELSE e.accepted_attempt END

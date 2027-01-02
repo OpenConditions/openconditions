@@ -441,7 +441,7 @@ export async function closeAbandonedAttempts(sql: postgres.Sql): Promise<number>
 export interface AttemptTerminal {
   /** What it accepted of the source's endpoints. */
   heard?: Heard;
-  /** The parts of the source it wrote whole. */
+  /** The parts of the source it wrote, whole as far as the endpoints go that it read (`Heard.read`). */
   wrote?: readonly Part[];
   outcome: string;
   networkValidated: boolean;

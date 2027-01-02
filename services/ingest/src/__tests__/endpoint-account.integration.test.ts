@@ -31,6 +31,8 @@ beforeEach(async () => {
 afterEach(() => db?.close());
 
 const IRVE = repoFeed("fr-irve-charging");
+/** Two of its endpoints state prices. */
+const mobidata = repoFeed("de-bw-mobidata-charging");
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 
@@ -156,7 +158,6 @@ describe("the rows of a feed's endpoints", () => {
   });
 
   it("keep a part to its end where the endpoint that ended first is removed", async () => {
-    const mobidata = repoFeed("de-bw-mobidata-charging");
     await accept(mobidata);
     const { id } = mobidata;
     for (const [sooner, later] of [
@@ -252,6 +253,40 @@ describe("what a poll settles of them", () => {
     await accept(IRVE, {}, ["records"]);
     expect((await rows())["main"]).toMatchObject({ ended: [] });
     expect(Number((await minutesLeft())["records"])).toBeGreaterThan(DAY / 60);
+  });
+
+  // The poll hears from one of the two endpoints that state the prices.
+  const priced = async (read: string[]) => {
+    await accept(mobidata);
+    const before = { ended: ["offers"], offers_until: "2027-01-01T00:00:00Z" };
+    for (const role of ["tariffs", "associations"]) await set(role, before);
+    await settle(
+      mobidata,
+      { read, parts: { readings: [], offers: ["tariffs"], records: [] } },
+      { wrote: ["offers", "records"] },
+    );
+    return rows(mobidata.id);
+  };
+
+  it("keeps a part ended for an endpoint whose answer was not among what was written", async () => {
+    const { tariffs, associations } = await priced(["tariffs"]);
+    expect(tariffs!.ended).toEqual([]);
+    expect(associations!.ended).toEqual(["offers"]);
+    // It answers that nothing changed since. Its prices are still gone.
+    await accept(mobidata, { read: ["tariffs", "associations"] });
+    expect((await minutesLeft(mobidata.id))["offers"]).toBeLessThan(0);
+    await accept(mobidata, { read: ["tariffs", "associations"] }, ["offers"]);
+    expect((await rows(mobidata.id))["associations"]!.ended).toEqual([]);
+    expect((await minutesLeft(mobidata.id))["offers"]).toBeGreaterThan(0);
+  });
+
+  it("takes a part back from the sweep where the held answer of an endpoint was written again", async () => {
+    const { tariffs, associations } = await priced(["tariffs", "associations"]);
+    expect([tariffs!.ended, associations!.ended]).toEqual([[], []]);
+    // It stands from the next word of that endpoint on, and not before.
+    expect((await minutesLeft(mobidata.id))["offers"]).toBeLessThan(0);
+    await accept(mobidata);
+    expect((await minutesLeft(mobidata.id))["offers"]).toBeGreaterThan(0);
   });
 
   it("counts an answer as answered, and a body as the accepted one, apart", async () => {
