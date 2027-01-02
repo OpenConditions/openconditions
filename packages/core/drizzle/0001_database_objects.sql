@@ -846,6 +846,9 @@ LANGUAGE sql STABLE AS $$
      AND NOT EXISTS (
        SELECT FROM conditions.peer_erasure w WHERE w.origin = s.origin
          AND conditions.peer_reading_erased(w.digests, s.feature_id, s.template, d.reading))
+     AND (s.template #>> '{provenance,origin}' IS DISTINCT FROM 'derived'
+          OR "conditions".peer_source_allows(s.source_id,
+             CASE WHEN purpose IN ('share', 'share_derived') THEN 'share_derived' ELSE 'derive' END))
 $$;
 --> statement-breakpoint
 -- The received situations with the columns of `situation` a reader filters by.

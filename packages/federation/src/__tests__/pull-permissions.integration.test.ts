@@ -1,4 +1,5 @@
 import {
+  listLatestObservations,
   listSituations,
   type QueryRunner,
   readGrid,
@@ -40,7 +41,9 @@ import {
   poll,
   publishCatalogue,
   publisherOf,
+  type Rec,
   receiverOf,
+  registry,
   shown,
   site,
   speed,
@@ -148,6 +151,37 @@ it.each([EVENTS, FLOW])(
     expect(await b.sql`SELECT 1 FROM conditions.peer_situations(${start},'alerts')`).toHaveLength(
       0,
     );
+  },
+);
+
+it.each([
+  [FLOW, "no", 1, 1],
+  [EVENTS, "no", 1, 1],
+  [EVENTS, "unknown", 2, 1],
+  [EVENTS, "yes", 2, 2],
+] as const)(
+  "shows a received reading worked out of a source as its terms here let it be derived: %s, %s",
+  async (source, derive, operator, anyone) => {
+    await publishCatalogue(b);
+    const made = speed("made", 40, start);
+    await poll(a, FLOW, start, {
+      observations: [
+        speed("measured", 30, start),
+        { ...made, provenance: { ...(made["provenance"] as Rec), origin: "derived" } },
+      ],
+    });
+    await setPermissions(b.sql, source, { derive });
+    const selection: Selection = {
+      source: FLOW,
+      properties: ["traffic.speed"],
+      coverage: { observation: "current" },
+    };
+    await exchange.ask([{ selection, aliases: [EVENTS] }]);
+    await exchange.walk(FLOW);
+    const listed = async (scope: "operator" | "public") =>
+      (await listLatestObservations(reader, registry, { scope, at: new Date(start), limit: 10 }))
+        .records.length;
+    expect([await listed("operator"), await listed("public")]).toEqual([operator, anyone]);
   },
 );
 
