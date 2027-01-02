@@ -1769,7 +1769,7 @@ CREATE INDEX "importer_release_content_digest_idx" ON "conditions"."importer_rel
 CREATE INDEX "federation_nonce_expires_at_idx" ON "conditions"."federation_nonce" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "federation_outbox_record_class_record_id_seq_idx" ON "conditions"."federation_outbox" USING btree ("record_class","record_id","seq");--> statement-breakpoint
 CREATE INDEX "federation_outbox_class_frontier_idx" ON "conditions"."federation_outbox" USING btree ("source_id","record_class","version","ordinal") WHERE operation <> 'erase';--> statement-breakpoint
-CREATE INDEX "federation_outbox_offer_subject_idx" ON "conditions"."federation_outbox" USING btree ((COALESCE("snapshot" #>> '{subject,featureId}', "snapshot" #>> '{subject,situationId}'))) WHERE record_class='offer';--> statement-breakpoint
+CREATE INDEX "federation_outbox_offer_subject_idx" ON "conditions"."federation_outbox" USING btree (("snapshot" #>> '{subject,id}')) WHERE record_class='offer';--> statement-breakpoint
 CREATE INDEX "federation_outbox_inputs_idx" ON "conditions"."federation_outbox" USING gin (("snapshot" #> '{provenance,derivedFrom,records}') jsonb_path_ops) WHERE snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "federation_outbox_txid_seq_idx" ON "conditions"."federation_outbox" USING btree ("txid","seq");--> statement-breakpoint
 CREATE INDEX "federation_outbox_created_at_idx" ON "conditions"."federation_outbox" USING btree ("created_at");--> statement-breakpoint

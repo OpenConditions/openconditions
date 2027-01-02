@@ -1,5 +1,5 @@
 {
-  "id": "83fcad07-fc5e-4796-a6e5-878859a28644",
+  "id": "994f62be-f7a3-4d41-9a82-21d3efa4f140",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -8660,7 +8660,7 @@
           "name": "federation_outbox_offer_subject_idx",
           "columns": [
             {
-              "expression": "(COALESCE(\"snapshot\" #>> '{subject,featureId}', \"snapshot\" #>> '{subject,situationId}'))",
+              "expression": "(\"snapshot\" #>> '{subject,id}')",
               "asc": true,
               "isExpression": true,
               "nulls": "last"

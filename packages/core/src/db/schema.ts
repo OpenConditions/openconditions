@@ -771,9 +771,7 @@ export const federationOutbox = conditionsSchema.table(
       .where(sql`operation <> 'erase'`),
     // An operator may erase a parent long after its own row has been swept.
     index("federation_outbox_offer_subject_idx")
-      .on(
-        sql`(COALESCE(${t.snapshot} #>> '{subject,featureId}', ${t.snapshot} #>> '{subject,situationId}'))`,
-      )
+      .on(sql`(${t.snapshot} #>> '{subject,id}')`)
       .where(sql`record_class='offer'`),
     index("federation_outbox_inputs_idx")
       .using("gin", sql`(${t.snapshot} #> '{provenance,derivedFrom,records}') jsonb_path_ops`)

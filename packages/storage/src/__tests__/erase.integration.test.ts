@@ -5,6 +5,7 @@ import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { enforceErasures, eraseRecord, eraseRecords, liftRecord } from "../erase.js";
+import { conditionsOf, NAMING_PLACES, namingValues } from "../erasure-places.js";
 import { publishSources, syncEventPublication } from "../publication.js";
 import { upsertRecords, upsertSeries } from "../published-rows.js";
 import { rowOf } from "../record-rows.js";
@@ -559,6 +560,24 @@ describe("the erasure of a record something else was made from", () => {
     // Peers would keep what is erased by its place out for good, and this tariff stands.
     const told = await sql`SELECT record_class FROM conditions.federation_erasure`;
     expect(told.map((row) => row["record_class"])).toEqual(["feature"]);
+  });
+
+  it("looks into the journal by its indexes alone", async () => {
+    const places = NAMING_PLACES.filter(({ part }) => part === "history");
+    expect(places).toHaveLength(3);
+    for (const place of places) {
+      const plan = await sql.begin(async (tx) => {
+        await tx`SET LOCAL enable_seqscan = off`;
+        return tx.unsafe<Rec[]>(
+          `EXPLAIN WITH given AS (SELECT $1::text[], $2::text[], $3::text[])
+           SELECT 1 FROM conditions.${place.table} r WHERE ${conditionsOf(place)}`,
+          namingValues([id]),
+        );
+      });
+      const text = plan.map((row) => row["QUERY PLAN"]).join("\n");
+      const named = /record_id|subject,id|derivedFrom/.exec(place.naming)?.[0];
+      expect(text, place.naming).toMatch(new RegExp(`Index Cond: .*${named}`));
+    }
   });
 
   it("takes the relations along that outlived the record they are of", async () => {
