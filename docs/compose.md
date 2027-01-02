@@ -49,7 +49,7 @@ Once the instance does what you want, [save its setup](backup-restore-upgrade.md
 
 ### If no importer runs
 
-Ingest starts one importer when it starts and checks with the kernel that it is contained. If that fails, `GET /status` adds `"importers": "halted"` and `instance status` prints the reason as `halted`. Ingest then asks no publisher and keeps serving what is stored. It stays healthy, because restarting it would not help.
+Ingest starts one importer when it starts, also before you approve a feed, and checks with the kernel that it is contained. If that fails, `GET /status` adds `"importers": "halted"` and `instance status` prints the reason as `halted`. Ingest then asks no publisher and keeps serving what is stored. It stays healthy, because restarting it would not help. On a server you don't watch, [set an alert](monitoring.md#alerting-rules).
 
 `importers need Linux 5.9 or later` asks for a newer kernel on the Docker host. An earlier one cannot say whether an importer is under a filter of its own, and ingest runs none it cannot check. Update the host and start ingest again. For any other reason, check that the container's security options allow seccomp filters and that the image is complete.
 

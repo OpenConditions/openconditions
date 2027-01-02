@@ -25,6 +25,8 @@ import {
 } from "./helpers/instance.js";
 import { damageStoredReader, servedBy } from "./helpers/releases.js";
 
+const FAMILIES = readers().map(({ family }) => family);
+
 let t: TestInstance;
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -303,4 +305,38 @@ it("a process of another version leaves out what it would read otherwise, and no
       message: "this version of the service reads it otherwise than it is committed",
     },
   });
+});
+
+it.each(["primary", "heavy"] as const)(
+  "a %s process that polls nothing yet still says that its host holds no importer",
+  async (role) => {
+    const why = "importers need Linux 5.9 or later";
+    const broken = new Map(FAMILIES.map((family) => [family, why]));
+    t = await testInstance();
+    const tried: string[] = [];
+    t.ctx.importers = tryingRunner(broken, async ({ family }) => {
+      tried.push(family);
+    });
+    expect((await readRoleView(t.ctx, role)).report.halted).toBe(
+      `no importer can run here: ${tried[0]}: ${why}`,
+    );
+    expect(tried).toHaveLength(1);
+    // One that runs is asked once.
+    t.ctx.importers = tryingRunner(new Map(), async ({ family }) => {
+      tried.push(family);
+    });
+    for (let i = 0; i < 2; i++) {
+      expect((await readRoleView(t.ctx, role)).report).toEqual({});
+    }
+    expect(tried).toHaveLength(2);
+  },
+);
+
+it("says why no importer runs where that kept the first release out", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  t = await testInstance({ settled: false });
+  const why = "importers need Linux 5.9 or later";
+  t.ctx.importers = tryingRunner(new Map(FAMILIES.map((family) => [family, why])));
+  const { halted } = (await readRoleView(t.ctx, "primary")).report;
+  expect(halted).toMatch(/^no importer can run here: .*importers need Linux 5\.9 or later$/);
 });

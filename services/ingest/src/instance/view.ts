@@ -138,7 +138,16 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
     working.bulk.length + working.onDemand.length === 0
       ? Object.values(problems).find((problem) => problem.code === "importer")
       : undefined;
-  const stopped = halted ?? (failure && `no selected importer can run here: ${failure.message}`);
+  // Nothing else tells before the first feed is approved whether this host holds a reader.
+  const sample =
+    families.size === 0 && basis.unreadable === undefined
+      ? release.manifest.artifacts.find(({ target }) => target === "node")
+      : undefined;
+  const unable = sample && (await problemOf(ctx, runner, sample.family));
+  const stopped =
+    (unable && `no importer can run here: ${unable}`) ??
+    halted ??
+    (failure && `no selected importer can run here: ${failure.message}`);
   const waiting = Object.fromEntries(
     [...working.bulk, ...working.onDemand].flatMap(({ id }) => {
       const gap = plan.unprovided.get(id);
