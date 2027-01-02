@@ -932,6 +932,44 @@ describe("what a poll goes on from, and what it confirms", () => {
     row["accepted_attempt"],
   ];
 
+  it("is not confirmed by an unchanged answer of which not one state could be stored", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const p = publisher("refused-states");
+    const ends = async () =>
+      (
+        await sql<{ readings: Date; records: Date }[]>`
+          SELECT readings_until AS readings, records_until AS records
+            FROM conditions.source_evidence WHERE source = ${p.feed.id}`
+      )[0]!;
+    p.says.states = '"good"';
+    expect((await p.tick(0)).error).toBeUndefined();
+    const [before, stood] = [await p.status(), await ends()];
+
+    // A new register comes with states that are no prices. It is taken, and they are not.
+    Object.assign(p.says, { version: "c", states: '"bad"', price: "closed" });
+    expect(await p.tick(DAY)).toMatchObject({ outcome: "changed" });
+    expect(await p.sites()).toBe(3);
+    expect((await p.status())["last_error"]).toMatch(
+      /^every observation of the answer was refused/,
+    );
+    // The publisher would say now that nothing has changed. It is asked for all of it instead.
+    p.askedStates.length = 0;
+    await p.tick(DAY + TICK);
+    expect(p.askedStates).toEqual([null]);
+    expect(confirmation(await p.status())).toEqual(confirmation(before));
+    const after = await ends();
+    expect(after.readings).toEqual(stood.readings);
+    expect(after.records.getTime()).toBeGreaterThan(stood.records.getTime());
+
+    Object.assign(p.says, { states: '"again"', price: "1.900" });
+    expect((await p.tick(DAY + 2 * TICK)).error).toBeUndefined();
+    expect((await ends()).readings.getTime()).toBeGreaterThan(stood.readings.getTime());
+    expect(confirmation(await p.status())).not.toEqual(confirmation(before));
+    await p.tick(DAY + 3 * TICK);
+    expect(p.askedStates.at(-1)).toBe('"again"');
+  }, 60_000);
+
   it("reads the register its validator speaks of, whatever came after it and failed", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const p = publisher("validator-pair");

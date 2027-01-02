@@ -10,6 +10,7 @@ import {
 import {
   type CatalogFeed,
   feedSecretValues,
+  forgetAnswers,
   NO_CREDENTIALS,
   redactSecrets,
   redactUrl,
@@ -675,6 +676,7 @@ async function runAttempt(
           fetched.acceptFetch(readerOf(src, decodedBy), heard.answered);
           for (const role of heard.bodies)
             if (fetched.keptRoles) fetched.keptRoles.acceptedRevision[role] = attemptId;
+          for (const role of heard.refused) forgetAnswers(src.id, deps.fetchState, role);
         },
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         ...(fetched.incomplete ? { incomplete: fetched.incomplete } : {}),
