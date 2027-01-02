@@ -265,7 +265,7 @@ async function checkFeed(
         acquired,
         signal,
       });
-      return result("ok", undefined, recordCount(output), {
+      return result(acquired.lacks ? "warning" : "ok", acquired.lacks, recordCount(output), {
         rejected: 0,
         terminal: output.ended?.length ?? 0,
         bytes: acquired.answers.reduce((sum, { body }) => sum + (body?.length ?? 0), 0),

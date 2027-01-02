@@ -909,6 +909,17 @@ describe("checks GeoNet by its whole reconciliation", () => {
     ).toMatchObject({ level: "warning", message: expect.stringContaining(message) });
   });
 
+  it("warns of a list its reader could not read", async () => {
+    quiet();
+    const result = await check((url) =>
+      url.includes("starttime=") ? new Response("no list") : answer(url),
+    );
+    expect(result).toMatchObject({
+      level: "warning",
+      message: expect.stringContaining("could not be read"),
+    });
+  });
+
   it("fails on an answer its reader refuses", async () => {
     quiet();
     const result = await check((url) =>
