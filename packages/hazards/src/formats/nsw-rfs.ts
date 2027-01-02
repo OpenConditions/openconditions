@@ -4,7 +4,7 @@ import type {
   ParseContext,
   ParseOutput,
 } from "@openconditions/ingest-framework/importer";
-import { accountFor } from "@openconditions/ingest-framework/importer";
+import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
@@ -331,9 +331,16 @@ export function parseNswRfs(
           "Truck Fire",
           "MVA/Transport",
           "Assist Other Agency",
+          "Medical",
         ].includes(type)
-      )
-        throw new Error("RFS: unknown IncidentType");
+      ) {
+        // A new word for an incident that is no fire by both other statements of its
+        // message leaves no fire out. Any other could hide one, so nothing is published.
+        const codes = (info.eventCode ?? []).map(({ value }) => value);
+        if (fire !== "No" || codes.length === 0 || codes.some((code) => code !== "other"))
+          throw new Error("RFS: unknown IncidentType");
+        recordSkipped(feed.id, "unknown_value");
+      }
       continue;
     }
     const native = (info.eventCode ?? []).filter(

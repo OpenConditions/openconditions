@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
 import { parseNswRfs } from "../formats/nsw-rfs.js";
 import { catalogFeed, parseContext } from "./helpers/hazards-feed.js";
@@ -47,4 +48,33 @@ test.each([
   const changed = excluded.replace(from, to);
   expect(changed).not.toBe(excluded);
   expect(() => parse(Buffer.from(xml.replace(excluded, changed)))).toThrow();
+});
+
+// On 2 January 2027 RFS listed a "Medical" incident: no fire, and coded `other`.
+test("leaves out an incident that is no fire, whatever RFS calls it, and no other", () => {
+  const crash = [...xml.matchAll(/<contentObject>[\s\S]*?<\/contentObject>/g)].find((match) =>
+    match[0].includes("<value>MVA/Transport</value>"),
+  )![0];
+  const incident = (type: string, code: string, fire = "No") =>
+    Buffer.from(
+      xml.replace(
+        crash,
+        crash
+          .replace("<value>MVA/Transport</value>", `<value>${type}</value>`)
+          .replace(/(10772\/6495<\/valueName>\s*<value>)\w+/, `$1${code}`)
+          .replace(/(<valueName>IsFire<\/valueName>\s*<value>)\w+/, `$1${fire}`),
+      ),
+    );
+  drainSkipped("au-nsw-rfs-alerts");
+  expect(parse(incident("Medical", "other")).situations).toHaveLength(11);
+  expect(drainSkipped("au-nsw-rfs-alerts")).toEqual({});
+  const unheard = parse(incident("Search and Rescue", "other"));
+  expect(unheard.situations).toEqual(parse().situations);
+  expect(drainSkipped("au-nsw-rfs-alerts")).toEqual({ unknown_value: 1 });
+  for (const body of [
+    incident("Scrub Fire", "other", "Yes"),
+    incident("Scrub Fire", "bushFire"),
+    incident("Scrub Fire", "roadCrash"),
+  ])
+    expect(() => parse(body)).toThrow("unknown IncidentType");
 });
