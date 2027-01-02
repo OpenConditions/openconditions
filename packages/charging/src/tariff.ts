@@ -147,15 +147,20 @@ function restrictionsOf(r: OcpiRestrictions | undefined): Record<string, unknown
  * without a known dimension changes no known dimension's price. An element
  * restricted to a booking (2.3.0 `booking`) or a reservation prices that, as
  * its restriction says. Null when a kept element's restrictions cannot be
- * read: leaving that element out would let a later one of its dimensions, or
- * none, price what it prices.
+ * read, or a known dimension's price is negative, which the offer's readers
+ * take for none: leaving either out would let a later element of its
+ * dimensions, or none, price what it prices.
  */
 function elementsOf(tariff: OcpiTariff): Record<string, unknown>[] | null {
   const elements: Record<string, unknown>[] = [];
   for (const element of tariff.elements) {
-    const components = element.price_components.flatMap((c) => {
+    const known = element.price_components.filter(
+      (c) => own(OCPI_TARIFF_DIMENSIONS, c.type) !== undefined,
+    );
+    if (known.some(({ price }) => !Number.isFinite(price) || price < 0)) return null;
+    const components = known.flatMap((c) => {
       const type = own(OCPI_TARIFF_DIMENSIONS, c.type);
-      if (type === undefined || !Number.isFinite(c.price) || c.price < 0) return [];
+      if (type === undefined) return [];
       const vat = c.vat;
       const step = c.step_size;
       return [
@@ -184,9 +189,9 @@ function elementsOf(tariff: OcpiTariff): Record<string, unknown>[] | null {
 }
 
 /**
- * Whether a tariff holds a priced element whose restrictions cannot be read:
- * no offer can state it without applying that element more widely or not at
- * all, so the tariff is a source record the parse could not use.
+ * Whether a tariff holds a priced element whose restrictions or price cannot
+ * be read: no offer can state it without applying that element more widely or
+ * not at all, so the tariff is a source record the parse could not use.
  */
 export function unreadableTariff(tariff: OcpiTariff): boolean {
   return elementsOf(tariff) === null;

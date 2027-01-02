@@ -373,7 +373,7 @@ function ratesOf(point: XmlObject, options: DatexDecodeOptions): DatexEnergyRate
       const relative = xmlBoolean(localChildText(collection, "relativeTimes")) === true;
       for (const line of localChildren(collection, "rateLine")) {
         const type = localChildText(line, "rateLineType");
-        const value = amount(localChildText(line, "value"));
+        const value = priceOf(localChildText(line, "value"));
         if (type === undefined || value === undefined) {
           unreadable = true;
           continue;
@@ -469,6 +469,12 @@ function amount(raw: string | undefined): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
+/** A rate line's amount. A negative one has no offer, and without it the rest is a wrong price. */
+function priceOf(raw: string | undefined): number | undefined {
+  const value = amount(raw);
+  return value !== undefined && value >= 0 ? value : undefined;
+}
+
 /** A missing endpoint is open. An unreadable restriction invalidates the entire rate. */
 function applicabilityBounds(price: XmlObject): Partial<DatexEnergyRateLine> | undefined {
   const bounds: Partial<DatexEnergyRateLine> = {};
@@ -504,7 +510,7 @@ function energyRateOf(rate: XmlObject): DatexEnergyRate | undefined {
   const lines: DatexEnergyRateLine[] = [];
   for (const price of localChildren(rate, "energyPrice")) {
     const type = localChildText(price, "priceType");
-    const value = amount(localChildText(price, "value"));
+    const value = priceOf(localChildText(price, "value"));
     if (type === undefined || value === undefined) return undefined;
     const bounds = applicabilityBounds(price);
     if (!bounds) return undefined;

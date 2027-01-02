@@ -1,4 +1,9 @@
-import type { FeedPayloads, ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import {
+  drainSkipped,
+  type FeedPayloads,
+  type ParseOutput,
+  type RecordDraft,
+} from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, datexFixture, parseContext } from "./helpers/charging-feed.js";
@@ -200,6 +205,13 @@ describe("datex2", () => {
       });
       expect(out.features.map((f) => f["id"])).toEqual(["oc:feature:si-nap-charging:A"]);
       expect(components(out.features[0]).map((c) => c.key)).toEqual(["0", "0/1"]);
+    });
+
+    test("a rate with a negative price is no offer, and is counted", () => {
+      const rated = rate("R", "other", [line("flatRate", "-0.5"), line("perUnit", "0.39")]);
+      drainSkipped("si-nap-charging");
+      expect(si({ main: [table([site("S", "46.0", [rated])])] }).offers).toEqual([]);
+      expect(drainSkipped("si-nap-charging")).toMatchObject({ malformed: 1 });
     });
 
     test("rate offer ids and connector references survive reordering and removal", () => {
