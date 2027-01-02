@@ -59,7 +59,8 @@ describe.each([
     let statement = "";
     const runner: QueryRunner = {
       execute: async <T>(query: string, params?: unknown[]) => {
-        statement = query;
+        // The page of this instance's own records, and not what is read of peers after it.
+        if (!query.includes("conditions.peer_")) statement ||= query;
         return (await sql.unsafe(query, params as never)) as T;
       },
     };

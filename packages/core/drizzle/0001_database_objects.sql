@@ -854,11 +854,13 @@ LANGUAGE sql STABLE AS $$
     FROM "conditions".peer_records(at, use, purpose) p WHERE p.class = 'situation'
 $$;
 --> statement-breakpoint
+-- Features and offers have no effects that lie elsewhere. Their place is their reach,
+-- and only that has a spatial index.
 CREATE FUNCTION "conditions".peer_features(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
   domain text, geom geometry, expires_at timestamptz, record jsonb)
 LANGUAGE sql STABLE AS $$
-  SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.expires_at, p.record
+  SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.reach, p.expires_at, p.record
     FROM "conditions".peer_records(at, use, purpose) p WHERE p.class = 'feature'
 $$;
 --> statement-breakpoint
@@ -867,7 +869,7 @@ RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type
   domain text, geom geometry, subject_id text, valid_from timestamptz, valid_to timestamptz,
   expires_at timestamptz, record jsonb)
 LANGUAGE sql STABLE AS $$
-  SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.subject_id,
+  SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.reach, p.subject_id,
          (p.record #>> '{validity,start}')::timestamptz,
          (p.record #>> '{validity,end}')::timestamptz, p.expires_at, p.record
     FROM "conditions".peer_records(at, use, purpose) p WHERE p.class = 'offer'

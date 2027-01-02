@@ -5,8 +5,9 @@
 // never holds one source twice. History, series and rollups are this
 // instance's own and never read these.
 import { parseRecordId } from "@openconditions/model";
+import { boundedPage } from "./bounded-page.js";
 import type { QueryRunner } from "./query-runner.js";
-import { binder, readExit, type Scope } from "./record-filters.js";
+import { binder, inBox, readExit, type Scope } from "./record-filters.js";
 import { type GrantedUse, grantedUse, type ReceivedExit } from "./source-exits.js";
 
 type Rec = Record<string, unknown>;
@@ -38,6 +39,55 @@ export const receivedRelation = {
  */
 export const ownOriginClause = (t: string): string =>
   `NOT conditions.source_is_received(${t}.source_id)`;
+
+/**
+ * One page of the received features or offers in a box. What finds them is the
+ * spatial index or, in a large box, the order of their ids. Whether a record holds
+ * costs far more than finding it, so no more of them are asked than fill the page.
+ * `clauses` are those of the relation aliased `t`, the box and the cursor not among
+ * them, and `params` what `p` has bound for them.
+ */
+export function receivedBoxPage(
+  db: QueryRunner,
+  cls: "feature" | "offer",
+  t: string,
+  q: {
+    relation: string;
+    bbox: readonly [number, number, number, number];
+    cursor: string | undefined;
+    limit: number;
+    clauses: readonly string[];
+    params: unknown[];
+  },
+): Promise<Page<Rec>> {
+  const foundBy = (p: (value: unknown) => string, columns: string) =>
+    `SELECT ${columns} FROM conditions.peer_record near
+      WHERE near.class = '${cls}' AND ${inBox("near.reach", q.bbox, p)}
+        ${q.cursor === undefined ? "" : `AND near.record_id > ${p(q.cursor)}`}
+      ORDER BY near.record_id`;
+  const found = foundBy(binder(q.params), "near.ref, near.record_id");
+  const alone: unknown[] = [];
+  const last = foundBy(binder(alone), "near.record_id");
+  return boundedPage<{ id: string; record: Rec }>(q.limit, {
+    // One record can be held in several forms, which share its id.
+    matches: (most) =>
+      db.execute(
+        `SELECT ${t}.id, ${t}.record FROM (${found} FETCH FIRST ${most} ROWS WITH TIES) near
+           JOIN ${q.relation} ${t} ON ${t}.ref = near.ref
+          WHERE ${q.clauses.join(" AND ")}
+          ORDER BY near.record_id LIMIT ${q.limit + 1}`,
+        q.params,
+      ),
+    lastOf: async (most) => {
+      const [row] = await db.execute<{ record_id: string }[]>(
+        `${last} OFFSET ${most - 1} LIMIT 1`,
+        alone,
+      );
+      return row?.record_id;
+    },
+    keyOf: (row) => row.id,
+  }).then(({ rows, next }) => ({ rows: rows.map((row) => row.record), next }));
+}
 
 /** What a page's cursor starts with once it goes over received records. */
 const RECEIVED = "received:";

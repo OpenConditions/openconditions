@@ -34,6 +34,8 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/core/src/features.ts": EXIT,
   "packages/core/src/observations.ts": EXIT,
   "packages/core/src/own-record.ts": "single records, which `servable` checks",
+  "packages/core/src/received.ts":
+    "which received records lie in a box; the relation it joins says which of them anyone is shown",
   "packages/core/src/segment-conditions.ts":
     "bound effects for the routing outputs, which `hydrateSegmentRows` checks",
   "packages/core/src/situations.ts": EXIT,

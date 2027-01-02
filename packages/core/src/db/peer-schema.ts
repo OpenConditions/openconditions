@@ -383,7 +383,10 @@ export const peerRecord = conditionsSchema.table(
     /** What an offer is about. */
     subjectId: text("subject_id"),
     geom: geometry("geom"),
-    /** The record's place with those of its effects, where they reach further. */
+    /**
+     * The record's place with those of its effects, where they reach further: of a feature
+     * or an offer its place. Every read by area goes by this one, which has the index.
+     */
     reach: geometry("reach"),
     record: jsonb("record").notNull(),
   },

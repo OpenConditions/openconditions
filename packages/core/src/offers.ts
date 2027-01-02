@@ -1,6 +1,6 @@
 import { liveClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { pageOverBoth, receivedRelation } from "./received.js";
+import { pageOverBoth, receivedBoxPage, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
@@ -53,11 +53,16 @@ async function offerPage(
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
   const live = (received ? validityClauses : liveClauses)("offer", "o", "$1");
-  const clauses = [...live, ...recordFilterClauses("offer", "o", q, p)];
+  const { bbox, ...filters } = q;
+  const clauses = [...live, ...recordFilterClauses("offer", "o", received ? filters : q, p)];
   if (q.horizonDays !== undefined) {
     clauses.push(
       `(o.valid_from IS NULL OR o.valid_from <= $1::timestamptz + make_interval(days => ${p(q.horizonDays)}))`,
     );
+  }
+  const relation = received ? receivedRelation.offer("$1", readExit(q.scope)) : "conditions.offer";
+  if (received && bbox) {
+    return receivedBoxPage(db, "offer", "o", { ...q, bbox, relation, clauses, params });
   }
   if (q.cursor !== undefined) clauses.push(`o.id > ${p(q.cursor)}`);
   const order =
@@ -65,7 +70,7 @@ async function offerPage(
       ? "o.source_id, o.id"
       : "o.id";
   const rows = await db.execute<{ id: string; record: Rec }[]>(
-    `SELECT o.id, o.record FROM ${received ? receivedRelation.offer("$1", readExit(q.scope)) : "conditions.offer"} o
+    `SELECT o.id, o.record FROM ${relation} o
       WHERE ${clauses.join(" AND ")}
       ORDER BY ${order}
       LIMIT ${p(q.limit + 1)}`,

@@ -9,7 +9,7 @@ import { boundedPage } from "./bounded-page.js";
 import type { CanonicalFeature } from "./db/records.js";
 import { standingClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { pageOverBoth, receivedRelation } from "./received.js";
+import { pageOverBoth, receivedBoxPage, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
@@ -91,7 +91,9 @@ async function receivedFeaturePage(
     p((q.at ?? new Date()).toISOString()),
     readExit(q.scope),
   );
-  const clauses = recordFilterClauses("feature", "f", q, p);
+  const { bbox, ...filters } = q;
+  const clauses = recordFilterClauses("feature", "f", filters, p);
+  if (bbox) return receivedBoxPage(db, "feature", "f", { ...q, bbox, relation, clauses, params });
   if (q.cursor !== undefined) clauses.push(`f.id > ${p(q.cursor)}`);
   const rows = await db.execute<{ id: string; record: Rec }[]>(
     `SELECT f.id, f.record FROM ${relation} f
