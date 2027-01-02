@@ -60,7 +60,7 @@ const BASE_SOURCE: Json = {
   public_url: "https://web1.karlsruhe.de/service/Parken/",
   created_at: "2024-12-04T06:59:56Z",
   modified_at: "2026-10-05T03:29:44Z",
-  attribution_license: null,
+  attribution_license: "",
 };
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value));

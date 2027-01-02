@@ -176,7 +176,7 @@ const CASES: JsonCase[] = [
     feed: feeds.hdbFeed,
     fetchedAt: "2026-05-23T02:00:00Z",
     payloads: { sites: ["singapore-static.json"], status: ["singapore-live.json"] },
-    records: { sites: ["result", "records"], status: ["items"] },
+    records: { sites: ["result", "records"], status: ["items", 0, "carpark_data"] },
   },
   {
     name: "UTMC",
