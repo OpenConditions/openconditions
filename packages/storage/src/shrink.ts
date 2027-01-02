@@ -92,9 +92,13 @@ export async function noteShrink(
     answer: Listing;
     answeredAt: string;
     agrees: (before: Listing) => boolean;
+    /** The endpoints it is an answer of. */
+    roles?: readonly string[];
+    /** What the status of the source says as long as it is held back. */
+    reason?: (state: ShrinkState) => string;
   },
 ): Promise<ShrinkState> {
-  const { baseline, answer, answeredAt } = poll;
+  const { baseline, answer, answeredAt, roles = [] } = poll;
   const at = Date.parse(answeredAt);
   const [pending] = await db<
     (Listing & { answers: number; since: Date; agreedSince: Date; latest: Date })[]
@@ -125,11 +129,14 @@ export async function noteShrink(
   );
   await db`
     INSERT INTO conditions.source_shrink
-      (source_id, scope, baseline, since, agreed_since, answered_at, answers, entries, listed)
-    VALUES (${sourceId}, ${scope}, ${baseline}, ${state.since}, ${state.agreedSince}, ${state.latest},
-            ${state.answers}, ${answer.entries as string[]}::bigint[], ${answer.listed})
+      (source_id, scope, baseline, roles, reason, since, agreed_since, answered_at, answers,
+       entries, listed)
+    VALUES (${sourceId}, ${scope}, ${baseline}, ${roles as string[]}, ${poll.reason?.(state) ?? null},
+            ${state.since}, ${state.agreedSince}, ${state.latest}, ${state.answers},
+            ${answer.entries as string[]}::bigint[], ${answer.listed})
     ON CONFLICT (source_id, scope) DO UPDATE SET
-      baseline = excluded.baseline, since = excluded.since, agreed_since = excluded.agreed_since,
+      baseline = excluded.baseline, roles = excluded.roles, reason = excluded.reason,
+      since = excluded.since, agreed_since = excluded.agreed_since,
       answered_at = excluded.answered_at, answers = excluded.answers,
       entries = excluded.entries, listed = excluded.listed`;
   return state;
@@ -138,4 +145,25 @@ export async function noteShrink(
 /** Forgets what is held back of `sourceId`: it was believed, or an answer came that needs no belief. */
 export async function clearShrink(db: Sql, sourceId: string, scope: ShrinkScope): Promise<void> {
   await db`DELETE FROM conditions.source_shrink WHERE source_id = ${sourceId} AND scope = ${scope}`;
+}
+
+/**
+ * The same once the endpoints it is an answer of have `answered` again, each of them. Returns
+ * what is still held back where another endpoint answered alone.
+ */
+export async function settleShrink(
+  db: Sql,
+  sourceId: string,
+  scope: ShrinkScope,
+  answered: readonly string[],
+): Promise<string | undefined> {
+  const [row] = await db<{ reason: string | null }[]>`
+    WITH over AS (
+      DELETE FROM conditions.source_shrink
+       WHERE source_id = ${sourceId} AND scope = ${scope}
+         AND roles <@ ${answered as string[]}::text[])
+    SELECT reason FROM conditions.source_shrink
+     WHERE source_id = ${sourceId} AND scope = ${scope}
+       AND NOT roles <@ ${answered as string[]}::text[]`;
+  return row?.reason ?? undefined;
 }

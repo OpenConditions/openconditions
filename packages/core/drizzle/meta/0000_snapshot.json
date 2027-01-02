@@ -1,5 +1,5 @@
 {
-  "id": "255f1ab6-7711-4b70-a3a6-28cf08c8e7b3",
+  "id": "697dfeba-5996-4d80-b830-496d96a60095",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -10970,6 +10970,18 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "roles": {
+          "name": "roles",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "since": {
           "name": "since",

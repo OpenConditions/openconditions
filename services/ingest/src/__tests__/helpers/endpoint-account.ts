@@ -48,7 +48,7 @@ export function heardOf(source: TestSource, said: Said = {}, states: StatesHeard
     read: [...new Set(Object.values(parts).flat())],
     parts,
     refused: [],
-    waiting: [],
+    said: [],
   };
 }
 

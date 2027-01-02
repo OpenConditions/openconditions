@@ -1464,6 +1464,8 @@ CREATE TABLE "conditions"."source_shrink" (
 	"source_id" text NOT NULL,
 	"scope" text NOT NULL,
 	"baseline" text NOT NULL,
+	"roles" text[] NOT NULL,
+	"reason" text,
 	"since" timestamp with time zone NOT NULL,
 	"agreed_since" timestamp with time zone NOT NULL,
 	"answered_at" timestamp with time zone NOT NULL,

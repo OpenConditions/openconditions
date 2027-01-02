@@ -1,6 +1,6 @@
 {
-  "id": "b460e67d-6b69-4bb7-971e-779da5854b8e",
-  "prevId": "255f1ab6-7711-4b70-a3a6-28cf08c8e7b3",
+  "id": "6b3d61e8-8ac8-4222-87cf-9bb20d548b6a",
+  "prevId": "697dfeba-5996-4d80-b830-496d96a60095",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -10970,6 +10970,18 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "roles": {
+          "name": "roles",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "since": {
           "name": "since",

@@ -238,12 +238,19 @@ it("confirms a register of other locations though live states are published in b
   }));
   answers["locations"] = renumbered;
   const day = (minute: number) => tick(24 * 60 + minute);
-  expect((await day(0)).error).toMatch(/turnover of ids, 1 answer/);
-  expect((await day(5)).error).toMatch(/turnover of ids, 2 answer/);
-  // The register is left alone for ten minutes now. The states go on by the one that is believed.
-  expect((await day(10)).outcome).toBe("changed");
-  expect(await count("feature")).toBe(3);
+  // The states go on by the register that is believed, also in the third poll, which leaves
+  // the other one alone.
+  for (const [minute, answers] of [
+    [0, 1],
+    [5, 2],
+    [10, 2],
+  ] as const) {
+    expect(await day(minute)).toMatchObject({ outcome: "changed" });
+    expect(await lastError()).toMatch(new RegExp(`turnover of ids, ${answers} answer`));
+    expect(await count("feature")).toBe(3);
+  }
   expect((await day(15)).error).toBeUndefined();
+  expect(await lastError()).toBeNull();
   const ids = await db.sql<{ id: string }[]>`
     SELECT source_record_id AS id FROM conditions.feature
      WHERE source_id = ${feed.id} AND tombstoned_at IS NULL ORDER BY id`;

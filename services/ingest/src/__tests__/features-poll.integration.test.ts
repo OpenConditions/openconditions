@@ -1007,7 +1007,7 @@ describe("what a poll goes on from, and what it confirms", () => {
     expect(p.asked.at(-1)).toEqual(['"a"', 200]);
   }, 60_000);
 
-  it("counts a register it reads again once, and no answer of the states for it", async () => {
+  it("goes on with the register before one that is held back, until enough answers of it agree", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const p = publisher("doubted-register");
     p.versions["a"] = ["one", "two", "three", "four"];
@@ -1020,15 +1020,21 @@ describe("what a poll goes on from, and what it confirms", () => {
         await sql<{ answers: number }[]>`
           SELECT answers FROM conditions.source_shrink WHERE source_id = ${p.feed.id}`
       )[0]?.answers;
-    // One register with other sites: each poll of the states reads it again.
+    // One register with other sites: the states go on by the one before it, from the very poll
+    // that brought it, and none of their answers counts for it.
     p.says.version = "b";
     for (let i = 0; i <= 4; i++) {
       p.says.states = `"${i}"`;
-      expect((await p.tick(DAY + i * TICK)).error).toMatch(/turnover of ids, 1 answer/);
+      p.says.price = `1.${710 + i}`;
+      expect((await p.tick(DAY + i * TICK)).error).toBeUndefined();
+      expect(await p.readings()).toContainEqual([p.says.price, at(DAY + i * TICK)]);
+      // What is held back is said as long as it is.
+      expect((await p.status())["last_error"]).toMatch(/turnover of ids, 1 answer/);
+      expect(await answers()).toBe(1);
     }
-    // An unchanged answer of the states says nothing of the register.
-    p.says.states = '"same"';
+    // An unchanged answer of the states says nothing of the register either.
     expect((await p.tick(DAY + 5 * TICK)).outcome).toBe("validated_unchanged");
+    expect((await p.status())["last_error"]).toMatch(/turnover of ids, 1 answer/);
     expect(await answers()).toBe(1);
     expect(p.asked).toHaveLength(2);
     expect(await p.sites()).toBe(4);
@@ -1041,9 +1047,10 @@ describe("what a poll goes on from, and what it confirms", () => {
     ] as const) {
       delete p.roles.lastFetchedAt["sites"];
       p.says.price = `1.${800 + n}`;
-      const { error } = await p.tick(DAY + hours * 3_600_000);
-      if (n === 2) expect(error).toMatch(/turnover of ids, 2 answer/);
-      else expect(error).toBeUndefined();
+      expect((await p.tick(DAY + hours * 3_600_000)).error).toBeUndefined();
+      const said = (await p.status())["last_error"];
+      if (n === 2) expect(said).toMatch(/turnover of ids, 2 answer/);
+      else expect(said).toBeNull();
     }
     expect(await answers()).toBeUndefined();
     const stored = await sql<{ id: string }[]>`

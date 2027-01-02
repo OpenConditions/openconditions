@@ -1,6 +1,6 @@
 import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type { SkipCounts } from "@openconditions/ingest-framework";
-import { clearShrink } from "@openconditions/storage";
+import { clearShrink, settleShrink } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { FeedSchedule } from "../acquisition/execution.js";
 import type { RoleOwner } from "../authority/lease.js";
@@ -118,7 +118,19 @@ export async function upsertSourceStatus(
   const { publication, heard } = update;
   const fresh = networkValidated && heard?.states === "heard";
   const confirmed = fresh && heard.parts.readings.length > 0;
-  const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
+  const unchanged = outcome === "validated_unchanged";
+  // What is held back is no longer in doubt once the endpoints it was an answer of gave one
+  // that is believed: one that was published, or one that is unchanged since. Until then it
+  // is said beside what the others answer.
+  const doubt =
+    heard !== undefined && (publication !== undefined || unchanged)
+      ? await settleShrink(sql, sourceId, "records", heard.said)
+      : undefined;
+  // A publication of live states has judged them itself.
+  if (unchanged && heard?.parts.readings.some((role) => heard.answered.includes(role)))
+    await clearShrink(sql, sourceId, "series");
+  const message = [update.error, doubt].filter((text) => text !== undefined).join(". ");
+  const error = message === "" ? undefined : scrubFeedMessage(message).slice(0, 1_000);
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
   const skipped =
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
@@ -223,19 +235,6 @@ export async function upsertSourceStatus(
         ELSE conditions.source_status.last_error_at END,
       updated_at = now()
   `;
-  // What is held back is no longer in doubt once an endpoint it is read from gave an answer
-  // that is believed: one that was published, or one that is unchanged since. What another
-  // endpoint said meanwhile tells nothing of it, nor does an earlier answer read again.
-  const believed = (part: Part) =>
-    heard !== undefined &&
-    !heard.waiting.includes(part) &&
-    heard.parts[part].some((role) => heard.answered.includes(role));
-  const unchanged = outcome === "validated_unchanged";
-  if ((publication || unchanged) && believed("records")) {
-    await clearShrink(sql, sourceId, "records");
-  }
-  // A publication of live states has judged them itself.
-  if (unchanged && believed("readings")) await clearShrink(sql, sourceId, "series");
   return {
     outcome,
     ...(heard ? { heard } : {}),

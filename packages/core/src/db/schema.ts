@@ -128,8 +128,8 @@ export const sourceEvidence = conditionsSchema
  * source (`series`: of its polled change-only series; `records`: of its sites or events). It
  * may be cut off, empty or of something else, so nothing it lacks has ended until further
  * answers go on with the same list for long enough (`noteShrink`). Each is measured by the
- * one before it, which is kept here for that. An answer that lacks no more than usual
- * removes the row, and so does a publication. Kept in the database, so a restart does not
+ * one before it, which is kept here for that. An answer of the same endpoints that lacks no
+ * more than usual removes the row, and so does a publication of it. Kept in the database, so a restart does not
  * forget it, and written by the one process that polls the source.
  */
 export const sourceShrink = conditionsSchema.table(
@@ -139,6 +139,10 @@ export const sourceShrink = conditionsSchema.table(
     scope: text("scope").notNull(),
     /** Of what the answers are, and under which approval they came: others do not count with them. */
     baseline: text("baseline").notNull(),
+    /** The endpoints it is an answer of: what the others say meanwhile tells nothing of it. */
+    roles: text("roles").array().notNull(),
+    /** What is held back, for the status of the source while that lasts. */
+    reason: text("reason"),
     /** When the first answer came that was held back. */
     since: timestamp("since", { withTimezone: true }).notNull(),
     /** When the first came of those that agree with each other up to the latest. */

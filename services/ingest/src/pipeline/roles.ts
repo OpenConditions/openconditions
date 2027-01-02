@@ -129,6 +129,17 @@ export const vouchingRoles = (src: CatalogFeed, part: Part): string[] =>
   );
 
 /**
+ * Of the endpoints that answered (`said`), those whose word a list of records is. Where a slower
+ * register says what there is and another endpoint how it stands, it is the register's.
+ */
+export function listingRoles(src: CatalogFeed, said: readonly string[]): string[] {
+  const vouching = vouchingRoles(src, "records").filter((role) => said.includes(role));
+  const confirming = confirmingRoles(src);
+  const register = vouching.filter((role) => !confirming.includes(role));
+  return register.length > 0 ? register : vouching;
+}
+
+/**
  * The seconds between a feed's scheduler ticks: its cadence, at most an hour.
  * Cron steps cannot span more than an hour of minutes, so a feed slower than
  * that ticks hourly and polls on the tick its cadence ends.

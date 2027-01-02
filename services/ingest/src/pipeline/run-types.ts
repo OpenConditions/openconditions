@@ -393,6 +393,11 @@ export interface PollContext {
   /** Answers of earlier polls are read again, for the sweep ended what they said. */
   reread?: boolean;
   atomicCandidate: boolean;
+  /**
+   * Goes on without the answer that is held back (`why`), with what was accepted of its
+   * endpoint before, where others of the poll say how things stand; undefined where none does.
+   */
+  goOn?: (why: string) => Promise<RunResult> | undefined;
   /** What the publication commits besides its records, where its reader builds on a state. */
   session?: SessionPublication;
 }

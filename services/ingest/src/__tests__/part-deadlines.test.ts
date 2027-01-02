@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import {
   confirmingRoles,
   endpointsOf,
+  listingRoles,
   PARTS,
   type Part,
   partCadence,
@@ -246,4 +247,15 @@ describe("how long each part of a feed stands", () => {
     // One asked at every poll is asked again at the next, and its part is gone with the second or a later failure.
     expect(lapsed(2, () => true)).not.toEqual([]);
   });
+});
+
+it("says whose word a list of records is, of the endpoints that answered", () => {
+  const listing = (id: string, said: string[]) => listingRoles(repoFeed(id), said);
+  // A register beside live states, and beside an endpoint that says how full its sites are.
+  expect(listing("fr-irve-charging", ["main", "status", "tariffs"])).toEqual(["main"]);
+  expect(listing("it-32-opendatahub-parking", ["sites", "status"])).toEqual(["sites"]);
+  expect(listing("fr-irve-charging", ["status"])).toEqual([]);
+  // Without an answer of it, what the other one lists is its own.
+  expect(listing("it-32-opendatahub-parking", ["status"])).toEqual(["status"]);
+  expect(listing("de-bb-potsdam-parking", ["main"])).toEqual(["main"]);
 });

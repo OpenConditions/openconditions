@@ -14,7 +14,7 @@ import {
   noteShrink,
   type ShrinkState,
 } from "@openconditions/storage";
-import { pollTickSec, vouchingRoles } from "./roles.js";
+import { listingRoles, pollTickSec } from "./roles.js";
 import type { PollContext } from "./run-types.js";
 import { lastRowCount } from "./source-status.js";
 import type { Unread } from "./unread-records.js";
@@ -270,18 +270,6 @@ async function turnoverOf(
   return { held, stated, unread: stated - read, begun: drafted.size - known };
 }
 
-/**
- * When the answer came that a poll's records are read from. Where one is read again that
- * no poll has accepted yet, this is no new word of the publisher: of several such, the
- * oldest counts.
- */
-function answeredAt({ src, deps: { roles }, attempt }: PollContext): string {
-  const waiting = vouchingRoles(src, "records").flatMap((role) =>
-    roles?.unaccepted[role] === undefined ? [] : (roles.lastFetchedAt[role] ?? []),
-  );
-  return waiting.length > 0 ? new Date(Math.min(...waiting)).toISOString() : attempt.at;
-}
-
 /** Whether a source's ids stand for the same things from one answer to the next. */
 export const keepsIds = (slot: SlotDescriptor, feed: Pick<CatalogFeed, "renewsIds">): boolean =>
   slotFacts(slot).completeness.ids === "stable" && feed.renewsIds !== true;
@@ -323,6 +311,14 @@ export async function heldBack(
   const doubt = doubtAbout({ ...turnover, before, listed }, rule);
   if (doubt === undefined) return {};
   const { approvalEpoch, generation } = attempt.permit;
+  const text = {
+    count: `${what} feed shrank from ${before} to ${listed} ${cls}s (tripwire ratio ${rule.ratio}`,
+    ids:
+      `${what} feed states ${stated} of the ${held} stored ${cls}s and ${begun} others ` +
+      "(turnover of ids",
+  }[doubt];
+  const why = (state: ShrinkState) =>
+    `${text}, ${heldText(state, src)}), so nothing of it is stored`;
   const answer = { entries: [...named].map(entryOf), listed };
   const shrink = await attempt.commit((tx) =>
     noteShrink(tx, src.id, "records", {
@@ -330,8 +326,10 @@ export async function heldBack(
       // (`upsertSourceStatus`). Readings and prices that are published meanwhile do not.
       baseline: [cls, approvalEpoch, generation].join(":"),
       answer,
-      answeredAt: answeredAt(poll),
+      answeredAt: attempt.at,
       agrees: (earlier) => goesOnAs(earlier, answer, rule),
+      roles: listingRoles(src, poll.identity.heard(true).said),
+      reason: why,
     }),
   );
   if (shrink.confirmed) {
@@ -341,13 +339,7 @@ export async function heldBack(
     );
     return { confirmed: true };
   }
-  const text = {
-    count: `${what} feed shrank from ${before} to ${listed} ${cls}s (tripwire ratio ${rule.ratio}`,
-    ids:
-      `${what} feed states ${stated} of the ${held} stored ${cls}s and ${begun} others ` +
-      "(turnover of ids",
-  }[doubt];
-  return { why: `${text}, ${heldText(shrink, src)}), so nothing of it is stored` };
+  return { why: why(shrink) };
 }
 
 /** Since when something is held back, by how many answers, and until when at the earliest. */

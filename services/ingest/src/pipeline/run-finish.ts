@@ -40,7 +40,14 @@ import {
 } from "./publish.js";
 import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
-import { liveChangesBase, liveRoles, type PollContext, type RunResult } from "./run-types.js";
+import { vouchingRoles } from "./roles.js";
+import {
+  liveChangesBase,
+  liveRoles,
+  type PollContext,
+  type RunResult,
+  returnToAccepted,
+} from "./run-types.js";
 import { logUnlicensed } from "./unlicensed-sources.js";
 import { unreadOf } from "./unread-records.js";
 
@@ -48,6 +55,22 @@ import { unreadOf } from "./unread-records.js";
 function failHeldBack(poll: PollContext, error: string): Promise<RunResult> {
   coreLog.warn(`[ingest] ${poll.src.id}: ${error}`);
   return fail(poll, "error", error);
+}
+
+/**
+ * Ends a poll whose list is in doubt, or goes on without it. Either way its endpoints are back
+ * at what they were accepted with: the next answer is compared with what is stored of this one,
+ * and nobody needs to read it again.
+ */
+function holdBack(poll: PollContext, why: string): Promise<RunResult> {
+  const goesOn = poll.goOn?.(why);
+  if (goesOn) return goesOn;
+  const { roles } = poll.deps;
+  if (roles) {
+    for (const role of vouchingRoles(poll.src, "records"))
+      if (roles.unaccepted[role]) returnToAccepted(roles, role);
+  }
+  return failHeldBack(poll, why);
 }
 
 /** Whether anything of a class is stored of a poll's source that an unread entry could be of. */
@@ -337,7 +360,7 @@ async function finishEventPoll(
       accounted: accounting !== undefined || parse.bulletin !== undefined,
       settled: decided,
     });
-    if (why !== undefined) return failHeldBack(poll, why);
+    if (why !== undefined) return holdBack(poll, why);
   }
 
   const rejected = dropped + parseRejected;
@@ -487,7 +510,7 @@ async function finishFlowPoll(
     const { why, confirmed } = await heldBack(poll, slot, "feature", "flow", output.features, {
       unread,
     });
-    if (why !== undefined) return failHeldBack(poll, why);
+    if (why !== undefined) return holdBack(poll, why);
     confirmedChange = confirmed === true;
   }
   const left = leftOutOf(src);
@@ -638,7 +661,7 @@ async function finishFeaturePoll(
       settled: unlicensed.length,
       settledIds: unlicensed,
     });
-    if (why !== undefined) return failHeldBack(poll, why);
+    if (why !== undefined) return holdBack(poll, why);
   }
 
   const stampOne = attributionStamp(src, new Date(poll.attempt.at));

@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import {
   type Facts,
   type SlotDescriptor,
@@ -13,6 +14,7 @@ import {
   heldBytes,
 } from "@openconditions/ingest-framework";
 import { readerOf } from "../acquisition/execution.js";
+import { spentBy } from "../authority/spent.js";
 import { ImporterError } from "../importers/child-process.js";
 import { type DecodeRequest, type DecodeResult, decode, importerOf } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -22,8 +24,10 @@ import { plainPayloads } from "./facts.js";
 import { type MessageWindow, openWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
 import { replayLayout } from "./replay-input.js";
+import { acceptedWhole, confirmingRoles, listingRoles } from "./roles.js";
 import { finishPoll, finishStatusPoll } from "./run-finish.js";
 import {
+  acceptedAnswer,
   dataRoles,
   liveRoles,
   type PollAttempt,
@@ -196,66 +200,101 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
       return failFetch(err);
     }
   }
-  const payloads = windowed ? plainPayloads(windowed) : latest(roles);
-  let decoded: DecodeResult;
-  try {
-    decoded = await decode(importers, {
-      feed: src,
-      mode: "full",
-      facts,
-      payloads,
-      answeredAt,
-      reference,
-      turn,
-      ...(deps.signal ? { signal: deps.signal } : {}),
-    });
-  } catch (err) {
-    // Payloads that cannot be read are a fetch that brought nothing usable.
-    if (err instanceof ImporterError && err.stage === "input") return failFetch(err);
-    // The index stands for the publication this decode was to replace; a poll
-    // that fails leaves none, so the next one decodes in full again.
-    if (deps.roles) delete deps.roles.statusIndex;
-    if (keptRoles) giveUpUnreadable(slot, keptRoles);
-    return failParse(err);
-  }
-  if (deps.roles) delete deps.roles.statusIndex;
-  steps.lap("parse");
-  const poll = buildPollContext(decoded.importer, window);
-  if (!listed) poll.statesComplete = false;
-  const inspection: SnapshotInspection | undefined = decoded.inspection;
-  if (inspection?.repeated !== undefined) {
-    poll.incomplete ??= `${inspection.repeated} of its records came twice, so others may be missing`;
-    poll.warning ??= poll.incomplete;
-  }
-  if (
-    slot.kind === "situations" &&
-    deps.raw &&
-    poll.identity.payloadHashes &&
-    !poll.incomplete &&
-    !poll.warning &&
-    !decoded.output.truncated &&
-    !window &&
-    Object.keys(reference).length === 0
-  ) {
-    const replay = await replayLayout(src, facts, fetched, payloads, poll.identity.payloadHashes);
-    if (replay) poll.identity.replay = replay;
-  }
-  const { statusIndex } = decoded;
-  const result = await finishPoll(poll, slot, decoded.output, {
-    heldPayload: heldBytes(Object.values(payloads).flat()) > 0,
-    skipped: decoded.skipped,
-    ...(inspection ? { snapshotInspection: inspection } : {}),
-  });
-  // Without its whole lists, the decode may have built an index that lacks
-  // what only they place or replace: the next poll decodes in full instead.
-  if (keptRoles && live.length > 0 && listed && result.error === undefined && statusIndex) {
-    keptRoles.statusIndex = { ...statusIndex, reader: readerOf(src, decoded.importer) };
-    // An index of sites that may lack one would end the states of those it lacks.
-    if (lists.length > 0) {
-      keptRoles.statusIndexWhole = result.withheld === undefined && poll.incomplete === undefined;
+  let decodes = 0;
+  const full = async (
+    payloads: Record<string, readonly HeldPayload[]>,
+    over: Pick<PollContext, "goOn" | "incomplete">,
+  ): Promise<RunResult> => {
+    const mine = ++decodes;
+    let decoded: DecodeResult;
+    try {
+      decoded = await decode(importers, {
+        feed: src,
+        mode: "full",
+        facts,
+        payloads,
+        answeredAt,
+        reference,
+        turn,
+        ...(deps.signal ? { signal: deps.signal } : {}),
+      });
+    } catch (err) {
+      // Payloads that cannot be read are a fetch that brought nothing usable.
+      if (err instanceof ImporterError && err.stage === "input") return failFetch(err);
+      // The index stands for the publication this decode was to replace; a poll
+      // that fails leaves none, so the next one decodes in full again.
+      if (deps.roles) delete deps.roles.statusIndex;
+      if (keptRoles) giveUpUnreadable(slot, keptRoles);
+      return failParse(err);
     }
-  }
-  return result;
+    if (deps.roles) delete deps.roles.statusIndex;
+    steps.lap("parse");
+    const poll = buildPollContext(decoded.importer, window);
+    if (!listed) poll.statesComplete = false;
+    Object.assign(poll, over);
+    const inspection: SnapshotInspection | undefined = decoded.inspection;
+    if (inspection?.repeated !== undefined) {
+      poll.incomplete ??= `${inspection.repeated} of its records came twice, so others may be missing`;
+      poll.warning ??= poll.incomplete;
+    }
+    if (
+      slot.kind === "situations" &&
+      deps.raw &&
+      poll.identity.payloadHashes &&
+      !poll.incomplete &&
+      !poll.warning &&
+      !decoded.output.truncated &&
+      !window &&
+      Object.keys(reference).length === 0
+    ) {
+      const replay = await replayLayout(src, facts, fetched, payloads, poll.identity.payloadHashes);
+      if (replay) poll.identity.replay = replay;
+    }
+    const { statusIndex } = decoded;
+    const result = await finishPoll(poll, slot, decoded.output, {
+      heldPayload: heldBytes(Object.values(payloads).flat()) > 0,
+      skipped: decoded.skipped,
+      ...(inspection ? { snapshotInspection: inspection } : {}),
+    });
+    // It went on by another decode, whose index stands.
+    if (mine !== decodes) return result;
+    // Without its whole lists, the decode may have built an index that lacks
+    // what only they place or replace: the next poll decodes in full instead.
+    if (keptRoles && live.length > 0 && listed && result.error === undefined && statusIndex) {
+      keptRoles.statusIndex = { ...statusIndex, reader: readerOf(src, decoded.importer) };
+      // An index of sites that may lack one would end the states of those it lacks.
+      if (lists.length > 0) {
+        keptRoles.statusIndexWhole = result.withheld === undefined && poll.incomplete === undefined;
+      }
+    }
+    return result;
+  };
+  return full(windowed ? plainPayloads(windowed) : latest(roles), {
+    goOn(why) {
+      const { answered } = spentBy(attempt.permit);
+      const register = listingRoles(src, answered);
+      const states = confirmingRoles(src).filter((role) => answered.includes(role));
+      if (
+        keptRoles === undefined ||
+        slot.kind !== "features" ||
+        acceptedWhole(src) ||
+        !states.some((role) => !register.includes(role)) ||
+        register.some((role) => acceptedAnswer(keptRoles, role) === undefined)
+      )
+        return undefined;
+      coreLog.warn(`[ingest] ${src.id}: ${why}; its states are read beside the register before it`);
+      // Nothing came of its request, so it is asked for again soon.
+      for (const role of register) {
+        returnToAccepted(keptRoles, role);
+        answered.splice(answered.indexOf(role), 1);
+      }
+      const incomplete = register.flatMap((role) => keptRoles.incomplete[role] ?? []);
+      return full(
+        latest(roles),
+        incomplete.length > 0 ? { incomplete: incomplete.join("; ") } : {},
+      );
+    },
+  });
 }
 
 /** How often a payload that cannot be decoded is tried before the last one that could takes its place. */

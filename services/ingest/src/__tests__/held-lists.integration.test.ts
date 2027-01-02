@@ -42,7 +42,7 @@ async function harness(
   cls: "situation" | "feature",
   answer: (listed: readonly string[], url: string) => Response,
 ) {
-  const { endpoints, ...rest } = repoFeed(id);
+  const { endpoints, disabled: _, ...rest } = repoFeed(id);
   const feed = {
     ...rest,
     id: name,
@@ -191,7 +191,47 @@ describe("a large change in a list that goes on living", () => {
   });
 });
 
+/** Car parks of a table that says as well how many spaces some of them have left. */
+const liveCarParks = (name: string, live: () => number) =>
+  harness(
+    "de-bb-potsdam-parking",
+    name,
+    "feature",
+    (listed) =>
+      new Response(
+        ["Parkplatz;Kapazitaet;Belegung;Dynamische Daten;Geo Point"]
+          .concat(
+            listed.map(
+              (id, i) =>
+                `${id};100;${10 + i};${i < live() ? "True" : "False"};` +
+                `52.4${id.slice(-2)},13.0${id.slice(-2)}`,
+            ),
+          )
+          .join("\r\n")
+          .concat("\r\n"),
+      ),
+  );
+
 describe("a list that is not to be believed", () => {
+  it("is forgotten once the whole one is back, whatever becomes of its states", async () => {
+    let live = 40;
+    const { poll, ids, status } = await liveCarParks("whole-without-states", () => live);
+    const whole = named("P", 0, 40);
+    await poll(0, whole);
+    const cut = whole.slice(0, 12);
+    for (const minute of [5, 10]) await poll(minute, cut);
+    // The list is back. Most of its states are not, and are held back themselves.
+    live = 12;
+    expect(await poll(15, whole)).toMatchObject({ outcome: "partial" });
+    expect((await status()).last_error).not.toMatch(/shrank/);
+    live = 40;
+    // So the next one that is cut is the first again.
+    for (const minute of [20, 25]) {
+      expect((await poll(minute, cut)).error).toMatch(/shrank from 40 to 12/);
+      expect(await ids()).toEqual([...whole].sort());
+    }
+  });
+
   it("is forgotten once the whole one is back, as often as it is cut", async () => {
     const { poll, ids } = await carParks("flickering-table");
     const whole = named("1", 0, 40);
