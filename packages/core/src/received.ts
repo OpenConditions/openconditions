@@ -27,6 +27,8 @@ export const receivedRelation = {
   feature: relation("peer_features"),
   offer: relation("peer_offers"),
   observation: relation("peer_readings"),
+  /** The grants themselves that these rest on. */
+  grants: relation("peer_grants_in_force"),
 } as const;
 
 /**

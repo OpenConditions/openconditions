@@ -50,7 +50,11 @@ beforeAll(async () => {
   db = await createTestDatabase();
   sql = db.sql;
   app = Fastify();
-  registerApiRoutes(app, sql, { registry: facilitiesRegistry, now: () => new Date(READ_AT) });
+  registerApiRoutes(app, sql, {
+    registry: facilitiesRegistry,
+    now: () => new Date(READ_AT),
+    coverageMaxAgeMs: 0,
+  });
   await app.ready();
 }, 120_000);
 

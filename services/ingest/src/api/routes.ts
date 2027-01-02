@@ -1,4 +1,4 @@
-import { readCoverage } from "@openconditions/core";
+import { type CoverageRow, coverageBasis, readCoverage } from "@openconditions/core";
 import { createJsonSchemaResolver, RECORD_ID_MAX_BYTES } from "@openconditions/model";
 import { readSourceStandings } from "@openconditions/storage";
 import type { FastifyInstance } from "fastify";
@@ -9,9 +9,12 @@ import { openApiDocument } from "./openapi.js";
 import { mustRevalidate, registerRevalidation } from "./revalidation.js";
 import { type ApiRoutesDeps, createApiContext } from "./route-context.js";
 import { scopeOf } from "./scope.js";
+import { sharedAnswer } from "./shared-answer.js";
 import { registerSituationRoutes } from "./situation-routes.js";
 import { crowdSourceOf, sourcesOf } from "./sources.js";
 import { taxonomyOf } from "./taxonomy.js";
+
+const COVERAGE_MAX_AGE_MS = 30_000;
 
 // Fastify checks decoded parameters. Each UTF-16 code unit needs at least one UTF-8 byte.
 export const recordRouterOptions = { maxParamLength: RECORD_ID_MAX_BYTES };
@@ -75,12 +78,20 @@ export function registerApiRoutes(
     return reply.send(schema);
   });
 
+  // It counts everything there is, so requests share one count for a while. What may
+  // be shown at all is no part of that: once it changed, the next request counts anew.
+  const counted = sharedAnswer<{ generatedAt: string; coverage: CoverageRow[] }>(
+    deps.coverageMaxAgeMs ?? COVERAGE_MAX_AGE_MS,
+  );
   app.get("/coverage", async (req, reply) => {
-    const at = now();
-    const generatedAt = at.toISOString();
-    mustRevalidate(reply, [generatedAt]);
-    const coverage = await readCoverage(db, { scope: scopeOf(req), at });
-    return reply.send({ generatedAt, coverage });
+    const scope = scopeOf(req);
+    const basis = await coverageBasis(db, { scope, at: now() });
+    const answer = await counted(scope, basis, async () => {
+      const at = now();
+      return { generatedAt: at.toISOString(), coverage: await readCoverage(db, { scope, at }) };
+    });
+    mustRevalidate(reply, [answer.generatedAt]);
+    return reply.send(answer);
   });
 
   // The list is the same in every scope; `scope` tells a consumer whether

@@ -125,7 +125,12 @@ beforeAll(async () => {
   // Five minutes after the facilities were polled, and going on from there.
   const started = Date.now();
   const now = () => new Date(Date.parse(NOW) + 300_000 + Date.now() - started);
-  registerApiRoutes(app, sql, { registry: facilitiesRegistry, catalog, now });
+  registerApiRoutes(app, sql, {
+    registry: facilitiesRegistry,
+    catalog,
+    now,
+    coverageMaxAgeMs: 0,
+  });
   await app.ready();
 }, 120_000);
 

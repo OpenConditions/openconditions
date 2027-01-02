@@ -106,3 +106,21 @@ export async function readCoverage(
     freshUntil: iso(r["fresh_until"]),
   }));
 }
+
+/**
+ * What may be counted at `at` at all: the instance's revision, which every denial,
+ * erasure, block and change of publisher advances, and the grants of peers in force.
+ * A count made when this was another one may hold what nobody may be shown any more.
+ */
+export async function coverageBasis(
+  db: QueryRunner,
+  { scope, at }: { scope: Scope; at: Date },
+): Promise<string> {
+  const [row] = await db.execute<{ basis: string }[]>(
+    `SELECT concat_ws(' ', (SELECT revision FROM conditions.instance_state),
+              (SELECT string_agg(concat_ws('/', g.ref, g.epoch, g.baseline), ' ' ORDER BY g.ref)
+                 FROM ${receivedRelation.grants("$1", readExit(scope))} g)) AS basis`,
+    [at.toISOString()],
+  );
+  return row?.basis ?? "";
+}

@@ -16,7 +16,7 @@ curl -fsS "$base/sources" | jq '{scope, sources: [.sources[] | {id, domain, rest
 curl -fsS "$base/coverage" | jq '.coverage[] | select(.country == "FI" and .class == "situation")'
 ```
 
-`/sources` describes the catalogue. It can name feeds with no data, protected feeds and parents whose children supply the records. The separate `crowd` entry describes local reports. `/coverage` gives an inventory by country, class and kind. For observations, filter by `property` and remember that the country comes from the source catalogue. In each group `lastSuccessAt` is the most recent success and `freshUntil` the earliest freshness deadline across sources.
+`/sources` describes the catalogue. It can name feeds with no data, protected feeds and parents whose children supply the records. The separate `crowd` entry describes local reports. `/coverage` gives an inventory by country, class and kind. For observations, filter by `property` and remember that the country comes from the source catalogue. In each group `lastSuccessAt` is the most recent success and `freshUntil` the earliest freshness deadline across sources. Requests share one count for up to half a minute, and `generatedAt` says when it was made. After a denial, an erasure or another change to what the instance may show, the next request counts anew.
 
 A positive count doesn't guarantee a usable result near you. Like the lists, the inventory leaves out events and tariffs that are over and includes those that have not begun. It can also include records that a licence check removes from a response. [Query your area](#get-road-events) to check.
 

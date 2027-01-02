@@ -183,6 +183,8 @@ export interface ApiRoutesDeps {
   streamMaxSituations?: number;
   /** The clock an absent `at` and the series retention read; default the system clock. */
   now?: () => Date;
+  /** How long requests of one scope share the counts of `/coverage`; default half a minute. */
+  coverageMaxAgeMs?: number;
   /** Absent, no read fetches on-demand sources. */
   onDemand?: OnDemandReads;
   /** The catalogue `/sources` lists; absent, the list is empty. */

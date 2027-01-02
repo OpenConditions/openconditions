@@ -229,7 +229,7 @@ beforeAll(async () => {
   await chooses(EVENTS, PEER);
 
   app = Fastify();
-  registerApiRoutes(app, ours.sql, { registry, now: () => new Date(now) });
+  registerApiRoutes(app, ours.sql, { registry, now: () => new Date(now), coverageMaxAgeMs: 0 });
   await app.ready();
   const outcomes = await pull([
     { source: EVENTS, coverage: { situation: "current" } },

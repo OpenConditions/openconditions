@@ -21,7 +21,12 @@ import { effectiveRights } from "@openconditions/ingest-framework";
 import { schemaVersions } from "@openconditions/model";
 import { readRecordArchive } from "@openconditions/publishers";
 import { RESOLVER_VERSION } from "@openconditions/road-network";
-import { refreshOutdatedFusions, syncEventPublication, syncSources } from "@openconditions/storage";
+import {
+  advanceInstanceRevision,
+  refreshOutdatedFusions,
+  syncEventPublication,
+  syncSources,
+} from "@openconditions/storage";
 import {
   createTestDatabase,
   type StoredPermissions,
@@ -590,6 +595,8 @@ async function permitAll(permissions: StoredPermissions, databases = [sql, reade
     // Kept files are freed of what was decided, each time anew.
     await db`UPDATE conditions.source
                 SET effective_reason = 'operator', effective_since = clock_timestamp()`;
+    // As every decision does.
+    await db.begin((tx) => advanceInstanceRevision(tx, { restricts: true }));
   }
 }
 
