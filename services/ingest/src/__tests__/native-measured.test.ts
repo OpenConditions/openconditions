@@ -185,6 +185,13 @@ describe.skipIf(native === undefined)("the native measured reader", { timeout: 6
         `${early}${line(1)}<measuredValue index="1"><measurementOrCalculationPeriod>1e300</measurementOrCalculationPeriod><vehicleFlow>3</vehicleFlow></measuredValue>`,
       ),
       site("a", early + line(1) + speed(1, "0", ' numberOfInputValuesUsed="Infinity"')),
+      // A free flow no road has takes the level of service worked out from it along.
+      ...["249.9", "250", "1e20"].map((kph) =>
+        site(
+          "a",
+          `${early}${line(1)}${speed(1, "50")}<freeFlowSpeed><speed>${kph}</speed></freeFlowSpeed>`,
+        ),
+      ),
       site("a", at("9999-12-31T23:59:59Z") + line(1) + "<trafficStatus>blocked</trafficStatus>"),
       "",
     ].map((sites) => `<d2LogicalModel>${sites}</d2LogicalModel>`);

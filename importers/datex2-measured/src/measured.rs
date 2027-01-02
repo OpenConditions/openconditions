@@ -456,7 +456,9 @@ impl<'t> MeasuredData<'t> {
         let speed_kph = speed.map(|(speed, _)| speed);
         let status = site.traffic_status.as_deref();
         let stated = status.map_or(Los::Unknown, Los::of_status);
-        let speed_ratio = match (speed_kph, site.free_flow_kph) {
+        // A glitch says nothing of the site, nor does what it would be compared with.
+        let free_flow_kph = site.free_flow_kph.and_then(plausible_speed);
+        let speed_ratio = match (speed_kph, free_flow_kph) {
             (Some(speed), Some(free_flow)) => Some(speed / free_flow),
             _ => None,
         };
@@ -484,7 +486,7 @@ impl<'t> MeasuredData<'t> {
                 .filter(|_| los_derived)
                 .map_or(stated, Los::of_ratio),
             los_derived,
-            free_flow_kph: site.free_flow_kph,
+            free_flow_kph,
             speed_ratio,
             volume: volume_of_site(&flows),
             occupancy: mean(&occupancies),
