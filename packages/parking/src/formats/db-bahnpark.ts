@@ -130,9 +130,9 @@ type Placed =
   { stationId: string; point: [number, number] } | { skip: "malformed" | "no_geometry" };
 
 const idOf = (f: BahnparkFacility | null): string | undefined =>
-  typeof f !== "object" || f === null || f.id === undefined || f.id === null
-    ? undefined
-    : text(String(f.id));
+  typeof f === "object" && f !== null && ["number", "string"].includes(typeof f.id)
+    ? text(String(f.id))
+    : undefined;
 
 /**
  * A facility's id and point, or why it gives no site: `malformed` without an

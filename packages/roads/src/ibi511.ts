@@ -1,11 +1,10 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readList, recordSkipped, statedId } from "@openconditions/ingest-framework/importer";
 import { IBI511, ibi511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { statedId } from "./reader-fields.js";
 import type { CoarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 

@@ -10,6 +10,7 @@ import {
   type RecordDraft,
   recordSkipped,
   recordUnread,
+  statedId,
 } from "@openconditions/ingest-framework/importer";
 import {
   DATEX2_V2_PARKING,
@@ -464,7 +465,9 @@ export function parseDatex2Light(
         continue;
       }
       if (point === undefined) {
-        recordUnread(feed.id, "no_geometry", siteId(feed, stationId));
+        const listed = statedId(site.id, site.externalId);
+        const stored = listed === undefined ? undefined : siteId(feed, listed);
+        recordUnread(feed.id, "no_geometry", stored);
         continue;
       }
       unknown += unreadValues(site);

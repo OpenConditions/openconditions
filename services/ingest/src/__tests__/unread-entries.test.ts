@@ -72,8 +72,15 @@ function cellsOf(row: string, mark: string): string[] {
   return cells;
 }
 
+/** One field of an entry in another form: the answer with it, and the same of another answer. */
+interface OtherForm {
+  entry: number;
+  field: string;
+  body: string;
+}
+
 /** An answer as one field after the other has another form, by the fields of its first entries. */
-function* otherForms(text: string): Generator<{ entry: number; field: string; body: string }> {
+function* otherForms(text: string): Generator<OtherForm> {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -218,41 +225,71 @@ const standsBy = ({ output: { publication } }: DecodeResult, id: string) =>
   (publication.stated.unlicensed.includes(id) ||
     !publication.stated.idPrefixes.some((prefix) => id.startsWith(prefix)));
 
+/**
+ * The formats whose entries may pass for another one where nobody can read their id, with why.
+ * What is stored of such an entry ends.
+ */
+const MISNAMING: Readonly<Record<string, string>> = {
+  "charging/nobil": "the register's own number is taken where the international id is no text",
+  "parking/csv": "any text is an id in a table",
+};
+
 describe("an entry in a form nobody reads", { timeout: 60_000 }, () => {
   it.each(judged)("$key ends no record", async ({ key, entry: of }) => {
     const { payloads } = of.full;
     const run = await ledgerRun(importers, key, of);
     const before = idsOf(await run.full());
     const lost: string[] = [];
+    const misnamed: string[] = [];
     const seen = { named: 0, unnamed: 0, refused: 0 };
     for (const [role, given] of Object.entries(payloads)) {
       const bodies = [given].flat();
       const [first] = bodies as (string | Buffer)[];
       if (first === undefined) continue;
-      for (const { entry, field, body } of otherForms(bodyOf(first).toString("utf8"))) {
+      /** What is missing from the answer as `body`, which of it is not named, and by what else it may be meant. */
+      const read = async (body: string) => {
         const answer = { ...payloads, [role]: [Buffer.from(body), ...bodies.slice(1)] };
         const result = await run.full(answer).catch(() => undefined);
+        if (result === undefined) return undefined;
+        const now = idsOf(result);
+        const gone = [...before].filter((id) => !now.has(id) && !standsBy(result, id));
+        const { ids = [], unnamed = 0 } = result.output.unread ?? {};
+        const unsaid = gone.filter((id) => !ids.includes(id));
+        // An entry that gave up its id is read under another one, and counts as such.
+        const ended = unnamed === 0 && now.size < before.size ? unsaid : [];
+        return { gone, unsaid, unnamed, ended, skipped: result.skipped };
+      };
+      /** The first answer whose entry cannot be read, and the fields that name it, by the entry. */
+      const hidden = new Map<number, OtherForm & { gone: readonly string[] }>();
+      const naming = new Map<number, string[]>();
+      for (const other of otherForms(bodyOf(first).toString("utf8"))) {
+        const { entry, field, body } = other;
+        const result = await read(body);
         if (result === undefined) {
           // The reader refuses the whole answer, and nothing ends by it.
           seen.refused++;
           continue;
         }
-        const now = idsOf(result);
-        const gone = [...before].filter((id) => !now.has(id) && !standsBy(result, id));
-        const { unread } = result.output;
-        const unsaid = gone.filter((id) => unread?.ids.includes(id) !== true);
+        const { gone, unsaid, unnamed, ended, skipped } = result;
         seen.named += gone.length - unsaid.length;
-        if (unsaid.length === 0) continue;
-        if ((unread?.unnamed ?? 0) > 0) seen.unnamed += unsaid.length;
-        // An entry that gave up its id is read under another one, and counts as such.
-        else if (now.size < before.size)
-          lost.push(
-            `${field} of ${role}[${entry}]: ${unsaid.join()} ${JSON.stringify(result.skipped)}`,
-          );
+        if (unnamed > 0) seen.unnamed += unsaid.length;
+        if (ended.length > 0)
+          lost.push(`${field} of ${role}[${entry}]: ${ended.join()} ${JSON.stringify(skipped)}`);
+        if (unsaid.length > 0) naming.set(entry, [...(naming.get(entry) ?? []), field]);
+        else if (gone.length > 0 && !hidden.has(entry)) hidden.set(entry, { ...other, gone });
       }
+      // One that cannot be read may lack its name as well. It may not pass for another then.
+      for (const [entry, { field, body, gone }] of hidden)
+        for (const other of otherForms(body)) {
+          if (other.entry !== entry || naming.get(entry)?.includes(other.field) !== true) continue;
+          const ended = (await read(other.body))?.ended.filter((id) => gone.includes(id)) ?? [];
+          if (ended.length > 0)
+            misnamed.push(`${field} and ${other.field} of ${role}[${entry}]: ${ended.join()}`);
+        }
     }
     if (process.env["OC_SWEEP"]) process.stdout.write(`SWEEP ${key} ${JSON.stringify(seen)}\n`);
     expect(lost).toEqual([]);
+    expect(misnamed.length > 0, misnamed.join()).toBe(Object.hasOwn(MISNAMING, key));
     expect(seen.named === 0 && seen.unnamed > 0).toBe(Object.hasOwn(NAMELESS, key));
     expect(seen.named + seen.unnamed === 0 && seen.refused > 1).toBe(REFUSING.has(key));
   });

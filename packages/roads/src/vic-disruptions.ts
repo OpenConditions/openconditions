@@ -1,5 +1,5 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { readAnswer, recordSkipped, statedId } from "@openconditions/ingest-framework/importer";
 import { localDateInZone, type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
 import { VIC_SITUATIONS, vicClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
@@ -7,7 +7,7 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { statedId, str } from "./reader-fields.js";
+import { str } from "./reader-fields.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 

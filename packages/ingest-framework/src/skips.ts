@@ -107,6 +107,15 @@ export function recordUnread(
   keepStored(sourceId, id);
 }
 
+/**
+ * What an entry that cannot be read is listed under: the first of the ids it may have that it
+ * states. One in a form nobody reads names nothing, and then no other does in its place.
+ */
+export function statedId(...ids: readonly unknown[]): string | undefined {
+  const id = ids.find((one) => one != null && (typeof one !== "string" || one.trim() !== ""));
+  return typeof id === "string" || typeof id === "number" ? String(id) : undefined;
+}
+
 /** Keeps what is stored under `id` for entries whose skips are counted elsewhere. */
 export function keepStored(sourceId: string, id: string | readonly string[], entries = 1): void {
   const unread = unreadOf(sourceId);

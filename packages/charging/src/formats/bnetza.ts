@@ -370,10 +370,11 @@ export function parseBnetza(
         }
         const point = placeFromText(row["Breitengrad"], row["Längengrad"]);
         if (point === undefined) {
+          // The register numbers its devices, so anything else is no id of one.
           recordUnread(
             feed.id,
             unplacedReason(row["Breitengrad"], row["Längengrad"]),
-            siteId(feed, id),
+            /^\d+$/.test(id) ? siteId(feed, id) : undefined,
           );
           return;
         }

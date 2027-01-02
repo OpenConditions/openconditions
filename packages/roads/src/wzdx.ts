@@ -5,6 +5,7 @@ import {
   type RecordSkipReason,
   readAnswer,
   recordSkipped,
+  statedId,
 } from "@openconditions/ingest-framework/importer";
 import {
   toRestrictionInstant,
@@ -26,7 +27,6 @@ import {
   type RoadRef,
   type SituationHints,
 } from "./model.js";
-import { statedId } from "./reader-fields.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";

@@ -187,10 +187,16 @@ function stationsOf(feed: ChargingReaderFeed, bodies: readonly Buffer[]): Statio
       const statedId = text(record["locationId"]);
       if (point === undefined) {
         const chargers = listOf(record["chargingPoints"]);
+        // Its sites are named after the operators of its chargers as well.
+        const named =
+          Array.isArray(record["chargingPoints"]) &&
+          chargers.every((c) => c["operator"] == null || typeof c["operator"] === "string");
         recordUnread(
           feed.id,
           unplacedReason(lat, lon),
-          statedId === undefined ? undefined : siteIdsOf(feed, { id: statedId, chargers }),
+          statedId === undefined || !named
+            ? undefined
+            : siteIdsOf(feed, { id: statedId, chargers }),
         );
         continue;
       }

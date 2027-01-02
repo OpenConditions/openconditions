@@ -9,6 +9,7 @@ import {
   readField,
   recordSkipped,
   reprojectGeometry,
+  statedId,
 } from "@openconditions/ingest-framework/importer";
 import { jcs, sha256Hex } from "@openconditions/model";
 import { type RoadClassification, registeredClassification } from "@openconditions/model-roads";
@@ -23,7 +24,7 @@ import {
   type RoadEvent,
   type RoadEventType,
 } from "./model.js";
-import { statedId, str } from "./reader-fields.js";
+import { str } from "./reader-fields.js";
 import { type CoarseType, coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";

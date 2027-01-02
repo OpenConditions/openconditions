@@ -49,18 +49,17 @@ function lowestId(ids: readonly string[]): string | undefined {
   return [...ids].sort()[0];
 }
 
-/** The `chargingdevice` entries of a placemark: JSON in the `value` of each. */
-function devicesOf(placemark: unknown): Raw[] {
+/** The `chargingdevice` entries of a placemark: JSON in the `value` of each, none where that is unreadable. */
+function devicesOf(placemark: unknown): (Raw | undefined)[] {
   const data = getXmlChildren(getXmlChild(placemark, "ExtendedData"), "Data");
   return data.flatMap((entry) => {
     if (entry["@_name"] !== "chargingdevice") return [];
     const value = xmlText(entry["value"]);
-    if (value === undefined) return [];
     try {
-      const device = JSON.parse(value) as unknown;
-      return isRecord(device) ? [device] : [];
+      const device = JSON.parse(value ?? "") as unknown;
+      return [isRecord(device) ? device : undefined];
     } catch {
-      return [];
+      return [undefined];
     }
   });
 }
@@ -96,12 +95,17 @@ export function parseChargy(
         getXmlChildText(getXmlChild(placemark, "Point"), "coordinates") ?? ""
       ).split(",");
       const point = placeFromText(lat, lon);
-      const devices = devicesOf(placemark).flatMap((device) => {
-        const id = text(device["id"]);
-        return id === undefined ? [] : [{ id, device }];
+      const listed = devicesOf(placemark);
+      const devices = listed.flatMap((device) => {
+        const id = text(device?.["id"]);
+        return device === undefined || id === undefined ? [] : [{ id, device }];
       });
       const stationId = lowestId(devices.map((d) => d.id));
-      const site = stationId === undefined ? undefined : siteId(feed, stationId);
+      // The lowest id is known only among all of them.
+      const site =
+        stationId === undefined || devices.length < listed.length
+          ? undefined
+          : siteId(feed, stationId);
       if (stationId === undefined || seen.has(stationId)) {
         recordUnread(feed.id, "malformed", site);
         continue;
