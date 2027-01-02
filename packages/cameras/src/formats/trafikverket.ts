@@ -4,6 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   readList,
+  recordEnded,
   recordSkipped,
   recordUnread,
 } from "@openconditions/ingest-framework/importer";
@@ -133,8 +134,11 @@ export function parseTrafikverketCameras(
   for (const body of payloads["main"] ?? []) {
     for (const record of camerasOf(body)) {
       const camera = isRecord(record) ? record : {};
-      if (camera["Deleted"] === true) continue;
       const cameraId = textOf(camera["Id"]);
+      if (camera["Deleted"] === true) {
+        if (cameraId !== undefined) recordEnded(feed.id, cameraFeatureId(feed, cameraId));
+        continue;
+      }
       const geometry = isRecord(camera["Geometry"]) ? camera["Geometry"] : {};
       const wgs84 = textOf(geometry["WGS84"]);
       const wkt = WKT_POINT.exec(wgs84 ?? "");

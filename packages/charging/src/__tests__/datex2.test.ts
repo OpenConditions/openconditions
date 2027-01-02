@@ -214,6 +214,20 @@ describe("datex2", () => {
       expect(drainSkipped("si-nap-charging")).toMatchObject({ malformed: 1 });
     });
 
+    test("a site of removed points has ended, with or without a place", () => {
+      const out = si({
+        main: [table([site("A", "46.0", [""]), site("B", "", [""]), site("C", "", [""])])],
+        status: [
+          status([
+            ["A", "0", "removed"],
+            ["B", "0", "removed"],
+          ]),
+        ],
+      });
+      const id = (site: string) => `oc:feature:si-nap-charging:${site}`;
+      expect(out.unread).toMatchObject({ ids: [id("C")], settled: [id("A"), id("B")] });
+    });
+
     test("rate offer ids and connector references survive reordering and removal", () => {
       for (const ids of [["A/B", "A_B"], ["A_B", "A/B"], ["A_B"]]) {
         const points = ids.map((id) => rate(id, "pricePerDeliveryUnit", [line("perUnit", "0.39")]));

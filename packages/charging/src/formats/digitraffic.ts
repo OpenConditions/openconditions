@@ -50,11 +50,12 @@ function refusedSite(feed: ChargingReaderFeed, feature: unknown): string | undef
   const properties = isRecord(feature) ? feature["properties"] : undefined;
   if (!isRecord(properties)) return undefined;
   const operator = isRecord(properties["operator"]) ? properties["operator"] : {};
-  return unreadSite(feed, {
+  const raw = {
     id: properties["id"],
     country_code: operator["countryCode"],
     party_id: operator["partyId"],
-  });
+  };
+  return unreadSite(feed, raw, { ofParty: true });
 }
 
 /**

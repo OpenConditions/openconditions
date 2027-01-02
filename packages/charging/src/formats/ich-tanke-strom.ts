@@ -3,17 +3,20 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  recordEnded,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
 import { type OcpiLocation, type RawRecord, text } from "@openconditions/ocpi";
 import type { ChargingReaderFeed } from "../feed-schema.js";
+import { siteId } from "../records.js";
 import {
   liveStatesOf,
   locationsOf,
   locationUid,
   mapOcpi,
   ocpiStatusReadings,
+  stationIdOf,
   type TariffSource,
   tariffsLeftOut,
   tariffsOf,
@@ -40,6 +43,7 @@ function statusKey(raw: RawRecord): string | undefined {
  * one.
  */
 function* standing(
+  feed: Pick<ChargingReaderFeed, "id">,
   locations: Iterable<OcpiLocation>,
   listedStates: boolean,
 ): Generator<OcpiLocation, void> {
@@ -51,6 +55,7 @@ function* standing(
       return [listedStates || code === "PLANNED" ? evse : rest];
     });
     if (evses.length > 0) yield { ...location, evses };
+    else recordEnded(feed.id, siteId(feed, stationIdOf(location)));
   }
 }
 
@@ -104,7 +109,7 @@ export function parseIchTankeStrom(
   const out = mapOcpi(
     feed,
     {
-      locations: standing(locationsOf(feed.id, main), statusListed),
+      locations: standing(feed, locationsOf(feed.id, main), statusListed),
       rejected: 0,
       statuses: liveStatesOf(feed.id, payloads, statusKey),
       statusKey: (loc, evse) => locationUid(loc.country_code, loc.party_id, loc.id, evse.uid),

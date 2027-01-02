@@ -29,6 +29,16 @@ const IMAGES = "https://api.trafikinfo.trafikverket.se/v2/Images/data/road.infra
 describe("trafikverket", () => {
   beforeEach(() => __resetSkips());
 
+  test("a camera without a place stays listed, unless it is deleted", () => {
+    const answer = JSON.parse(fixture("se-trafikverket-cameras.json").toString("utf8"));
+    const [first, second] = answer.RESPONSE.RESULT[0].Camera;
+    for (const gone of [first, second]) gone.Geometry = null;
+    second.Deleted = true;
+    const { unread } = parse(Buffer.from(JSON.stringify(answer)));
+    const id = (camera: { Id: string }) => `oc:feature:se-trafikverket-cameras:${camera.Id}`;
+    expect(unread).toMatchObject({ ids: [id(first)], settled: [id(second)] });
+  });
+
   test("a numeric Direction is the view's bearing, and PhotoTime is the image's time", () => {
     const out = parse();
     expectCamerasSealed(out);

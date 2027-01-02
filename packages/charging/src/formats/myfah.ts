@@ -6,7 +6,6 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -32,6 +31,7 @@ import {
   locationUid,
   mapOcpi,
   ocpiStatusReadings,
+  skipLocation,
   unreadSite,
 } from "./ocpi.js";
 
@@ -271,9 +271,9 @@ export function parseMyfah(
   for (const raw of recordsOf(main)) {
     const location = readOne(
       () => normaliseLocation(raw),
-      (reason) => recordUnread(feed.id, reason, unreadSite(feed, raw)),
+      (reason) => skipLocation(feed, reason, raw, unreadSite(feed, raw, { ofParty: true })),
     );
-    if (location === undefined || location.publish === false) continue;
+    if (location === undefined) continue;
     locations.push(tidied(location, live.named));
   }
   return mapOcpi(

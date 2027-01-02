@@ -15,6 +15,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  recordEnded,
   recordSkipped,
   recordUnread,
   type StatusIndex,
@@ -555,6 +556,14 @@ export function parseDatex2(
     if (bicyclesOnly(site)) continue;
     if (site.point === undefined) {
       recordUnread(feed.id, "no_geometry", siteId(feed, site.id));
+      const states = site.stations.flatMap((station) =>
+        station.points.map((refill) => statusOf(site.id, station.id, refill.id)?.status ?? ""),
+      );
+      if (
+        states.length > 0 &&
+        states.every((s) => own(DATEX2_REFILL_POINT_STATUSES, s) === "removed")
+      )
+        recordEnded(feed.id, siteId(feed, site.id));
       continue;
     }
     if (seen.has(site.id)) continue;
@@ -609,7 +618,10 @@ export function parseDatex2(
       }
     }
     // Every charge point taken away: the site is gone.
-    if (listed > 0 && evses.length === 0) continue;
+    if (listed > 0 && evses.length === 0) {
+      recordEnded(feed.id, siteId(feed, site.id));
+      continue;
+    }
     for (const [keys, subject] of subjects) {
       for (const k of keys) indexStatus(index, k, subject);
     }

@@ -9,6 +9,7 @@ import {
   type RecordDraft,
   readAnswer,
   readList,
+  recordEnded,
   recordSkipped,
   recordUnread,
   type StatusIndex,
@@ -164,6 +165,11 @@ function stationsOf(feed: WeatherReaderFeed, body: Buffer, listed: Set<string>):
       return [];
     }
     listed.add(id);
+    const collectionStatus = textOf(props["collectionStatus"]);
+    if (collectionStatus === RETIRED) {
+      recordEnded(feed.id, stationFeatureId(feed, id));
+      return [];
+    }
     // The published altitude is always zero, which says nothing.
     const point = lonLat(coordinates[0], coordinates[1]);
     if (point === undefined) {
@@ -173,7 +179,6 @@ function stationsOf(feed: WeatherReaderFeed, body: Buffer, listed: Set<string>):
       return [];
     }
     const name = textOf(props["name"]);
-    const collectionStatus = textOf(props["collectionStatus"]);
     const state = textOf(props["state"]);
     const updatedAt = instantOf(textOf(props["dataUpdatedTime"]));
     return [
@@ -585,7 +590,7 @@ export function parseDigitrafficWeather(
   const listed = new Set<string>();
   const featureIds = new Set<string>();
   for (const station of sites.flatMap((body) => stationsOf(feed, body, listed))) {
-    if (station.collectionStatus === RETIRED || index.has(station.id)) continue;
+    if (index.has(station.id)) continue;
     const unknown =
       (station.state !== undefined && !Object.hasOwn(DEVICE_STATUS, station.state) ? 1 : 0) +
       (station.collectionStatus !== undefined && !Object.hasOwn(LIFECYCLE, station.collectionStatus)

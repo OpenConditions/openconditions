@@ -5,7 +5,6 @@ import {
   type ParseContext,
   type ParseOutput,
   readList,
-  recordUnread,
   type StatusIndex,
   type StatusOutput,
 } from "@openconditions/ingest-framework/importer";
@@ -25,6 +24,7 @@ import {
   mapOcpi,
   ocpiStatusReadings,
   partyPrefix,
+  skipLocation,
   tariffsLeftOut,
   unreadSite,
 } from "./ocpi.js";
@@ -141,7 +141,7 @@ function locationsOf(feed: ChargingReaderFeed, payloads: FeedPayloads): Listed {
     for (const raw of records) {
       const [location] = readAll([raw], normaliseLocation, (reason) => {
         const site = unreadSite(feed, raw, { ofParty: true });
-        if (site !== undefined) return recordUnread(feed.id, reason, site);
+        if (site !== undefined) return skipLocation(feed, reason, raw, site);
         countSkipped(feed.id, reason);
         unnamed = true;
       });

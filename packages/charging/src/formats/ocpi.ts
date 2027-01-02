@@ -6,6 +6,8 @@ import {
   listedLicense,
   type ParseContext,
   type ParseOutput,
+  type RecordSkipReason,
+  recordEnded,
   recordSkipped,
   recordUnread,
   type StatusIndex,
@@ -290,7 +292,8 @@ export const stationIdOf = (loc: Pick<OcpiLocation, "id" | "country_code" | "par
 
 /**
  * What the site of a location the decoder refuses is stored under, when it still gives its
- * id. Where one list holds the sites of several parties, it has to name its party as well.
+ * id. Its party is part of that, so a list whose locations name theirs (`ofParty`) has to
+ * give it, and one that nobody can read leaves the location without a name.
  */
 export function unreadSite(
   feed: Pick<ChargingReaderFeed, "id">,
@@ -301,13 +304,32 @@ export function unreadSite(
   const id = text(raw["id"]);
   const country_code = text(raw["country_code"])?.toUpperCase();
   const party_id = text(raw["party_id"])?.toUpperCase();
-  if (id === undefined) return undefined;
+  const garbled = (value: unknown) =>
+    value != null && typeof value !== "string" && text(value) === undefined;
+  if (id === undefined || garbled(raw["country_code"]) || garbled(raw["party_id"]))
+    return undefined;
   const loc = {
     id,
     ...(country_code === undefined ? {} : { country_code }),
     ...(party_id === undefined ? {} : { party_id }),
   };
   return ofParty && partyPrefix(loc) === undefined ? undefined : siteId(feed, stationIdOf(loc));
+}
+
+/** Skips a location the decoder refuses, and ends its site where the location says that it is gone. */
+export function skipLocation(
+  feed: Pick<ChargingReaderFeed, "id">,
+  reason: RecordSkipReason,
+  raw: unknown,
+  site: string | undefined,
+): void {
+  recordUnread(feed.id, reason, site);
+  if (site === undefined || !isRecord(raw)) return;
+  const evses = Array.isArray(raw["evses"]) ? raw["evses"] : [];
+  const removed = (evse: unknown) =>
+    isRecord(evse) && text(evse["status"])?.toUpperCase() === "REMOVED";
+  if (raw["publish"] === false || (evses.length > 0 && evses.every(removed)))
+    recordEnded(feed.id, site);
 }
 
 function hoursOf(times: OcpiOpeningTimes | undefined): string | undefined {
@@ -488,8 +510,11 @@ export function mapOcpi(
     unknown++;
   };
   for (const loc of input.locations) {
-    if (loc.publish === false) continue;
     const stationId = stationIdOf(loc);
+    if (loc.publish === false) {
+      recordEnded(feed.id, siteId(feed, stationId));
+      continue;
+    }
     if (seen.has(stationId)) continue;
     seen.add(stationId);
     if (leftOut(loc.source, siteId(feed, stationId))) continue;
@@ -526,7 +551,10 @@ export function mapOcpi(
       });
     }
     // Every charge point taken away: the location is gone, as one not to be published.
-    if (loc.evses.length > 0 && evses.length === 0) continue;
+    if (loc.evses.length > 0 && evses.length === 0) {
+      recordEnded(feed.id, siteId(feed, stationId));
+      continue;
+    }
 
     // The site's tariffs, and per EVSE the ids its connectors name.
     const tariffs = new Map<string, TariffSource>();
@@ -832,9 +860,16 @@ export function* locationsOf(
   feedId: string,
   bodies: readonly Buffer[],
 ): Generator<OcpiLocation, void> {
-  const refused = (reason: OcpiDecodeError["reason"], raw: unknown) =>
-    recordUnread(feedId, reason, unreadSite({ id: feedId }, raw));
-  for (const { value } of recordsOf(bodies, normaliseLocation, refused)) yield value;
+  const feed = { id: feedId };
+  const refused: [reason: OcpiDecodeError["reason"], raw: unknown][] = [];
+  let ofParty = false;
+  const refuse = (...one: (typeof refused)[number]) => refused.push(one);
+  for (const { value } of recordsOf(bodies, normaliseLocation, refuse)) {
+    ofParty ||= partyPrefix(value) !== undefined;
+    yield value;
+  }
+  for (const [reason, raw] of refused)
+    skipLocation(feed, reason, raw, unreadSite(feed, raw, { ofParty }));
 }
 
 /**
