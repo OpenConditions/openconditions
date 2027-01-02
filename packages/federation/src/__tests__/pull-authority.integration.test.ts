@@ -636,15 +636,16 @@ describe("the grant", () => {
       recordsUntil: far,
     });
     await exchange.land(held, request, answer.value);
-    const standsAfter = async (days: number) => {
-      const at = new Date(Date.parse(clock.now) + days * 86_400_000 + 1000).toISOString();
-      return (await shown(b, "situation", at)).size;
+    const days = async () => {
+      const [grant] = await b.sql<{ until: Date }[]>`
+        SELECT expires_at AS until FROM conditions.peer_grant`;
+      return (grant!.until.getTime() - Date.parse(clock.now)) / 86_400_000;
     };
-    expect([await standsAfter(6.9), await standsAfter(7)]).toEqual([1, 0]);
+    expect(await days()).toBe(7);
     // Every answer counts anew, and the last one is the last word.
     clock.advance(86_400);
     await ask();
-    expect([await standsAfter(6.9), await standsAfter(7)]).toEqual([1, 0]);
+    expect(await days()).toBe(7);
   });
 
   it("does nothing when asked again for the same, and starts over under changed rights", async () => {

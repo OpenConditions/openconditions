@@ -724,6 +724,31 @@ describe("time", () => {
     expect((await shown(b, "situation", clock.now)).size).toBe(3);
   });
 
+  it("ends a state of a source polled daily an hour after the last answered check", async () => {
+    await poll(
+      a,
+      PARKING,
+      clock.now,
+      { observations: [spaces("p1", 10, START)] },
+      { statesComplete: true },
+    );
+    await a.sql`
+      UPDATE conditions.source_endpoint SET cadence_sec = 86400,
+             readings_until = accepted_at + interval '2 days' WHERE source_id = ${PARKING}`;
+    await exchange.ask([
+      { source: PARKING, coverage: { observation: "current" }, properties: ["parking.available"] },
+    ]);
+    await exchange.walk(PARKING);
+    const [grant] = await b.sql<{ silent: Date }[]>`
+      SELECT shown_until AS silent FROM conditions.peer_grant`;
+    const end = grant!.silent.toISOString();
+    expect(end).toBe("2026-10-01T11:00:00.000Z");
+    const [row] = await b.sql<{ until: Date; record: Record<string, unknown> }[]>`
+      SELECT expires_at AS until, record FROM conditions.peer_readings(${clock.now})`;
+    expect(row?.until.toISOString()).toBe(end);
+    expect(row?.record).toMatchObject({ validUntil: end, freshness: { expiresAt: end } });
+  });
+
   it("holds a parking state only while the source's own polls carry it", async () => {
     const car = (value1: number, value2: number) => ({
       observations: [spaces("p1", value1, START), spaces("p2", value2, START)],

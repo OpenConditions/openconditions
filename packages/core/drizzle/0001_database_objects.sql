@@ -683,12 +683,13 @@ CREATE TRIGGER reconsider_received_alias AFTER INSERT OR UPDATE OF logical_id ON
 -- are each instance's own, so no choice is made between them. `readings_until`,
 -- `offers_until` and `records_until` are how long the publisher's polls of the
 -- source carry each (`source_evidence` there); null for a source nobody polls.
+-- `shown_until` goes with them, since what rests on a grant ends with it too.
 CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, origin text, source_id text, epoch uuid, baseline integer, expires_at timestamptz,
-  readings_until timestamptz, offers_until timestamptz, records_until timestamptz)
+  shown_until timestamptz, readings_until timestamptz, offers_until timestamptz, records_until timestamptz)
 LANGUAGE sql STABLE AS $$
-  SELECT g.ref, g.origin, g.source_id, g.epoch, g.baseline, g.expires_at, g.readings_until, g.offers_until,
-         g.records_until
+  SELECT g.ref, g.origin, g.source_id, g.epoch, g.baseline, g.expires_at, g.shown_until,
+         g.readings_until, g.offers_until, g.records_until
     FROM "conditions".peer_grant g
    WHERE g.state = 'current' AND g.expires_at > GREATEST(at, "conditions".trusted_now())
      AND g.shown_until > "conditions".trusted_now()
@@ -794,7 +795,7 @@ LANGUAGE sql STABLE AS $$
               m.expires_at,
               CASE WHEN r.record_origin <> 'crowd'
                 THEN CASE WHEN r.class = 'offer' THEN g.offers_until ELSE g.records_until END END,
-              g.expires_at)) AS until
+              g.expires_at, g.shown_until)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use, purpose) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
@@ -828,7 +829,7 @@ LANGUAGE sql STABLE AS $$
      SELECT max(LEAST(d.valid_until,
               m.expires_at,
               CASE WHEN s.source_id <> 'crowd' THEN g.readings_until END,
-              g.expires_at)) AS until
+              g.expires_at, g.shown_until)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use, purpose) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline

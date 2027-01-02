@@ -94,12 +94,22 @@ async function situations(instance: Instance, at: string): Promise<string[]> {
   return records.map((r) => (r as Rec)["id"] as string).sort();
 }
 
+/** What the subscriber should show at `at`: the publisher's states, for an hour without contact. */
+async function shownBy(at: string): Promise<[string, unknown][]> {
+  const [grant] = await b.sql<{ silent: Date }[]>`
+    SELECT shown_until AS silent FROM conditions.peer_grant`;
+  const silent = grant!.silent.toISOString();
+  return at >= silent
+    ? []
+    : (await states(a, at)).map(([id, until]) => [id, (until as string) < silent ? until : silent]);
+}
+
 /** Both show the same states now and at every later instant nothing more is heard. */
 async function sameStates(count: number): Promise<void> {
   expect(await states(a, clock.now)).toHaveLength(count);
-  for (const sec of [0, 600, 1799, 1801, 3600, 7199, 7201]) {
+  for (const sec of [0, 600, 1799, 1801, 3599, 3600, 7199, 7201]) {
     const at = later(sec);
-    expect(await states(b, at), `${sec} s later`).toEqual(await states(a, at));
+    expect(await states(b, at), `${sec} s later`).toEqual(await shownBy(at));
   }
 }
 
@@ -201,7 +211,9 @@ describe("a state that does not change", () => {
     clock.advance(120);
     await accepted(parks(3), { cadenceSec: 3600 });
     await exchange.round();
-    expect((await states(b, later(7100))).length).toBe(3);
+    expect(await b.sql`SELECT readings_until FROM conditions.peer_grant`).toEqual([
+      { readings_until: new Date(later(7200)) },
+    ]);
     await sameStates(3);
     // And back: what an hourly poll carried for two hours, one every two minutes does not.
     clock.advance(3600);
@@ -255,7 +267,7 @@ describe("the end a poll gives what it carries", () => {
         overlapSince: Date.parse(START),
       });
       await exchange.walk(PARKING);
-      expect(await states(b, clock.now)).toEqual(await states(a, clock.now));
+      expect(await states(b, clock.now)).toEqual(await shownBy(clock.now));
       expect(
         await b.sql`SELECT value_num FROM conditions.peer_reading ORDER BY value_num DESC LIMIT 1`,
       ).toEqual([{ value_num: 9 }]);

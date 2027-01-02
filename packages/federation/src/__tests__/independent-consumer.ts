@@ -1085,8 +1085,13 @@ export class Subscriber {
       g.state === "current" &&
       !this.#switching.has(g.selection["source"]) &&
       g.uses.includes(use) &&
-      Math.min(g.until, g.answered + SILENCE_MS) > ms(now)
+      this.#mostUntil(g) > ms(now)
     );
+  }
+
+  /** How long anything of a grant may be shown, if the publisher is not heard again. */
+  #mostUntil(g: Grant) {
+    return Math.min(g.until, g.answered + SILENCE_MS);
   }
 
   /** The records shown, each by the grant that carries it longest. */
@@ -1104,7 +1109,7 @@ export class Subscriber {
               : cls === "offer"
                 ? g.evidence.offers
                 : g.evidence.records;
-        const until = Math.min(g.until, held.deadline, carried ?? Infinity);
+        const until = Math.min(this.#mostUntil(g), held.deadline, carried ?? Infinity);
         const position = this.#position(g, place);
         const previous = shown.get(position);
         if (until <= ms(now) || (previous && previous.until >= until)) continue;

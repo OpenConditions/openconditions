@@ -695,6 +695,19 @@ describe("without an answer to its checks", () => {
     expect(asked.map((e) => e.path)).not.toContain("/peer/current");
   });
 
+  it("tells a reader that its records hold no longer than that hour", async () => {
+    const [grant] = await b.sql<{ shown: Date }[]>`
+      SELECT shown_until AS shown FROM conditions.peer_grant`;
+    const silentAfter = grant!.shown.toISOString();
+    expect(Date.parse(silentAfter) - Date.parse(clock.now())).toBeLessThanOrEqual(3_600_000);
+    const rows = await b.sql<{ until: Date; record: { freshness: { expiresAt: string } } }[]>`
+      SELECT expires_at AS until, record FROM conditions.peer_situations(${clock.now()})`;
+    expect(rows.map((r) => [r.until.toISOString(), r.record.freshness.expiresAt])).toEqual([
+      [silentAfter, silentAfter],
+      [silentAfter, silentAfter],
+    ]);
+  });
+
   it("reads only what changed after an outage, and shows nothing that was erased during it", async () => {
     ahead += 4000;
     expect(await visible()).toBe(0);

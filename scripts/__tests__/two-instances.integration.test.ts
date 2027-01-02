@@ -360,9 +360,9 @@ it("notices a receiver whose tables are wrong in one place", async () => {
     [
       /second at .+: ends .+ and is shown until/,
       () =>
-        sql`UPDATE conditions.peer_grant SET records_until = records_until + interval '10 seconds' WHERE source_id = ${EVENTS}`,
-      () =>
         sql`UPDATE conditions.peer_grant SET records_until = records_until - interval '10 seconds' WHERE source_id = ${EVENTS}`,
+      () =>
+        sql`UPDATE conditions.peer_grant SET records_until = records_until + interval '10 seconds' WHERE source_id = ${EVENTS}`,
     ],
     [
       /first at .+: was first said .+, and received/,
