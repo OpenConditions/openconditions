@@ -298,6 +298,18 @@ it("does not take what stands from before for a publication of its own", async (
   expect((await facts())?.qualification).toMatchObject({ state: "failed", failures: 1 });
 }, 30000);
 
+it("reserves for a day what a refused poll took, and for a week what any other did", async () => {
+  const { sql } = db;
+  const took = (outcome: string, hoursAgo: number, bytes: number) => sql`
+    INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated, requests, received_bytes)
+    VALUES (${FLOW}, now() - make_interval(hours => ${hoursAgo}), ${outcome}, true, 1, ${bytes})`;
+  await took("changed", 100, 1000);
+  await took("held", 25, 4e8);
+  expect((await largestPoll(sql, FLOW)).bytes).toBe(1000);
+  await took("held", 23, 3e8);
+  expect((await largestPoll(sql, FLOW)).bytes).toBe(3e8);
+});
+
 describe("a history that builds up", () => {
   const history = ["speeds", "history"];
   const stations = (n: number, from = 0): Site[] =>

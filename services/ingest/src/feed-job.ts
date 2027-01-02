@@ -63,6 +63,9 @@ export interface FeedJobContext {
   runSource?: typeof defaultRunSource;
 }
 
+/** How long a feed is taken to need the room that a poll of it lacked. That one may have been far larger than the others. */
+const LACKING_MS = 24 * 3_600_000;
+
 /** What earlier polls of a feed left in memory, and what was asked for it. */
 export interface FeedMemory {
   roles: RoleState;
@@ -114,6 +117,7 @@ export class FeedJob {
   #heldTicks = 0;
   /** The bytes the last poll had no room for; 0 when that was not about its size. */
   #heldBytes = 0;
+  #lackedAt = 0;
   #heldFor: HoldReason | undefined;
   #ended = new AbortController();
   /** The answers last written to the volume, by their clocks and revisions; undefined before the first look. */
@@ -235,7 +239,7 @@ export class FeedJob {
       }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
       return;
     }
-    const held = this.#ctx.held?.(this.#heldBytes, this.feed);
+    const held = this.#ctx.held?.(this.#lacking, this.feed);
     if (held !== undefined) return this.#hold(feed, held);
     this.#heldTicks = 0;
     this.#heldBytes = 0;
@@ -267,6 +271,7 @@ export class FeedJob {
       if (result?.held !== undefined && !retired.aborted) {
         this.#heldTicks = 1;
         this.#heldBytes = result.held.bytes;
+        this.#lackedAt = Date.now();
         this.#heldFor = result.held.reason;
       }
     } finally {
@@ -279,6 +284,10 @@ export class FeedJob {
     }
   }
 
+  get #lacking(): number {
+    return Date.now() - this.#lackedAt < LACKING_MS ? this.#heldBytes : 0;
+  }
+
   /** Whether ticks passed without a poll for want of room, which one of its own then makes up for. */
   get waitsForRoom(): boolean {
     return this.#heldTicks > 0;
@@ -286,7 +295,7 @@ export class FeedJob {
 
   /** Whether it waited for room and there is enough now. */
   get hasRoomAgain(): boolean {
-    return this.waitsForRoom && this.#ctx.held?.(this.#heldBytes, this.feed) === undefined;
+    return this.waitsForRoom && this.#ctx.held?.(this.#lacking, this.feed) === undefined;
   }
 
   /** Says once for each reason that the feed stands still: a row for every tick would take the room that is missing. */

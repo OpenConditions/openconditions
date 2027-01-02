@@ -85,12 +85,16 @@ const WINDOW_DAYS = 7;
 /** Outcomes of ticks and work that asked and wrote nothing. */
 const NO_POLL = ["running", "superseded", "skipped_overlap", "missing_configuration", "held"];
 
-/** The most a poll of the source took lately, by the window the preview goes by; 0 where none tells. */
+/**
+ * The most a poll of the source took lately, by the window the preview goes by; 0 where none tells.
+ * One that was given up for what it took counts for a day, as its publisher may have sent so much once.
+ */
 export async function largestPoll(sql: Sql, id: string) {
   const [row] = await sql<{ bytes: string | null; wal: string | null }[]>`
     SELECT max(received_bytes) AS bytes, max(wal_bytes) AS wal FROM (
     SELECT received_bytes, wal_bytes FROM conditions.source_poll_attempt
-      WHERE source=${id} AND purpose='poll' AND (outcome<>ALL(${NO_POLL}) OR requests>0 OR wal_bytes>0)
+      WHERE source=${id} AND purpose='poll'
+        AND (outcome<>ALL(${NO_POLL}) OR ((requests>0 OR wal_bytes>0) AND attempted_at>now()-interval '1 day'))
         AND attempted_at>now()-make_interval(days=>${WINDOW_DAYS})
       ORDER BY attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) p`;
   return { bytes: Number(row?.bytes ?? 0), wal: Number(row?.wal ?? 0) };

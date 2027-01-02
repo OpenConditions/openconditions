@@ -475,6 +475,35 @@ describe("a feed without room", () => {
     expect(runSource).toHaveBeenCalledTimes(2);
     expect(job.waitsForRoom).toBe(false);
   });
+
+  it("tries again after a day, since its publisher may have sent far more than usual once", async () => {
+    const lacking = { count: 0, durationMs: 1, error: "held" };
+    const runSource = vi
+      .fn<() => Promise<RunResult>>()
+      .mockResolvedValueOnce({ ...lacking, held: { bytes: 41 * GB, reason: "no_room" } })
+      .mockResolvedValue({ count: 1, durationMs: 1 });
+    const job = new FeedJob(READINGS, {
+      sql: {} as never,
+      statusStore: new FeedStatusStore(),
+      deps: { sql: {} as never, authority: stubAuthority() } as never,
+      held: (bytes) => heldPoll(READINGS, guard, bytes),
+      runSource,
+    });
+    jobs.push(job);
+    await database(50);
+    const clock = vi.spyOn(Date, "now");
+    const began = Date.now();
+    const pollsBy = async (hours: number) => {
+      clock.mockReturnValue(began + hours * 3_600_000);
+      await job.trigger();
+      return runSource.mock.calls.length;
+    };
+    expect(await pollsBy(0)).toBe(1);
+    expect(await pollsBy(23)).toBe(1);
+    expect(await pollsBy(25)).toBe(2);
+    expect(job.waitsForRoom).toBe(false);
+    clock.mockRestore();
+  });
 });
 
 describe("whoever waits for room", () => {
