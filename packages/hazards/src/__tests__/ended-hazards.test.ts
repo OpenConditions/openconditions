@@ -193,4 +193,26 @@ describe("a CAP message that cannot be read", () => {
     // Nobody can read whether it is more than an exercise.
     expect(say(alert("C", { ...cancel, status: form("Actual") })).settled).toEqual([]);
   });
+
+  it("as a cancel that describes nothing ends that message and keeps no other", () => {
+    const cancel = { msgType: "Cancel", ...of("A"), sent: "soon" };
+    for (const info of [undefined, []])
+      for (const identifier of ["C", ""])
+        expect(say(alert(identifier, { ...cancel, info }))).toMatchObject({
+          entries: 1,
+          ids: [],
+          settled: ["A"],
+          unnamed: 0,
+        });
+    // It ends nothing where nobody can read that it is more than an exercise.
+    const unsure = { ...cancel, info: undefined, status: form("Actual") };
+    expect(say(alert("C", unsure))).toMatchObject({ ids: [], settled: [], unnamed: 0 });
+  });
+
+  it("as an answer to others keeps nothing", () => {
+    for (const msgType of ["Ack", "Error"])
+      expect(say(alert("C", { msgType, ...of("A"), sent: "soon", info: undefined }))).toMatchObject(
+        { ids: [], settled: [], unnamed: 0 },
+      );
+  });
 });
