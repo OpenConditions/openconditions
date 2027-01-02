@@ -119,8 +119,15 @@ const upcoming = (cls: RecordClass, at: string): string =>
          AND r.template ->> 'temporality' <> 'forecast'`
     : "false";
 
-/** A row past its own deadline at `at`: its source may still renew it, and nobody is given it until then. */
-const lapsed = (at: string): string => `r.expires_at <= ${at}::timestamptz`;
+/**
+ * A row past its own deadline at `at`, for a reading also past the end it states,
+ * as `currentReadingClauses` has it: its source may still renew it or state it
+ * anew, and nobody is given it until then.
+ */
+const lapsed = (cls: RecordClass, at: string): string =>
+  cls === "observation"
+    ? `(r.expires_at <= ${at}::timestamptz OR (r.reading ->> 'validUntil')::timestamptz <= ${at}::timestamptz)`
+    : `r.expires_at <= ${at}::timestamptz`;
 
 /** The record a grant's holder is given of a stored one, by today's rights, or undefined when none. */
 export const given = (
@@ -248,7 +255,7 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
               COALESCE(${fits(q.cls, q.selection, p)}, false) AS fits,
               (${stands(q.cls, q.selection, p)}) IS TRUE AS stands,
               ${upcoming(q.cls, at)} AS upcoming,
-              (${lapsed(at)}) IS TRUE AS lapsed,
+              (${lapsed(q.cls, at)}) IS TRUE AS lapsed,
               ${
                 q.cls === "observation" ? upcoming(q.cls, p(q.base?.at ?? q.at)) : "false"
               } AS begun,
@@ -325,7 +332,7 @@ export async function loadGiven(
        FROM conditions.${table} r
       WHERE r.source_id = ${p(source.id)} AND r.${position} = ANY(${p(positions)}::bigint[])
         AND ${fits(cls, selection, p)} AND ${stands(cls, selection, p)}
-        AND NOT (${upcoming(cls, now)}) AND (${lapsed(now)}) IS NOT TRUE`,
+        AND NOT (${upcoming(cls, now)}) AND (${lapsed(cls, now)}) IS NOT TRUE`,
     values,
   );
   return new Map(
