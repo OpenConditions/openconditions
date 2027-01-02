@@ -147,7 +147,7 @@ If the PostGIS log says that checkpoints occur too frequently, the log fills bef
 
 ## Backing up and restoring bundled PostGIS
 
-This section is about the whole database. To keep only what you decided, [save the setup](backup-restore-upgrade.md#save-the-setup). Follow the [backup and recovery guide](backup-restore-upgrade.md) for the full inventory, including the secrets key, volumes and erasures. The bundled database has no host port. Use the client tools in the running `postgis` container for the database steps. These examples use its local socket as `openconditions_ingest`. If you require password authentication on that socket, provide a protected `PGPASSFILE` inside the container.
+This section is about the whole database. To keep only what you decided, [save the setup](backup-restore-upgrade.md#save-the-setup). Follow the [backup and recovery guide](backup-restore-upgrade.md) for the full inventory, including the secrets key, volumes and erasures. If you go back to a snapshot of the `postgis-data` volume or of the whole server instead of a dump, [hold the instance yourself](backup-restore-upgrade.md#hold-the-instance-yourself) before any service starts. The bundled database has no host port. Use the client tools in the running `postgis` container for the database steps. These examples use its local socket as `openconditions_ingest`. If you require password authentication on that socket, provide a protected `PGPASSFILE` inside the container.
 
 Save [`backup.sql` and `counts.sql`](backup-restore-upgrade.md#the-database) in a new private directory named `backup` under the Compose directory. From the Compose directory, run the following in a shell that stops on errors.
 

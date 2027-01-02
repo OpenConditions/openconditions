@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isInstanceHeld, recordErasure, standingErasures } from "@openconditions/core/server";
 import { ensureJournalEpoch } from "@openconditions/federation";
+import { readInstanceRevision } from "@openconditions/storage";
 import {
   acceptSource,
   createTestDatabase,
@@ -118,6 +119,42 @@ describe("a database that was restored from a backup", () => {
     // And it is this database's from now on: the next start finds nothing to hold.
     expect(await unnotedRestore(restored.sql, INSTANCE, env)).toBeUndefined();
   }, 60_000);
+
+  describe("is held by its operator", () => {
+    const heldFrom = async (sql: TestInstance["sql"]) => {
+      const [row] = await sql<{ at: Date; backup: string | null }[]>`
+        SELECT exported_at AS at, report ->> 'backup' AS backup FROM conditions.instance_recovery
+         WHERE resumed_at IS NULL`;
+      return row && { at: row.at.toISOString(), backup: row.backup };
+    };
+    const TAKEN = "2026-12-31T04:00:00.000Z";
+
+    it("with the name and the time they give, though the restore tells of itself", async () => {
+      const { sql, instance } = await backup();
+      expect(await isInstanceHeld(sql)).toBe(true);
+      const { code, said } = await instance(
+        ...["setup", "hold", "--backup", "nightly", "--taken-at", TAKEN],
+      );
+      expect([code, said]).toEqual([0, expect.stringContaining("blocked since 2026-12-31T04:00")]);
+      expect(await heldFrom(sql)).toEqual({ at: TAKEN, backup: "nightly" });
+    }, 60_000);
+
+    it("with the earlier of the two times where a service held it before them", async () => {
+      const { ctx, sql, instance } = await backup();
+      await start(ctx);
+      const noticed = await heldFrom(sql);
+      const { revision } = await readInstanceRevision(sql);
+      expect(noticed).toMatchObject({ backup: null });
+      await instance("setup", "hold", "--taken-at", "2099-01-01T00:00:00Z");
+      expect(await heldFrom(sql)).toEqual(noticed);
+      await instance("setup", "hold", "--backup", "nightly", "--taken-at", TAKEN);
+      expect(await heldFrom(sql)).toEqual({ at: TAKEN, backup: "nightly" });
+      await instance("setup", "hold");
+      expect(await heldFrom(sql)).toEqual({ at: TAKEN, backup: "nightly" });
+      // It was held all along: nobody has anything to follow.
+      expect((await readInstanceRevision(sql)).revision).toBe(revision);
+    }, 60_000);
+  });
 
   it("keeps the archive waiting for fresh successes after a database restore", async () => {
     await t.approve(IRVE, GEONET);

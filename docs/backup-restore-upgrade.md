@@ -20,24 +20,24 @@ Use PostgreSQL client tools at least as new as the server, version 16 or later. 
 
 Besides both backups, keep the configuration that only your deployment has. Keep a protected log of erasures, reporter deletions, blocks and unblocks outside the database. Record the UTC time, action and target (record class and full ID, peer ID or reporter key ID) so you can replay later decisions.
 
-| Data                                                                     | Where                                                  | If it is lost                                                                                                                              |
-| ------------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Secrets key                                                              | Your configuration                                     | You need [new logins, issuer keys and a new federation identity](identity.md#if-the-key-is-lost-or-compromised).                           |
-| [Instance ID](identity.md#the-instance-id)                               | Your configuration, and sealed in the database         | Read it from `conditions.instance_identity`. Every service must be given that value.                                                       |
-| Recovery key                                                             | Apart from this host and from the setup export         | The exported setup cannot be opened. Make a new key and export again while the instance runs.                                              |
-| Other settings, tokens, actor, peers and credentials the deployment sets | Your configuration                                     | Set them again. Peers must be pinned again from a trusted copy of their keys. The setup export names what was set, without secret values.  |
-| Approved feeds, their settings, your own feeds and entered credentials   | Database and setup export                              | Review each feed and enter each credential again.                                                                                          |
-| Federation keys, blocks, chosen origins and erasures                     | Database and setup export                              | Peers must pin a new identity. Replay blocks and erasures from your protected log.                                                         |
-| Crowd reports, votes and reporters                                       | Database                                               | Cannot be rebuilt.                                                                                                                         |
-| Provider logins and the federation journal                               | Database                                               | Log in again. Peers ask for new grants and read your sources again.                                                                        |
-| Record revisions, observation history and rollups                        | Database                                               | Past readings cannot be polled again.                                                                                                      |
-| Current feed records                                                     | Database                                               | The next successful polls bring them back, for feeds that still publish them.                                                              |
-| Registry cache                                                           | Federation volume, `/data/registry`                    | [Establish trust in the registry again](federation-onboarding.md#restoring-or-moving-the-database). Not used without a registry.           |
-| Nightly archive                                                          | Ingest volume, `OPENCONDITIONS_ARCHIVE_DIR`            | Earlier nights cannot be rebuilt. The next build exports current records.                                                                  |
-| Raw payloads                                                             | Each ingest process's volume, `OPENCONDITIONS_RAW_DIR` | Past payloads can no longer be replayed. Serving and polling do not need them.                                                             |
-| Importers as files (`importers/`)                                        | Each ingest volume, `OPENCONDITIONS_STATE_DIR`         | Written again from the database when needed.                                                                                               |
-| How far the database had got (`database-mark-*.json`)                    | Each ingest volume, `OPENCONDITIONS_STATE_DIR`         | Written again. Without it, ingest [cannot notice](#3-reconcile-the-restored-data-while-stopped) a database that was rolled back in place.  |
-| Cruscotto Italia request budget (`cruscotto-italia-client/`)             | Each ingest volume, `OPENCONDITIONS_STATE_DIR`         | Also save `PUN_COORDINATION_DIR` if set. Losing the budget can cause a request during cooldown. See [the PUN notes](pun-qualification.md). |
+| Data                                                                     | Where                                                  | If it is lost                                                                                                                                                  |
+| ------------------------------------------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Secrets key                                                              | Your configuration                                     | You need [new logins, issuer keys and a new federation identity](identity.md#if-the-key-is-lost-or-compromised).                                               |
+| [Instance ID](identity.md#the-instance-id)                               | Your configuration, and sealed in the database         | Read it from `conditions.instance_identity`. Every service must be given that value.                                                                           |
+| Recovery key                                                             | Apart from this host and from the setup export         | The exported setup cannot be opened. Make a new key and export again while the instance runs.                                                                  |
+| Other settings, tokens, actor, peers and credentials the deployment sets | Your configuration                                     | Set them again. Peers must be pinned again from a trusted copy of their keys. The setup export names what was set, without secret values.                      |
+| Approved feeds, their settings, your own feeds and entered credentials   | Database and setup export                              | Review each feed and enter each credential again.                                                                                                              |
+| Federation keys, blocks, chosen origins and erasures                     | Database and setup export                              | Peers must pin a new identity. Replay blocks and erasures from your protected log.                                                                             |
+| Crowd reports, votes and reporters                                       | Database                                               | Cannot be rebuilt.                                                                                                                                             |
+| Provider logins and the federation journal                               | Database                                               | Log in again. Peers ask for new grants and read your sources again.                                                                                            |
+| Record revisions, observation history and rollups                        | Database                                               | Past readings cannot be polled again.                                                                                                                          |
+| Current feed records                                                     | Database                                               | The next successful polls bring them back, for feeds that still publish them.                                                                                  |
+| Registry cache                                                           | Federation volume, `/data/registry`                    | [Establish trust in the registry again](federation-onboarding.md#restoring-or-moving-the-database). Not used without a registry.                               |
+| Nightly archive                                                          | Ingest volume, `OPENCONDITIONS_ARCHIVE_DIR`            | Earlier nights cannot be rebuilt. The next build exports current records.                                                                                      |
+| Raw payloads                                                             | Each ingest process's volume, `OPENCONDITIONS_RAW_DIR` | Past payloads can no longer be replayed. Serving and polling do not need them.                                                                                 |
+| Importers as files (`importers/`)                                        | Each ingest volume, `OPENCONDITIONS_STATE_DIR`         | Written again from the database when needed.                                                                                                                   |
+| How far the database had got (`database-mark-*.json`)                    | Each ingest volume, `OPENCONDITIONS_STATE_DIR`         | Written again. Ingest uses it to notice a database that went back in place. Don't rely on that, and [hold the instance yourself](#hold-the-instance-yourself). |
+| Cruscotto Italia request budget (`cruscotto-italia-client/`)             | Each ingest volume, `OPENCONDITIONS_STATE_DIR`         | Also save `PUN_COORDINATION_DIR` if set. Losing the budget can cause a request during cooldown. See [the PUN notes](pun-qualification.md).                     |
 
 Keep the configuration and secrets key apart from the database backup, and the recovery key apart from the setup export. Whoever has both can read the encrypted secrets. Protect the dump as you protect the database. It includes pseudonymous reporter keys and restricted records.
 
@@ -125,7 +125,7 @@ SELECT extnamespace::regnamespace FROM pg_extension WHERE extname = 'postgis';
 
 Check that the backup command exited with 0 and that the counts of `source`, `situation`, `feature` and `observation` look right for your instance. A dump of the wrong database or schema can restore without any error.
 
-A physical backup (`pg_basebackup`, a provider's snapshots or point-in-time recovery) can reduce data loss if you also retain the WAL needed for point-in-time recovery. It restores the whole server with its roles, and it cannot be restored to another major version. Keep a logical dump as well before each upgrade.
+A physical backup (`pg_basebackup`, a provider's snapshots or point-in-time recovery) can reduce data loss if you also retain the WAL needed for point-in-time recovery. It restores the whole server with its roles, and it cannot be restored to another major version. After restoring one, or a snapshot of the whole machine, always [hold the instance yourself](#hold-the-instance-yourself) before any service starts. Keep a logical dump as well before each upgrade.
 
 ### The volumes
 
@@ -140,7 +140,7 @@ Copy a volume while its service is stopped, or from a filesystem snapshot.
 
 For a recovery drill, [isolate the rehearsal](#rehearsing-a-restore) and leave production running. For a real recovery, take the public API, peer endpoints and archive distribution offline, including direct routes, mirrors and cached copies you control. Stop all OpenConditions services, automatic restarts and other writers. Primary ingest serves records itself as soon as it starts. Keep the recovery network private and block outgoing peer traffic until you have replayed decisions, checked the archives and verified the restored data. Leave the old instance stopped when you switch over.
 
-For a physical restore, recover the whole cluster in isolation using your backup procedure. Check the recovery point, roles and database, then go to [the checks before startup](#3-reconcile-the-restored-data-while-stopped). The following two steps are for a logical dump.
+For a physical restore or a snapshot of the whole machine, recover it in isolation using your backup procedure and keep the services from starting with it. Check the recovery point, roles and database. Then [hold the instance yourself](#hold-the-instance-yourself) and go on with the checks before startup. The following two steps are for a logical dump.
 
 ### 1. Prepare an empty database
 
@@ -187,11 +187,24 @@ diff openconditions.counts restored.counts
 
 ### 3. Reconcile the restored data while stopped
 
-**A restored instance is held.** A backup brings back feeds you denied, credentials you revoked and records you erased after it was taken. Until you [have it go on](#have-the-instance-go-on), the instance contacts no publisher and serves no reader, peer or map tile. OpenMapX holds it as part of its own restore. In any other case ingest notices that the database was restored into another one, or that it went back behind what its state directory remembers. After a physical restore without the old state directories it has no such sign. Hold the instance yourself before you start a service, with the time of the recovery point. With Compose, for example, use the following command.
+**A restored instance is held.** A backup brings back feeds you denied, credentials you revoked and records you erased after it was taken. Until you [have it go on](#have-the-instance-go-on), the instance contacts no publisher and serves no reader, peer or map tile. OpenMapX holds it as part of its own restore. A dump that you restored into a new database is held by itself.
+
+#### Hold the instance yourself
+
+**After every physical restore, hold the instance before any service starts.** That includes a base backup, point-in-time recovery, and a snapshot of a database volume, a virtual machine or a whole server, also one that brought the state directories back. Such a database looks exactly like the one that was lost. If you start it without a hold, the instance polls feeds you denied since, serves records you erased since and can give peers a history that no longer fits theirs. Ingest notices a database that went back only if its state directory stayed where it was, so a snapshot of everything gives it no sign.
+
+Give the time of the recovery point, and the name of the backup if it has one. With Compose, start only the database and run
 
 ```bash
-docker compose run --rm --no-deps -T ingest node dist/instance.js setup hold --taken-at 2026-12-31T04:00:00Z
+docker compose up --detach --wait postgis
+docker compose run --rm --no-deps -T ingest node dist/instance.js setup hold --backup nightly --taken-at 2026-12-31T04:00:00Z
 ```
+
+Leave out the first command if your database runs elsewhere. Expect `OpenConditions is held`, with the time from which to repeat your decisions. If a service was faster and the instance is held already, the command adds the name and keeps the earlier of the two times. You can run it after a logical restore as well.
+
+If a snapshot of a whole server starts its containers as it boots, disconnect the server from the network first. Stop the services as soon as it is up, then hold the instance.
+
+#### Use the original release and identity
 
 Use the release that wrote the backup. Point each service and one-off command at the restored database. Supply the original instance ID and secrets key to the services that need them. Verify the [sealed ID and key](identity.md) against your configuration. Never delete rows from `instance_identity` or `secrets_key_check` to get past a mismatch.
 
@@ -289,7 +302,7 @@ If you set a [peer delivery budget](capacity.md), federation data delivery waits
 
 #### Have the instance go on
 
-Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). It checks the schema and refreshes the other roles' grants. `GET /status` answers with HTTP 200 and `"recovery": "held"`, and every other request gets HTTP 503. If it isn't held, stop ingest and hold the instance as shown [above](#3-reconcile-the-restored-data-while-stopped).
+Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). It checks the schema and refreshes the other roles' grants. `GET /status` answers with HTTP 200 and `"recovery": "held"`, and every other request gets HTTP 503. If it isn't held, stop ingest and [hold the instance yourself](#hold-the-instance-yourself).
 
 Check in `instance status` that every later denial, revocation, erasure and block is in and that no process of the earlier installation runs any more. Nothing else can check this, so the two options of the next command are your word for it.
 
@@ -382,7 +395,7 @@ Migrations only go forward. Check the migration journal before going back. A sta
 | The new version added no migration                                   | Check its release notes for changes to stored data. If there are none, stop the services and start the old image. | Nothing                              |
 | The new version changed the schema or stored data, or you are unsure | Stop every service, [restore](#restoring) the pre-upgrade backup to a fresh database and use the old image.       | Everything written since that backup |
 
-After a format change, restore unless the release notes explicitly allow the older version to use the new schema and data. A restore can lose crowd reports, readings and erasures. Repeat the [checks before startup](#3-reconcile-the-restored-data-while-stopped). Peers keep what they received in the meantime until [their comparison with this instance](federation-onboarding.md#restoring-or-moving-the-database) has run. If you may need the newer data, back up the upgraded database before you replace it. Only the new version can use that second backup.
+After a format change, restore unless the release notes explicitly allow the older version to use the new schema and data. A restore can lose crowd reports, readings and erasures. If the backup is a physical one or a snapshot, [hold the instance](#hold-the-instance-yourself) first. Repeat the [checks before startup](#3-reconcile-the-restored-data-while-stopped). Peers keep what they received in the meantime until [their comparison with this instance](federation-onboarding.md#restoring-or-moving-the-database) has run. If you may need the newer data, back up the upgraded database before you replace it. Only the new version can use that second backup.
 
 An older image leaves newer importers installed if it can run them. To return to its own, [go back to its release](importer-releases.md#go-back) before you change the image.
 

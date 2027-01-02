@@ -513,6 +513,9 @@ BEGIN
     VALUES ('host:restore', 'the database was restored from a backup', 'restore', base, base + 1,
             'committed', jsonb_strip_nulls(jsonb_build_object('origin', 'database',
               'backup', backup, 'takenAt', conditions.iso_instant(since))), '{}');
+  ELSE
+    UPDATE conditions.instance_recovery SET exported_at = LEAST(exported_at, taken_at),
+      report = report || jsonb_strip_nulls(jsonb_build_object('backup', backup));
   END IF;
   SELECT exported_at INTO since FROM conditions.instance_recovery;
   RETURN format('OpenConditions is held: it contacts no publisher and serves nothing. Repeat what '

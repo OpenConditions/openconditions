@@ -53,7 +53,8 @@ export async function isInstanceHeld(sql: Sql): Promise<boolean> {
 /**
  * Holds an instance whose database was restored from a backup, as the host's own
  * restore does, and returns what its operator has to do; undefined for a
- * database no instance is sealed in. Only the owner of the schema may.
+ * database no instance is sealed in. One that is held already stays so since the
+ * earlier of the two times. Only the owner of the schema may.
  */
 export async function holdRestored(
   sql: Sql,

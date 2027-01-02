@@ -629,7 +629,9 @@ async function dispatch(call: Invocation): Promise<number> {
   if (!unowned && (await verifyInstanceId(sql, instanceId)) !== "match") {
     throw new Error("the database belongs to no instance yet: start the primary once");
   }
-  const unnoted = unowned ? undefined : await unnotedRestore(sql, instanceId, env);
+  // Whoever holds the instance says what it was restored from better than its marks do.
+  const holds = command === "setup" && rest[0] === "hold";
+  const unnoted = unowned || holds ? undefined : await unnotedRestore(sql, instanceId, env);
   if (unnoted !== undefined) await holdUnnoted(sql, unnoted);
   const opened = await openInstance(sql, instanceId, secretsKeyFromEnv(env), env);
   const ctx = { ...opened, ...(deps.fetch ? { fetch: deps.fetch } : {}) };
