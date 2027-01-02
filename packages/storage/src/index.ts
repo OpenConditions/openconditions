@@ -49,6 +49,7 @@ export * from "./shrink.js";
 export * from "./source-policy.js";
 export * from "./sources.js";
 export * from "./sweep.js";
+export { carriedUntil, earlierDeadline } from "./unconfirmed.js";
 export * from "./write-observations.js";
 export * from "./write-record.js";
 export * from "./write-records.js";

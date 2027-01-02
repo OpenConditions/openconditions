@@ -1470,7 +1470,6 @@ CREATE TABLE "conditions"."source_shrink" (
 	"answers" integer NOT NULL,
 	"entries" bigint[] NOT NULL,
 	"listed" integer NOT NULL,
-	"unread" integer NOT NULL,
 	CONSTRAINT "source_shrink_pkey" PRIMARY KEY("source_id","scope"),
 	CONSTRAINT "source_shrink_scope_check" CHECK ("conditions"."source_shrink"."scope" IN ('series','records'))
 );
@@ -1501,6 +1500,14 @@ CREATE TABLE "conditions"."source_status" (
 	"last_error_at" timestamp with time zone,
 	"raw_hot_evicted_at" timestamp with time zone,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."source_unread" (
+	"source_id" text PRIMARY KEY NOT NULL,
+	"unnamed" integer NOT NULL,
+	"since" timestamp with time zone,
+	"missing" bigint[] NOT NULL,
+	"missed_at" timestamp with time zone[] NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."speed_coverage" (

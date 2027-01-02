@@ -1,27 +1,21 @@
-import type { RevisionedClass } from "@openconditions/core/server";
 import type { Sql } from "./bulk.js";
 
-/** The deadline of `conditions.source_evidence` each class stands by. */
-const CARRIED = {
-  situation: "records_until",
-  feature: "records_until",
-  offer: "offers_until",
-  observation: "readings_until",
-} as const satisfies Record<RevisionedClass | "observation", string>;
+/** The deadline of `conditions.source_evidence` each class stands by that says how things are now. */
+const CARRIED = { offer: "offers_until", observation: "readings_until" } as const;
 
 /**
  * Until when the source's polls so far carry what is stored of a class. Read
- * before the poll under way is accepted, it is the deadline of a stored record
- * whose new draft was rejected: the publisher says something else of it now that
+ * before the poll under way is accepted, it is the deadline of a stored price or
+ * reading whose new draft was rejected: the publisher says something else now that
  * nobody here can read, so this poll renews the source without it. It lapses
- * like the record of a source that stopped, and the next draft that can be read
+ * like that of a source that stopped, and the next draft that can be read
  * lifts that. Undefined for a source no poll of which was accepted: nothing of
  * it lapses for want of one.
  */
 export async function carriedUntil(
   tx: Sql,
   sourceId: string,
-  cls: RevisionedClass | "observation",
+  cls: keyof typeof CARRIED,
 ): Promise<Date | undefined> {
   const [row] = await tx<{ until: Date | null }[]>`
     SELECT ${tx(CARRIED[cls])} AS until FROM conditions.source_evidence WHERE source = ${sourceId}`;

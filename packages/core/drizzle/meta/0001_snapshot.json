@@ -1,6 +1,6 @@
 {
-  "id": "b4170e79-7f26-473a-9c27-c7a6255cc438",
-  "prevId": "994f62be-f7a3-4d41-9a82-21d3efa4f140",
+  "id": "b460e67d-6b69-4bb7-971e-779da5854b8e",
+  "prevId": "255f1ab6-7711-4b70-a3a6-28cf08c8e7b3",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -11006,12 +11006,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
-        },
-        "unread": {
-          "name": "unread",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
         }
       },
       "indexes": {},
@@ -11191,6 +11185,49 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.source_unread": {
+      "name": "source_unread",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "unnamed": {
+          "name": "unnamed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "since": {
+          "name": "since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "missing": {
+          "name": "missing",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "missed_at": {
+          "name": "missed_at",
+          "type": "timestamp with time zone[]",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {},

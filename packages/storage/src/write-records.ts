@@ -285,8 +285,9 @@ export async function writeSnapshot(
  * reports failures only for drafts it would write. A new or changed draft
  * is sealed and stored with a revision
  * naming what changed; a draft that fails validation is rejected and the
- * poll goes on, and the record it was to replace is left to lapse
- * (`carriedUntil`). When the snapshot is complete, a stored record it no longer
+ * poll goes on. The record it was to replace stands as it was last read, for its
+ * publisher still lists it. An offer is left to lapse instead (`carriedUntil`), since a
+ * price says what something costs now. When the snapshot is complete, a stored record it no longer
  * holds is tombstoned `withdrawn`; one that comes back is restored with a
  * new revision. A poll holding more records of one class than a source may
  * publish is refused as a whole. The features that changed are relinked and
@@ -507,7 +508,7 @@ async function writeClass(
   const reject = (draft: Rec, id: string | undefined, issues: readonly ValidationIssue[]) => {
     summary.rejected.push({ class: cls, id, issues });
     const prev = id === undefined ? undefined : existing.get(id);
-    if (id !== undefined && prev !== undefined && !prev.tombstoned && isBulk(draft))
+    if (cls === "offer" && id !== undefined && prev && !prev.tombstoned && isBulk(draft))
       unconfirmed.push(id);
   };
   let handled = 0;
@@ -556,7 +557,7 @@ async function writeClass(
     sealed.push({ record: result.value, prev });
   }
 
-  const until = unconfirmed.length > 0 ? await carriedUntil(tx, sourceId, cls) : undefined;
+  const until = unconfirmed.length > 0 ? await carriedUntil(tx, sourceId, "offer") : undefined;
   await moveDeadlines(publication, sourceId, cls, [
     ...expiryMoved.map(deadlineOf),
     ...(until === undefined

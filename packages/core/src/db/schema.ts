@@ -149,15 +149,32 @@ export const sourceShrink = conditionsSchema.table(
     answers: integer("answers").notNull(),
     /** What the latest names: the ids of series, or digests of the ids of records. */
     entries: bigint("entries", { mode: "bigint" }).array().notNull(),
-    /** How many entries it accounts for, and how many more nobody could read. */
+    /** How many entries it accounts for. */
     listed: integer("listed").notNull(),
-    unread: integer("unread").notNull(),
   },
   (t) => [
     primaryKey({ name: "source_shrink_pkey", columns: [t.sourceId, t.scope] }),
     check("source_shrink_scope_check", sql`${t.scope} IN ('series','records')`),
   ],
 );
+
+/**
+ * What of a source stands only because its publisher lists entries that nobody can read, as
+ * of its last whole answer (`keepUnread`). An entry that names its record keeps that. One
+ * that does not may be any record the answer lacks: those that went missing as more such
+ * entries came are kept here, each with the time, until they are named again or that is too
+ * long ago. A source without a row has no such entry.
+ */
+export const sourceUnread = conditionsSchema.table("source_unread", {
+  sourceId: text("source_id").primaryKey(),
+  /** How many entries of that answer do not say which record they are of. */
+  unnamed: integer("unnamed").notNull(),
+  /** Since when a stored record stands for an entry that cannot be read; null where none does. */
+  since: timestamp("since", { withTimezone: true }),
+  /** Digests of the ids of the records that are missing, and since when each is. */
+  missing: bigint("missing", { mode: "bigint" }).array().notNull(),
+  missedAt: timestamp("missed_at", { withTimezone: true }).array().notNull(),
+});
 
 /**
  * One admitted piece of work of a source, and the audit trail of those that

@@ -20,10 +20,8 @@ const TIMER_LATENESS_SEC = 10;
 export interface Listing {
   /** What it names, a number each: the id of a series, or {@link entryOf} a record. */
   entries: readonly string[];
-  /** How many it accounts for, those without a record to store among them. */
+  /** How many it lists, those without a record to store and those nobody can read among them. */
   listed: number;
-  /** How many more it lists that nobody could read. */
-  unread: number;
 }
 
 /** A record as a {@link Listing} names it: by a digest, so that no id is kept that may have to be erased. */
@@ -101,7 +99,7 @@ export async function noteShrink(
   const [pending] = await db<
     (Listing & { answers: number; since: Date; agreedSince: Date; latest: Date })[]
   >`
-    SELECT entries, listed, unread, answers, since, agreed_since AS "agreedSince",
+    SELECT entries, listed, answers, since, agreed_since AS "agreedSince",
            answered_at AS latest
       FROM conditions.source_shrink
      WHERE source_id = ${sourceId} AND scope = ${scope} AND baseline = ${baseline} FOR UPDATE`;
@@ -127,13 +125,13 @@ export async function noteShrink(
   );
   await db`
     INSERT INTO conditions.source_shrink
-      (source_id, scope, baseline, since, agreed_since, answered_at, answers, entries, listed, unread)
+      (source_id, scope, baseline, since, agreed_since, answered_at, answers, entries, listed)
     VALUES (${sourceId}, ${scope}, ${baseline}, ${state.since}, ${state.agreedSince}, ${state.latest},
-            ${state.answers}, ${answer.entries as string[]}::bigint[], ${answer.listed}, ${answer.unread})
+            ${state.answers}, ${answer.entries as string[]}::bigint[], ${answer.listed})
     ON CONFLICT (source_id, scope) DO UPDATE SET
       baseline = excluded.baseline, since = excluded.since, agreed_since = excluded.agreed_since,
       answered_at = excluded.answered_at, answers = excluded.answers,
-      entries = excluded.entries, listed = excluded.listed, unread = excluded.unread`;
+      entries = excluded.entries, listed = excluded.listed`;
   return state;
 }
 

@@ -132,7 +132,7 @@ export async function endUnstatedSeries(
   const shrink = await noteShrink(tx, sourceId, "series", {
     // A series is the same whoever asks for it, so the answers alone decide.
     baseline: "series",
-    answer: { entries, listed: entries.length, unread: 0 },
+    answer: { entries, listed: entries.length },
     answeredAt: ctx.polledAt ?? ctx.now,
     agrees: (before) => mostOf(before.entries, entries) && mostOf(entries, before.entries),
   });
