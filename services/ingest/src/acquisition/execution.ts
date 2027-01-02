@@ -8,7 +8,7 @@ import {
 import { jcs } from "@openconditions/model";
 import { slotOf } from "../domains.js";
 import { ordinary } from "../importers/ordinary.js";
-import { partCadence } from "../pipeline/roles.js";
+import { type Part, partRenewal } from "../pipeline/roles.js";
 import { EXECUTION } from "../releases/host.js";
 import { requestsOf } from "./requests.js";
 
@@ -42,16 +42,16 @@ const accountsOf = (feed: CatalogFeed) =>
 export interface FeedSchedule {
   /** The shortest interval of the feed's data endpoints. */
   cadenceSec: number;
-  /** How rarely its records come: the longest interval of the endpoints that state them. */
-  slowestCadenceSec: number;
   freshnessWindowSec: number;
+  /** The interval each part of it is renewed in (`partRenewal`). */
+  renewal: Readonly<Record<Part, number>>;
 }
 
 export function scheduleOf(feed: CatalogFeed): FeedSchedule {
   return {
     cadenceSec: feed.cadenceSec,
-    slowestCadenceSec: partCadence(feed).records,
     freshnessWindowSec: feed.freshnessWindowSec,
+    renewal: partRenewal(feed),
   };
 }
 

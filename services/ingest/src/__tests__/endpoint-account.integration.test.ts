@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 import { readAs, scheduleOf } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
-import { type EndpointsSettled, settleEndpoints } from "../authority/endpoint-account.js";
+import { settleEndpoints } from "../authority/endpoint-account.js";
 import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
-import { PARTS, type Part } from "../pipeline/part-evidence.js";
-import { partRenewal } from "../pipeline/roles.js";
+import { answeredOnly, type Heard, heardWhole } from "../pipeline/heard.js";
+import { PARTS, type Part } from "../pipeline/roles.js";
 import { archiveReadiness } from "../setup/recovery.js";
 import {
   admitWork,
@@ -47,24 +47,26 @@ async function admitted(feed: PermittedFeed) {
   return permit;
 }
 
-const settle = async (feed: PermittedFeed, over: Partial<EndpointsSettled>) => {
+/** A poll of `feed` that its publisher answered, and what it accepts of its endpoints: nothing, if not said. */
+const settle = async (
+  feed: PermittedFeed,
+  heard: Partial<Heard> = {},
+  over: { wrote?: readonly Part[]; networkValidated?: boolean } = {},
+) => {
   const permit = await admitted(feed);
+  const nothing = { ...answeredOnly(heardWhole(feed)), answered: [] };
   await db.sql.begin((tx) =>
     settleEndpoints(tx, permit, {
-      answered: [],
-      bodies: [],
-      renews: { readings: [], offers: [], records: [] },
-      restated: [],
-      renewal: partRenewal(feed),
-      cadenceSec: feed.cadenceSec,
-      windowSec: feed.freshnessWindowSec,
-      heard: true,
+      heard: { ...nothing, ...heard },
+      networkValidated: true,
       ...over,
     }),
   );
   return permit.attemptId;
 };
-const ALL = { readings: "all", offers: "all", records: "all" } as const;
+/** Everything that stands of the feed is accepted. */
+const accept = (feed: PermittedFeed, over: Partial<Heard> = {}, wrote: readonly Part[] = []) =>
+  settle(feed, { parts: heardWhole(feed).parts, ...over }, { wrote });
 
 type Row = Record<`${Part}_until`, string | null> & {
   role: string;
@@ -120,7 +122,7 @@ describe("the rows of a feed's endpoints", () => {
   });
 
   it("are left alone by an admission that finds them as the feed is", async () => {
-    await settle(IRVE, { renews: ALL });
+    await accept(IRVE);
     const version = () =>
       db.sql`SELECT role, xmin::text FROM conditions.source_endpoint ORDER BY role`;
     const before = await version();
@@ -129,7 +131,7 @@ describe("the rows of a feed's endpoints", () => {
   });
 
   it("give prices an endpoint of their own without moving when they end", async () => {
-    await settle(withoutPrices, { renews: ALL });
+    await accept(withoutPrices);
     // The register was accepted by a poll that wrote no price, so the two parts differ.
     await set("main", { offers_until: "2030-01-02T03:04:05.123456Z" });
     const before = await stands();
@@ -153,7 +155,7 @@ describe("the rows of a feed's endpoints", () => {
 
   it("keep a part to its end where the endpoint that ended first is removed", async () => {
     const mobidata = repoFeed("de-bw-mobidata-charging");
-    await settle(mobidata, { renews: ALL });
+    await accept(mobidata);
     const { id } = mobidata;
     for (const [sooner, later] of [
       ["tariffs", "associations"],
@@ -171,7 +173,7 @@ describe("the rows of a feed's endpoints", () => {
   });
 
   it("keep what the sweep ended ended for an endpoint that takes it over", async () => {
-    await settle(withoutPrices, { renews: ALL });
+    await accept(withoutPrices);
     // The sweep ended the prices. An endpoint that takes them over finds them ended.
     await set("main", { ended: ["offers"] });
     const before = await stands();
@@ -181,7 +183,7 @@ describe("the rows of a feed's endpoints", () => {
   });
 
   it("start the asking anew where something else is asked, and keep what stands", async () => {
-    const attempt = await settle(IRVE, { renews: ALL, answered: ["main"], bodies: ["main"] });
+    const attempt = await accept(IRVE, { answered: ["main"], bodies: ["main"] });
     await set("main", { requested_at: "2027-01-01T00:00:00Z", failures: 2 });
     const before = await stands();
     expect((await rows())["main"]).toMatchObject({ answer_attempt: String(attempt), failures: 2 });
@@ -197,29 +199,24 @@ describe("the rows of a feed's endpoints", () => {
   it("are refused to a poll that has none", async () => {
     const permit = await admitted(IRVE);
     await db.sql`DELETE FROM conditions.source_endpoint WHERE role = 'tariffs'`;
-    const poll = (renews: EndpointsSettled["renews"]) =>
+    const poll = () =>
       db.sql.begin((tx) =>
-        settleEndpoints(tx, permit, {
-          ...{ answered: [], bodies: [], restated: [], renewal: partRenewal(IRVE) },
-          ...{ cadenceSec: 600, windowSec: 900, heard: true, renews },
-        }),
+        settleEndpoints(tx, permit, { heard: heardWhole(IRVE), networkValidated: true }),
       );
-    await expect(poll({ readings: [], offers: ["tariffs"], records: [] })).rejects.toThrow(
-      /no account of its endpoints tariffs/,
-    );
+    await expect(poll()).rejects.toThrow(/no account of its endpoints tariffs/);
     await db.sql`DELETE FROM conditions.source_endpoint`;
-    await expect(poll(ALL)).rejects.toThrow(/no account of its endpoints/);
+    await expect(poll()).rejects.toThrow(/no account of its endpoints/);
   });
 });
 
 describe("what a poll settles of them", () => {
   it("moves each part by the endpoints that were accepted for it", async () => {
-    await settle(IRVE, { renews: ALL });
+    await accept(IRVE);
     const all = await minutesLeft();
     expect(all).toMatchObject({ readings: 40 });
     await db.sql`UPDATE conditions.source_endpoint SET readings_until = readings_until - interval '5 min',
       records_until = records_until - interval '5 min', offers_until = offers_until - interval '5 min'`;
-    await settle(IRVE, { renews: { readings: ["status"], offers: [], records: [] } });
+    await settle(IRVE, { parts: { readings: ["status"], offers: [], records: [] } });
     expect(await minutesLeft()).toEqual({
       readings: all["readings"],
       offers: Number(all["offers"]) - 5,
@@ -228,37 +225,37 @@ describe("what a poll settles of them", () => {
   });
 
   it("gives what was published without an acceptance an hour, and only until there is one", async () => {
-    await settle(IRVE, {});
+    await settle(IRVE);
     expect(await minutesLeft()).toEqual({ readings: 30, offers: 60, records: 60 });
     expect((await rows())["main"]!.accepted_attempt).toBeNull();
     // A poll nobody answered does not stretch it.
     await db.sql`UPDATE conditions.source_endpoint SET records_until = now() + interval '20 min'
       WHERE records_until IS NOT NULL`;
-    await settle(IRVE, { heard: false });
+    await settle(IRVE, {}, { networkValidated: false });
     expect(await minutesLeft()).toMatchObject({ records: 20 });
     // The register is accepted alone: nobody has said how things are, nor at what price.
-    await settle(IRVE, { renews: { readings: [], offers: [], records: ["main"] } });
+    await settle(IRVE, { parts: { readings: [], offers: [], records: ["main"] } });
     expect(await minutesLeft()).toMatchObject({ readings: "never", offers: "never" });
     expect(Number((await minutesLeft())["records"])).toBeGreaterThan((2 * DAY) / 60);
   });
 
   it("does not bring back what the sweep ended unless it was written again", async () => {
-    await settle(IRVE, { renews: ALL });
+    await accept(IRVE);
     await set("main", { ended: ["records"], records_until: "2027-01-01T00:00:00Z" });
-    await settle(IRVE, { renews: ALL });
+    await accept(IRVE);
     expect((await rows())["main"]).toMatchObject({
       ended: ["records"],
       records_until: "2027-01-01 00:00:00+00",
     });
-    await settle(IRVE, { renews: ALL, restated: ["records"] });
+    await accept(IRVE, {}, ["records"]);
     expect((await rows())["main"]).toMatchObject({ ended: [] });
     expect(Number((await minutesLeft())["records"])).toBeGreaterThan(DAY / 60);
   });
 
   it("counts an answer as answered, and a body as the accepted one, apart", async () => {
-    const first = await settle(IRVE, { answered: ["main"], bodies: ["main"], renews: ALL });
+    const first = await accept(IRVE, { answered: ["main"], bodies: ["main"] });
     await set("main", { failures: 3 });
-    const second = await settle(IRVE, { answered: ["main"], renews: ALL });
+    const second = await accept(IRVE, { answered: ["main"] });
     expect((await rows())["main"]).toMatchObject({
       failures: 0,
       answer_attempt: String(first),
@@ -285,7 +282,6 @@ describe("a source that publishes before anything of it is accepted", () => {
         freshnessWindowSec: SLOW.freshnessWindowSec,
         outcome,
         networkValidated: true,
-        renewal: partRenewal(SLOW),
       },
       scheduleOf(SLOW),
     );
@@ -372,11 +368,7 @@ it("takes the rows last, so a change that holds the approvals never waits for a 
         networkValidated: true,
         durationMs: 1,
         error: null,
-        endpoints: {
-          ...{ answered: ["status"], bodies: [], renews: ALL, restated: [], heard: true },
-          renewal: partRenewal(IRVE),
-          ...{ cadenceSec: IRVE.cadenceSec, windowSec: IRVE.freshnessWindowSec },
-        },
+        heard: heardWhole(IRVE),
       }),
     );
     await expect

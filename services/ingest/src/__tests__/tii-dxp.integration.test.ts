@@ -12,6 +12,7 @@ import { createRoleState } from "../pipeline/run.js";
 import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { acceptedAt } from "./helpers/endpoint-account.js";
+import { lastAttempt } from "./helpers/fuel-poll.js";
 
 interface Answer {
   cpo: {
@@ -85,13 +86,8 @@ function harness() {
     // PostgreSQL records completion on its own clock. Place only the accepted
     // attempt on the fixture clock, leaving any held part's earlier deadline intact.
     const at = new Date(START + offsetMs);
-    const [moved] = await db.sql<{ id: string }[]>`
-      UPDATE conditions.source_status s SET accepted_finished_at = a.attempted_at
-      FROM conditions.source_poll_attempt a
-      WHERE s.source = ${feed.id} AND a.source = s.source AND a.id = s.accepted_attempt_id
-        AND s.accepted_finished_at IS NOT NULL AND a.attempted_at = ${at}
-      RETURNING a.id`;
-    if (moved) await acceptedAt(db.sql, feed.id, Number(moved.id), at.toISOString());
+    const { id } = await lastAttempt(db.sql, feed.id);
+    await acceptedAt(db.sql, feed.id, id, at.toISOString());
     return requested.sort();
   };
   return { answers, down, poll, restart };

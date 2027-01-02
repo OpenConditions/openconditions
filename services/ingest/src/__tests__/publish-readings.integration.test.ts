@@ -286,19 +286,11 @@ describe("sites that came with what nobody can store", () => {
     { observations = [], offers = [] }: { observations?: RecordDraft[]; offers?: RecordDraft[] },
   ) => {
     const poll = await pollOf(sql, source, at);
-    const main = { main: true };
     const { outcome } = await publishFeatures(sql, source, {
       output: { features: [feature("s1")], observations, offers },
       whole: { features: true, offers: false, states: false },
       rejected: 0,
-      poll: {
-        ...poll,
-        heard: (states) => ({
-          answered: [],
-          bodies: [],
-          parts: { readings: { main: states === "heard" }, offers: main, records: main },
-        }),
-      },
+      poll,
       now: at,
       model,
       durationMs: 25,

@@ -9,6 +9,7 @@ import {
   upsertSourceStatus,
 } from "../pipeline/source-status.js";
 import { openAttempt, recordPoll, testAuthority } from "./helpers/authority.js";
+import { heardOf } from "./helpers/endpoint-account.js";
 import { seedFlowSource } from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
@@ -84,10 +85,13 @@ describe("durable source operational status", () => {
     const first = await openAttempt(sql, "local-a");
     const last = await openAttempt(sql, "local-b");
     const finish = async (tx: postgres.TransactionSql, permit: typeof first) => {
-      const terminal = await upsertSourceStatus(tx, permit.sourceId, {
-        ...success,
-        attemptId: permit.attemptId,
-      });
+      const heard = heardOf(permit.sourceId);
+      const terminal = await upsertSourceStatus(
+        tx,
+        permit.sourceId,
+        { ...success, heard },
+        permit.schedule,
+      );
       await guardEffects(tx, permit, terminal);
     };
     let second: Promise<unknown> | undefined;
@@ -354,6 +358,7 @@ describe("durable source operational status", () => {
           outcome: "changed",
           networkValidated: true,
           publication: {
+            wrote: [],
             activeEvents: 1,
             rowCount: 1,
             inserted: 1,
@@ -361,7 +366,6 @@ describe("durable source operational status", () => {
             deleted: 0,
             rejected: 0,
           },
-          attemptId: permit.attemptId,
         });
         await guardEffects(tx, permit, terminal);
         throw new Error("publication failed");

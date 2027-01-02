@@ -1,14 +1,15 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
-import { scheduleOf } from "../acquisition/execution.js";
 import { slotOf } from "../domains.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
-import { PARTS, type Part, standsSec } from "../pipeline/part-evidence.js";
 import {
   confirmingRoles,
   endpointsOf,
+  PARTS,
+  type Part,
   partCadence,
   partRenewal,
+  standsSec,
   vouchingRoles,
 } from "../pipeline/roles.js";
 import {
@@ -31,7 +32,7 @@ const HOUR = 3600;
 const DAY = 86_400;
 const stands = (feed: CatalogFeed) => {
   const renewal = partRenewal(feed);
-  const hours = (part: Part) => standsSec(part, { intervalSec: renewal[part] }) / HOUR;
+  const hours = (part: Part) => standsSec(part, renewal[part]) / HOUR;
   return { readings: hours("readings"), offers: hours("offers"), records: hours("records") };
 };
 const bulk = [...REPO_CATALOG.feeds, ...REPO_CATALOG.discovered, ...REPO_CATALOG.disabled].filter(
@@ -163,7 +164,7 @@ describe("how long each part of a feed stands", () => {
   it("counts a warning by the polls of warnings, not by the shapes of its areas", () => {
     const dwd = repoFeed("de-dwd-alerts");
     expect(dwd.endpoints["areas"]?.cadenceSec).toBe(30 * DAY);
-    expect(scheduleOf(dwd).slowestCadenceSec).toBe(dwd.endpoints["alerts"]?.cadenceSec);
+    expect(partCadence(dwd).records).toBe(dwd.endpoints["alerts"]?.cadenceSec);
     expect(stands(dwd).records).toBe(1);
     expect(stands(repoFeed("eu-meteoalarm-alerts")).records).toBe(1);
   });

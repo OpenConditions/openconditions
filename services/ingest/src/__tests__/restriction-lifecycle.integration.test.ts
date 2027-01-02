@@ -277,8 +277,7 @@ describe("restriction record lifecycle", () => {
     expect(await ids()).toEqual([WEIGHT_ID]);
 
     await sql`UPDATE conditions.source_status
-      SET last_success_at = now() - interval '3601 seconds',
-          accepted_finished_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
+      SET last_success_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
     await acceptedAgo(sql, SOURCE, 3601);
     await sweepSituations(sql);
     expect(await ids()).toEqual([]);
@@ -298,8 +297,8 @@ describe("restriction record lifecycle", () => {
     await placeOnGraph();
     // A health window of two hours, while the last poll carries the records for half an hour more.
     await sql`UPDATE conditions.source_status
-      SET last_network_success_at = now(), freshness_deadline = now() + interval '2 hours',
-          accepted_finished_at = now() - interval '30 minutes' WHERE source = ${SOURCE}`;
+      SET last_network_success_at = now(), freshness_deadline = now() + interval '2 hours'
+      WHERE source = ${SOURCE}`;
     await acceptedAgo(sql, SOURCE, 1800);
     const freshUntil = async () =>
       (await routed(new Date())).find((c) => c.id === LANES)?.routing_evidence.fresh_until;

@@ -38,7 +38,7 @@ import type { ImporterRunner } from "../importers/runner.js";
 import { WorkTurn, type WorkTurnOptions } from "../importers/work-turn.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { CachePacing } from "./cache-pacing.js";
-import type { Heard } from "./heard.js";
+import type { Heard, StatesHeard } from "./heard.js";
 import type { MessageWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
@@ -354,6 +354,12 @@ export interface AttemptStatusState {
   sourceClockNetworkValidated: boolean;
 }
 
+/** Records an end without a publication. Without what it heard of now, nothing is renewed by it. */
+export type RecordStatus = (
+  update: Omit<SourceStatusUpdate, "heard">,
+  states?: Exclude<StatesHeard, "withheld">,
+) => Promise<void>;
+
 /** What the poll's last stages share once its payloads are parsed. */
 export interface PollContext {
   window?: MessageWindow;
@@ -362,10 +368,10 @@ export interface PollContext {
   attempt: PollAttempt;
   start: number;
   steps: PollSteps;
-  recordStatus: (update: SourceStatusUpdate) => Promise<void>;
+  recordStatus: RecordStatus;
   identity: PollIdentity;
-  /** Takes over what the poll's end accepted: all it fetched where nothing else is said. */
-  acceptFetch?: (heard?: Heard) => void;
+  /** Takes over what the poll's end accepted. */
+  acceptFetch?: (heard: Heard) => void;
   /** A data role failed and its held payload stood in; shown on the attempt's status. */
   warning?: string;
   /** The sources whose records the decode left out for their licence, where it read their licences. */
@@ -605,7 +611,7 @@ export async function failAttemptStage(
   src: CatalogFeed,
   credentials: CredentialValues,
   start: number,
-  recordStatus: (update: SourceStatusUpdate) => Promise<void>,
+  recordStatus: RecordStatus,
   err: unknown,
 ): Promise<RunResult> {
   const error = feedErrorMessage(src, err, credentials);

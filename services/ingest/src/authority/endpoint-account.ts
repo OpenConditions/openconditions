@@ -1,11 +1,13 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { holdEndpoints } from "@openconditions/storage";
 import type postgres from "postgres";
 import { requestKeys } from "../acquisition/execution.js";
-import { PARTS, type Part, standsSec } from "../pipeline/part-evidence.js";
-import { type EndpointFacts, endpointsOf } from "../pipeline/roles.js";
-import type { WorkPermit } from "./permit.js";
+import { type EndpointFacts, endpointsOf, PARTS, type Part, standsSec } from "../pipeline/roles.js";
+import type { AttemptTerminal, WorkPermit } from "./permit.js";
 
 type Tx = postgres.TransactionSql;
+/** What is settled of how an attempt ended. */
+type Ended = Pick<AttemptTerminal, "heard" | "wrote" | "networkValidated">;
 
 /** An endpoint as an account of it is kept: what it says of its source, and what it is asked. */
 interface AccountedEndpoint extends Pick<EndpointFacts, "confirms" | "vouches"> {
@@ -22,11 +24,6 @@ const accountedOf = (feed: CatalogFeed): AccountedEndpoint[] => {
     vouches,
   }));
 };
-
-/** Takes the rows of a source in the one order everybody does, until the transaction ends. */
-const holdEndpoints = (tx: Tx, sourceId: string) => tx`
-  SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${sourceId}
-   ORDER BY role FOR NO KEY UPDATE`;
 
 /**
  * Keeps the rows of a feed's data endpoints to what it is now, before any of its work
@@ -157,36 +154,6 @@ export const startAgain = (tx: Tx, sourceId: string, at: string) => tx`
   UPDATE conditions.source_endpoint SET requested_at = ${at}
    WHERE source_id = ${sourceId} AND requested_at > ${at}::timestamptz`;
 
-/** What the end of a poll settles of its source's endpoints. */
-export interface EndpointsSettled {
-  /** The publisher answered them whole: their interval is spent. */
-  answered: readonly string[];
-  /** Those that brought the body that is accepted from now on. */
-  bodies: readonly string[];
-  /** The endpoints whose word on each part stands from now on. */
-  renews: Readonly<Record<Part, readonly string[] | "all">>;
-  /** The parts that were written whole again: what the sweep ended of them is back. */
-  restated: readonly Part[];
-  /** The interval each part's end is counted by (`partRenewal`). */
-  renewal: Readonly<Record<Part, number>>;
-  cadenceSec: number;
-  /** For how long its readings are fused with others after it. */
-  windowSec: number;
-  /** The publisher gave the poll something to go by, whatever became of it. */
-  heard: boolean;
-}
-
-export const NOTHING_SETTLED: EndpointsSettled = {
-  answered: [],
-  bodies: [],
-  renews: { readings: [], offers: [], records: [] },
-  restated: [],
-  renewal: { readings: 0, offers: 0, records: 0 },
-  cadenceSec: 0,
-  windowSec: 0,
-  heard: false,
-};
-
 /**
  * Stores what an attempt came to for the endpoints of its source, as the last thing its
  * transaction takes (`lock-order.ts`). An endpoint vouches from now on, by this server's
@@ -197,16 +164,15 @@ export const NOTHING_SETTLED: EndpointsSettled = {
  */
 export async function settleEndpoints(
   tx: Tx,
-  { sourceId, attemptId }: Pick<WorkPermit, "sourceId" | "attemptId">,
-  settled: EndpointsSettled,
+  { sourceId, attemptId, schedule }: Pick<WorkPermit, "sourceId" | "attemptId" | "schedule">,
+  { heard, wrote = [], networkValidated }: Ended,
 ): Promise<void> {
-  const { answered, bodies, renews, renewal, restated, cadenceSec, windowSec, heard } = settled;
+  if (!schedule) throw new Error(`${sourceId}: work of no feed has no endpoints`);
+  const { renewal, cadenceSec, freshnessWindowSec } = schedule;
+  const { answered = [], bodies = [], parts } = heard ?? {};
+  const renews = (part: Part) => parts?.[part] ?? [];
   await holdEndpoints(tx, sourceId);
-  const named = new Set([
-    ...answered,
-    ...bodies,
-    ...Object.values(renews).flatMap((roles) => (roles === "all" ? [] : roles)),
-  ]);
+  const named = new Set([...answered, ...bodies, ...PARTS.flatMap(renews)]);
   const [before] = await tx<{ missing: string[] | null; ever: boolean | null; fresh: string }[]>`
     SELECT (SELECT array_agg(n) FROM unnest(${[...named]}::text[]) n
              WHERE NOT EXISTS (SELECT 1 FROM conditions.source_endpoint
@@ -220,25 +186,24 @@ export async function settleEndpoints(
   }
   /** Whether this poll renews a part for an endpoint. */
   const renewed = (part: Part) => {
-    const roles = renews[part];
-    const stands = restated.includes(part) ? tx`true` : tx`NOT (${part} = ANY(e.ended))`;
+    const stands = wrote.includes(part) ? tx`true` : tx`NOT (${part} = ANY(e.ended))`;
     // An attempt that began before the one that was accepted says nothing newer, whenever it ends.
     return tx`(e.${tx(`${part}_until`)} IS NOT NULL AND ${stands}
                AND COALESCE(e.accepted_attempt <= ${attemptId}, true)
-               AND ${roles === "all" ? tx`true` : tx`e.role = ANY(${[...roles]}::text[])`})`;
+               AND e.role = ANY(${[...renews(part)]}::text[]))`;
   };
-  const any = PARTS.some((part) => renews[part] === "all" || renews[part].length > 0);
+  const any = PARTS.some((part) => renews(part).length > 0);
   const after = (sec: number) => tx`t.now + make_interval(secs => ${sec})`;
   const end = (part: Part) => {
     const until = tx(`${part}_until`);
     // What was shown before the first acceptance ends with it, unless that renews it.
-    const provisional = any ? tx`'epoch'::timestamptz` : after(standsSec(part, { intervalSec: 0 }));
+    const provisional = any ? tx`'epoch'::timestamptz` : after(standsSec(part, 0));
     const otherwise =
-      before.ever || !(any || heard)
+      before.ever || !(any || networkValidated)
         ? tx`e.${until}`
         : tx`CASE WHEN e.${until} IS NOT NULL THEN ${provisional} END`;
     return tx`${until} = CASE WHEN ${renewed(part)}
-      THEN ${after(standsSec(part, { intervalSec: renewal[part] }))} ELSE ${otherwise} END`;
+      THEN ${after(standsSec(part, renewal[part]))} ELSE ${otherwise} END`;
   };
   const some = tx`(${renewed("readings")} OR ${renewed("offers")} OR ${renewed("records")})`;
   // An endpoint is accepted once all it vouches for is renewed.
@@ -253,8 +218,8 @@ export async function settleEndpoints(
         answer_attempt = CASE WHEN e.role = ANY(${[...bodies]}::text[])
           THEN ${attemptId} ELSE e.answer_attempt END,
         ${end("readings")}, ${end("offers")}, ${end("records")},
-        fresh_until = CASE WHEN ${renewed("readings")} THEN ${after(windowSec)} ELSE e.fresh_until END,
-        ended = ARRAY(SELECT x FROM unnest(e.ended) x WHERE x <> ALL(${[...restated]}::text[])),
+        fresh_until = CASE WHEN ${renewed("readings")} THEN ${after(freshnessWindowSec)} ELSE e.fresh_until END,
+        ended = ARRAY(SELECT x FROM unnest(e.ended) x WHERE x <> ALL(${[...wrote]}::text[])),
         cadence_sec = CASE WHEN ${some} THEN ${cadenceSec} ELSE e.cadence_sec END,
         accepted_at = CASE WHEN ${whole} THEN t.now ELSE e.accepted_at END,
         accepted_attempt = CASE WHEN ${whole} THEN ${attemptId} ELSE e.accepted_attempt END

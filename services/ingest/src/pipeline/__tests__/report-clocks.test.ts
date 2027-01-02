@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { repoFeed } from "../../__tests__/helpers/catalog.js";
 import { stubAttempt, stubAuthority, stubPermit } from "../../__tests__/helpers/stub-authority.js";
 import { slotOf } from "../../domains.js";
+import { heardWhole } from "../heard.js";
 import { PollSteps } from "../poll-steps.js";
 import { finishPoll } from "../run-finish.js";
 import type { PollContext } from "../run-types.js";
@@ -20,7 +21,7 @@ it("refuses a decode that leaves out the clocks its slot has to state, before an
     start,
     steps: new PollSteps(start),
     attempt,
-    identity: { at, id: attempt.id, permit: attempt.permit },
+    identity: { at, id: attempt.id, permit: attempt.permit, heard: () => heardWhole(src) },
     states: { confirmed: true, standIn: false },
     statesComplete: true,
     offersLeftOut: false,

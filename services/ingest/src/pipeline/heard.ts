@@ -1,11 +1,18 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { PARTS, type Part } from "./part-evidence.js";
-import { acceptedWhole, confirmingRoles, endpointsOf, liveRoles } from "./roles.js";
+import {
+  acceptedWhole,
+  confirmingRoles,
+  endpointsOf,
+  liveRoles,
+  type Part,
+  vouchingRoles,
+} from "./roles.js";
 import { type RoleState, retainedAt } from "./run-types.js";
 import type { SourceStatusUpdate } from "./source-status.js";
 
 /** What a poll heard from the endpoints of its source, as its end settles it. */
 export interface Heard {
+  states: StatesHeard;
   /**
    * They answered whole and the poll could use it: their interval is spent, and the
    * process goes on from what they said.
@@ -13,8 +20,13 @@ export interface Heard {
   answered: readonly string[];
   /** Of these, the ones whose body is the accepted one from now on. */
   bodies: readonly string[];
-  /** For each part, which of the endpoints it stands by said that it stands. */
-  parts: Readonly<Record<Part, Readonly<Record<string, boolean>>>>;
+  /** For each part, those of the endpoints it stands by that said it stands. */
+  parts: Readonly<Record<Part, readonly string[]>>;
+  /**
+   * Those that state a part of which not one record could be stored. They are asked for
+   * their whole answer next time: "not modified" would confirm what nobody stored.
+   */
+  refused: readonly string[];
 }
 
 /**
@@ -28,25 +40,32 @@ export type StatesHeard = "heard" | "missing" | "withheld";
  * What a poll accepts, each endpoint by itself: of those that `replied` whole, and, where
  * it `reads` what is held, of the slower answers that earlier polls could not accept.
  * Earlier live states say nothing of now. A list of changes speaks for the whole list it
- * is counted from, while that is held. This is the one place that decides it, for the
- * stored account as for the process's memory.
+ * is counted from, while that is held. Where nothing gives live states apart and nothing
+ * is published, each endpoint confirms its own word. Of a part that was `refused` whole
+ * nothing is accepted, and of states that were nobody heard. This is the one place that
+ * decides it, for the stored account as for the process's memory.
  */
 export function heardBy(
   src: CatalogFeed,
   roles: RoleState | undefined,
   replied: readonly string[],
-  { reads, states }: { reads: boolean; states: StatesHeard },
+  {
+    reads,
+    states: told,
+    refused = [],
+  }: { reads: boolean; states: StatesHeard; refused?: readonly Part[] },
 ): Heard {
+  const states = told === "heard" && refused.includes("readings") ? "missing" : told;
   const endpoints = Object.entries(endpointsOf(src));
   const waiting = Object.entries((reads && roles?.unaccepted) || {});
-  const refused = new Set(
+  const withheld = new Set(
     states !== "withheld"
       ? []
       : acceptedWhole(src)
         ? endpoints.map(([r]) => r)
         : confirmingRoles(src),
   );
-  const usable = (role: string) => !refused.has(role);
+  const usable = (role: string) => !withheld.has(role);
   const live = liveRoles(src);
   const speaking = new Set(
     [...replied, ...waiting.map(([role]) => role).filter((role) => !live.includes(role))].filter(
@@ -57,27 +76,33 @@ export function heardBy(
     if (base && speaking.has(role) && roles && retainedAt(roles, base) !== undefined)
       speaking.add(base);
   }
+  const now = states === "heard" || (states === "missing" && !reads && live.length === 0);
+  const says = (part: Part) =>
+    refused.includes(part) || (part === "readings" && !now)
+      ? []
+      : vouchingRoles(src, part).filter((role) => speaking.has(role));
   return {
+    states,
     answered: [...new Set([...replied, ...waiting.map(([role]) => role)])].filter(usable),
     bodies: waiting.flatMap(([role, { confirmed }]) => (confirmed || !usable(role) ? [] : [role])),
-    parts: Object.fromEntries(
-      PARTS.map((part) => [
-        part,
-        Object.fromEntries(
-          endpoints.flatMap(([role, { vouches }]) =>
-            vouches.includes(part)
-              ? [[role, speaking.has(role) && (part !== "readings" || states === "heard")]]
-              : [],
-          ),
-        ),
-      ]),
-    ) as Heard["parts"],
+    parts: { readings: says("readings"), offers: says("offers"), records: says("records") },
+    refused: [...new Set(refused.flatMap((part) => vouchingRoles(src, part)))],
   };
 }
 
 /** What a poll heard whose endpoints are read as one answer: all of them, in every part. */
-export const heardWhole = (src: CatalogFeed): Heard =>
-  heardBy(src, undefined, Object.keys(endpointsOf(src)), { reads: false, states: "heard" });
+export const heardWhole = (
+  src: CatalogFeed,
+  states: StatesHeard = "heard",
+  refused: readonly Part[] = [],
+): Heard =>
+  heardBy(src, undefined, Object.keys(endpointsOf(src)), { reads: false, states, refused });
+
+/** The same where nothing of it is accepted: it was answered, and no part stands for longer. */
+export const answeredOnly = (heard: Heard): Heard => ({
+  ...heard,
+  parts: { readings: [], offers: [], records: [] },
+});
 
 /** Whether a poll that published nothing could use what it was answered. */
 export const usedAnswers = ({

@@ -34,10 +34,11 @@ import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { WorkTurn } from "../importers/work-turn.js";
 import { endpointUrls, plainPayloads } from "../pipeline/facts.js";
+import { answeredOnly, heardWhole } from "../pipeline/heard.js";
 import { logRejections, stampAttribution } from "../pipeline/publish.js";
 import { dataRoles, guardedFeedFetch } from "../pipeline/run.js";
 import { turnGroup } from "../pipeline/run-types.js";
-import { upsertSourceStatus } from "../pipeline/source-status.js";
+import { type SourceStatusUpdate, upsertSourceStatus } from "../pipeline/source-status.js";
 import { logUnlicensed } from "../pipeline/unlicensed-sources.js";
 import { mayAcquire, type ReadAccess } from "./access.js";
 import type { SearchBudget } from "./budget.js";
@@ -451,7 +452,6 @@ async function fetchAndWrite(
           attemptAt: now.toISOString(),
           networkValidated: false,
           durationMs,
-          attemptId: permit.attemptId,
           ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
           error,
         });
@@ -573,18 +573,20 @@ async function readCell(
         output.observations.length - summary.observations.unchanged - rejectedReadings;
       // It is all the publisher gives for this cell, so fetching it again
       // sooner would bring the same records: the status says what it lacks instead.
-      return upsertSourceStatus(tx, feed.id, {
+      const heard = heardWhole(feed);
+      const update: SourceStatusUpdate = {
         freshnessWindowSec: feed.freshnessWindowSec,
         outcome: shortfall !== "" ? "partial" : none ? "complete_empty" : "changed",
+        heard: shortfall !== "" ? answeredOnly(heard) : heard,
         ...(shortfall !== "" ? { error: shortfall } : {}),
         ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
         ...(parse.unlicensed ? { unlicensedSources: parse.unlicensed.sources } : {}),
         attemptAt: at,
         networkValidated: true,
         durationMs: Date.now() - start,
-        attemptId: permit.attemptId,
         ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
         publication: {
+          wrote: ["offers", "records"],
           activeEvents: live,
           rowCount: live,
           inserted: f.created + f.restored + o.created + o.restored,
@@ -592,7 +594,8 @@ async function readCell(
           deleted: 0,
           rejected: lacking,
         },
-      });
+      };
+      return upsertSourceStatus(tx, feed.id, update, permit.schedule);
     });
     return answer;
   };

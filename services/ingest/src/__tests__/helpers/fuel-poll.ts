@@ -63,8 +63,8 @@ export async function liveItemIds(sql: postgres.Sql, source: string) {
 }
 
 export async function lastAttempt(sql: postgres.Sql, source: string) {
-  const [row] = await sql<{ outcome: string; error: string | null }[]>`
-   SELECT outcome,error FROM conditions.source_poll_attempt
+  const [row] = await sql<{ id: number; outcome: string; error: string | null }[]>`
+   SELECT id::int, outcome, error FROM conditions.source_poll_attempt
     WHERE source = ${source} ORDER BY id DESC LIMIT 1`;
   return row!;
 }

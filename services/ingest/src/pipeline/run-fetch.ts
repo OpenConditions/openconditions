@@ -34,6 +34,7 @@ import {
   keepsAnswers,
   liveRoles,
   type RawCaptureTarget,
+  type RecordStatus,
   type RoleState,
   type RunDeps,
   type RunResult,
@@ -41,7 +42,7 @@ import {
   returnToAccepted,
   type StatesAsked,
 } from "./run-types.js";
-import type { SourceStatusUpdate, SweptParts } from "./source-status.js";
+import type { SweptParts } from "./source-status.js";
 
 /** How far before the last answer a role of changes asks from. */
 const CHANGES_OVERLAP_MS = 60_000;
@@ -65,7 +66,7 @@ export interface FetchRolesInput {
   statusState: AttemptStatusState;
   /** What the sweep ended since it was last published. */
   swept?: SweptParts;
-  recordStatus: (update: SourceStatusUpdate) => Promise<void>;
+  recordStatus: RecordStatus;
   failFetch: (err: unknown) => Promise<RunResult>;
 }
 
@@ -774,31 +775,33 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       if (!states.confirmed && warnings.length > 0) {
         // The publisher confirmed what there is, and how it stands is not known.
         const error = warnings.join("; ");
-        await recordStatus({
-          freshnessWindowSec: src.freshnessWindowSec,
-          outcome: "failed",
-          attemptAt,
-          networkValidated: true,
-          publicationFresh: false,
-          basesOnly: !slot.coherent,
-          durationMs: Date.now() - start,
-          error,
-        });
+        await recordStatus(
+          {
+            freshnessWindowSec: src.freshnessWindowSec,
+            outcome: "failed",
+            attemptAt,
+            networkValidated: true,
+            durationMs: Date.now() - start,
+            error,
+          },
+          slot.coherent ? undefined : "missing",
+        );
         return {
           status: "done",
           result: { count: 0, durationMs: Date.now() - start, outcome: "failed", error },
         };
       }
-      await recordStatus({
-        freshnessWindowSec: src.freshnessWindowSec,
-        outcome: "validated_unchanged",
-        attemptAt,
-        networkValidated: true,
-        publicationFresh: states.confirmed,
-        basesOnly: !states.confirmed,
-        durationMs: Date.now() - start,
-        ...(warning !== "" ? { error: warning } : {}),
-      });
+      await recordStatus(
+        {
+          freshnessWindowSec: src.freshnessWindowSec,
+          outcome: "validated_unchanged",
+          attemptAt,
+          networkValidated: true,
+          durationMs: Date.now() - start,
+          ...(warning !== "" ? { error: warning } : {}),
+        },
+        states.confirmed ? "heard" : "missing",
+      );
       return {
         status: "done",
         result: { count: 0, durationMs: Date.now() - start, outcome: "validated_unchanged" },

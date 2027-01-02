@@ -50,7 +50,7 @@ import { reservePublication } from "../capacity/publication.js";
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import type { Whole } from "./completeness.js";
-import type { Heard, StatesHeard } from "./heard.js";
+import { answeredOnly, type Heard } from "./heard.js";
 import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
 import {
   checkDecision,
@@ -66,12 +66,16 @@ import {
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./ownership.js";
-import type { Part } from "./part-evidence.js";
 import type { ReplayLayout } from "./replay-input.js";
 import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
+import type { Part } from "./roles.js";
 import type { SessionPublication } from "./session.js";
-import { type SourcePollOutcome, type SweptParts, upsertSourceStatus } from "./source-status.js";
+import {
+  type PublicationFacts,
+  type SourcePollOutcome,
+  upsertSourceStatus,
+} from "./source-status.js";
 import { retainUnstated } from "./unstated-records.js";
 
 type Sql = postgres.Sql;
@@ -317,11 +321,11 @@ export interface PollIdentity {
   permit: WorkPermit;
   payloadHashes?: readonly string[];
   replay?: ReplayLayout;
-  /** What it heard of its endpoints, given how things stand; absent, it speaks for all of them. */
-  heard?: (states: StatesHeard) => Heard;
-  /** The interval each part's deadline is counted by (`partRenewal`). */
-  renewal?: Readonly<Record<Part, number>>;
+  /** What it accepts of its endpoints, unless what it was told of now is not `believed`, or a part `refused`. */
+  heard: (believed: boolean, refused?: readonly Part[]) => Heard;
 }
+
+type Counts = Omit<PublicationFacts, "wrote">;
 
 interface PublicationInput {
   rejected: number;
@@ -332,8 +336,6 @@ interface PublicationInput {
   now: string;
   model: WriteModel;
   session?: SessionPublication;
-  /** Whether the roles that state what is current have answered; default they have. */
-  statesConfirmed?: boolean;
   incompleteAcquisition?: boolean;
   /** Answers of earlier polls were read again, for the sweep ended what they said. */
   reread?: boolean;
@@ -366,9 +368,15 @@ async function openPublication(
 const acceptsReadings = (input: PublicationInput, summary: WriteSummary): boolean =>
   summary.observations.withheld === undefined && input.changesCovered !== false;
 
-/** What a publication accepts of the endpoints it was made from: nothing of a list it withheld. */
-const heardWith = ({ poll, statesConfirmed }: PublicationInput, accepted: boolean) =>
-  poll.heard?.(!accepted ? "withheld" : statesConfirmed === false ? "missing" : "heard");
+/**
+ * What a publication accepts of the endpoints it was made from: nothing of a list it
+ * withheld, nor of a part of which not one record could be stored.
+ */
+const heardWith = (
+  input: PublicationInput,
+  summary: WriteSummary,
+  refused: readonly Part[] = [],
+): Heard => input.poll.heard(acceptsReadings(input, summary), refused);
 
 /**
  * The records a write did not store: refused, left out for another with the same
@@ -408,19 +416,18 @@ async function closePublication(
   input: PublicationInput,
   terminal: AttemptTerminal,
   summary: WriteSummary,
+  heard: Heard,
   taken: Taken,
   completeWindow = false,
 ): Promise<void> {
-  const { session, poll, statesConfirmed, incompleteAcquisition } = input;
-  const accepted = acceptsReadings(input, summary);
+  const { session, poll, incompleteAcquisition } = input;
   terminal.accepted = taken.accepted;
   await session?.commit(tx);
   await spentBy(poll.permit).storage?.finish(
     tx,
     terminal,
-    statesConfirmed !== false &&
+    heard.states === "heard" &&
       !incompleteAcquisition &&
-      accepted &&
       (completeWindow ||
         (terminal.error === null &&
           (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
@@ -467,51 +474,43 @@ type PublicationOutcome = Extract<SourcePollOutcome, "changed" | "complete_empty
 /** A committed publication of features or readings. */
 export interface Published {
   summary: WriteSummary;
-  counts: PublicationCounts;
+  counts: Counts;
   outcome: PublicationOutcome;
   /** What it accepted of its poll's endpoints. */
-  heard: Heard | undefined;
+  heard: Heard;
 }
 
-function publicationOutcome(
-  input: PublicationInput,
-  summary: WriteSummary,
-  empty = false,
-): PublicationOutcome {
-  if (!acceptsReadings(input, summary)) return "partial";
-  return empty ? "complete_empty" : "changed";
-}
+const publicationOutcome = ({ states }: Heard, empty = false): PublicationOutcome =>
+  states === "withheld" ? "partial" : empty ? "complete_empty" : "changed";
 
 async function recordPublication(
   tx: postgres.TransactionSql,
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
   input: PublicationInput,
-  counts: PublicationCounts,
+  counts: Counts,
   outcome: PublicationOutcome,
-  restated: SweptParts,
-  heard: Heard | undefined,
+  wrote: PublicationFacts["wrote"],
+  heard: Heard,
   warning?: string,
 ): Promise<AttemptTerminal> {
-  return upsertSourceStatus(tx, src.id, {
-    freshnessWindowSec: src.freshnessWindowSec,
-    outcome,
-    attemptAt: input.poll.at,
-    networkValidated: input.session?.networkValidated ?? true,
-    ...(input.statesConfirmed === false || outcome === "partial"
-      ? { publicationFresh: false }
-      : {}),
-    basesOnly: input.statesConfirmed === false || (heard !== undefined && outcome === "partial"),
-    restated,
-    durationMs: input.durationMs,
-    attemptId: input.poll.id,
-    ...(input.skipped ? { skipped: input.skipped } : {}),
-    ...(input.unlicensedSources ? { unlicensedSources: input.unlicensedSources } : {}),
-    ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-    ...(heard ? { heard } : {}),
-    ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
-    ...(warning ? { error: warning } : {}),
-    publication: counts,
-  });
+  return upsertSourceStatus(
+    tx,
+    src.id,
+    {
+      freshnessWindowSec: src.freshnessWindowSec,
+      outcome,
+      attemptAt: input.poll.at,
+      networkValidated: input.session?.networkValidated ?? true,
+      durationMs: input.durationMs,
+      ...(input.skipped ? { skipped: input.skipped } : {}),
+      ...(input.unlicensedSources ? { unlicensedSources: input.unlicensedSources } : {}),
+      ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
+      heard,
+      ...(warning ? { error: warning } : {}),
+      publication: { ...counts, wrote },
+    },
+    input.poll.permit.schedule,
+  );
 }
 
 /** Situation ids still published upstream that this poll could not place. */
@@ -644,36 +643,21 @@ export async function publishSituations(
     }
     // Every message of it came, whatever its reader withholds for what one says.
     const wholeWindow = !!window && !!bulletin && !input.warning && !session?.partial;
-    const heard = heardWith(input, acceptsReadings(input, summary));
-    const terminal = await upsertSourceStatus(tx, src.id, {
-      // A window can confirm every retained situation without proving national absence.
-      // A narrower answer must never renew records it did not cover.
-      confirmedWindow:
-        wholeWindow &&
-        bulletin.withheld === 0 &&
-        liveRow?.covered === true &&
-        input.statesConfirmed !== false &&
-        !input.incompleteAcquisition,
-      restated: { records: true },
-      freshnessWindowSec: src.freshnessWindowSec,
-      outcome,
-      attemptAt: input.poll.at,
-      networkValidated: session?.networkValidated ?? true,
-      durationMs: input.durationMs,
-      attemptId: input.poll.id,
-      ...(input.skipped ? { skipped: input.skipped } : {}),
-      ...(input.unlicensedSources ? { unlicensedSources: input.unlicensedSources } : {}),
-      ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-      ...(heard ? { heard } : {}),
-      ...(input.poll.renewal ? { renewal: input.poll.renewal } : {}),
-      ...(bulletin
-        ? {
-            error: `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}`,
-          }
-        : {}),
-      ...(session?.partial ? { error: session.partial } : {}),
-      ...(input.warning ? { error: input.warning } : {}),
-      publication: {
+    const all = heardWith(input, summary);
+    // A window can confirm every retained situation without proving national absence.
+    // A narrower answer must never renew records it did not cover.
+    const covers =
+      wholeWindow &&
+      bulletin.withheld === 0 &&
+      liveRow?.covered === true &&
+      all.states === "heard" &&
+      !input.incompleteAcquisition;
+    const heard = outcome !== "partial" || covers ? all : answeredOnly(all);
+    const terminal = await recordPublication(
+      tx,
+      src,
+      input,
+      {
         activeEvents: live,
         rowCount: live,
         inserted: counts.created + counts.restored,
@@ -681,12 +665,19 @@ export async function publishSituations(
         deleted: counts.withdrawn,
         rejected: input.rejected + refusedIn(summary),
       },
-    });
+      outcome,
+      ["records"],
+      heard,
+      input.warning ||
+        session?.partial ||
+        (bulletin &&
+          `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}`),
+    );
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
     const taken = takenOf("situation", situations, summary);
-    await closePublication(tx, input, terminal, summary, taken, wholeWindow);
+    await closePublication(tx, input, terminal, summary, heard, taken, wholeWindow);
     return { summary, outcome, heard };
   }) as Promise<Omit<Published, "counts">>;
 }
@@ -828,7 +819,7 @@ export async function publishFlows(
     const s = summary.counts.situation;
     const liveFeatures = live?.features ?? 0;
     const liveSituations = live?.situations ?? 0;
-    const counts: PublicationCounts = {
+    const counts: Counts = {
       activeEvents: liveSituations,
       rowCount: liveFeatures + liveSituations,
       inserted: f.created + f.restored + s.created + s.restored,
@@ -836,21 +827,20 @@ export async function publishFlows(
       deleted: f.withdrawn + s.withdrawn,
       rejected: input.rejected + refusedIn(summary),
     };
-    const outcome = publicationOutcome(input, summary);
-    const restated = { records: true };
-    const heard = heardWith(input, outcome !== "partial");
+    const heard = heardWith(input, summary);
+    const outcome = publicationOutcome(heard);
     const terminal = await recordPublication(
       tx,
       src,
       input,
       counts,
       outcome,
-      restated,
+      ["records"],
       heard,
       input.warning,
     );
     const taken = takenOf("observation", output.observations, summary);
-    await closePublication(tx, input, terminal, summary, taken);
+    await closePublication(tx, input, terminal, summary, heard, taken);
     return { summary, counts, outcome, heard };
   });
   return withCache(cache, published);
@@ -1048,7 +1038,7 @@ export async function publishFeatures(
     const live = liveRow?.live ?? 0;
     const f = summary.counts.feature;
     const o = summary.counts.offer;
-    const counts: PublicationCounts = {
+    const counts: Counts = {
       activeEvents: live,
       rowCount: live,
       inserted: f.created + f.restored + o.created + o.restored,
@@ -1056,24 +1046,25 @@ export async function publishFeatures(
       deleted: f.withdrawn + o.withdrawn,
       rejected: input.rejected + refusedIn(summary),
     };
-    const listed = output.features.length + (output.unlicensed?.sites.length ?? 0);
-    const outcome = publicationOutcome(input, summary, listed === 0);
     // The sites stand all the same, and confirm no state or price beside them.
     const states =
       input.changesCovered === undefined
         ? refusedWhole(takenOf("observation", output.observations, summary), summary)
         : undefined;
     const prices = refusedWhole(takenOf("offer", output.offers, summary), summary);
-    const said: PublicationInput = { ...input, ...(states ? { statesConfirmed: false } : {}) };
-    const all = heardWith(said, outcome !== "partial");
-    const heard = prices && all ? { ...all, parts: { ...all.parts, offers: {} } } : all;
+    const heard = heardWith(input, summary, [
+      ...(states ? (["readings"] as const) : []),
+      ...(prices ? (["offers"] as const) : []),
+    ]);
+    const listed = output.features.length + (output.unlicensed?.sites.length ?? 0);
+    const outcome = publicationOutcome(heard, listed === 0);
     const terminal = await recordPublication(
       tx,
       src,
-      said,
+      input,
       counts,
       outcome,
-      { records: true, offers: kept === undefined },
+      kept === undefined ? ["offers", "records"] : ["records"],
       heard,
       conflicts.length > 0 ? describeConflicts(conflicts) : (input.warning ?? states ?? prices),
     );
@@ -1083,7 +1074,7 @@ export async function publishFeatures(
         WHERE source = ${src.id}`;
     }
     const taken = takenOf("feature", output.features, summary);
-    await closePublication(tx, said, terminal, summary, taken);
+    await closePublication(tx, input, terminal, summary, heard, taken);
     return { summary, counts, outcome, heard };
   });
   return withCache(cache, published);
@@ -1141,7 +1132,7 @@ export async function publishReadings(
       SELECT count(*)::int AS live FROM conditions.feature
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
     const live = liveRow?.live ?? 0;
-    const counts: PublicationCounts = {
+    const counts: Counts = {
       activeEvents: live,
       rowCount: live,
       inserted: 0,
@@ -1149,20 +1140,20 @@ export async function publishReadings(
       deleted: 0,
       rejected: input.rejected + refusedIn(summary),
     };
-    const outcome = publicationOutcome(input, summary);
-    const heard = heardWith(input, outcome !== "partial");
+    const heard = heardWith(input, summary);
+    const outcome = publicationOutcome(heard);
     const terminal = await recordPublication(
       tx,
       src,
       input,
       counts,
       outcome,
-      {},
+      [],
       heard,
       input.warning,
     );
     const taken = takenOf("observation", input.observations, summary);
-    await closePublication(tx, input, terminal, summary, taken);
+    await closePublication(tx, input, terminal, summary, heard, taken);
     return { summary, counts, outcome, heard };
   });
   return withCache(cache, published);
@@ -1188,16 +1179,6 @@ function withCache<T>(cache: LatestCacheWrite, transaction: Promise<T>): Promise
       throw err;
     },
   );
-}
-
-/** What a poll's publication reports on its source's status. */
-interface PublicationCounts {
-  activeEvents: number;
-  rowCount: number;
-  inserted: number;
-  updated: number;
-  deleted: number;
-  rejected: number;
 }
 
 /** The write context of a poll's complete snapshot. */

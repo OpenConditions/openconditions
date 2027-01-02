@@ -1,9 +1,8 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { slotOf } from "../domains.js";
-import { PARTS } from "../pipeline/part-evidence.js";
 import { requestsKnown } from "../pipeline/poll-schedule.js";
-import { endpointsOf, vouchingRoles } from "../pipeline/roles.js";
+import { endpointsOf, PARTS, vouchingRoles } from "../pipeline/roles.js";
 import {
   createRoleState,
   dataRoles,

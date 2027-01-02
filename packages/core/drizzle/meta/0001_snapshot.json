@@ -1,6 +1,6 @@
 {
-  "id": "9e6ec687-5810-42f5-865c-ed80113ffc2d",
-  "prevId": "56448e59-00ef-4a6e-9653-bd36b80fbb02",
+  "id": "34b4eaab-9a30-4ce4-b73f-8bc396007098",
+  "prevId": "c500a8e3-a061-4c43-84d8-60d98a16f493",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -10739,12 +10739,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "slowest_cadence_sec": {
-          "name": "slowest_cadence_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "freshness_window_sec": {
           "name": "freshness_window_sec",
           "type": "integer",
@@ -11088,96 +11082,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "accepted_attempt_id": {
-          "name": "accepted_attempt_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_finished_at": {
-          "name": "accepted_finished_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_readings_at": {
-          "name": "accepted_readings_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_offers_at": {
-          "name": "accepted_offers_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_records_at": {
-          "name": "accepted_records_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_readings_cadence_sec": {
-          "name": "accepted_readings_cadence_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_readings_freshness_window_sec": {
-          "name": "accepted_readings_freshness_window_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_offers_cadence_sec": {
-          "name": "accepted_offers_cadence_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_records_cadence_sec": {
-          "name": "accepted_records_cadence_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_cadence_sec": {
-          "name": "accepted_cadence_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_slowest_cadence_sec": {
-          "name": "accepted_slowest_cadence_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_freshness_window_sec": {
-          "name": "accepted_freshness_window_sec",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accepted_inputs": {
-          "name": "accepted_inputs",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "records_swept_at": {
-          "name": "records_swept_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "offers_swept_at": {
-          "name": "offers_swept_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "fresh_since": {
           "name": "fresh_since",
           "type": "timestamp with time zone",
@@ -11276,12 +11180,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "source_status_accepted_check": {
-          "name": "source_status_accepted_check",
-          "value": "num_nulls(\"conditions\".\"source_status\".\"accepted_finished_at\", \"conditions\".\"source_status\".\"accepted_cadence_sec\", \"conditions\".\"source_status\".\"accepted_slowest_cadence_sec\", \"conditions\".\"source_status\".\"accepted_freshness_window_sec\") IN (0, 4)"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "conditions.speed_coverage": {

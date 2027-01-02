@@ -6,11 +6,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { heardBy } from "../pipeline/heard.js";
+import { partCadence, partRenewal } from "../pipeline/roles.js";
 import { createRoleState, rolesDue } from "../pipeline/run-types.js";
 import { recordAttempt } from "../pipeline/source-status.js";
 import { asPoll, openAttempt, recordPoll } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
-import { sameEnds } from "./helpers/endpoint-account.js";
+import { acceptedAgo, heardOf } from "./helpers/endpoint-account.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { situationDraft } from "./helpers/situations.js";
 
@@ -75,18 +76,12 @@ async function accepted() {
 }
 /** Moves the last success into the past, as time passing does. */
 const age = async (seconds: number) => {
+  await acceptedAgo(sql, SOURCE, seconds);
   await sql`
-    UPDATE conditions.source_endpoint SET accepted_at = accepted_at - t.past,
-           readings_until = readings_until - t.past, offers_until = offers_until - t.past,
-           records_until = records_until - t.past, fresh_until = fresh_until - t.past
-      FROM (SELECT accepted_finished_at - clock_timestamp() + make_interval(secs => ${seconds}) AS past
-              FROM conditions.source_status WHERE source = ${SOURCE}) t
-     WHERE source_id = ${SOURCE}`;
-  await sql`
-  UPDATE conditions.source_status SET accepted_finished_at = clock_timestamp() - make_interval(secs => ${seconds}),
-         last_success_at = clock_timestamp() - make_interval(secs => ${seconds}),
-         last_network_success_at = clock_timestamp() - make_interval(secs => ${seconds})
-   WHERE source = ${SOURCE}`;
+    UPDATE conditions.source_status
+       SET last_success_at = clock_timestamp() - make_interval(secs => ${seconds}),
+           last_network_success_at = clock_timestamp() - make_interval(secs => ${seconds})
+     WHERE source = ${SOURCE}`;
 };
 
 /** For how long after the last success a reading of the source is current. */
@@ -192,10 +187,10 @@ describe("what a source's last accepted success promised", () => {
         attemptAt: earlier,
         outcome: "validated_unchanged",
         freshnessWindowSec: 60,
+        heard: heardOf(SOURCE),
       }),
     );
     expect(await accepted()).toEqual(whole);
-    await sameEnds(sql);
   });
 
   it("is what its attempt was admitted with, however the feed reads when it ends", async () => {
@@ -206,6 +201,7 @@ describe("what a source's last accepted success promised", () => {
         outcome: "validated_unchanged",
         attemptAt,
         freshnessWindowSec: 7200,
+        heard: heardOf(SOURCE),
       }),
     );
     expect(await accepted()).toMatchObject({ cadence: 600, fresh: 900 });
@@ -220,7 +216,6 @@ describe("what a source's last accepted success promised", () => {
       {
         outcome: "partial",
         networkValidated: true,
-        publicationFresh: false,
         freshnessWindowSec: 3600,
       },
       timing(1800, 3600),
@@ -286,7 +281,9 @@ describe("a feed of several intervals", () => {
     };
     expect(await poll(0, feed)).toEqual(["main", "status", "tariffs"]);
     const whole = await evidence(feed.id);
-    expect(whole.records.getTime() - whole.polled.getTime()).toBe(2 * from * 1000);
+    expect(whole.records.getTime() - whole.polled.getTime()).toBe(
+      2 * partRenewal(feed).records * 1000,
+    );
     expect(whole.offers).toEqual(whole.records);
     expect(await poll(10, next)).toEqual(["status"]);
     const live = await evidence(feed.id);
@@ -313,7 +310,9 @@ describe("a feed of several intervals", () => {
 
     await poll(3 * 1440, next);
     const renewed = await evidence(feed.id);
-    expect(renewed.records.getTime() - renewed.polled.getTime()).toBe(2 * to * 1000);
+    expect(renewed.records.getTime() - renewed.polled.getTime()).toBe(
+      2 * partRenewal(next).records * 1000,
+    );
     expect(renewed.offers).toEqual(renewed.records);
   });
 
@@ -353,9 +352,8 @@ describe("a feed of several intervals", () => {
 
   it("states its shortest and its slowest, and what changes them", () => {
     const feed = repoFeed("fr-irve-charging");
-    const { cadenceSec, slowestCadenceSec } = scheduleOf(feed);
-    expect(cadenceSec).toBe(feed.cadenceSec);
-    expect(slowestCadenceSec).toBe(feed.endpoints["main"]!.cadenceSec);
+    expect(scheduleOf(feed).cadenceSec).toBe(feed.cadenceSec);
+    expect(partCadence(feed).records).toBe(feed.endpoints["main"]!.cadenceSec);
     const faster = {
       ...feed,
       endpoints: { ...feed.endpoints, main: { ...feed.endpoints["main"]!, cadenceSec: 3600 } },

@@ -1,6 +1,7 @@
 import { emptyParseOutput, type SkipCounts } from "@openconditions/ingest-framework";
 import { expect, test, vi } from "vitest";
 import { slotOf } from "../domains.js";
+import { heardWhole } from "../pipeline/heard.js";
 import { PollSteps } from "../pipeline/poll-steps.js";
 import { finishPoll } from "../pipeline/run-finish.js";
 import type { PollContext } from "../pipeline/run-types.js";
@@ -12,7 +13,7 @@ const src = repoFeed("be-vlg-mow-charging");
 
 function finishEmpty(skipped: SkipCounts = {}) {
   const recordStatus = vi.fn<PollContext["recordStatus"]>(async () => {});
-  const identity = { at: AT, id: 1, permit: stubPermit(src.id) };
+  const identity = { at: AT, id: 1, permit: stubPermit(src.id), heard: () => heardWhole(src) };
   const result = finishPoll(
     {
       src,

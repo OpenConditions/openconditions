@@ -576,10 +576,7 @@ describe("features poll with a slow endpoint", () => {
       });
     await h.tick(0);
     // The database dates a poll's acceptance by its own clock; the sweeps here go by the test's.
-    const [poll] = await sql<{ id: string }[]>`
-      UPDATE conditions.source_status SET accepted_finished_at = ${at(0)}
-       WHERE source = ${h.feed.id} RETURNING accepted_attempt_id AS id`;
-    await acceptedAt(sql, h.feed.id, Number(poll!.id), at(0));
+    await acceptedAt(sql, h.feed.id, (await lastAttempt(sql, h.feed.id)).id, at(0));
     // The status endpoint fails for two hours: no poll succeeds.
     h.answer.statusFails = true;
     for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);
@@ -863,7 +860,13 @@ describe("what a poll goes on from, and what it confirms", () => {
   function publisher(name: string, over: Partial<CatalogFeed> = {}, format = DATED_FORMAT) {
     const feed = { ...sitesAndStatusFeed(name, format), ...over } as CatalogFeed;
     const roles = createRoleState();
-    const says = { version: "a", statusFails: false, price: "1.700" };
+    const says = {
+      version: "a",
+      statusFails: false,
+      price: "1.700",
+      /** The validator of its states, where it gives one. */
+      states: undefined as string | undefined,
+    };
     /** Each version of the register: the ids it lists, or something nobody can read. */
     const versions: Record<string, string[] | "broken"> = {
       a: ["one", "two"],
@@ -872,14 +875,20 @@ describe("what a poll goes on from, and what it confirms", () => {
     };
     /** The validator each request for the register named, and what it was answered. */
     const asked: [validator: string | null, status: number][] = [];
+    /** The same of each request for the states. */
+    const askedStates: (string | null)[] = [];
     const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const validator = new Headers(init?.headers).get("if-none-match");
       if (!String(url).endsWith("/sites.json")) {
         if (says.statusFails) throw new Error("connect ETIMEDOUT");
+        askedStates.push(validator);
+        if (validator !== null && validator === says.states)
+          return new Response(null, { status: 304 });
         return new Response(
           JSON.stringify({ one: says.price, two: says.price, three: says.price }),
+          { headers: says.states === undefined ? {} : { etag: says.states } },
         );
       }
-      const validator = new Headers(init?.headers).get("if-none-match");
       const etag = `"${says.version}"`;
       asked.push([validator, validator === etag ? 304 : 200]);
       if (validator === etag) return new Response(null, { status: 304 });
@@ -912,7 +921,7 @@ describe("what a poll goes on from, and what it confirms", () => {
         await sql`SELECT 1 FROM conditions.feature
                    WHERE source_id = ${feed.id} AND tombstoned_at IS NULL`
       ).length;
-    return { feed, roles, says, versions, asked, tick, status, readings, sites };
+    return { feed, roles, says, versions, asked, askedStates, tick, status, readings, sites };
   }
 
   /** What confirms the states: none of it moves while nobody heard of them. */

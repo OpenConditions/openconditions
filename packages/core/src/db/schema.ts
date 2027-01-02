@@ -56,89 +56,40 @@ export const SEGMENT_SPEED_CONFIDENCES = ["measured", "estimated"] as const;
  * a per-record freshness check would otherwise treat an unchanged-but-healthy
  * source as gone stale.
  *
- * The `accepted_*` columns are the last success as it was: which attempt won,
- * when it was committed, and the intervals and freshness window that attempt was
- * admitted with. They move together and only with a success, so neither a
- * failed attempt, another one of the same instant nor an edited schedule changes
- * how long what is stored counts as current; a source with one complete answer
- * has one row, and a partial answer renews nothing. A source is asked in parts,
- * and a poll that asked for its live states alone says nothing of its records:
- * `accepted_readings_at`, `accepted_offers_at` and `accepted_records_at` are when
- * every part that states readings, offers or anything else last answered.
- * Each keeps its original intervals. Null uses the accepted poll itself.
- * The Unix epoch with zero intervals marks a part no poll has yet confirmed.
- * A poll that heard nothing of what is current moves the other two alone, and
- * not the accepted poll. Endpoints of one part accepted at different polls are
- * kept in `accepted_inputs`, each with its own completion and timing: the part is as old
- * as the oldest of them, and its interval is the one that ends with the first
- * to end. `conditions.source_evidence` turns these into deadlines. `fresh_since`
- * marks a return after the readings' freshness window lapsed.
- *
- * `records_swept_at` and `offers_swept_at` say that the sweep ended what is stored
- * because no poll carried it any longer, which nobody has published since. An
- * unchanged answer then confirms nothing: what it speaks of has to be written again.
+ * What was accepted, and until when it stands, is kept for each of its endpoints
+ * (`conditions.source_endpoint`), and here how the last polls of the whole source went.
+ * `fresh_since` marks a return after the readings' freshness window lapsed.
  */
-export const sourceStatus = conditionsSchema.table(
-  "source_status",
-  {
-    source: text("source").primaryKey(),
-    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
-    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
-    lastNetworkSuccessAt: timestamp("last_network_success_at", { withTimezone: true }),
-    freshnessDeadline: timestamp("freshness_deadline", { withTimezone: true }),
-    sourcePublishedAt: timestamp("source_published_at", { withTimezone: true }),
-    lastPublicationAt: timestamp("last_publication_at", { withTimezone: true }),
-    publicationRevision: bigint("publication_revision", { mode: "number" }).notNull().default(0),
-    lastOutcome: text("last_outcome"),
-    /** What a poll of the outcome `held` waits for. */
-    heldReason: text("held_reason"),
-    acceptedAttemptId: bigint("accepted_attempt_id", { mode: "number" }),
-    acceptedFinishedAt: timestamp("accepted_finished_at", { withTimezone: true }),
-    acceptedReadingsAt: timestamp("accepted_readings_at", { withTimezone: true }),
-    acceptedOffersAt: timestamp("accepted_offers_at", { withTimezone: true }),
-    acceptedRecordsAt: timestamp("accepted_records_at", { withTimezone: true }),
-    acceptedReadingsCadenceSec: integer("accepted_readings_cadence_sec"),
-    acceptedReadingsFreshnessWindowSec: integer("accepted_readings_freshness_window_sec"),
-    acceptedOffersCadenceSec: integer("accepted_offers_cadence_sec"),
-    acceptedRecordsCadenceSec: integer("accepted_records_cadence_sec"),
-    acceptedCadenceSec: integer("accepted_cadence_sec"),
-    acceptedSlowestCadenceSec: integer("accepted_slowest_cadence_sec"),
-    acceptedFreshnessWindowSec: integer("accepted_freshness_window_sec"),
-    acceptedInputs:
-      jsonb("accepted_inputs").$type<
-        Record<
-          string,
-          Record<string, { at: string; intervalSec: number; windowSec?: number | undefined }>
-        >
-      >(),
-    recordsSweptAt: timestamp("records_swept_at", { withTimezone: true }),
-    offersSweptAt: timestamp("offers_swept_at", { withTimezone: true }),
-    freshSince: timestamp("fresh_since", { withTimezone: true }),
-    lastRowCount: integer("last_row_count"),
-    activeEventCount: integer("active_event_count"),
-    lastInserted: integer("last_inserted"),
-    lastUpdated: integer("last_updated"),
-    lastDeleted: integer("last_deleted"),
-    lastRejected: integer("last_rejected"),
-    lastSkipped: jsonb("last_skipped").$type<Record<string, number>>(),
-    /** An aggregator's sources left out for their licence, as the last poll that read the licences found them. */
-    unlicensedSources: jsonb("unlicensed_sources").$type<{ source: string; license?: string }[]>(),
-    lastDurationMs: integer("last_duration_ms"),
-    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
-    lastError: text("last_error"),
-    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
-    /** When the raw archive, over its cap, last evicted payloads from this source's hot window. */
-    rawHotEvictedAt: timestamp("raw_hot_evicted_at", { withTimezone: true }),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    // A success is recorded whole: all of its facts or none.
-    check(
-      "source_status_accepted_check",
-      sql`num_nulls(${t.acceptedFinishedAt}, ${t.acceptedCadenceSec}, ${t.acceptedSlowestCadenceSec}, ${t.acceptedFreshnessWindowSec}) IN (0, 4)`,
-    ),
-  ],
-);
+export const sourceStatus = conditionsSchema.table("source_status", {
+  source: text("source").primaryKey(),
+  lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+  lastNetworkSuccessAt: timestamp("last_network_success_at", { withTimezone: true }),
+  freshnessDeadline: timestamp("freshness_deadline", { withTimezone: true }),
+  sourcePublishedAt: timestamp("source_published_at", { withTimezone: true }),
+  lastPublicationAt: timestamp("last_publication_at", { withTimezone: true }),
+  publicationRevision: bigint("publication_revision", { mode: "number" }).notNull().default(0),
+  lastOutcome: text("last_outcome"),
+  /** What a poll of the outcome `held` waits for. */
+  heldReason: text("held_reason"),
+  freshSince: timestamp("fresh_since", { withTimezone: true }),
+  lastRowCount: integer("last_row_count"),
+  activeEventCount: integer("active_event_count"),
+  lastInserted: integer("last_inserted"),
+  lastUpdated: integer("last_updated"),
+  lastDeleted: integer("last_deleted"),
+  lastRejected: integer("last_rejected"),
+  lastSkipped: jsonb("last_skipped").$type<Record<string, number>>(),
+  /** An aggregator's sources left out for their licence, as the last poll that read the licences found them. */
+  unlicensedSources: jsonb("unlicensed_sources").$type<{ source: string; license?: string }[]>(),
+  lastDurationMs: integer("last_duration_ms"),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  lastError: text("last_error"),
+  lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+  /** When the raw archive, over its cap, last evicted payloads from this source's hot window. */
+  rawHotEvictedAt: timestamp("raw_hot_evicted_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * How long what is stored of a polled source stands at most: its readings, its offers and
@@ -232,9 +183,8 @@ export const sourcePollAttempt = conditionsSchema.table(
     /** Null for a job of the service's own, of no reviewed source. */
     approvalEpoch: integer("approval_epoch"),
     generation: integer("generation").notNull().default(0),
-    /** The timing it was admitted with: its shortest and longest data interval and freshness window. */
+    /** The timing it was admitted with: its feed's interval and freshness window. */
     cadenceSec: integer("cadence_sec"),
-    slowestCadenceSec: integer("slowest_cadence_sec"),
     freshnessWindowSec: integer("freshness_window_sec"),
     /** The build that did it, for diagnosis. */
     build: text("build"),

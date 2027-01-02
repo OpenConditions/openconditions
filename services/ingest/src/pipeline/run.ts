@@ -35,14 +35,13 @@ import { bodyStreamFrom } from "./body-stream.js";
 import { cachePacing } from "./cache-pacing.js";
 import { withCredentials } from "./credentialed.js";
 import { endpointUrls } from "./facts.js";
-import { heardBy, usedAnswers } from "./heard.js";
+import { answeredOnly, heardBy, usedAnswers } from "./heard.js";
 import type { HeldDocument } from "./held-document.js";
 import { fetchStreamedBody, streamFeed } from "./measured-data.js";
 import type { MessageWindow } from "./message-window.js";
 import { discardReplaced, lastRequests, scheduledRequests } from "./poll-schedule.js";
 import { PollSteps } from "./poll-steps.js";
 import { loadReference, referenceOutdated } from "./reference.js";
-import { liveRoles, partRenewal } from "./roles.js";
 import { fetchDataRoles, waitingForInput } from "./run-fetch.js";
 import { finishPoll } from "./run-finish.js";
 import { parseAndFinishRoles } from "./run-parse.js";
@@ -56,6 +55,7 @@ import {
   type PollContext,
   pollTurn,
   type RawCaptureTarget,
+  type RecordStatus,
   type RoleState,
   type RunDeps,
   type RunResult,
@@ -64,13 +64,7 @@ import {
   type StatesAsked,
 } from "./run-types.js";
 import { runSession } from "./session.js";
-import {
-  recordAttempt,
-  type SourceStatusUpdate,
-  type SweptParts,
-  sweptParts,
-  upsertSourceStatus,
-} from "./source-status.js";
+import { recordAttempt, type SweptParts, sweptParts, upsertSourceStatus } from "./source-status.js";
 import { TRUSTED_CHECKS } from "./trusted-checks.js";
 
 export type { RoleState, RunDeps, RunResult } from "./run-types.js";
@@ -260,7 +254,6 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           freshnessWindowSec: src.freshnessWindowSec,
           outcome: "error",
           attemptAt,
-          attemptId: admission.permit.attemptId,
           error: feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
         }),
     });
@@ -340,7 +333,14 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   };
 }
 
-/** Whether what a poll fetched stands for the next one, by how it ended; undefined: it threw. */
+/**
+ * Whether what a poll fetched stands for the next one, by how it ended; undefined: it threw.
+ *
+ * This decides beside `heardBy`, for it asks something else: not what was accepted, but
+ * whether answers nobody accepted may wait in memory to be read once more without asking.
+ * That hangs on the format. Answers that make sense only together may not wait for others,
+ * and behind a page or a list of changes that nobody stored the next poll would miss some.
+ */
 function takesOver(slot: SlotDescriptor, result: RunResult | undefined, paged: boolean): boolean {
   // Nothing of it was read: it is due again soon (`nextRequests`), or a daily feed would lose its day.
   if (result?.held !== undefined) return false;
@@ -428,32 +428,22 @@ async function runAttempt(
   const { answered } = spentBy(attempt.permit);
   const slot = slotOf(src);
   const importers = deps.importers ?? sharedImporters();
-  const recordStatus = async (known: SourceStatusUpdate) => {
+  const recordStatus: RecordStatus = async (known, states) => {
     // What a poll came to because this process cut it short says nothing of its publisher.
     deps.egress?.signal.throwIfAborted();
-    const clock = {
-      attemptAt,
-      publicationFresh: false,
-      networkValidated: statusState.sourceClockNetworkValidated,
-    };
-    const update = { ...known, ...(slot.sourceClock ? clock : {}) };
+    const update = slot.sourceClock
+      ? { ...known, attemptAt, networkValidated: statusState.sourceClockNetworkValidated }
+      : known;
+    // A publisher whose own clock stood still says nothing of now, and nothing of it is renewed.
+    const said = slot.sourceClock ? undefined : states;
+    const heard = heardBy(src, deps.roles, answered, {
+      reads: update.outcome === "complete_empty",
+      states: said ?? "missing",
+    });
     await recordAttempt(attempt, {
       ...update,
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
-      ...(usedAnswers(update)
-        ? {
-            heard: heardBy(src, deps.roles, answered, {
-              reads: update.outcome === "complete_empty",
-              // Where nothing gives live states apart, each endpoint confirms its own word.
-              states:
-                update.basesOnly === true &&
-                (update.outcome === "complete_empty" || liveRoles(src).length > 0)
-                  ? "missing"
-                  : "heard",
-            }),
-          }
-        : {}),
-      renewal: partRenewal(src),
+      ...(usedAnswers(update) ? { heard: said ? heard : answeredOnly(heard) } : {}),
     });
   };
   const capture = (tier: RawTier | undefined): RawCaptureTarget | undefined =>
@@ -554,8 +544,12 @@ async function runAttempt(
       id: attemptId,
       permit: attempt.permit,
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
-      heard: (states) => heardBy(src, deps.roles, answered, { reads: true, states }),
-      renewal: partRenewal(src),
+      heard: (believed, refused = []) =>
+        heardBy(src, deps.roles, answered, {
+          reads: true,
+          states: !believed ? "withheld" : opts.states.confirmed ? "heard" : "missing",
+          refused,
+        }),
     },
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),
@@ -678,8 +672,8 @@ async function runAttempt(
     buildPollContext: (decodedBy, window) =>
       buildPollContext({
         acceptFetch: (heard) => {
-          fetched.acceptFetch(readerOf(src, decodedBy), heard?.answered);
-          for (const role of heard?.bodies ?? [])
+          fetched.acceptFetch(readerOf(src, decodedBy), heard.answered);
+          for (const role of heard.bodies)
             if (fetched.keptRoles) fetched.keptRoles.acceptedRevision[role] = attemptId;
         },
         ...(fetched.warning ? { warning: fetched.warning } : {}),

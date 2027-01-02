@@ -120,12 +120,10 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
     // really won acceptance. The reader and the writer own all record times.
     elapsed = completion(i);
     const accepted = await a.sql`
-      UPDATE conditions.source_status s SET accepted_finished_at = ${clock.now()}
-        FROM conditions.source_poll_attempt p
-       WHERE s.source = ${SOURCE} AND s.accepted_finished_at IS NOT NULL
-         AND p.id = s.accepted_attempt_id AND p.source = s.source AND p.attempted_at = ${attempt}
-      RETURNING s.accepted_cadence_sec, p.id`;
-    expect(accepted).toMatchObject([{ accepted_cadence_sec: 120 }]);
+      SELECT DISTINCT e.cadence_sec, p.id FROM conditions.source_endpoint e
+        JOIN conditions.source_poll_attempt p ON p.id = e.accepted_attempt AND p.source = e.source_id
+       WHERE e.source_id = ${SOURCE} AND e.confirms AND p.attempted_at = ${attempt}`;
+    expect(accepted).toMatchObject([{ cadence_sec: 120 }]);
     await acceptedAt(a.sql, SOURCE, Number(accepted[0]!["id"]), clock.now());
   };
 

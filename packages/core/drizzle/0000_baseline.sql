@@ -1435,7 +1435,6 @@ CREATE TABLE "conditions"."source_poll_attempt" (
 	"approval_epoch" integer,
 	"generation" integer DEFAULT 0 NOT NULL,
 	"cadence_sec" integer,
-	"slowest_cadence_sec" integer,
 	"freshness_window_sec" integer,
 	"build" text,
 	"outcome" text NOT NULL,
@@ -1484,21 +1483,6 @@ CREATE TABLE "conditions"."source_status" (
 	"publication_revision" bigint DEFAULT 0 NOT NULL,
 	"last_outcome" text,
 	"held_reason" text,
-	"accepted_attempt_id" bigint,
-	"accepted_finished_at" timestamp with time zone,
-	"accepted_readings_at" timestamp with time zone,
-	"accepted_offers_at" timestamp with time zone,
-	"accepted_records_at" timestamp with time zone,
-	"accepted_readings_cadence_sec" integer,
-	"accepted_readings_freshness_window_sec" integer,
-	"accepted_offers_cadence_sec" integer,
-	"accepted_records_cadence_sec" integer,
-	"accepted_cadence_sec" integer,
-	"accepted_slowest_cadence_sec" integer,
-	"accepted_freshness_window_sec" integer,
-	"accepted_inputs" jsonb,
-	"records_swept_at" timestamp with time zone,
-	"offers_swept_at" timestamp with time zone,
 	"fresh_since" timestamp with time zone,
 	"last_row_count" integer,
 	"active_event_count" integer,
@@ -1513,8 +1497,7 @@ CREATE TABLE "conditions"."source_status" (
 	"last_error" text,
 	"last_error_at" timestamp with time zone,
 	"raw_hot_evicted_at" timestamp with time zone,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "source_status_accepted_check" CHECK (num_nulls("conditions"."source_status"."accepted_finished_at", "conditions"."source_status"."accepted_cadence_sec", "conditions"."source_status"."accepted_slowest_cadence_sec", "conditions"."source_status"."accepted_freshness_window_sec") IN (0, 4))
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."speed_coverage" (

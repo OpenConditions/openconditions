@@ -24,20 +24,20 @@ import {
   wrongSlot,
 } from "./checkpoint.js";
 import { endpointUrls } from "./facts.js";
-import { heardWhole, usedAnswers } from "./heard.js";
+import { answeredOnly, heardWhole, usedAnswers } from "./heard.js";
 import { PollSteps } from "./poll-steps.js";
-import { partRenewal } from "./roles.js";
 import { finishPoll } from "./run-finish.js";
 import {
   failAttemptStage,
   feedFetch,
   type PollAttempt,
   pollTurn,
+  type RecordStatus,
   type RunDeps,
   type RunResult,
   type Sql,
 } from "./run-types.js";
-import { recordAttempt, type SourceStatusUpdate } from "./source-status.js";
+import { recordAttempt } from "./source-status.js";
 
 /** What a poll's publication commits besides its records, in their transaction. */
 export interface SessionPublication {
@@ -120,11 +120,11 @@ export async function runSession(
     AbortSignal.timeout(acquisition.timeoutSec * 1000),
     ...(deps.egress ? [deps.egress.signal] : []),
   ]);
-  const renewal = partRenewal(src);
-  const recordStatus = async (update: SourceStatusUpdate) => {
+  const recordStatus: RecordStatus = async (update, states) => {
     deps.egress?.signal.throwIfAborted();
-    const heard = usedAnswers(update) ? { heard: heardWhole(src) } : {};
-    await recordAttempt(attempt, { attemptAt: attempt.at, renewal, ...heard, ...update });
+    const all = heardWhole(src, states ?? "missing");
+    const heard = usedAnswers(update) ? { heard: states ? all : answeredOnly(all) } : {};
+    await recordAttempt(attempt, { attemptAt: attempt.at, ...update, ...heard });
   };
   const failed = (stage: "fetch" | "parse", err: unknown) => {
     if (err instanceof WorkSuperseded || deps.egress?.signal.aborted) throw err;
@@ -231,8 +231,10 @@ export async function runSession(
           id: attempt.id,
           permit: attempt.permit,
           payloadHashes: evidence.payloadHashes,
-          heard: () => heardWhole(src),
-          renewal,
+          heard: (believed, refused) => {
+            const all = heardWhole(src, believed ? "heard" : "withheld", refused);
+            return evidence.networkValidated ? all : answeredOnly(all);
+          },
         },
         statesComplete: true,
         states: { confirmed: evidence.networkValidated, standIn: false },

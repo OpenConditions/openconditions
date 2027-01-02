@@ -91,12 +91,12 @@ const orphaned = (
      WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;
 
 /**
- * Holds the account of a source's endpoints while its records are judged. A poll renews
- * them there, without the source's lock where its answer was unchanged: it is either seen
- * here, or finds them swept.
+ * Takes the account of a source's endpoints, in the one order everybody does, until the
+ * transaction ends. A poll renews what stands there, without the source's lock where its
+ * answer was unchanged: the sweep that judges it under this either sees the poll, or the
+ * poll finds it ended.
  */
-const holdEndpoints = async (tx: postgres.TransactionSql, sourceId: string) => {
-  await tx`SELECT 1 FROM conditions.source_status WHERE source = ${sourceId} FOR NO KEY UPDATE`;
+export const holdEndpoints = async (tx: postgres.TransactionSql, sourceId: string) => {
   await tx`
     SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${sourceId}
      ORDER BY role FOR NO KEY UPDATE`;
@@ -166,9 +166,6 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
       await tombstone(cls)(publication, ids, sourceId);
       const { tx } = publication;
       const part = cls === "offer" ? "offers" : "records";
-      await tx`
-        UPDATE conditions.source_status SET ${tx(`${part}_swept_at`)} = ${opts.now}
-         WHERE source = ${sourceId}`;
       await tx`
         UPDATE conditions.source_endpoint SET ended = ended || ${part}::text
          WHERE source_id = ${sourceId} AND ${tx(`${part}_until`)} IS NOT NULL

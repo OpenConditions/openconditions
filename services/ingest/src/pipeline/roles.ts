@@ -1,7 +1,17 @@
 import { sessionOf } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { slotOf } from "../domains.js";
-import { PARTS, type Part } from "./part-evidence.js";
+
+/** What a source states, each part with an end of its own (`conditions.source_evidence`). */
+export const PARTS = ["readings", "offers", "records"] as const;
+export type Part = (typeof PARTS)[number];
+
+/** The shortest time each part stands after it was accepted. */
+const LEAST_SEC: Record<Part, number> = { readings: 1800, offers: 3600, records: 3600 };
+
+/** For how long a part stands that is renewed in this interval (`partRenewal`). */
+export const standsSec = (part: Part, intervalSec: number): number =>
+  Math.max(LEAST_SEC[part], 2 * intervalSec);
 
 /** The data endpoints of a feed: those its format parses itself, not reference data. */
 export function dataRoles(src: CatalogFeed): string[] {

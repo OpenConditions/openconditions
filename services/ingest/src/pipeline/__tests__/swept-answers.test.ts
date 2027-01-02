@@ -5,7 +5,7 @@ import { stubAuthority } from "../../__tests__/helpers/stub-authority.js";
 import { slotOf } from "../../domains.js";
 import { fetchDataRoles } from "../run-fetch.js";
 import { createRoleState } from "../run-types.js";
-import type { SourceStatusUpdate, SweptParts } from "../source-status.js";
+import type { SweptParts } from "../source-status.js";
 
 const irve = repoFeed("fr-irve-charging");
 const reader = "a".repeat(64);
@@ -19,7 +19,7 @@ function worker(src: CatalogFeed) {
   let version = 1;
   const poll = async (minute: number, due: string[], swept: SweptParts = {}) => {
     asked.length = 0;
-    const statuses: SourceStatusUpdate[] = [];
+    const statuses: { outcome: string; states: string | undefined }[] = [];
     const attemptAt = new Date(START + minute * 60_000).toISOString();
     const result = await fetchDataRoles({
       src,
@@ -51,8 +51,8 @@ function worker(src: CatalogFeed) {
       facts: { fetchedAt: attemptAt },
       statusState: { sourceClockNetworkValidated: false },
       swept,
-      recordStatus: async (update) => {
-        statuses.push(update);
+      recordStatus: async ({ outcome }, states) => {
+        statuses.push({ outcome, states });
       },
       failFetch: async (error) => {
         throw error;
@@ -82,7 +82,7 @@ it("reads what it holds again once the publisher confirms what the sweep ended",
   // Nothing was ended: the confirmation is all there is to record.
   const unchanged = await w.poll(1440, everything);
   expect(unchanged.result).toMatchObject({ result: { outcome: "validated_unchanged" } });
-  expect(unchanged.statuses).toMatchObject([{ publicationFresh: true, basesOnly: false }]);
+  expect(unchanged.statuses).toEqual([{ outcome: "validated_unchanged", states: "heard" }]);
 
   const swept = { records: true, offers: true };
   const again = await w.poll(2880, everything, swept);
@@ -132,7 +132,5 @@ it("says that a register answered alone, and heard nothing of the states", async
   const first = await w.poll(0, everything);
   if (first.result.status === "fetched") first.result.acceptFetch(reader);
   const daily = await w.poll(1440, ["main", "tariffs"]);
-  expect(daily.statuses).toMatchObject([
-    { outcome: "validated_unchanged", publicationFresh: false, basesOnly: true },
-  ]);
+  expect(daily.statuses).toEqual([{ outcome: "validated_unchanged", states: "missing" }]);
 });

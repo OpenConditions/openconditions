@@ -12,7 +12,6 @@ import { registerApiRoutes } from "../api/routes.js";
 import { readRoleView } from "../instance/view.js";
 import { approveFeed, withdrawAtWrite } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
-import { sameEnds } from "./helpers/endpoint-account.js";
 import { type TestInstance, testInstance } from "./helpers/instance.js";
 import { age, exported, scheduledWorker, standing, sweepNow } from "./helpers/scheduled-worker.js";
 import { testStorage } from "./helpers/storage.js";
@@ -300,5 +299,4 @@ it("publishes, sweeps and hears nothing new while the instance is changed, and n
     await Promise.all(others);
   }
   for (const [what, times] of Object.entries(ran)) expect(times, what).toBeGreaterThan(5);
-  await sameEnds(db.sql);
 }, 120_000);

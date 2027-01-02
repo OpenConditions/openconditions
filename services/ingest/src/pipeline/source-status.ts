@@ -2,7 +2,7 @@ import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink } from "@openconditions/storage";
 import type postgres from "postgres";
-import { NOTHING_SETTLED } from "../authority/endpoint-account.js";
+import type { FeedSchedule } from "../acquisition/execution.js";
 import type { RoleOwner } from "../authority/lease.js";
 import { type AttemptTerminal, guardRole } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
@@ -10,16 +10,7 @@ import type { Work } from "../authority/work.js";
 import type { HoldReason } from "../capacity/reservations.js";
 import { scrubFeedMessage } from "../feed-error.js";
 import type { Heard } from "./heard.js";
-import {
-  type Acceptance,
-  type AcceptedInputs,
-  joinPart,
-  PARTS,
-  type Part,
-  type PartChange,
-  type PartsAnswered,
-  standsSec,
-} from "./part-evidence.js";
+import { type Part, standsSec } from "./roles.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -36,7 +27,9 @@ export const POLL_OUTCOMES = [
 ] as const;
 export type SourcePollOutcome = (typeof POLL_OUTCOMES)[number];
 
-interface PublicationFacts {
+export interface PublicationFacts {
+  /** The parts it wrote whole: what the sweep ended of them is back. */
+  wrote: readonly Part[];
   activeEvents: number;
   /** Every record the source publishes now, its sites as well as its events. */
   rowCount: number;
@@ -56,10 +49,6 @@ export interface SourceStatusUpdate {
   /** What a poll of the outcome `held` waits for. */
   held?: HoldReason;
   networkValidated?: boolean;
-  /** False when the transport answered but the publisher's own clock did not move on; default true. */
-  publicationFresh?: boolean;
-  /** A validated rolling bulletin restated every live record, still with partial scope. */
-  confirmedWindow?: boolean;
   publication?: PublicationFacts;
   skipped?: SkipCounts;
   /** The sources left out for their licence; absent from a poll that read no licences, which leaves the last ones standing. */
@@ -69,19 +58,8 @@ export interface SourceStatusUpdate {
   partitions?: { succeeded: number; failed: number; total: number };
   /** sha256 of each decoded response the attempt received; absent when nothing was downloaded. */
   payloadHashes?: readonly string[];
-  /** The attempt that came to this: the one a success is accepted from. */
-  attemptId?: number;
-  /** What the poll accepted of its endpoints; absent, a success speaks for all there is of the source. */
-  heard?: { parts: PartsAnswered } & Partial<Pick<Heard, "answered" | "bodies">>;
-  /** The interval each part's deadline is counted by (`partRenewal`); absent, the attempt's own. */
-  renewal?: Readonly<Record<Part, number>>;
-  /**
-   * The poll heard nothing of what is current: whatever else it accepted renews its
-   * own parts, and neither the readings nor the source's freshness.
-   */
-  basesOnly?: boolean;
-  /** The parts this publication wrote from the source's own answers: the sweep's mark on them goes. */
-  restated?: SweptParts;
+  /** What the poll accepted of its endpoints; absent, nothing: it failed, was refused or left out. */
+  heard?: Heard;
 }
 
 export interface SourceOperationalStatus {
@@ -116,96 +94,40 @@ const iso = (value: Date | string | null): string | undefined =>
 /**
  * Updates the source's durable current state with what one attempt came to, and
  * returns how that attempt closes: the caller's transaction ends with it
- * (`guardEffects`). Network
+ * (`guardEffects`), and the account of its endpoints with that. Network
  * validation and publication advance independently; a local skip renews neither.
- * A success is accepted with the timing its attempt was admitted under, or with
- * none of its facts where no attempt backs it. It carries only what the parts
- * that answered state (`answered`): a poll of the live states alone says
- * nothing of the catalogue beside them, nor one of the catalogue of the live
- * states (`basesOnly`). A part read from several endpoints stands by all of
- * their last acceptances, and one the sweep ended only once it was `restated`.
  *
- * The outcome decides, never a count: a record that was skipped or rejected
+ * What the poll heard decides, never a count: a record that was skipped or rejected
  * says nothing of the others, and the one it was to replace lapses by itself
- * (`carriedUntil`). The source is fresh by the same acceptance, or by its last
- * success while no poll of it was ever accepted.
+ * (`carriedUntil`). The source is fresh by the last poll that heard how things stand, or,
+ * while no such poll of it was ever accepted, by the last success. That is for no longer
+ * than its records are served.
  */
 export async function upsertSourceStatus(
   sql: Sql,
   sourceId: string,
   update: SourceStatusUpdate,
+  schedule?: FeedSchedule,
 ): Promise<AttemptTerminal> {
   const attemptedAt = update.attemptAt ?? new Date().toISOString();
   const outcome = update.outcome === "error" ? "failed" : update.outcome;
   const networkValidated = update.networkValidated ?? outcome === "validated_unchanged";
-  const fresh = networkValidated && update.publicationFresh !== false;
-  // A partial answer proves only the individual updates it actually published.
-  const complete =
-    fresh &&
-    (["changed", "validated_unchanged", "complete_empty"].includes(outcome) ||
-      (outcome === "partial" && update.confirmedWindow === true && update.publication != null));
-  const { publication } = update;
+  const { publication, heard } = update;
+  const fresh = networkValidated && heard?.states === "heard";
+  const confirmed = fresh && heard.parts.readings.length > 0;
   const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
   const skipped =
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
-
-  const basesOnly = !complete && update.basesOnly === true && networkValidated;
-  const before = complete || basesOnly ? await heldParts(sql, sourceId) : undefined;
-  const timing = complete || basesOnly ? await acceptedTiming(sql, update) : undefined;
-  const accepted = complete ? timing : undefined;
-  const intervals = timing && {
-    readings: timing.cadenceSec,
-    offers: timing.slowestCadenceSec,
-    records: timing.slowestCadenceSec,
-    ...update.renewal,
-  };
-  // Nothing is fresh for longer than what this poll leaves stored is served.
   const freshSec = Math.min(
     update.freshnessWindowSec,
-    intervals ? standsSec("records", { intervalSec: intervals.records }) : Infinity,
+    schedule ? standsSec("records", schedule.renewal.records) : Infinity,
   );
-  const parts =
-    timing && intervals && partChanges(before, update, { timing, intervals, basesOnly });
-  const { restated = {} } = update;
-  const ordered = sql`(conditions.source_status.last_network_success_at IS NULL
-    OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)`;
-  // A part nothing renewed keeps the completion and the intervals of the poll that
-  // did, even if volatile role clocks were lost. One never confirmed has already lapsed.
-  const never: Acceptance = { at: new Date(0).toISOString(), intervalSec: 0, windowSec: 0 };
-  const stated = (part: Part): Acceptance | undefined => {
-    const change = parts?.changes[part];
-    if (change === undefined || change.kind === "shared") return undefined;
-    if (change.kind === "joined") return change.evidence;
-    return accepted && never;
-  };
-  const [readings, offers, records] = [stated("readings"), stated("offers"), stated("records")];
-  /** A part that came with the accepted poll shares its time, and is counted by its own interval. */
-  const intervalOf = (part: Part) =>
-    parts?.changes[part].kind === "shared" ? intervals?.[part] : stated(part)?.intervalSec;
-  const column = (name: string, part: Part, common: string) => {
-    const held = sql`conditions.source_status.${sql(name)}`;
-    const change = parts?.changes[part];
-    if (change === undefined) return sql`${sql(name)} = ${held}`;
-    const next =
-      change.kind !== "held"
-        ? sql`excluded.${sql(name)}`
-        : accepted
-          ? sql`COALESCE(${held}, conditions.source_status.${sql(common)}, excluded.${sql(name)})`
-          : held;
-    return sql`${sql(name)} = CASE WHEN ${ordered} THEN ${next} ELSE ${held} END`;
-  };
-  const sweptAt = (name: "records_swept_at" | "offers_swept_at", part: keyof SweptParts) =>
-    sql`${sql(name)} = ${restated[part] ? sql`NULL` : sql`conditions.source_status.${sql(name)}`}`;
   await sql`
     INSERT INTO conditions.source_status (
       source, last_attempt_at, last_success_at, last_network_success_at,
       freshness_deadline, last_publication_at, publication_revision, last_outcome, held_reason,
-      accepted_attempt_id, accepted_finished_at, accepted_readings_at, accepted_offers_at,
-      accepted_records_at, accepted_readings_cadence_sec, accepted_readings_freshness_window_sec,
-      accepted_offers_cadence_sec, accepted_records_cadence_sec, accepted_cadence_sec,
-      accepted_slowest_cadence_sec, accepted_freshness_window_sec, accepted_inputs, last_row_count,
-      active_event_count,
+      last_row_count, active_event_count,
       last_inserted, last_updated, last_deleted, last_rejected, last_skipped, unlicensed_sources,
       last_duration_ms, consecutive_failures, last_error, last_error_at, updated_at
     ) VALUES (
@@ -213,14 +135,7 @@ export async function upsertSourceStatus(
       ${networkValidated ? attemptedAt : null},
       ${fresh ? attemptedAt : null}::timestamptz + (${freshSec} * interval '1 second'),
       ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome}, ${update.held ?? null},
-      ${accepted?.attemptId ?? null},
-      CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
-      ${readings?.at ?? null}, ${offers?.at ?? null}, ${records?.at ?? null},
-      ${intervalOf("readings") ?? null}, ${readings?.windowSec ?? null},
-      ${intervalOf("offers") ?? null}, ${intervalOf("records") ?? null},
-      ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
-      ${accepted?.freshnessWindowSec ?? null},
-      ${parts?.inputs ? sql.json(parts.inputs as never) : null}, ${publication?.rowCount ?? null},
+      ${publication?.rowCount ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
       ${publication?.rejected ?? null}, ${skipped},
@@ -244,46 +159,12 @@ export async function upsertSourceStatus(
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.last_success_at ELSE conditions.source_status.last_success_at END,
       freshness_deadline = CASE WHEN excluded.last_success_at IS NOT NULL
-        AND (excluded.accepted_finished_at IS NOT NULL
-          OR conditions.source_status.accepted_finished_at IS NULL)
-        AND ${ordered}
+        AND (${confirmed} OR NOT EXISTS (
+          SELECT 1 FROM conditions.source_endpoint
+           WHERE source_id = excluded.source AND fresh_until > 'epoch'))
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.freshness_deadline ELSE conditions.source_status.freshness_deadline END,
-      accepted_attempt_id = CASE WHEN excluded.accepted_finished_at IS NOT NULL
-        AND (conditions.source_status.last_network_success_at IS NULL
-          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
-        THEN excluded.accepted_attempt_id
-        ELSE conditions.source_status.accepted_attempt_id END,
-      accepted_finished_at = CASE WHEN excluded.accepted_finished_at IS NOT NULL
-        AND (conditions.source_status.last_network_success_at IS NULL
-          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
-        THEN excluded.accepted_finished_at
-        ELSE conditions.source_status.accepted_finished_at END,
-      ${column("accepted_readings_at", "readings", "accepted_finished_at")},
-      ${column("accepted_readings_cadence_sec", "readings", "accepted_cadence_sec")},
-      ${column("accepted_readings_freshness_window_sec", "readings", "accepted_freshness_window_sec")},
-      ${column("accepted_offers_at", "offers", "accepted_finished_at")},
-      ${column("accepted_offers_cadence_sec", "offers", "accepted_slowest_cadence_sec")},
-      ${column("accepted_records_at", "records", "accepted_finished_at")},
-      ${column("accepted_records_cadence_sec", "records", "accepted_slowest_cadence_sec")},
-      accepted_inputs = CASE WHEN ${parts !== undefined} AND ${ordered}
-        THEN excluded.accepted_inputs ELSE conditions.source_status.accepted_inputs END,
-      ${sweptAt("records_swept_at", "records")},
-      ${sweptAt("offers_swept_at", "offers")},
-      accepted_cadence_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
-        AND (conditions.source_status.last_network_success_at IS NULL
-          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
-        THEN excluded.accepted_cadence_sec
-        ELSE conditions.source_status.accepted_cadence_sec END,
-      accepted_slowest_cadence_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
-        AND (conditions.source_status.last_network_success_at IS NULL
-          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
-        THEN excluded.accepted_slowest_cadence_sec
-        ELSE conditions.source_status.accepted_slowest_cadence_sec END,
-      accepted_freshness_window_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
-        AND (conditions.source_status.last_network_success_at IS NULL
-          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
-        THEN excluded.accepted_freshness_window_sec
-        ELSE conditions.source_status.accepted_freshness_window_sec END,
       last_publication_at = CASE WHEN excluded.last_publication_at IS NOT NULL
         AND (conditions.source_status.last_publication_at IS NULL
           OR excluded.last_publication_at >= conditions.source_status.last_publication_at)
@@ -348,33 +229,11 @@ export async function upsertSourceStatus(
   if (outcome === "validated_unchanged") {
     await clearShrink(sql, sourceId, "series");
   }
-  const { answered = [], bodies = [], parts: said = {} } = update.heard ?? {};
-  const renewed = (part: Part): readonly string[] | "all" => {
-    const roles = said[part];
-    if (!timing || roles === null || (basesOnly && !roles)) return [];
-    return roles ? Object.keys(roles).filter((role) => roles[role]) : "all";
-  };
   return {
     outcome,
-    ...(networkValidated || answered.length > 0
-      ? {
-          endpoints: {
-            ...NOTHING_SETTLED,
-            answered,
-            bodies,
-            ...(intervals ? { renewal: intervals } : {}),
-            cadenceSec: timing?.cadenceSec ?? 0,
-            windowSec: timing?.freshnessWindowSec ?? 0,
-            renews: {
-              readings: renewed("readings"),
-              offers: renewed("offers"),
-              records: renewed("records"),
-            },
-            restated: (["offers", "records"] as const).filter((part) => restated[part]),
-            heard: networkValidated,
-          },
-        }
-      : {}),
+    ...(heard ? { heard } : {}),
+    // An empty answer that was read whole says that there is nothing to write.
+    wrote: publication?.wrote ?? (outcome === "complete_empty" ? ["offers", "records"] : []),
     networkValidated,
     published: publication != null,
     activeEvents: publication?.activeEvents ?? null,
@@ -387,114 +246,6 @@ export async function upsertSourceStatus(
     error: error ?? null,
     payloadHashes: update.payloadHashes ?? null,
   };
-}
-
-interface AcceptedTiming {
-  attemptId: number;
-  cadenceSec: number;
-  slowestCadenceSec: number;
-  freshnessWindowSec: number;
-  /** PostgreSQL's clock, by which every acceptance is dated. */
-  at: string;
-}
-
-/** The timing a success is accepted with: its attempt's own, however the feed is configured by now. */
-async function acceptedTiming(
-  sql: Sql,
-  update: SourceStatusUpdate,
-): Promise<AcceptedTiming | undefined> {
-  if (update.attemptId === undefined) return undefined;
-  const [row] = await sql<
-    {
-      cadence_sec: number | null;
-      slowest_cadence_sec: number | null;
-      freshness_window_sec: number | null;
-      now: Date;
-    }[]
-  >`SELECT cadence_sec, slowest_cadence_sec, freshness_window_sec, clock_timestamp() AS now
-      FROM conditions.source_poll_attempt WHERE id = ${update.attemptId}`;
-  if (row?.cadence_sec == null) return undefined;
-  return {
-    attemptId: update.attemptId,
-    cadenceSec: row.cadence_sec,
-    slowestCadenceSec: row.slowest_cadence_sec ?? row.cadence_sec,
-    freshnessWindowSec: row.freshness_window_sec ?? update.freshnessWindowSec,
-    at: row.now.toISOString(),
-  };
-}
-
-/** What the parts of a source stand by. */
-type HeldParts = Record<`${Part}_at`, Date | null> &
-  Record<`${Part}_sec` | "window_sec", number | null> &
-  Record<`${keyof SweptParts}_swept`, boolean> & { inputs: AcceptedInputs | null };
-
-/**
- * Reads what the parts stand by and holds it until the transaction ends. A sweep
- * judges them under the same lock: it sees this poll, or the poll its mark.
- */
-async function heldParts(sql: Sql, sourceId: string): Promise<HeldParts | undefined> {
-  const [row] = await sql<HeldParts[]>`
-    SELECT COALESCE(accepted_readings_at, accepted_finished_at) AS readings_at,
-           COALESCE(accepted_offers_at, accepted_finished_at) AS offers_at,
-           COALESCE(accepted_records_at, accepted_finished_at) AS records_at,
-           COALESCE(accepted_readings_cadence_sec, accepted_cadence_sec) AS readings_sec,
-           COALESCE(accepted_offers_cadence_sec, accepted_slowest_cadence_sec) AS offers_sec,
-           COALESCE(accepted_records_cadence_sec, accepted_slowest_cadence_sec) AS records_sec,
-           COALESCE(accepted_readings_freshness_window_sec, accepted_freshness_window_sec) AS window_sec,
-           accepted_inputs AS inputs, records_swept_at IS NOT NULL AS records_swept,
-           offers_swept_at IS NOT NULL AS offers_swept
-      FROM conditions.source_status WHERE source = ${sourceId} FOR NO KEY UPDATE`;
-  return row;
-}
-
-/**
- * What an accepted poll makes of each part of its source. Of a part the sweep
- * ended, a poll that did not write it again renews nothing.
- */
-function partChanges(
-  before: HeldParts | undefined,
-  { heard, restated = {} }: SourceStatusUpdate,
-  {
-    timing,
-    intervals,
-    basesOnly,
-  }: { timing: AcceptedTiming; intervals: Readonly<Record<Part, number>>; basesOnly: boolean },
-): { changes: Record<Part, PartChange>; inputs: AcceptedInputs | null } {
-  const inputs: AcceptedInputs = {};
-  const answered = heard?.parts ?? {};
-  const change = (part: Part): PartChange => {
-    const kept = before?.inputs?.[part];
-    const keep = (): PartChange => {
-      if (kept) inputs[part] = kept;
-      return { kind: "held" };
-    };
-    if (basesOnly && answered[part] === undefined) return keep();
-    if (part !== "readings" && before?.[`${part}_swept`] && !restated[part]) return keep();
-    const windowSec = part === "readings" ? { windowSec: timing.freshnessWindowSec } : {};
-    const current: Acceptance = { at: timing.at, intervalSec: intervals[part], ...windowSec };
-    const since = before?.[`${part}_at`];
-    // The epoch marks a part that no poll has confirmed yet.
-    const whole =
-      since && since.getTime() > 0
-        ? {
-            at: since.toISOString(),
-            intervalSec: before[`${part}_sec`] ?? 0,
-            ...(part === "readings" ? { windowSec: before.window_sec ?? 0 } : {}),
-          }
-        : undefined;
-    const next = joinPart(part, answered[part], current, whole, kept);
-    if (next.kind === "held" && next.inputs === undefined) return keep();
-    if (next.kind !== "shared" && next.inputs) inputs[part] = next.inputs;
-    // The accepted poll does not move for these, so they carry their own time.
-    return next.kind === "shared" && basesOnly
-      ? { kind: "joined", evidence: current, inputs: {} }
-      : next;
-  };
-  const changes = Object.fromEntries(PARTS.map((part) => [part, change(part)])) as Record<
-    Part,
-    PartChange
-  >;
-  return { changes, inputs: Object.keys(inputs).length > 0 ? inputs : null };
 }
 
 /**
@@ -516,7 +267,7 @@ export async function sweptParts(sql: postgres.Sql, sourceId: string): Promise<S
  */
 export async function recordAttempt(
   { permit, close }: Pick<Work, "permit" | "close">,
-  update: Omit<SourceStatusUpdate, "attemptId">,
+  update: SourceStatusUpdate,
 ): Promise<void> {
   await close(async (tx) => {
     const spent = spentBy(permit);
@@ -529,15 +280,12 @@ export async function recordAttempt(
       spent.walFrom = row?.lsn ?? null;
     }
     if (measure) await spent.storage?.hold(tx);
-    const terminal = await upsertSourceStatus(tx, permit.sourceId, {
-      ...update,
-      attemptId: permit.attemptId,
-    });
+    const terminal = await upsertSourceStatus(tx, permit.sourceId, update, permit.schedule);
     if (measure) {
       await spent.storage?.finish(
         tx,
         terminal,
-        update.publicationFresh !== false && terminal.error === null,
+        update.heard?.states === "heard" && terminal.error === null,
       );
     }
     return terminal;
@@ -553,7 +301,7 @@ export async function recordUnpolled(
   sql: postgres.Sql,
   owner: RoleOwner,
   sourceId: string,
-  update: Omit<SourceStatusUpdate, "attemptId"> & {
+  update: SourceStatusUpdate & {
     outcome: "skipped_overlap" | "missing_configuration" | "held";
   },
 ): Promise<void> {

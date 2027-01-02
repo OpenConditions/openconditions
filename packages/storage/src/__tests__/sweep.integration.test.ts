@@ -216,8 +216,8 @@ describe("sweepRecords", () => {
     await sql`
       INSERT INTO conditions.source_poll_attempt
         (source, attempted_at, finished_at, outcome, network_validated, cadence_sec,
-         slowest_cadence_sec, freshness_window_sec)
-      VALUES ('nl-ndw-events', '2026-10-01T11:30:00Z', now(), 'failed', false, 604800, 604800, 604800)`;
+         freshness_window_sec)
+      VALUES ('nl-ndw-events', '2026-10-01T11:30:00Z', now(), 'failed', false, 604800, 604800)`;
     expect(await sweep("2026-10-03T08:59:00Z")).toMatchObject({ orphaned: 0 });
     expect(await sweep("2026-10-03T09:01:00Z")).toMatchObject({ orphaned: 1 });
   });

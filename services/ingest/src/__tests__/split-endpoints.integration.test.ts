@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
-import type { SourceStatusUpdate } from "../pipeline/source-status.js";
+import type { Part } from "../pipeline/roles.js";
 import { archiveReadiness } from "../setup/recovery.js";
 import { approveFeed, recordPoll } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
@@ -359,7 +359,10 @@ describe("a daily register whose live states are asked for every three days", ()
 
 describe("what one poll makes of a source's parts", () => {
   const SOURCE = "parts";
-  const register = { outcome: "validated_unchanged", publicationFresh: false, basesOnly: true };
+  const NOTHING_NEW = {
+    ...{ activeEvents: 1, rowCount: 1 },
+    ...{ inserted: 0, updated: 0, deleted: 0, rejected: 0 },
+  };
   const poll = (update: object, hours = 24) =>
     recordPoll(
       db.sql,
@@ -369,7 +372,7 @@ describe("what one poll makes of a source's parts", () => {
         networkValidated: true,
         freshnessWindowSec: 900,
         ...update,
-      } as SourceStatusUpdate,
+      } as Parameters<typeof recordPoll>[2],
       { cadenceSec: 300, slowestCadenceSec: hours * 3600, freshnessWindowSec: 900 },
     );
   const accepted = async () =>
@@ -397,8 +400,7 @@ describe("what one poll makes of a source's parts", () => {
     const before = await accepted();
     const held = await standing(db.sql, SOURCE);
     await poll({
-      ...register,
-      heard: { parts: { readings: { status: false }, records: { main: true } } },
+      heard: { states: "missing", parts: { readings: { status: false }, records: { main: true } } },
     });
     expect(await accepted()).toEqual(before);
     expect(await standing(db.sql, SOURCE)).toEqual({ ...held, records: 2880 });
@@ -410,18 +412,9 @@ describe("what one poll makes of a source's parts", () => {
     ] as const) {
       await age(db.sql, SOURCE, 60);
       await poll({
-        ...register,
-        basesOnly: outcome !== "partial",
         outcome,
-        heard: { parts: { records: { main: true } } },
-        publication: {
-          activeEvents: 1,
-          rowCount: 1,
-          inserted: 0,
-          updated: 0,
-          deleted: 0,
-          rejected: 1,
-        },
+        heard: { states: "missing", parts: { records: { main: true } } },
+        publication: { ...NOTHING_NEW, rejected: 1 },
       });
       expect((await standing(db.sql, SOURCE)).records).toBe(minutes);
     }
@@ -433,7 +426,7 @@ describe("what one poll makes of a source's parts", () => {
       offers: { main },
       records: { main },
     });
-    await poll({ ...register, heard: { parts: answered(true) } });
+    await poll({ heard: { states: "missing", parts: answered(true) } });
     // It stands by its own acceptance. How things are nobody has said yet.
     const alone = await standing(db.sql, SOURCE);
     expect(alone).toMatchObject({ offers: 2880, records: 2880 });
@@ -446,8 +439,6 @@ describe("what one poll makes of a source's parts", () => {
     const answered = { offers: { tariffs: true }, records: { main: true } };
     await poll({ heard: { parts: answered } });
     await age(db.sql, SOURCE, 3000);
-    await db.sql`UPDATE conditions.source_status
-      SET records_swept_at = now(), offers_swept_at = now() WHERE source = ${SOURCE}`;
     await db.sql`UPDATE conditions.source_endpoint e
       SET ended = ARRAY(SELECT x FROM (VALUES ('offers', offers_until), ('records', records_until)) p (x, until)
                          WHERE until IS NOT NULL) WHERE source_id = ${SOURCE}`;
@@ -457,9 +448,13 @@ describe("what one poll makes of a source's parts", () => {
       offers: -120,
       records: -120,
     });
-    await poll({ heard: { parts: answered }, restated: { records: true } });
+    const wrote = (part: Part) => ({
+      ...{ outcome: "changed", publication: { ...NOTHING_NEW, wrote: [part] } },
+      heard: { parts: answered },
+    });
+    await poll(wrote("records"));
     expect(await standing(db.sql, SOURCE)).toMatchObject({ offers: -120, records: 2880 });
-    await poll({ heard: { parts: answered }, restated: { offers: true } });
+    await poll(wrote("offers"));
     expect(await standing(db.sql, SOURCE)).toMatchObject({ offers: 2880, records: 2880 });
   });
 });

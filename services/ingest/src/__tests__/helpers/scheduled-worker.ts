@@ -22,7 +22,6 @@ import { FeedJob } from "../../feed-job.js";
 import { FeedStatusStore } from "../../feed-status.js";
 import { type RunDeps, type RunResult, runSource } from "../../pipeline/run.js";
 import { testAuthority } from "./authority.js";
-import { sameEnds } from "./endpoint-account.js";
 
 const model = { registry: productionRegistry(), instanceId: "test.local" };
 
@@ -102,7 +101,6 @@ export async function scheduledWorker(
       result = undefined;
       asked.length = 0;
       await job.trigger();
-      await sameEnds(sql);
       const polled = result as RunResult | undefined;
       if (polled === undefined) throw new Error("no scheduled result");
       return polled;
@@ -115,30 +113,11 @@ export async function age(sql: postgres.Sql, source: string, minutes: number): P
   const past = sql`make_interval(mins => ${minutes})`;
   const ago = (name: string) => sql`${sql(name)} = CASE WHEN ${sql(name)} > '1971-01-01'
     THEN ${sql(name)} - ${past} ELSE ${sql(name)} END`;
-  await sql.begin(async (tx) => {
-    await ageStatus(tx, source, minutes);
-    await tx`
-      SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${source} ORDER BY role FOR UPDATE`;
-    await tx`
-      UPDATE conditions.source_endpoint SET accepted_at = accepted_at - ${past},
-        ${ago("readings_until")}, ${ago("offers_until")}, ${ago("records_until")}, ${ago("fresh_until")}
-       WHERE source_id = ${source}`;
-  });
+  await sql`
+    UPDATE conditions.source_endpoint SET accepted_at = accepted_at - ${past},
+      ${ago("readings_until")}, ${ago("offers_until")}, ${ago("records_until")}, ${ago("fresh_until")}
+     WHERE source_id = ${source}`;
 }
-
-const ageStatus = (sql: postgres.TransactionSql, source: string, minutes: number) => sql`
-  UPDATE conditions.source_status SET
-    accepted_finished_at = accepted_finished_at - make_interval(mins => ${minutes}),
-    accepted_readings_at = accepted_readings_at - make_interval(mins => ${minutes}),
-    accepted_records_at = accepted_records_at - make_interval(mins => ${minutes}),
-    accepted_offers_at = accepted_offers_at - make_interval(mins => ${minutes}),
-    accepted_inputs = (
-      SELECT jsonb_object_agg(p.part, (
-        SELECT jsonb_object_agg(i.role, i.accepted || jsonb_build_object(
-                 'at', (i.accepted ->> 'at')::timestamptz - make_interval(mins => ${minutes})))
-          FROM jsonb_each(p.inputs) AS i(role, accepted)))
-        FROM jsonb_each(accepted_inputs) AS p(part, inputs))
-   WHERE source = ${source}`;
 
 /** How long each part of a source stands from now, in whole minutes; negative once it lapsed. */
 export async function standing(sql: postgres.Sql, source: string) {

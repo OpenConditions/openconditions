@@ -7,11 +7,18 @@ import {
   lockInstanceRevision,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
+import {
+  executionDigest,
+  type FeedSchedule,
+  scheduleKey,
+  scheduleOf,
+} from "../acquisition/execution.js";
 import { feedAccounts } from "../credentials/requirements.js";
 import { dataHosts } from "../feed-host.js";
+import type { Heard } from "../pipeline/heard.js";
+import type { Part } from "../pipeline/roles.js";
 import { boundParts, partsAllowed } from "../releases/dependencies.js";
-import { alignEndpoints, type EndpointsSettled, settleEndpoints } from "./endpoint-account.js";
+import { alignEndpoints, settleEndpoints } from "./endpoint-account.js";
 import { type RoleOwner, roleIsHeld, type WorkAuthority } from "./lease.js";
 import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
 import { pauseOfWork } from "./pause.js";
@@ -50,6 +57,8 @@ export interface WorkPermit {
   approvalEpoch: number | null;
   generation: number;
   publisher: PublisherLimits;
+  /** The timing its feed was admitted with; absent for work that is of no feed. */
+  schedule?: FeedSchedule;
 }
 
 /** What the publisher of a source counts its work by. */
@@ -263,7 +272,7 @@ interface OpenWork {
   scope: string;
   purpose: WorkPurpose;
   at: string;
-  schedule: ReturnType<typeof scheduleOf> | null;
+  schedule: FeedSchedule | null;
   build: string | null;
   dependencies?: string[] | undefined;
   /** Recheck a scheduled poll once no earlier attempt can reserve another request. */
@@ -359,10 +368,9 @@ async function open(
   const [row] = await tx<{ id: string }[]>`
     INSERT INTO conditions.source_poll_attempt
       (source, attempted_at, outcome, network_validated, purpose, scope, role, incarnation,
-       approval_epoch, generation, cadence_sec, slowest_cadence_sec, freshness_window_sec, build, release_dependencies)
+       approval_epoch, generation, cadence_sec, freshness_window_sec, build, release_dependencies)
     VALUES (${sourceId}, ${work.at}, 'running', false, ${purpose}, ${scope}, ${owner.role},
             ${owner.incarnation}, ${epoch}, ${generation}, ${work.schedule?.cadenceSec ?? null},
-            ${work.schedule?.slowestCadenceSec ?? null},
             ${work.schedule?.freshnessWindowSec ?? null}, ${work.build}, ${work.dependencies ?? null}::text[])
     RETURNING id`;
   if (row === undefined) throw new Error(`no attempt was opened for ${sourceId}`);
@@ -377,6 +385,7 @@ async function open(
       approvalEpoch: epoch,
       generation,
       publisher,
+      ...(work.schedule ? { schedule: work.schedule } : {}),
     },
   };
 }
@@ -430,8 +439,10 @@ export async function closeAbandonedAttempts(sql: postgres.Sql): Promise<number>
 
 /** How an attempt ended, as its row records it. */
 export interface AttemptTerminal {
-  /** What it says of the source's endpoints from now on, where the publisher gave it anything to go by. */
-  endpoints?: EndpointsSettled;
+  /** What it accepted of the source's endpoints. */
+  heard?: Heard;
+  /** The parts of the source it wrote whole. */
+  wrote?: readonly Part[];
   outcome: string;
   networkValidated: boolean;
   published: boolean;
@@ -530,7 +541,7 @@ export async function guardEffects(
     ...(spent.byRole ? transfersOf(spent) : {}),
     ...(await spent.storage?.counters()),
   };
-  if (terminal.endpoints) await settleEndpoints(tx, permit, terminal.endpoints);
+  if (terminal.heard || terminal.networkValidated) await settleEndpoints(tx, permit, terminal);
   const closed = await tx`
     UPDATE conditions.source_poll_attempt SET
       finished_at = clock_timestamp(), outcome = ${terminal.outcome},

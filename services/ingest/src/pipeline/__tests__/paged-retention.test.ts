@@ -159,20 +159,13 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   await run(0, ["status"], ["a", "b"]);
   await run(5, ["changes"], ["b"]);
   // Only the live list has been covered. The daily endpoints still go by the first poll.
-  const live = {
-    readings: { status: true },
-    offers: { tariffs: false, associations: false },
-    records: { main: false },
-  };
+  const live = { readings: ["status"], offers: [], records: [] };
   const heard = { reads: false, states: "heard" } as const;
   const answered = (role: string) => heardBy(src, roles, [role], heard).parts;
   expect(answered("changes")).toEqual(live);
   const { changesSince: _, ...unbounded } = src.endpoints["changes"]!;
   const withoutSince = { ...src, endpoints: { ...src.endpoints, changes: unbounded } };
-  expect(heardBy(withoutSince, roles, ["changes"], heard).parts.readings).toEqual({
-    status: false,
-    changes: true,
-  });
+  expect(heardBy(withoutSince, roles, ["changes"], heard).parts.readings).toEqual(["changes"]);
   roles.acceptedRevision = { status: 1, changes: 2 };
   const snapshot = roles.payloads.status;
   const changes = roles.payloads.changes;

@@ -5,6 +5,7 @@ import { spentBy } from "../authority/spent.js";
 import { NoRoom, StorageGuard } from "../capacity/guard.js";
 import { PollWaits, pollSpace } from "../capacity/poll.js";
 import { reservePublication } from "../capacity/publication.js";
+import { heardWhole } from "../pipeline/heard.js";
 import { publishSituations, writeModel } from "../pipeline/publish.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { stubPermit } from "./helpers/stub-authority.js";
@@ -77,7 +78,7 @@ it("holds an expanded situation's effects before opening any publication transac
   try {
     await expect(
       publishSituations(sql, feed, {
-        poll: { at: new Date().toISOString(), id: 1, permit },
+        poll: { at: new Date().toISOString(), id: 1, permit, heard: () => heardWhole(feed) },
         situations: [{ id: "road", effects: Array.from({ length: 512 }, (_, id) => ({ id })) }],
         now: new Date().toISOString(),
         whole: true,

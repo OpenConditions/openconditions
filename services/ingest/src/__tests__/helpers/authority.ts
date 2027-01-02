@@ -7,20 +7,21 @@
 import type { IngestRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
-import { executionDigest, scheduleKey } from "../../acquisition/execution.js";
+import { executionDigest, type FeedSchedule, scheduleKey } from "../../acquisition/execution.js";
 import type { WorkAuthority } from "../../authority/lease.js";
 import { admitWorkIn, type WorkPermit, type WorkRequest } from "../../authority/permit.js";
 import { admit, carryOut } from "../../authority/work.js";
 import { readThrough as readThroughReal } from "../../on-demand/read-through.js";
-import type { PartsAnswered } from "../../pipeline/part-evidence.js";
+import { answeredOnly, type Heard, type StatesHeard } from "../../pipeline/heard.js";
 import type * as publish from "../../pipeline/publish.js";
 import { type RunDeps, runSource as runSourceReal } from "../../pipeline/run.js";
 import type { PollAttempt } from "../../pipeline/run-types.js";
 import {
+  type PublicationFacts,
   recordAttempt as recordAttemptReal,
   type SourceStatusUpdate,
 } from "../../pipeline/source-status.js";
-import { accountFor, sameEnds } from "./endpoint-account.js";
+import { accountFor, heardAs, heardOf, type Said } from "./endpoint-account.js";
 
 const HOLDER = "test-suite";
 
@@ -92,9 +93,7 @@ type Unowned<T> = Omit<T, "authority"> & Partial<Pick<RunDeps, "authority">>;
 export async function runSource(src: CatalogFeed, deps: Unowned<RunDeps>) {
   const authority = deps.authority ?? (await testAuthority(deps.sql));
   if (!deps.authority) await approveFeed(deps.sql, src);
-  const result = await runSourceReal(src, { ...deps, authority });
-  await sameEnds(deps.sql);
-  return result;
+  return runSourceReal(src, { ...deps, authority });
 }
 
 /** {@link readThroughReal} with every on-demand feed of the catalogue approved as given. */
@@ -129,7 +128,9 @@ export const lazyAuthority = (sql: postgres.Sql): WorkAuthority & { ready: Promi
   };
 };
 
-const EVERY_MINUTE = { cadenceSec: 60, slowestCadenceSec: 60, freshnessWindowSec: 900 };
+const EVERY_MINUTE = { cadenceSec: 60, freshnessWindowSec: 900 };
+/** The timing a suite admits an attempt with, its offers and records renewed in `slowestCadenceSec`. */
+type Timing = Partial<FeedSchedule> & { slowestCadenceSec?: number };
 
 /** What a suite says of a source it never resolves as a feed. */
 export type TestSource = string | (Pick<CatalogFeed, "id"> & Partial<CatalogFeed>);
@@ -142,11 +143,11 @@ export async function openAttempt(
   sql: postgres.Sql,
   source: TestSource,
   at: string = new Date().toISOString(),
-  timing: Partial<typeof EVERY_MINUTE> = {},
+  { slowestCadenceSec, ...timing }: Timing = {},
   role: IngestRole = "primary",
-  answered?: PartsAnswered,
+  said?: Said,
 ): Promise<WorkPermit> {
-  await accountFor(sql, source, answered);
+  await accountFor(sql, source, said);
   const { owner } = await testAuthority(sql, role);
   const feed = typeof source === "string" ? { id: source } : source;
   const schedule = {
@@ -154,6 +155,7 @@ export async function openAttempt(
     ...(feed.freshnessWindowSec ? { freshnessWindowSec: feed.freshnessWindowSec } : {}),
     ...timing,
   };
+  const rest = slowestCadenceSec ?? schedule.cadenceSec;
   await sql`
     INSERT INTO conditions.source_approval
       (source_id, review, reviewed, delegated, execution, generation, schedule)
@@ -165,10 +167,9 @@ export async function openAttempt(
   const [row] = await sql<{ id: string; epoch: number; generation: number }[]>`
     INSERT INTO conditions.source_poll_attempt
       (source, attempted_at, outcome, network_validated, role, incarnation, approval_epoch,
-       generation, cadence_sec, slowest_cadence_sec, freshness_window_sec)
+       generation, cadence_sec, freshness_window_sec)
     SELECT p.source_id, ${at}, 'running', false, ${owner.role}, ${owner.incarnation}, p.epoch,
-           p.generation, ${schedule.cadenceSec}, ${schedule.slowestCadenceSec},
-           ${schedule.freshnessWindowSec}
+           p.generation, ${schedule.cadenceSec}, ${schedule.freshnessWindowSec}
       FROM conditions.source_approval p WHERE p.source_id = ${feed.id}
     RETURNING id, approval_epoch AS epoch, generation`;
   return {
@@ -181,6 +182,10 @@ export async function openAttempt(
     approvalEpoch: row!.epoch,
     generation: row!.generation,
     publisher: { accounts: [] },
+    schedule: {
+      renewal: { readings: schedule.cadenceSec, offers: rest, records: rest },
+      ...schedule,
+    },
   };
 }
 
@@ -191,7 +196,12 @@ export async function pollOf(
   at: string,
 ): Promise<publish.PollIdentity> {
   const permit = await openAttempt(sql, source, at);
-  return { id: permit.attemptId, at, permit };
+  return {
+    id: permit.attemptId,
+    at,
+    permit,
+    heard: heardAs(source),
+  };
 }
 
 /** Ends what `source` has open, as a poll does whose publication failed. */
@@ -216,24 +226,44 @@ export async function withdrawAtWrite(sql: postgres.Sql, source: string, table: 
   return () => sql`DROP FUNCTION conditions.withdraw_now CASCADE`;
 }
 
-/** One whole attempt of a source and what it came to, as a poll records it. */
+/**
+ * One whole attempt of a source and what it came to, as a poll records it. Of a poll its
+ * publisher answered, `heard` says which endpoints did, all where it names none. One that
+ * came to a partial answer accepts none of them.
+ */
 export async function recordPoll(
   sql: postgres.Sql,
   source: TestSource,
-  update: Omit<SourceStatusUpdate, "attemptId">,
-  timing: Partial<typeof EVERY_MINUTE> = {},
+  {
+    heard,
+    publication,
+    ...update
+  }: Omit<SourceStatusUpdate, "heard" | "publication"> & {
+    heard?: Heard | { states?: StatesHeard; parts?: Said };
+    publication?: Omit<PublicationFacts, "wrote"> & Partial<PublicationFacts>;
+  },
+  timing: Timing = {},
 ): Promise<number> {
+  const given = heard && "answered" in heard ? heard : undefined;
+  const said = given ? undefined : (heard?.parts as Said | undefined);
   const permit = await openAttempt(
     sql,
     source,
     update.attemptAt,
     { freshnessWindowSec: update.freshnessWindowSec, ...timing },
     "primary",
-    update.heard?.parts,
+    said,
   );
+  const answered = ["changed", "validated_unchanged", "complete_empty", "partial"];
+  const all = given ?? heardOf(source, said, heard?.states);
   await asPoll(sql, permit, update.attemptAt ?? "", (attempt) =>
-    recordAttemptReal(attempt, update),
+    recordAttemptReal(attempt, {
+      ...update,
+      ...(publication ? { publication: { wrote: [], ...publication } } : {}),
+      ...(answered.includes(update.outcome)
+        ? { heard: update.outcome === "partial" ? answeredOnly(all) : all }
+        : {}),
+    }),
   );
-  await sameEnds(sql);
   return permit.attemptId;
 }

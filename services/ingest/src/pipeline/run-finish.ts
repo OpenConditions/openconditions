@@ -57,7 +57,6 @@ async function fail(
     outcome,
     attemptAt: poll.identity.at,
     networkValidated: answered,
-    ...(answered ? { publicationFresh: false } : {}),
     durationMs: Date.now() - poll.start,
     ...(poll.unlicensedSources ? { unlicensedSources: poll.unlicensedSources } : {}),
     error,
@@ -123,7 +122,6 @@ function publicationInput(poll: PollContext, skipped: SkipCounts) {
     durationMs: Date.now() - poll.start,
     now: poll.deps.now(),
     model: writeModel(poll.deps.model),
-    statesConfirmed: poll.states.confirmed || poll.session !== undefined,
     incompleteAcquisition: poll.incomplete !== undefined,
     reread: poll.reread === true,
     ...(poll.session ? { session: poll.session } : {}),
@@ -151,7 +149,7 @@ function readingInput(
     const base = liveChangesBase(poll.src, role);
     if (!base || (!pending[base] && !pending[role])) continue;
     changesCovered =
-      input.statesConfirmed &&
+      (poll.states.confirmed || poll.session !== undefined) &&
       !input.incompleteAcquisition &&
       (pending[base] ? whole : unread === 0);
     if (!changesCovered) break;
@@ -447,20 +445,19 @@ async function finishFlowPoll(
   }
   const unusable = (decoded.rejected ?? 0) + skippedRecords(skipped);
   if (output.observations.length === 0 && completeness.empty === "answer" && unusable === 0) {
-    await poll.recordStatus({
-      freshnessWindowSec: src.freshnessWindowSec,
-      outcome: "complete_empty",
-      ...skipsOf(skipped),
-      attemptAt: poll.identity.at,
-      networkValidated: true,
-      publicationFresh: poll.states.confirmed,
-      basesOnly: !poll.states.confirmed,
-      // It was read whole, and says that there is nothing to write again.
-      restated: { records: true, offers: true },
-      durationMs: Date.now() - poll.start,
-      ...(poll.warning ? { error: poll.warning } : {}),
-    });
-    poll.acceptFetch?.(poll.identity.heard?.(poll.states.confirmed ? "heard" : "missing"));
+    await poll.recordStatus(
+      {
+        freshnessWindowSec: src.freshnessWindowSec,
+        outcome: "complete_empty",
+        ...skipsOf(skipped),
+        attemptAt: poll.identity.at,
+        networkValidated: true,
+        durationMs: Date.now() - poll.start,
+        ...(poll.warning ? { error: poll.warning } : {}),
+      },
+      poll.states.confirmed ? "heard" : "missing",
+    );
+    poll.acceptFetch?.(poll.identity.heard(true));
     return {
       count: 0,
       durationMs: Date.now() - poll.start,
@@ -757,10 +754,10 @@ function settleReadings(
   { summary, outcome, heard }: Published,
 ): Pick<RunResult, "withheld" | "acceptedEndpoints"> {
   const { withheld } = summary.observations;
-  if (outcome !== "partial" || heard !== undefined) poll.acceptFetch?.(heard);
+  poll.acceptFetch?.(heard);
   return {
     ...(withheld === undefined ? {} : { withheld }),
-    ...(outcome === "partial" && heard ? { acceptedEndpoints: heard.answered } : {}),
+    ...(outcome === "partial" ? { acceptedEndpoints: heard.answered } : {}),
   };
 }
 
