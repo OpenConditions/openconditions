@@ -229,9 +229,11 @@ function laneImpact(event: RoadEvent, lanes: NonNullable<RoadEvent["lanesAffecte
   return event.roadState === "some_lanes_closed" ? "some_lanes_closed" : "unknown";
 }
 
-/** A parser lane type as the kernel's; only WZDx lane types are mapped. */
-const laneTypeOf = (event: RoadEvent, type: string | undefined) =>
-  event.sourceFormat === "wzdx" ? entryOf(WZDX_LANE_TYPES, type) : undefined;
+/** A parser lane type as the kernel's; only WZDx lane types and the Autobahn's hard shoulder are mapped. */
+const laneTypeOf = (event: RoadEvent, type: string | undefined) => {
+  if (event.sourceFormat === "autobahn" && type === "breakdown") return "hard_shoulder";
+  return event.sourceFormat === "wzdx" ? entryOf(WZDX_LANE_TYPES, type) : undefined;
+};
 
 function lanesOf(event: RoadEvent): Record<string, unknown>[] | undefined {
   const lanes = event.lanesAffected?.lanes;

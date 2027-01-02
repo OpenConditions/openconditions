@@ -1,5 +1,5 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
-import { coreLog, deriveSeverity } from "@openconditions/core";
+import { coreLog, deriveSeverity, toIsoTimestamp } from "@openconditions/core";
 import { readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   localDateInZone,
@@ -77,7 +77,9 @@ function roadsFromTitle(title: string | undefined): RoadRef[] {
 }
 
 /** The Autobahn lane diagram (impact.symbols) → lane statuses; CLOSED/ARROW/
- * BREAKDOWN are lanes, BORDER/SEPARATE are dividers (ignored). */
+ * BREAKDOWN are lanes, BORDER/SEPARATE are dividers (ignored). A hard shoulder
+ * counts as one: beside closed lanes alone the diagram does not say whether it
+ * carries their traffic, so they are no closure. */
 function laneSymbolsToLanes(symbols: unknown): {
   lanes: LaneStatus[];
   closed: number;
@@ -120,7 +122,7 @@ function coerceTimestamp(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   if (raw.trim() === "") return null;
 
-  // Date.parse may accept a dotted German date as month first in the host zone.
+  // A year of two digits, which no other source writes.
   const german = raw.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s+(\d{1,2}):(\d{2})/);
   if (german) {
     const [, day, month, year, hour, minute] = german;
@@ -130,8 +132,7 @@ function coerceTimestamp(raw: unknown): string | null {
     }
   }
 
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  return toIsoTimestamp(raw, BERLIN_TZ) ?? null;
 }
 
 function joinDescription(raw: unknown): string | undefined {

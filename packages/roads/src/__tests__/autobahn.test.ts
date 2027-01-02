@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
+import { parseEvents } from "./helpers/readers.js";
+import { testFeed } from "./helpers/test-feeds.js";
 
 const FIXTURE_PATH = join(import.meta.dirname, "fixtures/autobahn/warning.json");
 
@@ -743,5 +745,59 @@ describe("parseAutobahn — restrictions from prose", () => {
   it("leaves restrictions undefined when no dimension prose is present", () => {
     const result = restrictions("no-restriction", ["Baustelle"]);
     expect(result).toBeUndefined();
+  });
+});
+
+describe("parseAutobahn — every traffic lane closed beside a hard shoulder", () => {
+  it("counts the closed lanes and says the open one is the shoulder, without a closure", () => {
+    const feed = testFeed("de-autobahn-events", { format: "autobahn" });
+    const effectsOf = (symbols: string[]) => {
+      const item = {
+        identifier: "AB-1",
+        title: "A1 | Nord - Süd",
+        isBlocked: "false",
+        display_type: "CLOSURE",
+        coordinate: { lat: 51.5, long: 7.5 },
+        impact: { symbols },
+      };
+      return parseEvents(feed, [Buffer.from(JSON.stringify({ closure: [item] }))]).situations[0]![
+        "effects"
+      ];
+    };
+    expect(effectsOf(["CLOSED", "CLOSED"])).toMatchObject([{ kind: "closure" }]);
+    // Traffic may be led over the shoulder: the diagram does not say.
+    expect(effectsOf(["CLOSED", "CLOSED", "SEPARATE", "BREAKDOWN_LANE"])).toMatchObject([
+      {
+        kind: "lane_restriction",
+        vehicleImpact: "some_lanes_closed",
+        lanesClosed: 2,
+        lanes: [
+          { index: 1, status: "closed" },
+          { index: 2, status: "closed" },
+          { index: 3, status: "open", type: "hard_shoulder" },
+        ],
+      },
+    ]);
+  });
+});
+
+describe("parseAutobahn — a start without an offset", () => {
+  it.each(["UTC", "America/Los_Angeles"])("is German local time on a host in %s", (host) => {
+    vi.stubEnv("TZ", host);
+    try {
+      const startOf = (startTimestamp: string) =>
+        parseAutobahn(
+          JSON.stringify({
+            closure: [{ identifier: "1", coordinate: { lat: 52, long: 7 }, startTimestamp }],
+          }),
+          AUTOBAHN_SOURCE,
+          "closure",
+        )[0]!.validFrom;
+      expect(startOf("2026-11-10T12:00:00")).toBe("2026-11-10T11:00:00.000Z");
+      expect(startOf("2026-07-10T12:00:00")).toBe("2026-07-10T10:00:00.000Z");
+      expect(startOf("2026-11-10T12:00:00-05:00")).toBe("2026-11-10T17:00:00.000Z");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
