@@ -190,6 +190,17 @@ describe("a renamed network", () => {
     expect(source.poll(START + 20 * MINUTE, named(500, "q"))).toBe(false);
   });
 
+  it.each([
+    ["some ms early", [6, 2, 1], [false, false, true]],
+    ["ten seconds early", [10_000, 4_000, 0], [false, false, true]],
+    ["more than a timer is late by", [10_001, 4_000, 0], [false, false, false]],
+  ])("gets in with the third of polls five minutes apart whose last is %s", (_by, late, polls) => {
+    const source = new Source();
+    source.poll(START, named(500));
+    const at = (n: number) => START + n * 5 * MINUTE + late[n - 1]!;
+    expect([1, 2, 3].map((n) => source.poll(at(n), named(500, "r")))).toEqual(polls);
+  });
+
   it("needs three polls however far apart they are", () => {
     const source = new Source({ freshMs: 48 * HOUR });
     source.poll(START, named(500));

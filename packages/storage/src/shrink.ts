@@ -16,6 +16,11 @@ export const SHRINK_CONFIRM_SEC = 600;
 /** By how much a timer may fire sooner after the last time: polls ten minutes apart are. */
 const TIMER_LATENESS_SEC = 10;
 
+/** Whether what `answers` in a row said, the first and the last at these times in ms, has lasted. */
+export const hasLasted = (answers: number, firstMs: number, lastMs: number): boolean =>
+  answers >= SHRINK_CONFIRM_ANSWERS &&
+  lastMs - firstMs >= (SHRINK_CONFIRM_SEC - TIMER_LATENESS_SEC) * 1000;
+
 /** A complete answer, as far as the next one is measured by it. */
 export interface Listing {
   /** What it names, a number each: the id of a series, or {@link entryOf} a record. */
@@ -108,9 +113,7 @@ export async function noteShrink(
       FROM conditions.source_shrink
      WHERE source_id = ${sourceId} AND scope = ${scope} AND baseline = ${baseline} FOR UPDATE`;
   const stateOf = (answers: number, since: Date, agreedSince: Date, latest: Date): ShrinkState => ({
-    confirmed:
-      answers >= SHRINK_CONFIRM_ANSWERS &&
-      latest.getTime() - agreedSince.getTime() >= (SHRINK_CONFIRM_SEC - TIMER_LATENESS_SEC) * 1000,
+    confirmed: hasLasted(answers, agreedSince.getTime(), latest.getTime()),
     answers,
     since: since.toISOString(),
     agreedSince: agreedSince.toISOString(),

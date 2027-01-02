@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Sql } from "./bulk.js";
 import { maxObservationsPerPollFromEnv } from "./caps.js";
 import type { EndedSeries, SeriesTurnover } from "./observation-rows.js";
-import { SHRINK_CONFIRM_ANSWERS, SHRINK_CONFIRM_SEC } from "./shrink.js";
+import { hasLasted, SHRINK_CONFIRM_ANSWERS, SHRINK_CONFIRM_SEC } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
 
 /**
@@ -121,8 +121,7 @@ function lasting(held: readonly Seen[], { at, news }: TurnoverPoll) {
     const [, since, polls] = before.get(digest) ?? [digest, at, 0];
     return [digest, Math.min(since, at), polls + 1];
   });
-  const lasts = ([, since, polls]: Seen) =>
-    polls >= SHRINK_CONFIRM_ANSWERS && at - since >= SHRINK_CONFIRM_SEC * 1000;
+  const lasts = ([, since, polls]: Seen) => hasLasted(polls, since, at);
   const rest = held.filter(([digest]) => !news.includes(digest));
   // More than half of it came in as many polls as this one, or in more.
   const middle = [...now].sort((a, b) => a[2] - b[2] || b[1] - a[1])[Math.ceil(now.length / 2) - 1];
