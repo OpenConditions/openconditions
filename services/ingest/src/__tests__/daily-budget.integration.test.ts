@@ -332,12 +332,3 @@ it("counts what a failed first trial fetched for the reader that decodes it from
   const { transfers } = (await trialOf(feed.id))!.sample!;
   expect(coldBytes({ transfers })).toBe(111_000);
 });
-
-it("holds only the feed whose transfers nobody counts while a download limit is declared", async () => {
-  const feed = repoFeed("fr-irve-charging");
-  const next = await claim(feed, { main: 100, status: 10, tariffs: 25 });
-  next.spent.unmeasured = true;
-  await next.publish();
-  await expect(claim(feed, { status: 0 })).rejects.toThrow("cannot be checked: the client");
-  await (await claim(repoFeed("lu-cita-parking"), 10)).publish();
-});

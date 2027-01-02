@@ -24,7 +24,6 @@ export interface OverLimit {
 
 /** What a declared limit cannot be checked without. */
 const UNCHECKED: Partial<Record<StoppingLimit, string>> = {
-  downloadPerDay: "the client this feed needs does not say how much it received",
   deviceWritesPerDay: "no device factor is declared",
   cpuMsPerDay: "this process cannot read the CPU counter of its cgroup",
   peakMemoryBytes: "this process cannot read the memory peak of its cgroup",

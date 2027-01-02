@@ -172,7 +172,7 @@ Road events, warnings and other situations count but never wait for these limits
 
 `instance status` shows the reason. It names the limit and how much the feed took. Ask for the feed less often, keep fewer of its outputs or raise the limit.
 
-A CPU, memory or device limit needs the matching measurement. Without it, feeds other than situations wait and say what is missing. If a feed needs a client that does not count what it receives, a download limit holds that feed alone. A feed whose poll raised the ingest process past the memory limit waits a day.
+A CPU, memory or device limit needs the matching measurement. Without it, feeds other than situations wait and say what is missing. A feed whose poll raised the ingest process past the memory limit waits a day.
 
 Keep separate allowances for PostgreSQL, other services and full recovery, and check actual disk and network counters on the host.
 

@@ -160,9 +160,8 @@ export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate
         throw new WorkSuperseded(permit, "its role is in doubt");
       }
       spent.requests += 1;
-      return (response, receivedBytes) => {
-        if (receivedBytes !== undefined) spent.receivedBytes += receivedBytes;
-        else if (response !== undefined) spent.unmeasured = true;
+      return (response, receivedBytes = 0) => {
+        spent.receivedBytes += receivedBytes;
         const pauseMs = response ? refusalPauseMs(response) : 0;
         if (pauseMs > 0) notePause({ hosts: [request.host], accounts }, pauseMs);
         // Unsettled, it clears by its deadline: a failure here only makes another process wait.

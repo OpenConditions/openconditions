@@ -9,7 +9,6 @@ const feed = (id: string, download: number, more: Partial<FeedUse> = {}): FeedUs
   download,
   wal: 0,
   cpuMs: 0,
-  unmeasured: false,
   ...more,
 });
 const day = (feeds: FeedUse[], over: Partial<DayUse> = {}): DayUse => ({
@@ -47,13 +46,6 @@ it("adds nothing while all that can wait does not make up for it", () => {
   const use = day([feed("parking", 10)], { other: { download: 5000, wal: 0, cpuMs: 0 } });
   expect(waitsForDay("parking", use, limits)).toBeDefined();
   expect(waitsForDay("new", use, limits)).toBeDefined();
-});
-
-it("holds only the feed whose client does not count, and says what is missing", () => {
-  const use = day([feed("shy", 0, { unmeasured: true }), feed("parking", 150)]);
-  expect(waiting(use)).toEqual(["shy"]);
-  expect(dayOver(waitsForDay("shy", use, limits)!)).toMatch(/cannot be checked: the client/);
-  expect(waiting(use, {})).toEqual([]);
 });
 
 it("needs a device factor to judge what the device writes", () => {

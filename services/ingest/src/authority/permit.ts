@@ -538,9 +538,9 @@ export async function guardEffects(
   if (terminal === undefined) return;
   const { partitions: p, payloadHashes } = terminal;
   const spent = spentBy(permit);
-  const { requests, receivedBytes, unmeasured, walFrom } = spent;
+  const { requests, receivedBytes, walFrom } = spent;
   const work = {
-    ...(spent.byRole && !unmeasured ? transfersOf(spent) : {}),
+    ...(spent.byRole ? transfersOf(spent) : {}),
     ...(await spent.storage?.counters()),
   };
   if (terminal.acceptedPolls?.length) {
@@ -562,7 +562,7 @@ export async function guardEffects(
       active_event_count = ${terminal.activeEvents}, inserted = ${terminal.inserted},
       updated = ${terminal.updated}, deleted = ${terminal.deleted}, rejected = ${terminal.rejected},
       duration_ms = ${terminal.durationMs}, requests = ${requests},
-      received_bytes = ${unmeasured ? null : receivedBytes},
+      received_bytes = ${receivedBytes},
       poll_work = ${Object.keys(work).length ? tx.json(work as never) : null},
       wal_bytes = pg_wal_lsn_diff(pg_current_wal_insert_lsn(), ${walFrom}::pg_lsn)::bigint,
       partitions_succeeded = ${p?.succeeded ?? null},

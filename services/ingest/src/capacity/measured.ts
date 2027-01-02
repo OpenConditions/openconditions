@@ -28,7 +28,6 @@ export interface PollCosts {
   cpuMs?: number;
   cpuMsMean?: number;
   peakMemoryBytes?: number;
-  unmeasured?: boolean;
   commonBytes?: Spread;
   commonRequests?: Spread;
   byRole?: ReturnType<typeof observedRoles>;
@@ -248,14 +247,12 @@ export async function readPollCosts(sql: Sql, list: string[]) {
       cpu_mean: number | null;
       memory: string | null;
       by_role: Transfers["byRole"][] | null;
-      unmeasured: boolean | null;
     })[]
   >`
     SELECT q.id, count(a.id)::int AS polls, ${spread("requests")} AS requests,
            ${spread("received_bytes")} AS received, ${spread("wal_bytes")} AS wal,
            ${spread("duration_ms")} AS duration, ${spread("common_bytes")} AS common_bytes,
            ${spread("common_requests")} AS common_requests,
-           bool_or(a.requests > 0 AND a.received_bytes IS NULL) AS unmeasured,
            (array_agg(a.role ORDER BY a.attempted_at DESC))[1] AS role,
            (array_agg(a.cadence_sec ORDER BY a.attempted_at DESC))[1] AS cadence,
            max((a.poll_work->>'cpuMs')::float8) AS cpu,
@@ -293,7 +290,6 @@ export async function readPollCosts(sql: Sql, list: string[]) {
           ...(row.cpu === null ? {} : { cpuMs: row.cpu }),
           ...(row.cpu_mean === null ? {} : { cpuMsMean: row.cpu_mean }),
           ...(row.memory === null ? {} : { peakMemoryBytes: Number(row.memory) }),
-          ...(row.unmeasured ? { unmeasured: true } : {}),
           ...(row.by_role
             ? {
                 ...part("commonBytes", row.common_bytes),

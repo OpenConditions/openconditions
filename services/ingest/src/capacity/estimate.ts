@@ -413,9 +413,7 @@ export function feedCost(
     id: feed.id,
     polls: measured?.polls ?? 0,
     requestsPerDay: transfers(costs.requests, declaredRequests(feed)),
-    downloadPerDay: measured?.unmeasured
-      ? UNKNOWN
-      : transfers(costs.downloads, declaredDownload(feed)),
+    downloadPerDay: transfers(costs.downloads, declaredDownload(feed)),
     databaseWritesPerDay,
     deviceWritesPerDay,
     storedBytes: storedBytes(feed, now, measured, rows, ctx),

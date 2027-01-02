@@ -516,16 +516,14 @@ it("includes recent other work once, converts WAL once, and never blocks a reduc
   expect(overCapacity(empty, full)).toEqual([]);
 });
 
-it("keeps a missing transfer unknown and warns about the tightest account allowance", () => {
+it("warns about the tightest account allowance", () => {
   const src = { ...whole, dailyByAccount: { first: 5000, second: 4000 } };
   const costs = estimateCapacity(
     [src],
     new Map([[src.id, src]]),
-    measured({ feeds: new Map([[src.id, { ...MEASURED, unmeasured: true }]]) }),
+    measured({ feeds: new Map([[src.id, MEASURED]]) }),
     ctx({ downloadPerDay: 1e9 }),
   );
-  expect(costs.feeds[0]?.downloadPerDay).toEqual({ low: 0, basis: "unknown" });
-  expect(costs.totals.downloadPerDay.high).toBeUndefined();
   expect(costs.warnings).toContainEqual(
     expect.objectContaining({ code: "over_budget", feed: src.id }),
   );

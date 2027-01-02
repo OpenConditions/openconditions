@@ -14,8 +14,6 @@ export interface FeedUse {
   download: number;
   wal: number;
   cpuMs: number;
-  /** Something of it came through a client that does not count. */
-  unmeasured: boolean;
   /** The highest memory peak one of its polls raised its process to. */
   raisedTo?: number;
 }
@@ -49,7 +47,6 @@ export async function readDayUse(sql: Sql): Promise<DayUse> {
       download: string | null;
       wal: string | null;
       cpu: number | null;
-      unmeasured: boolean | null;
       raised: string | null;
     }[]
   >`
@@ -57,7 +54,6 @@ export async function readDayUse(sql: Sql): Promise<DayUse> {
            (array_agg(a.role ORDER BY a.attempted_at DESC))[1] AS role,
            sum(a.received_bytes) AS download, sum(a.wal_bytes) AS wal,
            sum((a.poll_work->>'cpuMs')::float8) AS cpu,
-           bool_or(a.requests > 0 AND a.received_bytes IS NULL) AS unmeasured,
            max((a.poll_work->>'peakMemoryBytes')::bigint)
              FILTER (WHERE a.poll_work ? 'raisedMemory') AS raised
       FROM conditions.source_poll_attempt a LEFT JOIN conditions.source s ON s.id = a.source
@@ -81,7 +77,6 @@ export async function readDayUse(sql: Sql): Promise<DayUse> {
         id: row.id,
         role: row.role,
         events: SLOTS.get(row.slot ?? "")?.kind === "situations",
-        unmeasured: row.unmeasured === true,
         ...use,
         ...(row.raised === null ? {} : { raisedTo: Number(row.raised) }),
       });
@@ -130,8 +125,6 @@ export function waitsForDay(
     // All of them together do not make up for it, so nothing may be added either.
     return excess > 0 ? { limit, allowed, needs, own: mine ? of(mine) : 0 } : undefined;
   };
-  if (limits.downloadPerDay !== undefined && mine?.unmeasured)
-    return { limit: "downloadPerDay", allowed: limits.downloadPerDay };
   if (limits.deviceWritesPerDay !== undefined && factor === undefined)
     return { limit: "deviceWritesPerDay", allowed: limits.deviceWritesPerDay };
   if (limits.cpuMsPerDay !== undefined && !reads.cpu)
