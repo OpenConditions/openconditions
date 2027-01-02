@@ -73,7 +73,7 @@ describe("importOsmRoads", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       for (const [source, reason] of [
-        [overpassSource(cut, OVERPASS), /not valid JSON/],
+        [overpassSource(cut, OVERPASS), /overpass: the body is not JSON/],
         [overpassSource(fetchFn, OVERPASS, missing), /no importer is installed for roads\/osm/],
         [overpassSource(fetchFn, OVERPASS, late), /timed out/],
       ] as const) {
