@@ -528,21 +528,9 @@ export async function rekeyCrowdSeries(
     winners.set(key, { series: s, move });
   }
   if (drop.length > 0) {
+    await removeReportsOf(tx, drop);
     await deleteSeriesHistory(await stopDerivations(tx), drop);
-    const records = await removeRows<{ id: string }>(
-      publication,
-      CROWD_SOURCE_ID,
-      "observation_latest",
-      drop,
-      { ended: false, returning: "crowd_record_id AS id" },
-    );
-    const ids = records.map((r) => r.id);
-    await tx`
-      DELETE FROM conditions.report_evidence
-       WHERE record_class = 'observation' AND record_id = ANY(${ids}::text[])`;
-    await tx`
-      DELETE FROM conditions.sub_claim
-       WHERE subject_class = 'observation' AND subject_id = ANY(${ids}::text[])`;
+    await removeRows(publication, CROWD_SOURCE_ID, "observation_latest", drop, { ended: false });
     out.dropped += drop.length;
   }
 
@@ -590,6 +578,29 @@ export async function rekeyCrowdSeries(
     out.moved++;
   }
   return out;
+}
+
+/**
+ * Deletes what reporters and voters left of the readings of crowd series that
+ * go for good, those a later reading replaced included: these have no row, and
+ * their reports name the series (`details.series`). Called while the series are
+ * still there.
+ */
+export async function removeReportsOf(tx: Sql, seriesIds: readonly string[]): Promise<void> {
+  const readings = await tx<{ id: string }[]>`
+    SELECT crowd_record_id AS id FROM conditions.observation_latest
+     WHERE series_id = ANY(${seriesIds as string[]}::bigint[]) AND crowd_record_id IS NOT NULL
+    UNION
+    SELECT record_id FROM conditions.report_evidence
+     WHERE record_class = 'observation' AND details ->> 'series' = ANY(${seriesIds as string[]}::text[])`;
+  const ids = readings.map((reading) => reading.id);
+  if (ids.length === 0) return;
+  await tx`
+    DELETE FROM conditions.report_evidence
+     WHERE record_class = 'observation' AND record_id = ANY(${ids}::text[])`;
+  await tx`
+    DELETE FROM conditions.sub_claim
+     WHERE subject_class = 'observation' AND subject_id = ANY(${ids}::text[])`;
 }
 
 async function moveEvidence(tx: Sql, oldId: string, newId: string) {

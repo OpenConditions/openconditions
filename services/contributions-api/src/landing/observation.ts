@@ -10,6 +10,7 @@ import {
   coarseCellCentre,
   type GeoJsonGeometry,
   type SourceExit,
+  seriesKeyOf,
   withheldFrom,
 } from "@openconditions/core";
 import {
@@ -152,8 +153,10 @@ export async function landObservationReport(
                   cell: coarseCell(lon, lat),
                   reportedAt: claim.reportedAt,
                   localId,
-                  // A later reading of the series replaces this one's row; a
-                  // colliding report is still compared with what this said.
+                  // A later reading of the series replaces this one's row: what is
+                  // removed with the series is found by this, and a colliding
+                  // report is still compared with what this said.
+                  series: await seriesOf(tx, draft),
                   ...(held === undefined ? { result: draft["result"] } : { via: "same-reading" }),
                 } as never)})
       `;
@@ -177,6 +180,17 @@ export async function landObservationReport(
     }
     throw failure;
   }
+}
+
+/** The crowd's series a reading belongs to, whether or not it is the one in effect. */
+async function seriesOf(tx: Tx, reading: Rec): Promise<string> {
+  const key = seriesKeyOf(reading);
+  const [series] = await tx<{ id: string }[]>`
+    SELECT series_id::text AS id FROM conditions.observation_latest
+     WHERE subject_key = ${key.subjectKey} AND property = ${key.property}
+       AND qualifier_key = ${key.qualifierKey} AND source_id = ${key.sourceId}`;
+  if (series === undefined) throw new Error("a landed reading has no series");
+  return series.id;
 }
 
 /** A replay of a report this key landed: the same key and nonce, so the same local id. */

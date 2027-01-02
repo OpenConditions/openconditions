@@ -117,7 +117,8 @@ export async function sweepCrossValidate(
 
 /**
  * Takes the official confirmation back from this instance's live reports whose
- * official situation ended, was cancelled or is no longer carried by its source.
+ * official situation ended, was cancelled, was erased (which leaves the match
+ * without its name) or is no longer carried by its source.
  * What else speaks for the report stays, a reviewer's word and other reporters
  * with the lifetime they give it. Returns how many it took back.
  */
@@ -127,7 +128,7 @@ export async function withdrawLapsedMatches(
   now: string,
   { log = () => {} }: { log?: (message: string) => void } = {},
 ): Promise<number> {
-  const lapsed = await sql.unsafe<{ report: string; id: string; sourceId: string }[]>(
+  const lapsed = await sql.unsafe<{ report: string; id: string | null; sourceId: string }[]>(
     `SELECT r.id AS report, match.id, match."sourceId"
        FROM conditions.situation r
       CROSS JOIN LATERAL (
@@ -146,13 +147,13 @@ export async function withdrawLapsedMatches(
   );
   let withdrawn = 0;
   for (const { report, id, sourceId } of lapsed) {
-    const matchedRecord = { class: "situation", id, sourceId };
+    const matched = id === null ? {} : { matchedRecord: { class: "situation", id, sourceId } };
     try {
       await applyExternalResolution(
         sql,
         registry,
         report,
-        { source: "official", outcome: "withdrawn", matchedRecord },
+        { source: "official", outcome: "withdrawn", ...matched },
         now,
       );
       withdrawn += 1;
