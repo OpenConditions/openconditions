@@ -474,6 +474,30 @@ describe("erasure", () => {
     expect(await count(b, "peer_event")).toBe(0);
   });
 
+  it("says nothing of what a new history erased before the grant was made in it", async () => {
+    const all = () => ({
+      situations: ["old", "mid"].map((local) => closure(local, clock.now)),
+    });
+    await poll(a, EVENTS, clock.now, all());
+    await exchange.ask([HISTORY]);
+    await exchange.round();
+
+    clock.advance(60);
+    await a.sql`DELETE FROM conditions.federation_journal`;
+    await ensureJournalEpoch(a.sql, { now: clock.now });
+    await poll(a, EVENTS, clock.now, all());
+    await end(a, "old", "rights_revoked");
+    await exchange.check();
+    expect(await exchange.ask([HISTORY])).toMatchObject([{ status: "replaced" }]);
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(false);
+    expect((await exchange.controls())[0]?.page.controls).toEqual([]);
+
+    await exchange.round();
+    await end(a, "mid", "rights_revoked");
+    expect((await exchange.controls())[0]?.page.controls).toHaveLength(1);
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+  });
+
   it("over two pages and versions that gain a digit, leaves none out", async () => {
     const locals = Array.from({ length: 207 }, (_, i) => `r${i}`);
     await poll(a, EVENTS, clock.now, {

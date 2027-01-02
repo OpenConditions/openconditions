@@ -358,7 +358,7 @@ export interface GrantRow {
   selection: Selection;
   selection_hash: string;
   generation: number;
-  /** The source's version when its holder was first given this selection: what ended by then it never had. */
+  /** The source's version when its holder was first given this selection in this epoch: what ended by then it never had. */
   since_version: string;
   withdrawn_through: number;
   rights_digest: string;
@@ -549,7 +549,8 @@ export async function requestGrants(
         selection,
         selection_hash: hash,
         generation: (row?.generation ?? 0) + 1,
-        since_version: row?.since_version ?? String(source.version),
+        // In another history its holder was given nothing yet.
+        since_version: row?.epoch === source.epoch ? row.since_version : String(source.version),
         withdrawn_through: row?.withdrawn_through ?? 0,
         rights_digest: source.rightsDigest,
         epoch: source.epoch,
@@ -610,8 +611,9 @@ async function makeGrant(tx: postgres.TransactionSql, grant: GrantRow): Promise<
             ${grant.selection_hash}, ${grant.since_version}, ${grant.rights_digest}, ${grant.epoch},
             ${grant.issued_at}, ${grant.expires_at})
     ON CONFLICT (audience, source_id, selection_hash) DO UPDATE
-      SET generation = held.generation + 1, rights_digest = excluded.rights_digest,
-          epoch = excluded.epoch, issued_at = excluded.issued_at, expires_at = excluded.expires_at,
+      SET generation = held.generation + 1, since_version = excluded.since_version,
+          rights_digest = excluded.rights_digest, epoch = excluded.epoch,
+          issued_at = excluded.issued_at, expires_at = excluded.expires_at,
           closed_at = NULL, closed_reason = NULL
     RETURNING *`;
   if (row === undefined) throw new Error("the grant was not written");
