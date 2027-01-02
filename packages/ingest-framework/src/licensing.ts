@@ -109,11 +109,14 @@ const RESTRICTING =
   /\bby\W(?:sa\W)?(?:nc|nd)\b|non\W?commercial|not for commercial|no\W?deriv|nicht\W?kommerziell|keine\W?bearbeitung/i;
 
 /** A licence's page without what its address may vary in: the scheme, a language, a last slash. */
-const pageOf = (url: string) =>
-  url
+function pageOf(url: string): string {
+  const page = url
     .replace(/^https?:\/\/(?:www\.)?/i, "")
-    .replace(/\/(?:deed|legalcode)(?:\.[\w-]+)?$/i, "")
-    .replace(/\/+$/, "");
+    .replace(/\/(?:deed|legalcode)(?:\.[\w-]+)?$/i, "");
+  let end = page.length;
+  while (page[end - 1] === "/") end--;
+  return page.slice(0, end);
+}
 
 const BY_PAGE = new Map(LICENSES.map((license) => [pageOf(license.url), license]));
 const BY_NAME = new Map(LICENSES.map((license) => [license.name.toLowerCase(), license]));

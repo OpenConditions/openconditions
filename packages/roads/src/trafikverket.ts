@@ -94,7 +94,7 @@ const LIMITS: readonly [word: RegExp, type: string, unit: RegExp, symbol: string
  */
 function limitOf(limit: string | undefined): Pick<RoadEvent, "speedLimitKph" | "restrictions"> {
   if (limit === undefined) return {};
-  const m = /^(\D*?)\s*(\d+(?:[.,]\d+)?)\s*([a-zåäö/]+)$/i.exec(limit);
+  const m = /^(\D*)(\d+(?:[.,]\d+)?)\s*([a-zåäö/]+)$/i.exec(limit);
   const value = Number(m?.[2]?.replace(",", "."));
   const unit = m?.[3] ?? "";
   if (value > 0 && /^km\/h$/i.test(unit)) return { speedLimitKph: value };

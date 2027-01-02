@@ -33,9 +33,9 @@ beforeAll(async () => {
   });
   pem = { key: readFileSync(keyFile, "utf8"), cert: readFileSync(certFile, "utf8") };
   rmSync(dir, { recursive: true, force: true });
-  // Each says who it is and whose certificate came with the connection.
+  // Each refuses whoever shows no certificate, and says whose it was.
   const serve = async (name: string) => {
-    const tls = { ...pem, requestCert: true, rejectUnauthorized: false };
+    const tls = { ...pem, ca: pem.cert, requestCert: true };
     const server = createServer(tls, (req, res) => {
       const to = { "/again": feed, "/away": other }[req.url ?? ""];
       if (to !== undefined) {
@@ -43,7 +43,7 @@ beforeAll(async () => {
         return;
       }
       const { subject } = (req.socket as TLSSocket).getPeerCertificate();
-      res.end(`${name} knows ${subject ? subject.CN : "nobody"}`);
+      res.end(`${name} knows ${subject.CN}`);
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     return server;
@@ -59,17 +59,15 @@ afterAll(async () => {
 
 const originOf = (server: Server) => `https://feed.test:${(server.address() as AddressInfo).port}`;
 
-it.each([
-  ["", "feed knows feed.test"],
-  ["again", "feed knows feed.test"],
-  ["away", "other knows nobody"],
-])(
-  "shows a client certificate to the host it is for and to no other: /%s",
-  async (path, answer) => {
-    const send = guardedFetch(undefined, options, pem, loopback);
-    expect(await (await send(`${originOf(feed)}/${path}`)).text()).toBe(answer);
-  },
-);
+it("shows a client certificate to the host it is for and to no other", async () => {
+  const send = guardedFetch(undefined, options, pem, loopback);
+  const ask = async (url: string) => (await send(url)).text();
+  expect(await ask(`${originOf(feed)}/`)).toBe("feed knows feed.test");
+  expect(await ask(`${originOf(feed)}/again`)).toBe("feed knows feed.test");
+  // The other one takes the certificate too, but is not shown it where a redirect leads there.
+  expect(await ask(`${originOf(other)}/`)).toBe("other knows feed.test");
+  await expect(ask(`${originOf(feed)}/away`)).rejects.toThrow();
+});
 
 it("tells the client that sends nothing of what the connection needed", async () => {
   const base = vi.fn<typeof fetch>(async () => new Response("ok"));

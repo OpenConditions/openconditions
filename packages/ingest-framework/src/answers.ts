@@ -74,7 +74,8 @@ export function accountForTable(
   rows: readonly (readonly unknown[])[],
 ): void {
   const whole = Math.min(header, rows.at(-2)?.length ?? header);
-  if ((rows.at(-1)?.length ?? whole) < whole && !/[\r\n]\s*$/.test(text))
+  const ended = () => /[\r\n]/.test(text.slice(text.trimEnd().length));
+  if ((rows.at(-1)?.length ?? whole) < whole && !ended())
     throw new Error("the table was cut inside a row");
   accountFor(body);
 }
