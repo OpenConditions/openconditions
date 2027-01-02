@@ -274,7 +274,9 @@ async function checkFeed(
   const reference: Record<string, { decoder: string; table: Compiled }> = {};
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
     if (endpoint.decoder === undefined) continue;
-    const data = await loadReference(feed, role, fetchFn, Date.now, digestOnlyTee, credentials);
+    // As the service asks: the public files beside an offer without the feed's credentials.
+    const send = endpoint.reference ? fetchFor() : fetchFn;
+    const data = await loadReference(feed, role, send, Date.now, digestOnlyTee, credentials);
     if (data !== undefined) reference[role] = { decoder: endpoint.decoder, table: data };
     else if (slot.roles[role]?.required) {
       return result("warning", `${role} (${endpoint.decoder}) could not be loaded`);

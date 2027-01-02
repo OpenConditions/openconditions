@@ -19,6 +19,7 @@ describe("a secret written out in a definition", () => {
     [{ headers: { "X-Api-Key": "abc123" } }, "endpoints.main.headers.X-Api-Key"],
     [{ headers: { Authorization: "Bearer abc" } }, "endpoints.main.headers.Authorization"],
     [{ headers: { Cookie: "session=1" } }, "endpoints.main.headers.Cookie"],
+    [{ headers: { Referer: "https://me:hunter22@a.example/" } }, "endpoints.main.headers.Referer"],
     [{ method: "POST", body: '<LOGIN authenticationkey="abc123"/>' }, "endpoints.main.body"],
     [{ method: "POST", body: '{"clientSecret": "abc123"}' }, "endpoints.main.body"],
     [{ headers: { Accept: "-----BEGIN PRIVATE KEY-----\nAA" } }, "endpoints.main.headers.Accept"],
@@ -42,7 +43,7 @@ describe("a secret written out in a definition", () => {
   it("is not what a definition fills in from a credential, or any other parameter", () => {
     for (const main of [
       // biome-ignore-start lint/suspicious/noTemplateCurlyInString: catalogue placeholders
-      { url: "https://${user}:${password}@data.example.org/x" },
+      { headers: { Referer: "https://${user}:${password}@data.example.org/x" } },
       { url: "https://data.example.org/${subscription_id}?subscriptionID=${subscription_id}" },
       { headers: { "X-Api-Key": "${api_key}", Accept: "application/json" } },
       { body: '<LOGIN authenticationkey="${api_key}"/>' },

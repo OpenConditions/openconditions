@@ -45,7 +45,11 @@ async function handover(from: WorkAuthority): Promise<WorkAuthority> {
 }
 
 const feedOf = (operator: string, url: string, over: Parameters<typeof onDemandFeed>[1] = {}) =>
-  onDemandFeed(operator, { endpoints: { main: { url, cadenceSec: 900 } }, ...over });
+  onDemandFeed(operator, {
+    homepage: "https://example.test",
+    endpoints: { main: { url, cadenceSec: 900 } },
+    ...over,
+  });
 const cellsOf = (name: string, host = "api.example.test", key = "") =>
   feedOf(name, `https://${host}/${name}?w={west}&s={south}&e={east}&n={north}${key}`);
 
@@ -85,10 +89,11 @@ const pass = (seconds: number) => sql`
 
 describe("a publisher that asks for a pause", () => {
   it("is asked for no other cell either, by this process or the next", async () => {
-    const feed = cellsOf("cells");
+    // By the host as its requests are counted: with its port.
+    const feed = cellsOf("cells", "api.example.test:8443");
     await approveFeed(sql, feed);
     const first = await primary();
-    await refused(first, feed, "api.example.test");
+    await refused(first, feed, "api.example.test:8443");
     for (const cell of ["a", "b"]) {
       expect(waitOf(await admitCell(first, feed, cell))).toBeGreaterThan(110_000);
     }

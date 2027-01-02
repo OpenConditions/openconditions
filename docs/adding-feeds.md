@@ -98,7 +98,7 @@ Declare field names, never secret values. For example, the following fragment de
 "auth": { "kind": "query-key", "param": "apiKey", "credential": "api_key" },
 ```
 
-Describe how to get a key in `setup`, including the registration URL, steps, cost and restrictions. A field can be `optional` or have a public default. Use `auth` for the provider's authentication scheme or `${api_key}` for a field in a request template. A secret in a query or path can appear in proxy logs.
+Describe how to get a key in `setup`, including the registration URL, steps, cost and restrictions. A field can be `optional` or have a public default. Use `auth` for the provider's authentication scheme or `${api_key}` for a field in a request template. A field can stand in the path, the query, a header or the body. Write the host of an address out in full, without a login, backslash or whitespace, so that a review names the host that is asked. A secret in a query or path can appear in proxy logs.
 
 Every address of a feed that uses a credential has to start with `https://`, those of its login included. Ingest refuses to send one over plain HTTP, also where a link leads there.
 
@@ -122,7 +122,7 @@ Without `closed`, a record of the type `road_closure` keeps that type and publis
 
 ## Catalogue resolvers
 
-A `catalog` parent points `endpoints.main.url` at a registry. Each resolver belongs to one parent. Without `approvedChildren` the parent handles its own requests at poll time, as with `autobahn-index`. With that list, the scheduler uses the named children from the resolver snapshot, as with `wzdx-registry`. An empty list selects none. Other children appear as discovered.
+A `catalog` parent points `endpoints.main.url` at a registry. Each resolver belongs to one parent. Without `approvedChildren` the parent handles its own requests at poll time, as with `autobahn-index`. Its children then have to lie on the host of the registry, the only one its review names. With that list, the scheduler uses the named children from the resolver snapshot, as with `wzdx-registry`. An empty list selects none. Other children appear as discovered.
 
 A resolver has two sides. The importer reads the registry and returns the entries it lists. The resolver's `children` function turns them into feeds. It alone decides which URLs may be requested, under which licence, and whether a child is approved. A registry that names a new feed therefore never activates it. If the registry or its importer fails, the snapshot stands.
 

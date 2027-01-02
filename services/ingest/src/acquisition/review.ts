@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import {
   type Catalog,
   type CatalogFeed,
+  endpointAddresses,
   feedCredentialNames,
 } from "@openconditions/ingest-framework";
+import { urlHost } from "../feed-host.js";
 import type { AccountChanges } from "./execution.js";
 import { type FeedRequests, requestsOf } from "./requests.js";
 
@@ -33,11 +35,12 @@ function addresses(feed: CatalogFeed, ref: string): string[] {
     .filter(Boolean);
 }
 
+const NO_ADDRESS = "(invalid address)";
+
 /** Only public parts of base URL settings belong in logs, the API and saved reviews. */
 function shownAddress(value: string): string {
-  const url = URL.parse(value);
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return "(invalid address)";
-  return url.origin + url.pathname;
+  const url = urlHost(value) === undefined ? null : URL.parse(value);
+  return url ? url.origin + url.pathname : NO_ADDRESS;
 }
 
 /** The hosts the feed contacts, including any override for a shared service. */
@@ -45,23 +48,11 @@ export function contactedHosts(
   feed: CatalogFeed,
   { plan, beside = [] }: FeedRequests = requestsOf(feed),
 ): string[] {
-  const urls = Object.values(feed.endpoints).flatMap((endpoint) => {
-    if (endpoint.reference) return [];
-    // A per-item address is the listing's, filled in at fetch time.
-    const written = endpoint.urls ?? (endpoint.url ? [endpoint.url] : []);
-    if (endpoint.expand && feed.settingRefs?.includes(endpoint.expand))
-      return addresses(feed, endpoint.expand).map(shownAddress);
-    return written.filter((url) => url !== "{item}");
-  });
+  const urls = Object.keys(feed.endpoints).flatMap((role) => endpointAddresses(feed, role));
   const auth = feed.auth;
   if (auth && "tokenUrl" in auth) urls.push(auth.tokenUrl);
   const planned = Object.values(plan?.operations ?? {}).map(({ url }) => url);
-  return sorted(
-    [...urls, ...planned, ...beside].map(
-      (url) =>
-        /^[a-z]+:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? url.trim(),
-    ),
-  );
+  return sorted([...urls, ...planned, ...beside].map((url) => urlHost(url) ?? NO_ADDRESS));
 }
 
 /** What the feed asks: the hosts, and the reference data this service keeps of its own. */
@@ -189,11 +180,11 @@ const SECRET_NAME = /key|token|secret|pass|auth|sig|credential|account|user/i;
 /** A written address with literal secrets masked; a `${field}` placeholder says nothing secret. */
 function shownText(text: string): string {
   if (!/^https?:\/\//i.test(text)) return text;
-  return text
-    .replace(/^(https?:\/\/)[^/?#@]*@/i, "$1***@")
-    .replace(/([?&])([^=&#]+)=([^&#]*)/g, (match, sep: string, name: string, value: string) =>
+  return text.replace(
+    /([?&])([^=&#]+)=([^&#]*)/g,
+    (match, sep: string, name: string, value: string) =>
       SECRET_NAME.test(name) && value !== "" && !value.includes("{") ? `${sep}${name}=***` : match,
-    );
+  );
 }
 
 /** A description as it may be stored and shown: literal secrets in addresses and headers masked. */

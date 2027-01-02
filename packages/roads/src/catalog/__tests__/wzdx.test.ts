@@ -262,6 +262,8 @@ describe("wzdxRegistryResolver", () => {
       "ftp://dot.example/wzdx",
       "javascript:alert(1)",
       "not a url",
+      "https://me:hunter22@dot.example/wzdx",
+      "https://dot.example\\wzdx",
       "https://dot.example/wzdx?api_key=INSERT-API-KEY-HERE",
       "https://dot.example/%3ckey%3e/wzdx",
       "https://dot.example/wzdx",

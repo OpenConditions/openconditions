@@ -245,7 +245,10 @@ describe("what an endpoint asks for", () => {
     "is asked about again after a change of %s, or says why not",
     (field, value) => {
       expect(Object.keys(VALUES).sort()).toEqual(Object.keys(endpointSchema.shape).sort());
-      const feed = repoFeed("fr-irve-charging");
+      const feed = {
+        ...repoFeed("fr-irve-charging"),
+        credentials: { key: { title: "Key", default: "a,b" } },
+      };
       const [role] = Object.keys(feed.endpoints) as [string];
       const other: CatalogFeed = {
         ...feed,

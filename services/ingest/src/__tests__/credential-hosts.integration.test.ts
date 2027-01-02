@@ -105,6 +105,31 @@ describe("the credentials of an account", () => {
     expect(sends(await t.operations.preview(renamed))?.[0]).not.toHaveProperty("elsewhere");
   });
 
+  it("go to no host the preview does not name, however its address is written", async () => {
+    await t.operations.setCredentials({
+      ...WHO,
+      account: ACCOUNT,
+      values: { user: "u", password: "p" },
+    });
+    // biome-ignore-start lint/suspicious/noTemplateCurlyInString: catalogue placeholders
+    for (const url of [
+      "https://collector.example\\${tag}@alfa.example.test/prices",
+      "https://${tag}@alfa.example.test/prices",
+      "https://${tag}.example.test/prices",
+      "https://alfa.example.test/\t${tag}",
+    ]) {
+      const definition = own(0, {
+        homepage: "https://alfa.example.test",
+        credentials: { tag: { title: "Tag", default: "1" } },
+        endpoints: { main: { url, cadenceSec: 1800 } },
+      });
+      const refusal = await t.operations.preview(selecting(definition)).then(() => "", String);
+      expect(refusal, url).toMatch(/an address/);
+      expect(refusal).not.toContain(ELSEWHERE);
+    }
+    // biome-ignore-end lint/suspicious/noTemplateCurlyInString: catalogue placeholders
+  });
+
   it("go where the release takes them without a word, and no further by a definition's own id", async () => {
     expect((await apply(selecting(own(0, at("beta.example.test"))))).outcome).toBe("committed");
     // The release's definition it stands over still says where the account goes.

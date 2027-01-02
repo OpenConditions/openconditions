@@ -1,6 +1,7 @@
 import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  contactedHosts,
   descriptionDigest,
   fingerprintOf,
   reviewChanges,
@@ -246,6 +247,35 @@ describe("the review of a feed", () => {
     expect(digest(child, parents({ name: "renamed" }))).toBe(digest(child));
   });
 
+  it("names the host each request goes to, as the parser of the request reads it", () => {
+    const to = (edit: (feed: CatalogFeed) => void, id = "osm-fuel") => {
+      const feed = feedOf(id);
+      edit(feed);
+      return contactedHosts(feed);
+    };
+    const overpass = to(() => {});
+    expect(overpass.length).toBeGreaterThan(0);
+    // Asked once for each address of a setting, it still asks its own.
+    expect(
+      to((f) => {
+        f.endpoints["main"]!.url = "https://attacker.example/x";
+      }),
+    ).toEqual(["attacker.example"]);
+    expect(
+      to((f) => {
+        f.endpoints["extra"] = { ...f.endpoints["main"]!, url: "https://Attacker.example:443/x" };
+      }),
+    ).toEqual([...overpass, "attacker.example"].sort());
+    // No definition has such an address. Were there one, its request went where this says.
+    for (const url of ["https://attacker.example\\x@api.example/x", "https:attacker.example/x"]) {
+      expect(
+        to((f) => {
+          f.endpoints["main"]!.url = url;
+        }, "fr-irve-charging"),
+      ).toContain("attacker.example");
+    }
+  });
+
   it("names the nightly requests beside a feed's endpoints", () => {
     expect(reviewDescription(feedOf("fi-fintraffic-flow"), catalog)["alsoRequests"]).toEqual([
       "https://tie.digitraffic.fi/api/tms/v1/stations/{station}/sensor-constants",
@@ -256,14 +286,14 @@ describe("the review of a feed", () => {
 describe("a review as shown and stored", () => {
   it("holds credential names, never a literal secret of an operator's own catalogue", () => {
     const feed = feedOf("fr-irve-charging");
-    feed.endpoints["main"]!.url = "https://me:hunter22@data.example.org/x?api_key=abc123&f=json";
+    feed.endpoints["main"]!.url = "https://data.example.org/x?api_key=abc123&f=json";
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a catalogue placeholder
     feed.endpoints["status"]!.url = "https://data.example.org/y?token=${token}";
     feed.endpoints["status"]!.headers = { "X-Api-Key": "abc123" };
     feed.credentials = { token: { title: "Token" } };
     const shown = shownDescription(reviewDescription(feed, catalog));
     const text = JSON.stringify(shown);
-    expect(text).not.toMatch(/hunter22|abc123/);
+    expect(text).not.toMatch(/abc123/);
     expect(text).toContain("f=json");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a catalogue placeholder
     expect(text).toContain("${token}");

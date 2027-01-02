@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { inspectSnapshotCompleteness } from "../importers/child/snapshot-inspection.js";
 import { attributionStamp, stampAttribution } from "../pipeline/publish.js";
 import { createOpenlrClient, guardedFeedFetch } from "../pipeline/run.js";
+import { feedFetch } from "../pipeline/run-types.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { fakeLookup } from "./helpers/on-demand.js";
 
@@ -261,6 +262,36 @@ describe("inspectSnapshotCompleteness — the real NDW descriptor", () => {
     ],
   ])("rejects %s rather than clearing the source", (_label, body) => {
     expect(() => inspectSnapshotCompleteness(ndw, [Buffer.from(body)])).toThrow();
+  });
+});
+
+describe("feedFetch", () => {
+  it("asks for the public files beside an offer without the feed's credentials", async () => {
+    const feed = testFeed({
+      id: "xx-offer-flow",
+      auth: { kind: "header-key", header: "X-Key", credential: "key" },
+      credentials: { key: { title: "Key" } },
+      endpoints: {
+        main: { url: "https://api.example.com/", cadenceSec: 60 },
+        sites: {
+          reference: { kind: "mobilithek", offerId: "1", fileNamePrefix: "a" },
+          decoder: "datex2-sites",
+          cadenceSec: 60,
+        },
+      },
+    });
+    const sent: (string | null)[] = [];
+    const deps = {
+      fetch: (async (_input, init) => {
+        sent.push(new Headers(init?.headers).get("x-key"));
+        return new Response("ok");
+      }) as typeof fetch,
+      lookup: fakeLookup,
+      credentials: { "xx-offer-flow.key": "hunter22" },
+    };
+    await feedFetch(feed, deps, "main")("https://api.example.com/");
+    await feedFetch(feed, deps, "sites")("https://mobilithek.info/file");
+    expect(sent).toEqual(["hunter22", null]);
   });
 });
 

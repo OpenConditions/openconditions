@@ -103,7 +103,7 @@ describe("feedOffsetSec, feedHost and needsCatchUp", () => {
     expect(feedHost(repoFeed("fi-digitraffic-cameras"))).toBe("tie.digitraffic.fi");
     expect(
       feedHost(feedOnHost("xx-upper-host", "HTTPS://API.Example.TEST:8443/v1/feed", 300)),
-    ).toBe("api.example.test");
+    ).toBe("api.example.test:8443");
     expect(
       feedHost(
         feedOnHost(
@@ -116,11 +116,6 @@ describe("feedOffsetSec, feedHost and needsCatchUp", () => {
     expect(
       feedHost(
         feedOnHost("xx-templated-host", `${placeholder("@overpass.url")}/api/interpreter`, 300),
-      ),
-    ).toBeUndefined();
-    expect(
-      feedHost(
-        feedOnHost("xx-host-placeholder", `https://${placeholder("custom_host")}/feed`, 300),
       ),
     ).toBeUndefined();
   });

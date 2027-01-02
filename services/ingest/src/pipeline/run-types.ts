@@ -438,9 +438,12 @@ export function feedFetch(
 ): typeof fetch {
   const endpoint = role === undefined ? undefined : src.endpoints[role];
   const guarded = guardedFeedFetch(deps, endpoint);
+  const limited = endpoint ? endpointFetch(guarded, endpoint, src.rawRetention) : guarded;
+  // The files beside an offer are public, and their host is none the credentials are for.
+  if (endpoint?.reference) return limited;
   return makeAuthorizedFetch(
     src,
-    endpoint ? endpointFetch(guarded, endpoint, src.rawRetention) : guarded,
+    limited,
     deps.credentials ?? NO_CREDENTIALS,
     Date.now,
     deps.grants,

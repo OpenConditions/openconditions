@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { coreLog } from "@openconditions/core";
-import { type ChildFeed, registryResolver } from "@openconditions/ingest-framework";
+import { addressIssue, type ChildFeed, registryResolver } from "@openconditions/ingest-framework";
 import { WZDX_REGISTRY, type WzdxListing } from "../auxiliary.js";
 import type { SpeedUnit } from "../feed-schema.js";
 import { roadChildren } from "./child-schema.js";
@@ -98,14 +98,20 @@ function withChildEvidence(child: ChildFeed): ChildFeed {
  * stable key for a dataset, and a hash of the URL keeps its order, a change
  * of a display name and several feeds of one state from swapping ids. A URL
  * that is an unfilled key placeholder is dropped (it can only 401 without a
- * key we don't hold); any other is used as published, a key in it included.
+ * key we don't hold), as is one no definition may have; any other is used as
+ * published, a key in it included.
  */
 function children(_registry: string, listings: readonly WzdxListing[]): ChildFeed[] {
   const byUrl = new Map<string, ChildFeed>();
   let unfilled = 0;
+  let refused = 0;
   for (const { url, name, state, organization } of listings) {
     if (hasUnfilledKeyPlaceholder(url)) {
       unfilled++;
+      continue;
+    }
+    if (addressIssue(url) !== undefined) {
+      refused++;
       continue;
     }
     if (byUrl.has(url)) continue;
@@ -123,6 +129,8 @@ function children(_registry: string, listings: readonly WzdxListing[]): ChildFee
       `[wzdx] skipped ${unfilled} registry feed(s) with an unfilled API-key placeholder`,
     );
   }
+  if (refused > 0)
+    coreLog.info(`[wzdx] skipped ${refused} registry feed(s) without a plain address`);
   return roadChildren([...byUrl.values()]);
 }
 
