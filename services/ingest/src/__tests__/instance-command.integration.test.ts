@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
@@ -8,12 +8,15 @@ import {
   type TestDatabase,
 } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { roomReader, StorageGuard } from "../capacity/guard.js";
+import { heldPoll } from "../capacity/held-polls.js";
 import { openInstance } from "../instance/context.js";
 import { settleInstance } from "../instance/settle.js";
+import { readRoleView } from "../instance/view.js";
 import { runInstanceCommand } from "../ops/instance.js";
 import { encodeBundle } from "../releases/bundle.js";
 import { TRUST_ROOT } from "../releases/trust.js";
-import { INSTANCE } from "./helpers/instance.js";
+import { INSTANCE, tryingRunner } from "./helpers/instance.js";
 import { derived } from "./helpers/live-service.js";
 import { TestPublisher } from "./helpers/releases.js";
 
@@ -80,6 +83,27 @@ const printed = (out: string): string[] =>
     .map((word) => (word === "<why>" ? "read and accepted" : word));
 
 describe("instance", () => {
+  it("leaves every feed the guide has a reader approve free to poll", async () => {
+    const guide = await readFile(new URL("../../../../docs/feeds.md", import.meta.url), "utf8");
+    const command = /^instance (preview --approve .+)$/m.exec(guide)![1]!.split(" ");
+    /** Approves as the command says, and returns what holds each feed then. */
+    const held = async (args: string[]) => {
+      expect(await instance(...printed((await instance(...args)).out))).toMatchObject({ code: 0 });
+      const ctx = await openInstance(db.sql, INSTANCE, SecretsKey.parse(TEST_SECRETS_KEY), env);
+      const view = await readRoleView({ ...ctx, importers: tryingRunner() }, "primary");
+      const guard = new StorageGuard(roomReader(db.sql, () => view.capacity, { raw: directory }));
+      await guard.look();
+      return Object.fromEntries(
+        view.plan.bulk.map((feed) => [feed.id, heldPoll(feed, guard)?.reason]),
+      );
+    };
+    const [events, flow] = ["fi-digitraffic-events", "fi-fintraffic-flow"] as const;
+    const limit = command.indexOf("--limit");
+    const without = limit < 0 ? command : command.toSpliced(limit, 2);
+    expect(await held(without)).toEqual({ [events]: undefined, [flow]: "no_limit" });
+    expect(await held(command)).toEqual({ [events]: undefined, [flow]: undefined });
+  });
+
   it("shows what a feed asks and under which terms, and prints the command that accepts it", async () => {
     const shown = await instance("preview", "--approve", IRVE, "--cadence", `${IRVE}.status=900`);
     expect(shown.code).toBe(0);

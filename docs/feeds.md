@@ -39,10 +39,10 @@ instance() { node services/ingest/dist/instance.js "$@"; }
 Preview the feeds you want. Name several at once by repeating the option.
 
 ```bash
-instance preview --approve fi-digitraffic-events --approve fi-fintraffic-flow
+instance preview --approve fi-digitraffic-events --approve fi-fintraffic-flow --limit database=40GB
 ```
 
-Traffic feeds can be large. To keep only speeds, or to see the expected load first, [plan storage and load](capacity.md).
+**Feeds of measurements, such as `fi-fintraffic-flow`, are not polled without a database limit.** You set it once for the whole instance. Replace `40GB` with what the database may occupy and [leave room beside it](capacity.md#declare-limits). Traffic feeds can be large, and nobody can tell beforehand how much this one will store. The preview says so, and its command contains `--accept-uncertain-cost`. To keep only speeds, or to see the expected load first, [plan storage and load](capacity.md).
 
 The preview shows the publisher's servers and resources, the licence and terms, required notices, request limits, credential names and whether a reader's area is sent. It contacts no publisher and changes nothing. If you accept all of it, run the `instance apply` command it prints and replace `<why>` with your reason. The token in that command stands for what you read. If anything about the change or the instance is different by then, it is refused and you preview again.
 
@@ -155,7 +155,7 @@ curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.
   jq '.records'
 ```
 
-`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. For a `lastOutcome` of `held`, check [free space](capacity.md#when-space-runs-out) and [high-volume qualification](capacity.md#qualify-a-high-volume-feed). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingCredentials` describes the primary.
+`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. For a `lastOutcome` of `held`, run `instance status` and look up [what the feed waits for](capacity.md#what-a-held-feed-waits-for). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingCredentials` describes the primary.
 
 Once a feed was polled, `endpoints` lists each of its addresses by itself. `acceptedAt` is when everything that endpoint provides was last accepted, `standsUntil` when the first part of it expires unless a new answer is accepted, and `nextRequestAt` when it can be asked again. A time in the past means that it is due. If one endpoint stays behind the others, it alone is failing and the rest of the feed goes on. An endpoint that only lists the changes to another one has no `acceptedAt`, because its answers renew the other.
 
