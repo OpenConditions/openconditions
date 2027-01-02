@@ -557,8 +557,9 @@ export async function verifyMessage(p: VerifyParams): Promise<VerifyResult> {
   }
   if (verified !== true) return fail("bad-signature");
 
-  // Claimed only once the signature verifies, so invalid traffic cannot burn a nonce.
-  if (!(await p.nonceStore.reserve(keyId, nonce, input.expires + CLOCK_SKEW_SEC))) {
+  // Claimed only once the signature verifies, so invalid traffic cannot burn a nonce. Held
+  // well past the last second the signature is taken: a check that began in it may end later.
+  if (!(await p.nonceStore.reserve(keyId, nonce, input.expires + 2 * CLOCK_SKEW_SEC))) {
     return fail("replayed");
   }
   return { ok: true, keyId };

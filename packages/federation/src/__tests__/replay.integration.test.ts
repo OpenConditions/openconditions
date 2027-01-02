@@ -85,12 +85,15 @@ describe("a signature taken once", () => {
     const first = CREATED - CLOCK_SKEW_SEC;
     const last = CREATED + EXPIRES_WINDOW_SEC + CLOCK_SKEW_SEC;
     expect((await verify(headers, first, databaseNonceStore(db.sql))).ok).toBe(true);
-    await pruneNonces(db.sql, new Date(last * 1000).toISOString());
+    // The check counts whole seconds, so it takes the signature until the next one begins.
+    await pruneNonces(db.sql, new Date(last * 1000 + 999).toISOString());
     expect(await verify(headers, last, databaseNonceStore(db.sql))).toEqual({
       ok: false,
       reason: "replayed",
     });
-    expect(await pruneNonces(db.sql, new Date((last + 1) * 1000).toISOString())).toBeGreaterThan(0);
+    expect(await pruneNonces(db.sql, new Date((last + 60) * 1000).toISOString())).toBeGreaterThan(
+      0,
+    );
     expect(await verify(headers, last + 1, databaseNonceStore(db.sql))).toMatchObject({
       reason: "expired",
     });
