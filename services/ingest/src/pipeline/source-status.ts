@@ -371,17 +371,11 @@ export async function pruneSourcePollAttempts(
   return { deleted: rows.length };
 }
 
-/** The accepted record baseline. Failed and withheld attempts do not advance it. */
-export async function lastPublication(sql: Sql, sourceId: string) {
-  const [row] = await sql<{ last_row_count: number | null; last_rejected: number | null }[]>`
-    SELECT last_row_count, last_rejected
-      FROM conditions.source_status WHERE source = ${sourceId}
-  `;
-  return {
-    count: row?.last_row_count ?? null,
-    /** How many records of it nobody could read or store. */
-    unread: row?.last_rejected ?? 0,
-  };
+/** How many records the last publication left. Failed and withheld attempts do not change it. */
+export async function lastRowCount(sql: Sql, sourceId: string): Promise<number> {
+  const [row] = await sql<{ last_row_count: number | null }[]>`
+    SELECT last_row_count FROM conditions.source_status WHERE source = ${sourceId}`;
+  return row?.last_row_count ?? 0;
 }
 
 export async function readSourceOperationalStatus(

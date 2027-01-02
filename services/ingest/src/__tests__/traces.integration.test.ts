@@ -649,7 +649,13 @@ const NAMELESS: Readonly<Record<string, readonly string[]>> = {
   ],
   "a source: its rights, its requests and how its polls went, in counts, clocks and digests": [
     ...["source", "source_approval", "source_authority", "source_endpoint", "source_publication"],
-    ...["source_shrink", "observation_turnover", "event_publication", "on_demand_fetch"],
+    ...[
+      "source_shrink",
+      "source_unread",
+      "observation_turnover",
+      "event_publication",
+      "on_demand_fetch",
+    ],
     ...["on_demand_quota", "dispatch_reservation", "provider_account", "jma_budget"],
     ...["storage_qualification", "storage_reservation", "observation_cleanup", "derivation_gate"],
   ],

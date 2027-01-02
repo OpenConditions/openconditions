@@ -321,43 +321,54 @@ describe("hazards alerts through the pipeline", () => {
     await sql`DELETE FROM conditions.situation WHERE source_id = ${dwd.feed.id}`;
   }, 60_000);
 
-  it.each([
-    {
-      what: "lists them in a shape nobody can read",
-      T: "2026-10-08T21:30:00.000Z",
-      change: (f: Rec, i: number) =>
-        i === 0 ? [f] : [{ ...f, properties: { ...(f["properties"] as Rec), sent: null } }],
-      why: /states 1 of the 5 stored situations and 5 more that nobody can read/,
-    },
-    {
-      what: "lists none of them",
-      T: "2026-10-08T21:50:00.000Z",
-      change: () => [],
-      why: /shrank from 5 to 0 situations/,
-    },
-  ])(
-    "us-nws-alerts: warnings stay in force until NWS has said for ten minutes that it $what",
-    async ({ T, change, why }) => {
-      let body = JSON.parse(fixtureText("nws-alerts-active.json"));
-      const nws = harness("us-nws-alerts", (url) =>
-        Response.json(url.includes("/zones/") ? zone(url) : body),
-      );
-      await sql`DELETE FROM conditions.situation WHERE source_id = ${nws.feed.id}`;
-      expect((await nws.poll(T)).error).toBeUndefined();
+  const nwsWarnings = async (T: string) => {
+    let body = JSON.parse(fixtureText("nws-alerts-active.json"));
+    const nws = harness("us-nws-alerts", (url) =>
+      Response.json(url.includes("/zones/") ? zone(url) : body),
+    );
+    await sql`DELETE FROM conditions.situation WHERE source_id = ${nws.feed.id}`;
+    expect((await nws.poll(T)).error).toBeUndefined();
+    expect(await nws.live()).toHaveLength(5);
+    return {
+      ...nws,
+      lists: (change: (f: Rec, i: number) => Rec[]) => {
+        body = { ...body, features: body.features.flatMap(change) };
+      },
+    };
+  };
+
+  it("us-nws-alerts: warnings stay in force while NWS lists them in a shape nobody can read", async () => {
+    const T = "2026-10-08T21:30:00.000Z";
+    const nws = await nwsWarnings(T);
+    const before = await nws.live();
+    nws.lists((f, i) =>
+      i === 0 ? [f] : [{ ...f, properties: { ...(f["properties"] as Rec), sent: null } }],
+    );
+    for (const minute of [2, 6, 12, 14, 20]) {
+      expect((await nws.poll(later(T, minute * 60))).error, `${minute} min`).toBeUndefined();
+      expect(await nws.live()).toEqual(before);
+      expect(await said(nws.feed)).toMatch(/^5 entries .* 4 stored situation\(s\) they name stand/);
+    }
+    // One that leaves the list is over at once, and one past its own end as ever.
+    nws.lists((f, i) => (i === 1 ? [] : [f]));
+    await nws.poll(later(T, 22 * 60));
+    expect((await nws.live()).length).toBeLessThan(5);
+  }, 60_000);
+
+  it("us-nws-alerts: warnings stay in force until NWS has said for ten minutes that it lists none", async () => {
+    const T = "2026-10-08T21:53:00.000Z";
+    const nws = await nwsWarnings(T);
+    nws.lists(() => []);
+    for (const minute of [2, 4, 6, 8, 10]) {
+      const why = /shrank from 5 to 0 situations/;
+      expect((await nws.poll(later(T, minute * 60))).error, `${minute} min`).toMatch(why);
       expect(await nws.live()).toHaveLength(5);
-      body = { ...body, features: body.features.flatMap(change) };
-      const left = body.features.length === 0 ? 0 : 1;
-      for (const minute of [2, 4, 6, 8, 10]) {
-        expect((await nws.poll(later(T, minute * 60))).error, `${minute} min`).toMatch(why);
-        expect(await nws.live()).toHaveLength(5);
-        expect(await said(nws.feed)).toMatch(why);
-      }
-      expect((await nws.poll(later(T, 720))).error).toBeUndefined();
-      expect(await nws.live()).toHaveLength(left);
-      expect(await said(nws.feed)).toBeNull();
-    },
-    60_000,
-  );
+      expect(await said(nws.feed)).toMatch(why);
+    }
+    expect((await nws.poll(later(T, 720))).error).toBeUndefined();
+    expect(await nws.live()).toEqual([]);
+    expect(await said(nws.feed)).toBeNull();
+  }, 60_000);
 
   it("de-dwd-alerts: the last warning ends ten minutes after it left the list, and at once when cancelled or over", async () => {
     const entries = unzipEntries(fixture("dwd-stat-mul.zip"), {

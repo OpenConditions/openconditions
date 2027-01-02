@@ -191,9 +191,9 @@ async function expectRefusals(
         if (result === undefined) continue;
         expect(result.skipped.malformed, `${what} for ${role} is counted`).toBeGreaterThan(0);
         if (!allowed.includes("among")) continue;
-        const { situationsComplete, featuresComplete, observations } = result.output;
+        const { unread, featuresComplete, observations } = result.output;
         expect(
-          situationsComplete === false || featuresComplete === false || observations.length > 0,
+          (unread?.unnamed ?? 0) > 0 || featuresComplete === false || observations.length > 0,
           `${what} for ${role} leaves the answer whole`,
         ).toBe(true);
       }

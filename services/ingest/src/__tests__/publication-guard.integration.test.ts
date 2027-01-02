@@ -257,7 +257,7 @@ const PATHS: Path[] = [
         features: [site(PARKING, "p1")],
         offers: [rate("p1")],
         publication: {
-          stated: { idPrefixes: [`oc:feature:${PARKING}:p1`], unread: [], graceSec: 3600 },
+          stated: { idPrefixes: [`oc:feature:${PARKING}:p1`], unlicensed: [], graceSec: 3600 },
         } as never,
       }),
   },
@@ -267,7 +267,7 @@ const PATHS: Path[] = [
     before: async () => {
       const both = [site(PARKING, "p1"), site(PARKING, "p2")];
       await sites(0, { features: both, offers: [rate("p1"), rate("p2")] });
-      const stated = { idPrefixes: [`oc:feature:${PARKING}:p1`], unread: [], graceSec: 3600 };
+      const stated = { idPrefixes: [`oc:feature:${PARKING}:p1`], unlicensed: [], graceSec: 3600 };
       await sites(1, {
         features: [both[0]!],
         offers: [rate("p1")],
@@ -280,7 +280,7 @@ const PATHS: Path[] = [
         {
           features: [site(PARKING, "p1"), site(PARKING, "p2")],
           publication: {
-            stated: { idPrefixes: [`oc:feature:${PARKING}:`], unread: [], graceSec: 3600 },
+            stated: { idPrefixes: [`oc:feature:${PARKING}:`], unlicensed: [], graceSec: 3600 },
           } as never,
         },
         { offersLeftOut: true },

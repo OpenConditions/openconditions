@@ -76,6 +76,7 @@ import {
   type SourcePollOutcome,
   upsertSourceStatus,
 } from "./source-status.js";
+import { keepUnread, NOTHING_UNREAD, type Unread } from "./unread-records.js";
 import { retainUnstated } from "./unstated-records.js";
 
 type Sql = postgres.Sql;
@@ -431,7 +432,7 @@ async function closePublication(
   summary: WriteSummary,
   heard: Heard,
   taken: Taken,
-  completeWindow = false,
+  { completeWindow = false, failed = false }: { completeWindow?: boolean; failed?: boolean } = {},
 ): Promise<void> {
   const { session, poll, incompleteAcquisition } = input;
   terminal.accepted = taken.accepted;
@@ -445,9 +446,10 @@ async function closePublication(
         (terminal.error === null &&
           (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
   );
-  // An answer of which not one record could be stored confirms nothing. Changes may
-  // all be of the few places whose states cannot be stored.
-  const refusal = input.changesCovered === undefined ? refusedWhole(taken, summary) : undefined;
+  // An answer of which not one record could be stored confirms nothing, unless it says that
+  // and keeps what it lists. Changes may all be of the few places whose states cannot be stored.
+  const refusal =
+    input.changesCovered === undefined && !failed ? refusedWhole(taken, summary) : undefined;
   if (refusal !== undefined) throw new Error(refusal);
   await guardEffects(tx, poll.permit, terminal);
 }
@@ -482,7 +484,10 @@ async function endStated(
 }
 
 /** A publication's outcome, as its source's status stores it and its poll returns it. */
-type PublicationOutcome = Extract<SourcePollOutcome, "changed" | "complete_empty" | "partial">;
+type PublicationOutcome = Extract<
+  SourcePollOutcome,
+  "changed" | "complete_empty" | "partial" | "failed"
+>;
 
 /** A committed publication of features or readings. */
 export interface Published {
@@ -491,6 +496,8 @@ export interface Published {
   outcome: PublicationOutcome;
   /** What it accepted of its poll's endpoints. */
   heard: Heard;
+  /** Why the poll failed all the same: nothing of its answer could be stored. */
+  failure?: string;
 }
 
 const publicationOutcome = ({ states }: Heard, empty = false): PublicationOutcome =>
@@ -526,20 +533,14 @@ async function recordPublication(
   );
 }
 
-/** Situation ids still published upstream that this poll could not place. */
-export class UnlocatableRetainedError extends Error {}
-
 /**
  * Writes one poll's situations of an event feed and closes its attempt, in
  * one transaction under the source's lock, so the records, their revisions,
  * their binding work and the source status commit together. A stored situation
  * the poll no longer holds is withdrawn only where it holds them all (`whole`, as
- * `completeness.ts` decides), except that a
- * situation still published but unplaceable this poll (`unlocatable`) is never
- * ended or stripped of an unplaceable record's effects by it — such a poll
- * fails as a whole instead, keeping the last good publication. A draft that
- * does not validate is rejected and counted; a poll holding more situations
- * than a source may publish is refused whole.
+ * `completeness.ts` decides) and none of the entries nobody could read may be of it
+ * (`unread`, {@link keepUnread}). A draft that does not validate is rejected and counted; a
+ * poll holding more situations than a source may publish is refused whole.
  */
 export async function publishSituations(
   sql: Sql,
@@ -551,24 +552,24 @@ export async function publishSituations(
     bulletin?: ParseOutput["bulletin"];
     /** Whether a stored situation that is not among these has ended. */
     whole: boolean;
+    /** The entries of the answer nobody could read, and whether ids are kept from one to the next. */
+    unread?: Unread;
+    stable?: boolean;
+    /** Why the poll failed though it is written: it only says which of the stored records stand. */
+    failure?: string;
     /** Shown on the status beside the publication, such as why it ends nothing. */
     warning?: string;
     sourcePublishedAt?: string;
     atomicCandidate?: boolean;
     clocks?: ParseOutput["clocks"];
-    unlocatable?: readonly string[];
-    /** Local ids of the records behind `unlocatable`; a stored effect's id begins with its record's. */
-    unlocatableRecords?: readonly string[];
   },
 ): Promise<Omit<Published, "counts">> {
   await reservePublication(sql, input.poll.permit, input);
-  const situations = input.situations;
-  const ids = situations.map((d) => String(d["id"]));
-  const { session, whole } = input;
+  const { session, whole, unread = NOTHING_UNREAD } = input;
   let outcome: PublicationOutcome =
     input.bulletin || session?.partial
       ? "partial"
-      : situations.length === 0 && whole
+      : input.situations.length === 0 && whole && unread.entries === 0
         ? "complete_empty"
         : "changed";
   return knownCommit(sql, async (tx) => {
@@ -588,25 +589,6 @@ export async function publishSituations(
       }
     }
     if (input.clocks) await advanceClocks(publication, src.id, input.clocks);
-    const unlocatable = input.unlocatable ?? [];
-    const records = input.unlocatableRecords ?? [];
-    // A stored situation is kept when this poll drops it whole, or when it
-    // holds an effect of a record that could not be placed: that effect is in
-    // no draft, whichever situation of the source a group folded it into.
-    const [retained] = await tx<{ id: string }[]>`
-      SELECT s.id FROM conditions.situation s
-       WHERE s.source_id = ${src.id} AND s.tombstoned_at IS NULL
-         AND ((s.id = ANY(${unlocatable}::text[]) AND NOT s.id = ANY(${ids}::text[]))
-           OR EXISTS (
-             SELECT 1 FROM conditions.situation_effect e, unnest(${records}::text[]) AS r(id)
-              WHERE e.situation_id = s.id AND left(e.effect_id, length(r.id) + 1) = r.id || '/'))
-       LIMIT 1`;
-    if (retained) {
-      throw new UnlocatableRetainedError(
-        `snapshot unlocatable retained record: ${retained.id} ` +
-          `(${unlocatable.length} unlocatable in source ${src.id})`,
-      );
-    }
     const { window, bulletin } = input;
     if (window) {
       if (!bulletin) throw new Error("bulletin: its reader decided nothing on its messages");
@@ -618,7 +600,26 @@ export async function publishSituations(
       atomicCandidate: input.atomicCandidate === true,
       complete: window ? false : { feature: true, situation: whole, offer: true },
     };
-    const summary = await writeSnapshotIn(publication, src.id, { situations }, context);
+    const kept =
+      whole || unread.entries > 0
+        ? await keepUnread(publication, src.id, "situation", {
+            drafts: input.situations,
+            unread,
+            whole: whole && !window,
+            stable: input.stable !== false,
+            now: input.now,
+          })
+        : undefined;
+    const situations = input.situations.filter((d) => !kept?.standing.has(String(d["id"])));
+    const ids = situations.map((d) => String(d["id"]));
+    const summary = await writeSnapshotIn(
+      publication,
+      src.id,
+      { situations },
+      kept === undefined
+        ? context
+        : { ...context, retained: new Set([...kept.retained, ...kept.standing]) },
+    );
     if (session && !whole) {
       await endStated(publication, src.id, "situation", session.ended, context, summary);
     }
@@ -656,7 +657,13 @@ export async function publishSituations(
     }
     // Every message of it came, whatever its reader withholds for what one says.
     const wholeWindow = !!window && !!bulletin && !input.warning && !session?.partial;
-    const all = heardWith(input, summary);
+    const note = await kept?.note(summary);
+    const taken = takenOf("situation", situations, summary);
+    // What an answer lists that nobody could store stands all the same. Nothing else holds.
+    const failure =
+      input.failure ?? (note === undefined ? undefined : refusedWhole(taken, summary));
+    if (failure !== undefined) outcome = "failed";
+    const all = heardWith(input, summary, failure === undefined ? [] : ["readings"]);
     // A window can confirm every retained situation without proving national absence.
     // A narrower answer must never renew records it did not cover.
     const covers =
@@ -682,7 +689,7 @@ export async function publishSituations(
       // What a partial answer leaves out was not written again.
       heard === all ? ["records"] : [],
       heard,
-      input.warning ||
+      [failure, input.warning, note].filter((text) => text !== undefined).join(". ") ||
         session?.partial ||
         (bulletin &&
           `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}` +
@@ -691,10 +698,12 @@ export async function publishSituations(
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
-    const taken = takenOf("situation", situations, summary);
-    await closePublication(tx, input, terminal, summary, heard, taken, wholeWindow);
-    return { summary, outcome, heard };
-  }) as Promise<Omit<Published, "counts">>;
+    await closePublication(tx, input, terminal, summary, heard, taken, {
+      completeWindow: wholeWindow,
+      failed: failure !== undefined,
+    });
+    return { summary, outcome, heard, ...(failure === undefined ? {} : { failure }) };
+  });
 }
 
 /**
@@ -753,6 +762,8 @@ export async function publishFlows(
     situationsComplete: boolean;
     /** The poll holds every feature of the source. */
     featuresComplete: boolean;
+    /** The entries of its lists nobody could read. */
+    unread?: Unread;
     /** Shown on the status beside the publication, such as why it ends nothing. */
     warning?: string;
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
@@ -770,6 +781,15 @@ export async function publishFlows(
   const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
     const { output } = input;
+    const keeping = input.featuresComplete
+      ? await keepUnread(publication, src.id, "feature", {
+          drafts: output.features,
+          unread: input.unread ?? NOTHING_UNREAD,
+          whole: true,
+          stable: input.stableSeries === true,
+          now: input.now,
+        })
+      : undefined;
     const summary = await writeSnapshotIn(
       publication,
       src.id,
@@ -784,6 +804,7 @@ export async function publishFlows(
           situation: input.situationsComplete,
           feature: input.featuresComplete,
         },
+        ...(keeping === undefined ? {} : { retained: keeping.retained }),
         restatesTransient: input.restatesTransient === true,
         stableSeries: input.stableSeries === true,
         confirmedChange: input.confirmedChange === true,
@@ -855,7 +876,7 @@ export async function publishFlows(
       outcome,
       ["records"],
       heard,
-      input.warning,
+      input.warning ?? (await keeping?.note(summary)),
     );
     const taken = takenOf("observation", output.observations, summary);
     await closePublication(tx, input, terminal, summary, heard, taken);
@@ -906,6 +927,11 @@ export async function publishFeatures(
     >;
     /** The classes the poll holds whole: a stored record of one that is not in it has ended. */
     whole: Omit<Whole, "situations">;
+    /** The entries of its lists nobody could read, and whether ids are kept from one poll to the next. */
+    unread?: Unread;
+    stable?: boolean;
+    /** Why the poll failed though it is written: it only says which of the stored sites stand. */
+    failure?: string;
     /** The stations and channels the source's metadata covers: any other stored reading refuses the poll. */
     covered?: { stated: OutputFacts["covered"] };
     /** Which ids only one feature may hold, checked where the poll does not replace them all. */
@@ -972,6 +998,21 @@ export async function publishFeatures(
         stated,
       );
     }
+
+    const { unread = NOTHING_UNREAD } = input;
+    const keeping =
+      whole.features || unread.entries > 0
+        ? await keepUnread(publication, src.id, "feature", {
+            drafts: features,
+            offers: output.offers,
+            left: output.unlicensed?.sites ?? [],
+            unread,
+            whole: whole.features,
+            stable: input.stable !== false,
+            now: input.now,
+          })
+        : undefined;
+    if (keeping) context.retained = new Set([...(context.retained ?? []), ...keeping.retained]);
 
     if (input.atomicCoherence) {
       const previous = await tx<{ record: RecordDraft }[]>`
@@ -1070,32 +1111,46 @@ export async function publishFeatures(
         ? refusedWhole(takenOf("observation", output.observations, summary), summary)
         : undefined;
     const prices = refusedWhole(takenOf("offer", output.offers, summary), summary);
+    const note = await keeping?.note(summary);
+    const taken = takenOf("feature", output.features, summary);
+    // What an answer lists that nobody could store stands all the same. Nothing else holds.
+    const failure =
+      input.failure ?? (note === undefined ? undefined : refusedWhole(taken, summary));
     const heard = heardWith(input, summary, [
-      ...(states ? (["readings"] as const) : []),
-      ...(prices ? (["offers"] as const) : []),
+      ...(states || failure ? (["readings"] as const) : []),
+      ...(prices || failure ? (["offers"] as const) : []),
     ]);
     const listed = output.features.length + (output.unlicensed?.sites.length ?? 0);
-    const outcome = publicationOutcome(heard, listed === 0);
+    const outcome = failure === undefined ? publicationOutcome(heard, listed === 0) : "failed";
     const terminal = await recordPublication(
       tx,
       src,
       input,
       counts,
       outcome,
-      kept === undefined && !prices ? ["offers", "records"] : ["records"],
+      kept === undefined && !prices && !failure ? ["offers", "records"] : ["records"],
       heard,
       conflicts.length > 0
         ? describeConflicts(conflicts)
-        : (input.warning ?? states ?? prices ?? withheldText(input, summary)),
+        : [failure, input.warning ?? states ?? prices ?? withheldText(input, summary), note]
+            .filter((text) => text !== undefined)
+            .join(". ") || undefined,
     );
     if (output.publication?.sourcePublishedAt !== undefined) {
       await tx`UPDATE conditions.source_status
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
         WHERE source = ${src.id}`;
     }
-    const taken = takenOf("feature", output.features, summary);
-    await closePublication(tx, input, terminal, summary, heard, taken);
-    return { summary, counts, outcome, heard };
+    await closePublication(tx, input, terminal, summary, heard, taken, {
+      failed: failure !== undefined,
+    });
+    return {
+      summary,
+      counts,
+      outcome,
+      heard,
+      ...(failure === undefined ? {} : { failure }),
+    };
   });
   return withCache(cache, published);
 }

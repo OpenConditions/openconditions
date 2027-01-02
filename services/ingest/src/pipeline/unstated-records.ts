@@ -5,8 +5,8 @@ type StatedScope = NonNullable<NonNullable<ParseOutput["publication"]>["stated"]
 
 /**
  * The stored sites and offers of a source that the poll neither states nor
- * speaks for (`stated`): their publisher is missing from the answer, or their
- * row in it is unreadable, which does not say they are gone. They stay, and lapse `graceSec` after the first
+ * speaks for (`stated`): their publisher is missing from the answer, or states
+ * a licence nobody knows, which does not say they are gone. They stay, and lapse `graceSec` after the first
  * poll that lacked them, so a publisher that left for good leaves too; the
  * write of a record that comes back moves its expiry again. Returns their ids.
  */
@@ -21,7 +21,7 @@ export async function retainUnstated(
   const { tx } = publication;
   const expiresAt = new Date(Date.parse(now) + stated.graceSec * 1000).toISOString();
   const retained = new Set<string>();
-  const unread = new Set(stated.unread);
+  const unlicensed = new Set(stated.unlicensed);
   if (output.offersLeftOut) {
     // A returning site loses its grace deadline on write. Its prices won't be
     // rewritten, so clear the same deadline on them before checking validity.
@@ -55,7 +55,7 @@ export async function retainUnstated(
       // An unidentified sibling can leave the whole party out of idPrefixes.
       // A readable site still speaks for its own connectors and prices.
       if (cls === "offer") return retained.has(site);
-      return unread.has(site) || !stated.idPrefixes.some((prefix) => id.startsWith(prefix));
+      return unlicensed.has(site) || !stated.idPrefixes.some((prefix) => id.startsWith(prefix));
     });
     await moveDeadlines(
       publication,

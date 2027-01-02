@@ -1,7 +1,8 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { publishSituations, UnlocatableRetainedError, writeModel } from "../pipeline/publish.js";
+import { publishSituations, writeModel } from "../pipeline/publish.js";
+import { unreadOf } from "../pipeline/unread-records.js";
 import { pollOf } from "./helpers/authority.js";
 import { registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
@@ -52,12 +53,19 @@ const accident = (effects: Rec[]) =>
     "nl-ndw-events",
   );
 
-async function publish(situations: Rec[], unlocatable: string[], unlocatableRecords: string[]) {
+/** One poll that cannot read the source's `records`, which may be stored under `ids`. */
+async function publish(situations: Rec[], ids: readonly string[], records: readonly string[]) {
+  const unread = {
+    entries: records.length,
+    ids: [...ids],
+    unnamed: 0,
+    parts: [...records],
+    settled: [],
+  };
   return publishSituations(sql, src, {
     situations,
     whole: true,
-    unlocatable,
-    unlocatableRecords,
+    ...(records.length > 0 ? { unread: unreadOf({ unread }) } : {}),
     rejected: 0,
     poll: await pollOf(sql, src, NOW),
     durationMs: 1,
@@ -67,23 +75,67 @@ async function publish(situations: Rec[], unlocatable: string[], unlocatableReco
   });
 }
 
-describe("publishSituations unlocatable guard", () => {
-  it("refuses to strip a split situation of the effects of a record it could not place", async () => {
+describe("publishSituations with a record nobody can read", () => {
+  const records = async () =>
+    new Map(
+      (
+        await sql<{ id: string; record: Rec }[]>`
+          SELECT source_record_id AS id, record FROM conditions.situation WHERE tombstoned_at IS NULL`
+      ).map(({ id, record }) => [id, record]),
+    );
+  const other = (id: string, headline: string) =>
+    situationDraft(id, { headline: [{ lang: "nl", text: headline }] }, "nl-ndw-events");
+
+  it("leaves a situation whole that one of its parts is missing from, and writes the others", async () => {
     await writeSituations(sql, "nl-ndw-events", [
       accident([effect("CLO1/closure", "closure", { scope: "road" })]),
+      other("B", "before"),
+      other("C", "over"),
     ]);
     // CLO1 lost its location: it names its own id and its group's, neither of
     // which is the stored situation that carries its closure.
-    await expect(
-      publish(
-        [accident([])],
-        ["oc:situation:nl-ndw-events:CLO1", "oc:situation:nl-ndw-events:G1"],
-        ["CLO1"],
-      ),
-    ).rejects.toBeInstanceOf(UnlocatableRetainedError);
-    const [row] = await sql<{ record: Rec }[]>`
-      SELECT record FROM conditions.situation WHERE id = 'oc:situation:nl-ndw-events:ACC1'`;
-    expect((row!.record["effects"] as Rec[]).map((e) => e["id"])).toEqual(["CLO1/closure"]);
+    const lost = [
+      ["oc:situation:nl-ndw-events:CLO1", "oc:situation:nl-ndw-events:G1"],
+      ["CLO1"],
+    ] as const;
+    const { summary } = await publish([accident([]), other("B", "after")], ...lost);
+    expect(summary.counts.situation).toMatchObject({ updated: 1, withdrawn: 1 });
+    const stored = await records();
+    expect([...stored.keys()].sort()).toEqual(["ACC1", "B"]);
+    expect((stored.get("ACC1")!["effects"] as Rec[]).map((e) => e["id"])).toEqual(["CLO1/closure"]);
+    expect(stored.get("B")!["headline"]).toEqual([{ lang: "nl", text: "after" }]);
+    const [status] =
+      await sql`SELECT last_error FROM conditions.source_status WHERE source = ${src.id}`;
+    expect(status!["last_error"]).toMatch(
+      /^1 entry of the answer cannot be read; 1 stored situation/,
+    );
+
+    // Another version of the record that could be read has its part.
+    await publish(
+      [accident([effect("CLO1/closure", "closure", { scope: "carriageway" })])],
+      ...lost,
+    );
+    expect((await records()).get("ACC1")!["effects"]).toMatchObject([{ scope: "carriageway" }]);
+  });
+
+  it("leaves a record as it was whose new draft the model refuses, for as long as it is listed", async () => {
+    await writeSituations(sql, "nl-ndw-events", [other("A", "before"), other("B", "before")]);
+    const broken = { ...other("A", "after"), validity: { status: "no such status" } };
+    for (let poll = 0; poll < 3; poll++) {
+      const { summary } = await publish([broken, other("B", "after")], [], []);
+      expect(summary.rejected).toHaveLength(1);
+      const stored = await records();
+      expect(stored.get("A")!["headline"]).toEqual([{ lang: "nl", text: "before" }]);
+      expect(stored.get("A")!["freshness"]).not.toHaveProperty("expiresAt");
+      expect(stored.get("B")!["headline"]).toEqual([{ lang: "nl", text: "after" }]);
+    }
+    // Where nothing of the answer could be stored, the poll failed, and ends only what is gone.
+    const { outcome, failure } = await publish([broken], [], []);
+    expect(outcome).toBe("failed");
+    expect(failure).toMatch(/every situation of the answer was refused \(1\)/);
+    expect([...(await records()).keys()]).toEqual(["A"]);
+    await publish([other("B", "again")], [], []);
+    expect([...(await records()).keys()]).toEqual(["B"]);
   });
 
   it("publishes when the record it could not place carried nothing stored", async () => {

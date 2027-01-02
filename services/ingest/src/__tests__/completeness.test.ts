@@ -159,10 +159,9 @@ describe("the drop that is held back", () => {
 describe("whether two answers list the same, as it goes on", () => {
   const ids = (from: number, to: number) =>
     Array.from({ length: to - from }, (_, i) => String(from + i));
-  const listing = (entries: string[], over: { listed?: number; unread?: number } = {}) => ({
+  const listing = (entries: string[], over: { listed?: number } = {}) => ({
     entries,
     listed: over.listed ?? entries.length,
-    unread: over.unread ?? 0,
   });
   const places = { ratio: 0, stable: true, least: 2 };
   const events = { ...places, least: 20 };
@@ -208,13 +207,10 @@ describe("whether two answers list the same, as it goes on", () => {
     expect(both(over, listing([]), places)).toBe(false);
   });
 
-  it("holds for lists of which most cannot be read, as long as it stays about as many", () => {
-    const unread = (readable: string[], n: number) => listing(readable, { unread: n });
-    for (const rule of [places, events, renewed]) {
-      expect(both(unread(ids(0, 1), 5), unread(ids(0, 1), 5), rule)).toBe(true);
-      expect(both(unread(ids(0, 1), 5), unread(ids(0, 2), 4), rule)).toBe(true);
-      // Those that cannot be read now may be the ones that could be.
-      expect(both(unread(ids(0, 6), 0), unread(ids(0, 1), 5), rule)).toBe(false);
-    }
+  it("counts entries nobody can read, which are listed all the same", () => {
+    const unread = (readable: string[], n: number) =>
+      listing(readable, { listed: readable.length + n });
+    for (const rule of [places, table, renewed])
+      expect(both(unread(ids(0, 6), 0), unread(ids(0, 1), 5), rule)).toBe(true);
   });
 });

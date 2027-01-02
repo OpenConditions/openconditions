@@ -16,7 +16,8 @@ import {
 } from "@openconditions/storage";
 import { pollTickSec, vouchingRoles } from "./roles.js";
 import type { PollContext } from "./run-types.js";
-import { lastPublication } from "./source-status.js";
+import { lastRowCount } from "./source-status.js";
+import type { Unread } from "./unread-records.js";
 
 /**
  * What a poll may conclude from what its answer lacks, decided here alone. A
@@ -167,8 +168,6 @@ export function shrinkRatioOf(slot: SlotDescriptor, env?: NodeJS.ProcessEnv): nu
  * at once are more likely the same ones under other ids.
  */
 const LEAST_REPLACED = { feature: 2, situation: 20 } as const;
-/** As few are enough where most of what was there may be among what nobody can read. */
-const LEAST_UNREAD = 2;
 
 /** An answer beside what was there before it. */
 interface Step {
@@ -179,8 +178,6 @@ interface Step {
   held: number;
   stated: number;
   begun: number;
-  /** How many it lists that nobody can read and that may be the ones it lacks. */
-  unseen: number;
 }
 
 /** By what a class of a source is judged. */
@@ -194,25 +191,22 @@ interface StepRule {
 }
 
 /** What is doubtful of a step: that most is missing, or that others stand in the place of most. */
-type Doubt = "count" | "unread" | "ids";
+type Doubt = "count" | "ids";
 
 /**
  * Whether an answer may not take the place of what was there before it without more ado: it
  * lists nothing, or hardly anything, of it, or it puts others in the place of more than
  * half, which a count cannot see: another publication in the place of the reviewed one, or
- * the same things renumbered. Entries nobody can read stand for such others, for they may
- * be the very ones it seems to lack. Ids a publisher renews as it goes tell nothing.
+ * the same things renumbered. Ids a publisher renews as it goes tell nothing. Entries nobody
+ * can read are listed as well, and end nothing by themselves (`keepUnread`).
  */
 function doubtAbout(
-  { before, listed, held, stated, begun, unseen }: Step,
+  { before, listed, held, stated, begun }: Step,
   { ratio, stable, least }: StepRule,
 ): Doubt | undefined {
   if (before > 0 && listed <= before * ratio) return "count";
-  const lacked = held - stated;
-  const replaced = Math.min(lacked, unseen + (stable ? begun : 0));
-  const enough = 2 * Math.min(lacked, unseen) > held ? LEAST_UNREAD : least;
-  if (replaced < enough || 2 * replaced <= held) return undefined;
-  return unseen > 0 ? "unread" : "ids";
+  const replaced = stable ? Math.min(held - stated, begun) : 0;
+  return replaced >= least && 2 * replaced > held ? "ids" : undefined;
 }
 
 /**
@@ -230,7 +224,6 @@ export function goesOnAs(before: Listing, now: Listing, rule: StepRule): boolean
         listed: b.listed,
         held: a.entries.length,
         ...entriesBetween(a.entries, b.entries),
-        unseen: Math.max(0, b.unread - a.unread),
       },
       rule,
     ) === undefined;
@@ -239,8 +232,8 @@ export function goesOnAs(before: Listing, now: Listing, rule: StepRule): boolean
 
 /** What an answer lists besides the records there is a draft of. */
 export interface AlsoListed {
-  /** How many nobody could read. */
-  unread: number;
+  /** What nobody could read. */
+  unread: Unread;
   /**
    * How many it gives an account of without a draft: one that has ended or is not
    * for the public, or that its licence keeps from others.
@@ -252,21 +245,29 @@ export interface AlsoListed {
   accounted?: boolean;
 }
 
-/** What a snapshot names of the stored records, and how many it would begin in their place. One past its own expiry has ended already. */
+/**
+ * What a snapshot names of the stored records, by what it was read of and by what nobody could
+ * read (`unread`), and how many it would begin in their place. One past its own expiry has
+ * ended already.
+ */
 async function turnoverOf(
   { deps: { sql, now }, src }: PollContext,
   cls: keyof typeof LEAST_REPLACED,
   drafted: ReadonlySet<string>,
   settledIds: readonly string[],
-): Promise<Pick<Step, "held" | "stated" | "begun">> {
-  const ids = [...new Set([...drafted, ...settledIds])];
-  const [row] = await sql<{ held: number; stated: number }[]>`
-    SELECT count(*)::int AS held, count(*) FILTER (WHERE id = ANY(${ids}::text[]))::int AS stated
-      FROM conditions.${sql(cls)}
-     WHERE source_id = ${src.id} AND tombstoned_at IS NULL
-       AND (expires_at IS NULL OR expires_at > ${now()}::timestamptz)`;
-  const { held = 0, stated = 0 } = row ?? {};
-  return { held, stated, begun: Math.max(0, drafted.size - stated) };
+  unreadIds: ReadonlySet<string>,
+): Promise<Pick<Step, "held" | "stated" | "begun"> & { unread: number }> {
+  const [row] = await sql<{ held: number; drafted: number; read: number; stated: number }[]>`
+    SELECT count(*)::int AS held, count(*) FILTER (WHERE drafted)::int AS drafted,
+           count(*) FILTER (WHERE read)::int AS read,
+           count(*) FILTER (WHERE read OR id = ANY(${[...unreadIds]}::text[]))::int AS stated
+      FROM (SELECT id, id = ANY(${[...drafted]}::text[]) AS drafted,
+                   id = ANY(${[...drafted, ...settledIds]}::text[]) AS read
+              FROM conditions.${sql(cls)}
+             WHERE source_id = ${src.id} AND tombstoned_at IS NULL
+               AND (expires_at IS NULL OR expires_at > ${now()}::timestamptz)) stored`;
+  const { held, stated, read, drafted: known } = row ?? { held: 0, stated: 0, read: 0, drafted: 0 };
+  return { held, stated, unread: stated - read, begun: drafted.size - known };
 }
 
 /**
@@ -307,28 +308,22 @@ export async function heldBack(
 ): Promise<{ why?: string; confirmed?: true }> {
   const { src, deps, attempt } = poll;
   const drafted = new Set(drafts.map((draft) => String(draft["id"])));
-  const turnover = await turnoverOf(poll, cls, drafted, settledIds);
+  const named = new Set([...drafted, ...settledIds, ...unread.ids]);
+  const turnover = await turnoverOf(poll, cls, drafted, settledIds, unread.ids);
   const { held, stated, begun } = turnover;
   if (held === 0) return {};
-  const last = await lastPublication(deps.sql, src.id);
-  const before = last.count ?? 0;
-  const listed = drafts.length + settled;
-  // Places stay as they are. Events come and go beside the ones a publisher never
-  // writes readably, so of those only more of them than before say anything.
-  const unseen = cls === "feature" ? unread : Math.max(0, unread - last.unread);
+  const before = await lastRowCount(deps.sql, src.id);
+  // Those that are of no stored record were never counted among them.
+  const listed = drafts.length + settled + turnover.unread + unread.unnamed;
   const rule: StepRule = {
     ratio: accounted ? 0 : shrinkRatioOf(slot),
     stable: keepsIds(slot, src),
     least: LEAST_REPLACED[cls],
   };
-  const doubt = doubtAbout({ ...turnover, before, listed, unseen }, rule);
+  const doubt = doubtAbout({ ...turnover, before, listed }, rule);
   if (doubt === undefined) return {};
   const { approvalEpoch, generation } = attempt.permit;
-  const answer = {
-    entries: [...new Set([...drafted, ...settledIds])].map(entryOf),
-    listed,
-    unread,
-  };
+  const answer = { entries: [...named].map(entryOf), listed };
   const shrink = await attempt.commit((tx) =>
     noteShrink(tx, src.id, "records", {
       // Whatever changes the stored records is an answer that was believed, and ends the run
@@ -348,9 +343,6 @@ export async function heldBack(
   }
   const text = {
     count: `${what} feed shrank from ${before} to ${listed} ${cls}s (tripwire ratio ${rule.ratio}`,
-    unread:
-      `${what} feed states ${stated} of the ${held} stored ${cls}s and ${unseen} more that ` +
-      "nobody can read (they may be the ones it lacks",
     ids:
       `${what} feed states ${stated} of the ${held} stored ${cls}s and ${begun} others ` +
       "(turnover of ids",

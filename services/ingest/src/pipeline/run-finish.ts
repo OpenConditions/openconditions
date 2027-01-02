@@ -42,11 +42,22 @@ import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
 import { liveChangesBase, liveRoles, type PollContext, type RunResult } from "./run-types.js";
 import { logUnlicensed } from "./unlicensed-sources.js";
+import { unreadOf } from "./unread-records.js";
 
 /** Fails a poll whose whole snapshot is held back, keeping the last good publication. */
 function failHeldBack(poll: PollContext, error: string): Promise<RunResult> {
   coreLog.warn(`[ingest] ${poll.src.id}: ${error}`);
   return fail(poll, "error", error);
+}
+
+/** Whether anything of a class is stored of a poll's source that an unread entry could be of. */
+async function hasStored(
+  { deps: { sql }, src }: PollContext,
+  cls: "situation" | "feature",
+): Promise<boolean> {
+  const [row] = await sql`
+    SELECT 1 FROM conditions.${sql(cls)} WHERE source_id = ${src.id} AND tombstoned_at IS NULL LIMIT 1`;
+  return row !== undefined;
 }
 
 /** Records a failure that keeps the last good publication, and the run's result for it. */
@@ -271,10 +282,7 @@ async function finishEventPoll(
   // A situation the resolver could not place is unlocatable only when the
   // resolver itself did not fail: a transport/validation failure means we do
   // not know where it is, which is a whole-source failure, not a disposition.
-  const unlocatableSituations =
-    accounting === undefined
-      ? undefined
-      : [...new Set([...accounting.unlocatableSituations, ...(failed > 0 ? [] : unlocatable)])];
+  const unread = unreadOf(parse, failed > 0 ? [] : unlocatable);
   // For an accounted snapshot the record accounting — not the raw input count —
   // decides whether an empty result is real: a snapshot of only terminal or
   // unplaceable records legitimately publishes no situations.
@@ -283,19 +291,14 @@ async function finishEventPoll(
       ? (inspection?.inputRecords ?? 0) > 0 && resolved.length === 0
       : accounting.accepted > 0 && resolved.length === 0 && unlocatable.length === 0;
   if (failed > 0) return fail(poll, "failed", `OpenLR resolution failed for ${failed} request(s)`);
-  if (zeroResult) {
-    return fail(poll, "failed", "structurally non-empty snapshot produced zero usable situations");
-  }
-  // Records the parser read but could not use. A snapshot that
-  // kept none of them says nothing about what is current (a publisher that
-  // changed its shape): publishing it would withdraw the last publication.
+  const whole = wholeIn(poll, slot, parse);
+  // Records the parser read but could not use. A snapshot that kept none of them fails (a
+  // publisher that changed its shape), though what it lists of the stored ones stands.
   // Terminal records do not change that, since some feeds always carry them
-  // (a type left to another feed); what stands is bounded by its records'
-  // own expiry. Nor do records the accounting holds as unlocatable (a DATEX
-  // record with only an Alert-C location), which keep their situations
-  // published; a record dropped for want of geometry that the accounting does
-  // not hold that way counts among the unusable ones. A bulletin and a session
-  // decide on each message and against their state instead.
+  // (a type left to another feed). Nor do records the accounting holds as unlocatable (a
+  // DATEX record with only an Alert-C location); a record dropped for want of geometry that
+  // the accounting does not hold that way counts among the unusable ones. A bulletin and a
+  // session decide on each message and against their state instead.
   const parseRejected = (parse.rejected ?? 0) + skippedRecords(skipped);
   const unusable =
     accounting === undefined
@@ -303,33 +306,34 @@ async function finishEventPoll(
       : parseRejected - Math.min(skipped.no_geometry ?? 0, accounting.unlocatable);
   const usable =
     accounting?.accepted ?? (poll.window || poll.session ? undefined : resolved.length);
-  if (usable === 0 && unusable > 0) {
-    const refused = await fail(
-      poll,
-      "failed",
-      `every usable record of the snapshot was rejected (${unusable})${skipNote(skipped)}`,
-    );
+  const unusableWhole =
+    usable === 0 && unusable > 0
+      ? `every usable record of the snapshot was rejected (${unusable})${skipNote(skipped)}`
+      : undefined;
+  const keeps = whole.situations && unread.entries > 0 && (await hasStored(poll, "situation"));
+  if (unusableWhole !== undefined && !keeps) {
+    const refused = await fail(poll, "failed", unusableWhole);
     return { ...refused, rejected: parseRejected, ...skipsOf(skipped) };
+  }
+  if (zeroResult && unusableWhole === undefined) {
+    return fail(poll, "failed", "structurally non-empty snapshot produced zero usable situations");
   }
   const polledAt = new Date(poll.attempt.at);
   const situations = resolved.map((draft) => stampAttribution(draft, src, polledAt));
 
-  const whole = wholeIn(poll, slot, parse);
-  const { terminal = 0, unlocatable: unplaced = 0 } = accounting ?? {};
   const messages = parse.bulletin;
   const decided =
     messages === undefined
-      ? terminal + unplaced
+      ? (accounting?.terminal ?? 0)
       : messages.terminal + messages.expired + messages.withheld;
   // A complete snapshot withdraws every situation it does not hold, so a suspicious
   // one is as dangerous as a parse error. Checks that held every record against
   // the publisher's own state leave nothing to suspect. Of an accounted snapshot,
-  // whose every input record has an explicit disposition, an empty one alone is:
-  // the unlocatable check inside the publication transaction protects a
-  // still-published record. What a bulletin decided on a message is explicit too.
+  // whose every input record has an explicit disposition, an empty one alone is.
+  // What a bulletin decided on a message is explicit too.
   if (whole.situations && poll.session?.accounted !== true) {
     const { why } = await heldBack(poll, slot, "situation", "event", situations, {
-      unread: dropped + parseRejected,
+      unread,
       accounted: accounting !== undefined || parse.bulletin !== undefined,
       settled: decided,
     });
@@ -344,16 +348,13 @@ async function finishEventPoll(
       situations,
       ...(poll.window ? { window: poll.window, bulletin: parse.bulletin } : {}),
       whole: whole.situations,
+      unread,
+      stable: keepsIds(slot, src),
+      ...(unusableWhole === undefined ? {} : { failure: unusableWhole }),
       ...(poll.warning ? { warning: poll.warning } : {}),
       sourcePublishedAt: parse.situationsPublishedAt,
       atomicCandidate: poll.atomicCandidate,
       clocks: parse.clocks,
-      ...(unlocatableSituations
-        ? {
-            unlocatable: unlocatableSituations,
-            unlocatableRecords: accounting?.unlocatableRecords ?? [],
-          }
-        : {}),
       rejected,
       ...publicationInput(poll, skipped),
     });
@@ -362,7 +363,7 @@ async function finishEventPoll(
   } catch (err) {
     return failPublish(poll, err);
   }
-  const { summary, outcome } = published;
+  const { summary, outcome, failure } = published;
   await finishBoundPublication(poll, published);
 
   const c = summary.counts.situation;
@@ -379,6 +380,7 @@ async function finishEventPoll(
     count: c.created + c.updated + c.restored,
     durationMs,
     outcome,
+    ...(failure === undefined ? {} : { error: failure }),
     activeEvents: situations.length - refusedIn(summary),
     inserted: c.created + c.restored,
     updated: c.updated,
@@ -480,9 +482,10 @@ async function finishFlowPoll(
     return fail(poll, "error", error);
   }
   let confirmedChange = false;
+  const unread = unreadOf(decoded);
   if (whole.features) {
     const { why, confirmed } = await heldBack(poll, slot, "feature", "flow", output.features, {
-      unread: unusable,
+      unread,
     });
     if (why !== undefined) return failHeldBack(poll, why);
     confirmedChange = confirmed === true;
@@ -504,6 +507,7 @@ async function finishFlowPoll(
       // The service derives them itself, from whatever readings the poll has.
       situationsComplete: baselinesLoaded && poll.incomplete === undefined,
       featuresComplete: whole.features,
+      unread,
       stableSeries: keepsIds(slot, src),
       confirmedChange,
       completeSeries:
@@ -598,6 +602,8 @@ async function finishFeaturePoll(
   const unlicensed = parse.unlicensed?.sites ?? [];
   const saysEmpty =
     parse.qualification === "census" || (byReview && reviewed) || parse.featuresComplete === true;
+  const unread = unreadOf(parse);
+  let failure: string | undefined;
   if (
     parse.features.length + unlicensed.length === 0 &&
     (unusable > 0 || (heldPayload && !saysEmpty))
@@ -605,10 +611,19 @@ async function finishFeaturePoll(
     // Records read and refused point at a changed field; none refused, at a
     // changed envelope whose records the parser never found.
     const why = skipNote(skipped) || " (no record recognised or skipped)";
-    const error = `features feed produced zero features from a non-empty payload${why} — skipping the write to keep the last good publication`;
+    const error = `features feed produced zero features from a non-empty payload${why}`;
     coreLog.warn(`[ingest] ${src.id}: ${error}`);
-    const refused = await fail(poll, "failed", error);
-    return { ...refused, rejected: unusable, ...skipsOf(skipped) };
+    if (whole.features && unread.entries > 0 && (await hasStored(poll, "feature"))) {
+      // What it lists of the stored ones stands.
+      failure = error;
+    } else {
+      const refused = await fail(
+        poll,
+        "failed",
+        `${error} — skipping the write to keep the last good publication`,
+      );
+      return { ...refused, rejected: unusable, ...skipsOf(skipped) };
+    }
   }
   // The register beside them is news all the same.
   if (statesUnread(poll, parse.observations, unusable, whole.states))
@@ -619,7 +634,7 @@ async function finishFeaturePoll(
   }
   if (whole.features) {
     const { why } = await heldBack(poll, slot, "feature", "features", parse.features, {
-      unread: unusable,
+      unread,
       settled: unlicensed.length,
       settledIds: unlicensed,
     });
@@ -650,6 +665,9 @@ async function finishFeaturePoll(
         unread: 0,
       }),
       whole,
+      unread,
+      stable: keepsIds(slot, src),
+      ...(failure === undefined ? {} : { failure }),
       offersLeftOut: poll.offersLeftOut,
       atomicCoherence: slot.coherent === true,
       atomicCandidate: poll.atomicCandidate,
@@ -677,6 +695,7 @@ async function finishFeaturePoll(
     count: counts.inserted + counts.updated,
     durationMs,
     outcome,
+    ...(published.failure === undefined ? {} : { error: published.failure }),
     activeEvents: counts.activeEvents,
     inserted: counts.inserted,
     updated: counts.updated,
