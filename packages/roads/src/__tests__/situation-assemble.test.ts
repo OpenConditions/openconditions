@@ -256,6 +256,26 @@ describe("situationDrafts — DATEX situations", () => {
     expect(split(accident)).toEqual([["oc:situation:nl-ndw-events:S2", "accident", undefined]]);
   });
 
+  it("gives a split situation's id to the part with the record of that name", () => {
+    const works = event("R0", {
+      situationId: "S1",
+      type: "roadworks",
+      situation: cls("roadworks", "works"),
+    });
+    const accident = event("S1", { situationId: "S1", situation: cls("incident", "accident") });
+    const ids = (...records: RoadEvent[]) => assemble(records).map((d) => [d["id"], d["type"]]);
+    for (const listed of [
+      [works, accident],
+      [accident, works],
+    ]) {
+      expect(ids(...listed)).toEqual([
+        ["oc:situation:nl-ndw-events:R0", "works"],
+        ["oc:situation:nl-ndw-events:S1", "accident"],
+      ]);
+    }
+    expect(ids(accident)).toEqual([["oc:situation:nl-ndw-events:S1", "accident"]]);
+  });
+
   it("names a situation of management records alone by its most restrictive record", () => {
     const records = [
       event("M1_SPEED_MANAGEMENT", {
