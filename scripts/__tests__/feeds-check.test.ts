@@ -403,6 +403,54 @@ describe("feeds:check", () => {
     expect(result?.message).toMatch(/is not JSON/);
   });
 
+  it("warns on a web page where the format reads none, as it does on an HTTP error", async () => {
+    quiet();
+    // What Kiel's map server answered with status 200 while it was maintained.
+    const page = "<html>\n<head><title>Landeshauptstadt Kiel</title></head><body>Wartung</body>";
+    const html = (async (input: string | URL | Request) =>
+      String(input).includes("routes") ? new Response(ROUTES) : new Response(page)) as typeof fetch;
+    const streamed = feed(
+      "streamed",
+      "https://streamed.example.org/times",
+      "",
+      "datex2-travel-times",
+      "traveltimes",
+    ).replace(
+      '"cadenceSec": 300 } }',
+      '"cadenceSec": 300 }, "sites": { "url": "https://routes.example.org/", "decoder": "datex2-travel-time-routes", "cadenceSec": 3600 } }',
+    );
+    const { dir, file } = catalogue([
+      feed("page", "https://page.example.org/feed"),
+      feed("xmlpage", "https://page.example.org/feed.xml", "", "datex2"),
+      streamed,
+    ]);
+    const results = await checkFeeds({ feedsDir: dir, files: [file], fetch: html, env: {} });
+    expect(results.map((r) => [r.feedId, r.level])).toEqual([
+      ["lu-page-events", "warning"],
+      ["lu-xmlpage-events", "warning"],
+      ["lu-streamed-traveltimes", "warning"],
+    ]);
+    for (const { message } of results) expect(message).toMatch(/with a web page, not feed data/);
+    expect(await runFeedsCheck([file], { feedsDir: dir, fetch: html, env: {} })).toBe(0);
+  });
+
+  it("fails on a web page the format should have read, and on another document in its place", async () => {
+    quiet();
+    const dir = testDirectory("feeds-check-");
+    mkdirSync(join(dir, "border"));
+    const border = join(dir, "border", "pl.jsonc");
+    copyFileSync(join(import.meta.dirname, "../../feeds/border/pl.jsonc"), border);
+    const page = (async () =>
+      new Response("<!DOCTYPE html><html><body><p>Nowa strona</p></body></html>")) as typeof fetch;
+    const [waits] = await checkFeeds({ feedsDir: dir, files: [border], fetch: page, env: {} });
+    expect(waits).toMatchObject({ feedId: "pl-granica-waits", level: "error" });
+
+    const xml = (async () => new Response("<?xml version='1.0'?><html/>")) as typeof fetch;
+    const { dir: roads, file } = catalogue([feed("xml", "https://xml.example.org/feed")]);
+    const [moved] = await checkFeeds({ feedsDir: roads, files: [file], fetch: xml, env: {} });
+    expect(moved).toMatchObject({ level: "error" });
+  });
+
   it("passes when every feed parses, and skips a feed whose credentials are not set", async () => {
     quiet();
     const keyed = `
@@ -834,6 +882,68 @@ it("checks enabled GeoNet using full bounded reconciliation rather than capped d
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("checks the SMN bulletin by what its index lists", () => {
+  const smn = join(import.meta.dirname, "../../packages/hazards/src/__tests__/fixtures/smn");
+  const cap = readFileSync(join(smn, "cap-1.xml"), "utf8");
+  const check = async (index: string | Response) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-02T02:01:24Z"));
+    const feedsDir = testDirectory("feeds-check-");
+    mkdirSync(join(feedsDir, "hazards"));
+    const file = join(feedsDir, "hazards", "ar.jsonc");
+    copyFileSync(join(import.meta.dirname, "../../feeds/hazards/ar.jsonc"), file);
+    const asked: string[] = [];
+    try {
+      const fetch = (async (input: string | URL | Request) => {
+        const url = String(input);
+        asked.push(url);
+        if (url.endsWith("AR.php")) return index instanceof Response ? index : new Response(index);
+        const id = url.split("/").at(-1)!;
+        return new Response(
+          cap
+            .replace(/<identifier>.*?</, `<identifier>${id}<`)
+            .replaceAll("2026-11-07T", "2027-01-01T"),
+        );
+      }) as typeof globalThis.fetch;
+      const results = await checkFeeds({ feedsDir, files: [file], fetch, env: {} });
+      return { result: results.find((r) => r.feedId === "ar-smn-alerts"), asked };
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const index = readFileSync(join(smn, "generation-20270102/ar.xml"), "utf8");
+
+  it("reads the reviewed warnings, and warns of those it leaves out", async () => {
+    quiet();
+    const { result, asked } = await check(index);
+    expect(result).toMatchObject({
+      level: "warning",
+      message: expect.stringContaining("9 of 12 listed warnings are left out"),
+    });
+    expect(asked).toHaveLength(4);
+    expect(asked.slice(1).every((url) => url.includes("/CAP/xml_generados/CAP_"))).toBe(true);
+  });
+
+  it("fails on an index its reader refuses, and warns on a web page or an HTTP error", async () => {
+    quiet();
+    const moved = await check(index.replaceAll("xml_generados", "nuevo"));
+    expect(moved.result).toMatchObject({
+      level: "error",
+      message: expect.stringContaining("unreviewed CAP link"),
+    });
+    const page = await check("<html><body>Mantenimiento</body></html>");
+    expect(page.result).toMatchObject({
+      level: "warning",
+      message: expect.stringContaining("web page"),
+    });
+    const down = await check(new Response("busy", { status: 503 }));
+    expect(down.result).toMatchObject({
+      level: "warning",
+      message: expect.stringContaining("HTTP 503"),
+    });
+  });
 });
 
 it("loads the checker without a compiled storage package", () => {

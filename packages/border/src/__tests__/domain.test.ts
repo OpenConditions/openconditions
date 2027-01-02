@@ -13,7 +13,8 @@ test("borderDomain registers the formats with what they produce", () => {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");
     expect(format.products).toEqual(["waits"]);
-    expect(format.roles).toEqual({ main: { required: true } });
+    const html = code === "granica-html" ? { html: true } : {};
+    expect(format.roles).toEqual({ main: { required: true, ...html } });
     expect(format.produces).toEqual({
       kinds: ["border_crossing", "lane_group"],
       properties: code === "cbp-bwt" ? ["border.wait", "facility.open_status"] : ["border.wait"],

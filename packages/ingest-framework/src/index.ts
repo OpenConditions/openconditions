@@ -27,6 +27,7 @@ export * from "./fetch.js";
 export type { ListedFile } from "./fetch-generation.js";
 export { DEFAULT_MAX_PAGES } from "./fetch-pagination.js";
 export * from "./fetch-planned.js";
+export { looksLikeHtml } from "./fetch-transport.js";
 export * from "./impersonate.js";
 export * from "./importer.js";
 export * from "./oauth-grant.js";

@@ -34,6 +34,6 @@ export const borderDomain: DomainDescriptor = defineDomain({
     waits("cbp-bwt", ["border.wait", "facility.open_status"]),
     // A table cut at the end of a row reads as a shorter one.
     { ...waits("cbsa-bwt"), completeness: { end: "unmarked" } },
-    waits("granica-html"),
+    { ...waits("granica-html"), roles: { main: { required: true, html: true } } },
   ],
 });

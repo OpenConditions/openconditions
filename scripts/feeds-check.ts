@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Facts, plannedBy, sessionOf } from "@openconditions/importer-contract";
 import {
@@ -19,6 +20,7 @@ import {
   guardedFetch,
   guardOptionsFromEnv,
   loadCatalog,
+  looksLikeHtml,
   makeAuthorizedFetch,
   missingCredentials,
   redactSecrets,
@@ -29,6 +31,7 @@ import {
 import { deploymentValues } from "../services/ingest/src/credentials/deployment.js";
 import { domainOf, factsOf, INGEST_DOMAINS, slotOf } from "../services/ingest/src/domains.js";
 import { interpretWith } from "../services/ingest/src/importers/auxiliary.js";
+import { ImporterError } from "../services/ingest/src/importers/child-process.js";
 import { type Compiled, decode } from "../services/ingest/src/importers/decode.js";
 import { importers } from "../services/ingest/src/importers/installed.js";
 import { acquire } from "../services/ingest/src/importers/plan.js";
@@ -48,9 +51,11 @@ import { type FeedFailure, renderReport } from "./lib/liveness-report.js";
  * The live catalogue check: each feed of the given region files fetched and
  * parsed the way the ingest service polls it, reference data included. A
  * payload its reader refuses is an `error` (the definition is wrong: URL,
- * format, mapping); a fetch that fails on the network or with an HTTP status, a
- * reference table that cannot be loaded, or a well-formed payload with no
- * records (nothing to report right now) is a `warning`. A feed whose credentials
+ * format, mapping), an index that plans the requests included; a fetch that fails
+ * on the network or with an HTTP status, a web page where the format reads none
+ * (the publisher's error or maintenance notice), a reference table that cannot be
+ * loaded, or a well-formed payload with no records (nothing to report right now) is
+ * a `warning`, and so is what a reader leaves out of its publisher's list. A feed whose credentials
  * are not set is skipped, so a runner without secrets checks the keyless feeds only. An
  * on-demand feed is fetched for one cell, the one holding its `onDemand.probe`.
  */
@@ -134,6 +139,31 @@ function dataRoles(feed: CatalogFeed): string[] {
   return [...roles.filter((r) => sources.has(r)), ...roles.filter((r) => !sources.has(r))];
 }
 
+/** The roles of a feed whose answers are web pages: what its format reads, and the listings another role walks. */
+function pageRoles(feed: CatalogFeed): ReadonlySet<string> {
+  const read = Object.entries(slotOf(feed).roles).flatMap(([role, { html }]) =>
+    html ? [role] : [],
+  );
+  const walked = Object.values(feed.endpoints).flatMap(({ each }) =>
+    each?.links === undefined ? [] : [each.role],
+  );
+  return new Set([...read, ...walked]);
+}
+
+const WEB_PAGE = "answered with a web page, not feed data";
+
+/** A document as it came, and whether it began as a web page does. */
+function peeked(source: Readable): { body: Readable; isPage: () => boolean } {
+  let head = Buffer.alloc(0);
+  async function* chunks() {
+    for await (const chunk of source) {
+      if (head.length < 256) head = Buffer.concat([head, Buffer.from(chunk).subarray(0, 256)]);
+      yield chunk;
+    }
+  }
+  return { body: Readable.from(chunks()), isPage: () => looksLikeHtml(head) };
+}
+
 async function checkFeed(
   feed: CatalogFeed,
   fetchFor: (timeoutSec?: number) => FetchFn,
@@ -204,6 +234,7 @@ async function checkFeed(
   const warnings: string[] = [];
   if (acquisition !== undefined && sessionOf(slot, feed) !== undefined) {
     // The whole plan from a state of none, as the first poll of an installation.
+    let port: AcquisitionPort | undefined;
     try {
       const started = performance.now();
       const planned: Facts = {
@@ -213,7 +244,7 @@ async function checkFeed(
         retained: [],
       };
       const signal = AbortSignal.timeout(acquisition.timeoutSec * 1000);
-      const port = new AcquisitionPort({
+      port = new AcquisitionPort({
         limits: acquisition,
         fetch: fetchFn,
         signal,
@@ -234,6 +265,8 @@ async function checkFeed(
         parseMs: Math.round(performance.now() - started),
       });
     } catch (err) {
+      if (port?.answers.some(({ body }) => body !== undefined && looksLikeHtml(body)))
+        return result("warning", WEB_PAGE);
       return result("error", redact(errorText(err)));
     }
   }
@@ -259,11 +292,14 @@ async function checkFeed(
   if (slot.modes.includes("stream")) {
     const open = bodyStreamFrom(fetchFn, redact);
     let opened = false;
+    let isPage = () => false;
     const tracked: BodyStreamFactory = async (url, init) => {
       opened = false;
       const body = await open(url, init);
       opened = true;
-      return body;
+      const document = peeked(body);
+      isPage = document.isPage;
+      return document.body;
     };
     try {
       const body = await fetchStreamedBody(feed, tracked, undefined, credentials);
@@ -274,6 +310,7 @@ async function checkFeed(
         ? result("warning", warnings.join("; "), records)
         : result("ok", undefined, records);
     } catch (err) {
+      if (isPage()) return result("warning", WEB_PAGE);
       return result(opened ? "error" : "warning", redact(errorText(err)));
     }
   }
@@ -287,7 +324,10 @@ async function checkFeed(
   const payloads: Record<string, readonly Buffer[]> = {};
   // Where each payload came from: a walk resolves its listings' links against it.
   const payloadUrls: Record<string, readonly string[]> = {};
+  const pages = pageRoles(feed);
   for (const role of dataRoles(feed)) {
+    // What came of a plan that did not end, by which its failure is judged.
+    const received: Buffer[] = [];
     const eachRole = feed.endpoints[role]?.each?.role;
     const eachSource = eachRole === undefined ? undefined : payloads[eachRole];
     const eachSourceUrls = eachRole === undefined ? undefined : payloadUrls[eachRole];
@@ -299,6 +339,9 @@ async function checkFeed(
         interpret: interpretWith(importers()),
         planned: plannedRole(importers(), facts),
         credentials,
+        onHeldOver: async (responses) => {
+          received.push(...responses.map(({ body }) => body));
+        },
         ...(cell ? { cell } : {}),
         ...(eachSource ? { eachSource } : {}),
         ...(eachSourceUrls ? { eachSourceUrls } : {}),
@@ -314,11 +357,16 @@ async function checkFeed(
         const { failed, total } = fetched.partitions;
         warnings.push(`endpoint ${role}: ${failed} of ${total} URLs failed`);
       }
+      if (fetched.status === "fetched" && fetched.lacks !== undefined)
+        warnings.push(`endpoint ${role}: ${fetched.lacks}`);
       payloads[role] = fetched.buffers;
       payloadUrls[role] = fetched.urls;
       facts.payloadEvidence = { ...facts.payloadEvidence, [role]: fetched.payloads };
     } catch (err) {
-      return result("warning", redact(errorText(err)));
+      if (!pages.has(role) && received.some(looksLikeHtml))
+        return result("warning", `endpoint ${role}: ${WEB_PAGE}`);
+      // The publisher answered, and the reader that plans the requests refused it.
+      return result(err instanceof ImporterError ? "error" : "warning", redact(errorText(err)));
     }
   }
 
@@ -347,6 +395,10 @@ async function checkFeed(
       parseMs,
     };
   } catch (err) {
+    const page = Object.entries(payloads).find(
+      ([role, bodies]) => !pages.has(role) && bodies.some(looksLikeHtml),
+    );
+    if (page !== undefined) return result("warning", `endpoint ${page[0]}: ${WEB_PAGE}`);
     return result("error", redact(errorText(err)));
   }
   // A reader refuses what it cannot read, so this is a feed with nothing to report right now.

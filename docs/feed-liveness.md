@@ -23,12 +23,14 @@ The result lists the feeds checked, skipped or unavailable. You can pass several
 
 ## Read the result
 
-| Outcome   | Next step                                                                                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ok`      | Check record counts against the expected product and area. An on-demand probe covers one cell. Verify publication separately on the running instance.                                |
-| `warning` | Inspect the endpoint, reference data and parser counts. A connection error or an empty result often produces a warning and a successful exit. Some providers have nothing to report. |
-| `error`   | Check the response format and any rejected records. A parse error or a failed GeoNet acquisition fails the check.                                                                    |
-| `skipped` | Check the reason. Disabled feeds, missing configuration, keyed feeds in keyless mode and deliberately unprobed formats have different remedies.                                      |
+| Outcome   | Next step                                                                                                                                                                                                                                                                                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ok`      | Check record counts against the expected product and area. An on-demand probe covers one cell. Verify publication separately on the running instance.                                                                                                                                                                                                                    |
+| `warning` | Inspect the endpoint, reference data and parser counts. A connection error, an HTTP error or an empty result produces a warning and a successful exit. Some providers have nothing to report. A web page in place of data counts the same, as publishers often show their maintenance notices that way. So does a list of which the parser leaves out a part on purpose. |
+| `error`   | Check the response format and any rejected records. A parse error, an index the parser refuses or a failed GeoNet acquisition fails the check.                                                                                                                                                                                                                           |
+| `skipped` | Check the reason. Disabled feeds, missing configuration, keyed feeds in keyless mode and deliberately unprobed formats have different remedies.                                                                                                                                                                                                                          |
+
+If the web page or HTTP error is still there in the next report, look for the publisher's notice of a new address. Some publishers refuse other countries or cloud addresses, so compare with a check from another network before you change the feed.
 
 [Italy's PUN](pun-qualification.md) needs a coordinated national download, so the checker skips it. [Japan's JMA](jma-ingestion.md) requires persistent request accounting. The checker warns without downloading its reports. Use the actual worker's status for both.
 

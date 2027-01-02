@@ -44,6 +44,11 @@ export interface RoleDescriptor {
   required: boolean;
   decoders?: readonly string[];
   /**
+   * Set on a role whose answers are web pages the format reads. For any other
+   * role a page is no data: a publisher's error, sign-in or maintenance notice.
+   */
+  html?: true;
+  /**
    * A role whose answers hold only the changes since the previous one, over
    * the snapshot the named role holds: a poll decodes every answer since that
    * role's last fetch, oldest first, and a fresh snapshot starts them anew.
