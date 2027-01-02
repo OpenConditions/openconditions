@@ -20,7 +20,7 @@ test("hazardsDomain registers the cap format over its alerts, index and areas ro
   expect(cap.roles).toEqual({
     alerts: { required: true },
     index: { required: false },
-    areas: { required: false },
+    areas: { required: false, beside: true },
   });
   for (const [code, format] of Object.entries(hazardsDomain.slots)) expect(format.id).toBe(code);
 });
