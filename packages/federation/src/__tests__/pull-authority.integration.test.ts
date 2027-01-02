@@ -1,5 +1,7 @@
+import { releaseHold, sealInstanceId } from "@openconditions/core/server";
 import { sealRecord } from "@openconditions/model";
 import {
+  eraseRecord,
   publishSources,
   reconcileFederation,
   rollupObservations,
@@ -8,10 +10,10 @@ import {
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
-import { setPermissions } from "@openconditions/test-database";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createTestDatabase, setPermissions } from "@openconditions/test-database";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
-import { ensureJournalEpoch, readOutbox } from "../index.js";
+import { ensureJournalEpoch, type JournalIdentity, readOutbox } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
 import { readCurrentPage, readProducts, requestGrants } from "../publish/index.js";
 import {
@@ -302,6 +304,61 @@ describe("erasure", () => {
     expect((await shown(b, "situation", clock.now)).size).toBe(0);
     expect(await exchange.ask([HISTORY])).toMatchObject([{ status: "replaced" }]);
     await exchange.walk(EVENTS);
+    expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("kept")]);
+  });
+
+  it("reaches a holder whose place lies ahead of a publisher that was rolled back in place", async () => {
+    const publisher = await startInstance(A, clock);
+    onTestFinished(() => publisher.db.close());
+    await publishCatalogue(publisher);
+    await poll(publisher, EVENTS, clock.now, {
+      situations: [closure("gone", clock.now), closure("kept", clock.now)],
+    });
+    await sealInstanceId(publisher.sql, A);
+    const was = await ensureJournalEpoch(publisher.sql, { now: clock.now });
+    const [place] = await publisher.sql<JournalIdentity[]>`
+      SELECT database_oid::text AS "databaseOid", system_identifier::text AS "systemIdentifier"
+        FROM conditions.federation_journal`;
+    const snapshot = await createTestDatabase({ copyOf: publisher.db });
+    onTestFinished(() => snapshot.close());
+    // What its holder reads of it afterwards is further than the snapshot got.
+    const before = new Exchange(publisherOf(publisher, clock), receiverOf(b, clock));
+    await before.ask([HISTORY]);
+    for (let i = 0; i < 3; i++) {
+      clock.advance(60);
+      await poll(
+        publisher,
+        EVENTS,
+        clock.now,
+        { situations: [closure(`later${i}`, clock.now)] },
+        { complete: false },
+      );
+      await before.round();
+    }
+    expect((await shown(b, "situation", clock.now)).has(id("gone"))).toBe(true);
+
+    clock.advance(60);
+    await snapshot.sql`SELECT conditions.after_restore('snapshot', now())`;
+    await snapshot.sql`UPDATE conditions.instance_recovery SET restored_at = ${clock.now}`;
+    await snapshot.sql.begin((tx) => releaseHold(tx));
+    const rolledBack = { ...publisher, sql: snapshot.sql };
+    const now = await ensureJournalEpoch(snapshot.sql, { now: clock.now, identity: place! });
+    expect(now.epoch).not.toBe(was.epoch);
+    await eraseRecord(
+      rolledBack.sql,
+      { class: "situation", id: id("gone") },
+      { registry, instanceId: A, now: clock.now },
+    );
+    const again = new Exchange(publisherOf(rolledBack, clock), receiverOf(b, clock));
+    await again.round();
+    // Nothing of the former history is shown, and what holds in the new one is read from its start.
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    clock.advance(60);
+    await poll(rolledBack, EVENTS, clock.now, {
+      situations: [closure("gone", clock.now), closure("kept", clock.now)],
+    });
+    await again.ask([HISTORY]);
+    await again.round();
     expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("kept")]);
   });
 

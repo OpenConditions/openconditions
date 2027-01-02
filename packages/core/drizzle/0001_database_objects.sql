@@ -495,6 +495,10 @@ BEGIN
     VALUES ('database', since, base, jsonb_strip_nulls(jsonb_build_object('backup', backup)));
     -- Dated files survive, but the restored listing is not a current snapshot.
     DELETE FROM conditions.archive_file;
+    -- A database rolled back in place looks like the one peers read from, and is not:
+    -- without its row the journal answers nobody until the federation service, at its
+    -- start, begins another history of every source, which voids every place and grant of before.
+    DELETE FROM conditions.federation_journal;
     PERFORM conditions.reset_received(now());
     UPDATE conditions.source_approval SET generation = generation + 1, updated_at = now(),
       blocked = CASE WHEN blocked = 'unused' THEN blocked ELSE 'recovering' END

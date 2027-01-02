@@ -4,6 +4,7 @@
  * callers start one, and how long the fence holds back committed entries
  * while another session's write transaction is open.
  */
+import { sealInstanceId } from "@openconditions/core/server";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -215,6 +216,21 @@ describe("ensureJournalEpoch", () => {
       database_oid: current!.oid,
       system_identifier: current!.system_identifier,
     });
+  });
+
+  it("starts a new epoch once a restore was noted, though the database is the one it was", async () => {
+    await journalSomething("rolled-back");
+    const before = await journal();
+    await sealInstanceId(sql, "rolled-back.example.org");
+    // Rolled back in place, its ids, its timeline and its name are as they were.
+    await sql`SELECT conditions.after_restore('snapshot', now())`;
+    await expect(readJournalLag(sql, NOW)).rejects.toThrow(/has no row/);
+    const started = await ensureJournalEpoch(sql, { now: NOW });
+    expect(started).toMatchObject({ started: true, reason: "requested" });
+    expect(started.epoch).not.toBe(before!.epoch);
+    expect(await journalSize(sql)).toBe(0);
+    await sql`DELETE FROM conditions.instance_recovery`;
+    await sql`DELETE FROM conditions.instance_identity`;
   });
 
   it("starts a new epoch when the database's OID differs from the stored one", async () => {

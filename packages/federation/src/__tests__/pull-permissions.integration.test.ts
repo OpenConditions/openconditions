@@ -251,6 +251,8 @@ it.each(["block", "alias policy", "restore", "journal"] as const)(
       await holdRestored(b.sql, { backup: "fixture" });
       expect((await visible()).size).toBe(0);
       expect(await b.sql.begin((tx) => releaseHold(tx))).toBe(true);
+      // As the service does at its start: peers read this instance from the start as well.
+      expect(await ensureJournalEpoch(b.sql, { now: clock.now })).toMatchObject({ started: true });
     } else {
       expect(await ensureJournalEpoch(b.sql, { now: clock.now })).toMatchObject({ started: false });
       expect((await visible()).size).toBe(1);
