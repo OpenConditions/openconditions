@@ -25,8 +25,11 @@ import { singleFlight } from "./single-flight.js";
 
 /** How often expired and orphaned records are tombstoned, old tombstones purged and old revisions pruned. */
 const RECORD_SWEEP_CRON = "*/5 * * * *";
-/** Every five minutes fusions follow the sources that lapsed or came back. */
-const FUSION_FLIP_CRON = "2-59/5 * * * *";
+/**
+ * Every minute fusions follow the sources that lapsed, came back or changed hands. Until
+ * they do, a source that is read here again is missing from them. Looking costs one query.
+ */
+const FUSION_FLIP_CRON = "* * * * *";
 /** History partitions are created ahead and dropped behind every hour, and the hours that ended are summarised. */
 const HISTORY_CRON = "5 * * * *";
 /** The daily rollups run once the night's lateness has passed. */

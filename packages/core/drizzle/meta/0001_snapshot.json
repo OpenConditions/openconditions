@@ -1,6 +1,6 @@
 {
-  "id": "34b4eaab-9a30-4ce4-b73f-8bc396007098",
-  "prevId": "c500a8e3-a061-4c43-84d8-60d98a16f493",
+  "id": "75aef0e0-7caf-4dae-a5af-036fe103ed1d",
+  "prevId": "8d451ee7-3624-4abe-9969-9fc74fce0153",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -11840,6 +11840,12 @@
         "fusion_fresh_since": {
           "name": "fusion_fresh_since",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fusion_received": {
+          "name": "fusion_received",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         },

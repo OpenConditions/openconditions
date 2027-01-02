@@ -111,7 +111,7 @@ For requests and filters, see [Read the API](api.md). To follow a database query
 
 Canonical features combine visible members only. `provenance.derivedFrom` lists members and `mergedSources` credits other suppliers. For properties that support fusion, `canonical=1` selects a combined reading. A public result can use `@fused` when all contributors are public, otherwise it needs a separate `@fused-public` result from eligible contributors. If no public location or result is available, the reading can be absent.
 
-Changes to restrictions, source tier or licence classification can trigger a background refresh of affected clusters. While it runs, a public reader may see individual readings before a combined result becomes available. Check [licensing](licensing.md) before reusing data.
+Changes to restrictions, source tier or licence classification can trigger a background refresh of affected clusters. While it runs, a public reader may see individual readings before a combined result becomes available. If you [choose another origin for a source](federation-onboarding.md#choose-or-switch-the-origin-of-a-source), the combined readings follow within about a minute. Once a peer is chosen, they prefer your other sources. When the peer's records are shown, your own readings and locations of that source no longer count. Check [licensing](licensing.md) before reusing data.
 
 ### Exact fire-density cell suppliers
 

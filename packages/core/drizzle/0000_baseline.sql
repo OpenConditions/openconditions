@@ -1607,6 +1607,7 @@ CREATE TABLE "conditions"."source" (
 	"fusion_licenses" text,
 	"fusion_stale" boolean,
 	"fusion_fresh_since" timestamp with time zone,
+	"fusion_received" boolean,
 	"cadence_sec" integer NOT NULL,
 	"freshness_window_sec" integer NOT NULL,
 	"raw_retention" text,

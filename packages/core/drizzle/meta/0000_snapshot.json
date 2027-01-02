@@ -1,5 +1,5 @@
 {
-  "id": "c500a8e3-a061-4c43-84d8-60d98a16f493",
+  "id": "8d451ee7-3624-4abe-9969-9fc74fce0153",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -11840,6 +11840,12 @@
         "fusion_fresh_since": {
           "name": "fusion_fresh_since",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fusion_received": {
+          "name": "fusion_received",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         },

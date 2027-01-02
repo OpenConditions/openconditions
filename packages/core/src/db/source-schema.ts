@@ -94,11 +94,13 @@ export const source = conditionsSchema.table(
     fusionLicenses: text("fusion_licenses"),
     /**
      * Whether this source was stale when its fusions were last brought in step
-     * with that, and the return (`source_status.fresh_since`) they took in. Null
-     * until it first lapsed: what it writes is fused as fresh.
+     * with that, the return (`source_status.fresh_since`) they took in, and whether
+     * a peer's readings of it were shown then (`conditions.source_is_received`). Null
+     * until it first lapsed or changed hands: what it writes is fused as fresh.
      */
     fusionStale: boolean("fusion_stale"),
     fusionFreshSince: tstz("fusion_fresh_since"),
+    fusionReceived: boolean("fusion_received"),
     cadenceSec: integer("cadence_sec").notNull(),
     freshnessWindowSec: integer("freshness_window_sec").notNull(),
     rawRetention: text("raw_retention"),

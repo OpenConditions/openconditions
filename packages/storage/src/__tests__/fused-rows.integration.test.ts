@@ -1,4 +1,4 @@
-import { latestOfFeatures } from "@openconditions/core";
+import { latestOfFeatures, listLatestObservations } from "@openconditions/core";
 import {
   FUSED_PUBLIC_SOURCE_ID,
   FUSED_SOURCE_ID,
@@ -352,6 +352,93 @@ describe("a contributor's source going stale, or fresh again", () => {
     } finally {
       await polled(sql, RESTRICTED, LATER);
       await flips(LATER);
+    }
+  });
+});
+
+/** Who speaks for a source: whom it is to be read from, and whose records are shown until that is settled. */
+const readFrom = (id: string, origin: string | null, shown: string | null, settled = true) => sql`
+  INSERT INTO conditions.source_authority
+    (source_id, logical_id, origin, generation, shown_origin, shown_generation, chosen_at, chosen_by)
+  VALUES (${id}, ${id}, ${origin}, 2, ${shown}, ${settled ? 2 : 1}, now(), 'test')
+  ON CONFLICT (source_id) DO UPDATE SET origin = excluded.origin,
+    shown_origin = excluded.shown_origin, shown_generation = excluded.shown_generation`;
+const readHereAgain = async () => {
+  await sql`DELETE FROM conditions.source_authority`;
+  await flips(LATER);
+};
+
+describe("a contributor read from a peer", () => {
+  /** The prices of a grade that the canonical view of the readings gives each scope. */
+  const shown = async (grade: string) => {
+    const canonical = await canonicalId();
+    const of = async (scope: "operator" | "public") => {
+      const { records } = await listLatestObservations(
+        { execute: (q, p) => sql.unsafe(q, p as never[]) as never },
+        registry,
+        { canonical: true, scope, at: new Date(LATER), properties: ["fuel.price"], limit: 1000 },
+      );
+      return records.flatMap((r) => {
+        const { featureId, componentKey } = r["subject"] as Record<string, string>;
+        return featureId === canonical && componentKey!.split("/").at(-1) === grade
+          ? [(r["result"] as Rec)["amount"]]
+          : [];
+      });
+    };
+    return { operator: await of("operator"), public: await of("public") };
+  };
+  const contributors = async (grade: string) =>
+    sql<{ source_id: string; fused_sources: string[]; fused_location_source: string }[]>`
+      SELECT source_id, fused_sources, fused_location_source FROM conditions.observation_latest
+       WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
+         AND feature_id = ${await canonicalId()} AND property = 'fuel.price'
+         AND (component_key = ${grade} OR component_key LIKE ${`%/${grade}`}) ORDER BY source_id`;
+  const registered = (priceOf("e5")["result"] as Rec)["amount"] as string;
+
+  test("leaves the fusion, and its sibling is shown all the way there and back", async () => {
+    expect(await shown("e5")).toEqual({ operator: ["1.999"], public: [registered] });
+    expect(await shown("e10")).toEqual({ operator: ["1.899"], public: [] });
+    try {
+      // Chosen, and not read whole yet. Nobody asks for the mirror's prices any more, so the
+      // register's count before them. What the mirror alone says stands until then.
+      await readFrom(RESTRICTED, "peer.example", null, false);
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await shown("e10")).toEqual({ operator: ["1.899"], public: [] });
+
+      // What the peer sent is shown from here on. Nobody has looked at the fusions yet.
+      await readFrom(RESTRICTED, "peer.example", "peer.example");
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await shown("e10")).toEqual({ operator: [], public: [] });
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await contributors("e5")).toEqual([
+        { source_id: FUSED_SOURCE_ID, fused_sources: [PUBLIC], fused_location_source: PUBLIC },
+      ]);
+      expect(await contributors("e10")).toEqual([]);
+      expect(await flips(LATER)).toBe(0);
+
+      // Collected here again, and the peer's are shown until that was read whole.
+      await readFrom(RESTRICTED, null, "peer.example", false);
+      await refresh();
+      expect(await contributors("e10")).toEqual([]);
+      await readFrom(RESTRICTED, null, null);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: ["1.999"], public: [registered] });
+      expect(await shown("e10")).toEqual({ operator: ["1.899"], public: [] });
+    } finally {
+      await readHereAgain();
+    }
+  });
+
+  test("takes no sibling with it where nobody looked between the choice and the change", async () => {
+    try {
+      await readFrom(RESTRICTED, "peer.example", "peer.example");
+      expect(await flips(LATER)).toBe(1);
+      expect(await shown("e5")).toEqual({ operator: [registered], public: [registered] });
+    } finally {
+      await readHereAgain();
     }
   });
 });
@@ -926,6 +1013,19 @@ describe("where a crowd-won public fusion sits", () => {
 
   test("a crowd fusion with no public member to sit at is not public", async () => {
     await refreshCrowd(STALE, { registerRestricted: true });
+    expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(relay)]]);
+  });
+
+  test("no fusion sits where a source puts the station that is read from a peer", async () => {
+    await refreshCrowd(STALE, { registerRestricted: true });
+    try {
+      // The relay states no reading here, only the place.
+      await readFrom(RELAY, "peer.example", "peer.example");
+      expect(await flips(LATER)).toBeGreaterThan(0);
+      expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(twin)]]);
+    } finally {
+      await readHereAgain();
+    }
     expect(located(await fusedOf("e10"))).toEqual([[FUSED_SOURCE_ID, false, at(relay)]]);
   });
 
