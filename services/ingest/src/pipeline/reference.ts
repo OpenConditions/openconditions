@@ -25,13 +25,6 @@ import { downloadDocument, readDocument } from "./held-document.js";
 import { resolveMobilithekReference } from "./mobilithek-reference.js";
 import { ReferenceCache } from "./reference-cache.js";
 
-/**
- * The shortest time between two loads of a table a payload found outdated. A
- * publisher whose two documents disagree for hours must not have its table
- * downloaded on every poll.
- */
-const OUTDATED_RELOAD_MS = 15 * 60_000;
-
 // A process may retain at most one maximum-size reader artifact's worth of
 // compiled tables. Under pressure the least recently used table goes first.
 const MAX_TABLE_BYTES = 256 * 1024 * 1024;
@@ -169,7 +162,7 @@ export async function loadReference(
     ]);
     const cached = binding.lookup(key);
     table = cached?.table;
-    const early = cached?.outdated && now() - cached.triedAt >= OUTDATED_RELOAD_MS;
+    const early = cached?.outdated && now() - cached.triedAt >= cached.outdatedMs;
     if (!cached || now() - cached.fetchedAt >= endpoint.cadenceSec * 1000 || early) {
       if (cached) cached.triedAt = now();
       const target =

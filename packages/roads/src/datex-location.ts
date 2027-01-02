@@ -132,9 +132,10 @@ const agreed = <T>(values: readonly T[]): T | undefined =>
  *
  * An Alert-C direction both ways or opposite to the coded one, or Alert-C
  * directions that disagree from one location to the next, hold whatever a
- * bearing says: the bearing is how the road runs at one point. Otherwise a bearing comes first, as it alone tells
- * the carriageways of a point apart without the location table, then the
- * Alert-C direction, then the one DGT states along the road (see
+ * bearing says: the bearing is how the road runs at one point. Otherwise a
+ * bearing comes first, as it alone tells the carriageways of a point apart
+ * without the location table, then the Alert-C direction, then the one DGT
+ * states along the road (see
  * `DatexCameraDevice.directionRoad`). `tpegDirection` is not read: DGT gives
  * `eastBound` for both ways of a road.
  */

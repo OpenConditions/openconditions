@@ -1,10 +1,19 @@
 import type { Compiled } from "../importers/decode.js";
 
+/**
+ * The shortest time between two loads of a table a payload found outdated. A
+ * publisher whose two documents disagree for hours must not have its table
+ * downloaded on every poll.
+ */
+const OUTDATED_RELOAD_MS = 15 * 60_000;
+
 interface Entry {
   table: Compiled;
   fetchedAt: number;
   triedAt: number;
   outdated?: true;
+  /** How long it is kept although outdated: twice as long each time it came back as it was. */
+  outdatedMs: number;
 }
 
 /** One live binding per feed and role. Replacing it also invalidates a load in flight. */
@@ -74,6 +83,8 @@ export class ReferenceCache {
       store: (table: Compiled, now: number) => {
         const { key } = binding;
         if (!current() || !key) return;
+        const last = this.#tables.get(key);
+        const same = last?.outdated && Buffer.from(last.table.data).equals(table.data);
         this.#drop(key);
         const size = table.data.buffer.byteLength;
         if (size > this.maxBytes) return;
@@ -81,7 +92,12 @@ export class ReferenceCache {
           if (this.#bytes + size <= this.maxBytes) break;
           this.#drop(oldest);
         }
-        this.#tables.set(key, { table, fetchedAt: now, triedAt: now });
+        this.#tables.set(key, {
+          table,
+          fetchedAt: now,
+          triedAt: now,
+          outdatedMs: same ? last.outdatedMs * 2 : OUTDATED_RELOAD_MS,
+        });
         this.#bytes += size;
       },
     };

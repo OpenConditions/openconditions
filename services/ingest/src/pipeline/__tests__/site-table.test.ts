@@ -73,14 +73,38 @@ describe("loadReference — a DATEX route table", () => {
 
     // A failed load keeps the table, and waits as well.
     answer = () => new Response("down", { status: 503 });
-    expect(await at(50)).toEqual(table);
-    expect(await at(55)).toEqual(table);
+    expect(await at(65)).toEqual(table);
+    expect(await at(70)).toEqual(table);
     expect(fetchFn).toHaveBeenCalledTimes(3);
 
     answer = () => new Response(new Uint8Array(SITES), { status: 200 });
-    await at(65);
-    await at(90);
+    await at(95);
+    await at(100);
     expect(fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("asks less and less often for a table that stays as it was", async () => {
+    const feed = flowFeed({ url: "https://example.test/sites.xml", cadenceSec: 6 * 3600 });
+    let body = SITES.toString();
+    const fetchFn = vi.fn(async () => new Response(body, { status: 200 }));
+    const t0 = Date.parse("2026-10-03T00:00:00Z");
+    const loadsAt: number[] = [];
+    const pollUntil = async (from: number, to: number) => {
+      for (let minute = from; minute < to; minute += 5) {
+        const before = fetchFn.mock.calls.length;
+        await loadReference(feed, "sites", fetchFn as never, () => t0 + minute * 60_000);
+        if (fetchFn.mock.calls.length > before) loadsAt.push(minute);
+        referenceOutdated(feed, "sites");
+      }
+    };
+
+    await pollUntil(0, 240);
+    expect(loadsAt).toEqual([0, 15, 45, 105, 225]);
+
+    // Another table may hold what was missing, and the one after it soon as well.
+    body = body.replaceAll(/ version="(\d+)"/g, ' version="1$1"');
+    await pollUntil(240, 485);
+    expect(loadsAt.slice(5)).toEqual([465, 480]);
   });
 
   it("keeps the last whole route table when a download breaks off", async () => {

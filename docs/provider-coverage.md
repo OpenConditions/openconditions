@@ -43,7 +43,7 @@ Look for a duration in seconds under `result` and the start and end of the measu
 | `timelinessPct`   | How recent the data are. NDW describes 100 as up to 5 minutes old on average, 80 as 5 to 10 minutes and 0 as up to 30 minutes. |
 | `expected`        | The time NDW normally expects at this moment. It can include everyday congestion, so do not use it as the time in free flow.   |
 
-If NDW marks a time as faulty or has too little data, the next poll replaces the old time with a result of type `unknown`. The same happens to a time that names another revision of its route than the table on your server. Ingest then loads the table again, at most every 15 minutes. It normally does so once an hour. A route that disappears from the table is withdrawn. If a download breaks off, or says nothing usable about most routes, the poll fails and changes nothing.
+If NDW marks a time as faulty or has too little data, the next poll replaces the old time with a result of type `unknown`. The same happens to a time that names another revision of its route than the table on your server. Ingest then loads the table again after at least 15 minutes, and waits twice as long each time the table comes back unchanged. It normally loads it once an hour. A route that disappears from the table is withdrawn. If a download breaks off, or says nothing usable about most routes, the poll fails and changes nothing.
 
 The same files hold times calculated from induction loops and from number plates. Ingest leaves both out. The loops already supply speeds to `nl-ndw-flow`, and many number plate routes have a length that contradicts their line.
 
