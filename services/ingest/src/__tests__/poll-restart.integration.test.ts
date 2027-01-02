@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IngestRole } from "@openconditions/core/server";
@@ -7,6 +7,7 @@ import { createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
+  requestRawPurges,
   retentionClasses,
   syncSources,
 } from "@openconditions/storage";
@@ -72,7 +73,7 @@ const weather = {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.provider_account, conditions.dispatch_reservation,
     conditions.source_poll_attempt, conditions.source_status, conditions.source_endpoint, conditions.source_approval,
-    conditions.ingest_role_lease, conditions.source, conditions.feature, conditions.situation CASCADE`;
+    conditions.ingest_role_lease, conditions.raw_purge, conditions.source, conditions.feature, conditions.situation CASCADE`;
 });
 const volumes: string[] = [];
 afterEach(async () => {
@@ -121,6 +122,7 @@ async function worker(
   const calls: string[] = [];
   let now = at(0);
   let dying = false;
+  let then: (() => Promise<void>) | undefined;
   const poll: { result?: RunResult } = {};
   const authority = await testAuthority(sql, role);
   await approveFeed(sql, feed, role);
@@ -171,6 +173,7 @@ async function worker(
               : Reflect.get(client, name),
         });
         poll.result = await runSource(src, dying ? { ...deps, sql: gone } : deps);
+        await then?.();
         return poll.result;
       },
       ...(volume
@@ -184,9 +187,16 @@ async function worker(
     job,
     fetchState,
     calls,
-    /** One poll at that time. A process that `dies` stores nothing of it after its requests. */
-    async tick(seconds: number, { dies = false } = {}) {
+    /**
+     * One poll at that time. A process that `dies` stores nothing of it after its requests.
+     * `before` happens between the poll and what the process keeps of it.
+     */
+    async tick(
+      seconds: number,
+      { dies = false, before }: { dies?: boolean; before?: () => Promise<void> } = {},
+    ) {
       now = at(seconds);
+      then = before;
       delete poll.result;
       dying = dies;
       await job.trigger();
@@ -520,6 +530,52 @@ it("IRVE goes on from its volume after a start, with validators and without anot
   const lost = await onVolume();
   expect((await lost.tick(DAY + 3600)).error).toBeUndefined();
   expect(lost.calls).toEqual(["main", "status", "tariffs"]);
+}, 60_000);
+
+/** Nothing of the source may be kept: what was downloaded before is to go. */
+const forbidsFiles = (feed: PermittedFeed) =>
+  sql.begin(async (tx) => {
+    await tx`UPDATE conditions.source SET raw_retention = 'none' WHERE id = ${feed.id}`;
+    await requestRawPurges(tx, [feed.id]);
+  });
+const allowsFiles = (feed: PermittedFeed) =>
+  sql`UPDATE conditions.source SET raw_retention = 'default' WHERE id = ${feed.id}`;
+const keptIn = (volume: string) => readdir(join(volume, "acquisition")).catch(() => []);
+
+it("IRVE writes no answer beside an erasure it cannot place it before or after", async () => {
+  await syncSources(sql, [irve]);
+  await partitions();
+  const volume = await newVolume();
+  const { job, tick, calls } = await worker(irve, "primary", undefined, createFetchState(), volume);
+  // Nothing may be kept as it starts, so nobody tells it what was erased last.
+  await forbidsFiles(irve);
+  const first = await tick(0, {
+    before: async () => {
+      await forbidsFiles(irve);
+      await allowsFiles(irve);
+    },
+  });
+  expect(first.error).toBeUndefined();
+  expect(await keptIn(volume)).toEqual([]);
+  // What it was answered before is asked for again, and that may be kept.
+  expect((await tick(3600)).error).toBeUndefined();
+  expect(calls).toEqual(["main", "status", "tariffs", "main", "status (conditional)", "tariffs"]);
+  expect(await keptIn(volume)).toHaveLength(1);
+  job.stop();
+}, 60_000);
+
+it("IRVE goes on after a pause without what was erased meanwhile", async () => {
+  await syncSources(sql, [irve]);
+  await partitions();
+  const volume = await newVolume();
+  const first = await worker(irve, "primary", undefined, createFetchState(), volume);
+  expect((await first.tick(0)).error).toBeUndefined();
+  const memory = first.job.retire("paused");
+  await forbidsFiles(irve);
+  await allowsFiles(irve);
+  const next = await worker(irve, "primary", memory, first.fetchState, volume);
+  expect((await next.tick(3600)).error).toBeUndefined();
+  expect(next.calls).toEqual(["main", "status (conditional)", "tariffs"]);
 }, 60_000);
 
 it("a feed of one daily file needs no second download after a start with its volume", async () => {

@@ -67,6 +67,8 @@ export interface FeedJobContext {
 export interface FeedMemory {
   roles: RoleState;
   requests: Readonly<Record<string, string>>;
+  /** After which erasure its answers of slower endpoints came ({@link FeedJob}); absent, nobody knows. */
+  cacheGeneration?: string | null | undefined;
 }
 
 /**
@@ -102,6 +104,10 @@ export class FeedJob {
   #expression: string;
   #roles: RoleState;
   #fetchState: RunDeps["fetchState"];
+  /**
+   * The erasure after which what is held was downloaded, null before the first. Undefined
+   * until it was read: what came by then may be from before any.
+   */
   #cacheGeneration: string | null | undefined;
   #running = false;
   /** Ticks passed while there was no room for a poll, or for what it fetched. */
@@ -124,6 +130,7 @@ export class FeedJob {
     this.#importers = ctx.deps.importers;
     this.#fetchState = ctx.deps.fetchState;
     this.#roles = memory ? carriedOver(memory, feed, this.#fetchState) : createRoleState();
+    this.#cacheGeneration = memory?.cacheGeneration;
     this.#expression = feedCron(feed.id, feed.cadenceSec, feed.product);
     this.#cron = this.#timer();
     ctx.metrics?.schedule(feed);
@@ -176,7 +183,12 @@ export class FeedJob {
   }
 
   #memory(feed: PermittedFeed): FeedMemory {
-    return { roles: this.#roles, requests: answerKeys(feed) };
+    return {
+      roles: this.#roles,
+      requests: answerKeys(feed),
+      // A feed that works from files on the volume reads them anew.
+      ...(this.#keepsSlow(feed) ? { cacheGeneration: this.#cacheGeneration } : {}),
+    };
   }
 
   /** Ends the feed's work here, a poll under way included, and hands out what it knew. */
@@ -352,15 +364,34 @@ export class FeedJob {
     );
   }
 
-  /** Looks once, before its first poll, what the process before this one was answered. */
+  /**
+   * Goes on from the erasure `cacheGeneration` names. Answers from before it, or that nobody can
+   * place, may still say what was erased: they are dropped, and false is returned.
+   */
+  #follow(feed: PermittedFeed, cacheGeneration: string | null): boolean {
+    if (this.#cacheGeneration === cacheGeneration) return true;
+    this.#cacheGeneration = cacheGeneration;
+    for (const role of slowRoles(feed)) {
+      discardRole(this.#roles, role);
+      forgetAnswers(feed.id, this.#fetchState, role);
+    }
+    return false;
+  }
+
+  /**
+   * Looks once, before its first poll, what the process before this one was answered. Which
+   * erasure came last has to be known before anything is asked for, so that is read until it is.
+   */
   async #recallAnswers(feed: PermittedFeed): Promise<void> {
-    if (this.#written !== undefined || this.#fetchState === undefined || !this.#keepsSlow(feed))
-      return;
+    const first = this.#written === undefined;
+    if (!first && this.#cacheGeneration !== undefined) return;
+    if (this.#fetchState === undefined || !this.#keepsSlow(feed)) return;
     const state = this.#fetchState;
     const intervals = slowRoles(feed).map((role) => feed.endpoints[role]?.cadenceSec ?? 0);
     try {
       await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }, tx) => {
-        this.#cacheGeneration = cacheGeneration;
+        this.#follow(feed, cacheGeneration);
+        if (!first) return;
         const cache = await loadAcquisitionCache(
           this.#cachePath(feed, cacheGeneration),
           requestDigest(feed),
@@ -371,7 +402,7 @@ export class FeedJob {
     } catch (error) {
       coreLog.warn(`[scheduler] ${feed.id}: answers not read back:`, error);
     }
-    this.#written = this.#answersOf(feed);
+    if (first) this.#written = this.#answersOf(feed);
   }
 
   /** Which answers of slower endpoints were accepted, as one comparable text. */
@@ -400,17 +431,7 @@ export class FeedJob {
     this.#written = answers;
     try {
       const written = await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }) => {
-        const erased =
-          this.#cacheGeneration !== undefined && this.#cacheGeneration !== cacheGeneration;
-        this.#cacheGeneration = cacheGeneration;
-        if (erased) {
-          // Records of it were erased since, and what is held may still say them.
-          for (const role of slowRoles(feed)) {
-            discardRole(this.#roles, role);
-            forgetAnswers(feed.id, this.#fetchState, role);
-          }
-          return undefined;
-        }
+        if (!this.#follow(feed, cacheGeneration)) return undefined;
         const path = this.#cachePath(feed, cacheGeneration);
         return saveAcquisitionCache(path, requestDigest(feed), roles, state);
       });
