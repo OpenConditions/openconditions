@@ -340,7 +340,7 @@ it("brings back nothing that is past its own time for an entry that does not nam
 describe("a situation of several records of which one cannot be read", () => {
   interface Part {
     id: string;
-    type?: "Accident" | "VehicleObstruction" | "RoadOrCarriagewayOrLaneManagement";
+    type?: "Accident" | "PublicEvent" | "VehicleObstruction" | "RoadOrCarriagewayOrLaneManagement";
     does?: "roadClosed" | "laneClosures";
     /** Where it is, and until when. */
     at?: number;
@@ -380,6 +380,7 @@ describe("a situation of several records of which one cannot be read", () => {
       </pointCoordinates></pointByCoordinates></groupOfLocations>`
       }
       ${type === "Accident" ? "<accidentType>collision</accidentType>" : ""}
+      ${type === "PublicEvent" ? "<publicEventType>sportsMeeting</publicEventType>" : ""}
       ${type === "VehicleObstruction" ? "<vehicleObstructionType>vehicleOnFire</vehicleObstructionType>" : ""}
       ${does === undefined ? "" : `<roadOrCarriagewayOrLaneManagementType>${does}</roadOrCarriagewayOrLaneManagementType>`}
     </situationRecord>`;
@@ -585,14 +586,23 @@ describe("a situation of several records of which one cannot be read", () => {
   it("is as severe as what is left of it", async () => {
     const { poll, stored } = await situations("parts-lowered");
     const severity = async () => (await stored())["S"]!["severity"];
-    const lane: Part = { id: "A", does: "laneClosures" };
-    await poll(0, lane);
-    const alone = await severity();
-    await poll(5, lane, { ...LANE, does: "roadClosed" });
-    expect(await severity()).toEqual({ label: "major", source: "derived" });
-    await poll(10, lost(lane));
-    expect(await severity()).toEqual(alone);
-    expect(alone).not.toMatchObject({ label: "major" });
+    for (const [i, first] of (
+      [
+        { id: "A", does: "laneClosures" },
+        // Of this kind alone nobody can say how severe it is.
+        { id: "A", type: "PublicEvent" },
+      ] satisfies Part[]
+    ).entries()) {
+      await poll(i * 20, first);
+      const alone = await severity();
+      await poll(i * 20 + 5, first, { ...LANE, does: "roadClosed" });
+      expect(await severity()).toEqual({ label: "major", source: "derived" });
+      await poll(i * 20 + 10, lost(first));
+      expect(await severity()).toEqual(alone);
+      expect(alone).toEqual(
+        i === 0 ? { label: "moderate", source: "derived" } : { label: "unknown" },
+      );
+    }
   });
 
   it.each([
