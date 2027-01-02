@@ -1,4 +1,9 @@
-import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework/importer";
+import {
+  instantMs,
+  type ParseOutput,
+  type RecordDraft,
+  recordSkipped,
+} from "@openconditions/ingest-framework/importer";
 import {
   type DirectionRef,
   type ExternalId,
@@ -391,9 +396,10 @@ export function imageReading(
   const thumbnailUrl = still(input.thumbnailUrl);
   const streamUrl = streamUrlOf(input.streamUrl);
   const fetched = Date.parse(ctx.fetchedAt);
-  const stated = input.imageAt === undefined ? Number.NaN : Date.parse(input.imageAt);
+  const stated = input.imageAt === undefined ? undefined : instantMs(input.imageAt.trim());
+  if (input.imageAt !== undefined && stated === undefined) recordSkipped(feed.id, "unknown_value");
   // An image cannot be newer than the fetch that read of it: a later time is the fetch's.
-  const held = Number.isFinite(stated) ? Math.min(stated, fetched) : undefined;
+  const held = stated === undefined ? undefined : Math.min(stated, fetched);
   const imageAt = held === undefined ? undefined : utcInstant(new Date(held));
   const at = held ?? fetched;
   const source = provenance(feed, input.cameraId, clean(input.upstream));

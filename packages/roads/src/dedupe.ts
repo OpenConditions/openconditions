@@ -1,4 +1,4 @@
-import { haversineMeters } from "@openconditions/core";
+import { haversineMeters, toIsoTimestamp } from "@openconditions/core";
 import type { Geometry, Position } from "geojson";
 import type { RoadEvent } from "./model.js";
 import { bucketKey, clusterIndices, neighborKeys } from "./spatial-cluster.js";
@@ -96,10 +96,13 @@ function directionOf(e: RoadEvent): string | undefined {
   return onRoads.length > 0 ? onRoads.sort().join("|") : undefined;
 }
 
+/** A time a parser may have passed as its publisher wrote it, in epoch milliseconds; NaN for none. */
+const msOf = (s: string) => Date.parse(toIsoTimestamp(s) ?? "");
+
 /** An instant as epoch milliseconds when it parses, else as its text. */
 const instantKey = (s: string | null | undefined) => {
   if (!s) return undefined;
-  const ms = Date.parse(s);
+  const ms = msOf(s);
   return Number.isFinite(ms) ? String(ms) : s;
 };
 
@@ -178,11 +181,11 @@ function distinct(left: Candidate, right: Candidate): boolean {
 /** The event updated last; of events updated at once, the one with the lowest id, whatever their order. */
 function newestByDataUpdatedAt(first: RoadEvent, cluster: RoadEvent[]): RoadEvent {
   let best = first;
-  let bestTime = Date.parse(best.dataUpdatedAt);
+  let bestTime = msOf(best.dataUpdatedAt);
   for (let i = 1; i < cluster.length; i++) {
     const candidate = cluster[i];
     if (!candidate) continue;
-    const t = Date.parse(candidate.dataUpdatedAt);
+    const t = msOf(candidate.dataUpdatedAt);
     if (t > bestTime || (t === bestTime && candidate.id < best.id)) {
       best = candidate;
       bestTime = t;
@@ -192,7 +195,7 @@ function newestByDataUpdatedAt(first: RoadEvent, cluster: RoadEvent[]): RoadEven
 }
 
 /** When an event was last updated, as epoch milliseconds, or NaN when it does not say. */
-const updatedMs = (e: RoadEvent) => Date.parse(e.situation?.sourceUpdatedAt ?? e.dataUpdatedAt);
+const updatedMs = (e: RoadEvent) => msOf(e.situation?.sourceUpdatedAt ?? e.dataUpdatedAt);
 
 /**
  * Drops the events a feed's follow-ups replace. Some publishers write an

@@ -5,7 +5,7 @@ import {
   routingBlockers,
   type Validity,
 } from "@openconditions/model";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type DatexVersion,
   datexDocument,
@@ -192,6 +192,21 @@ describe.each(["v2", "v3"] as const)("DATEX %s measures", (version) => {
       expect.objectContaining({ code: "unsupported_schedule" }),
     );
     expect(state(closure, FETCHED_AT)).toBe("unknown");
+  });
+
+  it("reads an end without an offset where the record applies, not where it is read", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      // 07:30 in UTC, before the record's version at 08:00.
+      const { validity } = draftOf(version, {
+        ...management(MANDATORY),
+        overrunning: "<:overrunning>true</:overrunning>",
+        timeSpec: "<:overallEndTime>2026-09-18T09:30:00</:overallEndTime>",
+      });
+      expect(validity.end).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps an overrun record in force past the end it planned", () => {

@@ -1,6 +1,7 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  instantMs,
   type ParseContext,
   type ParseOutput,
   readList,
@@ -66,8 +67,8 @@ function statusOf(
 ): CameraStatus | undefined {
   if (status === "inactive" || status === "disabled") return "offline";
   if (status !== "active") return undefined;
-  const at = updated === undefined ? Number.NaN : Date.parse(updated);
-  if (!Number.isFinite(at)) return "unknown";
+  const at = updated === undefined ? undefined : instantMs(updated);
+  if (at === undefined) return "unknown";
   return Date.parse(fetchedAt) - at <= ACTIVE_WITHIN_MS ? "online" : "stale";
 }
 
