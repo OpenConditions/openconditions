@@ -382,6 +382,30 @@ describe("the meteoalarm format: serving window", () => {
     for (const at of freshness("AT")) expect(at.fetchedAt).toBe(NOW);
   });
 
+  test("a country's earlier answer says nothing any more five minutes after it was given", () => {
+    const france = fixture("meteoalarm-france.json");
+    const ireland = buffer(yellowIreland());
+    const read = (answered: number) =>
+      meteoalarm.parse(
+        feed,
+        { alerts: [ireland, france] },
+        {
+          ...parseContext(NOW, 120),
+          answeredAt: (body) =>
+            body === france ? new Date(Date.parse(NOW) - answered).toISOString() : undefined,
+        },
+      );
+    const french = (out: ParseOutput) =>
+      out.situations.filter((s) => locationOf(s).admin?.country === "FR").length;
+    expect(french(read(299_000))).toBeGreaterThan(0);
+    const out = read(300_000);
+    expect(french(out)).toBe(0);
+    expect(out.situations.length).toBeGreaterThan(0);
+    const { uniqueCount, accepted, terminal } = out.records!;
+    expect(accepted + terminal).toBe(uniqueCount);
+    expect(out.unread).toBeUndefined();
+  });
+
   test("a warning with no expiry is served for the window alone", () => {
     const ireland = yellowIreland();
     for (const info of ireland.warnings[0]!.alert.info!) delete info.expires;

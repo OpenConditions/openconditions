@@ -70,10 +70,9 @@
             "https://feeds.meteoalarm.org/api/v1/warnings/feeds-united-kingdom",
           ],
           // One country's failure costs only that country: its last answer
-          // stands in for up to two minutes, then its warnings leave.
+          // stands in, and its warnings leave five minutes after it came.
           "fanout": "tolerant",
           "cadenceSec": 120,
-          "maxPayloadAgeSec": 120,
         },
         "geocodes": {
           "url": "https://gitlab.com/meteoalarm-pm-group/documents/-/raw/master/MeteoAlarm_Geocodes_2026_07_31.json",
@@ -129,7 +128,7 @@
       "terms": {
         "url": "https://meteoalarm.org/en/live/page/terms-and-conditions",
         "reviewedAt": "2026-10-09",
-        "note": "The warnings are CC BY 4.0-equivalent under §5 of the terms. The area shapes come from the geocode and alias files MeteoAlarm publishes on its Redistribution Hub for redistributors to draw warning areas with; the files carry no licence of their own, and they are used as KDE's FOSS Public Alert Server uses them (credited \"Meteoalarm / EUMETNET\"). Croatian county shapes are DGU's (Upravne jedinice INSPIRE) under the Croatian Open Licence, credited in each location's locationTable. The terms require redistribution within ten minutes of MeteoAlarm's site: a warning expires three minutes after the poll that read it. A display shows the issuing service (\"EUMETNET – MeteoAlarm\" across countries), the issue time, a link to www.meteoalarm.org and the notice, and keeps the warning's text unaltered.",
+        "note": "The warnings are CC BY 4.0-equivalent under §5 of the terms. The area shapes come from the geocode and alias files MeteoAlarm publishes on its Redistribution Hub for redistributors to draw warning areas with; the files carry no licence of their own, and they are used as KDE's FOSS Public Alert Server uses them (credited \"Meteoalarm / EUMETNET\"). Croatian county shapes are DGU's (Upravne jedinice INSPIRE) under the Croatian Open Licence, credited in each location's locationTable. The terms require redistribution within ten minutes of MeteoAlarm's site: a warning expires five minutes after the answer that stated it. A display shows the issuing service (\"EUMETNET – MeteoAlarm\" across countries), the issue time, a link to www.meteoalarm.org and the notice, and keeps the warning's text unaltered.",
         "notice": "Time delays between this website and the www.meteoalarm.org website are possible. For the most up-to-date awareness information as published by the participating National Meteorological and Hydrological Services, please refer to www.meteoalarm.org.",
       },
       "attribution": "EUMETNET – MeteoAlarm",

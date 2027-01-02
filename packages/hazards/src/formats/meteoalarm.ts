@@ -173,7 +173,8 @@ function croatianCounty(value: string): Geometry | null {
  * (`freshness.expiresAt` is the earlier of its `expires` and that), because
  * MeteoAlarm's terms bar showing its data later than ten minutes behind its
  * site. An earlier answer that stands in for a country which fails now counts
- * from when it came, so reading it again makes nothing last longer. A country payload that is no envelope, and an entry of one that
+ * from when it came, so reading it again makes nothing last longer, and once that time is
+ * over its warnings are left out. A country payload that is no envelope, and an entry of one that
  * holds no alert, is skipped as `malformed`; that country's warnings have not
  * ended for it, and stay until they expire. The parse fails only
  * when no payload is an envelope.
@@ -255,6 +256,16 @@ export function parseMeteoAlarm(
     countryOf,
     warns,
   });
+  const now = Date.parse(ctx.fetchedAt);
+  const served = out.situations.filter((draft) => {
+    const { expiresAt: until } = draft["freshness"] as { expiresAt: string };
+    return Date.parse(until) > now;
+  });
+  if (out.records) {
+    out.records.accepted = served.length;
+    out.records.terminal += out.situations.length - served.length;
+  }
+  out.situations = served;
   for (const draft of out.situations) creditIssuer(draft);
   return out;
 }

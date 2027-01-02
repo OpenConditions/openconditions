@@ -645,7 +645,7 @@ describe("hazards alerts through the pipeline", () => {
     });
   }, 60_000);
 
-  it("eu-meteoalarm-alerts: one country down costs that country only, once its held answer outlives two minutes", async () => {
+  it("eu-meteoalarm-alerts: one country down costs that country only, five minutes after its last answer", async () => {
     const meteoalarm = meteoAlarmHarness();
     /** The countries the operator reads at the clock. */
     const served = async () =>
@@ -661,17 +661,21 @@ describe("hazards alerts through the pipeline", () => {
     expect(await served()).toEqual(["CH", "FR"]);
 
     meteoalarm.outage.france = true;
-    // France's answer of T stands in while it is no older than 120 s.
-    const held = await meteoalarm.poll(later(T, 120));
-    expect(held.error).toBeUndefined();
+    // France's answer of T stands in, whether the next poll begins a little early or late.
+    for (const sec of [119.992, 240.008]) {
+      expect(await meteoalarm.poll(later(T, sec))).toMatchObject({ deleted: 0 });
+      expect(await served()).toEqual(["CH", "FR"]);
+    }
+    // Five minutes after it came its warnings are over, and no later poll brings them back.
+    clock = later(T, 299);
     expect(await served()).toEqual(["CH", "FR"]);
-    // Past that France contributes nothing; Switzerland still publishes.
-    const gone = await meteoalarm.poll(later(T, 240));
+    clock = later(T, 300);
+    expect(await served()).toEqual(["CH"]);
+    const gone = await meteoalarm.poll(later(T, 360));
     expect(gone.error).toBeUndefined();
     expect(gone.deleted).toBeGreaterThan(0);
-    expect(await served()).toEqual(["CH"]);
-    expect((await meteoalarm.poll(later(T, 360))).error).toBeUndefined();
-    clock = later(T, 400);
+    expect(await meteoalarm.poll(later(T, 480))).toMatchObject({ inserted: 0, deleted: 0 });
+    clock = later(T, 500);
     expect(await served()).toEqual(["CH"]);
     expect((await meteoalarm.live()).every((id) => country(id) === "CH")).toBe(true);
   }, 60_000);
