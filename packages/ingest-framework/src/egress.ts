@@ -298,7 +298,7 @@ function urlOf(input: string | URL | Request): string {
   return input.url;
 }
 
-/** Optional mTLS material folded into the pinned dispatcher's `connect`. */
+/** Optional mTLS material of the pinned dispatcher, shown only to the host a request was made to. */
 export interface GuardedConnectOptions {
   cert?: string;
   key?: string;
@@ -355,6 +355,7 @@ export function guardedFetch(
     const startUrl = urlOf(input);
     let currentUrl = startUrl;
     let currentInit: RequestInit = { ...(init ?? {}) };
+    let tls = connect;
     let redirectedBy: string | undefined;
 
     const controller = new AbortController();
@@ -421,7 +422,7 @@ export function guardedFetch(
               _o: unknown,
               cb: (e: Error | null, addrs: LookupAddress[]) => void,
             ) => cb(null, pinned),
-            ...(connect.cert ? { cert: connect.cert, key: connect.key, ca: connect.ca } : {}),
+            ...(tls.cert ? { cert: tls.cert, key: tls.key, ca: tls.ca } : {}),
           },
         });
 
@@ -465,7 +466,8 @@ export function guardedFetch(
           // A cross-origin hop must not replay credentials the outer caller
           // (e.g. makeAuthorizedFetch) injected for the ORIGINAL host onto a
           // DIFFERENT host, nor in the clear. A key travels in any header a publisher names
-          // (`X-Api-Key`, `AccountKey`), so only content-neutral ones go on.
+          // (`X-Api-Key`, `AccountKey`), so only content-neutral ones go on. Nor is
+          // the client certificate shown there.
           if (leavesHost(new URL(currentUrl), new URL(next))) {
             // A body may be a credential itself (an OAuth client secret).
             if (currentInit.body !== undefined && currentInit.body !== null) {
@@ -477,6 +479,7 @@ export function guardedFetch(
               CROSS_HOST_HEADERS.has(k),
             );
             currentInit = { ...currentInit, headers: new Headers(kept) };
+            tls = {};
           }
           currentUrl = next;
           redirectedBy = host;
