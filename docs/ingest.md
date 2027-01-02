@@ -13,9 +13,9 @@ A restart does not force an immediate poll. For each scheduled feed, ingest chec
 
 Ingest staggers catch-up requests by provider host, starting with a feed-specific delay of up to 59 seconds. A feed skips the extra request if its regular slot comes first or the delay reaches its polling interval. Check the log for `scheduling startup catch-up` or wait for the next regular poll.
 
-Some feeds combine a live endpoint with slower files, such as a daily station list or monthly area shapes. Ingest keeps the accepted copy of these files under `OPENCONDITIONS_RAW_DIR/acquisition` where the source's terms permit it, up to 32 MiB per feed. After a restart it reads them from there. Give each process a volume that survives a restart.
+Some feeds combine a live endpoint with slower files, such as a daily station list or monthly area shapes. Ingest keeps the accepted copy of these files under `OPENCONDITIONS_RAW_DIR/acquisition` where the source's terms permit it, up to 32 MiB per feed. If an address contains a key, only what it returned is written there, never the address. After a restart ingest reads the files from there. Give each process a volume that survives a restart.
 
-If a copy is missing, too large to keep or older than what another process accepted since, ingest [asks for the file again](feeds.md#change-or-stop-a-feed) within the hour. Until then, a feed that cannot work without the file waits, and one that can publishes what it has. For example, MeteoAlarm warnings that name their area only by a code do not appear without the shapes. `lastError` in `/feeds/status` names the file and the earliest time of the next request.
+If a copy is missing, too large to keep or older than what another process accepted since, ingest [asks for the file again](feeds.md#change-or-stop-a-feed) within the hour, and sooner if live readings that need it would lapse before that. Until then, a feed that cannot work without the file waits, and one that can publishes what it has. For example, MeteoAlarm warnings that name their area only by a code do not appear without the shapes. `lastError` in `/feeds/status` names the file and the earliest time of the next request.
 
 ## A second ingest process
 

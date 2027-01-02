@@ -46,13 +46,13 @@ Use `urls` for a fixed set of resources or `expand` for a comma-separated [crede
 
 Choose `fanout: "tolerant"` only if the publisher's sources can fail independently. Conditional requests are off in this mode.
 
-- For bulk `urls`, each URL contributes its latest usable answer. **When a copy ages out, that URL's records can be withdrawn**, even if every request failed.
+- For bulk `urls`, each URL contributes its latest usable answer. **When a copy ages out, that URL's records can be withdrawn.** An earlier answer only keeps records from being withdrawn. It makes none of them last longer, so a parser that works out an expiry from the time of the poll has to take `answeredAt(body)` for it instead. If no URL of a live role answers, the poll fails, whatever the other roles said.
 - For bulk `expand`, missing responses leave the set incomplete. Ingest can use a held payload or keep the last complete publication.
 - For an on-demand cell, a partial write leaves missing records alone.
 
 Charging formats can lose a price file and still update sites and availability. A price can survive only while it belongs to its site. A successful empty price file withdraws the previous prices. A role with `maxPayloadAgeSec` can also lose prices on failure once it has no usable copy. EIPA's `status` supplies availability too, so a failed download can leave both readings unchanged.
 
-A charging `status` URL must return every current state, not a selection or recent changes. Each complete answer ends the availability of charge points that no longer have a state. If more than half would end at once, ingest waits until three complete answers in a row omit the same readings over at least ten minutes. Use the `changes` role for updates where the format has one. KECO's `status` holds changes only and ends nothing.
+A charging `status` URL must return every current state, not a selection or recent changes. Each complete answer ends the availability of charge points that no longer have a state. If more than half would end at once, ingest waits for three complete answers in a row over ten minutes. Each has to state at least half of what the one before it did, and the other way round. Until then, `lastError` says how many readings are kept and since when. Use the `changes` role for updates where the format has one. KECO's `status` holds changes only and ends nothing.
 
 ### Pagination and downloads
 
