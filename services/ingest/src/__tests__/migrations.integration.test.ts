@@ -130,6 +130,7 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       "flow_receipt_permissions",
       "flow_source_credit",
       "grant_consumer_roles",
+      "has_heavy_volume",
       "instance_identity_place",
       "instance_is_held",
       "iso_instant",

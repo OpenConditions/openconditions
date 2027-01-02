@@ -80,6 +80,7 @@ async function readReferences(tx: postgres.TransactionSql, env: NodeJS.ProcessEn
     SELECT grant_key AS name FROM conditions.oauth_grant ORDER BY 1`;
   const issuers = await tx<{ name: string }[]>`
     SELECT key_id AS name FROM conditions.issuer_key WHERE not_after > now() ORDER BY 1`;
+  const [worker] = await tx<{ volume: boolean }[]>`SELECT conditions.has_heavy_volume() AS volume`;
   const provisioned = Object.entries(SECRET_VARIABLES).filter(
     ([, variable]) => env[variable]?.trim() || env[`${variable}_FILE`]?.trim(),
   );
@@ -88,6 +89,7 @@ async function readReferences(tx: postgres.TransactionSql, env: NodeJS.ProcessEn
     deployment: provisioned.map(([name]) => name),
     issuerKeys: issuers.map(({ name }) => name),
     settings: rememberedSettings(env),
+    heavyVolume: worker?.volume === true,
   };
 }
 

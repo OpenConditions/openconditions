@@ -480,6 +480,7 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   base bigint;
   since timestamptz;
+  volume jsonb;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('openconditions'), hashtext('restore'));
   IF NOT EXISTS (SELECT FROM conditions.instance_identity) THEN RETURN NULL; END IF;
@@ -490,9 +491,11 @@ BEGIN
       (SELECT max(COALESCE(released_at, expires_at - interval '1 minute'))
          FROM conditions.ingest_role_lease),
       (SELECT max(at) FROM conditions.instance_decision), now()));
+    SELECT report -> 'heavyVolume' INTO volume FROM conditions.instance_recovery;
     DELETE FROM conditions.instance_recovery;
     INSERT INTO conditions.instance_recovery (origin, exported_at, exported_revision, report)
-    VALUES ('database', since, base, jsonb_strip_nulls(jsonb_build_object('backup', backup)));
+    VALUES ('database', since, base,
+            jsonb_strip_nulls(jsonb_build_object('backup', backup, 'heavyVolume', volume)));
     -- Dated files survive, but the restored listing is not a current snapshot.
     DELETE FROM conditions.archive_file;
     -- A database rolled back in place looks like the one peers read from, and is not:
@@ -959,6 +962,15 @@ LANGUAGE sql STABLE AS $$
   SELECT p.id, p.forbidden, p.unkept, p.unkept OR p.working_only FROM policy p
 $$;
 --> statement-breakpoint
+-- Whether a heavy process may have files on a volume of its own: one ran with this
+-- database, or with the one the setup was restored from (`heavyVolume`), until its
+-- operator says that the volume is gone. Nobody else is asked about such a volume.
+CREATE FUNCTION conditions.has_heavy_volume() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM conditions.ingest_role_lease WHERE role = 'heavy')
+      OR EXISTS (SELECT 1 FROM conditions.instance_recovery
+                  WHERE report @> '{"heavyVolume": true}')
+$$;
+--> statement-breakpoint
 -- Erasure and lift must apply the retention decision in the same transaction.
 -- Federation can request this cleanup without reading or editing importer documents.
 CREATE FUNCTION conditions.request_raw_purges(erased text[]) RETURNS void
@@ -1002,7 +1014,7 @@ BEGIN
   SELECT source_id, 'heavy', requested_at, generation, cache_generation, through_attempt, include_cache
     FROM conditions.raw_purge
    WHERE role = 'primary' AND active
-     AND EXISTS (SELECT 1 FROM conditions.ingest_role_lease WHERE role = 'heavy')
+     AND conditions.has_heavy_volume()
    ORDER BY source_id
   ON CONFLICT (source_id, role) DO UPDATE
      SET requested_at = excluded.requested_at, generation = excluded.generation,

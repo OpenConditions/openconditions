@@ -17,6 +17,7 @@ import {
 } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { claimRole, releaseRole } from "../authority/lease.js";
 import { qualifications } from "../capacity/trials.js";
 import { credentialSource } from "../credentials/source.js";
 import type { InstanceContext } from "../instance/basis.js";
@@ -27,6 +28,7 @@ import { readRoleView } from "../instance/view.js";
 import { runSetup } from "../ops/instance-setup.js";
 import { recoveryLines, statusLines } from "../ops/instance-text.js";
 import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
+import { confirmVolumeDestroyed, pendingPurges, purgeForbiddenRaw } from "../raw/purge.js";
 import { ExecutionCache } from "../releases/store.js";
 import { SECTIONS } from "../setup/contents.js";
 import { openSetup } from "../setup/file.js";
@@ -491,6 +493,53 @@ describe("the export a released version made", () => {
       expect(await sql.unsafe(`SELECT 1 FROM conditions.${table}`), table).toHaveLength(1);
     }
     expect((await operations.status()).recovery).toMatchObject({ state: "held" });
+  }, 60_000);
+});
+
+describe("the raw files of a heavy process whose database is lost", () => {
+  /** Restores the setup of an instance that erased a record, and asks for every volume there is. */
+  async function restoredAfter(worker: boolean) {
+    await t.approve(IRVE);
+    await recordErasure(t.sql, `oc:feature:${IRVE}:gone`, new Date().toISOString());
+    if (worker) {
+      const owner = await claimRole(t.sql, { role: "heavy", holder: "w", compatibility: "test" });
+      await releaseRole(t.sql, owner!);
+    }
+    const restored = await blank();
+    await restored.restore(await exported());
+    const dir = restored.ctx.env["OPENCONDITIONS_RAW_DIR"]!;
+    await mkdir(dir, { recursive: true });
+    const purge = () =>
+      purgeForbiddenRaw(restored.sql, { dir, role: "primary", now: new Date() }).then(
+        ({ pending }) => pending.map(({ sourceId, role }) => [sourceId, role]),
+      );
+    return { ...restored, purge };
+  }
+
+  it("are asked for until they are deleted or their volume is gone", async () => {
+    const { sql, operations, purge } = await restoredAfter(true);
+    expect(await purge()).toEqual([[IRVE, "heavy"]]);
+    await operations.resume({ ...WHO, ...CONFIRMED });
+    expect(await purge()).toEqual([[IRVE, "heavy"]]);
+    expect(await confirmVolumeDestroyed(sql, "heavy", new Date())).toEqual([IRVE]);
+    // Nobody is asked again for a volume that is gone, unless another process ran since.
+    await operations.repeatErasures([`oc:feature:${IRVE}:another`], WHO);
+    expect(await purge()).toEqual([]);
+    await claimRole(sql, { role: "heavy", holder: "w", compatibility: "test" });
+    await operations.repeatErasures([`oc:feature:${IRVE}:third`], WHO);
+    expect(await pendingPurges(sql)).toContainEqual(expect.objectContaining({ role: "heavy" }));
+  }, 60_000);
+
+  it("are not asked for where no such process ever ran", async () => {
+    const { purge } = await restoredAfter(false);
+    expect(await purge()).toEqual([]);
+  }, 60_000);
+
+  it("are remembered when a backup of the restored database is restored in turn", async () => {
+    const { sql, operations, purge } = await restoredAfter(true);
+    await operations.resume({ ...WHO, ...CONFIRMED });
+    await sql`SELECT conditions.after_restore('again', now())`;
+    expect(await purge()).toEqual([[IRVE, "heavy"]]);
   }, 60_000);
 });
 

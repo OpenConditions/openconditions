@@ -11,7 +11,7 @@ const BETA = 1_000;
 const NEXT = 2_000;
 const beside = {
   capacity: {},
-  references: { logins: [], deployment: [], issuerKeys: [], settings: {} },
+  references: { logins: [], deployment: [], issuerKeys: [], settings: {}, heavyVolume: false },
 };
 const blocks: Section = {
   table: "block_list",

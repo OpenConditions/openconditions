@@ -151,8 +151,8 @@ async function purgeSource(
 
 /**
  * Confirms every purge still open for a role whose volume was destroyed: the
- * operator's word for a volume no process can look at any more. Returns the
- * sources it settled.
+ * operator's word for a volume no process can look at any more, that of an
+ * installation the setup was restored from included. Returns the sources it settled.
  */
 export async function confirmVolumeDestroyed(
   sql: postgres.Sql,
@@ -163,6 +163,9 @@ export async function confirmVolumeDestroyed(
     const rows = await tx<{ source_id: string }[]>`
       UPDATE conditions.raw_purge SET completed_at = ${now}
        WHERE role = ${role} AND completed_at IS NULL RETURNING source_id`;
+    if (role === "heavy") {
+      await tx`UPDATE conditions.instance_recovery SET report = report - 'heavyVolume'`;
+    }
     const ids = rows.map((r) => r.source_id).sort();
     for (const id of ids) await evictUnheld(tx, id, now);
     return ids;

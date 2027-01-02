@@ -310,6 +310,8 @@ const besideSchema = z.strictObject({
     issuerKeys: z.array(z.string()),
     /** Settings of the deployment that say what the data means. */
     settings: z.record(z.string(), z.string()),
+    /** A heavy process kept files on a volume of its own, which may outlive the database that knew of it. */
+    heavyVolume: z.boolean(),
   }),
 });
 export type SetupContents = z.infer<typeof besideSchema> & {

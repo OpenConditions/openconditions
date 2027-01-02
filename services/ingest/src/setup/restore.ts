@@ -389,6 +389,7 @@ export async function restoreSetup(
         (export_digest, exported_at, exported_revision, report)
       VALUES (${opened.digest}, ${exportedAt}, ${revision}, ${tx.json({
         needs: found.needs,
+        heavyVolume: opened.contents.references.heavyVolume,
         ...(release?.pinned ? { pin: { digest: release.digest, sequence: release.sequence } } : {}),
         sealed,
       } as never)})`;
