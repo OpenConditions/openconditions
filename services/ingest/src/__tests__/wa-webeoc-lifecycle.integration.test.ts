@@ -84,7 +84,21 @@ it("allows deliberate complete-snapshot qualification to withdraw subset and emp
   expect(await rows()).toHaveLength(0);
 });
 
-it.each(["later page", "page cap", "duplicate conflict", "invalid geometry"])(
+it("keeps the record of an entry without a usable place, and reads the others", async () => {
+  await seed();
+  const before = await rows();
+  const body = fixture();
+  body.features[0].geometry = null;
+  expect((await poll(body)).error).toBeUndefined();
+  expect((await rows()).map(({ id, content_hash }) => ({ id, content_hash }))).toEqual(
+    before.map(({ id, content_hash }) => ({ id, content_hash })),
+  );
+  const [status] =
+    await db.sql`SELECT last_error FROM conditions.source_status WHERE source = ${feed.id}`;
+  expect(status!.last_error).toMatch(/1 entry of the answer cannot be read; 1 stored situation/);
+});
+
+it.each(["later page", "page cap", "duplicate conflict"])(
   "retains last good publication on %s failure",
   async (failure) => {
     await seed();
@@ -94,7 +108,6 @@ it.each(["later page", "page cap", "duplicate conflict", "invalid geometry"])(
     const body = fixture();
     let src = feed;
     let fetcher = serve(body);
-    if (failure === "invalid geometry") body.features[0].geometry = null;
     if (failure === "duplicate conflict") {
       const other = structuredClone(body.features[0]);
       other.properties.Location = "Conflicting location";

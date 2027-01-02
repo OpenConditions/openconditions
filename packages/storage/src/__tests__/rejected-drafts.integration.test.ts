@@ -79,7 +79,7 @@ const listed = async (minute: number) =>
 const good = (local: string) => situationDraft(local);
 const bad = (local: string) => situationDraft(local, { kind: "nothing-known" });
 
-it("lapses by itself while its source stays current, and returns once it can be read", async () => {
+it("stands as it was last read while its source lists it, and follows it once it can be read", async () => {
   await poll(EVENTS, 0, { situations: [good("one"), good("two")] });
   // Every poll from now on states the first one in a way nobody can store.
   for (let minute = 20; minute <= 100; minute += 20) {
@@ -87,17 +87,18 @@ it("lapses by itself while its source stays current, and returns once it can be 
       rejected: 1,
       counts: { situation: { withdrawn: 0, updated: 0 } },
     });
-    // An hour from the last poll that confirmed it.
-    expect(await listed(minute)).toEqual(minute < 60 ? ["one", "two"] : ["two"]);
+    expect(await listed(minute)).toEqual(["one", "two"]);
   }
-  expect(await sweep(100)).toMatchObject({ expired: 1, orphaned: 0 });
-  expect(await poll(EVENTS, 120, { situations: [bad("one"), good("two")] })).toMatchObject({
-    rejected: 1,
-    counts: { situation: { restored: 0, unchanged: 1 } },
+  expect(await sweep(100)).toMatchObject({ expired: 0, orphaned: 0 });
+  const headline = [{ lang: "nl", text: "Opnieuw gelezen" }];
+  expect(
+    await poll(EVENTS, 120, { situations: [situationDraft("one", { headline }), good("two")] }),
+  ).toMatchObject({ rejected: 0, counts: { situation: { updated: 1, unchanged: 1 } } });
+  // Off the list, it ends like any other.
+  expect(await poll(EVENTS, 140, { situations: [good("two")] })).toMatchObject({
+    counts: { situation: { withdrawn: 1 } },
   });
-  expect(await listed(120)).toEqual(["two"]);
-  await poll(EVENTS, 140, { situations: [good("one"), good("two")] });
-  expect(await listed(190)).toEqual(["one", "two"]);
+  expect(await listed(140)).toEqual(["two"]);
 });
 
 it("stands on as soon as one poll reads it again, and never longer than it says itself", async () => {

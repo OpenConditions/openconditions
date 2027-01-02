@@ -51,6 +51,10 @@ const poll = (minute: number, ...rows: unknown[]) =>
     now: () => at(minute),
     fetch: async () => new Response(JSON.stringify({ data: rows.map((lcs) => ({ lcs })) })),
   });
+const lastError = async () =>
+  (await db.sql`SELECT last_error FROM conditions.source_status WHERE source = ${feed.id}`)[0]?.[
+    "last_error"
+  ];
 const current = () =>
   db.sql`SELECT revision,record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL`;
 
@@ -109,15 +113,18 @@ it("protects the last publication and cannot resurrect a cancelled closure from 
   expect(before).toHaveLength(1);
   const bad = active(15);
   bad.location.end.endLatitude = "0";
-  expect((await poll(16, bad)).error).toBeDefined();
+  expect((await poll(16, bad)).error).toBeUndefined();
+  const [kept] = await current();
+  expect(kept).toMatchObject({ revision: before[0]!["revision"] });
+  expect(await lastError()).toMatch(/1 entry of the answer cannot be read; 1 stored situation/);
   expect((await poll(16)).error).toBeUndefined();
-  expect(await current()).toEqual(before);
-  const cancelled = active(15);
+  expect(await current()).toEqual([kept]);
+  const cancelled = active(16);
   cancelled.closure.code1022.isCode1022 = "true";
-  expect((await poll(16, cancelled)).error).toBeUndefined();
+  expect((await poll(17, cancelled)).error).toBeUndefined();
   expect(await current()).toHaveLength(0);
-  expect((await poll(17, r)).error).toBeDefined();
-  expect((await poll(17, active(15))).error).toBeDefined();
+  expect((await poll(18, r)).error).toBeDefined();
+  expect((await poll(18, active(16))).error).toBeDefined();
   expect(await current()).toHaveLength(0);
   expect((await poll(21, active(20))).error).toBeUndefined();
   expect(await current()).toHaveLength(1);

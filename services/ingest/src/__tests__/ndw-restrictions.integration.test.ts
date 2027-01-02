@@ -372,7 +372,7 @@ describe("ndw record lifecycle against a real database", () => {
     expect(await ids()).toContain(LORRY_POSITIVE_ID);
   }, 180_000);
 
-  it("rejects a candidate where a published record can no longer be located", async () => {
+  it("keeps a restriction whose record can no longer be located", async () => {
     await seed();
     const before = await ids();
     const roadworks = await stored(ROADWORKS_ID);
@@ -381,7 +381,7 @@ describe("ndw record lifecycle against a real database", () => {
       /<sit:locationReference xsi:type="loc:ItineraryByIndexedLocations">[\s\S]*?<\/sit:locationReference>(<sit:operatorActionStatus>implemented<\/sit:operatorActionStatus><sit:complianceOption>mandatory<\/sit:complianceOption><sit:forVehiclesWithCharacteristicsOf><com:heightCharacteristic>)/,
       "$1",
     );
-    const failed = await ingest(unlocatable, { now: "2026-09-12T07:16:00.000Z" });
+    const result = await ingest(unlocatable, { now: "2026-09-12T07:16:00.000Z" });
     // The record is still published, so its situation keeps the height
     // restriction rather than silently losing it.
     expect(await effect(HEIGHT)).toBeDefined();
@@ -389,7 +389,7 @@ describe("ndw record lifecycle against a real database", () => {
       content_hash: roadworks!.content_hash,
       revision: roadworks!.revision,
     });
-    expect(failed.error).toBeDefined();
+    expect(result.error).toBeUndefined();
     expect(await ids()).toEqual(before);
   }, 180_000);
 

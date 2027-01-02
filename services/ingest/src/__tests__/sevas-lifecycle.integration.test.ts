@@ -130,7 +130,11 @@ it("protects a known segment when a later source geometry cannot be placed", asy
     '<gml:posList srsDimension="2">999 999 999 999</gml:posList>',
   );
   await poll(changed);
-  expect((await rows()).find((r) => r.id === before.id)).toEqual(before);
+  // It is listed all the same, so it stands for as long as any other after this answer.
+  const after = (await rows()).find((r) => r.id === before.id)!;
+  const until = (await rows()).find((r) => r.id !== before.id)!.expires_at;
+  expect(after).toMatchObject({ content_hash: before.content_hash, expires_at: until });
+  expect(until.getTime()).toBeGreaterThan(before.expires_at.getTime());
 });
 it("replays accepted304 bytes for expiry without retaining a rejected candidate validator", async () => {
   const roles = createRoleState();
