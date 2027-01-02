@@ -112,6 +112,11 @@ export type PlannedRole = (
 interface FetchedPayloads {
   /** Each of `buffers` as a message of a rolling bulletin, for a role whose messages the host keeps. */
   messages?: BulletinMessage[];
+  /**
+   * What the publisher lists beside those messages and nobody reads. Unlike
+   * `incomplete` it casts no doubt on the answers: every message asked for came.
+   */
+  lacks?: string;
   /** Transport-derived upper bound for Caltrans publication, never source revision authority. */
   publicationExpiresAt?: string;
   /** The payloads to parse. */

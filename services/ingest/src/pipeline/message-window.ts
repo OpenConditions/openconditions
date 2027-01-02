@@ -21,6 +21,8 @@ export interface MessageWindow {
   known: ReadonlyMap<string, { identifier: string; body: Buffer }>;
   baseline: string;
   decisionVersion: string;
+  /** What the publisher lists and nobody reads, so that the window is not every message in force. */
+  lacks?: string;
 }
 const fingerprint = (
   rows: readonly { identifier: string; body: Buffer; retain_until: Date; retrieval: unknown }[],
@@ -167,14 +169,16 @@ export async function storeWindow(
     await tx`INSERT INTO conditions.bulletin_message (source_id, identifier, body, retrieval, retain_until) VALUES (${sourceId},${message.identifier},${message.body},${tx.json(message.retrieval as postgres.JSONValue)},${message.retainUntil}::timestamptz) ON CONFLICT (source_id,variant) DO UPDATE SET retrieval=excluded.retrieval`;
 }
 
-/** Stores what was decided on a source's window last. */
+/** Stores what was decided on a source's window last, and what the window lacks. */
 export async function storeDecision(
   tx: postgres.TransactionSql,
   sourceId: string,
+  { lacks }: Pick<MessageWindow, "lacks">,
   decision: NonNullable<OutputFacts["bulletin"]>,
   now: string,
 ): Promise<void> {
-  await tx`INSERT INTO conditions.bulletin_decision (source_id,decided_at,decision) VALUES (${sourceId},${now}::timestamptz,${tx.json(decision as unknown as postgres.JSONValue)}) ON CONFLICT (source_id) DO UPDATE SET decided_at=excluded.decided_at,decision=excluded.decision`;
+  const stored = { ...decision, ...(lacks === undefined ? {} : { lacks }) };
+  await tx`INSERT INTO conditions.bulletin_decision (source_id,decided_at,decision) VALUES (${sourceId},${now}::timestamptz,${tx.json(stored as unknown as postgres.JSONValue)}) ON CONFLICT (source_id) DO UPDATE SET decided_at=excluded.decided_at,decision=excluded.decision`;
 }
 
 /**

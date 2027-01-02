@@ -800,6 +800,11 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "lacks": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
                 }
               },
               "required": [

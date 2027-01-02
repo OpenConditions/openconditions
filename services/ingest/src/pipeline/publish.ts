@@ -617,7 +617,7 @@ export async function publishSituations(
       await tombstoneRecords(publication, src.id, "situation", held, "withdrawn", context, summary);
       summary.counts.situation.withdrawn += held.length;
       await storeWindow(tx, src.id, window.messages, input.now);
-      await storeDecision(tx, src.id, bulletin, input.now);
+      await storeDecision(tx, src.id, window, bulletin, input.now);
     }
     if (input.clocks && summary.rejected.length > 0)
       throw new Error("a rejected record refuses the whole answer its clocks are of");
@@ -671,7 +671,8 @@ export async function publishSituations(
       input.warning ||
         session?.partial ||
         (bulletin &&
-          `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}`),
+          `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}` +
+            (window?.lacks === undefined ? "" : `; ${window.lacks}`)),
     );
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;

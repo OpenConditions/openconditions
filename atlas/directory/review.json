@@ -141,7 +141,7 @@
     },
     "ar-smn-acp-alerts": {
       "publisher": "Servicio Meteorológico Nacional, Argentina",
-      "note": "Waits for a real warning to check it against."
+      "note": "Its messages state times that are three hours late."
     },
     "au-nsw-rfs-alerts": {
       "publisher": "NSW Rural Fire Service"

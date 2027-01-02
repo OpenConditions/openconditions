@@ -9,6 +9,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { qualifications } from "../capacity/trials.js";
+import { slotOf } from "../domains.js";
 import { createRoleState } from "../pipeline/run.js";
 import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
@@ -22,6 +23,7 @@ const id = /<identifier>(.*?)<\/identifier>/.exec(cap)![1]!;
 const sent = /<sent>(.*?)<\/sent>/.exec(cap)![1]!;
 const url = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_test.xml";
 const feed = repoFeed("ar-smn-alerts");
+const BUDGET_MS = slotOf(feed).acquisition!.timeoutSec * 1000;
 const registry = buildRegistry(productionModules);
 let clock = "2026-11-07T15:48:00Z";
 let app: ReturnType<typeof Fastify>;
@@ -185,6 +187,73 @@ it("measures a window whole although its reader withholds a cancellation of it",
   expect(asked).toContain("AR.php");
 });
 
+it("keeps the warnings it reads while the index lists kinds nobody reads, and says which", async () => {
+  await db.sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+  const source = { ...feed, id: "ar-smn-mixed-alerts", requestLimits: undefined };
+  await syncSources(db.sql, [source]);
+  const others = [
+    "http://forms.smn.gob.ar/feeds/CAP/oladecalor/87774_cap_es.xml",
+    "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2027_01_02_0127_cap_es.xml",
+    "https://example.org/CAP_1.xml",
+  ];
+  let links = [url, ...others];
+  const asked: string[] = [];
+  const fetch = (async (input: string | URL | Request) => {
+    asked.push(String(input));
+    return new Response(
+      String(input).endsWith("AR.php")
+        ? `<rss version="2.0"><channel><lastBuildDate>Sat, 07 Nov 2026 15:48:00 GMT</lastBuildDate><copyright>Licencia CC BY 4.0</copyright>${links.map((link) => `<item><link>${link}</link></item>`).join("")}</channel></rss>`
+        : cap,
+    );
+  }) as typeof globalThis.fetch;
+  const at = (minute: number) =>
+    new Date(Date.parse("2026-11-07T15:48:00Z") + minute * 60_000).toISOString();
+  const tick = (minute: number) => pollSmn(source, fetch, () => at(minute), true);
+  const lacks =
+    "3 of 4 listed warnings are left out: 1 heat warnings, 1 short-term warnings, 1 unreviewed under example.org";
+  const status = async () =>
+    (
+      await db.sql`
+      SELECT last_outcome, last_error, freshness_deadline FROM conditions.source_status
+       WHERE source = ${source.id}`
+    )[0]!;
+  const decision = async () =>
+    (
+      await db.sql`SELECT decision FROM conditions.bulletin_decision WHERE source_id=${source.id}`
+    )[0]!["decision"] as object;
+  const live = () =>
+    db.sql`SELECT id FROM conditions.situation WHERE source_id=${source.id} AND tombstoned_at IS NULL`;
+
+  expect((await tick(0)).outcome).toBe("partial");
+  expect(asked).toEqual([feed.endpoints["alerts"]!.url, url]);
+  expect(await live()).toHaveLength(1);
+  expect(await status()).toMatchObject({
+    last_outcome: "partial",
+    last_error: expect.stringContaining(lacks),
+  });
+  expect(await decision()).toMatchObject({ accepted: 1, lacks });
+  // What was asked for came whole, so the trial of its storage ends and its warnings stay confirmed.
+  expect((await qualifications(db.sql, [source.id])).get(source.id)).toMatchObject({
+    state: "qualified",
+  });
+  const first = (await status())["freshness_deadline"] as Date;
+  await tick(6);
+  expect(((await status())["freshness_deadline"] as Date).getTime()).toBeGreaterThan(
+    first.getTime(),
+  );
+
+  // Where nothing but those is left, the warning it read before stands until its own end.
+  links = others.slice(0, 2);
+  expect((await tick(9)).outcome).toBe("partial");
+  expect(await live()).toHaveLength(1);
+  expect(await decision()).toMatchObject({ lacks: expect.stringContaining("2 of 2") });
+
+  links = [url];
+  await tick(12);
+  expect(await decision()).not.toHaveProperty("lacks");
+  expect((await status())["last_error"]).not.toContain("left out");
+});
+
 it("seals the researched wind and duplicate-vertex Zonda polygons, then expires indexed Zonda", async () => {
   const source = { ...feed, id: "ar-smn-original-alerts" };
   const wind = readFileSync(new URL("wind-original.xml", dir));
@@ -243,7 +312,8 @@ it("retains both hazards, exact durable bytes and validators after a malformed s
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     conditionals.push(new Headers(init?.headers).get("if-none-match"));
     if (elapsedClock !== undefined)
-      elapsedClock += String(input).endsWith("AR.php") ? 59000 : 62000;
+      // Together a little longer than the acquisition may take.
+      elapsedClock += (String(input).endsWith("AR.php") ? 0.49 : 0.52) * BUDGET_MS;
     return new Response(
       String(input).endsWith("AR.php")
         ? `<rss version="2.0"><channel><lastBuildDate>Sat, 07 Nov 2026 15:48:00 GMT</lastBuildDate><copyright>Licencia CC BY 4.0</copyright><item><link>${url}</link></item></channel></rss>`

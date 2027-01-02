@@ -30,8 +30,9 @@ export function plannedRole(importers: ImporterRunner, facts: Facts): PlannedRol
       const received = () =>
         port.answers.map((answer) => ({ payload: port.payloadOf(answer), body: bodyOf(answer) }));
       let answers: readonly Answered[];
+      let lacks: string | undefined;
       try {
-        ({ answers } = await acquire(importers, { feed, facts, port, signal }));
+        ({ answers, lacks } = await acquire(importers, { feed, facts, port, signal }));
       } catch (err) {
         signal.throwIfAborted();
         await onHeldOver?.(received());
@@ -63,6 +64,7 @@ export function plannedRole(importers: ImporterRunner, facts: Facts): PlannedRol
         status: "fetched",
         validatedAtNetwork: true,
         messages,
+        ...(lacks === undefined ? {} : { lacks }),
         buffers: messages.map(({ body }) => body),
         urls: port.answers.filter(ofWindow).map(({ request }) => request.url),
         payloads: all.map(({ payload }) => payload),

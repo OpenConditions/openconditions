@@ -6,7 +6,7 @@ import type {
 } from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { HazardsReaderFeed } from "../feed-schema.js";
-import { isSmnPlan, SMN_MESSAGE_ROOT, type SmnPlan } from "./smn-operations.js";
+import { isSmnPlan, SMN_MESSAGE_ROOT, SMN_UNREAD, type SmnPlan } from "./smn-operations.js";
 import { readCapXml } from "./xml.js";
 
 const parser = new XMLParser({
@@ -15,8 +15,49 @@ const parser = new XMLParser({
   isArray: (name) => name === "item",
 });
 
-/** The messages one of SMN's two reviewed RSS indexes lists, by their names; none of another directory. */
-export function smnMessageNames(body: Buffer, kind: SmnPlan, at: number): string[] {
+/** What an index lists: the messages to ask for, by name, and what it has besides. */
+export interface SmnIndex {
+  names: string[];
+  /** How many of the listed warnings are left out, and which; absent, none. */
+  lacks?: string;
+}
+
+/** How many unreviewed directories are named one by one, and how long each name may be. */
+const NAMED = 3;
+const NAME_CHARS = 120;
+
+/** Where an unreviewed link leads, as an operator may read it: never its query or its user. */
+function placeOf(link: string): string {
+  const url = URL.parse(link);
+  if (url === null || !/^https?:$/.test(url.protocol)) return "at no web address";
+  return `under ${url.host}${url.pathname.replace(/\/[^/]*$/, "")}`.slice(0, NAME_CHARS);
+}
+
+/** Tells an operator what is left out: each kind that is known, then the unreviewed links by place. */
+function leftOut(links: readonly string[], listed: number): string {
+  const counts = new Map<string, number>(SMN_UNREAD.map(({ what }) => [what, 0]));
+  const places = new Map<string, number>();
+  for (const link of links) {
+    const kind = SMN_UNREAD.find((known) => known.link.test(link))?.what;
+    const [tally, key] = kind === undefined ? [places, placeOf(link)] : [counts, kind];
+    tally.set(key, (tally.get(key) ?? 0) + 1);
+  }
+  const unreviewed = [...places];
+  const rest = unreviewed.slice(NAMED).reduce((sum, [, count]) => sum + count, 0);
+  return `${links.length} of ${listed} listed warnings are left out: ${[
+    ...[...counts].flatMap(([what, count]) => (count > 0 ? [`${count} ${what}`] : [])),
+    ...unreviewed.slice(0, NAMED).map(([place, count]) => `${count} unreviewed ${place}`),
+    ...(rest > 0 ? [`${rest} unreviewed elsewhere`] : []),
+  ].join(", ")}`;
+}
+
+/**
+ * Reads one of SMN's two reviewed RSS indexes. A link to anything but a message
+ * in the reviewed directory is never followed: it is left out and named, and the
+ * others stand. Throws where that leaves nothing and the links are not ones known
+ * to be left out, for then SMN has moved its messages.
+ */
+export function smnIndex(body: Buffer, kind: SmnPlan, at: number): SmnIndex {
   const text = body.toString("utf8");
   if (
     body.length > 1024 * 1024 ||
@@ -44,16 +85,21 @@ export function smnMessageNames(body: Buffer, kind: SmnPlan, at: number): string
     items[0].description ===
       "No se han emitido Avisos Meteorologicos a corto plazo en la REPUBLICA ARGENTINA"
   )
-    return [];
+    return { names: [] };
   if (kind === "acp") throw new Error("SMN: active ACP payloads require qualification");
   const names = new Set<string>();
+  const others: string[] = [];
   for (const { link } of items) {
     if (typeof link !== "string") throw new Error("SMN: missing CAP link");
     const name = link.startsWith(SMN_MESSAGE_ROOT) ? link.slice(SMN_MESSAGE_ROOT.length) : "";
-    if (!/^CAP_[A-Za-z0-9_]+\.xml$/.test(name)) throw new Error("SMN: unreviewed CAP link");
-    names.add(name.slice(0, -".xml".length));
+    if (/^CAP_[A-Za-z0-9_]+\.xml$/.test(name)) names.add(name.slice(0, -".xml".length));
+    else others.push(link);
   }
-  return [...names];
+  if (others.length === 0) return { names: [...names] };
+  const lacks = leftOut(others, items.length);
+  if (names.size === 0 && others.some((link) => !SMN_UNREAD.some((known) => known.link.test(link))))
+    throw new Error(`SMN: unreviewed CAP link: ${lacks}`);
+  return { names: [...names], lacks };
 }
 
 /** A message's identity and clocks, which decide how long the host keeps it. */
@@ -86,10 +132,15 @@ export function planSmn(
   if (!isSmnPlan(kind)) throw new Error("SMN: the feed names no RSS index");
   const [first] = answers;
   if (first === undefined) return { operations: [{ operation: "index", arguments: {} }] };
-  if (first.operation === "message") return { finish: true, read: answers.map(messageOf) };
+  if (first.operation === "message") {
+    const lacks = typeof ctx.progress === "string" ? { lacks: ctx.progress } : {};
+    return { finish: true, read: answers.map(messageOf), ...lacks };
+  }
   if (first.body === undefined) throw new Error("SMN: missing RSS body");
-  const names = smnMessageNames(first.body, kind, Date.parse(ctx.fetchedAt));
-  return names.length === 0
-    ? { finish: true }
-    : { operations: names.map((name) => ({ operation: "message", arguments: { name } })) };
+  const { names, lacks } = smnIndex(first.body, kind, Date.parse(ctx.fetchedAt));
+  if (names.length === 0) return { finish: true, ...(lacks === undefined ? {} : { lacks }) };
+  return {
+    operations: names.map((name) => ({ operation: "message", arguments: { name } })),
+    ...(lacks === undefined ? {} : { progress: lacks }),
+  };
 }

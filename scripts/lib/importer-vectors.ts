@@ -379,6 +379,7 @@ export const CHILD_MESSAGES: readonly object[] = [
     ],
   }),
   planned({ finish: true }),
+  planned({ finish: true, lacks: "2 of 5 listed warnings are left out" }),
   planned({ refuse: "the answer is no index", read: [] }),
   { ...failed, referenceOutdated: ["sites"] },
   settled,

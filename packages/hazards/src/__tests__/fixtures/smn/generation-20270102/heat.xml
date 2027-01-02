@@ -1,0 +1,15 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+		<?xml-stylesheet type="text/xsl"  href="../../alerta_cap_es.xsl"?>
+		<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+		<cap:identifier>urn:oid:2.49.0.1.32.0.2027.01.01.20.51.00</cap:identifier><cap:sender>smn@smn.gob.ar</cap:sender><cap:sent>2027-01-01T20:51:00-03:00</cap:sent><cap:status>Actual</cap:status><cap:msgType>Alert</cap:msgType><cap:scope>Public</cap:scope><cap:info>
+						<cap:category>Met</cap:category>
+						<cap:event>TEMPERATURAS EXTREMAS CALOR - ALERTA AMARILLA</cap:event><cap:urgency>Immediate</cap:urgency><cap:severity>Moderate</cap:severity><cap:certainty>Observed</cap:certainty><cap:expires>2027-01-02T20:51:00-03:00</cap:expires><cap:senderName>SERVICIO METEOROLOGICO NACIONAL - ARGENTINA</cap:senderName><cap:headline>ALERTA AMARILLA POR TEMPERATURAS EXTREMAS CALOR</cap:headline><cap:description> --- </cap:description><cap:instruction> --- </cap:instruction><cap:web>http://forms.smn.gob.ar/feeds/CAP/oladecalor/87637_cap_en.xml</cap:web><cap:area>
+								<cap:areaDesc>Pigue y alrededores</cap:areaDesc>
+										<cap:polygon>-37,-61.6 -37.1,-61.74 -37.12,-61.74 -37.14,-61.72 -37.2,-61.72 -37.2,-61.7 -37.24,-61.72 -37.26,-61.74 -37.3,-61.76 -37.48,-61.54 -37.54,-61.6 -37.62,-61.48 -37.66,-61.54 -37.74,-61.44 -37.78,-61.5 -37.88,-61.6 -37.94,-61.52 -37.68,-61.18 -37.82,-61 -37.94,-60.86 -38,-60.76 -38.02,-60.76 -38.04,-60.76 -38.08,-60.68 -38.12,-60.7 -38.12,-60.72 -38.18,-60.74 -38.22,-60.72 -38.22,-60.74 -38.32,-60.74 -38.34,-60.76 -38.4,-60.84 -38.4,-60.86 -38.36,-60.9 -38.36,-60.94 -38.32,-60.98 -38.3,-61.06 -38.3,-61.16 -38.3,-61.18 -38.34,-61.24 -38.4,-61.32 -38.38,-61.34 -38.5,-61.46 -38.48,-61.48 -38.5,-61.5 -38.5,-61.52 -38.56,-61.58 -38.54,-61.6 -38.6,-61.64 -38.66,-61.74 -38.72,-61.72 -38.72,-61.82 -38.44,-62.3 -38.5,-62.72 -38.64,-62.88 -38.84,-62.9 -39.06,-62.7 -39.38,-62.66 -39.58,-62.46 -39.62,-62.5 -39.62,-62.52 -39.72,-62.62 -40.06,-62.7 -40.28,-62.84 -40.56,-62.76 -40.7,-62.64 -40.8,-63.04 -40.76,-63.08 -40.76,-63.1 -40.72,-63.16 -40.74,-63.28 -40.72,-63.32 -40.72,-63.38 -39.88,-63.38 -39.34,-63.38 -37.82,-63.38 -37.38,-62.82 -37.54,-62.64 -37.18,-62.22 -37.18,-62.2 -37.02,-61.98 -37.06,-61.92 -37.04,-61.88 -37.02,-61.9 -36.98,-61.86 -36.94,-61.78 -36.94,-61.76 -36.9,-61.7 -37,-61.6 -37.84,-62.04 -37.76,-62.1 -37.72,-62.18 -37.7,-62.24 -37.66,-62.34 -37.7,-62.32 -37.74,-62.32 -37.9,-62.16 -38.04,-62.08 -38.18,-61.98 -38.26,-61.92 -38.22,-61.76 -38.24,-61.64 -38.18,-61.54 -38.08,-61.68 -38,-61.7 -37.94,-61.76 -37.94,-61.88 -37.94,-62 -37.84,-62.04</cap:polygon>
+								</cap:area>
+					   <cap:area>
+								<cap:areaDesc>Sierra Ventana y alrededores</cap:areaDesc>
+										<cap:polygon>-37.84,-62.04 -37.94,-62 -37.94,-61.88 -37.94,-61.76 -38,-61.7 -38.08,-61.68 -38.18,-61.54 -38.24,-61.64 -38.22,-61.76 -38.26,-61.92 -38.18,-61.98 -38.04,-62.08 -37.9,-62.16 -37.74,-62.32 -37.7,-62.32 -37.66,-62.34 -37.7,-62.24 -37.72,-62.18 -37.76,-62.1 -37.84,-62.04</cap:polygon>
+								</cap:area>
+					   </cap:info>
+				</cap:alert>

@@ -68,6 +68,10 @@ describe("a plan", { timeout: 30_000 }, () => {
     );
   });
 
+  it("may leave out nothing unless it fills a bulletin, whose window shows what it lacks", async () => {
+    await expect(plan("leaves-out")).rejects.toThrow("leaves out part of what is no bulletin");
+  });
+
   it("may say of an answer only what the answer says", async () => {
     await expect(plan("misquote")).rejects.toThrow("which it does not say");
     const body = Buffer.from(

@@ -210,7 +210,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
   lintFeed: (feed) => {
     const plan = feed.endpoints["alerts"]?.plan;
     if (plan === "acp" && !feed.disabled)
-      return ["SMN ACP requires a real active CAP capture before activation"];
+      return ["SMN ACP messages have to state their clocks correctly before activation"];
     if (plan && (feed.format !== "cap" || feed.snapshot))
       return ["SMN RSS requires rolling CAP acquisition without complete-snapshot authority"];
     return [];

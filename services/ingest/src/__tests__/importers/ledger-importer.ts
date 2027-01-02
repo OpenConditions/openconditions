@@ -15,6 +15,7 @@ export type Misdeed =
   | "too-many"
   | "endless"
   | "gap"
+  | "leaves-out"
   | "refuse"
   | "misquote"
   | "hang"
@@ -83,6 +84,7 @@ export function ledger(state: { version: number; reads: number[] }): Importer {
           });
           const detail = (item: string) => ({ operation: "detail", arguments: { item } });
           const whole = window(at - 72 * HOUR, at);
+          if (misdeed === "leaves-out") return { finish: true, lacks: "1 of 2 is left out" };
           if (round === 1)
             return { operations: [{ operation: "recent", arguments: {} }], progress };
           if (misdeed === "misquote") {

@@ -167,7 +167,16 @@ const read = z.array(readAnswerSchema).max(65_536).optional();
 
 /** The next requests, the end of them, or why the answers so far cannot be used. */
 export const planStepSchema = z.union([
-  z.strictObject({ finish: z.literal(true), read }),
+  z.strictObject({
+    finish: z.literal(true),
+    read,
+    /**
+     * What the publisher lists and the plan left out on purpose, for an operator
+     * to read. Only the plan of a bulletin may say so: what it did ask for is
+     * whole, and the host shows beside it that it is not all there is.
+     */
+    lacks: z.string().min(1).max(1024).optional(),
+  }),
   z.strictObject({ operations: z.array(plannedOperationSchema).min(1).max(1024), read }),
   z.strictObject({ refuse: z.string().min(1).max(4096), read }),
 ]);

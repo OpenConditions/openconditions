@@ -53,6 +53,7 @@ export interface ParseRolesInput {
   /** The roles of which a URL did not answer this poll. */
   stoodIn: ReadonlySet<string>;
   bulletin?: readonly BulletinMessage[];
+  bulletinLacks?: string;
   /** The context of the poll's last stages, its payloads decoded by the reader of that digest. */
   buildPollContext: (decodedBy: string, window?: MessageWindow) => PollContext;
   failFetch: (err: unknown) => Promise<RunResult>;
@@ -90,6 +91,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     reread,
     stoodIn,
     bulletin,
+    bulletinLacks,
     buildPollContext,
     failFetch,
     failParse,
@@ -184,6 +186,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
         attempt.at,
         attempt.id,
       );
+      if (bulletinLacks !== undefined) window.lacks = bulletinLacks;
       windowed = { ...(await buffersOf(roles)), [role]: window.parseBodies };
     } catch (err) {
       return failFetch(err);

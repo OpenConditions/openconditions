@@ -95,6 +95,8 @@ interface FetchedRoles {
   reread: boolean;
   /** The messages of a rolling bulletin the poll acquired. */
   bulletin?: readonly BulletinMessage[];
+  /** What its publisher lists besides and nobody reads. */
+  bulletinLacks?: string;
 }
 
 const evidenceOf = (payloads: readonly PayloadDigest[]) =>
@@ -219,6 +221,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const stoodIn = new Set<string>();
   let statesComplete = true;
   let bulletin: readonly BulletinMessage[] | undefined;
+  let bulletinLacks: string | undefined;
   const polledAt = Date.parse(attemptAt);
 
   /**
@@ -504,6 +507,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       }
       if (result.status === "fetched" || result.status === "partial") {
         bulletin = result.messages ?? bulletin;
+        bulletinLacks = result.lacks ?? bulletinLacks;
         statusState.payloadHashes = [
           ...(statusState.payloadHashes ?? []),
           ...result.payloads.map((p) => p.sha256),
@@ -834,6 +838,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       offersLeftOut,
       reread,
       ...(bulletin !== undefined ? { bulletin } : {}),
+      ...(bulletinLacks !== undefined ? { bulletinLacks } : {}),
     };
   } catch (err) {
     return { status: "done", result: await failFetch(err) };

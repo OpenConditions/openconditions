@@ -7,6 +7,24 @@ import type {
 /** Where SMN keeps the CAP messages its warnings index lists. */
 export const SMN_MESSAGE_ROOT = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/";
 
+/**
+ * What else the warnings index lists, and why none of it is read. Both kinds
+ * write UTC digits with Argentina's offset, so each message claims to be sent,
+ * and to end, three hours later than it was and does (2 January 2027, against
+ * the times of SMN's own server). The heat warnings of one day also share one
+ * identifier, and some name no area. Their links name a host without HTTPS.
+ */
+export const SMN_UNREAD: readonly { what: string; link: RegExp }[] = [
+  {
+    what: "heat warnings",
+    link: /^https?:\/\/(?:forms|ssl)\.smn\.gob\.ar\/feeds\/CAP\/oladecalor\/\d+_cap_es\.xml$/,
+  },
+  {
+    what: "short-term warnings",
+    link: /^https:\/\/ssl\.smn\.gob\.ar\/feeds\/CAP\/avisocortoplazo\/\d+(?:_\d+)*_cap_es\.xml$/,
+  },
+];
+
 /** The RSS indexes SMN's rights and contents were reviewed for, by the plan that reads each. */
 const SMN_INDEXES = {
   ar: "https://ssl.smn.gob.ar/CAP/AR.php",
@@ -38,7 +56,9 @@ export const SMN_ACQUISITION: AcquisitionDescriptor = {
   requests: 257,
   answerBytes: 1024 * 1024,
   totalBytes: 16 * 1024 * 1024,
-  timeoutSec: 120,
+  // The messages are asked one after another, at most 120 a minute, and a stormy
+  // day has more than a hundred.
+  timeoutSec: 300,
 };
 
 /** The index drops a message while it is still in force, and names none it replaced. */

@@ -1,0 +1,9 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+		<?xml-stylesheet type="text/xsl"  href="https://ssl.smn.gob.ar/feeds/alerta_cap_es.xsl"?>
+		
+<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+	<cap:identifier>urn:oid:2.49.0.1.32.0.2027.01.02.01.27.00</cap:identifier><cap:sender>smn@smn.gov.ar</cap:sender><cap:sent>2027-01-02T01:27:00-03:00</cap:sent><cap:status>Actual</cap:status><cap:msgType>Alert</cap:msgType><cap:scope>Public</cap:scope><cap:info>
+						<cap:category>Met</cap:category><cap:event>TORMENTAS FUERTES</cap:event><cap:urgency>Immediate</cap:urgency><cap:severity>Severe</cap:severity><cap:certainty>Observed</cap:certainty><cap:expires>2027-01-02T03:27:00-03:00</cap:expires><cap:senderName>SERVICIO METEOROLOGICO NACIONAL - ARGENTINA</cap:senderName><cap:headline>AVISO NARANJA POR TORMENTAS FUERTES CON LLUVIAS INTENSAS Y OCASIONAL CAIDA DE GRANIZO</cap:headline><cap:description>TORMENTAS FUERTES CON LLUVIAS INTENSAS Y OCASIONAL CAIDA DE GRANIZO</cap:description><cap:instruction>Permanecé en construcciones cerradas como casas, escuelas o edificios públicos. Desconectá los electrodomésticos y cortá el suministro eléctrico si ingresa agua. Alejate de zonas inundables y no ingreses en calles anegadas. Mantenete alejado de artefactos eléctricos y evitá el uso de teléfonos con cable. Si estás al aire libre, buscá refugio inmediato en un edificio, casa o vehículo cerrado. Para minimizar el riesgo de ser alcanzado por un rayo, no permanezcas en playas, ríos, lagunas o piletas.</cap:instruction><cap:web>https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2027_01_02_0127_cap_es.xml</cap:web><cap:area><cap:areaDesc>MENDOZA: SAN RAFAEL. </cap:areaDesc><cap:polygon>-34.71,-69.38 -35.23,-69.37 -35.22,-67.74 -34.36,-67.80 -34.71,-69.38</cap:polygon>
+	   </cap:area>
+	</cap:info>
+</cap:alert>

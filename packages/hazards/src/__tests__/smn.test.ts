@@ -131,7 +131,7 @@ it("enforces ACP qualification and refuses complete-snapshot authority in catalo
   const { hazardsDomain } = await import("../descriptor.js");
   expect(
     hazardsDomain.lintFeed?.({ ...catalogFeed("ar-smn-acp-alerts"), disabled: undefined }),
-  ).toEqual(["SMN ACP requires a real active CAP capture before activation"]);
+  ).toEqual(["SMN ACP messages have to state their clocks correctly before activation"]);
   expect(
     hazardsDomain.lintFeed?.({
       ...catalogFeed("ar-smn-alerts"),
