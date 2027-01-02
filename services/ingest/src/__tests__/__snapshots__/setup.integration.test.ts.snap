@@ -26,7 +26,6 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "federation_nonce",
   "federation_outbox",
   "federation_peer_capabilities",
-  "federation_peer_health",
   "importer_checkpoint",
   "importer_release",
   "importer_release_content",

@@ -1,6 +1,6 @@
 {
-  "id": "8cac6c6d-0bdb-4d77-a30b-4bf7d49159a1",
-  "prevId": "6884a808-dd21-40a7-86c9-ba454fc217e4",
+  "id": "8a78a776-c2ac-423a-8f25-b24ea88ba782",
+  "prevId": "02c0d0b6-d071-41c2-a45e-381f04b7613b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -8660,86 +8660,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "protocol_version": {
-          "name": "protocol_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "conditions.federation_peer_health": {
-      "name": "federation_peer_health",
-      "schema": "conditions",
-      "columns": {
-        "peer_id": {
-          "name": "peer_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "availability_ok": {
-          "name": "availability_ok",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "availability_fail": {
-          "name": "availability_fail",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "signature_failures": {
-          "name": "signature_failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "replay_failures": {
-          "name": "replay_failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "schema_failures": {
-          "name": "schema_failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "rate_violations": {
-          "name": "rate_violations",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "effective_tier_until": {
-          "name": "effective_tier_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         }
       },
       "indexes": {},

@@ -1111,20 +1111,7 @@ CREATE TABLE "conditions"."federation_outbox" (
 CREATE TABLE "conditions"."federation_peer_capabilities" (
 	"peer_instance_id" text PRIMARY KEY NOT NULL,
 	"schema_versions" text[] NOT NULL,
-	"fetched_at" timestamp with time zone NOT NULL,
-	"protocol_version" text
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."federation_peer_health" (
-	"peer_id" text PRIMARY KEY NOT NULL,
-	"availability_ok" integer DEFAULT 0 NOT NULL,
-	"availability_fail" integer DEFAULT 0 NOT NULL,
-	"signature_failures" integer DEFAULT 0 NOT NULL,
-	"replay_failures" integer DEFAULT 0 NOT NULL,
-	"schema_failures" integer DEFAULT 0 NOT NULL,
-	"rate_violations" integer DEFAULT 0 NOT NULL,
-	"effective_tier_until" timestamp with time zone,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+	"fetched_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."federation_peer_key" (
