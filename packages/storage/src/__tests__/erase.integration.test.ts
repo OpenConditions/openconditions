@@ -4,7 +4,13 @@ import { productionModules } from "@openconditions/model-registry";
 import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
-import { enforceErasures, eraseRecord, eraseRecords, liftRecord } from "../erase.js";
+import {
+  enforceErasures,
+  eraseRecord,
+  eraseRecords,
+  eraseRecordWithOrigins,
+  liftRecord,
+} from "../erase.js";
 import { conditionsOf, NAMING_PLACES, namingValues } from "../erasure-places.js";
 import { publishSources, syncEventPublication } from "../publication.js";
 import { upsertRecords, upsertSeries } from "../published-rows.js";
@@ -409,6 +415,21 @@ describe("a reading of a situation", () => {
       ),
     ).rejects.toThrow(/the operator erased/);
   });
+});
+
+it("names the peer that sent nothing but a reading of an erased situation", async () => {
+  const id = "oc:situation:nl-ndw-events:theirs";
+  await sql`
+    INSERT INTO conditions.peer_series (origin, source_id, projection, subject_key, property,
+      subject_kind, polled_state, template_hash, template)
+    VALUES ('peer.example.org', ${EVENTS}, 'p', ${`situation:${id}`}, 'test.situation_delay',
+            'situation', false, 'h', '{}')`;
+  const ref = { class: "situation" as const, id };
+  expect(await eraseRecordWithOrigins(sql, ref, context(T1))).toEqual({
+    outcome: "erased",
+    from: ["peer.example.org"],
+  });
+  await sql`DELETE FROM conditions.peer_series`;
 });
 
 describe("what a restored backup brought back of erased records", () => {

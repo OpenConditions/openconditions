@@ -60,6 +60,7 @@ const FILES: Readonly<Record<string, string>> = {
     "which features are one; a reader builds the canonical record of the members it may serve",
   "packages/storage/src/derivations.ts": "the end of what removed readings went into",
   "packages/storage/src/erase.ts": "the end of erased records and of what is about them",
+  "packages/storage/src/erasure-places.ts": "where erased records are named, for that end alone",
   "packages/storage/src/federation-reconcile.ts": EXIT,
   "packages/storage/src/fused-rows.ts": EXIT,
   "packages/storage/src/left-out.ts": "the end of a source's records its operator keeps no more",
