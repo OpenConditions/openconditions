@@ -120,10 +120,27 @@ export function rememberSettled(sourceId: string, reservation: number): void {
   settled.set(sourceId, (settled.get(sourceId) ?? new Set()).add(reservation));
 }
 
-/** Lets go of what was noted of a scope's work and its source's requests, once an admission settled it. */
-export function forgetEnded(permit: Pick<WorkPermit, "sourceId" | "scope">): void {
-  ended.delete(scopeKey(permit));
-  settled.delete(permit.sourceId);
+/** What of these notes each admission went by: what was noted after it looked is not among it. */
+const wentBy = new WeakMap<
+  WorkPermit,
+  { attempts: readonly number[]; reservations: readonly number[] }
+>();
+
+/** Takes `ids` off the notes kept under `key`. */
+function unnote(notes: Map<string, Set<number>>, key: string, ids: readonly number[]): void {
+  const noted = notes.get(key);
+  for (const id of ids) noted?.delete(id);
+  if (noted?.size === 0) notes.delete(key);
+}
+
+/**
+ * Lets go of what an admission went by, once it is committed and has settled it. The
+ * end of another scope's request may have been noted meanwhile, and stays noted.
+ */
+export function forgetEnded(permit: WorkPermit): void {
+  const { attempts = [], reservations = [] } = wentBy.get(permit) ?? {};
+  unnote(ended, scopeKey(permit), attempts);
+  unnote(settled, permit.sourceId, reservations);
 }
 
 /** Whether `permit` still holds, as a condition of a statement that commits by itself. */
@@ -132,7 +149,10 @@ export const permitHolds = (sql: Sql | postgres.ReservedSql, permit: WorkPermit)
    WHERE a.id = ${permit.attemptId} AND a.outcome = 'running'
      AND ${sql.unsafe(ATTEMPT_AUTHORIZED)})`;
 
-/** Throws {@link WorkSuperseded} once `permit` holds no more, for a change of the process's own memory. */
+/**
+ * Throws {@link WorkSuperseded} once `permit` holds no more, for a change of the process's
+ * own memory.
+ */
 export async function assertPermit(sql: postgres.Sql, permit: WorkPermit): Promise<void> {
   const [row] = await sql<{ holds: boolean }[]>`SELECT ${permitHolds(sql, permit)} AS holds`;
   if (row?.holds !== true) throw new WorkSuperseded(permit, "nothing it read is kept");
@@ -325,8 +345,8 @@ async function open(
       FROM conditions.source_poll_attempt a
      WHERE a.source = ${sourceId} AND a.scope = ${scope} AND a.outcome = 'running'
      ORDER BY a.id`;
-  const known = ended.get(scopeKey(work));
-  const alive = running.filter((a) => a.authorized && !known?.has(Number(a.id)));
+  const known = [...(ended.get(scopeKey(work)) ?? [])];
+  const alive = running.filter((a) => a.authorized && !known.includes(Number(a.id)));
   if (alive.length > 0) return { refused: { reason: "busy" } };
   await supersede(
     tx,
@@ -374,20 +394,20 @@ async function open(
             ${work.schedule?.freshnessWindowSec ?? null}, ${work.build}, ${work.dependencies ?? null}::text[])
     RETURNING id`;
   if (row === undefined) throw new Error(`no attempt was opened for ${sourceId}`);
-  return {
-    permit: {
-      attemptId: Number(row.id),
-      sourceId,
-      scope,
-      purpose,
-      role: owner.role,
-      incarnation: owner.incarnation,
-      approvalEpoch: epoch,
-      generation,
-      publisher,
-      ...(work.schedule ? { schedule: work.schedule } : {}),
-    },
+  const permit: WorkPermit = {
+    attemptId: Number(row.id),
+    sourceId,
+    scope,
+    purpose,
+    role: owner.role,
+    incarnation: owner.incarnation,
+    approvalEpoch: epoch,
+    generation,
+    publisher,
+    ...(work.schedule ? { schedule: work.schedule } : {}),
   };
+  wentBy.set(permit, { attempts: known, reservations: over });
+  return { permit };
 }
 
 /** Closes attempts that have no authority left, once: they changed nothing and count for nothing. */
@@ -429,11 +449,7 @@ export async function closeAbandonedAttempts(sql: postgres.Sql): Promise<number>
       "abandoned: its process stopped or lost its authority",
     ),
   );
-  for (const [key, ids] of over) {
-    const noted = ended.get(key);
-    for (const id of ids) noted?.delete(id);
-    if (noted?.size === 0) ended.delete(key);
-  }
+  for (const [key, ids] of over) unnote(ended, key, ids);
   return closed;
 }
 
@@ -483,6 +499,12 @@ export function carriedUnder(permit: WorkPermit, authority: Pick<WorkAuthority, 
   carriedBy.set(permit, authority);
 }
 
+function assertAssured(permit: WorkPermit): void {
+  if (carriedBy.get(permit)?.assured === false) {
+    throw new WorkSuperseded(permit, "its role is in doubt");
+  }
+}
+
 /**
  * Holds everything `permit` rests on until the transaction ends, in the order of
  * `lock-order.ts`, and only then asks whether it still stands: its attempt runs,
@@ -512,9 +534,7 @@ export async function holdPermit(
   if (stands?.held === false) {
     throw new WorkSuperseded(permit, "its owner no longer holds the role");
   }
-  if (carriedBy.get(permit)?.assured === false) {
-    throw new WorkSuperseded(permit, "its role is in doubt");
-  }
+  assertAssured(permit);
   if (stands?.permitted === false) throw new WorkSuperseded(permit, "its approval changed");
   if (stands?.running !== true) throw new WorkSuperseded(permit, "it was closed");
 }

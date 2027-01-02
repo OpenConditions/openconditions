@@ -17,11 +17,15 @@ import { runJob } from "../authority/auxiliary.js";
 import { settleDispatch, workGate } from "../authority/dispatch.js";
 import { claimRole, releaseRole, type WorkAuthority } from "../authority/lease.js";
 import {
+  admitWorkIn,
   closeAbandonedAttempts,
+  closeSuperseded,
   guardEffects,
+  rememberSettled,
   type WorkPermit,
   WorkSuperseded,
 } from "../authority/permit.js";
+import { admit } from "../authority/work.js";
 import * as publish from "../pipeline/publish.js";
 import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
@@ -655,6 +659,33 @@ describe("an abandoned poll and its successor", () => {
       workGate(authority, permit).gate({ host: "example.test", timeoutMs: 1000 }),
     ).rejects.toThrow(WorkSuperseded);
   });
+});
+
+it("remembers the end of another cell's request that was noted during an admission", async () => {
+  const feed = onDemandFeed("noted");
+  await approveFeed(sql, feed);
+  const authority = await testAuthority(sql);
+  const cell = (name: string) =>
+    ({ feed, purpose: "cell", scope: `cell:${name}`, at: at(0) }) as const;
+  /** A request of a cell whose end this process knows and its row does not say. */
+  const ended = async (name: string) => {
+    const { permit } = (await admitWork(authority, cell(name))) as { permit: WorkPermit };
+    await workGate(authority, permit).gate({ host: "example.test", timeoutMs: 60_000 });
+    await closeSuperseded(sql, permit);
+    const [row] = await sql<{ id: string }[]>`
+      SELECT id FROM conditions.dispatch_reservation WHERE scope = ${permit.scope}`;
+    return Number(row!.id);
+  };
+  const [before, meanwhile] = [await ended("b"), await ended("c")];
+  rememberSettled(feed.id, before);
+  await admit(authority, async (tx, owner, options) => {
+    const admission = await admitWorkIn(tx, owner, cell("a"), options);
+    rememberSettled(feed.id, meanwhile);
+    return admission;
+  });
+  for (const name of ["b", "c"]) {
+    expect(await admitWork(authority, cell(name))).toHaveProperty("permit");
+  }
 });
 
 describe("a request on the wire", () => {
