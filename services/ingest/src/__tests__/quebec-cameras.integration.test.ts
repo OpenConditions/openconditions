@@ -201,12 +201,12 @@ test("the same cameras under other ids are held back until polls have kept stati
     ["15", 90_000],
   ] as const) {
     now = `2026-11-10T12:${minute}:00Z`;
-    expect.soft((await poll(replacement(offset))).error).toMatch(/turnover of ids, 1 poll/);
+    expect.soft((await poll(replacement(offset))).error).toMatch(/turnover of ids, 1 answer/);
     expect.soft(await rows()).toEqual(before);
   }
   await db.sql`UPDATE conditions.source_approval SET generation = generation + 1 WHERE source_id = ${feed.id}`;
   now = "2026-11-10T12:16:00Z";
-  expect((await poll(renumbered)).error).toMatch(/turnover of ids, 1 poll/);
+  expect((await poll(renumbered)).error).toMatch(/turnover of ids, 1 answer/);
   renumbered.features.reverse();
   const ids = renumbered.features
     .map(
@@ -215,7 +215,7 @@ test("the same cameras under other ids are held back until polls have kept stati
     )
     .sort();
   now = "2026-11-10T12:20:00Z";
-  expect((await poll(renumbered)).error).toMatch(/turnover of ids, 2 poll/);
+  expect((await poll(renumbered)).error).toMatch(/turnover of ids, 2 answer/);
   expect(await rows()).toEqual(before);
   now = "2026-11-10T12:26:00Z";
   expect((await poll(renumbered)).error).toBeUndefined();

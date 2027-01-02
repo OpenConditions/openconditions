@@ -9,6 +9,7 @@ import {
 import { jcs, type PropertyEntry, type ValidationResult } from "@openconditions/model";
 import type { ColumnSpec } from "./bulk.js";
 import type { Population } from "./observation-turnover.js";
+import type { ShrinkState } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
 
 export type Rec = Record<string, unknown>;
@@ -53,12 +54,19 @@ export interface ObservationCounts {
    * change-only ones and, from a source restating them, transient ones: ended now.
    */
   ended: number;
-  /**
-   * Polled change-only series such a poll did not state that stay in effect,
-   * because the shrink it states is not yet confirmed ({@link noteShrink}).
-   * Absent when none.
-   */
-  withheld?: number;
+  /** What such a poll did not state and stays in effect all the same. Absent when nothing does. */
+  withheld?: WithheldSeries;
+}
+
+/**
+ * Polled change-only series that a complete poll did not state and that stay in effect,
+ * because it would end more than half of them and is not believed yet (`noteShrink`).
+ */
+export interface WithheldSeries {
+  /** How many it did not state, of how many in effect. */
+  series: number;
+  held: number;
+  shrink: ShrinkState;
 }
 
 /** The poll an observation came from, for its raw-payload reference. */

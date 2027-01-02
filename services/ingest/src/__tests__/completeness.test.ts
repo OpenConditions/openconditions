@@ -2,6 +2,7 @@ import type { CompletenessFacts, SlotDescriptor } from "@openconditions/importer
 import { describe, expect, it } from "vitest";
 import {
   completeFlowSeries,
+  goesOnAs,
   NOTHING_WHOLE,
   shrinkRatioOf,
   wholeOf,
@@ -148,5 +149,72 @@ describe("the drop that is held back", () => {
     expect(shrinkRatioOf(slot(), set("0.1"))).toBe(0.1);
     expect(shrinkRatioOf(table, set("0.1"))).toBe(0.5);
     expect(shrinkRatioOf(table, set("0.8"))).toBe(0.8);
+  });
+});
+
+/**
+ * Answers that are held back confirm each other where each could have followed the other
+ * without being doubted.
+ */
+describe("whether two answers list the same, as it goes on", () => {
+  const ids = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => String(from + i));
+  const listing = (entries: string[], over: { listed?: number; unread?: number } = {}) => ({
+    entries,
+    listed: over.listed ?? entries.length,
+    unread: over.unread ?? 0,
+  });
+  const places = { ratio: 0, stable: true, least: 2 };
+  const events = { ...places, least: 20 };
+  const table = { ...places, ratio: 0.5 };
+  const renewed = { ...events, stable: false };
+  const both = (...[before, now, rule]: Parameters<typeof goesOnAs>) => {
+    const agrees = goesOnAs(before, now, rule);
+    // It makes no difference which of the two came first.
+    expect(goesOnAs(now, before, rule)).toBe(agrees);
+    return agrees;
+  };
+
+  it("does where no more than half of its ids change", () => {
+    expect(both(listing(ids(0, 40)), listing(ids(0, 40)), places)).toBe(true);
+    expect(both(listing(ids(0, 40)), listing(ids(20, 60)), places)).toBe(true);
+    expect(both(listing(ids(0, 40)), listing(ids(21, 61)), places)).toBe(false);
+    expect(both(listing(ids(0, 40)), listing(ids(40, 80)), events)).toBe(false);
+    // So few events come and go by themselves.
+    expect(both(listing(ids(0, 19)), listing(ids(19, 38)), events)).toBe(true);
+    expect(both(listing(ids(0, 19)), listing(ids(19, 38)), places)).toBe(false);
+  });
+
+  it("goes by the count where a cut list reads as a shorter one", () => {
+    expect(both(listing(ids(0, 40)), listing(ids(0, 21)), table)).toBe(true);
+    expect(both(listing(ids(0, 40)), listing(ids(0, 20)), table)).toBe(false);
+    // Of any other an empty list is the only one that says nothing.
+    expect(both(listing(ids(0, 40)), listing(ids(0, 5)), places)).toBe(true);
+    expect(both(listing(ids(0, 40)), listing([]), places)).toBe(false);
+    expect(both(listing([]), listing([]), table)).toBe(true);
+  });
+
+  it("goes by the count alone where the publisher renews its ids", () => {
+    expect(both(listing(ids(0, 40)), listing(ids(40, 80)), renewed)).toBe(true);
+    expect(both(listing(ids(0, 40)), listing([]), renewed)).toBe(false);
+    const halved = { ...renewed, ratio: 0.5 };
+    expect(both(listing(ids(0, 40)), listing(ids(40, 55)), halved)).toBe(false);
+    expect(both(listing(ids(0, 40)), listing(ids(40, 65)), halved)).toBe(true);
+  });
+
+  it("counts entries an accounted answer settled, though it has no record of them", () => {
+    const over = listing([], { listed: 12 });
+    expect(both(over, listing([], { listed: 11 }), places)).toBe(true);
+    expect(both(over, listing([]), places)).toBe(false);
+  });
+
+  it("holds for lists of which most cannot be read, as long as it stays about as many", () => {
+    const unread = (readable: string[], n: number) => listing(readable, { unread: n });
+    for (const rule of [places, events, renewed]) {
+      expect(both(unread(ids(0, 1), 5), unread(ids(0, 1), 5), rule)).toBe(true);
+      expect(both(unread(ids(0, 1), 5), unread(ids(0, 2), 4), rule)).toBe(true);
+      // Those that cannot be read now may be the ones that could be.
+      expect(both(unread(ids(0, 6), 0), unread(ids(0, 1), 5), rule)).toBe(false);
+    }
   });
 });

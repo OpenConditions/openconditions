@@ -1007,6 +1007,51 @@ describe("what a poll goes on from, and what it confirms", () => {
     expect(p.asked.at(-1)).toEqual(['"a"', 200]);
   }, 60_000);
 
+  it("counts a register it reads again once, and no answer of the states for it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const p = publisher("doubted-register");
+    p.versions["a"] = ["one", "two", "three", "four"];
+    p.versions["b"] = ["five", "six", "seven", "eight"];
+    p.versions["c"] = ["five", "six", "seven", "nine"];
+    p.says.states = '"same"';
+    expect((await p.tick(0)).error).toBeUndefined();
+    const answers = async () =>
+      (
+        await sql<{ answers: number }[]>`
+          SELECT answers FROM conditions.source_shrink WHERE source_id = ${p.feed.id}`
+      )[0]?.answers;
+    // One register with other sites: each poll of the states reads it again.
+    p.says.version = "b";
+    for (let i = 0; i <= 4; i++) {
+      p.says.states = `"${i}"`;
+      expect((await p.tick(DAY + i * TICK)).error).toMatch(/turnover of ids, 1 answer/);
+    }
+    // An unchanged answer of the states says nothing of the register.
+    p.says.states = '"same"';
+    expect((await p.tick(DAY + 5 * TICK)).outcome).toBe("validated_unchanged");
+    expect(await answers()).toBe(1);
+    expect(p.asked).toHaveLength(2);
+    expect(await p.sites()).toBe(4);
+
+    // Only the publisher's own later answers count, though one of its sites changed since.
+    p.says.version = "c";
+    for (const [hours, n] of [
+      [1, 2],
+      [2, 3],
+    ] as const) {
+      delete p.roles.lastFetchedAt["sites"];
+      p.says.price = `1.${800 + n}`;
+      const { error } = await p.tick(DAY + hours * 3_600_000);
+      if (n === 2) expect(error).toMatch(/turnover of ids, 2 answer/);
+      else expect(error).toBeUndefined();
+    }
+    expect(await answers()).toBeUndefined();
+    const stored = await sql<{ id: string }[]>`
+      SELECT source_record_id AS id FROM conditions.feature
+       WHERE source_id = ${p.feed.id} AND tombstoned_at IS NULL ORDER BY id`;
+    expect(stored.map(({ id }) => id)).toEqual(["five", "nine", "seven", "six"]);
+  }, 60_000);
+
   it("accepts a register with its validator once it is published, though that took a second poll", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const p = publisher("second-try");
@@ -1337,6 +1382,10 @@ describe("status-only polls", () => {
     await h.tick(300_000);
     await h.tick(600_000);
     expect(await validity(h.feed.id)).toEqual(held);
+    expect((await lastAttempt(sql, h.feed.id)).error).toBe(
+      "the answer states 1 of 3 readings in effect, and the other 2 are not ended: " +
+        `2 answer(s) in a row agree, held back since ${at(300_000)}, until ${at(900_000)} at the earliest`,
+    );
     // One whole list in between starts the count over.
     h.answer.status = undefined;
     await h.tick(900_000);

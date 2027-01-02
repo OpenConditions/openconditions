@@ -55,6 +55,8 @@ export interface WriteContext extends PollRef {
   instanceId: string;
   /** The transaction time: every revision written now records it. */
   now: string;
+  /** When the poll began that the snapshot came with, where it differs: its answers are counted by that. */
+  polledAt?: string;
   /**
    * The snapshot holds every record the source publishes, so a stored record
    * it no longer holds has been withdrawn. False for a partial poll; per
@@ -386,9 +388,9 @@ export async function writeSnapshotIn(
   const leftOut = ctx.leftOut?.length
     ? await endLeftOutSeries(publication, sourceId, ctx.leftOut, ctx)
     : [];
-  const unstated = ctx.statesComplete
+  const unstated: Awaited<ReturnType<typeof endUnstatedSeries>> = ctx.statesComplete
     ? await endUnstatedSeries(publication, sourceId, drafts.observations ?? [], ctx)
-    : { ended: [], withheld: 0 };
+    : { ended: [] };
   const completeSeries =
     ctx.completeSeries === true &&
     !summary.rejected.length &&
@@ -414,7 +416,7 @@ export async function writeSnapshotIn(
       : []),
   ];
   summary.observations.ended = authority.ended + ended.length;
-  if (unstated.withheld > 0) summary.observations.withheld = unstated.withheld;
+  if (unstated.withheld) summary.observations.withheld = unstated.withheld;
   if (ctx.statesComplete || ctx.restatesTransient || completeSeries) lap("ended");
   if (ctx.atomicCandidate && summary.rejected.length > 0)
     throw new Error("atomic candidate rejected by storage");

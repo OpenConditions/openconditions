@@ -1,5 +1,5 @@
 {
-  "id": "8d451ee7-3624-4abe-9969-9fc74fce0153",
+  "id": "83fcad07-fc5e-4796-a6e5-878859a28644",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -10965,33 +10965,51 @@
           "primaryKey": false,
           "notNull": true
         },
+        "baseline": {
+          "name": "baseline",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "since": {
           "name": "since",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
-        "polls": {
-          "name": "polls",
+        "agreed_since": {
+          "name": "agreed_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "answers": {
+          "name": "answers",
           "type": "integer",
           "primaryKey": false,
           "notNull": true
         },
-        "stated": {
-          "name": "stated",
+        "entries": {
+          "name": "entries",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "listed": {
+          "name": "listed",
           "type": "integer",
           "primaryKey": false,
           "notNull": true
         },
-        "held": {
-          "name": "held",
+        "unread": {
+          "name": "unread",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "evidence": {
-          "name": "evidence",
-          "type": "text",
           "primaryKey": false,
           "notNull": true
         }

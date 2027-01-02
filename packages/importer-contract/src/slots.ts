@@ -277,7 +277,8 @@ export interface CompletenessFacts {
    * Whether an id stands for the same thing from one answer to the next:
    *
    * - `stable`: an answer that puts others in the place of more than half of them
-   *   at once is held back until further polls state the same, as a shrink is.
+   *   at once is held back until further answers go on with the same list, as a
+   *   shrink is.
    * - `renewed`: the publisher gives the same thing another id as it goes, such as
    *   a warning with each update, so nothing is told by that.
    */
@@ -291,8 +292,8 @@ export interface CompletenessFacts {
    * Whether an answer cut short shows: `marked` where it then does not parse
    * (JSON, XML, an archive), `unmarked` for a table or a text, which cut at the
    * end of a row reads as a shorter one. Of the latter a drop to half of what was
-   * published or less is held back until further polls state the same, as a drop
-   * to nothing is of any format.
+   * published or less is held back until further answers go on with the same
+   * list, as a drop to nothing is of any format.
    */
   end: "marked" | "unmarked";
   /**

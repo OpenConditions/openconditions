@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Sql } from "./bulk.js";
 import { maxObservationsPerPollFromEnv } from "./caps.js";
 import type { EndedSeries, SeriesTurnover } from "./observation-rows.js";
-import { SHRINK_CONFIRM_POLLS, SHRINK_CONFIRM_SEC } from "./shrink.js";
+import { SHRINK_CONFIRM_ANSWERS, SHRINK_CONFIRM_SEC } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
 
 /**
@@ -122,7 +122,7 @@ function lasting(held: readonly Seen[], { at, news }: TurnoverPoll) {
     return [digest, Math.min(since, at), polls + 1];
   });
   const lasts = ([, since, polls]: Seen) =>
-    polls >= SHRINK_CONFIRM_POLLS && at - since >= SHRINK_CONFIRM_SEC * 1000;
+    polls >= SHRINK_CONFIRM_ANSWERS && at - since >= SHRINK_CONFIRM_SEC * 1000;
   const rest = held.filter(([digest]) => !news.includes(digest));
   // More than half of it came in as many polls as this one, or in more.
   const middle = [...now].sort((a, b) => a[2] - b[2] || b[1] - a[1])[Math.ceil(now.length / 2) - 1];
@@ -233,7 +233,7 @@ export function checkTurnover(prior: TurnoverState | undefined, poll: TurnoverPo
   const goesOn =
     today >= CONFIRMED_DAILY
       ? `${today} such changes were published within a day. The next can follow after ${iso(next)}`
-      : `It is published by itself once most of what is new came in ${SHRINK_CONFIRM_POLLS} polls over at least ${SHRINK_CONFIRM_SEC / 60} minutes. ` +
+      : `It is published by itself once most of what is new came in ${SHRINK_CONFIRM_ANSWERS} polls over at least ${SHRINK_CONFIRM_SEC / 60} minutes. ` +
         (seen.polls === 1 && prior?.held?.length
           ? "Each poll so far brought other ones. Set renewsIds for a publisher that always gives new ids"
           : `So far it came in ${seen.polls}, the first at ${iso(seen.since)}`);

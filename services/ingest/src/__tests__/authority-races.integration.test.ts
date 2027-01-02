@@ -252,7 +252,7 @@ describe("a poll whose authority ends while it runs", () => {
     await syncSources(sql, [feed]);
     await approveFeed(sql, feed);
     const shrunk = () =>
-      sql`SELECT polls FROM conditions.source_shrink WHERE source_id = ${feed.id}`;
+      sql`SELECT answers FROM conditions.source_shrink WHERE source_id = ${feed.id}`;
     let denied = false;
     let stations = ["a", "b", "c"];
     const p = await poller(feed, async () => {
@@ -262,10 +262,10 @@ describe("a poll whose authority ends while it runs", () => {
     expect(await p.poll(at(0))).toMatchObject({ outcome: "changed" });
     stations = ["a"];
     expect((await p.poll(at(20))).error).toMatch(/shrank/);
-    expect(await shrunk()).toEqual([{ polls: 1 }]);
+    expect(await shrunk()).toEqual([{ answers: 1 }]);
     denied = true;
     expect(await p.poll(at(40))).toMatchObject({ superseded: true });
-    expect(await shrunk()).toEqual([{ polls: 1 }]);
+    expect(await shrunk()).toEqual([{ answers: 1 }]);
   });
 
   it("leaves the memory of a format that accepts a poll whole as it was", async () => {

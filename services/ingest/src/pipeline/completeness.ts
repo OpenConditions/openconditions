@@ -6,7 +6,15 @@ import {
   slotFacts,
 } from "@openconditions/importer-contract";
 import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework";
-import { noteShrink } from "@openconditions/storage";
+import {
+  confirmedFrom,
+  entriesBetween,
+  entryOf,
+  type Listing,
+  noteShrink,
+  type ShrinkState,
+} from "@openconditions/storage";
+import { pollTickSec, vouchingRoles } from "./roles.js";
 import type { PollContext } from "./run-types.js";
 import { lastPublication } from "./source-status.js";
 
@@ -159,6 +167,75 @@ export function shrinkRatioOf(slot: SlotDescriptor, env?: NodeJS.ProcessEnv): nu
  * at once are more likely the same ones under other ids.
  */
 const LEAST_REPLACED = { feature: 2, situation: 20 } as const;
+/** As few are enough where most of what was there may be among what nobody can read. */
+const LEAST_UNREAD = 2;
+
+/** An answer beside what was there before it. */
+interface Step {
+  /** How many were listed before, and how many are now. */
+  before: number;
+  listed: number;
+  /** How many could be named again, how many of them are, and how many others. */
+  held: number;
+  stated: number;
+  begun: number;
+  /** How many it lists that nobody can read and that may be the ones it lacks. */
+  unseen: number;
+}
+
+/** By what a class of a source is judged. */
+interface StepRule {
+  /** The share of what was listed before that has to be exceeded. */
+  ratio: number;
+  /** Whether an id stands for the same thing from one answer to the next. */
+  stable: boolean;
+  /** The fewest whose replacement says anything. */
+  least: number;
+}
+
+/** What is doubtful of a step: that most is missing, or that others stand in the place of most. */
+type Doubt = "count" | "unread" | "ids";
+
+/**
+ * Whether an answer may not take the place of what was there before it without more ado: it
+ * lists nothing, or hardly anything, of it, or it puts others in the place of more than
+ * half, which a count cannot see: another publication in the place of the reviewed one, or
+ * the same things renumbered. Entries nobody can read stand for such others, for they may
+ * be the very ones it seems to lack. Ids a publisher renews as it goes tell nothing.
+ */
+function doubtAbout(
+  { before, listed, held, stated, begun, unseen }: Step,
+  { ratio, stable, least }: StepRule,
+): Doubt | undefined {
+  if (before > 0 && listed <= before * ratio) return "count";
+  const lacked = held - stated;
+  const replaced = Math.min(lacked, unseen + (stable ? begun : 0));
+  const enough = 2 * Math.min(lacked, unseen) > held ? LEAST_UNREAD : least;
+  if (replaced < enough || 2 * replaced <= held) return undefined;
+  return unseen > 0 ? "unread" : "ids";
+}
+
+/**
+ * Whether two answers that are held back list the same, as it goes on: nobody would doubt
+ * either of them after the other. A list that lives gains and loses a few entries from one
+ * answer to the next, and passes. A list that is cut here and there, that comes and goes,
+ * that changes places with another one, or whose every entry has a new id each time does
+ * not, in one direction or the other.
+ */
+export function goesOnAs(before: Listing, now: Listing, rule: StepRule): boolean {
+  const follows = (a: Listing, b: Listing) =>
+    doubtAbout(
+      {
+        before: a.listed,
+        listed: b.listed,
+        held: a.entries.length,
+        ...entriesBetween(a.entries, b.entries),
+        unseen: Math.max(0, b.unread - a.unread),
+      },
+      rule,
+    ) === undefined;
+  return follows(before, now) && follows(now, before);
+}
 
 /** What an answer lists besides the records there is a draft of. */
 export interface AlsoListed {
@@ -175,30 +252,33 @@ export interface AlsoListed {
   accounted?: boolean;
 }
 
-/** How many stored records a snapshot would end, and begin in their place. One past its own expiry has ended already. */
-interface Turnover {
-  held: number;
-  /** Of the held ones, those the snapshot names again. */
-  stated: number;
-  begun: number;
-}
-
+/** What a snapshot names of the stored records, and how many it would begin in their place. One past its own expiry has ended already. */
 async function turnoverOf(
   { deps: { sql, now }, src }: PollContext,
   cls: keyof typeof LEAST_REPLACED,
-  drafts: readonly RecordDraft[],
+  drafted: ReadonlySet<string>,
   settledIds: readonly string[],
-): Promise<Turnover> {
-  const ids = new Set(drafts.map((draft) => String(draft["id"])));
-  const drafted = ids.size;
-  for (const id of settledIds) ids.add(id);
-  const [row] = await sql<{ held: number; stated: number; begun: number }[]>`
-    SELECT count(*)::int AS held, count(*) FILTER (WHERE id = ANY(${[...ids]}::text[]))::int AS stated
+): Promise<Pick<Step, "held" | "stated" | "begun">> {
+  const ids = [...new Set([...drafted, ...settledIds])];
+  const [row] = await sql<{ held: number; stated: number }[]>`
+    SELECT count(*)::int AS held, count(*) FILTER (WHERE id = ANY(${ids}::text[]))::int AS stated
       FROM conditions.${sql(cls)}
      WHERE source_id = ${src.id} AND tombstoned_at IS NULL
        AND (expires_at IS NULL OR expires_at > ${now()}::timestamptz)`;
   const { held = 0, stated = 0 } = row ?? {};
-  return { held, stated, begun: Math.max(0, drafted - stated) };
+  return { held, stated, begun: Math.max(0, drafted.size - stated) };
+}
+
+/**
+ * When the answer came that a poll's records are read from. Where one is read again that
+ * no poll has accepted yet, this is no new word of the publisher: of several such, the
+ * oldest counts.
+ */
+function answeredAt({ src, deps: { roles }, attempt }: PollContext): string {
+  const waiting = vouchingRoles(src, "records").flatMap((role) =>
+    roles?.unaccepted[role] === undefined ? [] : (roles.lastFetchedAt[role] ?? []),
+  );
+  return waiting.length > 0 ? new Date(Math.min(...waiting)).toISOString() : attempt.at;
 }
 
 /** Whether a source's ids stand for the same things from one answer to the next. */
@@ -206,15 +286,16 @@ export const keepsIds = (slot: SlotDescriptor, feed: Pick<CatalogFeed, "renewsId
   slotFacts(slot).completeness.ids === "stable" && feed.renewsIds !== true;
 
 /**
- * Why a snapshot that is whole is held back all the same (`why`), or that enough polls
- * have confirmed what it changes (`confirmed`). It is held back where it lists nothing, or hardly anything, of what the source had, or
- * it puts other ids in the place of more than half of what is stored, which a
- * count cannot see: another publication in the place of the reviewed one, or the
- * same things renumbered. Records it lists and nobody can read stand for such others,
- * for they may be the very ones it seems to lack. It is published once consecutive
- * complete polls have kept stating it for long enough ({@link noteShrink}).
- * Explicit ends, a record's own expiry, and the end of a few records among many
- * are never held back.
+ * Why a snapshot that is whole is held back all the same (`why`), or that enough answers
+ * agree on what it changes (`confirmed`). It is held back where it raises a doubt about the step from what is stored
+ * ({@link doubtAbout}), until the publisher has gone on with the same list for long enough
+ * ({@link noteShrink}, {@link goesOnAs}). Explicit ends, a record's own expiry, and the end
+ * of a few records among many are never held back.
+ *
+ * Nothing of it is taken in meanwhile, its new records neither. Where others stand for the
+ * ones it lacks, these others are the doubtful part: of a list that was renumbered every
+ * event would be shown twice, and of one served by mistake things that do not exist, which
+ * then could not leave at once when the right list is back.
  */
 export async function heldBack(
   poll: PollContext,
@@ -224,53 +305,64 @@ export async function heldBack(
   drafts: readonly RecordDraft[],
   { unread, settled = 0, settledIds = [], accounted = false }: AlsoListed,
 ): Promise<{ why?: string; confirmed?: true }> {
-  const { src, deps } = poll;
-  const { held, stated, begun } = await turnoverOf(poll, cls, drafts, settledIds);
+  const { src, deps, attempt } = poll;
+  const drafted = new Set(drafts.map((draft) => String(draft["id"])));
+  const turnover = await turnoverOf(poll, cls, drafted, settledIds);
+  const { held, stated, begun } = turnover;
   if (held === 0) return {};
   const last = await lastPublication(deps.sql, src.id);
-  const previous = last.count ?? 0;
+  const before = last.count ?? 0;
   const listed = drafts.length + settled;
-  const ratio = accounted ? 0 : shrinkRatioOf(slot);
-  const stable = keepsIds(slot, src);
-  const lacked = held - stated;
   // Places stay as they are. Events come and go beside the ones a publisher never
   // writes readably, so of those only more of them than before say anything.
   const unseen = cls === "feature" ? unread : Math.max(0, unread - last.unread);
-  const replaced = Math.min(lacked, unseen + (stable ? begun : 0));
-  const unseenMost = 2 * Math.min(lacked, unseen) > held;
-  let text: string;
-  // What has to be the same from one of the polls to the next.
-  let evidence: Parameters<typeof noteShrink>[3]["evidence"];
-  // A renewed ID is not a stable signal. These feeds confirm only the count.
-  const ids = stable ? [...new Set(drafts.map((draft) => String(draft["id"])))].sort() : null;
-  if (previous > 0 && listed <= previous * ratio) {
-    text = `${what} feed shrank from ${previous} to ${listed} ${cls}s (tripwire ratio ${ratio}`;
-    evidence = ["count", listed, previous, ids];
-  } else if (replaced >= (unseenMost ? 2 : LEAST_REPLACED[cls]) && 2 * replaced > held) {
-    const others = unseen > 0 ? `${unseen} more that nobody can read` : `${begun} others`;
-    const why = unseen > 0 ? "they may be the ones it lacks" : "turnover of ids";
-    text = `${what} feed states ${stated} of the ${held} stored ${cls}s and ${others} (${why}`;
-    evidence = stable ? ["turnover", stated, held, ids] : ["unread"];
-  } else return {};
-  const { approvalEpoch, generation } = poll.attempt.permit;
-  const shrink = await poll.attempt.commit((tx) =>
+  const rule: StepRule = {
+    ratio: accounted ? 0 : shrinkRatioOf(slot),
+    stable: keepsIds(slot, src),
+    least: LEAST_REPLACED[cls],
+  };
+  const doubt = doubtAbout({ ...turnover, before, listed, unseen }, rule);
+  if (doubt === undefined) return {};
+  const { approvalEpoch, generation } = attempt.permit;
+  const answer = {
+    entries: [...new Set([...drafted, ...settledIds])].map(entryOf),
+    listed,
+    unread,
+  };
+  const shrink = await attempt.commit((tx) =>
     noteShrink(tx, src.id, "records", {
-      stated: Math.min(listed, held),
-      held,
-      now: deps.now(),
-      evidence: [cls, last.revision, approvalEpoch, generation, ...evidence],
+      // Whatever changes the stored records is an answer that was believed, and ends the run
+      // (`upsertSourceStatus`). Readings and prices that are published meanwhile do not.
+      baseline: [cls, approvalEpoch, generation].join(":"),
+      answer,
+      answeredAt: answeredAt(poll),
+      agrees: (earlier) => goesOnAs(earlier, answer, rule),
     }),
   );
-  if (!shrink.confirmed) {
-    return {
-      why:
-        `${text}, ${shrink.polls} poll(s) in a row) — skipping the write to avoid a ` +
-        "suspected partial-failure wipe",
-    };
+  if (shrink.confirmed) {
+    coreLog.warn(
+      `[ingest] ${src.id}: ${shrink.answers} complete answers since ${shrink.agreedSince} agree ` +
+        `and state ${stated} of ${held} records; publishing the change`,
+    );
+    return { confirmed: true };
   }
-  coreLog.warn(
-    `[ingest] ${src.id}: ${shrink.polls} complete polls since ${shrink.since} state ` +
-      `${stated} of ${held} records; publishing the change`,
+  const text = {
+    count: `${what} feed shrank from ${before} to ${listed} ${cls}s (tripwire ratio ${rule.ratio}`,
+    unread:
+      `${what} feed states ${stated} of the ${held} stored ${cls}s and ${unseen} more that ` +
+      "nobody can read (they may be the ones it lacks",
+    ids:
+      `${what} feed states ${stated} of the ${held} stored ${cls}s and ${begun} others ` +
+      "(turnover of ids",
+  }[doubt];
+  return { why: `${text}, ${heldText(shrink, src)}), so nothing of it is stored` };
+}
+
+/** Since when something is held back, by how many answers, and until when at the earliest. */
+export function heldText(shrink: ShrinkState, src: Pick<CatalogFeed, "cadenceSec">): string {
+  const from = confirmedFrom(shrink, pollTickSec(src.cadenceSec));
+  return (
+    `${shrink.answers} answer(s) in a row agree, held back since ${shrink.since}, ` +
+    `until ${from} at the earliest`
   );
-  return { confirmed: true };
 }

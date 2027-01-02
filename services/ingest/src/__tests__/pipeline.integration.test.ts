@@ -843,8 +843,8 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     const run = (fetchImpl: typeof fetch, minutes: number) =>
       runSource(feed, { sql, fetch: fetchImpl, now: at(minutes), lookup: fakeLookup });
     const pending = async () =>
-      sql<{ polls: number }[]>`
-        SELECT polls FROM conditions.source_shrink WHERE source_id = ${feed.id}`;
+      sql<{ answers: number }[]>`
+        SELECT answers FROM conditions.source_shrink WHERE source_id = ${feed.id}`;
 
     const seeded = await run(fullFetch, 0);
     expect(seeded.count).toBeGreaterThan(0);
@@ -853,7 +853,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
       expect(guarded.error).toMatch(/shrank/i);
     }
     expect(await liveSituations(feed.id)).toBe(seeded.count);
-    expect(await pending()).toEqual([{ polls: 3 }]);
+    expect(await pending()).toEqual([{ answers: 3 }]);
 
     // A full answer in between is a new baseline: the count starts over.
     expect((await run(fullFetch, 8)).error).toBeUndefined();

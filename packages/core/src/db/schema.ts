@@ -124,30 +124,34 @@ export const sourceEvidence = conditionsSchema
       FROM conditions.source_endpoint e GROUP BY e.source_id`);
 
 /**
- * A shrink of a source that its complete polls state and that has not yet
- * taken effect: a poll stating far fewer of what the source had in effect
- * (`series`: fewer than half its polled change-only series; `records`: a
- * record count at or under the shrink tripwire) is more likely an empty or
- * cut-off answer than a real loss, so it ends nothing. The shrink takes
- * effect once consecutive complete polls have kept stating it for long
- * enough; a complete poll that does not shrink, or a publication, clears it.
- * Kept in the database, so a restart does not forget it, and written by the
- * one process that polls the source.
+ * An answer that is held back: it is complete, and lacks most of what is stored of its
+ * source (`series`: of its polled change-only series; `records`: of its sites or events). It
+ * may be cut off, empty or of something else, so nothing it lacks has ended until further
+ * answers go on with the same list for long enough (`noteShrink`). Each is measured by the
+ * one before it, which is kept here for that. An answer that lacks no more than usual
+ * removes the row, and so does a publication. Kept in the database, so a restart does not
+ * forget it, and written by the one process that polls the source.
  */
 export const sourceShrink = conditionsSchema.table(
   "source_shrink",
   {
     sourceId: text("source_id").notNull(),
     scope: text("scope").notNull(),
-    /** The first poll of the run that stated the shrink. */
+    /** Of what the answers are, and under which approval they came: others do not count with them. */
+    baseline: text("baseline").notNull(),
+    /** When the first answer came that was held back. */
     since: timestamp("since", { withTimezone: true }).notNull(),
-    /** Consecutive complete polls that stated it. */
-    polls: integer("polls").notNull(),
-    /** What the latest of them stated, of what was in effect. */
-    stated: integer("stated").notNull(),
-    held: integer("held").notNull(),
-    /** Digest of the baseline and the proposed change this run is confirming. */
-    evidence: text("evidence").notNull(),
+    /** When the first came of those that agree with each other up to the latest. */
+    agreedSince: timestamp("agreed_since", { withTimezone: true }).notNull(),
+    /** When the latest came. */
+    answeredAt: timestamp("answered_at", { withTimezone: true }).notNull(),
+    /** How many agree, one after the other. */
+    answers: integer("answers").notNull(),
+    /** What the latest names: the ids of series, or digests of the ids of records. */
+    entries: bigint("entries", { mode: "bigint" }).array().notNull(),
+    /** How many entries it accounts for, and how many more nobody could read. */
+    listed: integer("listed").notNull(),
+    unread: integer("unread").notNull(),
   },
   (t) => [
     primaryKey({ name: "source_shrink_pkey", columns: [t.sourceId, t.scope] }),

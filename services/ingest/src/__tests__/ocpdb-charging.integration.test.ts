@@ -218,7 +218,36 @@ it("withdraws no location that a repeated one took the place of, and says why", 
   // Without the repetition the same two locations are all there is, and the third has ended.
   answers["locations"] = [first, third];
   expect((await poll(START + 2 * DAY)).error).toBeUndefined();
-  expect([await count("feature"), await lastError()]).toEqual([2, null]);
+  expect(await count("feature")).toBe(2);
+  // Most of the states left with it, which the status says until later lists agree.
+  expect(await lastError()).toMatch(
+    /^the answer states 4 of 9 readings in effect, and the other 5 are not ended: 1 answer.* held back since/,
+  );
+}, 60_000);
+
+it("confirms a register of other locations though live states are published in between", async () => {
+  const { answers, fetch } = liveOnly(() =>
+    Response.json({ items: listed, total_count: listed.length }),
+  );
+  await approveFeed(db.sql, feed);
+  const { tick } = await worker("one", fetch);
+  expect((await tick(0)).error).toBeUndefined();
+  const renumbered = (answers["locations"] as Item[]).map((location) => ({
+    ...location,
+    id: location.id + 1_000_000,
+  }));
+  answers["locations"] = renumbered;
+  const day = (minute: number) => tick(24 * 60 + minute);
+  expect((await day(0)).error).toMatch(/turnover of ids, 1 answer/);
+  expect((await day(5)).error).toMatch(/turnover of ids, 2 answer/);
+  // The register is left alone for ten minutes now. The states go on by the one that is believed.
+  expect((await day(10)).outcome).toBe("changed");
+  expect(await count("feature")).toBe(3);
+  expect((await day(15)).error).toBeUndefined();
+  const ids = await db.sql<{ id: string }[]>`
+    SELECT source_record_id AS id FROM conditions.feature
+     WHERE source_id = ${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
+  expect(ids.map(({ id }) => id)).toEqual(renumbered.map(({ id }) => String(id)).sort());
 }, 60_000);
 
 it("recovers a station change inside the gap left by a partial hourly list", async () => {

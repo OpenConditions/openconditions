@@ -49,7 +49,7 @@ import { spentBy } from "../authority/spent.js";
 import { reservePublication } from "../capacity/publication.js";
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
-import type { Whole } from "./completeness.js";
+import { heldText, type Whole } from "./completeness.js";
 import { answeredOnly, type Heard } from "./heard.js";
 import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
 import {
@@ -408,6 +408,19 @@ function refusedWhole({ cls, accepted, refused }: Taken, summary: WriteSummary) 
   if (stored || refused === 0) return undefined;
   const why = summary.rejected.find((r) => r.class === cls)?.issues[0]?.message;
   return `every ${cls} of the answer was refused (${refused})${why === undefined ? "" : `: ${why}`}`;
+}
+
+/** What of the live states is held back, since when and until when at the earliest, for the status. */
+function withheldText(
+  { poll: { permit } }: PublicationInput,
+  { observations: { withheld } }: WriteSummary,
+): string | undefined {
+  if (withheld === undefined || permit.schedule === undefined) return undefined;
+  const { series, held, shrink } = withheld;
+  return (
+    `the answer states ${held - series} of ${held} readings in effect, and the other ${series} ` +
+    `are not ended: ${heldText(shrink, permit.schedule)}`
+  );
 }
 
 /** Closes it with its attempt, a session's with the state it came to. */
@@ -1071,7 +1084,9 @@ export async function publishFeatures(
       outcome,
       kept === undefined && !prices ? ["offers", "records"] : ["records"],
       heard,
-      conflicts.length > 0 ? describeConflicts(conflicts) : (input.warning ?? states ?? prices),
+      conflicts.length > 0
+        ? describeConflicts(conflicts)
+        : (input.warning ?? states ?? prices ?? withheldText(input, summary)),
     );
     if (output.publication?.sourcePublishedAt !== undefined) {
       await tx`UPDATE conditions.source_status
@@ -1155,7 +1170,7 @@ export async function publishReadings(
       outcome,
       [],
       heard,
-      input.warning,
+      input.warning ?? withheldText(input, summary),
     );
     const taken = takenOf("observation", input.observations, summary);
     await closePublication(tx, input, terminal, summary, heard, taken);
@@ -1194,6 +1209,7 @@ function writeContext(
     registry: input.model.registry,
     instanceId: input.model.instanceId,
     now: input.now,
+    polledAt: input.poll.at,
     complete: true,
     reread: input.reread === true,
     fetchId: input.poll.id,

@@ -78,7 +78,7 @@ it("holds road events back while most of the list cannot be read", async () => {
   const body = { ...nzta, features: [first, ...others.map(unplaced)] };
   for (const minute of [5, 10]) {
     expect((await poll(minute, body)).error).toMatch(
-      /states 1 of the 6 stored situations and 5 more that nobody can read \(they may be the ones it lacks, \d poll/,
+      /states 1 of the 6 stored situations and 5 more that nobody can read \(they may be the ones it lacks, \d answer/,
     );
     expect(await live()).toBe(6);
   }

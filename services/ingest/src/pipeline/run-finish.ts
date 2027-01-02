@@ -770,7 +770,7 @@ function settleReadings(
   const { withheld } = summary.observations;
   poll.acceptFetch?.(heard);
   return {
-    ...(withheld === undefined ? {} : { withheld }),
+    ...(withheld === undefined ? {} : { withheld: withheld.series }),
     ...(outcome === "partial" ? { acceptedEndpoints: heard.answered } : {}),
   };
 }

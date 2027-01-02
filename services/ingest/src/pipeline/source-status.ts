@@ -223,15 +223,19 @@ export async function upsertSourceStatus(
         ELSE conditions.source_status.last_error_at END,
       updated_at = now()
   `;
-  // A publication is the shrink tripwire's new baseline: a shrink pending
-  // against the last one no longer stands. A not-modified answer restates
-  // the last accepted one, which a poll stating a shrink never is.
-  if (publication || outcome === "validated_unchanged") {
+  // What is held back is no longer in doubt once an endpoint it is read from gave an answer
+  // that is believed: one that was published, or one that is unchanged since. What another
+  // endpoint said meanwhile tells nothing of it, nor does an earlier answer read again.
+  const believed = (part: Part) =>
+    heard !== undefined &&
+    !heard.waiting.includes(part) &&
+    heard.parts[part].some((role) => heard.answered.includes(role));
+  const unchanged = outcome === "validated_unchanged";
+  if ((publication || unchanged) && believed("records")) {
     await clearShrink(sql, sourceId, "records");
   }
-  if (outcome === "validated_unchanged") {
-    await clearShrink(sql, sourceId, "series");
-  }
+  // A publication of live states has judged them itself.
+  if (unchanged && believed("readings")) await clearShrink(sql, sourceId, "series");
   return {
     outcome,
     ...(heard ? { heard } : {}),
@@ -369,19 +373,12 @@ export async function pruneSourcePollAttempts(
 
 /** The accepted record baseline. Failed and withheld attempts do not advance it. */
 export async function lastPublication(sql: Sql, sourceId: string) {
-  const [row] = await sql<
-    {
-      last_row_count: number | null;
-      publication_revision: string | number;
-      last_rejected: number | null;
-    }[]
-  >`
-    SELECT last_row_count, publication_revision, last_rejected
+  const [row] = await sql<{ last_row_count: number | null; last_rejected: number | null }[]>`
+    SELECT last_row_count, last_rejected
       FROM conditions.source_status WHERE source = ${sourceId}
   `;
   return {
     count: row?.last_row_count ?? null,
-    revision: row?.publication_revision ?? null,
     /** How many records of it nobody could read or store. */
     unread: row?.last_rejected ?? 0,
   };

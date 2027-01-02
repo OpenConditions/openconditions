@@ -801,6 +801,27 @@ describe("observation writes", () => {
         expect((await pollAt(one, 21)).observations.ended).toBe(2);
       });
 
+      it("ends them as well where single points come and go between the polls", async () => {
+        const named = (from: number, to: number) =>
+          Array.from({ length: to - from }, (_, i) =>
+            at(`n${from + i}`, "queuing", "2026-10-01T09:00:00Z"),
+          );
+        await pollAt(named(0, 30), 0);
+        // Ten of thirty are left. At each poll one of them goes, and one comes.
+        for (const [minutes, n] of [
+          [1, 0],
+          [6, 1],
+        ] as const) {
+          expect(
+            (await pollAt([...named(n, 10), ...named(40, 40 + n)], minutes)).observations,
+          ).toMatchObject({ ended: 0, withheld: { shrink: { answers: n + 1 } } });
+        }
+        const confirmed = await pollAt([...named(2, 10), ...named(40, 42)], 11);
+        expect(confirmed.observations).toMatchObject({ ended: 22 });
+        const current = Object.entries(await validity()).filter(([, until]) => until === null);
+        expect(current).toHaveLength(10);
+      });
+
       it("starts over when a complete poll states the series again", async () => {
         await pollAt(all, 0);
         await pollAt(one, 1);

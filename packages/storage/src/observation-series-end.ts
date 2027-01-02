@@ -1,10 +1,16 @@
 import { coreLog, seriesKeyOf } from "@openconditions/core";
 import { contentHash } from "@openconditions/model";
-import { type EndedSeries, keyString, type Rec, seriesRowKey } from "./observation-rows.js";
+import {
+  type EndedSeries,
+  keyString,
+  type Rec,
+  seriesRowKey,
+  type WithheldSeries,
+} from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import type { SourcePublication } from "./publication.js";
 import { moveDeadlines, updateSeries } from "./published-rows.js";
-import { clearShrink, noteShrink } from "./shrink.js";
+import { clearShrink, entriesBetween, noteShrink } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
 
 /** The properties whose reading holds until another is stated. */
@@ -21,6 +27,7 @@ async function endSeries(
   ending: readonly string[],
   now: string,
 ): Promise<EndedSeries[]> {
+  if (ending.length === 0) return [];
   const rows = await publication.tx.unsafe<
     { series_id: string; feature_id: string | null; property: string; record: Rec; reading: Rec }[]
   >(
@@ -79,7 +86,7 @@ export async function endLeftOutSeries(
     [sourceId, changeOnlyOf(ctx.registry), featureIds as string[]],
   );
   const ending = held.map((r) => r.series_id);
-  return ending.length === 0 ? [] : endSeries(publication, sourceId, ending, ctx.now);
+  return endSeries(publication, sourceId, ending, ctx.now);
 }
 
 /**
@@ -88,16 +95,19 @@ export async function endLeftOutSeries(
  * away, a site withdrawn, a point whose state is no longer published. Their
  * reading in effect takes `validUntil` = now, so the read stops extending it
  * by the source's polling, and fusion leaves it out. A later poll that states
- * the series again writes its reading anew. None does when the poll states fewer than half of the series in
- * effect, until consecutive complete polls have kept stating that shrink
- * for long enough ({@link noteShrink}): those it withholds are counted.
+ * the series again writes its reading anew. None ends where the poll states fewer than
+ * half of the series in effect, which is more likely an empty or cut-off answer than half
+ * its points gone. They end once the publisher has gone on with the same smaller set for
+ * long enough ({@link noteShrink}): each answer states at least half of what the one
+ * before it did, and the other way round. A point that comes or goes in between changes
+ * nothing about that.
  */
 export async function endUnstatedSeries(
   publication: SourcePublication,
   sourceId: string,
   drafts: readonly Rec[],
-  ctx: Pick<WriteContext, "registry" | "now">,
-): Promise<{ ended: EndedSeries[]; withheld: number }> {
+  ctx: Pick<WriteContext, "registry" | "now" | "polledAt">,
+): Promise<{ ended: EndedSeries[]; withheld?: WithheldSeries }> {
   const { tx } = publication;
   const stated = await statedSeries(drafts);
   type Key = { series_id: string } & Record<"subject_key" | "property" | "qualifier_key", string>;
@@ -108,34 +118,38 @@ export async function endUnstatedSeries(
         AND l.template #>> '{provenance,origin}' = 'feed' AND NOT (l.reading ? 'validUntil')`,
     [sourceId, changeOnlyOf(ctx.registry)],
   );
-  const ending = held.filter((r) => !stated.has(seriesRowKey(r, sourceId))).map((r) => r.series_id);
-  // A poll stating fewer than half of the series it held is more likely an
-  // empty or cut-off answer than half its points gone: it ends none of them
-  // until consecutive complete polls have kept stating the smaller set.
-  const stating = held.length - ending.length;
-  if (ending.length === 0 || 2 * stating >= held.length) {
-    await clearShrink(tx, sourceId, "series");
-    if (ending.length === 0) return { ended: [], withheld: 0 };
-  } else {
-    const shrink = await noteShrink(tx, sourceId, "series", {
-      stated: stating,
-      held: held.length,
-      evidence: [held.length, stating, ending.sort()],
-      now: ctx.now,
-    });
-    if (!shrink.confirmed) {
-      coreLog.warn(
-        `[ingest] ${sourceId}: the poll states ${stating} of ${held.length} readings in effect; ` +
-          `none is ended (${shrink.polls} such poll(s) since ${shrink.since})`,
-      );
-      return { ended: [], withheld: ending.length };
-    }
-    coreLog.warn(
-      `[ingest] ${sourceId}: ${shrink.polls} complete polls since ${shrink.since} state ` +
-        `${stating} of ${held.length} readings in effect; the other ${ending.length} end`,
-    );
+  const ending: string[] = [];
+  const entries: string[] = [];
+  for (const row of held) {
+    (stated.has(seriesRowKey(row, sourceId)) ? entries : ending).push(row.series_id);
   }
-  return { ended: await endSeries(publication, sourceId, ending, ctx.now), withheld: 0 };
+  if (2 * entries.length >= held.length) {
+    await clearShrink(tx, sourceId, "series");
+    return { ended: await endSeries(publication, sourceId, ending, ctx.now) };
+  }
+  const mostOf = (before: readonly string[], now: readonly string[]) =>
+    2 * entriesBetween(before, now).stated >= before.length;
+  const shrink = await noteShrink(tx, sourceId, "series", {
+    // A series is the same whoever asks for it, so the answers alone decide.
+    baseline: "series",
+    answer: { entries, listed: entries.length, unread: 0 },
+    answeredAt: ctx.polledAt ?? ctx.now,
+    agrees: (before) => mostOf(before.entries, entries) && mostOf(entries, before.entries),
+  });
+  const which = `${entries.length} of ${held.length} readings in effect`;
+  if (!shrink.confirmed) {
+    coreLog.warn(
+      `[ingest] ${sourceId}: the poll states ${which}; ` +
+        `none is ended (${shrink.answers} such answer(s) agree since ${shrink.agreedSince})`,
+    );
+    return { ended: [], withheld: { series: ending.length, held: held.length, shrink } };
+  }
+  coreLog.warn(
+    `[ingest] ${sourceId}: ${shrink.answers} complete answers since ${shrink.agreedSince} ` +
+      `agree and state ${which}; the other ${ending.length} end`,
+  );
+  await clearShrink(tx, sourceId, "series");
+  return { ended: await endSeries(publication, sourceId, ending, ctx.now) };
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   confirmingRoles,
   endpointsOf,
   liveRoles,
+  PARTS,
   type Part,
   vouchingRoles,
 } from "./roles.js";
@@ -32,6 +33,11 @@ export interface Heard {
    * their whole answer next time: "not modified" would confirm what nobody stored.
    */
   refused: readonly string[];
+  /**
+   * The parts one of whose endpoints gave an answer that no poll has accepted yet, and that
+   * this one did not read: what the others say of such a part tells nothing of that answer.
+   */
+  waiting: readonly Part[];
 }
 
 /**
@@ -98,6 +104,11 @@ export function heardBy(
     bodies: waiting.flatMap(([role, { confirmed }]) => (confirmed || !usable(role) ? [] : [role])),
     parts: { readings: says("readings"), offers: says("offers"), records: says("records") },
     refused: [...new Set(refused.flatMap((part) => vouchingRoles(src, part)))],
+    waiting: reads
+      ? []
+      : PARTS.filter((part) =>
+          vouchingRoles(src, part).some((role) => roles?.unaccepted[role] !== undefined),
+        ),
   };
 }
 

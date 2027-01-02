@@ -1463,11 +1463,14 @@ CREATE TABLE "conditions"."source_poll_attempt" (
 CREATE TABLE "conditions"."source_shrink" (
 	"source_id" text NOT NULL,
 	"scope" text NOT NULL,
+	"baseline" text NOT NULL,
 	"since" timestamp with time zone NOT NULL,
-	"polls" integer NOT NULL,
-	"stated" integer NOT NULL,
-	"held" integer NOT NULL,
-	"evidence" text NOT NULL,
+	"agreed_since" timestamp with time zone NOT NULL,
+	"answered_at" timestamp with time zone NOT NULL,
+	"answers" integer NOT NULL,
+	"entries" bigint[] NOT NULL,
+	"listed" integer NOT NULL,
+	"unread" integer NOT NULL,
 	CONSTRAINT "source_shrink_pkey" PRIMARY KEY("source_id","scope"),
 	CONSTRAINT "source_shrink_scope_check" CHECK ("conditions"."source_shrink"."scope" IN ('series','records'))
 );
