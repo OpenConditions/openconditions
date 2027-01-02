@@ -201,6 +201,12 @@ class Pace {
   }
 }
 
+/** What is left to do for a grant. A newer check replaces all of it, `urgent` with the walk it is of. */
+interface Work extends Due {
+  /** The walk updates what is shown, so other data makes room for it. */
+  urgent: boolean;
+}
+
 /** Whether the next page of a grant begins a walk of everything, which has a budget of its own. */
 const beginsWhole = ({ walk, base }: HeldGrant): boolean =>
   walk === null ? base === null : walk.page === 1 && walk.base === null;
@@ -209,7 +215,7 @@ const beginsWhole = ({ walk, base }: HeldGrant): boolean =>
 export class PeerPull {
   /** When each grant is checked next (epoch ms); one not named is due. */
   readonly #due = new Map<number, number>();
-  readonly #work = new Map<number, Due>();
+  readonly #work = new Map<number, Work>();
   /** How often in a row a grant's publisher did not know what it had given out itself. */
   readonly #invalid = new Map<number, number>();
   /** A retry of one selection must not reopen a different one released locally. */
@@ -219,7 +225,6 @@ export class PeerPull {
   #versions: string | undefined;
   readonly #retryAt = new Map<string, number>();
   readonly #backoff = new Map<string, { at: number; failures: number; delivery?: DeliveryDelay }>();
-  readonly #urgent = new Set<number>();
   /** The data request under way; `urgent` when it is itself a page that others make room for. */
   #flight: { abort: AbortController; urgent: boolean } | undefined;
   #wake = false;
@@ -348,7 +353,6 @@ export class PeerPull {
             this.#due.delete(ref);
             this.#work.delete(ref);
             this.#invalid.delete(ref);
-            this.#urgent.delete(ref);
             this.#backoff.delete(`walk:${ref}`);
             this.#backoff.delete(`events:${ref}`);
           }
@@ -548,7 +552,7 @@ export class PeerPull {
     const results = new Map(answer.value.results.map((r) => [r.grant, r]));
     const todos = await takeChecks(ctx, grants, answer.value);
     for (const todo of todos) {
-      this.#work.set(todo.ref, todo);
+      this.#work.set(todo.ref, { ...todo, urgent: false });
       if (todo.grant) this.#renewAt = 0;
       if (todo.walk || todo.events || todo.grant) this.#wake = true;
     }
@@ -561,13 +565,8 @@ export class PeerPull {
     for (const grant of grants) {
       const current = held.get(grant.ref);
       const result = results.get(grant.grant_id);
-      if (
-        current?.state === "current" &&
-        result?.status === "changed" &&
-        this.#work.get(grant.ref)?.walk
-      ) {
-        this.#urgent.add(grant.ref);
-      }
+      const work = this.#work.get(grant.ref);
+      if (work && current?.state === "current" && result?.status === "changed") work.urgent = true;
       if (current?.transferring && result?.status === "unchanged")
         await settleChecked(ctx, current);
       await this.#schedule(current, result);
@@ -607,7 +606,6 @@ export class PeerPull {
     );
     const todo = this.#work.get(grant.ref);
     this.#work.delete(grant.ref);
-    this.#urgent.delete(grant.ref);
     if (todo?.controls || todo?.events) this.#work.set(grant.ref, { ...todo, walk: false });
     this.#due.set(grant.ref, this.#clock() + Math.min(QUIET_CHECK_SEC, backoffSec(times)) * 1000);
   }
@@ -636,7 +634,6 @@ export class PeerPull {
   }
 
   #cancelData(ref: number) {
-    this.#urgent.delete(ref);
     const todo = this.#work.get(ref);
     if (todo?.controls) this.#work.set(ref, { ...todo, walk: false, events: false });
     else this.#work.delete(ref);
@@ -644,10 +641,18 @@ export class PeerPull {
     this.#backoff.delete(`events:${ref}`);
   }
 
+  /** Whether a grant has a walk left that others make room for. */
+  #isUrgent(ref: number): boolean {
+    const work = this.#work.get(ref);
+    return work?.urgent === true && work.walk;
+  }
+
   /** Whether a page others make room for can be asked for now: one that waits for its next attempt takes no time of theirs. */
   #urgentReady(): boolean {
     const now = this.#clock();
-    return [...this.#urgent].some((ref) => (this.#backoff.get(`walk:${ref}`)?.at ?? 0) <= now);
+    return [...this.#work.keys()].some(
+      (ref) => this.#isUrgent(ref) && (this.#backoff.get(`walk:${ref}`)?.at ?? 0) <= now,
+    );
   }
 
   #released(grant: HeldGrant) {
@@ -706,7 +711,7 @@ export class PeerPull {
         step === "controls"
           ? refs
           : mode === "urgent"
-            ? refs.filter((ref) => this.#urgent.has(ref)).sort((a, b) => deadline(a) - deadline(b))
+            ? refs.filter((ref) => this.#isUrgent(ref)).sort((a, b) => deadline(a) - deadline(b))
             : this.#turns.order(step, refs);
       for (const ref of order) {
         const todo = this.#work.get(ref);
@@ -741,7 +746,6 @@ export class PeerPull {
         if (this.#work.get(ref) !== todo) return true;
         // Moved behind the others, so grants take turns.
         this.#work.delete(ref);
-        if (step === "walk" && !more) this.#urgent.delete(ref);
         const rest = { ...todo, [step]: more };
         if (rest.controls || rest.walk || rest.events) this.#work.set(ref, rest);
         return true;
@@ -790,7 +794,7 @@ export class PeerPull {
       PULL_ROUTES.current,
       CurrentPage.refine((page) => answersNames(next.request, page), "unexpected named answers"),
       next.request,
-      this.#urgent.has(grant.ref),
+      this.#isUrgent(grant.ref),
     );
     if (answer === undefined) return true;
     if (!answer.ok) return this.#refused(ctx, peer, next.grant, answer.refusal);

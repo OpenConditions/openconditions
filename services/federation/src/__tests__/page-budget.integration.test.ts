@@ -284,6 +284,47 @@ it("gives a slow baseline its normal timeout while an urgent change cannot fit",
   expect(failures()).toEqual([]);
 });
 
+it("gives a slow baseline its normal timeout once an urgent change is read, whatever a check says meanwhile", async () => {
+  const selection = { source: EVENTS, coverage: { situation: "events" as const } };
+  await b.settle(A, b.pull(A, [{ selection }]));
+  ahead += CHECK_SEC;
+  await poll(a, EVENTS, clock.now(), { situations: [situationDraft("stays")] });
+  const sibling = { source: EVENTS, coverage: { situation: "current" as const } };
+  const pull = b.pull(A, [{ selection }, { selection: sibling }]);
+  const { sql, fetchImpl } = pull.deps;
+  const [before] = await b.sql`SELECT base FROM conditions.peer_grant WHERE state = 'current'`;
+  let checked = false;
+  // A check is answered between the landing of the urgent page and the end of its turn.
+  pull.deps.controlSql = sql;
+  pull.deps.sql = new Proxy(sql, {
+    get: (target, name) =>
+      name !== "unsafe"
+        ? Reflect.get(target, name)
+        : async (...query: Parameters<typeof sql.unsafe>) => {
+            const rows = await sql.unsafe(...query);
+            const landed = rows.some(
+              (row) => row["state"] === "current" && row["base"] !== before?.base,
+            );
+            if (!checked && landed) {
+              checked = true;
+              ahead += CHECK_SEC;
+              await pull.controlRound(known(), true);
+            }
+            return rows;
+          },
+  });
+  let pages = 0;
+  pull.deps.fetchImpl = async (input, init) => {
+    if (String(input).endsWith("/peer/current") && ++pages === 2)
+      await delay(CONTROL_TIMEOUT_MS + 100, undefined, { signal: init?.signal ?? undefined });
+    return fetchImpl(input, init);
+  };
+  await pull.round(known());
+  expect(checked).toBe(true);
+  expect(failures()).toEqual([]);
+  expect(await walked()).toBe(2);
+});
+
 it("is never refused, and learns of an erasure while most of its pages still wait", async () => {
   const pull = b.pull(A);
   await pull.round(known());
