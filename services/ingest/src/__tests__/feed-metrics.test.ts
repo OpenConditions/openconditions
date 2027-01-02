@@ -199,6 +199,19 @@ describe("feed health", () => {
   });
 });
 
+it("says nothing more of a place whose limit was taken back", async () => {
+  const metrics = new FeedMetrics();
+  let places = [
+    { place: "database" as const, pressure: "full" as const, free: 1 },
+    { place: "raw" as const, pressure: "none" as const, free: 2 },
+  ];
+  metrics.watchStorage({ places: () => places });
+  const said = async () => (await samples(metrics)).filter((line) => line.includes("database"));
+  expect(await said()).toHaveLength(2);
+  places = places.slice(1);
+  expect(await said()).toEqual([]);
+});
+
 describe("the metrics server", () => {
   it("serves /metrics in the Prometheus text format, and nothing else", async () => {
     const app = createMetricsServer(scheduled());

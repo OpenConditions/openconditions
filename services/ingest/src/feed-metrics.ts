@@ -136,6 +136,7 @@ export class FeedMetrics {
       labelNames,
       registers,
       collect() {
+        this.reset();
         for (const { place, pressure } of guard.places()) {
           this.set({ place }, PRESSURES.indexOf(pressure));
         }
@@ -147,6 +148,7 @@ export class FeedMetrics {
       labelNames,
       registers,
       collect() {
+        this.reset();
         for (const { place, free } of guard.places()) this.set({ place }, free);
       },
     });
