@@ -515,6 +515,8 @@ export function geonetDraft(
   if (solution) {
     const update = clock(p["modificationTime"]),
       event = solutionUpdate(solution);
+    // The catalogue may drop what was deleted, and then its last solution stays the older.
+    if (quality === "deleted" && update && event && ticks(update) > ticks(event)) return null;
     // API clocks truncate XML submilliseconds; origin/coordinates are rounded on the API.
     if (
       (update &&

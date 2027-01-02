@@ -193,6 +193,15 @@ describe("GeoNet exact authority and preferred solutions", () => {
     f["geometry"] = null;
     expect(geonetDraft(feed(), f, undefined, AT)).toBeNull();
   });
+  it("ends a deleted event whose last solution is older, and none on an older word", () => {
+    const solution = geonetSolutions(body("event.xml"))[0]!;
+    const f = newest();
+    props(f)["quality"] = "deleted";
+    props(f)["modificationTime"] = "2026-11-06T21:00:00.000Z";
+    expect(geonetDraft(feed(), f, solution, AT)).toBeNull();
+    props(f)["modificationTime"] = "2026-11-06T20:05:00.000Z";
+    expect(() => geonetDraft(feed(), f, solution, AT)).toThrow("revision conflict");
+  });
   it("refuses malformed geometry, missing identity/time and mismatched enrichment", () => {
     const f = newest();
     f["geometry"] = { type: "Point", coordinates: [200, -38] };
