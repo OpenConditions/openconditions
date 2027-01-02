@@ -211,6 +211,7 @@ const REFUSING: Readonly<Record<string, string>> = {
   "parking/vegvesen-parkreg": "the register is held to a second list of it, place by place",
   "charging/geofa": "it is published as the very list an operator reviewed",
   "charging/pun": "its files are taken as the one generation a manifest proves",
+  "cameras/quebec-cameras": "its list is held to the count it states, camera by camera",
   "weather/fmi-weather": "its values have no station but by their place in a coverage",
   "weather/smhi-metobs": "a station is put together from eight documents that have to agree",
 };

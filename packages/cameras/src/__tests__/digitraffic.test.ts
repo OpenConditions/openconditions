@@ -37,18 +37,6 @@ const reading = (out: { observations: RecordDraft[] }, preset: string) =>
 describe("digitraffic", () => {
   beforeEach(() => __resetSkips());
 
-  test("a station without a place stays listed, unless it is gone for good", () => {
-    const list = JSON.parse(fixture("fi-digitraffic-stations.json").toString("utf8"));
-    const [first, second] = list.features;
-    for (const station of [first, second]) station.geometry = null;
-    first.properties.collectionStatus = "REMOVED_TEMPORARILY";
-    second.properties.collectionStatus = "REMOVED_PERMANENTLY";
-    const { unread } = parse({ ...payloads(), sites: [Buffer.from(JSON.stringify(list))] });
-    const id = (station: { properties: { id: string } }) =>
-      `oc:feature:fi-digitraffic-cameras:${station.properties.id}`;
-    expect(unread).toMatchObject({ ids: [id(first)], settled: [id(second)] });
-  });
-
   test("a station is one weather camera with a view per preset, named from its details", () => {
     const out = parse();
     expectCamerasSealed(out);

@@ -8,7 +8,6 @@ import {
   type RecordDraft,
   readAnswer,
   readList,
-  recordEnded,
   recordSkipped,
   recordUnread,
   type StatusIndex,
@@ -179,8 +178,6 @@ function stationsOf(feed: CamerasReaderFeed, body: Buffer): Station[] {
         positionSkip(coordinates[0], coordinates[1]),
         cameraFeatureId(feed, id),
       );
-      if (textOf(props["collectionStatus"]) === "REMOVED_PERMANENTLY")
-        recordEnded(feed.id, cameraFeatureId(feed, id));
       return [];
     }
     const name = textOf(props["name"]);
