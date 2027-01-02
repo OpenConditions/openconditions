@@ -4,7 +4,6 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TLSSocket } from "node:tls";
 import type { CatalogFeed, ImpersonationClient } from "@openconditions/ingest-framework";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { fetch as undiciFetch } from "undici";
@@ -39,10 +38,9 @@ beforeAll(async () => {
   });
   [key, cert] = [readFileSync(keyFile, "utf8"), readFileSync(certFile, "utf8")];
   rmSync(dir, { recursive: true, force: true });
-  const tls = { key, cert, ca: cert, requestCert: true, rejectUnauthorized: false };
-  server = createServer(tls, (req, res) => {
+  const tls = { key, cert, ca: cert, requestCert: true };
+  server = createServer(tls, (_req, res) => {
     asked += 1;
-    res.statusCode = (req.socket as TLSSocket).authorized ? 200 : 403;
     res.end(XML);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

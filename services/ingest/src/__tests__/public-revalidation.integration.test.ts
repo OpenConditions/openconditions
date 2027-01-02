@@ -188,7 +188,7 @@ it("tags what it can tell to be unchanged later, and nothing else", async () => 
   const tagged = asked()
     .map(([route]) => route)
     .filter((route) => {
-      const path = route.replace("*", "{path}").replace(/:(\w+)/g, "{$1}");
+      const path = route.replaceAll("*", "{path}").replace(/:(\w+)/g, "{$1}");
       return "304" in (documented[path]?.get.responses ?? {});
     });
   expect([...tags.keys()].sort()).toEqual(tagged.sort());
