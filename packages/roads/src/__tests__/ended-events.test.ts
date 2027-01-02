@@ -548,3 +548,40 @@ it("ends a situation of Trafikverket by the deviations that the feed is for", ()
   );
   expect(unread).toMatchObject({ ids: [], parts: [], settled: ["D1", "S"].map(stored) });
 });
+
+describe("a WZDx entry whose data source nobody can read", () => {
+  const readable = (core: object = {}) =>
+    wzdx({ data_source_id: "cdot", ...core }, {}, { id: "CO-1" }).features[0]!;
+  const broken: [string, object][] = [
+    ["no properties", { properties: null }],
+    ["core details in another form", { properties: { core_details: "broken" } }],
+    ["no data source", { properties: { core_details: { event_type: "work-zone" } } }],
+  ];
+  const sources = (ids: string[]) => ({
+    version: "4.2",
+    data_sources: ids.map((data_source_id) => ({ data_source_id })),
+  });
+  const of = (feed_info: object, ...list: object[]) =>
+    unplaced(parseWzdx, { feed_info, ...features(...list) });
+  const lost = (more: object) => ({ type: "Feature", id: "CO-123", geometry: null, ...more });
+
+  it.each(broken)("names no record where the others state theirs: %s", (_, more) => {
+    // The other one has no place, and is named.
+    expect(of({ version: "4.2" }, lost(more), readable())).toMatchObject({
+      unnamed: 1,
+      ids: [stored("cdot:CO-1")],
+    });
+  });
+
+  it.each(broken)("names no record where the feed alone states them: %s", (_, more) => {
+    expect(of(sources(["cdot"]), lost(more))).toMatchObject({ unnamed: 1, ids: [] });
+  });
+
+  it.each(broken)("has its plain id where nothing states any: %s", (_, more) => {
+    const plain = readable({ data_source_id: undefined });
+    expect(of({ version: "4.2" }, lost(more), plain)).toMatchObject({
+      unnamed: 0,
+      ids: [stored("CO-123"), stored("CO-1")],
+    });
+  });
+});
