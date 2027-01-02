@@ -33,12 +33,13 @@ export interface PeerExchange {
   request: AnsweredRequest;
 }
 
-/** Posts a message to a peer, signed with this instance's key. */
+/** Posts a message to a peer, signed with this instance's key at `now`. */
 export async function signedPeerRequest(
   fetchImpl: typeof fetch,
   key: InstanceKey,
   url: string,
   message: unknown,
+  now: string,
   signal: AbortSignal,
 ): Promise<PeerExchange> {
   const method = "POST";
@@ -50,6 +51,7 @@ export async function signedPeerRequest(
     body,
     keyId: key.keyId,
     privateKey: key.privateKey,
+    created: Math.floor(Date.parse(now) / 1000),
   });
   const response = await fetchImpl(url, { method, headers: signed.headers, body, signal });
   return { response, request: { method, url, headers: signed.headers } };

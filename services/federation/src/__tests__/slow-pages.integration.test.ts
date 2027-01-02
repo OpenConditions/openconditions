@@ -117,11 +117,12 @@ async function run(pull: PeerPull, sec: number): Promise<void> {
   }
 }
 
-/** Has every page of one source take `ms`, and counts how often one was asked for. */
+/** Has every page of one source take `ms` to arrive, and counts how many were on their way. */
 function slowed(pull: PeerPull, sourceId: string, ms: () => number) {
   const send = pull.deps.fetchImpl;
   const asked = { pages: 0 };
   pull.deps.fetchImpl = async (input, init) => {
+    const answer = await send(input, init);
     if (String(input).endsWith("/peer/current")) {
       const { grant } = JSON.parse(String(init?.body)) as { grant: string };
       const [row] =
@@ -131,7 +132,7 @@ function slowed(pull: PeerPull, sourceId: string, ms: () => number) {
         await delay(ms(), undefined, { signal: init?.signal ?? undefined });
       }
     }
-    return send(input, init);
+    return answer;
   };
   return asked;
 }

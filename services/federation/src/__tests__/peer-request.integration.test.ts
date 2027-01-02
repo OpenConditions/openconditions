@@ -165,3 +165,22 @@ it("says in the log whose request went over the budget and whose was replayed", 
     },
   );
 }, 30_000);
+
+it("holds a signature to the clock the service goes by", async () => {
+  const later = new Date(Date.now() + 3_600_000).toISOString();
+  await serving(
+    async (app) => {
+      const post = async (at?: string) =>
+        app.inject({
+          method: "POST",
+          url,
+          ...(await signed(peerA, "POST", url, ask("peer-a"), undefined, at)),
+        });
+      expect((await post(later)).statusCode).toBe(200);
+      const expired = await post();
+      expect(expired.statusCode).toBe(401);
+      expect(expired.json().reason).toBe("expired");
+    },
+    { now: () => later },
+  );
+});

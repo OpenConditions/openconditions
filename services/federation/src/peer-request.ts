@@ -141,7 +141,11 @@ export async function requirePeer(
   body?: Uint8Array,
 ): Promise<string | null> {
   const auth = await authenticatePeerRequest(
-    { peers: ctx.peers.all(), nonceStore: ctx.nonceStore },
+    {
+      peers: ctx.peers.all(),
+      nonceStore: ctx.nonceStore,
+      now: Math.floor(Date.parse(ctx.now()) / 1000),
+    },
     {
       method: req.method,
       url: `${ctx.baseUrl}${req.url}`,

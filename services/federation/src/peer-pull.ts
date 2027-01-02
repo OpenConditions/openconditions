@@ -927,6 +927,7 @@ export class PeerPull {
         key,
         peerRouteUrl(peer, path),
         message,
+        this.deps.now(),
         AbortSignal.any([flight.abort.signal, late]),
       ));
       body = await readCapped(res, MESSAGE_MAX_BYTES[type]);

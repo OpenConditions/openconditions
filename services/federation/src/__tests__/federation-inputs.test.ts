@@ -160,7 +160,7 @@ it("debits pages and controls apart, one a signed request, and says when to come
     app.inject({
       method: "POST",
       url,
-      ...(await signed(key, "POST", url, {}, "https://me.example.org")),
+      ...(await signed(key, "POST", url, {}, "https://me.example.org", now)),
     });
   try {
     // These signed malformed reads reach validation after one debit each.

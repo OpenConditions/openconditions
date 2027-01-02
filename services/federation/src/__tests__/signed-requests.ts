@@ -14,6 +14,7 @@ export async function signed(
   path: string,
   bodyObj?: unknown,
   baseUrl = BASE_URL,
+  at = new Date().toISOString(),
 ): Promise<{ headers: Record<string, string>; payload?: Buffer }> {
   const body = bodyObj === undefined ? undefined : Buffer.from(JSON.stringify(bodyObj));
   const s = await signMessage({
@@ -23,6 +24,7 @@ export async function signed(
     ...(body ? { body } : {}),
     keyId: key.keyId,
     privateKey: key.privateKey,
+    created: Math.floor(Date.parse(at) / 1000),
   });
   return { headers: s.headers, ...(body ? { payload: body } : {}) };
 }
