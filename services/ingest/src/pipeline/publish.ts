@@ -587,7 +587,7 @@ export async function publishSituations(
         repeated = Date.parse(published) === last;
       }
     }
-    if (input.clocks) await advanceClocks(tx, src.id, input.clocks);
+    if (input.clocks) await advanceClocks(publication, src.id, input.clocks);
     const unlocatable = input.unlocatable ?? [];
     const records = input.unlocatableRecords ?? [];
     // A stored situation is kept when this poll drops it whole, or when it

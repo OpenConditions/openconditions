@@ -102,18 +102,29 @@ const TOMBSTONE_COLUMNS: ColumnSpec[] = [
   { name: "tombstoned_at", type: "timestamptz" },
 ];
 
-/** The columns that repeat what a record said, emptied once it is erased. */
+/** The columns that repeat what a record said, or what was made of it, emptied once it is erased. */
 const SAID_IN = ["geom", "country", "subdivision", "expires_at"];
 const SAID_BY: Record<RevisionedClass, readonly string[]> = {
-  situation: ["valid_from", "valid_to", "group_id"],
+  situation: [
+    ...["valid_from", "valid_to", "group_id", "severity_level"],
+    ...["evidence_state", "confidence_score", "flagged_at"],
+  ],
   feature: [],
   offer: ["component_key", "valid_from", "valid_to", "min_price", "max_price"],
 };
+/** The same of columns that always say something, each with what says nothing. */
+const SAID_ALWAYS: Record<RevisionedClass, readonly string[]> = {
+  situation: [
+    ...["severity", "certainty", "validity_status"].map((column) => `${column} = 'unknown'`),
+    ...["planned = false", "routing_eligible = false", "corroborations = 0"],
+  ],
+  feature: ["lifecycle = 'unknown'"],
+  offer: ["subject_id = ''", "currency = ''"],
+};
 const unsaid = (cls: RevisionedClass) =>
-  [
-    ...[...SAID_IN, ...SAID_BY[cls]].map((column) => `${column} = NULL`),
-    ...(cls === "offer" ? ["subject_id = ''"] : []),
-  ].join(", ");
+  [...[...SAID_IN, ...SAID_BY[cls]].map((column) => `${column} = NULL`), ...SAID_ALWAYS[cls]].join(
+    ", ",
+  );
 
 /** Marks records of one source and class ended; an erased one also loses what its columns said. */
 export async function endRecords(
@@ -285,7 +296,9 @@ export async function upsertSeries<R extends Rec>(
   rows: readonly Rec[],
   { set = "", where = "", returning }: { set?: string; where?: string; returning: string },
 ): Promise<Written<R>> {
-  const subjectOf = (row: Rec) => ({ subject: { featureId: row["feature_id"] } });
+  const subjectOf = (row: Rec) => ({
+    subject: { featureId: row["feature_id"], situationId: row["situation_id"] },
+  });
   await assertAdmitted(publication, rows, subjectOf, "observation_latest");
   return publication.write(sourceId, (version) =>
     insertInto<R>(publication.tx, "observation_latest", columns, rows, {

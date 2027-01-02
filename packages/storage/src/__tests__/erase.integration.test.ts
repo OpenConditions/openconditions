@@ -1,9 +1,12 @@
 import { readRecord, recordErasure, standingErasures } from "@openconditions/core/server";
+import { buildRegistry, defineProperty, featureSubjectKey } from "@openconditions/model";
+import { productionModules } from "@openconditions/model-registry";
+import { historyModules } from "@openconditions/test-database/registry";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
-import { enforceErasures, eraseRecord, liftRecord } from "../erase.js";
-import { publishSources } from "../publication.js";
-import { upsertRecords } from "../published-rows.js";
+import { enforceErasures, eraseRecord, eraseRecords, liftRecord } from "../erase.js";
+import { publishSources, syncEventPublication } from "../publication.js";
+import { upsertRecords, upsertSeries } from "../published-rows.js";
 import { rowOf } from "../record-rows.js";
 import { sweepRecords } from "../sweep.js";
 import { writeRecord } from "../write-record.js";
@@ -14,12 +17,27 @@ import {
   writeSnapshot,
 } from "../write-records.js";
 import { featureDraft, observationDraft, offerDraft, situationDraft } from "./drafts.js";
-import { historyRegistry } from "./history-registry.js";
 import { useStorageDatabase } from "./storage-database.integration.js";
 
 type Rec = Record<string, unknown>;
 
-const registry = historyRegistry();
+/** The production registry with a property a reading has of a situation: the model allows one, and no module has it yet. */
+const registry = buildRegistry([
+  ...historyModules(productionModules),
+  {
+    name: "situation-readings",
+    entries: [
+      defineProperty({
+        code: "test.situation_delay",
+        domain: "roads",
+        version: "1.0",
+        description: "How long a situation delays whoever passes it.",
+        result: { type: "quantity", unit: "s" },
+        subjects: [{ kind: "situation" }],
+      }),
+    ],
+  },
+]);
 const T0 = "2026-10-01T10:00:00.000Z";
 const T1 = "2026-10-01T10:05:00.000Z";
 const LATER = "2026-10-01T10:10:00.000Z";
@@ -36,7 +54,10 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.observation, conditions.federation_tombstone,
     conditions.record_relation, conditions.federation_erasure, conditions.federation_outbox, conditions.segment_speed,
-    conditions.segment_profile, conditions.sensor_segment, conditions.sensor_baseline CASCADE`;
+    conditions.segment_profile, conditions.sensor_segment, conditions.sensor_baseline,
+    conditions.sub_claim, conditions.report_evidence, conditions.reporter,
+    conditions.feature_canonical, conditions.feature_link,
+    conditions.observation_descriptor CASCADE`;
 });
 
 const poll = (source: string, drafts: SnapshotDrafts, now: string, complete = true) =>
@@ -119,6 +140,13 @@ describe("an erased record", () => {
       { record: Rec }[]
     >`SELECT record FROM conditions.situation WHERE id = ${id}`;
     expect(JSON.stringify(left)).not.toContain("Ongeval");
+    const [columns] = await sql<Rec[]>`
+      SELECT severity, severity_level, certainty, planned, validity_status, evidence_state,
+             confidence_score, valid_from, geom FROM conditions.situation WHERE id = ${id}`;
+    const nothing = [null, false, "unknown"];
+    expect(
+      Object.entries(columns!).filter(([, value]) => !nothing.includes(value as null)),
+    ).toEqual([]);
     const [row] = await sql`SELECT position FROM conditions.situation WHERE id = ${id}`;
     expect(row?.["position"]).toBeDefined();
     const events = await sql`
@@ -314,5 +342,266 @@ describe("an erased feature", () => {
     await poll(FLOW, flow(LATER), LATER);
     expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(1);
     expect(await idsOf("situation")).toEqual([queue["id"]]);
+  });
+});
+
+/** Every row of every table, by its table, for whoever looks for a name in them. */
+async function everything(): Promise<[string, string][]> {
+  const tables = await sql<{ name: string }[]>`
+    SELECT relname AS name FROM pg_class
+     WHERE relnamespace = 'conditions'::regnamespace AND relkind = 'r'`;
+  const rows = tables.map(async ({ name }): Promise<[string, string][]> => {
+    const held = await sql<{ row: string }[]>`
+      SELECT to_jsonb(t)::text AS row FROM ${sql(`conditions.${name}`)} t`;
+    return held.map(({ row }) => [name, row]);
+  });
+  return (await Promise.all(rows)).flat();
+}
+/** The tables with a row that holds one of `words`. */
+const saying = async (...words: string[]) =>
+  [
+    ...new Set(
+      (await everything()).flatMap(([table, row]) =>
+        words.some((word) => row.includes(word)) ? [table] : [],
+      ),
+    ),
+  ].sort();
+
+describe("a reading of a situation", () => {
+  const draft = situationDraft("delayed");
+  const id = draft["id"] as string;
+  const delay = (at: string, value: number) =>
+    observationDraft(
+      "test.situation_delay",
+      { type: "quantity", value, unit: "s" },
+      { at, sourceId: EVENTS, subject: { kind: "situation", situationId: id } },
+    );
+
+  it("goes with it, and is kept out while the erasure stands", async () => {
+    const stated = { situations: [draft], observations: [delay(T0, 300)] };
+    expect((await poll(EVENTS, stated, T0)).rejected).toEqual([]);
+    expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(1);
+
+    expect(await eraseRecord(sql, { class: "situation", id }, context(T1))).toBe("erased");
+    expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
+    // Whoever was given the reading is told that it is gone, as for the situation.
+    const told = await sql`SELECT record_class FROM conditions.federation_erasure ORDER BY 1`;
+    expect(told.map((row) => row["record_class"])).toEqual(["observation", "situation"]);
+
+    const again = { situations: [draft], observations: [delay(LATER, 300)] };
+    expect(await poll(EVENTS, again, LATER)).toMatchObject({ erased: 2, rejected: [] });
+    expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
+  });
+
+  it("cannot be stored by a writer that does not ask", async () => {
+    await recordErasure(sql, id, T1);
+    await expect(
+      publishSources(sql, [EVENTS], (publication) =>
+        upsertSeries(
+          publication,
+          EVENTS,
+          ["subject_key"],
+          [{ name: "situation_id", type: "text" }],
+          [{ situation_id: id }],
+          { returning: "series_id" },
+        ),
+      ),
+    ).rejects.toThrow(/the operator erased/);
+  });
+});
+
+describe("what a restored backup brought back of erased records", () => {
+  const enforce = { registry, instanceId: "test.local", now: () => LATER };
+  const gone = "oc:feature:nl-ndw-flow:zzgone";
+  const ended = "oc:situation:nl-ndw-events:zzgone";
+  const other = situationDraft("stays", {
+    relations: [{ ref: { class: "situation", id: ended }, relation: "related" }],
+  });
+  const key = `feature:${gone}`;
+
+  /** Everything that can be about a record which is not in the backup itself. */
+  async function seed() {
+    const queue = situationDraft("zzqueue", {
+      id: `oc:situation:${FLOW}:zzgone:congestion`,
+      headline: [{ lang: "nl", text: "File" }],
+      provenance: {
+        ...(featureDraft("zzgone")["provenance"] as Rec),
+        origin: "derived",
+        derivedFrom: {
+          records: [{ class: "feature", id: gone }],
+          method: "los_threshold",
+          version: "1",
+        },
+      },
+    });
+    const offer = offerDraft("zzoffer", { subject: { class: "feature", id: gone } });
+    const reading = observationDraft(
+      "traffic.speed",
+      { type: "quantity", value: 41.5, unit: "km/h" },
+      { at: T0, aggregation: "mean", subject: { kind: "feature", featureId: gone } },
+    );
+    const past = situationDraft("past", {
+      headline: [{ lang: "nl", text: "Eerder" }],
+      relations: [{ ref: { class: "situation", id: ended }, relation: "related" }],
+    });
+    for (const { rejected } of [
+      await poll(EVENTS, { situations: [other, past] }, T0),
+      await poll(
+        EVENTS,
+        { situations: [other, { ...past, relations: undefined }] },
+        "2026-10-01T10:01:00.000Z",
+      ),
+      await poll(FLOW, { situations: [queue], observations: [reading] }, T0),
+      await poll("de-parking", { offers: [offer] }, T0),
+    ]) {
+      expect(rejected).toEqual([]);
+    }
+    await sql`INSERT INTO conditions.sensor_segment
+      (subject_key, segment_id, from_fraction, to_fraction, location_hash, offset_m, matched_at)
+      VALUES (${key}, '1:f', 0, 1, 'x', 0, now())`;
+  }
+
+  it("goes however it is known: by what is of it, about it, made from it or refers to it", async () => {
+    await seed();
+    await recordErasure(sql, gone, T1);
+    await recordErasure(sql, ended, T1);
+    expect(await enforceErasures(sql, enforce)).toBe(2);
+    // The ended queue is named after the site it was derived from: its row alone says that it ended.
+    expect(await saying("zzgone")).toEqual(["situation"]);
+    expect(await saying("41.5", "File")).toEqual([]);
+    expect(await idsOf("situation")).toEqual(["oc:situation:nl-ndw-events:past", other["id"]]);
+    expect(await idsOf("offer")).toEqual([]);
+    expect(await enforceErasures(sql, enforce)).toBe(0);
+  });
+
+  it("is found by its past alone", async () => {
+    await seed();
+    await sql`DELETE FROM conditions.record_relation WHERE to_id = ${ended}`;
+    await sql`UPDATE conditions.situation SET record = record - 'relations'`;
+    expect(await saying(ended)).toEqual(["federation_outbox", "situation_revision"]);
+    await recordErasure(sql, ended, T1);
+    expect(await enforceErasures(sql, enforce)).toBe(1);
+    expect(await saying(ended)).toEqual([]);
+    expect(await enforceErasures(sql, enforce)).toBe(0);
+  });
+
+  it("is told by what it said from then on, also under another id", async () => {
+    const draft = situationDraft("restored");
+    const id = draft["id"] as string;
+    await poll(EVENTS, { situations: [draft] }, T0);
+    await recordErasure(sql, id, T1);
+    await enforceErasures(sql, enforce);
+    const renamed = situationDraft("renamed");
+    expect((await poll(EVENTS, { situations: [renamed] }, LATER)).erased).toBe(1);
+    expect(await idsOf("situation")).toEqual([]);
+  });
+
+  it("goes with the decision that repeats its erasure, which several records share", async () => {
+    await seed();
+    const draft = situationDraft("restored");
+    await poll(EVENTS, { situations: [other, draft] }, "2026-10-01T10:02:00.000Z");
+    const ids = [gone, ended, draft["id"] as string];
+    const revisions: number[] = [];
+    const found = await eraseRecords(sql, ids, context(T1), async (_tx, { revision }) => {
+      revisions.push(revision);
+    });
+    expect(found).toMatchObject({ held: true, stood: false });
+    expect(await saying("zzgone")).toEqual(["situation"]);
+    expect(await idsOf("situation")).toEqual([other["id"]]);
+    // Said again, it stands already, and what is to be recorded with it still is.
+    const again = await eraseRecords(sql, ids, context(LATER), async (_tx, { revision }) => {
+      revisions.push(revision);
+    });
+    expect(again).toMatchObject({ held: false, stood: true });
+    expect(revisions).toHaveLength(2);
+    expect(await enforceErasures(sql, enforce)).toBe(0);
+  });
+});
+
+describe("the erasure of a record something else was made from", () => {
+  const site = featureDraft("s9", 1, { relations: undefined });
+  const id = site["id"] as string;
+
+  it("leaves no reference to what went with it", async () => {
+    const queue = situationDraft("s9:congestion", {
+      id: `oc:situation:${FLOW}:s9:congestion`,
+      headline: [{ lang: "nl", text: "File" }],
+      provenance: {
+        ...(site["provenance"] as Rec),
+        origin: "derived",
+        recordId: "s9:congestion",
+        derivedFrom: { records: [{ class: "feature", id }], method: "los_threshold", version: "1" },
+      },
+    });
+    const beside = situationDraft("beside", {
+      relations: [{ ref: { class: "situation", id: queue["id"] }, relation: "caused_by" }],
+    });
+    await poll(FLOW, { features: [site], situations: [queue] }, T0);
+    await poll(EVENTS, { situations: [beside] }, T0);
+    await eraseRecord(sql, { class: "feature", id }, context(T1));
+    expect(await idsOf("situation")).toEqual([beside["id"]]);
+    // Named after the site, only its own row may hold the name.
+    const naming = (await everything()).filter(([, row]) => row.includes("s9:congestion"));
+    expect(naming.map(([table]) => table)).toEqual(["situation"]);
+  });
+
+  it("leaves the journal of a tariff that moved to another site", async () => {
+    await poll(FLOW, { features: [site] }, T0);
+    const at = (subject: string) =>
+      offerDraft("moved", { subject: { class: "feature", id: subject } });
+    await syncEventPublication(sql, ["situation", "offer"]);
+    await poll("de-parking", { offers: [at(id)] }, T0);
+    await poll("de-parking", { offers: [at("oc:feature:nl-ndw-flow:s2")] }, T1);
+    await eraseRecord(sql, { class: "feature", id }, context(T1));
+    await syncEventPublication(sql, ["situation"]);
+    expect(await idsOf("offer")).toEqual([at(id)["id"]]);
+    expect(await saying(`${id}"`)).toEqual(["feature"]);
+    // Peers would keep what is erased by its place out for good, and this tariff stands.
+    const told = await sql`SELECT record_class FROM conditions.federation_erasure`;
+    expect(told.map((row) => row["record_class"])).toEqual(["feature"]);
+  });
+
+  it("takes the relations along that outlived the record they are of", async () => {
+    for (const [from, to] of [
+      [id, "oc:feature:nl-ndw-flow:s2"],
+      ["oc:situation:nl-ndw-events:dropped", id],
+    ]) {
+      await sql`INSERT INTO conditions.record_relation (from_class, from_id, relation, to_class, to_id)
+        VALUES ('situation', ${from!}, 'related', 'feature', ${to!})`;
+    }
+    expect(await eraseRecord(sql, { class: "feature", id }, context(T1))).toBe("erased");
+    expect(await saying(`${id}"`)).toEqual([]);
+  });
+
+  it("finds a tariff the journal alone still holds", async () => {
+    await syncEventPublication(sql, ["situation", "offer"]);
+    await poll(
+      "de-parking",
+      { offers: [offerDraft("journalled", { subject: { class: "feature", id } })] },
+      T0,
+    );
+    await syncEventPublication(sql, ["situation"]);
+    await sql`DELETE FROM conditions.offer`;
+    expect(await eraseRecord(sql, { class: "feature", id }, context(T1))).toBe("erased");
+    expect(await saying("journalled")).toEqual([]);
+  });
+
+  it("finds the road of a site whose id has the delimiter of a component in it", async () => {
+    const hashed = "oc:feature:nl-ndw-flow:zz#1é";
+    for (const table of ["sensor_segment", "sensor_baseline"]) {
+      await sql`DELETE FROM ${sql(`conditions.${table}`)}`;
+    }
+    const bind = () => sql`INSERT INTO conditions.sensor_segment
+      (subject_key, segment_id, from_fraction, to_fraction, location_hash, offset_m, matched_at)
+      VALUES (${featureSubjectKey(hashed)}, '1:f', 0, 1, 'x', 0, now())`;
+    await bind();
+    expect(await eraseRecord(sql, { class: "feature", id: hashed }, context(T1))).toBe("erased");
+    expect(await saying("zz#1é")).toEqual([]);
+    // And the other way round, from the key to the erased id.
+    await bind();
+    expect(
+      await enforceErasures(sql, { registry, instanceId: "test.local", now: () => LATER }),
+    ).toBe(1);
+    expect(await saying("zz#1é")).toEqual([]);
   });
 });

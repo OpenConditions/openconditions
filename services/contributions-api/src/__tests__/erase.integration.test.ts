@@ -1,3 +1,4 @@
+import { signReport, signSubClaim } from "@openconditions/contrib-core";
 import {
   eraseRecord,
   publishSources,
@@ -8,10 +9,24 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import { INSTANCE, registry, seedFeedSituation } from "./crowd-fixtures.integration.js";
+import { applyCorroboration } from "../evidence/corroborate.js";
+import { crossValidateAgainstFeeds } from "../evidence/crossValidate.js";
+import { withdrawLapsedMatches } from "../evidence/crossValidateSweep.js";
+import { landObservationReport } from "../landing/observation.js";
+import { castObservationVote } from "../subclaim/observationVote.js";
+import {
+  enrolledKey,
+  evidenceOf,
+  INSTANCE,
+  landAs,
+  registry,
+  seedFeedSituation,
+  situationClaim,
+} from "./crowd-fixtures.integration.js";
 import { draftOf, fuelRecords, fuelStation } from "./facility-fixtures.integration.js";
 
 type Rec = Record<string, unknown>;
+type Point = { type: "Point"; coordinates: [number, number] };
 
 const T0 = "2026-07-12T07:00:00.000Z";
 const T1 = "2026-07-12T07:30:00.000Z";
@@ -262,5 +277,150 @@ describe("eraseRecord", () => {
 
     expect(await membersOf(station["id"] as string)).toEqual([station["id"]]);
     expect(await membersOf(twin.id)).toBeUndefined();
+  }, 60_000);
+});
+
+describe("what reporters and voters left", () => {
+  const erase = (cls: "situation" | "feature", id: string) =>
+    eraseRecord(sql, { class: cls, id }, { registry, instanceId: INSTANCE, now: ERASED_AT });
+  let nonces = 0;
+  const nonce = () => `erase-nonce-${String(++nonces).padStart(8, "0")}`;
+
+  /** A fuel station of its own source, far from any other. */
+  async function station(source: string, lon: number): Promise<string> {
+    const drafted = draftOf(fuelStation(fuelRecords()));
+    const geometry = { type: "Point", coordinates: [lon, 40] };
+    const id = `oc:feature:${source}:3119`;
+    const feature = {
+      ...drafted,
+      id,
+      externalIds: undefined,
+      location: { ...(drafted["location"] as Rec), geometry },
+      provenance: { ...(drafted["provenance"] as Rec), sourceId: source },
+    };
+    const ctx = { registry, instanceId: INSTANCE, now: T0, complete: false };
+    expect((await writeSnapshot(sql, source, { features: [feature] }, ctx)).rejected).toEqual([]);
+    return id;
+  }
+
+  /** A fresh reporter's price at the station, as of `at`. */
+  async function price(featureId: string, lon: number, amount: string, at: string) {
+    const key = await enrolledKey(sql, at);
+    const claim = {
+      v: 1,
+      claimClass: "observation",
+      property: "fuel.price",
+      subject: { featureId, componentKey: "e5" },
+      result: { type: "money", amount, currency: "EUR", per: "L" },
+      geometry: { type: "Point", coordinates: [lon, 40] },
+      reportedAt: at,
+      nonce: nonce(),
+    };
+    const landed = await landObservationReport(
+      sql,
+      registry,
+      await signReport(registry, claim as never, key),
+      {
+        instanceId: INSTANCE,
+        now: at,
+        attribution: { provider: INSTANCE, license: "ODbL-1.0" },
+      },
+    );
+    return { id: landed.record.id, keyId: key.keyId };
+  }
+
+  async function confirm(id: string, at: string): Promise<string> {
+    const key = await enrolledKey(sql, at);
+    const vote = await signSubClaim(
+      {
+        v: 1,
+        subject: { class: "observation", id },
+        claimType: "confirm",
+        reportedAt: at,
+        nonce: nonce(),
+      },
+      key,
+    );
+    expect(await castObservationVote(sql, registry, id, vote, at)).toMatchObject({ code: 200 });
+    return key.keyId;
+  }
+
+  /** Whoever the ledger and the votes still name, and the prices they still hold. */
+  const left = async () =>
+    JSON.stringify([
+      await sql`SELECT record_id, actor_key_id, details FROM conditions.report_evidence`,
+      await sql`SELECT subject_id, key_id FROM conditions.sub_claim`,
+    ]);
+
+  it("on a site goes with it, also of a reading that a later one replaced", async () => {
+    const site = await station("es-fuel-gone", 10);
+    const beside = await station("es-fuel-stays", 20);
+    const first = await price(site, 10, "1.111", T0);
+    const voter = await confirm(first.id, T0);
+    const second = await price(site, 10, "1.222", T1);
+    const other = await price(beside, 20, "1.333", T1);
+    const otherVoter = await confirm(other.id, T1);
+    // The first reading has no row any more, only what reporter and voter left of it.
+    const rows = await sql<{ id: string }[]>`
+      SELECT crowd_record_id AS id FROM conditions.observation_latest
+       WHERE crowd_record_id = ANY(${[first.id, second.id]}::text[])`;
+    expect(rows).toEqual([{ id: second.id }]);
+
+    expect(await erase("feature", site)).toBe("erased");
+
+    const said = await left();
+    for (const gone of [first.id, second.id, first.keyId, second.keyId, voter, "1.111", "1.222"]) {
+      expect(said, gone).not.toContain(gone);
+    }
+    for (const kept of [other.id, other.keyId, otherVoter, "1.333"]) expect(said).toContain(kept);
+  }, 60_000);
+
+  it("on another report does not name the erased one that confirmed it, and the match ends", async () => {
+    const geometry: Point = { type: "Point", coordinates: [11.5, 49] };
+    const location = { geometry, extent: "point", geometryOrigin: "source", fuzziness: "exact" };
+    const official = await seedFeedSituation(
+      sql,
+      "E-official",
+      { ...saying("E-official"), location },
+      T0,
+    );
+    const key = await enrolledKey(sql, T1);
+    const claim = situationClaim({ reportedAt: T1, nonce: nonce(), geometry });
+    const { record } = await landAs(sql, key, claim, T1);
+    expect(await crossValidateAgainstFeeds(sql, registry, record.id, T1)).toBe(official);
+    expect(await left()).toContain(official);
+
+    expect(await erase("situation", official)).toBe("erased");
+
+    expect(await left()).not.toContain(official);
+    // What confirmed it stands no longer, which the next sweep finds without the name.
+    const problems: string[] = [];
+    const sweep = () =>
+      withdrawLapsedMatches(sql, registry, "2026-07-12T07:40:00.000Z", {
+        log: (message) => problems.push(message),
+      });
+    expect([await sweep(), problems]).toEqual([1, []]);
+    expect((await evidenceOf(sql, record.id)).routing_eligible).toBe(false);
+    expect(await sweep()).toBe(0);
+  }, 60_000);
+
+  it("on the report it was merged into keeps the witness and not the name", async () => {
+    const land = async (at: string) => {
+      const key = await enrolledKey(sql, at);
+      const geometry: Point = { type: "Point", coordinates: [9.5, 49] };
+      const claim = situationClaim({ reportedAt: at, nonce: nonce(), geometry });
+      return (await landAs(sql, key, claim, at)).record.id;
+    };
+    const survivor = await land(T0);
+    const merged = await land(T1);
+    await applyCorroboration(sql, registry, survivor, merged, T1);
+    expect((await evidenceOf(sql, merged)).tombstone_reason).toBe("superseded");
+
+    expect(await erase("situation", merged)).toBe("erased");
+
+    expect(await left()).not.toContain(merged);
+    const kept = await sql`
+      SELECT evidence_kind FROM conditions.report_evidence WHERE record_id = ${survivor} ORDER BY id`;
+    expect(kept.map((row) => row["evidence_kind"])).toEqual(["report", "confirm"]);
   }, 60_000);
 });

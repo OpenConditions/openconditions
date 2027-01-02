@@ -1009,6 +1009,16 @@ BEGIN
    WHERE s.id = d.source_id AND (s.forbidden OR s.id = ANY(cleared));
   DELETE FROM conditions.bulletin_message m USING conditions.raw_sources() s
    WHERE s.id = m.source_id AND (s.forbidden OR s.id = ANY(cleared));
+  -- A record made from a message is named after it, and so is what was decided on it.
+  DELETE FROM conditions.bulletin_decision b USING conditions.raw_sources() s
+   WHERE s.id = b.source_id AND (s.forbidden OR s.id = ANY(cleared));
+  -- An address can name the one record it is of, and the index outlives the file.
+  UPDATE conditions.raw_payload SET url_key = '' WHERE source_id = ANY(erased) AND url_key <> '';
+  -- A poll that failed can quote what the publisher sent, or name the record that was wrong.
+  UPDATE conditions.source_poll_attempt SET error = 'removed when a record was erased'
+   WHERE source = ANY(erased) AND error IS NOT NULL AND outcome <> 'superseded';
+  UPDATE conditions.source_status SET last_error = 'removed when a record was erased'
+   WHERE source = ANY(erased) AND last_error IS NOT NULL;
   -- Remember even a locked document. A later replacement has a new revision.
   INSERT INTO conditions.checkpoint_purge AS p (source_id, scope, revision)
   SELECT c.source_id, c.scope, c.revision
@@ -1154,7 +1164,7 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.feature_component, conditions.feature_link,
       conditions.observation, conditions.observation_latest TO openconditions_federation;
     GRANT SELECT, INSERT ON conditions.contributor_receipt TO openconditions_federation;
-    GRANT SELECT, INSERT, UPDATE (record_id), DELETE ON conditions.report_evidence TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE (record_id, details), DELETE ON conditions.report_evidence TO openconditions_federation;
     GRANT SELECT (subject_id, subject_class), UPDATE (subject_id), DELETE ON conditions.sub_claim
       TO openconditions_federation;
     GRANT SELECT (key_id, reputation_alpha, reputation_beta, corroborated_count),
@@ -1166,7 +1176,7 @@ BEGIN
       conditions.record_binding, conditions.record_segment, conditions.sensor_segment,
       conditions.sensor_match_failure, conditions.sensor_baseline, conditions.segment_observation,
       conditions.segment_speed, conditions.segment_profile, conditions.travel_time_binding,
-      conditions.travel_time_speed TO openconditions_federation;
+      conditions.travel_time_speed, conditions.report_clock TO openconditions_federation;
     GRANT DELETE ON conditions.archive_file, conditions.federation_tombstone,
       conditions.binding_queue TO openconditions_federation;
     GRANT SELECT, INSERT (id, revision, restricted_revision),

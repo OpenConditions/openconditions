@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { SecretsKey } from "@openconditions/core/server";
 import {
+  disposeBatch,
   PROTOCOL_VERSION,
   type PublisherContext,
   readCurrentPage,
@@ -379,10 +380,132 @@ class Instance {
     return held;
   }
 
+  /**
+   * Puts the record and the site wherever a row can name one or hold what it says, where
+   * nothing above did: what reporters, peers, other readers and a failed poll leave.
+   */
+  async fill(): Promise<void> {
+    const { sql } = this;
+    const key = `feature:${SITE}`;
+    const held = sql`SELECT source_id, record, expires_at FROM conditions.feature WHERE id = ${SITE}`;
+    await sql.begin(async (tx) => {
+      const [series] = await tx<{ id: string }[]>`
+        SELECT series_id::text AS id FROM conditions.observation_latest
+         WHERE feature_id = ${SITE} AND property = 'traffic.speed' AND component_key IS NULL`;
+      await tx`INSERT INTO conditions.reporter (key_id, pub_jwk, reputation_alpha, reputation_beta,
+          entitlement_expires_at, created_at, last_active_at)
+        VALUES ('reporter', '{}', 1, 1, now(), now(), now())`;
+      const evidence = (cls: string, id: string, details: object) => tx`
+        INSERT INTO conditions.report_evidence
+          (record_class, record_id, evidence_kind, actor_key_id, occurred_at, details)
+        VALUES (${cls}, ${id}, 'report', 'reporter', now(), ${tx.json(details as never)})`;
+      // One of the record, one of a reading that another replaced since, and one that the record speaks for.
+      await evidence("situation", REPORT, {});
+      await evidence("observation", "oc:observation:x:replaced", {
+        series: series!.id,
+        result: "zzmark",
+      });
+      await evidence("situation", "oc:situation:x:spoken-for", {
+        matchedRecord: { class: "situation", id: REPORT },
+      });
+      await tx`INSERT INTO conditions.sub_claim
+          (id, subject_class, subject_id, claim_type, key_id, reason, signature, created_at)
+        VALUES ('a', 'situation', ${REPORT}, 'flag', 'reporter', 'zzmark', 's', now()),
+               ('b', 'observation', 'oc:observation:x:replaced', 'flag', 'reporter', 'zzmark', 's', now())`;
+      await tx`INSERT INTO conditions.binding_queue (record_class, record_id, record_revision)
+        VALUES ('situation', ${REPORT}, 1) ON CONFLICT DO NOTHING`;
+      await tx`INSERT INTO conditions.sensor_match_failure (subject_key, reason)
+        VALUES (${key}, 'unmatched') ON CONFLICT DO NOTHING`;
+      await tx`INSERT INTO conditions.feature_link (a_id, b_id, method, confidence, status, decided_at)
+        VALUES (${`oc:feature:${FLOW}:other`}, ${SITE}, 'manual', 1, 'pending', now())`;
+      await tx`INSERT INTO conditions.observation_revision
+          (source_id, feature_id, property, measured_at, rank, signature, suppressed)
+        VALUES (${FLOW}, ${SITE}, 'traffic.speed', now(), '1', 's', false) ON CONFLICT DO NOTHING`;
+      await tx`INSERT INTO conditions.travel_time_binding
+          (feature_id, definition_hash, graph_generation, rules_version, location_hash, reason, bound_at)
+        VALUES (${SITE}, 'd', 'g1', 1, 'l', 'unmatched', now()) ON CONFLICT DO NOTHING`;
+      await tx`INSERT INTO conditions.observation_rollup_daily (series_id, day_utc, sample_count, min, max, mean)
+        VALUES (${series!.id}, current_date - 1, 1, 41.5, 41.5, 41.5) ON CONFLICT DO NOTHING`;
+      await tx`INSERT INTO conditions.travel_time_speed (segment_id, from_fraction, to_fraction, series_id,
+          definition_hash, current_kph, los, contributing, observed_at, expires_at)
+        VALUES ('1:f', 0, 0.5, ${series!.id}, 'd', 41.5, 'heavy', ${[FLOW]}, now(), now())`;
+      await tx`INSERT INTO conditions.offer (id, record, canonical_id, source_record_id, kind, domain, temporality, source_id,
+          origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
+          fetched_at, publication_version, selection_version, deadline_version, subject_class,
+          subject_id, currency)
+        SELECT 'oc:offer:x:zzmark-offer', ${tx.json({
+          id: "oc:offer:x:zzmark-offer",
+          class: "offer",
+          kind: "parking_rate",
+          revision: 1,
+          subject: { class: "feature", id: SITE },
+          provenance: { origin: "feed", sourceId: EVENTS, accessMode: "bulk" },
+          freshness: { fetchedAt: ago(0) },
+        })}, 'c', 'r', 'parking_rate', 'parking', 'static', ${EVENTS}, 'feed', 'bulk', 'authoritative',
+               'x', 1, now(), 'h', now(), 1, 1, 1, 'feature', ${SITE}, 'EUR'`;
+      // An earlier tariff of an offer that is another site's now.
+      await tx`INSERT INTO conditions.offer_revision (offer_id, revision, recorded_at, change_kinds, snapshot)
+        VALUES ('oc:offer:x:zzmark-offer', 1, now(), '{}', ${tx.json({ subject: { class: "feature", id: SITE } })})`;
+      // What a poller keeps of what its publisher sent.
+      await tx`INSERT INTO conditions.report_clock (source_id, item_id, sent, published, content, expiry)
+        VALUES (${EVENTS}, 'zzmark-report', '', '', '', '')`;
+      await tx`INSERT INTO conditions.bulletin_message (source_id, identifier, retrieval, body, retain_until)
+        VALUES (${EVENTS}, 'zzmark', '{}', 'zzmark', now() + interval '1 day')`;
+      await tx`INSERT INTO conditions.bulletin_decision (source_id, decided_at, decision)
+        VALUES (${EVENTS}, now(), '{"suppress": ["zzmark"]}')`;
+      await tx`INSERT INTO conditions.jma_download (url, source_id, value) VALUES ('u', ${EVENTS}, '"zzmark"')`;
+      await tx`INSERT INTO conditions.importer_checkpoint
+          (source_id, scope, slot, version, revision, as_of, coverage, importer, data, documents)
+        VALUES (${EVENTS}, 'source', 's', 1, 1, now(), '{}', 'i',
+                ${Buffer.from('{"documents":"zzmark"}')}, 'documents')`;
+      await tx`INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated, error)
+        VALUES (${EVENTS}, now() - interval '1 day', 'failed', true, 'conflicting item zzmark-report')`;
+      await tx`UPDATE conditions.raw_payload SET url_key = 'https://events.example.test/zzmark'
+        WHERE source_id = ${EVENTS}`;
+      await tx`UPDATE conditions.source_status SET last_error = 'conflicting item zzmark-report'
+        WHERE source = ${EVENTS}`;
+      // What a peer sent of them.
+      const [grant] = await tx<{ ref: string; epoch: string }[]>`
+        INSERT INTO conditions.peer_grant (origin, source_id, selection, selection_hash, grant_id,
+          generation, epoch, terms, authority_generation, expires_at, shown_until)
+        VALUES (${PEER}, 'theirs', '{}', 'h', gen_random_uuid(), 1, gen_random_uuid(), '{}', 1, now(), now())
+        RETURNING ref::text, epoch::text`;
+      await tx`INSERT INTO conditions.peer_record (class, origin, source_id, projection, record_id, epoch,
+          version, digest, received_at, kind, domain, record_origin, record)
+        SELECT 'feature', ${PEER}, 'theirs', 'p', ${SITE}, ${grant!.epoch}, 1, 'd', now(), 'k', 'd', 'feed', record
+          FROM (${held}) f`;
+      await tx`INSERT INTO conditions.peer_event (grant_ref, epoch, version, ordinal, position, operation, class,
+          record_id, revision, journalled_at, received_at, record)
+        SELECT ${grant!.ref}, ${grant!.epoch}, 1, 1, 1, 'create', 'feature', ${SITE}, 1, now(), now(), record
+          FROM (${held}) f`;
+      const [theirs] = await tx<{ ref: string }[]>`
+        INSERT INTO conditions.peer_series (origin, source_id, projection, subject_key, property,
+          subject_kind, feature_id, polled_state, template_hash, template)
+        VALUES (${PEER}, 'theirs', 'p', ${key}, 'traffic.speed', 'feature', ${SITE}, false, 'h',
+                ${tx.json({ subject: { kind: "feature", featureId: SITE } })})
+        RETURNING ref::text`;
+      await tx`INSERT INTO conditions.peer_reading (series, version, effective_from, fetched_at, received_at,
+          epoch, digest, reading)
+        VALUES (${theirs!.ref}, 1, now(), now(), now(), ${grant!.epoch}, 'd', '{"id": "zzmark"}')`;
+    });
+  }
+
+  /** How many rows each table has that knows the marked site by the numbers of its series alone. */
+  async numbered(series: readonly string[]): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    for (const table of BY_SERIES) {
+      const [row] = await this.sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM ${this.sql(`conditions.${table}`)}
+         WHERE series_id = ANY(${series as string[]}::bigint[])`;
+      counts[table] = row!.n;
+    }
+    return counts;
+  }
+
   /** The summaries of the one road only the marked site measures. */
   async road(): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
-    for (const table of ["segment_observation", "segment_speed", "segment_profile"]) {
+    for (const table of BY_ROAD) {
       const [row] = await this.sql<{ n: number }[]>`
         SELECT count(*)::int AS n FROM ${this.sql(`conditions.${table}`)} WHERE segment_id = '1:f'`;
       counts[table] = row!.n;
@@ -474,11 +597,96 @@ const TELLING = {
   /** Its row, until the history window is over, so that whoever walks the source sees it ended. */
   situation: REPORT,
   feature: SITE,
+  /** The tariff of an erased site, which ended with it. */
+  offer: "oc:offer:x:zzmark-offer",
+};
+
+/** The tables that can name a record, or hold what one says. Each holds a mark before the erasure. */
+const NAMING = [
+  ...["situation", "situation_revision", "situation_effect"],
+  ...["feature", "feature_canonical", "feature_component", "feature_link", "feature_revision"],
+  ...["offer", "offer_revision", "record_relation", "federation_outbox"],
+  ...["record_binding", "record_segment", "binding_queue"],
+  ...["observation_latest", "observation_descriptor", "observation_revision"],
+  ...["sensor_baseline", "sensor_match_failure", "sensor_segment", "travel_time_binding"],
+  ...["report_evidence", "sub_claim"],
+  ...[
+    "report_clock",
+    "bulletin_decision",
+    "bulletin_message",
+    "importer_checkpoint",
+    "jma_download",
+  ],
+  ...["raw_payload", "source_poll_attempt", "source_status"],
+  ...["peer_event", "peer_reading", "peer_record", "peer_series"],
+];
+/** What was measured at the site, which has the numbers of its series or the road for a name. */
+const BY_SERIES = [
+  ...["observation", "observation_rollup_hourly", "observation_rollup_daily"],
+  "travel_time_speed",
+] as const;
+const BY_ROAD = ["segment_observation", "segment_speed", "segment_profile"] as const;
+/** Every other table, by what it has instead. */
+const NAMELESS: Readonly<Record<string, readonly string[]>> = {
+  "a digest or a place of what was erased, or of what is about to be": [
+    ...["federation_tombstone", "federation_erasure", "peer_erasure", "peer_mark", "peer_member"],
+    ...["archive_erasure", "archive_withdrawal"],
+  ],
+  "a file by the digest of its content, or by its source": [
+    ...["raw_purge", "checkpoint_purge", "archive_file", "release_content"],
+  ],
+  "who reported, and not what": [
+    "reporter",
+    "report_refusal",
+    "block_list",
+    "token_quota",
+    "spent_token",
+  ],
+  "credits that the readings of a source share": ["contributor_receipt"],
+  "roads, and which speeds there are of how many": [
+    ...["osm_road", "road_graph_state", "road_segment", "segment_speed_publication"],
+    ...["speed_coverage", "travel_time_coverage", "observation_rollup_progress"],
+  ],
+  "a source: its rights, its requests and how its polls went, in counts, clocks and digests": [
+    ...["source", "source_approval", "source_authority", "source_endpoint", "source_publication"],
+    ...["source_shrink", "observation_turnover", "event_publication", "on_demand_fetch"],
+    ...["on_demand_quota", "dispatch_reservation", "provider_account", "jma_budget"],
+    ...["storage_qualification", "storage_reservation", "observation_cleanup", "derivation_gate"],
+  ],
+  "a peer, and what it is given or asked for": [
+    ...["federation_blocklist", "federation_egress", "federation_grant", "federation_journal"],
+    ...["federation_nonce", "federation_peer_capabilities", "federation_peer_key"],
+    ...["federation_settings", "federation_instance_key", "peer_event_gap", "peer_grant"],
+    "peer_history",
+  ],
+  "what the operator chose, in their own words": [
+    ...["feed_setting", "local_feed", "instance_decision", "instance_recovery", "instance_request"],
+    ...["instance_state", "instance_identity", "public_license_policy"],
+  ],
+  "keys, credentials and importers": [
+    ...["issuer_key", "secrets_key_check", "oauth_grant", "provider_credential"],
+    ...["provider_credential_value", "importer_release", "importer_release_content"],
+    ...["importer_trust", "importer_withdrawal", "release_preflight", "release_preflight_answer"],
+    ...["ingest_role_lease", "__drizzle_migrations"],
+  ],
 };
 
 const NO_ROAD = { segment_observation: 0, segment_speed: 0, segment_profile: 0 };
 
 describe("a record that can be told anywhere", () => {
+  it("is looked for in every table there is", async () => {
+    const db = await createTestDatabase();
+    open.push(db);
+    const tables = await db.sql<{ name: string }[]>`
+      SELECT c.relname AS name FROM pg_class c
+       WHERE c.relnamespace = 'conditions'::regnamespace AND c.relkind IN ('r', 'p')
+         AND NOT c.relispartition ORDER BY 1`;
+    // A new table has to be put on one side or the other, and one that can name a record
+    // belongs to what an erasure goes by (`erasure-places.ts` of the storage package).
+    const judged = [...NAMING, ...BY_SERIES, ...BY_ROAD, ...Object.values(NAMELESS).flat()];
+    expect(tables.map(({ name }) => name)).toEqual(judged.sort());
+  });
+
   it("is in every output, table and file until it is erased, and then in none", async () => {
     const instance = await startInstance();
     const before = await instance.outputs();
@@ -501,6 +709,15 @@ describe("a record that can be told anywhere", () => {
       segment_profile: expect.any(Number),
     });
 
+    await instance.fill();
+    expect(Object.keys(await instance.tables()).sort()).toEqual([...NAMING].sort());
+    const series = (
+      await instance.sql<{ id: string }[]>`
+        SELECT series_id::text AS id FROM conditions.observation_latest WHERE feature_id = ${SITE}`
+    ).map(({ id }) => id);
+    const measured = await instance.numbered(series);
+    expect(BY_SERIES.filter((table) => measured[table] === 0)).toEqual([]);
+
     // By the federation service's own role, whose command it is.
     const admin = postgres(federationRoleUrl(instance.db), { max: 1, onnotice: () => {} });
     open.push({ close: () => admin.end() });
@@ -511,10 +728,15 @@ describe("a record that can be told anywhere", () => {
       const ctx = { registry, instanceId: MODEL_INSTANCE, now: ago(0) };
       expect(await eraseRecord(admin, ref, ctx)).toBe("erased");
     }
+    while (await disposeBatch(admin));
 
     const nowhere = async (when: string) => {
       expect(saying(await instance.outputs()), when).toEqual([]);
       expect(await instance.road(), when).toEqual(NO_ROAD);
+      expect(
+        Object.values(await instance.numbered(series)).some((n) => n > 0),
+        when,
+      ).toBe(false);
       const tables = await instance.tables();
       expect(Object.keys(tables).sort(), when).toEqual(Object.keys(TELLING).sort());
       for (const [table, rows] of Object.entries(tables)) {
