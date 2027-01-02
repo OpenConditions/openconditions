@@ -37,6 +37,14 @@ afterEach(async () => {
 
 const address = () => `http://feed.test:${(server.address() as AddressInfo).port}/`;
 
+const loopbackAddress = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+/** What a client other than undici's own takes of a request. */
+const strip = (init?: RequestInit): RequestInit => ({
+  ...(init?.method ? { method: init.method } : {}),
+  ...(init?.body ? { body: init.body } : {}),
+  ...(init?.signal ? { signal: init.signal } : {}),
+});
+
 describe("what is told once a connection stands", () => {
   it("is asked before a byte is written, and told as the request goes", async () => {
     const steps: string[] = [];
@@ -116,5 +124,63 @@ describe("what is told once a connection stands", () => {
     const own = guardedFetch(undefined, options, { client }, loopback);
     await withConnection(own, { connected })("https://feed.test/");
     expect(steps).toEqual(["connected", "sent", "client", "connected", "sent", "client"]);
+  });
+
+  describe.each(["the guard's own client", "another client"])("once %s let it go", (which) => {
+    /** Answers `ms` after the whole request has come, as a provider at work does. */
+    const answerAfter = (ms: number) => {
+      server.removeAllListeners("connection");
+      server.on("connection", (socket) => {
+        sockets.push(socket);
+        socket.on("error", () => {});
+        socket.on("data", () => {
+          setTimeout(
+            () => socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"),
+            ms,
+          );
+        });
+      });
+    };
+    const client = which === "another client" ? fetch : undefined;
+    const sendWith = (timeoutMs: number, sent: () => void) =>
+      withConnection(
+        guardedFetch(
+          client && ((_input, init) => client(loopbackAddress(), strip(init))),
+          { ...options, timeoutMs },
+          {},
+          loopback,
+        ),
+        { connected: async () => sent },
+      );
+
+    it("is ended by its caller no more, and brings its answer", async () => {
+      answerAfter(100);
+      const caller = new AbortController();
+      const send = sendWith(5_000, () => setTimeout(() => caller.abort(new Error("over")), 20));
+      const res = await send(address(), { method: "POST", body: "secret", signal: caller.signal });
+      expect(caller.signal.aborted).toBe(true);
+      expect(await res.text()).toBe("ok");
+    });
+
+    it("is still ended by its own time", async () => {
+      answerAfter(1_000);
+      const send = sendWith(150, () => {});
+      await expect(send(address(), { method: "POST", body: "secret" })).rejects.toThrow(
+        "timed out after 150ms",
+      );
+    });
+  });
+
+  it("is not asked of a request the meter refuses, whichever client sends", async () => {
+    const connected = vi.fn(async () => () => {});
+    const over = new Error("budget exceeded");
+    const metered = () => (async () => Promise.reject(over)) as typeof fetch;
+    for (const client of [undefined, (async () => new Response("ok")) as typeof fetch]) {
+      const send = withConnection(guardedFetch(client, { ...options, metered }, {}, loopback), {
+        connected,
+      });
+      await expect(send(address())).rejects.toBe(over);
+    }
+    expect(connected).not.toHaveBeenCalled();
   });
 });

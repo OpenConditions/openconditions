@@ -454,7 +454,9 @@ export function feedFetch(
  * authorization. An endpoint's `timeoutSec` lengthens the operator's
  * `OPENCONDITIONS_FETCH_TIMEOUT_MS` for a publisher known to be slower; it
  * never shortens it, and its `maxResponseBytes` only tightens the operator's
- * limit. Every request of admitted work passes its gate, and ends with it.
+ * limit. Every request of admitted work passes its gate, and ends with it, but for one that
+ * spends a login's refresh token: once it was let go it has its own time
+ * (`withConnection`).
  */
 export function guardedFeedFetch(
   deps: { fetch: typeof fetch; lookup?: LookupFn; egress?: WorkEgress },

@@ -646,7 +646,7 @@ describe("a login", () => {
     },
   );
 
-  it("binds a poll's refresh to its approval until the provider answers", async () => {
+  it("keeps the login of a poll that is denied while the provider answers, and sends no more", async () => {
     t = await keyed();
     provider(granted);
     await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "original" });
@@ -669,8 +669,12 @@ describe("a login", () => {
     });
     expect(sent).toEqual([TOKEN_URL]);
     expect(result).toMatchObject({ superseded: true });
-    const [row] = await t.sql`SELECT refresh_started_at FROM conditions.oauth_grant`;
-    expect(row?.["refresh_started_at"]).toBeTruthy();
+    expect(await t.sql`SELECT refresh_started_at, rejected_at FROM conditions.oauth_grant`).toEqual(
+      [{ refresh_started_at: null, rejected_at: null }],
+    );
+    expect(await pgOAuthGrantStore(t.sql, t.ctx.secretsKey).read(LOGIN)).toMatchObject({
+      refreshToken: "old-rotation",
+    });
   });
 
   it.each(["denied", "paused by the publisher"])(
@@ -719,19 +723,31 @@ describe("a login", () => {
     },
   );
 
-  it("does not commit a rotation after loss of the poll's lease", async () => {
+  it("keeps a rotation that comes after the loss of the poll's lease", async () => {
     const slow = await refreshing("heavy");
     await t.release("heavy");
     slow.finish();
-    expect(await slow.result).toBeInstanceOf(WorkSuperseded);
-    const stored = await t.sql`SELECT * FROM conditions.oauth_grant`;
-    expect(stored[0]?.["refresh_started_at"]).toBeTruthy();
-    await t.sql`UPDATE conditions.oauth_grant SET refresh_started_at = now() - interval '1 day'`;
-    expect((await standing(LOGIN)).login).toMatchObject({
-      state: "refused",
-      error: expect.stringMatching(/refresh/),
+    expect(await slow.result).toBe("late");
+    expect(await pgOAuthGrantStore(t.sql, t.ctx.secretsKey).read(LOGIN)).toMatchObject({
+      accessToken: "late",
+      refreshToken: "old-rotation",
     });
-    await expect(held(LOGGED_IN)).rejects.toThrow(/log in again/);
+    await expect(held(LOGGED_IN)).resolves.toBeDefined();
+  });
+
+  it("asks for a new login where the answer to a refresh never came", async () => {
+    const slow = await refreshing("heavy");
+    try {
+      await t.sql`UPDATE conditions.oauth_grant SET refresh_started_at = now() - interval '1 day'`;
+      expect((await standing(LOGIN)).login).toMatchObject({
+        state: "refused",
+        error: expect.stringMatching(/refresh/),
+      });
+      await expect(held(LOGGED_IN)).rejects.toThrow(/log in again/);
+    } finally {
+      slow.finish();
+      await slow.result;
+    }
   });
 
   it("keeps a replacement login when the revoked grant's refresh returns late", async () => {

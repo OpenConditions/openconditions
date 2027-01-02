@@ -139,8 +139,13 @@ export type DispatchSettled = (
 export interface FetchGuardOptions {
   /** What every request, redirect hops included, has to pass before it is sent. */
   dispatch?: DispatchGate;
-  /** Wraps the client that sends, whichever a request goes by: what it sends and receives is counted there. */
-  metered?: (send: typeof fetch) => typeof fetch;
+  /**
+   * Wraps the client that sends, whichever a request goes by: what it sends and receives is
+   * counted there. `kept` marks a request that must not be cut off once it was let go
+   * ({@link GuardedConnectOptions.connected}): it may be refused before it is sent, and is
+   * only counted after that.
+   */
+  metered?: (send: typeof fetch, kept: boolean) => typeof fetch;
   /** Exact local interpreters granted to this service, independent of the host allowlist. */
   osmQueryInterpreters?: ReadonlySet<string>;
   /** Max response-body bytes (declared + streamed). Aborts mid-stream when exceeded. */
@@ -326,7 +331,9 @@ export interface GuardedConnectOptions {
    * written to it, and not at all for one that never comes that far. Rejecting
    * keeps the request from being sent, and the fetch rejects with the same error.
    * What it returns is called as the request is handed to the connection: one it
-   * is not called for was certainly not sent, whatever the fetch rejects with.
+   * is not called for was certainly not sent, whatever the fetch rejects with. Once it was
+   * called, the signal the request was made with ends it no more, nor does `metered`: what
+   * it was answered with arrives, for as long as the guard's own time allows.
    * `signal` ends with the request. A client that does not connect through this
    * guard may connect at any time, so it is asked before that one is given the request.
    */
@@ -357,12 +364,32 @@ export function withConnection(
 
 type Connected = NonNullable<GuardedConnectOptions["connected"]>;
 
-/** Asks `connected` of a request that is still wanted. */
-async function askConnected(connected: Connected, signal: AbortSignal): Promise<() => void> {
+/**
+ * Asks `connected` of a request that is still wanted. What it returns lets the request go,
+ * unless it is not wanted any more by then, and from there on `letGo` keeps its caller from
+ * ending it.
+ */
+async function askConnected(
+  connected: Connected,
+  signal: AbortSignal,
+  letGo: () => void,
+): Promise<() => void> {
   signal.throwIfAborted();
   const sent = await connected(signal);
-  signal.throwIfAborted();
-  return sent;
+  return () => {
+    signal.throwIfAborted();
+    letGo();
+    sent();
+  };
+}
+
+/** Follows `of` until it is let go: whoever gave that one ends nothing after that. */
+function untilLetGo(of: AbortSignal): { signal: AbortSignal; letGo: () => void } {
+  const followed = new AbortController();
+  const abort = () => followed.abort(of.reason);
+  of.addEventListener("abort", abort, { once: true });
+  if (of.aborted) abort();
+  return { signal: followed.signal, letGo: () => of.removeEventListener("abort", abort) };
 }
 
 /** undici's own connector, which hands a connection over only once `connected` has agreed. */
@@ -378,20 +405,20 @@ function connectorAsking(
         callback(error, null);
         return;
       }
-      ask().then(
-        (sent) => {
+      ask()
+        .then((sent) => {
           if (socket.destroyed) {
-            callback(new Error("the connection closed before the request was sent"), null);
-            return;
+            throw new Error("the connection closed before the request was sent");
           }
           sent();
-          callback(null, socket);
-        },
-        (cause: unknown) => {
-          socket.destroy();
-          callback(cause instanceof Error ? cause : new Error("not sent", { cause }), null);
-        },
-      );
+        })
+        .then(
+          () => callback(null, socket),
+          (cause: unknown) => {
+            socket.destroy();
+            callback(cause instanceof Error ? cause : new Error("not sent", { cause }), null);
+          },
+        );
     });
 }
 
@@ -448,9 +475,10 @@ export function guardedFetch(
 
     const controller = new AbortController();
     const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const signal = callerSignal
-      ? AbortSignal.any([controller.signal, callerSignal])
-      : controller.signal;
+    const followed = callerSignal && needs.connected ? untilLetGo(callerSignal) : undefined;
+    const letGo = () => followed?.letGo();
+    const ends = followed?.signal ?? callerSignal;
+    const signal = ends ? AbortSignal.any([controller.signal, ends]) : controller.signal;
     const time = spentTime(opts.timeoutMs, (what) =>
       controller.abort(new Error(`${what} timed out after ${opts.timeoutMs}ms`)),
     );
@@ -468,6 +496,7 @@ export function guardedFetch(
     const finish = (failed = false, receivedBytes = 0) => {
       settle(receivedBytes);
       time.stop();
+      letGo();
       if (agent) {
         void (failed ? agent.destroy() : agent.close()).catch(() => {});
         agent = undefined;
@@ -502,7 +531,7 @@ export function guardedFetch(
         const ask =
           connected &&
           (() =>
-            askConnected(connected, signal).catch((error: unknown) => {
+            askConnected(connected, signal, letGo).catch((error: unknown) => {
               refusal = { error };
               throw error;
             }));
@@ -535,10 +564,16 @@ export function guardedFetch(
 
         settled = await reserve(opts.dispatch, destination.host, time, signal);
         signal.throwIfAborted();
-        if (ask && !dials) (await withinDeadline(ask(), signal))();
-        const send = client ?? baseFetch;
+        const sender = client ?? baseFetch;
+        const send: typeof fetch =
+          ask && !dials
+            ? async (...request) => {
+                (await withinDeadline(ask(), signal))();
+                return sender(...request);
+              }
+            : sender;
         const res = await withinDeadline(
-          (opts.metered?.(send) ?? send)(currentUrl, {
+          (opts.metered?.(send, connected !== undefined) ?? send)(currentUrl, {
             ...currentInit,
             redirect: "manual",
             signal,

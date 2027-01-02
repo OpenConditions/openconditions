@@ -1,10 +1,17 @@
 import { SecretsKey } from "@openconditions/core/server";
 import {
   type CatalogFeed,
+  createFetchState,
   type DispatchGate,
   guardedFetch,
   type StoredGrant,
 } from "@openconditions/ingest-framework";
+import { productionRegistry } from "@openconditions/model-registry";
+import {
+  ensureObservationPartitions,
+  retentionClasses,
+  syncSources,
+} from "@openconditions/storage";
 import {
   createTestDatabase,
   dumpHolds,
@@ -13,13 +20,17 @@ import {
   type TestDatabase,
 } from "@openconditions/test-database";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkAuthority } from "../authority/lease.js";
 import {
   assertGrantsOpen,
   createOAuthGrants,
   pgOAuthGrantStore,
   writeGrant,
 } from "../oauth-grants.js";
+import { createRoleState, type RunDeps } from "../pipeline/run.js";
+import { InFlight, shutdown } from "../shutdown.js";
+import { approveFeed, runSource, testAuthority } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { lossyProxy } from "./helpers/lossy-proxy.js";
 
@@ -35,6 +46,7 @@ const NOW = Date.parse("2026-10-16T12:00:00Z");
 const KEY = "eumetsat";
 const TOKEN_URL = "https://user.eumetsat.int/cas/oauth2.0/accessToken";
 const secrets = SecretsKey.parse(TEST_SECRETS_KEY);
+const registry = productionRegistry();
 const OTHER_KEY = SecretsKey.parse("ab".repeat(32));
 
 let db: TestDatabase;
@@ -46,6 +58,7 @@ beforeAll(async () => {
   db = await createTestDatabase();
   sql = db.sql;
   other = postgres(db.url, { max: 2 });
+  await ensureObservationPartitions(sql, { now: new Date(), classes: retentionClasses(registry) });
 }, 120_000);
 
 afterAll(async () => {
@@ -442,6 +455,140 @@ describe("the grants in conditions.oauth_grant", () => {
     expect(await storedTokens()).toEqual({ refresh_token: "refresh-1", access_token: null });
     const [row] = await sql`SELECT rejected_at, last_error FROM conditions.oauth_grant`;
     expect(row).toEqual({ rejected_at: new Date(NOW), last_error: "HTTP 400 invalid_grant" });
+  });
+});
+
+describe("a refresh that was sent when the work it is for ends", () => {
+  /** A provider at work on the token for `answersInMs` once `sent` was told of it. */
+  const slowProvider = (sent: () => void, answersInMs: number) =>
+    (async (input: Parameters<typeof fetch>[0]) => {
+      if (String(input) !== TOKEN_URL) return new Response("{}", { status: 404 });
+      sent();
+      await new Promise((resolve) => setTimeout(resolve, answersInMs));
+      return Response.json({
+        access_token: "access-2",
+        refresh_token: "refresh-2",
+        expires_in: 3600,
+      });
+    }) as typeof fetch;
+
+  /** One poll of the feed of the login, on the connections `pool`. */
+  async function poll(transport: typeof fetch, over: Partial<RunDeps> = {}, pool = sql) {
+    const src = { ...feed(), ...limitedBy };
+    const now = Date.now();
+    await storeGrant({
+      refreshIssuedAt: now - HOUR,
+      updatedAt: now - HOUR,
+      accessToken: null,
+      accessExpiresAt: null,
+    });
+    await syncSources(sql, [src]);
+    await approveFeed(sql, src);
+    return runSource(src, {
+      sql: pool,
+      fetch: transport,
+      roles: createRoleState(),
+      fetchState: createFetchState(),
+      grantSession: (permit) => createOAuthGrants(pool, secrets, Date.now, permit),
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      now: () => new Date().toISOString(),
+      model: { registry, instanceId: "test.local" },
+      ...over,
+    });
+  }
+  let limitedBy: Partial<CatalogFeed> = {};
+
+  beforeEach(async () => {
+    limitedBy = {};
+    // What the case before left under way would have to be waited for.
+    await sql`TRUNCATE conditions.dispatch_reservation, conditions.source_poll_attempt CASCADE`;
+    for (const level of ["info", "warn", "error"] as const) {
+      vi.spyOn(console, level).mockImplementation(() => {});
+    }
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const RENEWED = { refresh_token: "refresh-2", access_token: "access-2" };
+
+  it("keeps the login where the feed is changed or paused meanwhile", async () => {
+    const retired = new AbortController();
+    const provider = slowProvider(
+      () => setTimeout(() => retired.abort(new Error("the feed is read another way now")), 50),
+      300,
+    );
+    expect(await poll(provider, { retired: retired.signal })).toMatchObject({ superseded: true });
+    expect(await standing()).toEqual(AS_IT_WAS);
+    expect(await storedTokens()).toEqual(RENEWED);
+  });
+
+  it("keeps the login where the process loses its role meanwhile", async () => {
+    const role = new AbortController();
+    const held = await testAuthority(sql);
+    const authority: WorkAuthority = {
+      owner: held.owner,
+      store: held.store,
+      signal: role.signal,
+      get assured() {
+        return !role.signal.aborted;
+      },
+    };
+    const provider = slowProvider(
+      () =>
+        setTimeout(async () => {
+          // Another process has it by the time the provider answers.
+          await other`UPDATE conditions.ingest_role_lease SET incarnation = incarnation + 1`;
+          role.abort(new Error("lost the role"));
+        }, 50),
+      300,
+    );
+    expect(await poll(provider, { authority })).toMatchObject({ superseded: true });
+    expect(await standing()).toEqual(AS_IT_WAS);
+    expect(await storedTokens()).toEqual(RENEWED);
+  });
+
+  it("keeps the login where the budget of the poll is used up meanwhile", async () => {
+    limitedBy = { acquisitionLimits: { requests: 5, bytes: 100_000, deadlineSec: 1 } };
+    expect(await poll(slowProvider(() => {}, 1_200))).toMatchObject({
+      error: expect.stringContaining("deadline"),
+    });
+    expect(await standing()).toEqual(AS_IT_WAS);
+    expect(await storedTokens()).toEqual(RENEWED);
+  });
+
+  it("stores nothing where the login was taken away meanwhile", async () => {
+    const retired = new AbortController();
+    const provider = slowProvider(
+      () =>
+        setTimeout(async () => {
+          await sql`DELETE FROM conditions.oauth_grant`;
+          retired.abort(new Error("the login was revoked"));
+        }, 50),
+      300,
+    );
+    expect(await poll(provider, { retired: retired.signal })).toMatchObject({ superseded: true });
+    expect(await standing()).toBeUndefined();
+  });
+
+  it.each([
+    ["is waited for by a shutdown that", 300, { refresh_started_at: null }],
+    ["does not hold up a shutdown for long that", 2_000, { refresh_started_at: expect.any(Date) }],
+  ])("%s comes meanwhile", async (_what, answersInMs, expected) => {
+    const pool = postgres(db.url, { max: 4, onnotice: () => {} });
+    const inFlight = new InFlight();
+    let sent = () => {};
+    const going = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+    const ended = inFlight
+      .track(poll(slowProvider(sent, answersInMs), {}, pool))
+      .catch((err: unknown) => err);
+    await going;
+    const started = performance.now();
+    await shutdown({ stop: [], background: [inFlight], databases: [pool], budgetMs: 800 });
+    expect(performance.now() - started).toBeLessThan(1_900);
+    expect(await standing()).toMatchObject(expected);
+    if (answersInMs < 800) expect(await storedTokens()).toEqual(RENEWED);
+    await ended;
   });
 });
 

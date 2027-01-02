@@ -136,7 +136,10 @@ export function pgOAuthGrantStore(
   secrets: SecretsKey,
   permit?: WorkPermit,
 ): OAuthGrantStore {
-  const change = <T>(run: (tx: postgres.TransactionSql) => Promise<T>) =>
+  const change = <T>(
+    run: (tx: postgres.TransactionSql) => Promise<T>,
+    permit: WorkPermit | undefined,
+  ) =>
     knownCommit(sql, async (tx) => {
       // Take approval and attempt locks before the grant, as decisions do.
       if (permit) await holdPermit(tx, permit, "share");
@@ -145,6 +148,12 @@ export function pgOAuthGrantStore(
       return result;
     });
 
+  /**
+   * Stores what a turn at the grant came to, over the version it began with. Under a
+   * reservation that version is authority enough: nobody else has it, a login, a revocation
+   * and another process's turn each leave another one, and the provider may have replaced the
+   * token, which would be lost with a permit that ended meanwhile.
+   */
   async function complete(
     key: string,
     before: string | undefined,
@@ -154,17 +163,20 @@ export function pgOAuthGrantStore(
     const version = randomUUID();
     let writing = false;
     const save = () =>
-      change(async (tx) => {
-        const [current] = await tx<Pick<GrantRow, "version" | "refresh_started_at">[]>`
+      change(
+        async (tx) => {
+          const [current] = await tx<Pick<GrantRow, "version" | "refresh_started_at">[]>`
         SELECT version, refresh_started_at FROM conditions.oauth_grant
          WHERE grant_key = ${key} FOR UPDATE`;
-        if (current?.version === version) return;
-        if (current?.version !== before || Boolean(current?.refresh_started_at) !== reserved) {
-          throw new Error(`OAuth2 grant ${key} changed during renewal`);
-        }
-        writing = true;
-        await writeGrant(tx, secrets, key, next, version, before === undefined);
-      });
+          if (current?.version === version) return;
+          if (current?.version !== before || Boolean(current?.refresh_started_at) !== reserved) {
+            throw new Error(`OAuth2 grant ${key} changed during renewal`);
+          }
+          writing = true;
+          await writeGrant(tx, secrets, key, next, version, before === undefined);
+        },
+        reserved ? undefined : permit,
+      );
     try {
       await save();
     } catch (error) {
@@ -197,7 +209,7 @@ export function pgOAuthGrantStore(
                  WHERE grant_key = ${key} AND version = ${row.version}
                    AND refresh_started_at IS NULL`;
               return updated.count === 1;
-            });
+            }, permit);
             if (!won) throw LOST_RESERVATION;
           },
           async release() {

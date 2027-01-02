@@ -110,8 +110,8 @@ async function errorCode(res: Response): Promise<string | undefined> {
  * connection, and is reserved immediately before. Whatever keeps the request
  * back until then, a limit, a lost role, a shutdown or a host that cannot be
  * reached, is thrown as it is and leaves the grant as it was. `signal` ends the
- * request only until then: cutting off one that was sent would lose the token it
- * may have been answered with, so it has its own time to end.
+ * request only until then ({@link withConnection}): cutting off one that was sent
+ * would lose the token it may have been answered with.
  */
 async function tokenRequest(
   grant: GrantRequest,
@@ -122,12 +122,6 @@ async function tokenRequest(
   assertConfidential("OAuth grant", grant.auth.tokenUrl);
   let reserving: Promise<void> | undefined;
   let sent = false;
-  const unsent = new AbortController();
-  const giveUp = () => {
-    if (!sent) unsent.abort(signal?.reason);
-  };
-  signal?.addEventListener("abort", giveUp, { once: true });
-  if (signal?.aborted) giveUp();
   const connected = async () => {
     // Once for all its redirects: each of them that carries the token sends the same one.
     reserving ??= reservation?.reserve() ?? Promise.resolve();
@@ -145,7 +139,7 @@ async function tokenRequest(
         Accept: "application/json",
       },
       body: new URLSearchParams({ ...params, client_id: grant.clientId }),
-      signal: unsent.signal,
+      ...(signal ? { signal } : {}),
     });
   } catch (error) {
     if (sent) return { failed: "token request failed without a response", uncertain: true };
@@ -156,8 +150,6 @@ async function tokenRequest(
     );
     await reservation?.release();
     throw refusal ? refusal.reason : error;
-  } finally {
-    signal?.removeEventListener("abort", giveUp);
   }
   if (reservation && !sent) {
     void res.body?.cancel().catch(() => {});
@@ -301,6 +293,15 @@ export class OAuthGrants {
    */
   session(): OAuthGrants {
     return new OAuthGrants(this.store, this.opts);
+  }
+
+  /**
+   * Settles once no refresh is under way here. One that was sent goes on when whoever asked
+   * for it has given up, and is over once its answer is stored: work that hands these grants
+   * out waits for this before it counts as ended, so nobody closes the store underneath.
+   */
+  async settled(): Promise<void> {
+    while (this.refreshing.size > 0) await Promise.all(this.refreshing.values());
   }
 
   private missing(key: string): Error {

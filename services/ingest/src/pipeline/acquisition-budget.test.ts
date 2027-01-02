@@ -83,3 +83,27 @@ test("gives up an answer that comes as the budget ends", async () => {
   expect(cancelled).toHaveBeenCalledOnce();
   b.close();
 });
+test.each([
+  ["its deadline", { requests: 4, bytes: 100, deadlineSec: 1 }, "deadline"],
+  ["its bytes", { requests: 4, bytes: 3, deadlineSec: 30 }, "byte budget"],
+] as const)("a request let go for good is counted, and outlasts %s", async (_what, limits, why) => {
+  vi.useFakeTimers();
+  const b = acquisitionBudget(limits);
+  const own = new AbortController();
+  const fetch = vi.fn(async (_input: unknown, _init?: RequestInit) => {
+    await vi.advanceTimersByTimeAsync(2_000);
+    return new Response("a token");
+  });
+  try {
+    const send = b.metered(fetch, true);
+    const res = await send("https://example.org/token", { signal: own.signal });
+    expect(await res.text()).toBe("a token");
+    expect(fetch.mock.calls[0]![1]!.signal).toBe(own.signal);
+    await expect(b.metered(fetch)("https://example.org/data")).rejects.toThrow(why);
+    await expect(send("https://example.org/token")).rejects.toThrow(why);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    b.close();
+    vi.useRealTimers();
+  }
+});

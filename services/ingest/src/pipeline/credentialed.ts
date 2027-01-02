@@ -10,7 +10,8 @@ import { recordAttempt } from "./source-status.js";
  * its last retry. They are read after the admission, so a revocation is seen
  * here or else ends the poll at its next request, and a replacement serves the
  * next poll. A feed that has nothing to go by sends nothing: its attempt closes
- * saying what it lacks. What the poll throws names none of them.
+ * saying what it lacks. What the poll throws names none of them. A refresh of its login that
+ * was sent outlasts the poll's end, and the poll ends once it is stored.
  */
 export async function withCredentials(
   src: CatalogFeed,
@@ -33,16 +34,18 @@ export async function withCredentials(
     });
     return { count: 0, durationMs: 0, outcome, error: err.message };
   }
+  // One login's token as well: what an earlier poll remembered of it may be revoked by now.
+  const grants =
+    src.auth?.kind === "oauth2-authorization-code"
+      ? (deps.grantSession?.(attempt.permit) ?? deps.grants?.session())
+      : undefined;
   try {
-    // One login's token as well: what an earlier poll remembered of it may be revoked by now.
-    const grants =
-      src.auth?.kind === "oauth2-authorization-code"
-        ? (deps.grantSession?.(attempt.permit) ?? deps.grants?.session())
-        : undefined;
     return await run({ ...deps, credentials, ...(grants ? { grants } : {}) });
   } catch (err) {
     if (err instanceof WorkSuperseded || !(err instanceof Error)) throw err;
     const message = feedErrorMessage(src, err, credentials);
     throw message === err.message ? err : new Error(message);
+  } finally {
+    await grants?.settled();
   }
 }
