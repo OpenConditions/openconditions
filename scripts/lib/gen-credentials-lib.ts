@@ -187,6 +187,8 @@ interface ServiceField {
   secret?: true;
   /** The value OpenMapX renders when the operator sets nothing; absent = unset. */
   default?: string;
+  /** Read by primary ingest alone, so the heavy process's manifest leaves it out. */
+  primaryOnly?: true;
 }
 
 /**
@@ -345,18 +347,21 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     description:
       "Port of the administration API on primary ingest, which installs importers, approves feeds and enters credentials. Must differ from the API's and the metrics port. Never publish it. Empty: the administration API is off, and the instance command does the same.",
     default: "",
+    primaryOnly: true,
   },
   OPENCONDITIONS_ADMIN_HOST: {
     title: "Administration address",
     description:
       "Address the administration port listens on. Empty: 127.0.0.1, which only the container itself reaches; set 0.0.0.0 for a server in another container of a private network.",
     default: "",
+    primaryOnly: true,
   },
   OPENCONDITIONS_ADMIN_TOKEN: {
     title: "Administration token",
     description:
       "Bearer token of the administration API, and of nothing else: at least 32 characters, and another value than the operator token, the metrics token and the secrets key, or the service fails boot. Required with an administration port. Give it only to the server that administers this instance, never to a browser, an integration or a reader of its data.",
     secret: true,
+    primaryOnly: true,
   },
   TRUST_PROXY_CIDRS: {
     title: "Trusted proxy ranges",
@@ -535,12 +540,17 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
  * every non-secret field into the container's environment (its default, else
  * the admin panel, else `SERVICE_<ID>_<KEY>` in its `.env`) and mounts every
  * secret as a file named by `<KEY>_FILE`; those are the only routes a
- * community service's environment has. Throws when a feed's credential takes
+ * community service's environment has. `heavy` leaves out what only primary
+ * ingest reads. Throws when a feed's credential takes
  * the name of a service field.
  */
-export function configSchemaPropertiesFor(catalog: CredentialCatalog): Record<string, unknown> {
+export function configSchemaPropertiesFor(
+  catalog: CredentialCatalog,
+  { heavy = false } = {},
+): Record<string, unknown> {
   const props: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(SERVICE_FIELDS)) {
+    if (heavy && field.primaryOnly) continue;
     props[key] = {
       type: "string",
       title: field.title,

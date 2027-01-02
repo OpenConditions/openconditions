@@ -235,26 +235,6 @@
         "description": "Bearer token Prometheus presents to read /metrics, and nothing else; at least 32 characters, or the service fails boot. Required unless the metrics listen on a loopback address.",
         "x-openmapx-secret": true
       },
-      "OPENCONDITIONS_ADMIN_PORT": {
-        "type": "string",
-        "title": "Administration port",
-        "description": "Port of the administration API on primary ingest, which installs importers, approves feeds and enters credentials. Must differ from the API's and the metrics port. Never publish it. Empty: the administration API is off, and the instance command does the same.",
-        "default": "",
-        "x-openmapx-secret": false
-      },
-      "OPENCONDITIONS_ADMIN_HOST": {
-        "type": "string",
-        "title": "Administration address",
-        "description": "Address the administration port listens on. Empty: 127.0.0.1, which only the container itself reaches; set 0.0.0.0 for a server in another container of a private network.",
-        "default": "",
-        "x-openmapx-secret": false
-      },
-      "OPENCONDITIONS_ADMIN_TOKEN": {
-        "type": "string",
-        "title": "Administration token",
-        "description": "Bearer token of the administration API, and of nothing else: at least 32 characters, and another value than the operator token, the metrics token and the secrets key, or the service fails boot. Required with an administration port. Give it only to the server that administers this instance, never to a browser, an integration or a reader of its data.",
-        "x-openmapx-secret": true
-      },
       "TRUST_PROXY_CIDRS": {
         "type": "string",
         "title": "Trusted proxy ranges",

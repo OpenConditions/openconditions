@@ -413,7 +413,7 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(Object.keys(properties(m)).filter((name) => /_FEEDS(_|$)/.test(name))).toEqual([]);
   });
 
-  test("ingest-heavy: the same image polling only its feeds, with the ingest service's fields", () => {
+  test("ingest-heavy: the same image polling only its feeds, with the ingest service's fields but for the administration API", () => {
     const ingest = manifest("ingest");
     const m = manifest("ingest-heavy");
     expect(m.id).toBe("openconditions-ingest-heavy");
@@ -429,7 +429,11 @@ describe("service manifests on OpenMapX's config model", () => {
     // Its raw payloads lie on its own volume, which its own eviction keeps.
     expect(m.volumes?.map((v) => v.mountAt)).toEqual(["/data"]);
     expect(m.container.memory).toBe("6g");
-    expect(properties(m)).toEqual(properties(ingest));
+    // Primary ingest alone has that API, so its token is asked for nowhere else.
+    const administration = Object.keys(properties(ingest)).filter((key) => /_ADMIN_/.test(key));
+    expect(administration).toHaveLength(3);
+    const shared = Object.entries(properties(ingest)).filter(([key]) => !/_ADMIN_/.test(key));
+    expect(properties(m)).toEqual(Object.fromEntries(shared));
   });
 
   test("ingest: every setting is a config field with the default it had as a passthrough", () => {

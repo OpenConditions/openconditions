@@ -38,8 +38,9 @@ function nextServiceJson(
   svc: ServiceJson,
   catalog: CredentialCatalog,
   required: readonly string[],
+  role?: { heavy: boolean },
 ): string {
-  const properties = configSchemaPropertiesFor(catalog);
+  const properties = configSchemaPropertiesFor(catalog, role);
   for (const key of required) {
     if (properties[key] === undefined) throw new Error(`no config field ${key} to require`);
   }
@@ -229,7 +230,7 @@ export function applyOrCheck(
     const feeds = JSON.parse(readFileSync(paths.feedsServiceJson, "utf8")) as ServiceJson;
     targets.push([
       paths.feedsServiceJson,
-      nextServiceJson(feeds, catalog, REQUIRED_SERVICE_FIELDS),
+      nextServiceJson(feeds, catalog, REQUIRED_SERVICE_FIELDS, { heavy: true }),
     ]);
   }
   if (paths.provisioned) targets.push([paths.provisioned, provisionedFor(catalog)]);
