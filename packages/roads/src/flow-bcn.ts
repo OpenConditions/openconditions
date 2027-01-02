@@ -1,6 +1,6 @@
 import {
   accountForTable,
-  recordSkipped,
+  countSkipped,
   type SkipCounts,
 } from "@openconditions/ingest-framework/importer";
 import { localTimestamp } from "./flow.js";
@@ -98,7 +98,7 @@ export function parseBcnTramsFlow(
   // not a legitimately empty cycle — every real fetch carries ~530 segments.
   if (!sawRow) throw new Error("the segment list has no row of a segment");
   accountForTable(input, text, COLUMNS, rows);
-  recordSkipped(src.id, "malformed", skipped.malformed ?? 0);
-  recordSkipped(src.id, "no_geometry", skipped.no_geometry ?? 0);
+  countSkipped(src.id, "malformed", skipped.malformed ?? 0);
+  countSkipped(src.id, "no_geometry", skipped.no_geometry ?? 0);
   return { readings };
 }

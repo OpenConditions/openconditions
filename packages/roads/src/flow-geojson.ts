@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core";
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { FlowGeometry } from "@openconditions/road-network";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, measuredReading, unreadStatus } from "./flow-reading.js";
@@ -74,7 +74,7 @@ export function parseGeojsonFlow(
   for (const feature of features) {
     try {
       if (!feature || typeof feature !== "object") {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const props = ((feature as { properties?: unknown }).properties ?? {}) as Record<
@@ -85,7 +85,7 @@ export function parseGeojsonFlow(
       const geometry = toFlowGeometry(rawGeometry);
       if (!geometry) {
         const type = (rawGeometry as { type?: unknown } | null | undefined)?.type;
-        recordSkipped(
+        countSkipped(
           src.id,
           typeof type === "string" && READ_GEOMETRY_TYPES.has(type) ? "malformed" : "no_geometry",
         );
@@ -120,14 +120,14 @@ export function parseGeojsonFlow(
       });
       const statusUnread = unreadStatus(trafficStatus);
       if (reading) {
-        if (statusUnread) recordSkipped(src.id, "unknown_value");
+        if (statusUnread) countSkipped(src.id, "unknown_value");
         readings.push(reading);
       } else if (statusUnread) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
       }
     } catch (err) {
       coreLog.warn("[geojson-flow] skipped malformed feature:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

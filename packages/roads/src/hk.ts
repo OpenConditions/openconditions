@@ -1,6 +1,6 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped } from "@openconditions/ingest-framework/importer";
 import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
@@ -115,12 +115,12 @@ export function parseHkRawFlow(
     try {
       const id = xmlText(det["detector_id"]);
       if (!id) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const site = sites?.get(id);
       if (!site) {
-        recordSkipped(src.id, "no_geometry");
+        countSkipped(src.id, "no_geometry");
         continue;
       }
 
@@ -186,7 +186,7 @@ export function parseHkRawFlow(
       });
     } catch (err) {
       coreLog.warn("[hk-flow] skipped malformed detector:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

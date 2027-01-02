@@ -1,4 +1,4 @@
-import { listAt, readAnswer, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, listAt, readAnswer } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParse, FlowReading } from "./flow-reading.js";
@@ -49,13 +49,13 @@ export function parseTrafikverketFlow(
     for (const item of flows) {
       const siteId = item?.SiteId != null ? String(item.SiteId) : null;
       if (!siteId) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const wkt = item.Geometry?.WGS84;
       const geometry = parseWktPoint(wkt);
       if (!geometry) {
-        recordSkipped(src.id, wkt == null || wkt === "" ? "no_geometry" : "malformed");
+        countSkipped(src.id, wkt == null || wkt === "" ? "no_geometry" : "malformed");
         continue;
       }
       const speed = item.AverageVehicleSpeed != null ? Number(item.AverageVehicleSpeed) : undefined;

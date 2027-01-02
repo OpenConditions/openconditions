@@ -35,7 +35,7 @@
  */
 
 import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
-import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, type RecordSkipReason } from "@openconditions/ingest-framework/importer";
 import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import { SaxesParser } from "saxes";
@@ -449,10 +449,10 @@ export function createMeasuredDataParser(
           const result = unsupportedVersion
             ? ({ skipped: "unsupported_version" } as const)
             : siteReading(site, readings.length, src, sites);
-          if (result && "skipped" in result) recordSkipped(src.id, result.skipped);
+          if (result && "skipped" in result) countSkipped(src.id, result.skipped);
           else if (result) {
             readings.push(result.reading);
-            recordSkipped(src.id, "unknown_value", result.unreadValues);
+            countSkipped(src.id, "unknown_value", result.unreadValues);
           }
           site = null;
           current = null;

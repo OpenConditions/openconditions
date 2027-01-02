@@ -1,5 +1,5 @@
 import { coreLog, sourceTimestamp } from "@openconditions/core";
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { Los } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
@@ -69,7 +69,7 @@ export function parseBonnFlow(
       const props = raw?.properties ?? {};
       const strecke = props["strecke_id"];
       if (strecke == null) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const streckeId = String(strecke);
@@ -88,7 +88,7 @@ export function parseBonnFlow(
       const lines = rings.map(toLineString).filter((l): l is LineString => l != null);
       if (lines.length === 0) {
         // A line geometry without two usable vertices is present but broken.
-        recordSkipped(src.id, rings.length > 0 ? "malformed" : "no_geometry");
+        countSkipped(src.id, rings.length > 0 ? "malformed" : "no_geometry");
         continue;
       }
       const speedRaw = props["geschwindigkeit"];
@@ -99,7 +99,7 @@ export function parseBonnFlow(
       const los = mapVerkehrsstatus(status);
       // Nothing to say if we have neither a resolvable LOS nor a speed.
       if (los === "unknown" && speedKph == null) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       // Bonn writes its local time and marks it `Z` (08:55:00Z at 06:57 UTC).
@@ -107,7 +107,7 @@ export function parseBonnFlow(
       const at = typeof stated === "string" ? sourceTimestamp(stated, src) : undefined;
 
       if (los === "unknown" && typeof status === "string" && status.trim() !== "") {
-        recordSkipped(src.id, "unknown_value");
+        countSkipped(src.id, "unknown_value");
       }
       lines.forEach((line, i) => {
         readings.push({
@@ -121,7 +121,7 @@ export function parseBonnFlow(
       });
     } catch (err) {
       coreLog.warn("[bonn-flow] skipped malformed feature:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

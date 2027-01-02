@@ -1,6 +1,6 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParse, FlowReading } from "./flow-reading.js";
@@ -40,14 +40,14 @@ export function parseTurinFlow(
     try {
       const lcd = xmlText(fdt["@_lcd1"]);
       if (!lcd) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const offset = xmlText(fdt["@_offset"]);
       const id = offset ? `${lcd}-${offset}` : lcd;
       const accuracy = num(xmlText(fdt["@_accuracy"]));
       if (accuracy == null) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       if (accuracy <= 0) continue; // no confident measurement this cycle
@@ -56,14 +56,14 @@ export function parseTurinFlow(
       const lon = num(rawLon);
       const lat = num(rawLat);
       if (lon == null || lat == null) {
-        recordSkipped(src.id, !rawLon && !rawLat ? "no_geometry" : "malformed");
+        countSkipped(src.id, !rawLon && !rawLat ? "no_geometry" : "malformed");
         continue;
       }
 
       const sf = getXmlChild(fdt, "speedflow");
       const speedKph = num(xmlText(sf?.["@_speed"]));
       if (speedKph === undefined) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       const flow = num(xmlText(sf?.["@_flow"]));
@@ -86,7 +86,7 @@ export function parseTurinFlow(
       });
     } catch (err) {
       coreLog.warn("[turin-flow] skipped malformed FDT_data:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

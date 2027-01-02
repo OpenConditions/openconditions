@@ -1,4 +1,4 @@
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { LineString } from "geojson";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSites } from "./flow-output.js";
@@ -50,13 +50,13 @@ export function parseNycDotFlow(
   for (const raw of rows) {
     const linkId = raw?.link_id != null ? String(raw.link_id) : null;
     if (!linkId) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const geometry = parseLinkPoints(raw.link_points);
     if (!geometry) {
       const stated = typeof raw.link_points === "string" && raw.link_points.trim() !== "";
-      recordSkipped(src.id, stated ? "malformed" : "no_geometry");
+      countSkipped(src.id, stated ? "malformed" : "no_geometry");
       continue;
     }
     const speedRaw = raw.speed;
@@ -64,7 +64,7 @@ export function parseNycDotFlow(
     if (speedRaw == null || (typeof speedRaw === "string" && speedRaw.trim() === "")) continue;
     const mph = Number(speedRaw);
     if (!Number.isFinite(mph) || mph < 0) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     // Socrata publishes a floating timestamp: New York wall-clock time without an offset.

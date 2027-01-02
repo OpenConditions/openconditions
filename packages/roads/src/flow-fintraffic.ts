@@ -1,4 +1,4 @@
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef } from "@openconditions/model";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
@@ -53,12 +53,12 @@ export function parseFintrafficFlow(
   for (const raw of stations) {
     const stationId = raw?.id != null ? String(raw.id) : null;
     if (stationId == null) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const station = sites?.get(stationId);
     if (!station) {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     const sensors = Array.isArray(raw.sensorValues) ? (raw.sensorValues as SensorValue[]) : [];

@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core";
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
@@ -50,7 +50,7 @@ export function parseLtaSpeedBands(
     try {
       const linkId = raw?.LinkID != null ? String(raw.LinkID) : null;
       if (!linkId) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
 
@@ -62,7 +62,7 @@ export function parseLtaSpeedBands(
         const absent = [raw.StartLon, raw.StartLat, raw.EndLon, raw.EndLat].every(
           (v) => v == null || v === "",
         );
-        recordSkipped(src.id, absent ? "no_geometry" : "malformed");
+        countSkipped(src.id, absent ? "no_geometry" : "malformed");
         continue;
       }
       const geometry: LineString = {
@@ -81,7 +81,7 @@ export function parseLtaSpeedBands(
       // number no vehicle drives, and is at least its lower bound.
       const speedKph = min != null && max != null ? (min + max) / 2 : (min ?? max);
       if (speedKph == null) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
 
@@ -95,7 +95,7 @@ export function parseLtaSpeedBands(
       });
     } catch (err) {
       coreLog.warn("[lta-speedbands] skipped malformed row:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 

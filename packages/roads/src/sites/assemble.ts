@@ -1,4 +1,4 @@
-import { instantMs, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, instantMs } from "@openconditions/ingest-framework/importer";
 import { observationId, sourceRecordId } from "@openconditions/model";
 import {
   CLASS_SPEED,
@@ -170,7 +170,7 @@ export function flowOutput(
 
   const said = readings.filter(saysSomething);
   const kept = said.map(withoutGlitches).filter(saysSomething);
-  recordSkipped(source.id, "malformed", said.length - kept.length);
+  countSkipped(source.id, "malformed", said.length - kept.length);
   const sites = new Map<string, Site>();
   for (const r of kept) {
     const site: Site = sites.get(r.site) ?? {

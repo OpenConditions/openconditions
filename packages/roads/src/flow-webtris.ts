@@ -1,4 +1,4 @@
-import { readList, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped, readList } from "@openconditions/ingest-framework/importer";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
@@ -53,7 +53,7 @@ export function parseWebtrisFlow(
   for (const row of rows) {
     const token = siteToken(row["Site Name"]);
     if (!token) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const mph = numeric(row["Avg mph"]);
@@ -81,7 +81,7 @@ export function parseWebtrisFlow(
   for (const [token, v] of latest) {
     const site = sites?.get(token);
     if (!site) {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     readings.push({

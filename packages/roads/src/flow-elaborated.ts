@@ -25,7 +25,7 @@ import {
   xmlNodeToArray,
   xmlText,
 } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped } from "@openconditions/ingest-framework/importer";
 import { SPEED, VOLUME } from "@openconditions/road-network";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
@@ -170,13 +170,13 @@ export function parseElaboratedFlow(
 
   for (const item of items) {
     if (!isXmlObject(item)) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
       continue;
     }
     const basics = xmlNodeToArray(item["basicData"]).filter(isXmlObject);
     const itemRef = locationRefId(item);
     if (!itemRef && basics.length > 0 && basics.every((basic) => !locationRefId(basic))) {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     for (const basic of basics) {
@@ -265,7 +265,7 @@ export function parseElaboratedFlow(
     }));
     const geometry = site.inlineGeom ?? meta?.geometry;
     if (!geometry) {
-      recordSkipped(src.id, "no_geometry");
+      countSkipped(src.id, "no_geometry");
       continue;
     }
     const speed = siteSpeed(site.speeds);
@@ -285,10 +285,10 @@ export function parseElaboratedFlow(
       ...(meta?.nameLang !== undefined ? { nameLang: meta.nameLang } : {}),
     });
     if (reading) {
-      if (statusUnread) recordSkipped(src.id, "unknown_value");
+      if (statusUnread) countSkipped(src.id, "unknown_value");
       readings.push(reading);
     } else if (statusUnread) {
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
   return { readings };

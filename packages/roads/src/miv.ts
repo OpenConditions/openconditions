@@ -1,6 +1,6 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { countSkipped } from "@openconditions/ingest-framework/importer";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";
 import { readFlowXml } from "./flow-xml.js";
@@ -94,13 +94,13 @@ export function parseMivFlow(
     try {
       const id = mp["@_unieke_id"];
       if (id == null) {
-        recordSkipped(src.id, "malformed");
+        countSkipped(src.id, "malformed");
         continue;
       }
       if (xmlText(mp["defect"]) === "1") continue;
       const site = sites?.get(String(id));
       if (!site) {
-        recordSkipped(src.id, "no_geometry");
+        countSkipped(src.id, "no_geometry");
         continue;
       }
 
@@ -124,7 +124,7 @@ export function parseMivFlow(
         }
       }
       if (speedKph == null) continue;
-      if (unknownClass) recordSkipped(src.id, "unknown_value");
+      if (unknownClass) countSkipped(src.id, "unknown_value");
       const rekendata = getXmlChild(mp, "rekendata");
       const occupancy = rekendata ? numNl(xmlText(rekendata["bezettingsgraad"])) : undefined;
       const at = xmlText(mp["tijd_waarneming"]);
@@ -145,7 +145,7 @@ export function parseMivFlow(
       });
     } catch (err) {
       coreLog.warn("[miv-flow] skipped malformed meetpunt:", err);
-      recordSkipped(src.id, "malformed");
+      countSkipped(src.id, "malformed");
     }
   }
 
