@@ -84,11 +84,22 @@ Every five minutes ingest derives the speeds for maps and routing from the lates
 
 ### Write batches
 
-Ingest checks each flow property separately for sites and their channels. For stable IDs it holds back a complete poll when at least two new series replace more than half of the previous population. The same check applies to replacements across the current UTC hour and the previous 24 hours, using the first complete inventory as the reference. Forecasts are excluded.
+A publisher that gives its stations new IDs with every poll would fill a small server. For feeds whose stations keep their IDs, ingest therefore holds back a poll that stores far more new series than the network gives reason for. It checks each flow property separately for sites and their channels. A day is the current UTC hour and the 24 hours before it.
 
-The same period also limits new series to the reference count or two, whichever is greater. Ingest allows up to four revisions of the whole population and up to four times the first complete poll's metadata bytes, with a minimum byte allowance of 1 MiB per source. Partial polls count towards these limits. Before the first complete inventory, ingest uses the first counts available in the window. Adding series cannot take the source above the observation limit below.
+| What a poll brings                                               | What passes at once in a day                                                 |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| New series in place of others that a complete list no longer has | Up to half of the series known before                                        |
+| New series                                                       | As many as were known before, or 100 if that is more                         |
+| Known series with a new description, such as another credit      | Four times as many                                                           |
+| Bytes of new descriptions                                        | Four times what the whole network takes, or 1 MiB per source if that is more |
 
-If ingest holds back a poll, check `observation_turnover` and compare the new and retained counts in the error with the publisher's station list. Repeating the same poll won't approve a mass rename. Set [`renewsIds`](adding-feeds.md#updates-and-withdrawals) only if the publisher routinely assigns new IDs. Earlier readings still expire on schedule.
+The size known before is that of the last complete list, so it follows a network that grows or shrinks. A feed that never sends one is measured by its first count of the day. The first list of a feed or of an added output doesn't count, and neither do known stations that return after an outage. Forecasts count only towards the bytes.
+
+**What is real gets in by itself.** Once most of what is new has come in three polls that span at least ten minutes, the poll is published, and later ones are measured by its size. The stations may come back one after the other, and a few may be missing each time. At most four such changes are published in a day, so a network whose IDs change every hour can't grow without bound. IDs that change with every poll stay out for as long as that goes on.
+
+While a poll is held back, what is stored stands until it expires. `lastError` in [`/feeds/status`](monitoring.md) says what came, why it waits, how many polls have brought it so far and what happens next. You don't have to do anything. Set [`renewsIds`](adding-feeds.md#updates-and-withdrawals) only if the publisher routinely assigns new IDs.
+
+No confirmation takes a source above the observation limit that follows. The message names it.
 
 A poll can contain up to 100,000 records of a class and, by default, one million observations. An over-limit poll leaves the previous publication intact. [Write batch size](configuration.md) limits rows per bulk statement inside the transaction. Lower it on each affected process if large records exhaust PostgreSQL memory. Check that the poll still fits its interval. The setting doesn't bound bytes, index work or statements that send only IDs.
 

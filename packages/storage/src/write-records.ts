@@ -96,6 +96,8 @@ export interface WriteContext extends PollRef {
   keepsHistory?: false;
   /** Measure flow series growth. Enforce overlap for complete stable-id polls. */
   stableSeries?: boolean;
+  /** The snapshot changes most of the source's places, and enough polls have stated the same change. */
+  confirmedChange?: boolean;
   /** A full acquisition of the reporting sites' channel inventories, even when site coverage is partial. */
   completeSeries?: boolean;
   /** The most records of one class a poll may hold (default `MAX_ROWS_PER_SOURCE`). */

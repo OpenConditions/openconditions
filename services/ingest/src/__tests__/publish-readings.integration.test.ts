@@ -407,7 +407,7 @@ it("quarantines repeated same-size station renames before replacing the publicat
   });
   const before = await status();
   for (const at of ["2026-10-01T10:03:05.000Z", "2026-10-01T10:04:05.000Z"]) {
-    await expect(flow(["c", "d"], at)).rejects.toThrow(/traffic.speed.*2 new.*0 of 2.*bytes/);
+    await expect(flow(["c", "d"], at)).rejects.toThrow(/traffic.speed.*2 new.*0 of the 2 known/);
   }
   expect((await status())?.last_publication_at).toEqual(before?.last_publication_at);
   expect(await sql`SELECT id FROM conditions.feature WHERE tombstoned_at IS NOT NULL`).toHaveLength(

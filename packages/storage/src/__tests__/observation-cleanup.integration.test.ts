@@ -205,7 +205,7 @@ it("retires only removed channel definitions of a restated site, even after a pa
   await put(["b", "d"], "2026-10-01T10:03:00Z", true);
   const ledger = await sql`SELECT state FROM conditions.observation_turnover`;
   await expect(put(["d", "e"], "2026-10-01T10:04:00Z", true)).rejects.toThrow(
-    /traffic.speed\/channel.*turnover/,
+    /2 of 2 series of traffic.speed\/channel replaced within a day/,
   );
   expect(await sql`SELECT state FROM conditions.observation_turnover`).toEqual(ledger);
   expect(await live()).toEqual(["b", "d"]);

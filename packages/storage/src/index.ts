@@ -32,6 +32,7 @@ export {
 export { pruneObservationMetadata } from "./observation-cleanup.js";
 export * from "./observation-partitions.js";
 export * from "./observation-rollup.js";
+export { noteHeldBack, SeriesHeldBack } from "./observation-turnover.js";
 export * from "./outbox-retention.js";
 export * from "./publication.js";
 export {

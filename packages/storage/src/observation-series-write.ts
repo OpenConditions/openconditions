@@ -38,7 +38,7 @@ import {
   seriesRowOf,
   startOf,
 } from "./observation-rows.js";
-import { populationFor, productOf } from "./observation-turnover.js";
+import { noteNews, populationFor, productOf } from "./observation-turnover.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import type { SourcePublication } from "./publication.js";
 import { moveDeadlines, updateSeries, upsertSeries } from "./published-rows.js";
@@ -389,8 +389,12 @@ export async function writeSeries(
     ids.set(k, Number(w.series_id));
     writtenIds.set(k, Number(w.series_id));
     if (counts.turnover && w.bytes !== undefined) {
+      const { news } = counts.turnover;
       counts.turnover.bytes += w.bytes;
-      if (latest.has(k)) revised.add(k);
+      if (latest.has(k)) {
+        revised.add(k);
+        noteNews(news, `${k}\u0000${newestOf.get(k)?.templateHash ?? ""}`);
+      } else noteNews(news, k);
     }
   }
   if (counts.turnover) {
@@ -401,11 +405,9 @@ export async function writeSeries(
       if (
         !first ||
         first["forecast"] ||
-        (expiryOf(first) ?? Infinity) <= now ||
         (first["subject"] as Rec | undefined)?.["kind"] !== "feature" ||
         (first["provenance"] as Rec | undefined)?.["origin"] !== "feed" ||
-        (first["provenance"] as Rec)["accessMode"] !== "bulk" ||
-        (typeof first["validUntil"] === "string" && Date.parse(first["validUntil"]) <= now)
+        (first["provenance"] as Rec)["accessMode"] !== "bulk"
       )
         continue;
       const prior = latest.get(k);
@@ -416,8 +418,16 @@ export async function writeSeries(
         (first["subject"] as Rec)["componentKey"] !== undefined,
       );
       const tally = populationFor(counts.turnover.products, product);
+      // A series that had expired has its row still. Its return adds none.
+      const known = cached.has(k) || prior !== undefined;
+      if (!known) tally.before--;
+      if (
+        (expiryOf(first) ?? Infinity) <= now ||
+        (typeof first["validUntil"] === "string" && Date.parse(first["validUntil"]) <= now)
+      )
+        continue;
       if (revised.has(k)) tally.revisions++;
-      const field = held ? "overlap" : "births";
+      const field = known ? "overlap" : "births";
       tally[field]++;
       counts.turnover[field]++;
     }

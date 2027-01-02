@@ -12,7 +12,12 @@ import type {
 } from "@openconditions/ingest-framework";
 import { feedWithheld, resolveAttribution, skippedRecords } from "@openconditions/ingest-framework";
 import { enrichReadings, type FlowOutput } from "@openconditions/road-network";
-import { isDbTimeout, type WriteSummary } from "@openconditions/storage";
+import {
+  isDbTimeout,
+  noteHeldBack,
+  SeriesHeldBack,
+  type WriteSummary,
+} from "@openconditions/storage";
 import { WorkSuperseded } from "../authority/permit.js";
 import { NoRoom } from "../capacity/guard.js";
 import { slotOf } from "../domains.js";
@@ -323,7 +328,7 @@ async function finishEventPoll(
   // the unlocatable check inside the publication transaction protects a
   // still-published record. What a bulletin decided on a message is explicit too.
   if (whole.situations && poll.session?.accounted !== true) {
-    const why = await heldBack(poll, slot, "situation", "event", situations, {
+    const { why } = await heldBack(poll, slot, "situation", "event", situations, {
       unread: dropped + parseRejected,
       accounted: accounting !== undefined || parse.bulletin !== undefined,
       settled: decided,
@@ -474,11 +479,13 @@ async function finishFlowPoll(
     coreLog.warn(`[ingest] ${src.id}: ${error}`);
     return fail(poll, "error", error);
   }
+  let confirmedChange = false;
   if (whole.features) {
-    const why = await heldBack(poll, slot, "feature", "flow", output.features, {
+    const { why, confirmed } = await heldBack(poll, slot, "feature", "flow", output.features, {
       unread: unusable,
     });
     if (why !== undefined) return failHeldBack(poll, why);
+    confirmedChange = confirmed === true;
   }
   const left = leftOutOf(src);
   const kept = narrowed(output, left);
@@ -498,6 +505,7 @@ async function finishFlowPoll(
       situationsComplete: baselinesLoaded && poll.incomplete === undefined,
       featuresComplete: whole.features,
       stableSeries: keepsIds(slot, src),
+      confirmedChange,
       completeSeries:
         !decoded.rejected &&
         !decoded.referenceOutdated?.length &&
@@ -516,14 +524,19 @@ async function finishFlowPoll(
     });
     poll.attempt.closed = true;
   } catch (err) {
-    return failPublish(poll, err);
+    if (!(err instanceof SeriesHeldBack)) return failPublish(poll, err);
+    // What the poll stored is rolled back. The next one is compared with what it brought.
+    await poll.attempt.commit((tx) => noteHeldBack(tx, src.id, err));
+    return failHeldBack(poll, err.message);
   }
   const { summary, counts, outcome } = published;
   await finishBoundPublication(poll, published);
 
   const { pastRollup, turnover } = summary.observations;
-  if (turnover && turnover.bytes > 0)
-    coreLog.info(`[ingest] ${src.id} series turnover ${JSON.stringify(turnover)}`);
+  if (turnover && turnover.bytes > 0) {
+    const { news: _, ...counted } = turnover;
+    coreLog.info(`[ingest] ${src.id} series turnover ${JSON.stringify(counted)}`);
+  }
   if (pastRollup > 0) {
     coreLog.warn(`[ingest] ${src.id}: ${pastRollup} reading(s) came too late for the history`);
   }
@@ -605,7 +618,7 @@ async function finishFeaturePoll(
       return fail(poll, "failed", "source-clock snapshot requires successful current roles");
   }
   if (whole.features) {
-    const why = await heldBack(poll, slot, "feature", "features", parse.features, {
+    const { why } = await heldBack(poll, slot, "feature", "features", parse.features, {
       unread: unusable,
       settled: unlicensed.length,
       settledIds: unlicensed,

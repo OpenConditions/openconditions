@@ -748,6 +748,8 @@ export async function publishFlows(
     keepsHistory?: boolean;
     stableSeries?: boolean;
     completeSeries?: boolean;
+    /** Enough polls have stated the change that most of its places go through. */
+    confirmedChange?: boolean;
   },
 ): Promise<Published> {
   await reservePublication(sql, input.poll.permit, input.output);
@@ -771,6 +773,7 @@ export async function publishFlows(
         },
         restatesTransient: input.restatesTransient === true,
         stableSeries: input.stableSeries === true,
+        confirmedChange: input.confirmedChange === true,
         completeSeries:
           (input.completeSeries ?? input.featuresComplete) &&
           input.rejected === 0 &&

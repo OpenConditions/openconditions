@@ -19,6 +19,8 @@ export interface SeriesTurnover {
   products: Record<string, Population>;
   descriptors: number;
   receipts: number;
+  /** A sample of what is new: series there were not, and descriptions of those there were. */
+  news: string[];
   /** PostgreSQL row bytes for new and revised series, immutable descriptors and receipts, excluding indexes and WAL. */
   bytes: number;
 }

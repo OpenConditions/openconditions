@@ -206,8 +206,8 @@ export const keepsIds = (slot: SlotDescriptor, feed: Pick<CatalogFeed, "renewsId
   slotFacts(slot).completeness.ids === "stable" && feed.renewsIds !== true;
 
 /**
- * Why a snapshot that is whole is held back all the same, or undefined where it
- * may take effect: it lists nothing, or hardly anything, of what the source had, or
+ * Why a snapshot that is whole is held back all the same (`why`), or that enough polls
+ * have confirmed what it changes (`confirmed`). It is held back where it lists nothing, or hardly anything, of what the source had, or
  * it puts other ids in the place of more than half of what is stored, which a
  * count cannot see: another publication in the place of the reviewed one, or the
  * same things renumbered. Records it lists and nobody can read stand for such others,
@@ -223,10 +223,10 @@ export async function heldBack(
   what: string,
   drafts: readonly RecordDraft[],
   { unread, settled = 0, settledIds = [], accounted = false }: AlsoListed,
-): Promise<string | undefined> {
+): Promise<{ why?: string; confirmed?: true }> {
   const { src, deps } = poll;
   const { held, stated, begun } = await turnoverOf(poll, cls, drafts, settledIds);
-  if (held === 0) return undefined;
+  if (held === 0) return {};
   const last = await lastPublication(deps.sql, src.id);
   const previous = last.count ?? 0;
   const listed = drafts.length + settled;
@@ -251,7 +251,7 @@ export async function heldBack(
     const why = unseen > 0 ? "they may be the ones it lacks" : "turnover of ids";
     text = `${what} feed states ${stated} of the ${held} stored ${cls}s and ${others} (${why}`;
     evidence = stable ? ["turnover", stated, held, ids] : ["unread"];
-  } else return undefined;
+  } else return {};
   const { approvalEpoch, generation } = poll.attempt.permit;
   const shrink = await poll.attempt.commit((tx) =>
     noteShrink(tx, src.id, "records", {
@@ -262,14 +262,15 @@ export async function heldBack(
     }),
   );
   if (!shrink.confirmed) {
-    return (
-      `${text}, ${shrink.polls} poll(s) in a row) — skipping the write to avoid a ` +
-      "suspected partial-failure wipe"
-    );
+    return {
+      why:
+        `${text}, ${shrink.polls} poll(s) in a row) — skipping the write to avoid a ` +
+        "suspected partial-failure wipe",
+    };
   }
   coreLog.warn(
     `[ingest] ${src.id}: ${shrink.polls} complete polls since ${shrink.since} state ` +
       `${stated} of ${held} records; publishing the change`,
   );
-  return undefined;
+  return { confirmed: true };
 }

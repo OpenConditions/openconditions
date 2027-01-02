@@ -154,6 +154,7 @@ export async function writeObservationsIn(
       overlap: 0,
       descriptors: 0,
       receipts: 0,
+      news: [],
       bytes: 0,
       products: {},
     };
