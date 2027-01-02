@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { listSituations } from "@openconditions/core";
 import { createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
@@ -40,9 +41,18 @@ const fixture = (path: string) =>
 const iso = (minute: number) => new Date(START + minute * 60_000).toISOString();
 
 /** A feed of the catalogue under an id of the test's own, polled by the clock the test gives. */
-async function harness(id: string, name: string, cls: "situation" | "feature") {
+async function harness(
+  id: string,
+  name: string,
+  cls: "situation" | "feature",
+  over: Partial<ReturnType<typeof repoFeed>> = {},
+) {
   const { endpoints, ...rest } = repoFeed(id);
-  const feed = { ...rest, id: name, endpoints: { main: endpoints["main"]! } };
+  const feed = { ...rest, ...over, id: name, endpoints: { main: endpoints["main"]! } };
+  const answer = (body: unknown) =>
+    typeof body === "string"
+      ? new Response(body, { headers: { "content-type": "application/xml" } })
+      : Response.json(body);
   await syncSources(db.sql, [feed]);
   const roles = createRoleState();
   const fetchState = createFetchState();
@@ -59,7 +69,7 @@ async function harness(id: string, name: string, cls: "situation" | "feature") {
         credentials: { "au-nsw-tfnsw.api_key": "key" },
         // New Zealand's second layer lists nothing here.
         fetch: async (url) =>
-          Response.json(
+          answer(
             String(url).includes("/FeatureServer/1/")
               ? { type: "FeatureCollection", features: [] }
               : body,
@@ -290,4 +300,260 @@ it("carries a record whose format gives each answer's records a time of their ow
   const after = await live();
   expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
   expect(after[0]!.until!.getTime()).toBe(until + 10 * 60_000);
+});
+
+describe("a situation of several records of which one cannot be read", () => {
+  interface Part {
+    id: string;
+    type?: "Accident" | "VehicleObstruction" | "RoadOrCarriagewayOrLaneManagement";
+    does?: "roadClosed" | "laneClosures";
+    /** Where it is, and until when. */
+    at?: number;
+    until?: string;
+    text?: string;
+    version?: number;
+    over?: true;
+    unread?: true;
+  }
+  const part = ({ id, type, does, at = 6.1, until, text, version = 1, over, unread }: Part) =>
+    `<situationRecord xsi:type="${type ?? "RoadOrCarriagewayOrLaneManagement"}" id="${id}" version="${version}">
+      <situationRecordCreationTime>2026-06-25T10:00:00Z</situationRecordCreationTime>
+      <situationRecordVersionTime>${unread ? "<form/>soon" : "2026-06-25T10:00:00Z"}</situationRecordVersionTime>
+      <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+      <validity><validityStatus>${over ? "suspended" : "active"}</validityStatus><validityTimeSpecification>
+        <overallStartTime>2026-06-25T10:00:00Z</overallStartTime>
+        ${until === undefined ? "" : `<overallEndTime>${until}</overallEndTime>`}
+      </validityTimeSpecification></validity>
+      ${text === undefined ? "" : `<generalPublicComment><comment><values><value lang="en">${text}</value></values></comment></generalPublicComment>`}
+      <groupOfLocations xsi:type="Point"><pointByCoordinates><pointCoordinates>
+        <latitude>49.6</latitude><longitude>${at}</longitude>
+      </pointCoordinates></pointByCoordinates></groupOfLocations>
+      ${type === "Accident" ? "<accidentType>collision</accidentType>" : ""}
+      ${type === "VehicleObstruction" ? "<vehicleObstructionType>vehicleOnFire</vehicleObstructionType>" : ""}
+      ${does === undefined ? "" : `<roadOrCarriagewayOrLaneManagementType>${does}</roadOrCarriagewayOrLaneManagementType>`}
+    </situationRecord>`;
+  const body = (...situations: Part[][]) =>
+    `<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="2">
+      <exchange><supplierIdentification><country>lu</country><nationalIdentifier>T</nationalIdentifier></supplierIdentification></exchange>
+      <payloadPublication xsi:type="SituationPublication" lang="en"><publicationTime>2026-06-25T16:59:00Z</publicationTime>
+      <publicationCreator><country>lu</country><nationalIdentifier>T</nationalIdentifier></publicationCreator>
+      ${situations.map((parts, i) => `<situation id="S${i || ""}" version="1">${parts.map(part).join("")}</situation>`).join("")}
+      </payloadPublication></d2LogicalModel>`;
+  /** A situation that none of this is about, so that the list is never short of everything. */
+  const OTHER: Part = { id: "other", does: "roadClosed", at: 6.5 };
+
+  type Rec = Record<string, unknown>;
+  async function situations(name: string) {
+    const h = await harness("lu-cita-events", name, "situation", {
+      snapshot: { completeness: "complete" },
+    });
+    return {
+      ...h,
+      poll: async (minute: number, ...parts: Part[]) => {
+        const polled = await h.poll(minute, body(parts, [OTHER]));
+        expect(polled.error).toBeUndefined();
+        return polled;
+      },
+      stored: async () =>
+        Object.fromEntries(
+          (
+            await db.sql<{ id: string; record: Rec; revision: number }[]>`
+              SELECT source_record_id AS id, record, revision FROM conditions.situation
+               WHERE source_id = ${name} AND tombstoned_at IS NULL AND source_record_id <> 'S1'`
+          ).map(({ id, record, revision }) => [
+            id,
+            {
+              ...record,
+              revision,
+              effects: Object.fromEntries(
+                (record["effects"] as Rec[]).map((e) => [e["id"] as string, e]),
+              ),
+            } as Rec & { revision: number; effects: Record<string, Rec> },
+          ]),
+        ),
+    };
+  }
+  const CLOSED: Part = { id: "A", does: "roadClosed", text: "Closed" };
+  const LANE: Part = { id: "B", does: "laneClosures", at: 6.2, until: "2026-12-01T00:00:00Z" };
+  const lost = (one: Part): Part => ({ ...one, unread: true });
+
+  it("says what the others say now, and keeps the effects of that one alone", async () => {
+    const { poll, stored, status } = await situations("parts-beside");
+    await poll(0, CLOSED, LANE);
+    const before = (await stored())["S"]!;
+    expect(Object.keys(before.effects)).toEqual(["A/closure", "B/lane_restriction"]);
+
+    // Nothing else changed, so nothing is written.
+    expect(await poll(5, CLOSED, lost(LANE))).toMatchObject({ updated: 0, deleted: 0 });
+    expect((await stored())["S"]).toEqual(before);
+    expect((await status())["last_error"]).toMatch(/1 entry .* 1 stored situation/);
+
+    // The road is open but for a lane, elsewhere and for a shorter time.
+    const now: Part = {
+      ...CLOSED,
+      does: "laneClosures",
+      text: "Partly open",
+      at: 6.3,
+      until: "2026-07-01T00:00:00Z",
+      version: 2,
+    };
+    expect(await poll(10, now, lost(LANE))).toMatchObject({ updated: 1 });
+    const after = (await stored())["S"]!;
+    expect(Object.keys(after.effects).sort()).toEqual(["A/lane_restriction", "B/lane_restriction"]);
+    expect(after.effects["B/lane_restriction"]).toEqual(before.effects["B/lane_restriction"]);
+    expect(after).toMatchObject({
+      type: "closure",
+      subtype: "lane",
+      headline: [{ text: "Partly open" }],
+      validity: { end: "2026-07-01T00:00:00Z" },
+      location: { geometry: { coordinates: [6.3, 49.6] } },
+    });
+    for (const minute of [15, 20])
+      expect(await poll(minute, now, lost(LANE))).toMatchObject({ updated: 0, deleted: 0 });
+
+    // Read again, over, or no longer listed, nothing old is left of it.
+    await poll(25, now, { ...LANE, at: 6.25, version: 2 });
+    const read = (await stored())["S"]!.effects["B/lane_restriction"]!;
+    expect(read).toMatchObject({ location: { geometry: { coordinates: [6.25, 49.6] } } });
+    await poll(30, now, lost(LANE));
+    expect((await stored())["S"]!.effects).toHaveProperty("B/lane_restriction");
+    await poll(35, now, { ...lost(LANE), over: true });
+    expect(Object.keys((await stored())["S"]!.effects)).toEqual(["A/lane_restriction"]);
+    await poll(40, now, LANE);
+    await poll(45, now);
+    expect(Object.keys((await stored())["S"]!.effects)).toEqual(["A/lane_restriction"]);
+    expect((await status())["last_error"]).toBeNull();
+  });
+
+  it("keeps the time and place an effect had from the situation, and its severity", async () => {
+    const { poll, stored } = await situations("parts-moved");
+    const same = { at: 6.1, until: "2026-12-01T00:00:00Z" };
+    const lane: Part = { id: "A", does: "laneClosures", ...same };
+    const closure: Part = { id: "B", does: "roadClosed", ...same };
+    await poll(0, lane, closure);
+    const before = (await stored())["S"]!;
+    expect(before).toMatchObject({ subtype: "lane", severity: { label: "major" } });
+    expect(before.effects["B/closure"]).not.toHaveProperty("location");
+
+    const elsewhere = { ...lane, at: 6.4, until: "2026-08-01T00:00:00Z", version: 2 };
+    await poll(5, elsewhere, lost(closure));
+    const after = (await stored())["S"]!;
+    expect(after).toMatchObject({
+      location: { geometry: { coordinates: [6.4, 49.6] } },
+      // By the lane alone it would be less.
+      severity: { label: "major", source: "derived" },
+    });
+    expect(after.effects["B/closure"]).toMatchObject({
+      validity: { end: same.until },
+      location: { geometry: { coordinates: [same.at, 49.6] } },
+    });
+    expect(after.effects["A/lane_restriction"]).not.toHaveProperty("location");
+    expect(await poll(10, elsewhere, lost(closure))).toMatchObject({ updated: 0 });
+    await poll(15, lane, closure);
+    expect((await stored())["S"]!.effects).toEqual(before.effects);
+  });
+
+  it("leaves what a situation is to that one where it is led by it, and takes what the others do now", async () => {
+    const { poll, stored } = await situations("parts-led");
+    const accident: Part = { id: "A", type: "Accident", text: "Collision" };
+    await poll(0, accident, LANE);
+    expect((await stored())["S"]).toMatchObject({ kind: "incident" });
+
+    // Nothing else changed, so nothing is written, and nothing is there twice.
+    const before = await stored();
+    expect(await poll(5, lost(accident), LANE)).toMatchObject({ inserted: 0, updated: 0 });
+    expect(await stored()).toEqual(before);
+
+    const closed: Part = { ...LANE, does: "roadClosed", until: "2026-09-01T00:00:00Z", version: 2 };
+    expect(await poll(10, lost(accident), closed)).toMatchObject({ inserted: 0, updated: 1 });
+    const now = (await stored())["S"]!;
+    expect(now).toMatchObject({
+      kind: "incident",
+      headline: before["S"]!["headline"],
+      validity: before["S"]!["validity"],
+      location: { geometry: { coordinates: [6.1, 49.6] } },
+    });
+    expect(Object.keys(now.effects)).toEqual(["B/closure"]);
+    expect(now.effects["B/closure"]).toMatchObject({
+      validity: { end: closed.until },
+      location: { geometry: { coordinates: [6.2, 49.6] } },
+    });
+    expect(await poll(15, lost(accident), closed)).toMatchObject({ updated: 0 });
+    // The publisher's word ends it at once, and what is left is led by the closure.
+    await poll(20, { ...lost(accident), over: true }, closed);
+    expect(await stored()).toMatchObject({ S: { kind: "closure" } });
+  });
+
+  it("raises and lowers the severity of a situation that is led by that one", async () => {
+    const { poll, stored } = await situations("parts-severity");
+    const works: Part = { id: "A", does: "laneClosures" };
+    const severity = async () => ((await stored())["S"]!["severity"] as Rec)["label"];
+    await poll(0, works, LANE);
+    const lower = await severity();
+    await poll(5, lost(works), { ...LANE, does: "roadClosed", version: 2 });
+    expect(await severity()).toBe("major");
+    await poll(10, lost(works), { ...LANE, version: 3 });
+    expect(await severity()).toBe(lower);
+    expect(lower).not.toBe("major");
+  });
+
+  it("keeps the effects of a record that lost its id, until it is there again", async () => {
+    const { poll, stored } = await situations("parts-nameless");
+    await poll(0, CLOSED, LANE);
+    const before = await stored();
+    expect(await poll(5, CLOSED, { ...LANE, id: "" })).toMatchObject({ updated: 0 });
+    expect(await stored()).toEqual(before);
+    await poll(10, CLOSED);
+    expect(Object.keys((await stored())["S"]!.effects)).toEqual(["A/closure"]);
+  });
+
+  it("keeps two natures of one situation apart while the first cannot be read", async () => {
+    const { poll, stored } = await situations("parts-natures");
+    const accident: Part = { id: "A", type: "Accident" };
+    const fire: Part = { id: "B", type: "VehicleObstruction", at: 6.2 };
+    await poll(0, accident, fire);
+    const before = await stored();
+    expect(Object.keys(before).sort()).toEqual(["B", "S"]);
+    await poll(5, lost(accident), fire);
+    const after = await stored();
+    expect(after["S"]).toMatchObject({ kind: "incident", type: "accident" });
+    expect(after["B"]).toMatchObject({ type: before["B"]!["type"], groupId: "S" });
+  });
+
+  it("ends with the last of its records but for what nobody can read of it", async () => {
+    const { poll, stored } = await situations("parts-over");
+    await poll(0, CLOSED, LANE);
+    await poll(5, { ...CLOSED, over: true }, lost(LANE));
+    expect(Object.keys((await stored())["S"]!.effects)).toEqual(["B/lane_restriction"]);
+    await poll(10, { ...CLOSED, over: true }, { ...lost(LANE), over: true });
+    expect(await stored()).toEqual({});
+  });
+
+  it("is in force no longer than it says itself", async () => {
+    const { poll, stored } = await situations("parts-past");
+    const today: Part = { ...CLOSED, until: "2026-06-25T18:00:00Z" };
+    const shown = async (minute: number) => {
+      const execute = async (query: string, params?: unknown[]) =>
+        (await db.sql.unsafe(query, params as never)) as never;
+      const { records } = await listSituations(
+        { execute },
+        { at: new Date(iso(minute)), scope: "operator", sources: ["parts-past"], limit: 10 },
+      );
+      return records.map((record) => (record["provenance"] as Rec)["recordId"]);
+    };
+    await poll(0, today);
+    expect((await shown(0)).sort()).toEqual(["S", "S1"]);
+    await poll(70, lost(today));
+    expect(Object.keys(await stored())).toEqual(["S"]);
+    expect(await shown(70)).toEqual(["S1"]);
+  });
+
+  it("ends although a record of it was never read", async () => {
+    const { poll, stored } = await situations("parts-never");
+    const never = lost({ id: "C", does: "laneClosures" });
+    await poll(0, CLOSED, never);
+    expect(Object.keys(await stored())).toEqual(["S"]);
+    await poll(5, never);
+    expect(await stored()).toEqual({});
+  });
 });

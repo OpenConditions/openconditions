@@ -150,7 +150,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234860",
-      "recordVersion": "3",
+      "recordVersion": "234860-1/3",
       "sourceUpdatedAt": "2026-06-25T19:59:48+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -373,7 +373,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "c811582215ebd1a0a44377287566d162a9c95885acc813a497a13c462b45036e"
+    "contentHash": "bfa5b666473c978c62cb03eb8daa67e5192569258bff945586b333163e1f4252"
   },
   {
     "id": "oc:situation:lu-cita-events:234859",
@@ -662,7 +662,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234859",
-      "recordVersion": "3",
+      "recordVersion": "234859-1/3",
       "sourceUpdatedAt": "2026-06-25T19:59:07+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -721,7 +721,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "9c56c3f190d0ef735ab738db7079cff5c1c0c4555c9a8c17bcb3200dc5a6d887"
+    "contentHash": "eb568f5b17abe5f7153348f8d6bba9e72eb6942b0886dfc11a965be1a04cd07e"
   },
   {
     "id": "oc:situation:lu-cita-events:234858",
@@ -826,7 +826,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234858",
-      "recordVersion": "3",
+      "recordVersion": "234858-2/3",
       "sourceUpdatedAt": "2026-06-25T19:35:44+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -885,7 +885,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "2e77208ba320ce79ad29482e91d7ade9f5f2cc05a178d8e1c2d22e3688501358"
+    "contentHash": "b26e0a9341dbd56b1867a3497532cf982a370eda7f58d6540aa375b2803eec23"
   },
   {
     "id": "oc:situation:lu-cita-events:234857",
@@ -938,7 +938,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234857",
-      "recordVersion": "5",
+      "recordVersion": "234857-1/5",
       "sourceUpdatedAt": "2026-06-25T19:33:53+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -996,7 +996,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "09800b700dbf8337c2d705724a6a5a542fa03eebb1a8e56bfd5a812e65ee9c26"
+    "contentHash": "a04a1df4904ecf9946f26ed4dcee523e729e57654a7ae9c432cfe591d228f5b3"
   },
   {
     "id": "oc:situation:lu-cita-events:234810",
@@ -1049,7 +1049,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "234810",
-      "recordVersion": "4",
+      "recordVersion": "234810-1/4",
       "sourceUpdatedAt": "2026-06-25T14:16:47+02:00",
       "attribution": {
         "provider": "CITA (Luxembourg)",
@@ -1163,6 +1163,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "36601b37c758b72c73e068468c9ee8c168cacc892567e180e361048642494dd2"
+    "contentHash": "96db92e94264324784854754b967b9a57030fdc52d717894c1450af2636e81b8"
   }
 ]

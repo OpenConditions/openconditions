@@ -118,6 +118,32 @@ describe("publishSituations with a record nobody can read", () => {
     expect((await records()).get("ACC1")!["effects"]).toMatchObject([{ scope: "carriageway" }]);
   });
 
+  it("ends a message with each of its hazards, whichever else of the list may be unread", async () => {
+    const stored = ["M", "M#2", "M#3", "N"];
+    await writeSituations(sql, "nl-ndw-events", [
+      ...stored.map((id) => other(id, "before")),
+      other("K", "before"),
+    ]);
+    const unread = {
+      entries: 1,
+      ids: [],
+      unnamed: 1,
+      parts: [],
+      settled: ["oc:situation:nl-ndw-events:M"],
+    };
+    await publishSituations(sql, src, {
+      situations: [other("K", "after")],
+      whole: true,
+      unread: unreadOf({ unread }),
+      rejected: 0,
+      poll: await pollOf(sql, src, NOW),
+      durationMs: 1,
+      now: NOW,
+      model: writeModel({ registry, instanceId: "test.local" }),
+    });
+    expect([...(await records()).keys()].sort()).toEqual(["K", "N"]);
+  });
+
   it("leaves a record as it was whose new draft the model refuses, for as long as it is listed", async () => {
     await writeSituations(sql, "nl-ndw-events", [other("A", "before"), other("B", "before")]);
     const broken = { ...other("A", "after"), validity: { status: "no such status" } };

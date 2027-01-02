@@ -1,4 +1,5 @@
 import type { DecodedRecords, RecordDraft } from "@openconditions/ingest-framework";
+import type { Registry } from "@openconditions/model";
 import {
   carriedUntil,
   earlierDeadline,
@@ -7,6 +8,7 @@ import {
   type SourcePublication,
   type WriteSummary,
 } from "@openconditions/storage";
+import { besideUnreadParts, type PartlyUnread } from "./unread-parts.js";
 
 /**
  * What becomes of the stored records of a whole answer some of whose entries nobody can read.
@@ -39,8 +41,10 @@ export interface Unread {
   unnamed: number;
   /** The source's own ids of records that may be one part of a situation among others. */
   parts: ReadonlySet<string>;
-  /** The records the answer says have ended. */
+  /** The records the answer says have ended, a CAP message with each of its hazards (`#2` and on). */
   settled: ReadonlySet<string>;
+  /** The situations read from it that nobody could place. */
+  unplaced?: ReadonlySet<string>;
   /** Until when what is kept for an entry stands, where the format gives its records a time. */
   expiresAt?: string;
 }
@@ -66,60 +70,24 @@ export function unreadOf(
     unnamed,
     parts: new Set(parts),
     settled: new Set(settled),
+    unplaced: new Set(unplaced),
     ...(expiresAt === undefined ? {} : { expiresAt }),
   };
 }
 
-/** Of the records a poll writes, those that stand as they are. */
+/** What a poll writes of a class, and what stands beside it. */
 export interface KeptRecords {
-  /** Absent from the answer, they have not ended. */
+  /** What is to be written: the answer's drafts, with the stored parts of them nobody could read. */
+  drafts: readonly RecordDraft[];
+  /** Whether any of them is more than the answer says. */
+  composed: boolean;
+  /** Absent from the drafts, they have not ended. */
   retained: ReadonlySet<string>;
-  /** Drafts that lack a part nobody could read: what is stored of them stands whole. */
-  standing: ReadonlySet<string>;
   /**
    * Notes what stands once the answer is written, and says so for the status; undefined where
    * nothing does.
    */
   note(summary: WriteSummary): Promise<string | undefined>;
-}
-
-/** The part of a situation an effect is of, if it is one of `parts`: its id begins with the record's. */
-function partOf(effectId: string, parts: ReadonlySet<string>): string | undefined {
-  for (let at = effectId.indexOf("/"); at >= 0; at = effectId.indexOf("/", at + 1)) {
-    const id = effectId.slice(0, at);
-    if (parts.has(id)) return id;
-  }
-  return undefined;
-}
-
-/** The stored situations with an effect of an unread part that their draft lacks, if they have one. */
-async function withUnreadPart(
-  { tx }: SourcePublication,
-  sourceId: string,
-  drafts: readonly RecordDraft[],
-  parts: ReadonlySet<string>,
-): Promise<Set<string>> {
-  if (parts.size === 0) return new Set();
-  const effects = await tx<{ id: string; effect: string }[]>`
-    SELECT s.id, e.effect_id AS effect
-      FROM conditions.situation s JOIN conditions.situation_effect e ON e.situation_id = s.id
-     WHERE s.source_id = ${sourceId} AND s.tombstoned_at IS NULL`;
-  const drafted = new Map(
-    drafts.map((draft) => [
-      String(draft["id"]),
-      new Set(
-        ((draft["effects"] ?? []) as { id?: unknown }[]).flatMap(
-          ({ id }) => partOf(String(id), parts) ?? [],
-        ),
-      ),
-    ]),
-  );
-  return new Set(
-    effects.flatMap(({ id, effect }) => {
-      const part = partOf(effect, parts);
-      return part === undefined || drafted.get(id)?.has(part) === true ? [] : [id];
-    }),
-  );
 }
 
 /**
@@ -133,7 +101,8 @@ export async function keepUnread(
   sourceId: string,
   cls: Kept,
   {
-    drafts,
+    drafts: read,
+    registry,
     offers = [],
     left = [],
     unread,
@@ -142,6 +111,7 @@ export async function keepUnread(
     now,
   }: {
     drafts: readonly RecordDraft[];
+    registry: Registry;
     offers?: readonly RecordDraft[];
     /** The ids of entries that were read and left out. */
     left?: readonly string[];
@@ -177,30 +147,34 @@ export async function keepUnread(
   const unnamed =
     unread.unnamed + (stable ? 0 : [...unread.ids].filter((id) => !held.has(id)).length);
 
-  const partial =
-    cls === "situation"
-      ? await withUnreadPart(publication, sourceId, drafts, unread.parts)
-      : new Set<string>();
+  // Of a situation whose records it knows, an answer names no more than the unread ones of them.
+  const ofParts = cls === "situation" && unread.parts.size > 0;
+  const { drafts, holding }: PartlyUnread = ofParts
+    ? await besideUnreadParts(publication, sourceId, read, { unread, whole, registry, at })
+    : { drafts: read, holding: new Set() };
+  const names = (id: string) =>
+    holding.has(id) || (unread.ids.has(id) && (!ofParts || unread.unplaced?.has(id) === true));
+  const ended = (id: string) =>
+    unread.settled.has(id) || unread.settled.has(id.replace(/#\d+$/, ""));
   const drafted = new Set(drafts.map((draft) => String(draft["id"])));
-  const standing = new Set([...partial].filter((id) => drafted.has(id)));
   const accounted = new Set([...drafted, ...left]);
-  const named = new Set(standing);
+  const named = new Set(holding);
   const missing = new Map<string, { entry: string; since: number }>();
   for (const [id, until] of held) {
     if (accounted.has(id)) continue;
     // One past its own end is over, whatever its entry says now.
     if (until !== null && until.getTime() <= at && unread.expiresAt === undefined) continue;
-    if (unread.ids.has(id) || partial.has(id)) {
+    if (names(id)) {
       named.add(id);
       continue;
     }
-    if (!whole || unnamed === 0 || unread.settled.has(id)) continue;
+    if (!whole || unnamed === 0 || ended(id)) continue;
     const entry = entryOf(id);
     const since = missingSince.get(entry) ?? (unnamed > (before?.unnamed ?? 0) ? at : undefined);
     if (since !== undefined && at - since < MISSING_MS[cls]) missing.set(id, { entry, since });
   }
 
-  const retained = new Set([...named, ...missing.keys()].filter((id) => !standing.has(id)));
+  const retained = new Set([...named, ...missing.keys()].filter((id) => !drafted.has(id)));
   const { expiresAt } = unread;
   if (expiresAt !== undefined) {
     const until = Date.parse(expiresAt);
@@ -220,8 +194,9 @@ export async function keepUnread(
   }
 
   return {
+    drafts,
+    composed: holding.size > 0,
     retained,
-    standing,
     async note({ rejected }) {
       // A draft the model refuses is an entry of a record it names, too.
       const refused = rejected.flatMap((r) => (r.class === cls && r.id ? [r.id] : []));

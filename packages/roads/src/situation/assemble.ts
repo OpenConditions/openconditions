@@ -24,6 +24,7 @@ import type { SourceDescriptor } from "../types.js";
 import { classificationOf } from "./classes.js";
 import { effectsOf } from "./effects.js";
 import { entryOf, locationOf, text } from "./location.js";
+import { EFFECT_ONLY_KINDS } from "./natures.js";
 
 /**
  * A situation draft: the parser-side record the write seam (`sealRecord`)
@@ -40,9 +41,6 @@ export interface AssembleOptions {
   /** The instant the poll fetched the payloads; default each event's own parse time. */
   fetchedAt?: string;
 }
-
-/** Kinds that name what a record does rather than what it is; they fold into the group's nature. */
-const EFFECT_ONLY_KINDS = new Set(["closure", "restriction", "winter_operation", "other"]);
 
 const SEVERITY = {
   unknown: undefined,
@@ -506,21 +504,19 @@ export function situationDrafts(
       const grouped = group.situationId !== undefined;
       opts.members?.set(id, [...(opts.members.get(id) ?? []), ...members.map((m) => m.id)]);
 
+      /** A record of the group, by its id and its version where it has one. */
+      const refOf = (member: RoadEvent) => {
+        const version = versions.get(member.id)?.version;
+        return version == null ? localIdOf(member) : `${localIdOf(member)}/${version}`;
+      };
+
       const placed: PlacedEffect[] = members.flatMap((member) => {
         const own = member === primary;
         const memberValidity = validityOf(member, source.timeZone, opts.fetchedAt);
         const memberLocation = locationOf(member, source);
-        const version = versions.get(member.id)?.version;
         return effectsOf(member, {
           recordId: localIdOf(member),
-          ...(grouped
-            ? {
-                sourceRecordRef:
-                  version !== null && version !== undefined
-                    ? `${localIdOf(member)}/${version}`
-                    : localIdOf(member),
-              }
-            : {}),
+          ...(grouped ? { sourceRecordRef: refOf(member) } : {}),
           ...(!own && !sameJson(memberValidity, validity) ? { validity: memberValidity } : {}),
           ...(!own && !sameJson(memberLocation, location)
             ? {
@@ -584,7 +580,8 @@ export function situationDrafts(
           : scheme !== undefined
             ? [{ scheme, id: localIdOf(primary) }]
             : [];
-      const version = versions.get(primary.id)?.version;
+      // What a group says as a whole is of its first record, so that gives the version.
+      const version = grouped ? refOf(primary) : versions.get(primary.id)?.version;
       const sourceUpdatedAt = instant(primary.situation?.sourceUpdatedAt, source.timeZone);
       const fetchedAt = opts.fetchedAt ?? primary.fetchedAt;
       const expiresAt = instant(primary.expiresAt, source.timeZone);

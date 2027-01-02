@@ -49,7 +49,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "2816645",
-      "recordVersion": "2",
+      "recordVersion": "18811074/2",
       "sourceUpdatedAt": "2025-12-12T08:11:34.000+01:00",
       "attribution": {
         "provider": "Dirección General de Tráfico (DGT)",
@@ -95,7 +95,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "104d0e24831fadf0861f47e03f9d849129e46bec4f9ea054c2480f4dd0f12ff9"
+    "contentHash": "bac3957d2bf78ae8fbcf25465c5000520f36313a987f499e8969dcdac59ee5bf"
   },
   {
     "id": "oc:situation:es-dgt-events:3343801",
@@ -147,7 +147,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "3343801",
-      "recordVersion": "1",
+      "recordVersion": "5684393/1",
       "sourceUpdatedAt": "2023-11-21T18:50:51.000+01:00",
       "attribution": {
         "provider": "Dirección General de Tráfico (DGT)",
@@ -211,7 +211,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "10d87077b09aa65691c97fee905dce4d19f11ca58208b1c1724d1048ce404e72"
+    "contentHash": "4856a0c5506e868555afe3afd2c9c1d95493cea1d93d9d944dbeacc12e27aa1d"
   },
   {
     "id": "oc:situation:es-dgt-events:8212884",
@@ -263,7 +263,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "8212884",
-      "recordVersion": "1",
+      "recordVersion": "11374305/1",
       "sourceUpdatedAt": "2024-12-23T11:09:11.000+01:00",
       "attribution": {
         "provider": "Dirección General de Tráfico (DGT)",
@@ -420,7 +420,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "0bbf0e8f944bb0a31f5a63a1600c547607af50fc0b23e9d2db9508faf7db3615"
+    "contentHash": "10fb02cc1c6362acfef4471cee27325003b2d9082faa26231f9e4b1bb75c3eec"
   },
   {
     "id": "oc:situation:es-dgt-events:8660292",
@@ -472,7 +472,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "8660292",
-      "recordVersion": "1",
+      "recordVersion": "11861693/1",
       "sourceUpdatedAt": "2025-01-29T12:05:04.000+01:00",
       "attribution": {
         "provider": "Dirección General de Tráfico (DGT)",
@@ -564,7 +564,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "a6ec468d9ea2be06789601d4de4ea2a090e4602b8f3f8b204d4b7a6ce822b74f"
+    "contentHash": "f078118dbd13258a84e1c062316acde854c3d6d7453add95d67679ede9cc6d37"
   },
   {
     "id": "oc:situation:es-dgt-events:9479421",
@@ -616,7 +616,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "9479421",
-      "recordVersion": "1",
+      "recordVersion": "12806398/1",
       "sourceUpdatedAt": "2025-04-17T11:36:05.000+02:00",
       "attribution": {
         "provider": "Dirección General de Tráfico (DGT)",
@@ -662,7 +662,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "21da76159c8260095935e4bb98b79c320105eb7be1879511ff2756de132e2a61"
+    "contentHash": "0b3d533e8b8d63dae4e0b5f568f95c162ec8e2eb5bb3cd5ce29c4929db801953"
   },
   {
     "id": "oc:situation:es-dgt-events:10852398",
@@ -723,7 +723,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "10852398",
-      "recordVersion": "3",
+      "recordVersion": "14331310/3",
       "sourceUpdatedAt": "2025-07-08T16:31:33.000+02:00",
       "attribution": {
         "provider": "Dirección General de Tráfico (DGT)",
@@ -848,6 +848,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "354fceafb8cdd7ac4ee2cbec591fc45710319f2a46fb7665542d888b85af13d1"
+    "contentHash": "7fe51f511ce61e156275dd310df1106c7f338c46caa1778e35eb68c10070eeb6"
   }
 ]

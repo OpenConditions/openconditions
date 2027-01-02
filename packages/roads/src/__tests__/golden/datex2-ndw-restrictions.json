@@ -52,7 +52,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "NDW08_2e188db4-9bff-492d-bf28-90e17bffac8c_SIT",
-      "recordVersion": "1",
+      "recordVersion": "NDW08_2e188db4-9bff-492d-bf28-90e17bffac8c/1",
       "sourceUpdatedAt": "2026-09-09T11:29:00.000261484Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -104,7 +104,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "b79aec7a9513c63c80e873b2595b867fc53eab5e3f8bd950e2ff044e590902ce"
+    "contentHash": "c3024f0eadcbf6e78608a99d34e7cc88bbb7a608d6bd75148793160cdb54c485"
   },
   {
     "id": "oc:situation:nl-ndw-events:RWS01_SM1080891_D2_WWA",
@@ -174,7 +174,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "RWS01_SM1080891_D2_WWA",
-      "recordVersion": "133",
+      "recordVersion": "RWS01_M1080891_NARROW_LANES_D2_WWA/133",
       "sourceUpdatedAt": "2026-09-09T15:00:38Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -332,7 +332,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "ac728be3a62c6d202308ee8a538f9f2b4595e47883673b428e3e1ccaebc1e5f9"
+    "contentHash": "79872e3cf83147ebf3ff474fa061f0b14810e30bb6d8e51f44d58e50754f6632"
   },
   {
     "id": "oc:situation:nl-ndw-events:NLRWS_0005382945",
@@ -418,7 +418,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "NLRWS_0005382945",
-      "recordVersion": "536",
+      "recordVersion": "NLRWS_0005382945_1/536",
       "sourceUpdatedAt": "2026-09-12T04:35:25.588336Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -562,7 +562,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "f048a686e5ee00973be14abf577ad002c77dde73d92d61721f176c5a854dd615"
+    "contentHash": "3c385dd28478ef81144bdbe331a7a537f00936db5c091ca0c93462277552c095"
   },
   {
     "id": "oc:situation:nl-ndw-events:NLRWS_0005406494",
@@ -656,7 +656,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "NLRWS_0005406494",
-      "recordVersion": "190",
+      "recordVersion": "NLRWS_0005406494_1/190",
       "sourceUpdatedAt": "2026-09-12T04:35:22.300621Z",
       "attribution": {
         "provider": "NDW / Rijkswaterstaat",
@@ -800,6 +800,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "611da71c1265468bf81b1fc65d796de654dc88ee11a9797ed23fe676f10f8e63"
+    "contentHash": "0a5a04414806ec17807f4a72d054b8a4de5f8add9700c8836cd229d6c63676b2"
   }
 ]

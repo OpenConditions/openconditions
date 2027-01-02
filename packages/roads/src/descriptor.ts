@@ -9,6 +9,7 @@ import { type RoadFeed, roadsFeedShape } from "./feed-schema.js";
 import { FLOW_REPORTS } from "./flow-reports.js";
 
 export * from "./auxiliary.js";
+export { EFFECT_ONLY_KINDS } from "./situation/natures.js";
 
 /**
  * What a roads feed publishes: situations, conditions, measured traffic flow,

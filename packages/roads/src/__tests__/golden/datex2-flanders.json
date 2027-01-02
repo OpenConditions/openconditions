@@ -562,7 +562,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "EVT22334494",
-      "recordVersion": "177",
+      "recordVersion": "22334494-M-LS2/177",
       "sourceUpdatedAt": "2026-06-25T18:52:00.118+02:00",
       "attribution": {
         "provider": "Verkeerscentrum Vlaanderen",
@@ -621,7 +621,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "38639251b0e1fd4ab980d4ce1dd5d7564f366282cc87509a185b01f3115edd71"
+    "contentHash": "47a7c96e87014a022066eba2cbb1189230a148c0c7bbc1101ce693cee65173ed"
   },
   {
     "id": "oc:situation:be-flanders-events:EVT22290721",
@@ -910,7 +910,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "EVT22290721",
-      "recordVersion": "1",
+      "recordVersion": "22290721-A-NLS/1",
       "sourceUpdatedAt": "2026-06-02T11:16:32.472+02:00",
       "attribution": {
         "provider": "Verkeerscentrum Vlaanderen",
@@ -950,7 +950,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "8df14232cf8f47efa5012ce44462c6c52392827009375878785569b5391d0774"
+    "contentHash": "0cced777a07b1bb56c80665600e2a277a151c2977469363f44f80a00865f9652"
   },
   {
     "id": "oc:situation:be-flanders-events:EVT22290752",
@@ -1047,7 +1047,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "EVT22290752",
-      "recordVersion": "1",
+      "recordVersion": "22290752-M-RCD/1",
       "sourceUpdatedAt": "2026-06-02T11:16:33.160+02:00",
       "attribution": {
         "provider": "Verkeerscentrum Vlaanderen",
@@ -1103,7 +1103,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "7916f18ea0cd5dfbba42d5ba3dd5a87a35300f6bdec9fdda747268dc51883953"
+    "contentHash": "63bcf88635cf30cbf04c529b07fe0e6986bb8a619f3aad4257e23d877b7345e2"
   },
   {
     "id": "oc:situation:be-flanders-events:EVT22290563",
@@ -1480,7 +1480,7 @@
       "sourceFormat": "datex2",
       "accessMode": "bulk",
       "recordId": "EVT22290563",
-      "recordVersion": "1",
+      "recordVersion": "22290563-A-RNL/1",
       "sourceUpdatedAt": "2026-06-02T11:16:28.660+02:00",
       "attribution": {
         "provider": "Verkeerscentrum Vlaanderen",
@@ -1518,6 +1518,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "10f81f198a87ef2de33c5960648e348f49ebbf9fcf0e09e884921d2c1e2f9f2f"
+    "contentHash": "b373b9001ac88c97818cb30f1de0e388e6e32f793e89ea7149fc22dee0925a1a"
   }
 ]

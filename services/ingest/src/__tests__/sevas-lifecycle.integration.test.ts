@@ -86,41 +86,46 @@ it("withdraws missing segments only from complete subset and empty snapshots", a
   }
   expect(await rows()).toHaveLength(0);
 });
-it.each([
-  "counts",
-  "continuation",
-  "malformed",
-  "missing identity",
-  "duplicate conflict",
-  "fetch failure",
-  "byte cap",
-])("retains last-good bytes and success clock on %s failure", async (kind) => {
+it.each(["counts", "continuation", "malformed", "duplicate conflict", "fetch failure", "byte cap"])(
+  "retains last-good bytes and success clock on %s failure",
+  async (kind) => {
+    await seed();
+    const before = await rows();
+    const [status] =
+      await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
+    let xml = XML;
+    let src = feed;
+    let fetcher: typeof fetch | undefined;
+    if (kind === "counts") xml = XML.replace('numberMatched="14"', 'numberMatched="15"');
+    if (kind === "continuation")
+      xml = XML.replace(
+        'numberReturned="14"',
+        'numberReturned="14" next="https://example.test/next"',
+      );
+    if (kind === "malformed") xml = XML.slice(0, -20);
+    if (kind === "duplicate conflict")
+      xml = document([...MEMBERS, MEMBERS[0]!.replace("Im Alten Felde", "Different road")]);
+    if (kind === "fetch failure")
+      fetcher = (async () => new Response("", { status: 503 })) as typeof fetch;
+    if (kind === "byte cap")
+      src = { ...feed, acquisitionLimits: { requests: 1, bytes: 16, deadlineSec: 10 } };
+    expect((await poll(xml, src, LATER, fetcher ?? serve(xml))).error).toBeDefined();
+    expect(await rows()).toEqual(before);
+    const [after] =
+      await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
+    expect(after?.last_success_at).toEqual(status?.last_success_at);
+  },
+);
+it("keeps every segment beside one that does not say which it is", async () => {
   await seed();
-  const before = await rows();
+  const before = (await rows()).map((r) => r.id);
+  const nameless = XML.replace("<ms:segment_id>5855075</ms:segment_id>", "");
+  const { error } = await poll(nameless);
+  expect(error).toBeUndefined();
+  expect((await rows()).map((r) => r.id)).toEqual(before);
   const [status] =
-    await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
-  let xml = XML;
-  let src = feed;
-  let fetcher: typeof fetch | undefined;
-  if (kind === "counts") xml = XML.replace('numberMatched="14"', 'numberMatched="15"');
-  if (kind === "continuation")
-    xml = XML.replace(
-      'numberReturned="14"',
-      'numberReturned="14" next="https://example.test/next"',
-    );
-  if (kind === "malformed") xml = XML.slice(0, -20);
-  if (kind === "missing identity") xml = XML.replace("<ms:segment_id>5855075</ms:segment_id>", "");
-  if (kind === "duplicate conflict")
-    xml = document([...MEMBERS, MEMBERS[0]!.replace("Im Alten Felde", "Different road")]);
-  if (kind === "fetch failure")
-    fetcher = (async () => new Response("", { status: 503 })) as typeof fetch;
-  if (kind === "byte cap")
-    src = { ...feed, acquisitionLimits: { requests: 1, bytes: 16, deadlineSec: 10 } };
-  expect((await poll(xml, src, LATER, fetcher ?? serve(xml))).error).toBeDefined();
-  expect(await rows()).toEqual(before);
-  const [after] =
-    await db.sql`SELECT last_success_at FROM conditions.source_status WHERE source=${feed.id}`;
-  expect(after?.last_success_at).toEqual(status?.last_success_at);
+    await db.sql`SELECT last_error FROM conditions.source_status WHERE source=${feed.id}`;
+  expect(status?.last_error).toMatch(/1 entry .* cannot be read; 1 stored situation/);
 });
 it("protects a known segment when a later source geometry cannot be placed", async () => {
   await seed();

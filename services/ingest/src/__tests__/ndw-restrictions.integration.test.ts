@@ -416,7 +416,9 @@ describe("ndw record lifecycle against a real database", () => {
     const result = await ingest(revised, { now: "2026-09-12T07:16:00.000Z" });
     expect(result.error).toBeUndefined();
     const lorry = await stored(LORRY_POSITIVE_ID);
-    expect((lorry!.record["provenance"] as Record<string, unknown>)["recordVersion"]).toBe("537");
+    expect((lorry!.record["provenance"] as Record<string, unknown>)["recordVersion"]).toBe(
+      "NLRWS_0005382945_1/537",
+    );
     expect((await effect(LORRY_POSITIVE))?.["sourceRecordRef"]).toBe("NLRWS_0005382945_1/537");
   }, 180_000);
 });
@@ -493,7 +495,7 @@ describe("ndw binding and publication through the real graph and routes", () => 
     });
     expect((await stored(ROADWORKS_ID))!.record["provenance"]).toMatchObject({
       sourceId: SOURCE,
-      recordVersion: "133",
+      recordVersion: "RWS01_M1080891_NARROW_LANES_D2_WWA/133",
       attribution: {
         license: "CC0-1.0",
         licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",

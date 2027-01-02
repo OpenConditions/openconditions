@@ -604,21 +604,20 @@ export async function publishSituations(
       whole || unread.entries > 0
         ? await keepUnread(publication, src.id, "situation", {
             drafts: input.situations,
+            registry: input.model.registry,
             unread,
             whole: whole && !window,
             stable: input.stable !== false,
             now: input.now,
           })
         : undefined;
-    const situations = input.situations.filter((d) => !kept?.standing.has(String(d["id"])));
+    const situations = kept?.drafts ?? input.situations;
     const ids = situations.map((d) => String(d["id"]));
     const summary = await writeSnapshotIn(
       publication,
       src.id,
       { situations },
-      kept === undefined
-        ? context
-        : { ...context, retained: new Set([...kept.retained, ...kept.standing]) },
+      kept === undefined ? context : { ...context, retained: kept.retained },
     );
     if (session && !whole) {
       await endStated(publication, src.id, "situation", session.ended, context, summary);
@@ -649,7 +648,12 @@ export async function publishSituations(
       throw new Error("conflicting situation snapshots at the same publication time");
     // A feed that never withdraws by absence can still be replayed if this
     // poll supplied every live situation. Never diff a subset against a union.
-    if (input.poll.replay && summary.rejected.length === 0 && live === new Set(ids).size) {
+    if (
+      input.poll.replay &&
+      kept?.composed !== true &&
+      summary.rejected.length === 0 &&
+      live === new Set(ids).size
+    ) {
       await tx`UPDATE conditions.source_poll_attempt SET replay = ${tx.json(input.poll.replay)}
                WHERE id = ${input.poll.id} AND source = ${src.id}
                  AND NOT EXISTS (SELECT 1 FROM ${tx.unsafe(RAW_SOURCES)} s
@@ -658,7 +662,7 @@ export async function publishSituations(
     // Every message of it came, whatever its reader withholds for what one says.
     const wholeWindow = !!window && !!bulletin && !input.warning && !session?.partial;
     const note = await kept?.note(summary);
-    const taken = takenOf("situation", situations, summary);
+    const taken = takenOf("situation", input.situations, summary);
     // What an answer lists that nobody could store stands all the same. Nothing else holds.
     const failure =
       input.failure ?? (note === undefined ? undefined : refusedWhole(taken, summary));
@@ -784,6 +788,7 @@ export async function publishFlows(
     const keeping = input.featuresComplete
       ? await keepUnread(publication, src.id, "feature", {
           drafts: output.features,
+          registry: input.model.registry,
           unread: input.unread ?? NOTHING_UNREAD,
           whole: true,
           stable: input.stableSeries === true,
@@ -1004,6 +1009,7 @@ export async function publishFeatures(
       whole.features || unread.entries > 0
         ? await keepUnread(publication, src.id, "feature", {
             drafts: features,
+            registry: input.model.registry,
             offers: output.offers,
             left: output.unlicensed?.sites ?? [],
             unread,

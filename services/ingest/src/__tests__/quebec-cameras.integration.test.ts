@@ -101,12 +101,9 @@ test("worker publication, public APIs and last-good inventory retention", async 
   truncated.features.pop();
   const duplicate = fixture();
   duplicate.features[1].properties.IDEcamera = "3998";
-  const badPoint = fixture();
-  badPoint.features[0].geometry = null;
   for (const [body, status, broken] of [
     [truncated, 200, false],
     [duplicate, 200, false],
-    [badPoint, 200, false],
     [{}, 200, false],
     [{}, 403, false],
     [{}, 200, true],
@@ -115,6 +112,11 @@ test("worker publication, public APIs and last-good inventory retention", async 
     expect((await poll(body, status, broken)).error).toBeDefined();
     expect(await rows()).toEqual(before);
   }
+  // One that cannot be placed stands as it was, and the others are read.
+  const badPoint = fixture();
+  badPoint.features[0].geometry = null;
+  expect((await poll(badPoint)).error).toBeUndefined();
+  expect(await rows()).toEqual(before);
   const smaller = fixture();
   smaller.features.pop();
   smaller.numberMatched--;
