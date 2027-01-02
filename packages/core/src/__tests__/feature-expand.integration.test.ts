@@ -8,6 +8,7 @@ import {
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type LatestReading, latestOfFeatures, offersOfFeatures } from "../feature-expand.js";
+import { listOffers } from "../offers.js";
 import type { QueryRunner } from "../query-runner.js";
 
 type Rec = Record<string, unknown>;
@@ -112,6 +113,7 @@ async function insertOffer(o: {
   subjectId: string;
   componentKey?: string;
   validTo?: string;
+  origin?: "feed" | "derived";
 }): Promise<void> {
   const record = {
     id: o.id,
@@ -130,7 +132,7 @@ async function insertOffer(o: {
        access_mode, privacy_class, instance_id, revision, recorded_at, content_hash, fetched_at,
        subject_class, subject_id, component_key, currency, valid_to)
     VALUES (1, 1, 1, ${o.id}, ${sql.json(record)}, ${o.id}, 'fuel_tariff', 'facilities', 'static',
-            ${o.source}, ${o.id}, 'feed', 'bulk', 'authoritative', 'test.local', 1,
+            ${o.source}, ${o.id}, ${o.origin ?? "feed"}, 'bulk', 'authoritative', 'test.local', 1,
             '2026-09-22T11:00:00Z', ${o.id}, '2026-09-22T11:00:00Z', 'feature', ${o.subjectId},
             ${o.componentKey ?? null}, 'EUR', ${o.validTo ?? null})`;
 }
@@ -654,5 +656,47 @@ describe("offersOfFeatures", () => {
       `oc:offer:${PUBLIC}:e5-card`,
       `oc:offer:${PUBLIC}:wash`,
     ]);
+  });
+
+  test("gives no offer worked out of a source that may not be worked into products, as the list of offers", async () => {
+    const source = "es-no-products";
+    const shown = async () => {
+      const q = { scope: "public" as const, at: AT };
+      const operator = { scope: "operator" as const, at: AT };
+      const of = (read: typeof q | typeof operator) =>
+        offersOfFeatures(runner, { features: [{ id: LONE }], ...read });
+      const listed = (read: typeof q | typeof operator) =>
+        listOffers(runner, { ...read, sources: [source], limit: 10 });
+      return {
+        expanded: [ids((await of(q)).get(LONE)), ids((await of(operator)).get(LONE))],
+        listed: [ids((await listed(q)).records), ids((await listed(operator)).records)],
+      };
+    };
+    const policy = (derive: "yes" | "no") =>
+      sql`
+        INSERT INTO conditions.source
+          (id, domain, format, product, access_mode, tier, operator, license, attribution,
+           effective_policy, cadence_sec, freshness_window_sec)
+        VALUES (${source}, 'fuel', 'test', 'fuel', 'bulk', 'authoritative', ${source}, 'CC-BY-4.0',
+                ${source}, ${sql.json(storedPolicy({ derive }))}, 300, 900)
+        ON CONFLICT (id) DO UPDATE SET effective_policy = excluded.effective_policy`;
+    await policy("no");
+    await insertOffer({ id: `oc:offer:${source}:stated`, source, subjectId: LONE });
+    await insertOffer({
+      id: `oc:offer:${source}:worked-out`,
+      source,
+      subjectId: LONE,
+      origin: "derived",
+    });
+    try {
+      const stated = [`oc:offer:${source}:stated`];
+      expect(await shown()).toEqual({ expanded: [stated, stated], listed: [stated, stated] });
+      await policy("yes");
+      const both = [...stated, `oc:offer:${source}:worked-out`];
+      expect(await shown()).toEqual({ expanded: [both, both], listed: [both, both] });
+    } finally {
+      await sql`DELETE FROM conditions.offer WHERE source_id = ${source}`;
+      await sql`DELETE FROM conditions.source WHERE id = ${source}`;
+    }
   });
 });

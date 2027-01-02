@@ -204,7 +204,7 @@ async function receivedReadingPage(
 ): Promise<{ rows: Rec[]; next: string | null }> {
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
-  const clauses = scopeClauses("l", q.scope);
+  const clauses = scopeClauses("observation", "l", q.scope);
   if (q.bbox) clauses.push(inBox("l.geom", q.bbox, p));
   const properties = propertiesOf(registry, q);
   if (properties) clauses.push(`l.property = ANY(${p(properties)}::text[])`);
@@ -399,7 +399,7 @@ export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
   const confident = q.minConfidence && minConfidenceClause("l", q.minConfidence, p);
   if (confident) clauses.push(confident);
   const received = [
-    ...scopeClauses("l", q.scope),
+    ...scopeClauses("observation", "l", q.scope),
     derivable,
     receivedMayDerive("(l.template -> 'provenance')", product),
     `l.property = ${p(q.property)}`,
@@ -622,7 +622,7 @@ export async function readSeries(
        FROM conditions.observation_latest l
       WHERE l.subject_key = $1 AND l.property = $2 AND l.qualifier_key = $3
         AND l.source_id <> ALL($4::text[]) AND ($5::text IS NULL OR l.source_id = $5)
-        AND ${[...scopeClauses("l", selector.scope), noneWithheld("l.source_id", "keep")].join(" AND ")}
+        AND ${[...scopeClauses("observation", "l", selector.scope), noneWithheld("l.source_id", "keep")].join(" AND ")}
       ORDER BY l.source_id`,
     [
       selector.subjectKey,
@@ -638,7 +638,7 @@ export async function readSeries(
       `SELECT 1 AS one FROM ${receivedRelation.observation("$1", readExit(selector.scope))} l
         WHERE l.subject_key = $2 AND l.property = $3 AND l.qualifier_key = $4
           AND ($5::text IS NULL OR l.source_id = $5)
-          AND ${scopeClauses("l", selector.scope).join(" AND ")} LIMIT 1`,
+          AND ${scopeClauses("observation", "l", selector.scope).join(" AND ")} LIMIT 1`,
       [
         (q.now ?? new Date()).toISOString(),
         selector.subjectKey,

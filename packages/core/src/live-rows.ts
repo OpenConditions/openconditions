@@ -93,7 +93,7 @@ function latestScopeClauses(t: string, scope: Scope): string[] {
   const exit = derivedExit(scope);
   const fused = `${t}.source_id IN ('${FUSED_SOURCE_ID}', '${FUSED_PUBLIC_SOURCE_ID}')`;
   return [
-    ...scopeClauses(t, scope),
+    ...scopeClauses("observation", t, scope),
     `NOT EXISTS (SELECT 1 FROM unnest(${t}.fused_sources || ${t}.fused_location_source) contributor(id)
        JOIN conditions.source scope_source ON scope_source.id = contributor.id
       WHERE scope_source.pending_removal IS NOT NULL OR ${withheldFrom("scope_source", exit)})`,

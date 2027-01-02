@@ -2,7 +2,7 @@ import { FUSED_SOURCE_IDS } from "@openconditions/model";
 import { currentReadingClauses, liveClauses, validityClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { receivedRelation } from "./received.js";
-import { readExit, recordScopeClauses, type Scope, scopeClauses } from "./record-filters.js";
+import { readExit, type Scope, scopeClauses } from "./record-filters.js";
 
 /** What one country, subdivision, class, kind (or property) and access mode holds now. */
 export interface CoverageRow {
@@ -43,15 +43,16 @@ export async function readCoverage(
   db: QueryRunner,
   opts: { scope: Scope; at?: Date },
 ): Promise<CoverageRow[]> {
-  const scoped = recordScopeClauses("r", opts.scope);
   const received = receivedRelation.any("$1", readExit(opts.scope));
-  const records = (["situation", "feature", "offer"] as const).flatMap((cls) => [
-    `SELECT r.country, r.subdivision, '${cls}' AS class, r.kind, NULL::text AS property,
+  const records = (["situation", "feature", "offer"] as const).flatMap((cls) => {
+    const scoped = scopeClauses(cls, "r", opts.scope);
+    return [
+      `SELECT r.country, r.subdivision, '${cls}' AS class, r.kind, NULL::text AS property,
             r.access_mode, r.source_id, r.source_id AS polled
        FROM conditions.${cls} r WHERE ${[...liveClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
-    // What a received record is counted by is read as it came. Building each as
-    // it is shown to read that from would take longer than all the rest.
-    `SELECT r.record #>> '{location,admin,country}', r.record #>> '{location,admin,subdivision}',
+      // What a received record is counted by is read as it came. Building each as
+      // it is shown to read that from would take longer than all the rest.
+      `SELECT r.record #>> '{location,admin,country}', r.record #>> '{location,admin,subdivision}',
             '${cls}', r.kind, NULL, 'bulk', r.source_id, NULL
        FROM (SELECT held.kind, held.source_id, held.origin, came.record,
                     (came.record #>> '{validity,end}')::timestamptz AS valid_to,
@@ -59,7 +60,8 @@ export async function readCoverage(
                FROM ${received} held JOIN conditions.peer_record came ON came.ref = held.ref
               WHERE held.class = '${cls}') r
       WHERE ${[...validityClauses(cls, "r", "$1"), ...scoped].join(" AND ")}`,
-  ]);
+    ];
+  });
   const currentReadings = [
     "l.source_id <> ALL($2::text[])",
     ...currentReadingClauses("l", "$1", opts.scope),
@@ -85,7 +87,7 @@ export async function readCoverage(
              UNION ALL
              SELECT NULL, NULL, 'observation', 'observation', l.property, 'bulk', l.source_id, NULL
                FROM ${receivedRelation.observation("$1", readExit(opts.scope))} l
-              WHERE ${scopeClauses("l", opts.scope).join(" AND ")}) c
+              WHERE ${scopeClauses("observation", "l", opts.scope).join(" AND ")}) c
        LEFT JOIN conditions.source_status ss ON ss.source = c.polled
        LEFT JOIN conditions.source_evidence e ON e.source = c.polled
       GROUP BY c.country, c.subdivision, c.class, c.kind, c.property, c.access_mode

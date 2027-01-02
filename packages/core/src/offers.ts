@@ -53,7 +53,7 @@ async function offerPage(
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
   const live = (received ? validityClauses : liveClauses)("offer", "o", "$1");
-  const clauses = [...live, ...recordFilterClauses("o", q, p)];
+  const clauses = [...live, ...recordFilterClauses("offer", "o", q, p)];
   if (q.horizonDays !== undefined) {
     clauses.push(
       `(o.valid_from IS NULL OR o.valid_from <= $1::timestamptz + make_interval(days => ${p(q.horizonDays)}))`,

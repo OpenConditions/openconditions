@@ -1,3 +1,4 @@
+import type { RecordClass } from "@openconditions/model";
 import { noneWithheld, recordMayTake } from "./source-exits.js";
 
 /**
@@ -40,29 +41,31 @@ export function hasOnlySourceFilter(f: RecordFilters): boolean {
 }
 
 /**
- * The WHERE clauses `scope` adds over the table aliased `t`, which has a
- * `source_id`: nothing of a source withheld from it. A source the
- * catalogue does not know (a peer's, the crowd's) is not withheld.
+ * The WHERE clauses `scope` adds over the rows of `cls` aliased `t`, this
+ * instance's own or received ones: nothing of a source withheld from it. A
+ * source the catalogue does not know (a peer's, the crowd's) is not withheld.
+ * A situation, feature or offer can be worked out of its source's data
+ * (`origin`), and is then a product of it besides. So a reader names the class
+ * it reads, and has no say in which of the two rules applies.
  */
-export function scopeClauses(t: string, scope: Scope): string[] {
-  return [noneWithheld(`${t}.source_id`, readExit(scope), true)];
-}
-
-/** {@link scopeClauses} over a class table, whose records can be derived ones. */
-export function recordScopeClauses(t: string, scope: Scope): string[] {
-  return [recordMayTake(t, readExit(scope))];
+export function scopeClauses(cls: RecordClass, t: string, scope: Scope): string[] {
+  const exit = readExit(scope);
+  return [
+    cls === "observation" ? noneWithheld(`${t}.source_id`, exit, true) : recordMayTake(t, exit),
+  ];
 }
 
 /**
- * The WHERE clauses of `f` over the table aliased `t`, binding values through
- * `p` (which returns the placeholder of a bound value).
+ * The WHERE clauses of `f` over the records of `cls` aliased `t`, binding
+ * values through `p` (which returns the placeholder of a bound value).
  */
 export function recordFilterClauses(
+  cls: Exclude<RecordClass, "observation">,
   t: string,
   f: RecordFilters,
   p: (value: unknown) => string,
 ): string[] {
-  const clauses = recordScopeClauses(t, f.scope);
+  const clauses = scopeClauses(cls, t, f.scope);
   if (f.bbox) clauses.push(inBox(`${t}.geom`, f.bbox, p));
   if (f.kinds?.length) clauses.push(`${t}.kind = ANY(${p([...f.kinds])}::text[])`);
   if (f.types?.length) clauses.push(`${t}.type = ANY(${p([...f.types])}::text[])`);

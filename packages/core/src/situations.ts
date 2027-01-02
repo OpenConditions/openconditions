@@ -182,7 +182,7 @@ async function situationPage(
   const clauses = [
     // A received relation holds only what holds at the instant already.
     ...(received ? [] : standingClauses("situation", "s", "$1")),
-    ...recordFilterClauses("s", filters, p),
+    ...recordFilterClauses("situation", "s", filters, p),
   ];
   if (q.spatialCandidates) {
     // TraFF matches envelope overlap, including a shared edge. Use the spatial

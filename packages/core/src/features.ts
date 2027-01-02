@@ -59,7 +59,7 @@ const indexedClauses = (
 };
 
 function liveClauses(t: string, at: string, f: RecordFilters, p: (v: unknown) => string) {
-  return [...standingClauses("feature", t, p(at)), ...recordFilterClauses(t, f, p)];
+  return [...standingClauses("feature", t, p(at)), ...recordFilterClauses("feature", t, f, p)];
 }
 
 /**
@@ -91,7 +91,7 @@ async function receivedFeaturePage(
     p((q.at ?? new Date()).toISOString()),
     readExit(q.scope),
   );
-  const clauses = recordFilterClauses("f", q, p);
+  const clauses = recordFilterClauses("feature", "f", q, p);
   if (q.cursor !== undefined) clauses.push(`f.id > ${p(q.cursor)}`);
   const rows = await db.execute<{ id: string; record: Rec }[]>(
     `SELECT f.id, f.record FROM ${relation} f

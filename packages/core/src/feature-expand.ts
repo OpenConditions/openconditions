@@ -237,7 +237,7 @@ export async function latestOfFeatures(
     ...(await db.execute<ReadingRow[]>(
       `SELECT l.feature_id, l.component_key, l.qualifier_key, l.source_id, NULL AS fused_sources, l.record
          FROM ${receivedRelation.observation("$1", readExit(q.scope))} l
-        WHERE ${["l.feature_id = ANY($2::text[])", ...scopeClauses("l", q.scope)].join(" AND ")}
+        WHERE ${["l.feature_id = ANY($2::text[])", ...scopeClauses("observation", "l", q.scope)].join(" AND ")}
         ORDER BY l.property, l.component_key NULLS FIRST, l.qualifier_key, l.source_id, l.feature_id`,
       receivedParams,
     )),
@@ -358,7 +358,7 @@ export async function offersOfFeatures(
   const p = binder(params);
   const clauses = [
     ...liveClauses("offer", "o", "$1"),
-    ...scopeClauses("o", q.scope),
+    ...scopeClauses("offer", "o", q.scope),
     "o.subject_class = 'feature'",
     `o.subject_id = ANY(${p([...ownerOf.keys()])}::text[])`,
   ];
@@ -375,7 +375,7 @@ export async function offersOfFeatures(
           "o.subject_id = ANY($2::text[])",
           "o.record #>> '{subject,class}' = 'feature'",
           ...validityClauses("offer", "o", "$1"),
-          ...scopeClauses("o", q.scope),
+          ...scopeClauses("offer", "o", q.scope),
         ].join(" AND ")}
         ORDER BY o.id`,
       [q.at.toISOString(), [...ownerOf.keys()]],
