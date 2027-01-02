@@ -276,6 +276,14 @@ describe("the review of a feed", () => {
     }
   });
 
+  it("names where whoever logs in is sent, beside where the tokens come from", () => {
+    const feed = catalog.feeds.find(({ auth }) => auth?.kind === "oauth2-authorization-code")!;
+    const auth = { ...feed.auth, authorizeUrl: "https://login.example/authorize" } as never;
+    expect(contactedHosts({ ...feed, auth })).toEqual(
+      [...contactedHosts(feed), "login.example"].sort(),
+    );
+  });
+
   it("names the nightly requests beside a feed's endpoints", () => {
     expect(reviewDescription(feedOf("fi-fintraffic-flow"), catalog)["alsoRequests"]).toEqual([
       "https://tie.digitraffic.fi/api/tms/v1/stations/{station}/sensor-constants",

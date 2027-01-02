@@ -51,6 +51,8 @@ export function contactedHosts(
   const urls = Object.keys(feed.endpoints).flatMap((role) => endpointAddresses(feed, role));
   const auth = feed.auth;
   if (auth && "tokenUrl" in auth) urls.push(auth.tokenUrl);
+  // Whoever logs in to the account enters its password there.
+  if (auth && "authorizeUrl" in auth) urls.push(auth.authorizeUrl);
   const planned = Object.values(plan?.operations ?? {}).map(({ url }) => url);
   return sorted([...urls, ...planned, ...beside].map((url) => urlHost(url) ?? NO_ADDRESS));
 }
