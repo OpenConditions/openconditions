@@ -108,7 +108,8 @@ function latestScopeClauses(t: string, scope: Scope): string[] {
  * The WHERE clauses of the readings over the latest-reading table aliased
  * `t` that are current at `at` (a placeholder of a timestamptz) and that
  * `scope` may see: not past their expiry or the end they state, carried by
- * their source's polls, a fused one by those of any contributor, a crowd
+ * their source's polls, a fused one by those of any contributor (an on-demand one
+ * ends it by its own deadline, which the fusion took over), a crowd
  * reading's evidence neither expired nor negated, and of the fused rows only
  * the one the scope reads. This instance's own readings of a source it reads
  * from a peer are not current, nor is a fusion they went into.
@@ -121,7 +122,8 @@ export function currentReadingClauses(t: string, at: string, scope: Scope): stri
     carriedClause("observation", t, at),
     `(${t}.fused_sources IS NULL OR EXISTS (
        SELECT 1 FROM unnest(${t}.fused_sources) contributor(id)
-        WHERE NOT EXISTS (SELECT 1 FROM conditions.source_endpoint carried
+         LEFT JOIN conditions.source asked ON asked.id = contributor.id AND asked.access_mode = 'on_demand'
+        WHERE asked.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM conditions.source_endpoint carried
           WHERE carried.source_id = contributor.id
             AND carried.readings_until <= ${at}::timestamptz)))`,
     `(${t}.evidence_state IS NULL OR ${t}.evidence_state NOT IN ('expired', 'negated'))`,

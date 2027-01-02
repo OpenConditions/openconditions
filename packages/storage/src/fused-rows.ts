@@ -193,7 +193,8 @@ const comparable = (record: Rec) => {
  * or whose data may not be worked into products, does not fuse here nor lend
  * its place), a crowd row's its evidence; a source is stale when its
  * last successful poll finished at least the freshness window it was admitted with ago (a source with no
- * status row yet has never failed one, and counts as fresh), or when a peer was chosen
+ * status row yet has never failed one, and counts as fresh, and so does what a
+ * read asked for, until it expires), or when a peer was chosen
  * for it, since nobody asks its publisher here any more. Once what the peer sent is shown,
  * this instance's own rows of the source neither fuse nor lend a place. The winner is
  * written as the subject's `@fused` row (latest only: it never enters history
@@ -379,7 +380,7 @@ async function refreshCanonical(
            l.qualifier_key, conditions.observation_record(l.template, l.reading) AS record,
            l.evidence_state, s.tier, s.withheld,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
-             AND ${staleAt(tx, ctx.now)}, false)
+             AND l.access_mode = 'bulk' AND ${staleAt(tx, ctx.now)}, false)
              OR l.source_id = ANY(${givenAwaySources(tx)}) AS stale
       FROM conditions.observation_latest l
       LEFT JOIN conditions.source s ON s.id = l.source_id

@@ -10,6 +10,7 @@ import {
   retentionClasses,
   sweepRecords,
   syncEventPublication,
+  syncSources,
 } from "@openconditions/storage";
 import {
   createTestDatabase,
@@ -470,6 +471,53 @@ describe("on-demand read-through", () => {
       SELECT last_outcome, last_error FROM conditions.source_status WHERE source = ${h.feed.id}`;
     expect(status?.last_outcome).toBe("partial");
     expect(status?.last_error).toMatch(/^an answer reached the result cap/);
+  }, 60_000);
+
+  test("a cell that is fresh for hours keeps what it holds, however it was answered", async () => {
+    const base = onDemandFeed("long-lived");
+    const feed = { ...base, onDemand: { ...base.onDemand!, ttlSec: 6 * 3600 } };
+    await syncSources(sql, [feed]);
+    const h = harness("long-lived", { feed });
+    const sweep = () =>
+      sweepRecords(sql, {
+        registry,
+        instanceId: "test.local",
+        now: h.clock.now.toISOString(),
+        historyDays: 30,
+      });
+    /** Whose prices of the cell a reader is given, the combined one among them. */
+    const prices = async () => {
+      const url = "/observations/latest?property=fuel.price&bbox=8,49,8.1,49.1";
+      const given = [await h.get(url), await h.get(`${url}&canonical=1`)];
+      return given.map(({ records }) =>
+        records.flatMap((r) => {
+          const { sourceId, mergedSources = [] } = r["provenance"] as {
+            sourceId: string;
+            mergedSources?: { source: string }[];
+          };
+          const from = [sourceId, ...mergedSources.map(({ source }) => source)];
+          return from.includes(h.feed.id) ? [sourceId] : [];
+        }),
+      );
+    };
+    // The database dates what it accepts by its own clock.
+    h.clock.now = new Date();
+    h.up.answerCapped(true);
+    expect((await h.features("8,49,8.1,49.1")).records).toHaveLength(1);
+    const stated = [[h.feed.id], ["@fused"]];
+    expect(await prices()).toEqual(stated);
+
+    // Long after a source that is polled would have lapsed, no reader asks for the cell again.
+    h.advance(5 * 3600);
+    expect(await sweep()).toMatchObject({ orphaned: 0 });
+    expect((await h.features("8,49,8.1,49.1")).records).toHaveLength(1);
+    expect(await prices()).toEqual(stated);
+    expect(h.up.calls).toHaveLength(1);
+
+    h.advance(3600 + 1);
+    expect(await sweep()).toMatchObject({ orphaned: 0 });
+    expect((await h.features("8,49,8.1,49.1")).records).toHaveLength(1);
+    expect(h.up.calls).toHaveLength(2);
   }, 60_000);
 
   test("a read wider than maxCellsPerRead fetches nothing and is partial", async () => {

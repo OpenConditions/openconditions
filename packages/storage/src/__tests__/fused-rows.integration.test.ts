@@ -321,6 +321,22 @@ describe("a contributor's source going stale, or fresh again", () => {
     }
   });
 
+  test("keeps a price a read asked for until it expires, whenever its source last answered", async () => {
+    const mode = (access: string) => sql`
+      UPDATE conditions.observation_latest SET access_mode = ${access}
+       WHERE source_id = ${RESTRICTED} AND component_key = 'e5'`;
+    await mode("on_demand");
+    await polled(sql, RESTRICTED, "2026-09-22T11:40:00Z");
+    try {
+      expect(await flips("2026-09-22T12:00:00Z")).toBe(1);
+      expect(amountOf(await fullE5())).toBe("1.999");
+    } finally {
+      await mode("bulk");
+      await polled(sql, RESTRICTED, LATER);
+      await flips(LATER);
+    }
+  });
+
   test("finds what lapsed however long nobody looked, and heals once a clock is right again", async () => {
     // Down since before the mirror's last success lapsed, days ago.
     await polled(sql, RESTRICTED, "2026-09-19T05:00:00Z");

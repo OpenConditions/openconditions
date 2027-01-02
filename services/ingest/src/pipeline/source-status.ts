@@ -102,6 +102,9 @@ const iso = (value: Date | string | null): string | undefined =>
  * (`carriedUntil`). The source is fresh by the last poll that heard how things stand, or,
  * while no such poll of it was ever accepted, by the last success. That is for no longer
  * than its records are served.
+ *
+ * Of a source that is read on demand it says how the last cell went, and no record goes by
+ * it: each stands until its own expiry, whatever became of the other cells.
  */
 export async function upsertSourceStatus(
   sql: Sql,

@@ -77,15 +77,19 @@ const EXPIRED = `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.expire
  * (`conditions.source_evidence`), and that is not polling now: a
  * national register's first publish may run longer, and its source is not gone
  * while it does. A poll that lost its authority publishes nothing, so it holds
- * nothing up. ($1 = now)
+ * nothing up. What a read asked for is carried by no poll, and ends with the answer
+ * it came in. Nor do the answers to reads carry what was polled of a source before it
+ * came to be read on demand: each speaks for its own cell. ($1 = now)
  */
 const orphaned = (
   cls: RevisionedClass,
-) => `r.tombstoned_at IS NULL AND r.origin IN ('feed', 'derived')
+) => `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.origin IN ('feed', 'derived')
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_evidence e
      WHERE e.source = r.source_id
-       AND e.${cls === "offer" ? "offers_until" : "records_until"} >= $1::timestamptz)
+       AND e.${cls === "offer" ? "offers_until" : "records_until"} >= $1::timestamptz
+       AND NOT EXISTS (SELECT 1 FROM conditions.source s
+                        WHERE s.id = e.source AND s.access_mode = 'on_demand'))
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_poll_attempt a
      WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;

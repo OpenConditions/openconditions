@@ -2,6 +2,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { acceptSource } from "@openconditions/test-database";
 import postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
+import { syncSources } from "../sources.js";
 import { REPORTER_RETENTION_MONTHS, type SweepOptions, sweepRecords } from "../sweep.js";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
@@ -220,6 +221,49 @@ describe("sweepRecords", () => {
       VALUES ('nl-ndw-events', '2026-10-01T11:30:00Z', now(), 'failed', false, 604800, 604800)`;
     expect(await sweep("2026-10-03T08:59:00Z")).toMatchObject({ orphaned: 0 });
     expect(await sweep("2026-10-03T09:01:00Z")).toMatchObject({ orphaned: 1 });
+  });
+
+  it("does not hold an on-demand record to the polls of its source, nor a polled one to its cells", async () => {
+    const source = {
+      id: "nl-ndw-events",
+      domain: "roads",
+      format: "test",
+      product: "events",
+      accessMode: "on_demand" as const,
+      tier: "authoritative" as const,
+      country: "NL",
+      operator: "ndw",
+      license: "CC0-1.0",
+      attribution: "NDW",
+      restricted: false,
+      cadenceSec: 60,
+      freshnessWindowSec: 600,
+    };
+    await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
+    const asked = {
+      ...onDemand(situationDraft("asked")),
+      freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-02T10:00:00Z" },
+    };
+    await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [asked, situationDraft("polled")] },
+      { ...write, complete: false },
+    );
+    await syncSources(sql, [source]);
+    try {
+      // The source was polled until it came to be read on demand: a cell answered since.
+      await polled("nl-ndw-events", LATER);
+      expect(await sweep(LATER)).toMatchObject({ orphaned: 1, expired: 0, dropped: 0 });
+      expect(await state("oc:situation:nl-ndw-events:polled")).toMatchObject({
+        tombstone_reason: "expired",
+      });
+      expect(await state("oc:situation:nl-ndw-events:asked")).toMatchObject({
+        tombstone_reason: null,
+      });
+    } finally {
+      await sql`DELETE FROM conditions.source WHERE id = ${source.id}`;
+    }
   });
 
   it("deletes on-demand rows at expiry, records and series alike", async () => {
