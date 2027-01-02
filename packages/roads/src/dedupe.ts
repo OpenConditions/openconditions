@@ -97,7 +97,7 @@ function directionOf(e: RoadEvent): string | undefined {
 }
 
 /** A time a parser may have passed as its publisher wrote it, in epoch milliseconds; NaN for none. */
-const msOf = (s: string) => Date.parse(toIsoTimestamp(s) ?? "");
+export const msOf = (s: string) => Date.parse(toIsoTimestamp(s) ?? "");
 
 /** An instant as epoch milliseconds when it parses, else as its text. */
 const instantKey = (s: string | null | undefined) => {

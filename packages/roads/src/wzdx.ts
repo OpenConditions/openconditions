@@ -15,6 +15,7 @@ import {
   WZDX_WORKER_PRESENCE_METHODS,
   wzdxClassification,
 } from "@openconditions/model-roads";
+import { msOf } from "./dedupe.js";
 import { skipEvent } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
@@ -768,7 +769,7 @@ function latestById(events: RoadEvent[]): RoadEvent[] {
   const byId = new Map<string, RoadEvent>();
   for (const event of events) {
     const seen = byId.get(event.id);
-    if (!seen || Date.parse(event.dataUpdatedAt) > Date.parse(seen.dataUpdatedAt)) {
+    if (!seen || msOf(event.dataUpdatedAt) > msOf(seen.dataUpdatedAt)) {
       byId.set(event.id, event);
     }
   }

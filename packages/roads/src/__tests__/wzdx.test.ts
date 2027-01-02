@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { roadsModule, WZDX } from "@openconditions/model-roads";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { situationDrafts } from "../situation/assemble.js";
 import { parseWzdx } from "../wzdx.js";
 
@@ -49,6 +49,27 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
 
   it("reads a feed without work zones", () => {
     expect(parseWzdx('{"type":"FeatureCollection","features":[]}', WZDX_SOURCE)).toEqual([]);
+  });
+
+  it("keeps the later of two copies of a road event on a host in any zone", () => {
+    const feed = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
+    const copy = (update_date: string, description: string) => {
+      const feature = structuredClone(feed.features[0]);
+      Object.assign(feature.properties.core_details, { update_date, description });
+      return feature;
+    };
+    feed.features = [
+      copy("2026-01-01T12:00:00Z", "later"),
+      copy("2026-01-01T10:00:00", "earlier, in no zone"),
+    ];
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      expect(parseWzdx(JSON.stringify(feed), WZDX_SOURCE).map((e) => e.description)).toEqual([
+        "later",
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("maps work-zone features to type:'roadworks' with isPlanned:true", () => {
