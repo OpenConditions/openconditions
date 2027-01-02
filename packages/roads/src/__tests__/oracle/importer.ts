@@ -30,8 +30,10 @@ function measuredDataDocument(feed: RoadReaderFeed, parseCtx: ParseContext): Doc
       const tail = decoder.decode();
       if (tail !== "") parser.write(tail);
       const { readings, tableOutdated } = parser.close();
+      const out = flowParseOutput(flowOutput(readings, { source, format: feed.format, ctx }));
+      // A document that is refused says nothing of its table either.
       if (tableOutdated) parseCtx.referenceOutdated?.("sites");
-      return flowParseOutput(flowOutput(readings, { source, format: feed.format, ctx }));
+      return out;
     },
   };
 }
